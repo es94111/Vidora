@@ -37,6 +37,10 @@ func publicRouteExpectations() map[string]routeExpectation {
 		// The login shell redirects to the challenge page once Google is configured.
 		"GET /login":             {status: http.StatusFound},
 		"GET /login/":            {status: http.StatusFound},
+		"GET /openapi.yaml":      {status: http.StatusOK, body: `openapi: "3.2.1"`},
+		"GET /healthz":           {status: http.StatusOK, body: `"status":"ok"`},
+		"GET /api/user/history":  {status: http.StatusUnauthorized},
+		"POST /auth/logout":      {status: http.StatusOK},
 		"GET /static/login.html": {status: http.StatusFound},
 		"GET /readyz":            {status: http.StatusOK, body: `"status":"ok"`},
 		"GET /static/":           {status: http.StatusNotFound},

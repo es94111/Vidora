@@ -1,0 +1,6 @@
+extends:
+  - recommended
+rules:
+  # 凍結路由含真實存在的尾斜線變體（/workspace/、/history/ 等）與
+  # /s/{token}/ 首頁路由；此規則的風格偏好與行為契約衝突，予以關閉。
+  no-path-trailing-slash: off

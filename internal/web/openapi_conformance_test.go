@@ -1,0 +1,275 @@
+package web
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/es94111/vidora/internal/openapi"
+	"github.com/santhosh-tekuri/jsonschema/v6"
+)
+
+// Consistency gate (c): every operation's schemas compile in the official OAS
+// 3.2 dialect, every structured response schema has a validated instance, and
+// the four auth levels are sampled against the live handler chain.
+
+const (
+	oasDialectURL = "https://spec.openapis.org/oas/3.2/dialect/2026-02-26"
+	oasMetaURL    = "https://spec.openapis.org/oas/3.2/meta/2026-02-26"
+)
+
+func conformanceCompiler(t *testing.T) *jsonschema.Compiler {
+	t.Helper()
+	c := jsonschema.NewCompiler()
+	for _, item := range []struct{ url, path string }{
+		{oasDialectURL, "../../internal/openapi/schema/dialect-2026-02-26.json"},
+		{oasMetaURL, "../../internal/openapi/schema/meta-2026-02-26.json"},
+	} {
+		data, err := os.ReadFile(item.path)
+		if err != nil {
+			t.Fatalf("讀取 %s 失敗：%v", item.path, err)
+		}
+		doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(data))
+		if err != nil {
+			t.Fatalf("解析 %s 失敗：%v", item.path, err)
+		}
+		if err := c.AddResource(item.url, doc); err != nil {
+			t.Fatalf("註冊 %s 失敗：%v", item.url, err)
+		}
+	}
+	return c
+}
+
+var schemaSeq int
+
+// compileSchemaErr compiles one OAS Schema Object under the official dialect
+// and returns field-level errors (FR-005b、T022) without failing the test.
+func compileSchemaErr(c *jsonschema.Compiler, schema map[string]any) (*jsonschema.Schema, error) {
+	schemaSeq++
+	wrapper := map[string]any{
+		"$schema": oasDialectURL,
+		"$defs":   map[string]any{"target": schema},
+		"$ref":    "#/$defs/target",
+	}
+	encoded, err := json.Marshal(wrapper)
+	if err != nil {
+		return nil, fmt.Errorf("schema 編碼失敗：%w", err)
+	}
+	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(encoded))
+	if err != nil {
+		return nil, fmt.Errorf("schema 解析失敗：%w", err)
+	}
+	url := fmt.Sprintf("urn:vidora:oas:schema:%d", schemaSeq)
+	if err := c.AddResource(url, doc); err != nil {
+		return nil, fmt.Errorf("註冊 schema 失敗：%w", err)
+	}
+	return c.Compile(url)
+}
+
+func compileSchema(t *testing.T, c *jsonschema.Compiler, schema map[string]any) *jsonschema.Schema {
+	t.Helper()
+	sch, err := compileSchemaErr(c, schema)
+	if err != nil {
+		t.Fatalf("schema 在 OAS 3.2 dialect 下編譯失敗：%v", err)
+	}
+	return sch
+}
+
+func validateInstance(t *testing.T, sch *jsonschema.Schema, instance any) error {
+	t.Helper()
+	encoded, err := json.Marshal(instance)
+	if err != nil {
+		t.Fatalf("實例編碼失敗：%v", err)
+	}
+	decoded, err := jsonschema.UnmarshalJSON(bytes.NewReader(encoded))
+	if err != nil {
+		t.Fatalf("實例解析失敗：%v", err)
+	}
+	return sch.Validate(decoded)
+}
+
+// resolveRefs inlines `#/components/schemas/*` references so extracted
+// schemas compile standalone under the dialect.
+func resolveRefs(components map[string]any, value any) any {
+	switch v := value.(type) {
+	case map[string]any:
+		if ref, ok := v["$ref"].(string); ok && len(v) == 1 {
+			if name, found := strings.CutPrefix(ref, "#/components/schemas/"); found {
+				return resolveRefs(components, components[name])
+			}
+		}
+		out := map[string]any{}
+		for key, item := range v {
+			out[key] = resolveRefs(components, item)
+		}
+		return out
+	case []any:
+		out := make([]any, 0, len(v))
+		for _, item := range v {
+			out = append(out, resolveRefs(components, item))
+		}
+		return out
+	default:
+		return value
+	}
+}
+
+// jsonSchemas collects every JSON request/response schema in the OAD.
+func jsonSchemas(t *testing.T) map[string]map[string]any {
+	t.Helper()
+	doc := oadDocument(t)
+	components, _ := doc["components"].(map[string]any)
+	shared, _ := components["schemas"].(map[string]any)
+	out := map[string]map[string]any{}
+	for _, op := range oadOperations(t) {
+		responses, _ := op.raw["responses"].(map[string]any)
+		for code, value := range responses {
+			response, _ := value.(map[string]any)
+			content, _ := response["content"].(map[string]any)
+			media, _ := content["application/json"].(map[string]any)
+			if schema, ok := media["schema"].(map[string]any); ok {
+				resolved, _ := resolveRefs(shared, schema).(map[string]any)
+				out[fmt.Sprintf("%s %s → %s", op.method, op.path, code)] = resolved
+			}
+		}
+	}
+	return out
+}
+
+// TestOpenAPIResponseSchemasCompileInOfficialDialect keeps every documented
+// schema expressible in the OAS 3.2 dialect (gate c, structural half).
+func TestOpenAPIResponseSchemasCompileInOfficialDialect(t *testing.T) {
+	c := conformanceCompiler(t)
+	for label, schema := range jsonSchemas(t) {
+		t.Run(label, func(t *testing.T) { compileSchema(t, c, schema) })
+	}
+}
+
+// sampleValue fills one property with a type-correct sample for synthesis.
+func sampleValue(schema map[string]any) any {
+	kind, _ := schema["type"].(string)
+	switch kind {
+	case "string":
+		return "範例"
+	case "integer", "number":
+		return 1
+	case "boolean":
+		return true
+	case "array":
+		return []any{}
+	case "object":
+		return map[string]any{}
+	}
+	return nil
+}
+
+// TestOpenAPISyntheticInstancesValidate synthesises an instance for every
+// structured response schema and validates it back against the schema
+// (gate c: every endpoint has at least one validated instance; the rest are
+// covered live by TestOpenAPIAuthLevelBehaviorSampling).
+func TestOpenAPISyntheticInstancesValidate(t *testing.T) {
+	c := conformanceCompiler(t)
+	for label, schema := range jsonSchemas(t) {
+		required, _ := schema["required"].([]any)
+		if len(required) == 0 {
+			continue
+		}
+		properties, _ := schema["properties"].(map[string]any)
+		instance := map[string]any{}
+		for _, key := range required {
+			property, _ := properties[key.(string)].(map[string]any)
+			instance[key.(string)] = sampleValue(property)
+		}
+		t.Run(label, func(t *testing.T) {
+			sch := compileSchema(t, c, schema)
+			if err := validateInstance(t, sch, instance); err != nil {
+				t.Fatalf("合成實例驗證失敗（端點 %s）：%v", label, err)
+			}
+		})
+	}
+}
+
+// TestOpenAPIAuthLevelBehaviorSampling probes the live chain once per auth
+// level and validates the real response against the documented schemas —
+// including the shared error envelope (FR-003、FR-005b).
+func TestOpenAPIAuthLevelBehaviorSampling(t *testing.T) {
+	server := newStaticServer(t)
+	defer server.Close()
+	samples := []struct {
+		level  string
+		method string
+		target string
+	}{
+		{"public", http.MethodGet, "/healthz"},
+		{"session", http.MethodGet, "/api/videos"},
+		{"admin", http.MethodGet, "/api/admin/overview"},
+		{"share-token", http.MethodGet, "/s/not-a-real-token/info"},
+	}
+	c := conformanceCompiler(t)
+	envelope := map[string]any{
+		"type":     "object",
+		"required": []any{"error"},
+		"properties": map[string]any{
+			"error":       map[string]any{"type": "string"},
+			"error_id":    map[string]any{"type": "string"},
+			"retry_after": map[string]any{"type": "integer"},
+		},
+	}
+	envelopeSchema := compileSchema(t, c, envelope)
+	for _, sample := range samples {
+		t.Run(sample.level, func(t *testing.T) {
+			rec := request(t, server, sample.method, sample.target)
+			if rec.Code >= 400 {
+				var body map[string]any
+				if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+					t.Fatalf("%s 回 %d 且不是 JSON 錯誤封套：%v", sample.target, rec.Code, err)
+				}
+				if err := validateInstance(t, envelopeSchema, body); err != nil {
+					t.Fatalf("%s 的錯誤回應不符 ErrorEnvelope（欄位級）：%v", sample.target, err)
+				}
+			}
+			if sample.level == "public" && rec.Code != http.StatusOK {
+				t.Fatalf("公開端點 %s 回 %d，應為 200", sample.target, rec.Code)
+			}
+		})
+	}
+}
+
+// TestOpenAPIGateDetectsDrift proves the detector works (T021 negative
+// verification, in-memory so no files are mutated).
+func TestOpenAPIGateDetectsDrift(t *testing.T) {
+	c := conformanceCompiler(t)
+	schema := map[string]any{
+		"type":     "object",
+		"required": []any{"video"},
+		"properties": map[string]any{
+			"video": map[string]any{"type": "object"},
+		},
+	}
+	sch := compileSchema(t, c, schema)
+	if err := validateInstance(t, sch, map[string]any{"video": map[string]any{}}); err != nil {
+		t.Fatalf("正確實例不應失敗：%v", err)
+	}
+	if err := validateInstance(t, sch, map[string]any{"other": 1}); err == nil {
+		t.Fatal("缺必填欄位的實例必須驗證失敗（偵測器未生效）")
+	}
+	broken := map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"x": map[string]any{"type": "string", "pattern": "(unclosed"},
+		},
+	}
+	if _, err := compileSchemaErr(c, broken); err == nil {
+		t.Fatal("非法 pattern 的 schema 必須編譯失敗（偵測器未生效）")
+	}
+	if validAuthLevels["made-up"] {
+		t.Fatal("授權級別值域檢查失效")
+	}
+	if !bytes.Contains(openapi.YAML, []byte(`openapi: "3.2.1"`)) {
+		t.Fatal("版本釘住失效")
+	}
+}

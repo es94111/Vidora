@@ -12,3 +12,7 @@ node_modules/
 # Vue 遷移工具鏈產物（計畫 3.4）：staging 與發布目錄皆不入版控
 /frontend/.build/
 /static/vue/
+
+# Go 測試與覆蓋率產物
+*.test
+*.out

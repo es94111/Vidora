@@ -1,0 +1,5446 @@
+openapi: "3.2.1"
+info:
+  title: Vidora API
+  version: 1.84.0
+  description: |
+    Vidora 影片媒體平台的 HTTP API 描述文件（OpenAPI Specification v3.2.1）。
+    本文件是 API 形狀的單一事實來源，隨部署於 `GET /openapi.yaml` 公開提供，
+    內容與版本庫檔案逐位元一致。
+
+    - 錯誤封套：JSON 端點的錯誤回應一律符合 ErrorEnvelope
+      （`error` 必備；`error_id` 僅伺服器錯誤；`retry_after` 僅速率限制）。
+    - 授權：各端點的授權級別以 `x-vidora-auth-level` 標註
+      （public／session／admin／share-token）。
+    - 語言：面向讀者的說明文字為繁體中文（zh-TW）。
+  license:
+    name: Proprietary
+    identifier: LicenseRef-Proprietary
+servers:
+  - url: /
+    description: 相對部署位置（自部署實例）
+security:
+  - sessionCookie: []
+tags:
+  - name: auth
+    description: 認證與工作階段（契約 §3）
+  - name: library
+    description: 媒體庫：資料夾、影片、移動（契約 §4）
+  - name: uploads
+    description: 上傳與媒體（契約 §5）
+  - name: captions
+    description: 字幕、修訂與版面（契約 §6）
+  - name: chapters
+    description: 章節（契約 §7）
+  - name: exports
+    description: 匯出與媒體檔（契約 §8）
+  - name: ai
+    description: AI：轉錄、翻譯、提問（契約 §9）
+  - name: jobs
+    description: 工作（jobs）與詞庫（契約 §10）
+  - name: share-public
+    description: 分享：公開路徑 /s/{token}/…（契約 §11）
+  - name: share-admin
+    description: 分享：管理 API（契約 §12）
+  - name: admin
+    description: 管理員 API /api/admin/…（契約 §13）
+  - name: pages
+    description: HTML 頁面路由（最小描述；不計入範例點算）
+  - name: meta
+    description: 全域端點：健康檢查、版本、描述文件（不計入範例點算）
+paths:
+  /healthz:
+    get:
+      operationId: getHealthz
+      summary: 健康檢查
+      description: 負載平衡探活用；程序存活即回 ok。
+      tags: [meta]
+      x-vidora-auth-level: public
+      security: []
+      responses:
+        "200":
+          description: 服務存活
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: { type: string, description: 固定為 "ok"。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /readyz:
+    get:
+      operationId: getReadyz
+      summary: 就緒檢查
+      description: 資料庫等依賴就緒時回 ok。
+      tags: [meta]
+      x-vidora-auth-level: public
+      security: []
+      responses:
+        "200":
+          description: 就緒
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: { type: string, description: 固定為 "ok"。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/app-version:
+    get:
+      operationId: getAppVersion
+      summary: 應用版本與建置識別
+      description: 回報目前部署的版本號與前端資源建置雜湊（revision）。
+      tags: [meta]
+      x-vidora-auth-level: public
+      security: []
+      responses:
+        "200":
+          description: 版本資訊
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [version, revision]
+                properties:
+                  version: { type: string, description: 版本號。 }
+                  revision: { type: string, description: 前端建置識別（含 build commit）。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /openapi.yaml:
+    get:
+      operationId: getOpenAPIDocument
+      summary: API 描述文件（自我描述）
+      description: |
+        逐位元提供內嵌的 OpenAPI Description（單一事實來源）。
+        其他方法回 405（Allow: GET, HEAD）。
+      tags: [meta]
+      x-vidora-auth-level: public
+      security: []
+      responses:
+        "200":
+          description: "OAD 原文（application/yaml；Cache-Control: no-store）"
+          content:
+            application/yaml:
+              schema: { type: string }
+        "405": { $ref: "#/components/responses/MethodNotAllowed" }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /:
+    get:
+      operationId: getPageHome
+      summary: 首頁
+      description: 服務入口 HTML 頁面（前端 shell；授權由使用者端處理）。
+      tags: [pages]
+      x-vidora-auth-level: public
+      security: []
+      responses:
+        "200":
+          description: HTML 頁面
+          content:
+            text/html:
+              schema: { type: string }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /workspace:
+    get:
+      operationId: getPageWorkspace
+      summary: 工作區頁面
+      description: 媒體庫工作區 HTML 頁面（未登入情境由頁面流程處理）。
+      tags: [pages]
+      x-vidora-auth-level: public
+      security: []
+      responses:
+        "200":
+          description: HTML 頁面
+          content:
+            text/html:
+              schema: { type: string }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /workspace/:
+    get:
+      operationId: getPageWorkspaceSlash
+      summary: 工作區頁面（含尾斜線）
+      description: 與 `/workspace` 同頁面；凍結路由含尾斜線變體。
+      tags: [pages]
+      x-vidora-auth-level: public
+      security: []
+      responses:
+        "200":
+          description: HTML 頁面
+          content:
+            text/html:
+              schema: { type: string }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /history:
+    get:
+      operationId: getPageHistory
+      summary: 觀看歷史頁面
+      description: 觀看歷史 HTML 頁面。
+      tags: [pages]
+      x-vidora-auth-level: public
+      security: []
+      responses:
+        "200":
+          description: HTML 頁面
+          content:
+            text/html:
+              schema: { type: string }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /history/:
+    get:
+      operationId: getPageHistorySlash
+      summary: 觀看歷史頁面（含尾斜線）
+      description: 與 `/history` 同頁面；凍結路由含尾斜線變體。
+      tags: [pages]
+      x-vidora-auth-level: public
+      security: []
+      responses:
+        "200":
+          description: HTML 頁面
+          content:
+            text/html:
+              schema: { type: string }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /login:
+    get:
+      operationId: getPageLogin
+      summary: 登入頁
+      description: 登入 shell；Google 登入設定完成後導向驗證頁。
+      tags: [pages]
+      x-vidora-auth-level: public
+      security: []
+      responses:
+        "200":
+          description: HTML 頁面
+          content:
+            text/html:
+              schema: { type: string }
+        "302":
+          description: 導向驗證／挑戰頁
+          headers:
+            Location: { schema: { type: string } }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /login/:
+    get:
+      operationId: getPageLoginSlash
+      summary: 登入頁（含尾斜線）
+      description: 與 `/login` 同頁面；凍結路由含尾斜線變體。
+      tags: [pages]
+      x-vidora-auth-level: public
+      security: []
+      responses:
+        "200":
+          description: HTML 頁面
+          content:
+            text/html:
+              schema: { type: string }
+        "302":
+          description: 導向驗證／挑戰頁
+          headers:
+            Location: { schema: { type: string } }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /admin:
+    get:
+      operationId: getPageAdmin
+      summary: 管理主控台頁面
+      description: 管理主控台 HTML shell（API 層的管理授權另見 admin 功能域）。
+      tags: [pages]
+      x-vidora-auth-level: public
+      security: []
+      responses:
+        "200":
+          description: HTML 頁面
+          content:
+            text/html:
+              schema: { type: string }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /admin/:
+    get:
+      operationId: getPageAdminSlash
+      summary: 管理主控台頁面（含尾斜線）
+      description: 與 `/admin` 同頁面；凍結路由含尾斜線變體。
+      tags: [pages]
+      x-vidora-auth-level: public
+      security: []
+      responses:
+        "200":
+          description: HTML 頁面
+          content:
+            text/html:
+              schema: { type: string }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /auth/google:
+    get:
+      operationId: startGoogleLogin
+      summary: 發起 Google 登入
+      description: |
+        設定 `vidora_oauth_state` cookie 後導向 Google 授權頁
+        （authorization code flow；scope `openid email`）。未設定登入時
+        回 404 HTML 說明頁。
+      tags: [auth]
+      x-vidora-auth-level: public
+      security: [{}, { googleLogin: [] }]
+      responses:
+        "302":
+          description: 導向 Google 授權頁（同時 Set-Cookie `vidora_oauth_state`）
+          headers:
+            Location: { schema: { type: string } }
+            Set-Cookie:
+              description: 每行一個 cookie 值（不含標頭名）；OAuth state cookie。
+              schema: { type: string }
+        "404":
+          description: 登入尚未設定（HTML 說明頁）
+          content:
+            text/html:
+              schema: { type: string }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: startGoogleLoginInteractive
+      summary: 發起 Google 登入（互動式）
+      description: |
+        同 GET；供互動情境（如 Turnstile 驗證後）呼叫，回傳
+        `authorization_url` 供使用者端跳轉。
+      tags: [auth]
+      x-vidora-auth-level: public
+      security: [{}, { googleLogin: [] }]
+      responses:
+        "200":
+          description: 授權網址（使用者端自行跳轉）
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [authorization_url]
+                properties:
+                  authorization_url: { type: string, description: Google 授權頁網址。 }
+        "302":
+          description: 直接導向 Google 授權頁
+          headers:
+            Location: { schema: { type: string } }
+        "404":
+          description: 登入尚未設定（HTML 說明頁）
+          content:
+            text/html:
+              schema: { type: string }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /auth/callback:
+    get:
+      operationId: googleLoginCallback
+      summary: Google 登入回呼
+      description: |
+        Google 重導回呼；驗證 state 後以 `Set-Cookie` 建立
+        `vidora_session` 並清除 `vidora_oauth_state`，導向 `/workspace`。
+      tags: [auth]
+      x-vidora-auth-level: public
+      security: [{}, { googleLogin: [] }]
+      parameters:
+        - { name: code, in: query, required: false, schema: { type: string }, description: Google 授權碼。 }
+        - { name: state, in: query, required: false, schema: { type: string }, description: OAuth state（與 cookie 比對）。 }
+      responses:
+        "302":
+          description: 登入成功（Set-Cookie `vidora_session`）
+          headers:
+            Location: { schema: { type: string } }
+            Set-Cookie:
+              description: |
+                每行一個 cookie 值（不含標頭名）。建立 `vidora_session`
+                （HttpOnly、SameSite=Lax），並清除 `vidora_oauth_state`。
+              schema: { type: string }
+        "403":
+          description: 未獲授權（HTML 錯誤頁；state 不符或帳號未納入部署白名單）
+          content:
+            text/html:
+              schema: { type: string }
+        "502":
+          description: Google 登入失敗（HTML 錯誤頁）
+          content:
+            text/html:
+              schema: { type: string }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /auth/logout:
+    post:
+      operationId: logout
+      summary: 登出
+      description: |
+        撤銷目前工作階段（或帳號全部工作階段）並一律清除
+        `vidora_session` cookie。
+      tags: [auth]
+      x-vidora-auth-level: public
+      security: []
+      responses:
+        "200":
+          description: 已登出（並 Set-Cookie 清除 `vidora_session`）
+          headers:
+            Set-Cookie:
+              description: 每行一個 cookie 值；Max-Age=0 清除 `vidora_session`。
+              schema: { type: string }
+        "405": { $ref: "#/components/responses/MethodNotAllowed" }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /media/{videoId}:
+    get:
+      operationId: streamMediaOriginal
+      summary: 串流原始媒體檔
+      description: |
+        以 HTTP Range 位元組範圍串流原始媒體（200 完整、206 單一範圍部分
+        內容、416 範圍不符）。伺服器僅支援單一範圍請求。`?download=1`
+        以附件下載。限擁有人可讀。
+      tags: [uploads]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+        - { name: download, in: query, required: false, schema: { type: string, enum: ["1"] }, description: 加 `download=1` 以下載方式回應。 }
+        - { name: Range, in: header, required: false, schema: { type: string, pattern: "^bytes=" }, description: 位元組範圍（僅單一範圍）。 }
+      responses:
+        "200":
+          description: 完整媒體內容（Content-Type 依儲存的媒體類型）
+          content:
+            video/mp4: {}
+            application/octet-stream: {}
+        "206":
+          description: 部分內容（單一範圍）
+          headers:
+            Content-Range:
+              required: true
+              schema: { type: string, pattern: "^bytes \\d+-\\d+/\\d+$" }
+          content:
+            video/mp4: {}
+            application/octet-stream: {}
+        "404":
+          description: 找不到影片檔案（ErrorEnvelope）
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "416":
+          description: 範圍不符
+          headers:
+            Content-Range:
+              required: true
+              schema: { type: string, pattern: "^bytes \\*/\\d+$" }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /media/{videoId}/playback/{sourceId}.webm:
+    get:
+      operationId: streamMediaPlayback
+      summary: 串流 WebM 轉製檔
+      description: |
+        串流衍生的 WebM 播放檔（200／206 Range）。來源已變更時 409；
+        轉製中 202（狀態 JSON）、失敗 503（狀態 JSON）。限擁有人可讀。
+      tags: [uploads]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+        - { name: sourceId, in: path, required: true, schema: { type: string, pattern: "^[0-9a-f]{64}$" }, description: 來源雜湊 ID（64 位元十六進位）。 }
+        - { name: Range, in: header, required: false, schema: { type: string, pattern: "^bytes=" }, description: 位元組範圍（僅單一範圍）。 }
+      responses:
+        "200":
+          description: 完整 WebM 內容
+          content:
+            video/webm: {}
+        "202":
+          description: 轉製中（狀態 JSON）
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [playback]
+                properties:
+                  playback: { type: object, description: 衍生檔狀態。 }
+        "206":
+          description: 部分內容（單一範圍）
+          headers:
+            Content-Range:
+              required: true
+              schema: { type: string }
+          content:
+            video/webm: {}
+        "404": { $ref: "#/components/responses/Error" }
+        "409":
+          description: 影片來源已變更（ErrorEnvelope）
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "416":
+          description: 範圍不符
+          headers:
+            Content-Range:
+              required: true
+              schema: { type: string }
+        "503":
+          description: 轉製失敗（狀態 JSON）
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [playback]
+                properties:
+                  playback: { type: object, description: 衍生檔狀態（failed）。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /media/{videoId}/storyboards/{sourceId}.jpg:
+    get:
+      operationId: streamMediaStoryboard
+      summary: 串流故事板圖
+      description: |
+        串流懸停預覽的故事板拼圖（200／206 Range）；必要時即時產生。
+        來源已變更時 409、轉製中 202（狀態 JSON）。限擁有人可讀。
+      tags: [uploads]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+        - { name: sourceId, in: path, required: true, schema: { type: string, pattern: "^[0-9a-f]{64}$" }, description: 來源雜湊 ID。 }
+        - { name: Range, in: header, required: false, schema: { type: string, pattern: "^bytes=" }, description: 位元組範圍（僅單一範圍）。 }
+      responses:
+        "200":
+          description: 圖片內容
+          content:
+            image/jpeg: {}
+        "202":
+          description: 產生中（狀態 JSON）
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [storyboard]
+                properties:
+                  storyboard: { type: object, description: 故事板狀態。 }
+        "206":
+          description: 部分內容（單一範圍）
+          headers:
+            Content-Range:
+              required: true
+              schema: { type: string }
+          content:
+            image/jpeg: {}
+        "404": { $ref: "#/components/responses/Error" }
+        "409":
+          description: 影片來源已變更（ErrorEnvelope）
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+
+# @@APPEND@@
+  /api/admin/keys:
+    get:
+      operationId: adminListKeys
+      summary: 金鑰清單
+      description: 列出 API 金鑰設定。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: 金鑰清單
+          content:
+            application/json:
+              schema: { type: object, description: 清單資料（items）。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: adminCreateKey
+      summary: 新增金鑰
+      description: 新增 API 金鑰設定。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: 金鑰設定。 }
+      responses:
+        "200":
+          description: 操作結果
+          content:
+            application/json:
+              schema: { type: object, description: 操作結果。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/admin/keys/{keyId}:
+    put:
+      operationId: adminUpdateKey
+      summary: 更新金鑰
+      description: 更新 API 金鑰設定。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: keyId, in: path, required: true, schema: { type: string }, description: 金鑰 ID。 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: 更新內容。 }
+      responses:
+        "200":
+          description: 操作結果
+          content:
+            application/json:
+              schema: { type: object, description: 操作結果。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: adminDeleteKey
+      summary: 刪除金鑰
+      description: 刪除 API 金鑰設定。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: keyId, in: path, required: true, schema: { type: string }, description: 金鑰 ID。 }
+      responses:
+        "200":
+          description: 操作結果
+          content:
+            application/json:
+              schema: { type: object, description: 操作結果。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/admin/backups:
+    get:
+      operationId: adminListBackups
+      summary: 備份清單
+      description: 列出備份。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: 備份清單
+          content:
+            application/json:
+              schema: { type: object, description: 清單資料（items）。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: adminCreateBackup
+      summary: 建立備份
+      description: 建立新備份。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: 備份選項。 }
+      responses:
+        "200":
+          description: 操作結果
+          content:
+            application/json:
+              schema: { type: object, description: 操作結果。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/admin/backups/upload:
+    post:
+      operationId: adminUploadBackup
+      summary: 上傳備份
+      description: 以原始二進位請求體上傳備份檔。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      requestBody:
+        required: true
+        content:
+          application/octet-stream: {}
+          application/x-tar: {}
+          application/vnd.vidora.backup: {}
+      responses:
+        "200":
+          description: 操作結果
+          content:
+            application/json:
+              schema: { type: object, description: 操作結果。 }
+        "415": { $ref: "#/components/responses/Error" }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/admin/backups/{backupId}/download:
+    get:
+      operationId: adminDownloadBackup
+      summary: 下載備份
+      description: 下載備份檔（二進位內容）。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: backupId, in: path, required: true, schema: { type: string }, description: 備份 ID。 }
+      responses:
+        "200":
+          description: 備份內容
+          content:
+            application/octet-stream: {}
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/admin/backups/{backupId}/{action}:
+    post:
+      operationId: adminActOnBackup
+      summary: 備份操作
+      description: 驗證（`validate`）或還原（`restore`）備份。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: backupId, in: path, required: true, schema: { type: string }, description: 備份 ID。 }
+        - { name: action, in: path, required: true, schema: { type: string, enum: [validate, restore] }, description: 操作類型。 }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, description: 操作選項。 }
+      responses:
+        "200":
+          description: 操作結果
+          content:
+            application/json:
+              schema: { type: object, description: 操作結果。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/admin/backups/{backupId}:
+    delete:
+      operationId: adminDeleteBackup
+      summary: 刪除備份
+      description: 刪除備份。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: backupId, in: path, required: true, schema: { type: string }, description: 備份 ID。 }
+      responses:
+        "200":
+          description: 操作結果
+          content:
+            application/json:
+              schema: { type: object, description: 操作結果。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/admin/backups/settings:
+    get:
+      operationId: adminGetBackupSettings
+      summary: 備份設定
+      description: 讀取備份設定。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: 設定內容
+          content:
+            application/json:
+              schema: { type: object, description: 設定內容。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+    put:
+      operationId: adminUpdateBackupSettings
+      summary: 更新備份設定
+      description: 更新備份設定。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: 更新內容。 }
+      responses:
+        "200":
+          description: 操作結果
+          content:
+            application/json:
+              schema: { type: object, description: 操作結果。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/admin/pricing:
+    get:
+      operationId: adminListPricing
+      summary: 價格清單
+      description: 列出價格設定。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: 價格清單
+          content:
+            application/json:
+              schema: { type: object, description: 清單資料（items）。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: adminCreatePricing
+      summary: 新增價格
+      description: 新增價格設定。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: 價格設定。 }
+      responses:
+        "200":
+          description: 操作結果
+          content:
+            application/json:
+              schema: { type: object, description: 操作結果。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/admin/pricing/catalog:
+    get:
+      operationId: adminGetPricingCatalog
+      summary: 價格目錄
+      description: 讀取價格目錄。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: 目錄內容
+          content:
+            application/json:
+              schema: { type: object, description: 目錄內容。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/admin/pricing/sync:
+    post:
+      operationId: adminSyncPricing
+      summary: 同步價格
+      description: 同步外部價格資料。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: 同步選項。 }
+      responses:
+        "200":
+          description: 操作結果
+          content:
+            application/json:
+              schema: { type: object, description: 操作結果。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/admin/pricing/{pricingId}:
+    put:
+      operationId: adminUpdatePricing
+      summary: 更新價格
+      description: 更新價格設定。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: pricingId, in: path, required: true, schema: { type: string }, description: 價格 ID。 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: 更新內容。 }
+      responses:
+        "200":
+          description: 操作結果
+          content:
+            application/json:
+              schema: { type: object, description: 操作結果。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: adminDeletePricing
+      summary: 刪除價格
+      description: 刪除價格設定。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: pricingId, in: path, required: true, schema: { type: string }, description: 價格 ID。 }
+      responses:
+        "200":
+          description: 操作結果
+          content:
+            application/json:
+              schema: { type: object, description: 操作結果。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/admin/budgets:
+    get:
+      operationId: adminGetBudgets
+      summary: 預算設定
+      description: 讀取預算設定。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: 預算內容
+          content:
+            application/json:
+              schema: { type: object, description: 預算內容。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+    put:
+      operationId: adminUpdateBudgets
+      summary: 更新預算設定
+      description: 更新預算設定。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: 更新內容。 }
+      responses:
+        "200":
+          description: 操作結果
+          content:
+            application/json:
+              schema: { type: object, description: 操作結果。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/admin/feedback:
+    get:
+      operationId: adminListFeedback
+      summary: 問題回報清單
+      description: 列出使用者問題回報。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: 回報清單
+          content:
+            application/json:
+              schema: { type: object, description: 清單資料（items）。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/admin/updates:
+    get:
+      operationId: adminGetUpdates
+      summary: 更新狀態
+      description: 讀取系統更新狀態。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: 更新狀態
+          content:
+            application/json:
+              schema: { type: object, description: 更新狀態。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/admin/updates/check:
+    post:
+      operationId: adminCheckUpdates
+      summary: 檢查更新
+      description: 檢查可用更新。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, description: 檢查選項。 }
+      responses:
+        "200":
+          description: 操作結果
+          content:
+            application/json:
+              schema: { type: object, description: 操作結果。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/admin/updates/install:
+    post:
+      operationId: adminInstallUpdates
+      summary: 安裝更新
+      description: 安裝可用更新。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, description: 安裝選項。 }
+      responses:
+        "200":
+          description: 操作結果
+          content:
+            application/json:
+              schema: { type: object, description: 操作結果。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/admin/activity:
+    get:
+      operationId: adminGetActivity
+      summary: 觀看活動（全管限定）
+      description: 讀取觀看活動匯總（僅全管帳號；角色不足回 403）。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: 活動資料
+          content:
+            application/json:
+              schema: { type: object, description: 活動資料（items）。 }
+        "403": { $ref: "#/components/responses/Error" }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/admin/export/activity:
+    get:
+      operationId: adminExportActivity
+      summary: 匯出觀看活動（全管限定）
+      description: 匯出觀看活動 CSV（僅全管帳號）。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: CSV 內容
+          content:
+            text/csv:
+              schema: { type: string }
+        "403": { $ref: "#/components/responses/Error" }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/admin/activity/watch/{videoId}/events:
+    get:
+      operationId: adminGetWatchEvents
+      summary: 影片觀看事件（全管限定）
+      description: 讀取單一影片的觀看事件（僅全管帳號）。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+      responses:
+        "200":
+          description: 事件資料
+          content:
+            application/json:
+              schema: { type: object, description: 事件資料（items）。 }
+        "403": { $ref: "#/components/responses/Error" }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/admin/export/{kind}:
+    get:
+      operationId: adminExportCSV
+      summary: 匯出 CSV
+      description: 匯出紀錄 CSV（`usage`／`errors`／`audit`）。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: kind, in: path, required: true, schema: { type: string, enum: [usage, errors, audit] }, description: 匯出類型。 }
+      responses:
+        "200":
+          description: CSV 內容
+          content:
+            text/csv:
+              schema: { type: string }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/admin/retention:
+    get:
+      operationId: adminGetRetention
+      summary: 保留設定
+      description: 讀取資料保留設定。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: 設定內容
+          content:
+            application/json:
+              schema: { type: object, description: 設定內容。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+    put:
+      operationId: adminUpdateRetention
+      summary: 更新保留設定
+      description: 更新資料保留設定。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: 更新內容。 }
+      responses:
+        "200":
+          description: 操作結果
+          content:
+            application/json:
+              schema: { type: object, description: 操作結果。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/admin/retention/cleanup:
+    post:
+      operationId: adminRetentionCleanup
+      summary: 執行保留清理
+      description: 依保留設定清除過期資料。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, description: 清理選項。 }
+      responses:
+        "200":
+          description: 操作結果
+          content:
+            application/json:
+              schema: { type: object, description: 操作結果。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/admin/alerts/settings:
+    get:
+      operationId: adminGetAlertSettings
+      summary: 警示設定
+      description: 讀取警示設定。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: 設定內容
+          content:
+            application/json:
+              schema: { type: object, description: 設定內容。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+    put:
+      operationId: adminUpdateAlertSettings
+      summary: 更新警示設定
+      description: 更新警示設定。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: 更新內容。 }
+      responses:
+        "200":
+          description: 操作結果
+          content:
+            application/json:
+              schema: { type: object, description: 操作結果。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/admin/login-rate-limit:
+    get:
+      operationId: adminGetLoginRateLimit
+      summary: 登入限流設定
+      description: 讀取登入限流設定。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: 設定內容
+          content:
+            application/json:
+              schema: { type: object, description: 設定內容。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+    put:
+      operationId: adminUpdateLoginRateLimit
+      summary: 更新登入限流設定
+      description: 更新登入限流設定。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: 更新內容。 }
+      responses:
+        "200":
+          description: 操作結果
+          content:
+            application/json:
+              schema: { type: object, description: 操作結果。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/admin/api-rate-limits:
+    get:
+      operationId: adminGetAPIRateLimits
+      summary: API 限流設定
+      description: 讀取 API 限流設定。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: 設定內容
+          content:
+            application/json:
+              schema: { type: object, description: 設定內容。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+    put:
+      operationId: adminUpdateAPIRateLimits
+      summary: 更新 API 限流設定
+      description: 更新 API 限流設定。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: 更新內容。 }
+      responses:
+        "200":
+          description: 操作結果
+          content:
+            application/json:
+              schema: { type: object, description: 操作結果。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/admin/transcription-retries:
+    get:
+      operationId: adminGetTranscriptionRetries
+      summary: 轉錄重試設定
+      description: 讀取轉錄重試設定。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: 設定內容
+          content:
+            application/json:
+              schema: { type: object, description: 設定內容。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+    put:
+      operationId: adminUpdateTranscriptionRetries
+      summary: 更新轉錄重試設定
+      description: 更新轉錄重試設定。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: 更新內容。 }
+      responses:
+        "200":
+          description: 操作結果
+          content:
+            application/json:
+              schema: { type: object, description: 操作結果。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/admin/web-search:
+    get:
+      operationId: adminGetWebSearch
+      summary: 網路搜尋設定
+      description: 讀取網路搜尋設定。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: 設定內容
+          content:
+            application/json:
+              schema: { type: object, description: 設定內容。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+    put:
+      operationId: adminUpdateWebSearch
+      summary: 更新網路搜尋設定
+      description: 更新網路搜尋設定。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: 更新內容。 }
+      responses:
+        "200":
+          description: 操作結果
+          content:
+            application/json:
+              schema: { type: object, description: 操作結果。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/admin/gdrive:
+    get:
+      operationId: adminGetGDrive
+      summary: Google Drive 設定
+      description: 讀取 Google Drive 備援設定與狀態。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: 設定內容
+          content:
+            application/json:
+              schema: { type: object, description: 設定內容。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/admin/gdrive/callback:
+    get:
+      operationId: adminGDriveCallback
+      summary: Google Drive 授權回呼
+      description: Google Drive OAuth 回呼（302 回設定頁）。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      responses:
+        "302":
+          description: 導回設定頁
+          headers:
+            Location: { schema: { type: string } }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/admin/gdrive/{action}:
+    post:
+      operationId: adminGDriveAction
+      summary: Google Drive 操作
+      description: 連線（`connect`）、中斷（`disconnect`）或同步（`sync`）Google Drive。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: action, in: path, required: true, schema: { type: string, enum: [connect, disconnect, sync] }, description: 操作類型。 }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, description: 操作選項。 }
+      responses:
+        "200":
+          description: 操作結果
+          content:
+            application/json:
+              schema: { type: object, description: 操作結果。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/admin/overview:
+    get:
+      operationId: adminGetOverview
+      summary: 管理總覽
+      description: 管理主控台總覽資料（需管理角色；唯讀角色內容經遮蔽）。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: 總覽資料
+          content:
+            application/json:
+              schema: { type: object, description: 總覽資料。 }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/admin/users:
+    get:
+      operationId: adminListUsers
+      summary: 使用者清單
+      description: 列出帳號與裝置概況。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: 使用者清單
+          content:
+            application/json:
+              schema: { type: object, description: 清單資料（items）。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: adminCreateUser
+      summary: 新增使用者
+      description: 新增受管理的使用者設定。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: 使用者設定。 }
+      responses:
+        "200":
+          description: 操作結果
+          content:
+            application/json:
+              schema: { type: object, description: 操作結果。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/admin/users/{email}:
+    put:
+      operationId: adminUpdateUser
+      summary: 更新使用者
+      description: 更新使用者設定（環境白名單帳號受保護）。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: email, in: path, required: true, schema: { type: string }, description: 使用者信箱。 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: 更新內容。 }
+      responses:
+        "200":
+          description: 操作結果
+          content:
+            application/json:
+              schema: { type: object, description: 操作結果。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/admin/users/{email}/shares:
+    get:
+      operationId: adminListUserShares
+      summary: 使用者分享清單
+      description: 列出該使用者建立的分享連結。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: email, in: path, required: true, schema: { type: string }, description: 使用者信箱。 }
+      responses:
+        "200":
+          description: 分享清單
+          content:
+            application/json:
+              schema: { type: object, description: 清單資料（items）。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/admin/users/{email}/shares/{shareId}/revoke:
+    post:
+      operationId: adminRevokeUserShare
+      summary: 撤銷使用者分享
+      description: 撤銷該使用者的指定分享連結。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: email, in: path, required: true, schema: { type: string }, description: 使用者信箱。 }
+        - { name: shareId, in: path, required: true, schema: { type: string }, description: 分享連結 ID。 }
+      responses:
+        "200":
+          description: 操作結果
+          content:
+            application/json:
+              schema: { type: object, description: 操作結果。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/admin/users/{email}/revoke-sessions:
+    post:
+      operationId: adminRevokeUserSessions
+      summary: 撤銷使用者工作階段
+      description: 撤銷該使用者的全部工作階段。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: email, in: path, required: true, schema: { type: string }, description: 使用者信箱。 }
+      responses:
+        "200":
+          description: 操作結果
+          content:
+            application/json:
+              schema: { type: object, description: 操作結果。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/admin/membership/settings:
+    get:
+      operationId: adminGetMembershipSettings
+      summary: 成員資格設定
+      description: 讀取成員資格（白名單）設定。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: 設定內容
+          content:
+            application/json:
+              schema: { type: object, description: 設定內容。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: adminUpdateMembershipSettings
+      summary: 更新成員資格設定
+      description: 更新成員資格（白名單）設定。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: 更新內容。 }
+      responses:
+        "200":
+          description: 操作結果
+          content:
+            application/json:
+              schema: { type: object, description: 操作結果。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/admin/services:
+    get:
+      operationId: adminListServices
+      summary: AI 服務清單
+      description: 列出 AI 服務組態。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: 服務清單
+          content:
+            application/json:
+              schema: { type: object, description: 清單資料（items）。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: adminCreateService
+      summary: 新增 AI 服務
+      description: 新增 AI 服務組態。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: 服務組態。 }
+      responses:
+        "200":
+          description: 操作結果
+          content:
+            application/json:
+              schema: { type: object, description: 操作結果。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/admin/services/models:
+    post:
+      operationId: adminRefreshServiceModels
+      summary: 同步服務模型清單
+      description: 重新抓取服務可用模型清單。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: 目標服務。 }
+      responses:
+        "200":
+          description: 操作結果
+          content:
+            application/json:
+              schema: { type: object, description: 操作結果。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/admin/services/{serviceId}:
+    put:
+      operationId: adminUpdateService
+      summary: 更新 AI 服務
+      description: 更新 AI 服務組態。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: serviceId, in: path, required: true, schema: { type: string }, description: 服務 ID。 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: 更新內容。 }
+      responses:
+        "200":
+          description: 操作結果
+          content:
+            application/json:
+              schema: { type: object, description: 操作結果。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: adminDeleteService
+      summary: 刪除 AI 服務
+      description: 刪除 AI 服務組態。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: serviceId, in: path, required: true, schema: { type: string }, description: 服務 ID。 }
+      responses:
+        "200":
+          description: 操作結果
+          content:
+            application/json:
+              schema: { type: object, description: 操作結果。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/admin/services/{serviceId}/test:
+    post:
+      operationId: adminTestService
+      summary: 測試 AI 服務
+      description: 送出測試請求驗證服務組態。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: serviceId, in: path, required: true, schema: { type: string }, description: 服務 ID。 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: 測試內容。 }
+      responses:
+        "200":
+          description: 測試結果
+          content:
+            application/json:
+              schema: { type: object, description: 測試結果。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/admin/services/{serviceId}/test-transcription:
+    post:
+      operationId: adminTestTranscription
+      summary: 測試轉錄服務
+      description: 以音訊樣本測試轉錄服務（原始二進位請求體）。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: serviceId, in: path, required: true, schema: { type: string }, description: 服務 ID。 }
+      requestBody:
+        required: true
+        content:
+          application/octet-stream: {}
+      responses:
+        "200":
+          description: 測試結果
+          content:
+            application/json:
+              schema: { type: object, description: 測試結果。 }
+        "415": { $ref: "#/components/responses/Error" }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/admin/model-limits:
+    get:
+      operationId: adminGetModelLimits
+      summary: 模型限額目錄
+      description: 讀取模型限額（RPM／TPM／RPD）結構化目錄。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: 限額目錄
+          content:
+            application/json:
+              schema: { type: object, description: 限額目錄。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+    put:
+      operationId: adminUpdateModelLimits
+      summary: 更新模型限額目錄
+      description: 更新模型限額目錄（較大的請求體上限）。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: 限額目錄。 }
+      responses:
+        "200":
+          description: 操作結果
+          content:
+            application/json:
+              schema: { type: object, description: 操作結果。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/admin/usage:
+    get:
+      operationId: adminGetUsage
+      summary: 用量統計
+      description: 讀取用量統計。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: 用量資料
+          content:
+            application/json:
+              schema: { type: object, description: 用量資料（items）。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/admin/errors:
+    get:
+      operationId: adminListErrors
+      summary: 錯誤紀錄
+      description: 列出服務錯誤紀錄。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: 錯誤清單
+          content:
+            application/json:
+              schema: { type: object, description: 清單資料（items）。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/admin/errors/{errorId}:
+    put:
+      operationId: adminUpdateError
+      summary: 更新錯誤紀錄
+      description: 更新錯誤紀錄（如標記處理）。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: errorId, in: path, required: true, schema: { type: string }, description: 錯誤 ID。 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: 更新內容。 }
+      responses:
+        "200":
+          description: 操作結果
+          content:
+            application/json:
+              schema: { type: object, description: 操作結果。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/admin/audit:
+    get:
+      operationId: adminGetAudit
+      summary: 稽核紀錄
+      description: 讀取管理稽核紀錄。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: 稽核清單
+          content:
+            application/json:
+              schema: { type: object, description: 清單資料（items）。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/admin/jobs:
+    get:
+      operationId: adminListJobs
+      summary: 工作管理清單
+      description: 列出全部背景工作。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: 工作清單
+          content:
+            application/json:
+              schema: { type: object, description: 清單資料（items）。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/admin/jobs/{jobId}/logs:
+    get:
+      operationId: adminGetJobLogs
+      summary: 工作紀錄（管理）
+      description: 讀取工作事件紀錄（管理視角）。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: jobId, in: path, required: true, schema: { type: string }, description: 工作 ID。 }
+      responses:
+        "200":
+          description: 工作與事件
+          content:
+            application/json:
+              schema: { type: object, description: 工作與事件資料。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/admin/jobs/{jobId}/{action}:
+    post:
+      operationId: adminActOnJob
+      summary: 工作操作（管理）
+      description: 重試（`retry`）或取消（`cancel`）工作。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: jobId, in: path, required: true, schema: { type: string }, description: 工作 ID。 }
+        - { name: action, in: path, required: true, schema: { type: string, enum: [retry, cancel] }, description: 操作類型。 }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, description: 操作選項。 }
+      responses:
+        "200":
+          description: 操作結果
+          content:
+            application/json:
+              schema: { type: object, description: 操作結果。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/admin/health:
+    get:
+      operationId: adminGetHealth
+      summary: 系統健康
+      description: 讀取系統健康資訊。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: 健康資訊
+          content:
+            application/json:
+              example: { status: "ok", uptime_seconds: 42 }
+              schema: { type: object, description: 健康資訊。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/admin/alerts:
+    get:
+      operationId: adminListAlerts
+      summary: 警示清單
+      description: 列出警示。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: 警示清單
+          content:
+            application/json:
+              schema: { type: object, description: 清單資料（items）。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/admin/alerts/{alertId}:
+    put:
+      operationId: adminAckAlert
+      summary: 確認警示
+      description: 確認（ack）單一警示。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: alertId, in: path, required: true, schema: { type: string }, description: 警示 ID。 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: 確認內容。 }
+      responses:
+        "200":
+          description: 操作結果
+          content:
+            application/json:
+              schema: { type: object, description: 操作結果。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/admin/costs:
+    get:
+      operationId: adminGetCosts
+      summary: 成本統計
+      description: 讀取成本統計。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: 成本資料
+          content:
+            application/json:
+              schema: { type: object, description: 成本資料（items）。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/admin/quality:
+    get:
+      operationId: adminGetQuality
+      summary: 品質指標
+      description: 讀取品質指標。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: 品質資料
+          content:
+            application/json:
+              schema: { type: object, description: 品質資料。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /s/{token}/ai:
+    get:
+      operationId: getShareHistory
+      summary: 分享對話歷史
+      description: 讀取分享訪客的 AI 對話歷史與記憶。
+      tags: [share-public]
+      x-vidora-auth-level: share-token
+      security: []
+      parameters:
+        - { name: token, in: path, required: true, schema: { type: string }, description: 分享權杖。 }
+      responses:
+        "200":
+          description: 對話歷史
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [messages, deleted, memory]
+                properties:
+                  messages: { type: array, items: { type: object }, description: 對話訊息列。 }
+                  deleted: { type: integer, description: 本次刪除筆數（讀取恆為 0）。 }
+                  memory: { type: object, description: 記憶狀態。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: clearShareHistory
+      summary: 清除分享對話
+      description: 清除分享訪客的 AI 對話歷史。
+      tags: [share-public]
+      x-vidora-auth-level: share-token
+      security: []
+      parameters:
+        - { name: token, in: path, required: true, schema: { type: string }, description: 分享權杖。 }
+      responses:
+        "200":
+          description: 已清除
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [messages, deleted, memory]
+                properties:
+                  messages: { type: array, items: { type: object }, description: 清除後（空）。 }
+                  deleted: { type: integer, description: 刪除筆數。 }
+                  memory: { type: object, description: 記憶狀態。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: askShare
+      summary: 分享 AI 提問
+      description: 分享訪客對影片提問並取得回答。
+      tags: [share-public]
+      x-vidora-auth-level: share-token
+      security: []
+      parameters:
+        - { name: token, in: path, required: true, schema: { type: string }, description: 分享權杖。 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: 提問內容。 }
+      responses:
+        "200":
+          description: 回答
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [answer, cancelled, messages]
+                properties:
+                  answer: { type: string, description: 回答文字。 }
+                  sources: { type: array, items: { type: object }, description: 內容來源。 }
+                  web_sources: { type: array, items: { type: object }, description: 網路來源。 }
+                  citations: { type: array, items: { type: object }, description: 引用。 }
+                  suggestions: { type: array, items: { type: string }, description: 追問建議。 }
+                  notice: { type: string, description: 附註。 }
+                  cancelled: { type: boolean, description: 是否已取消。 }
+                  messages: { type: array, items: { type: object }, description: 對話訊息。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /s/{token}/ai/stop:
+    post:
+      operationId: stopShareAsk
+      summary: 停止分享 AI 生成
+      description: 停止進行中的分享 AI 生成。
+      tags: [share-public]
+      x-vidora-auth-level: share-token
+      security: []
+      parameters:
+        - { name: token, in: path, required: true, schema: { type: string }, description: 分享權杖。 }
+      responses:
+        "200":
+          description: 停止結果
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [cancelled]
+                properties:
+                  cancelled: { type: boolean, description: 是否成功停止。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /s/{token}/videos/{videoId}/ai:
+    get:
+      operationId: getShareVideoHistory
+      summary: 分享影片對話歷史
+      description: 讀取資料夾分享中單一影片的 AI 對話歷史。
+      tags: [share-public]
+      x-vidora-auth-level: share-token
+      security: []
+      parameters:
+        - { name: token, in: path, required: true, schema: { type: string }, description: 分享權杖。 }
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+      responses:
+        "200":
+          description: 對話歷史
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [messages, deleted, memory]
+                properties:
+                  messages: { type: array, items: { type: object }, description: 對話訊息列。 }
+                  deleted: { type: integer, description: 本次刪除筆數。 }
+                  memory: { type: object, description: 記憶狀態。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: clearShareVideoHistory
+      summary: 清除分享影片對話
+      description: 清除資料夾分享中單一影片的 AI 對話歷史。
+      tags: [share-public]
+      x-vidora-auth-level: share-token
+      security: []
+      parameters:
+        - { name: token, in: path, required: true, schema: { type: string }, description: 分享權杖。 }
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+      responses:
+        "200":
+          description: 已清除
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [messages, deleted, memory]
+                properties:
+                  messages: { type: array, items: { type: object }, description: 清除後（空）。 }
+                  deleted: { type: integer, description: 刪除筆數。 }
+                  memory: { type: object, description: 記憶狀態。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: askShareVideo
+      summary: 分享影片 AI 提問
+      description: 對資料夾分享中的單一影片提問。
+      tags: [share-public]
+      x-vidora-auth-level: share-token
+      security: []
+      parameters:
+        - { name: token, in: path, required: true, schema: { type: string }, description: 分享權杖。 }
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: 提問內容。 }
+      responses:
+        "200":
+          description: 回答
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [answer, cancelled, messages]
+                properties:
+                  answer: { type: string, description: 回答文字。 }
+                  sources: { type: array, items: { type: object }, description: 內容來源。 }
+                  web_sources: { type: array, items: { type: object }, description: 網路來源。 }
+                  citations: { type: array, items: { type: object }, description: 引用。 }
+                  suggestions: { type: array, items: { type: string }, description: 追問建議。 }
+                  notice: { type: string, description: 附註。 }
+                  cancelled: { type: boolean, description: 是否已取消。 }
+                  messages: { type: array, items: { type: object }, description: 對話訊息。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /s/{token}/videos/{videoId}/ai/stop:
+    post:
+      operationId: stopShareVideoAsk
+      summary: 停止分享影片 AI 生成
+      description: 停止進行中的影片 AI 生成。
+      tags: [share-public]
+      x-vidora-auth-level: share-token
+      security: []
+      parameters:
+        - { name: token, in: path, required: true, schema: { type: string }, description: 分享權杖。 }
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+      responses:
+        "200":
+          description: 停止結果
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [cancelled]
+                properties:
+                  cancelled: { type: boolean, description: 是否成功停止。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /s/{token}/videos/{videoId}:
+    get:
+      operationId: getShareVideo
+      summary: 分享影片梭視
+      description: 讀取資料夾分享中單一影片的梭視資料。
+      tags: [share-public]
+      x-vidora-auth-level: share-token
+      security: []
+      parameters:
+        - { name: token, in: path, required: true, schema: { type: string }, description: 分享權杖。 }
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+      responses:
+        "200":
+          description: 梭視資料
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [view]
+                properties:
+                  view: { type: object, description: 梭視資料。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /s/{token}/videos/{videoId}/media:
+    get:
+      operationId: streamShareMedia
+      summary: 串流分享媒體
+      description: 串流分享影片的媒體內容（200／206 單一範圍 Range）。
+      tags: [share-public]
+      x-vidora-auth-level: share-token
+      security: []
+      parameters:
+        - { name: token, in: path, required: true, schema: { type: string }, description: 分享權杖。 }
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+        - { name: Range, in: header, required: false, schema: { type: string, pattern: "^bytes=" }, description: 位元組範圍（僅單一範圍）。 }
+      responses:
+        "200":
+          description: 完整媒體內容
+          content:
+            video/mp4: {}
+            application/octet-stream: {}
+        "206":
+          description: 部分內容（單一範圍）
+          headers:
+            Content-Range:
+              required: true
+              schema: { type: string }
+          content:
+            video/mp4: {}
+            application/octet-stream: {}
+        "404": { $ref: "#/components/responses/Error" }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /s/{token}/videos/{videoId}/playback:
+    get:
+      operationId: getSharePlayback
+      summary: 分享播放衍生檔
+      description: 讀取分享影片的 WebM 衍生檔（202 轉製中、503 失敗）。
+      tags: [share-public]
+      x-vidora-auth-level: share-token
+      security: []
+      parameters:
+        - { name: token, in: path, required: true, schema: { type: string }, description: 分享權杖。 }
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+      responses:
+        "200":
+          description: 狀態
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [playback]
+                properties:
+                  playback: { type: object, description: 衍生檔狀態。 }
+        "202":
+          description: 轉製中
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [playback]
+                properties:
+                  playback: { type: object, description: 衍生檔狀態。 }
+        "503":
+          description: 轉製失敗
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [playback]
+                properties:
+                  playback: { type: object, description: 衍生檔狀態（failed）。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /s/{token}/videos/{videoId}/playback/{sourceId}.webm:
+    get:
+      operationId: streamSharePlayback
+      summary: 串流分享 WebM
+      description: 串流分享影片的 WebM 衍生檔（200／206 Range）。
+      tags: [share-public]
+      x-vidora-auth-level: share-token
+      security: []
+      parameters:
+        - { name: token, in: path, required: true, schema: { type: string }, description: 分享權杖。 }
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+        - { name: sourceId, in: path, required: true, schema: { type: string }, description: 來源雜湊 ID。 }
+        - { name: Range, in: header, required: false, schema: { type: string, pattern: "^bytes=" }, description: 位元組範圍（僅單一範圍）。 }
+      responses:
+        "200":
+          description: 完整 WebM 內容
+          content:
+            video/webm: {}
+        "206":
+          description: 部分內容（單一範圍）
+          headers:
+            Content-Range:
+              required: true
+              schema: { type: string }
+          content:
+            video/webm: {}
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /s/{token}/videos/{videoId}/status:
+    get:
+      operationId: getShareVideoStatus
+      summary: 分享影片狀態
+      description: 查詢分享影片的處理狀態。
+      tags: [share-public]
+      x-vidora-auth-level: share-token
+      security: []
+      parameters:
+        - { name: token, in: path, required: true, schema: { type: string }, description: 分享權杖。 }
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+      responses:
+        "200":
+          description: 狀態
+          content:
+            application/json:
+              schema: { type: object, description: 影片狀態內容。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /s/{token}/videos/{videoId}/storyboards:
+    get:
+      operationId: getShareStoryboard
+      summary: 分享故事板
+      description: 讀取分享影片的故事板（202 產生中）。
+      tags: [share-public]
+      x-vidora-auth-level: share-token
+      security: []
+      parameters:
+        - { name: token, in: path, required: true, schema: { type: string }, description: 分享權杖。 }
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+      responses:
+        "200":
+          description: 狀態
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [storyboard]
+                properties:
+                  storyboard: { type: object, description: 故事板狀態。 }
+        "202":
+          description: 產生中
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [storyboard]
+                properties:
+                  storyboard: { type: object, description: 故事板狀態。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /s/{token}/videos/{videoId}/storyboards/{sourceId}.jpg:
+    get:
+      operationId: streamShareStoryboard
+      summary: 串流分享故事板圖
+      description: 串流分享影片的故事板拼圖（200／206 Range）。
+      tags: [share-public]
+      x-vidora-auth-level: share-token
+      security: []
+      parameters:
+        - { name: token, in: path, required: true, schema: { type: string }, description: 分享權杖。 }
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+        - { name: sourceId, in: path, required: true, schema: { type: string }, description: 來源雜湊 ID。 }
+        - { name: Range, in: header, required: false, schema: { type: string, pattern: "^bytes=" }, description: 位元組範圍（僅單一範圍）。 }
+      responses:
+        "200":
+          description: 圖片內容
+          content:
+            image/jpeg: {}
+        "206":
+          description: 部分內容（單一範圍）
+          headers:
+            Content-Range:
+              required: true
+              schema: { type: string }
+          content:
+            image/jpeg: {}
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /s/{token}/videos/{videoId}/captions/{mode}.vtt:
+    get:
+      operationId: getShareVideoCaptions
+      summary: 分享影片字幕
+      description: 取得分享影片字幕（`original`／`translated`／`bilingual`）。
+      tags: [share-public]
+      x-vidora-auth-level: share-token
+      security: []
+      parameters:
+        - { name: token, in: path, required: true, schema: { type: string }, description: 分享權杖。 }
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+        - { name: mode, in: path, required: true, schema: { type: string, enum: [original, translated, bilingual] }, description: 字幕模式。 }
+      responses:
+        "200":
+          description: WebVTT 字幕
+          content:
+            text/vtt:
+              schema: { type: string }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /s/{token}/captions/{mode}.vtt:
+    get:
+      operationId: getShareCaptions
+      summary: 分享字幕
+      description: 取得單一影片分享的字幕（`original`／`translated`／`bilingual`）。
+      tags: [share-public]
+      x-vidora-auth-level: share-token
+      security: []
+      parameters:
+        - { name: token, in: path, required: true, schema: { type: string }, description: 分享權杖。 }
+        - { name: mode, in: path, required: true, schema: { type: string, enum: [original, translated, bilingual] }, description: 字幕模式。 }
+      responses:
+        "200":
+          description: WebVTT 字幕
+          content:
+            text/vtt:
+              schema: { type: string }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /s/{token}/playback:
+    get:
+      operationId: getShareSoloPlayback
+      summary: 分享播放衍生檔（單一影片）
+      description: 讀取單一影片分享的 WebM 衍生檔狀態。
+      tags: [share-public]
+      x-vidora-auth-level: share-token
+      security: []
+      parameters:
+        - { name: token, in: path, required: true, schema: { type: string }, description: 分享權杖。 }
+      responses:
+        "200":
+          description: 狀態
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [playback]
+                properties:
+                  playback: { type: object, description: 衍生檔狀態。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /s/{token}/playback/{sourceId}.webm:
+    get:
+      operationId: streamShareSoloPlayback
+      summary: 串流分享 WebM（單一影片）
+      description: 串流單一影片分享的 WebM 衍生檔（200／206 Range）。
+      tags: [share-public]
+      x-vidora-auth-level: share-token
+      security: []
+      parameters:
+        - { name: token, in: path, required: true, schema: { type: string }, description: 分享權杖。 }
+        - { name: sourceId, in: path, required: true, schema: { type: string }, description: 來源雜湊 ID。 }
+        - { name: Range, in: header, required: false, schema: { type: string, pattern: "^bytes=" }, description: 位元組範圍（僅單一範圍）。 }
+      responses:
+        "200":
+          description: 完整 WebM 內容
+          content:
+            video/webm: {}
+        "206":
+          description: 部分內容（單一範圍）
+          headers:
+            Content-Range:
+              required: true
+              schema: { type: string }
+          content:
+            video/webm: {}
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /s/{token}/storyboards:
+    get:
+      operationId: getShareSoloStoryboard
+      summary: 分享故事板（單一影片）
+      description: 讀取單一影片分享的故事板（202 產生中）。
+      tags: [share-public]
+      x-vidora-auth-level: share-token
+      security: []
+      parameters:
+        - { name: token, in: path, required: true, schema: { type: string }, description: 分享權杖。 }
+      responses:
+        "200":
+          description: 狀態
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [storyboard]
+                properties:
+                  storyboard: { type: object, description: 故事板狀態。 }
+        "202":
+          description: 產生中
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [storyboard]
+                properties:
+                  storyboard: { type: object, description: 故事板狀態。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /s/{token}/storyboards/{sourceId}.jpg:
+    get:
+      operationId: streamShareSoloStoryboard
+      summary: 串流分享故事板圖（單一影片）
+      description: 串流單一影片分享的故事板拼圖（200／206 Range）。
+      tags: [share-public]
+      x-vidora-auth-level: share-token
+      security: []
+      parameters:
+        - { name: token, in: path, required: true, schema: { type: string }, description: 分享權杖。 }
+        - { name: sourceId, in: path, required: true, schema: { type: string }, description: 來源雜湊 ID。 }
+        - { name: Range, in: header, required: false, schema: { type: string, pattern: "^bytes=" }, description: 位元組範圍（僅單一範圍）。 }
+      responses:
+        "200":
+          description: 圖片內容
+          content:
+            image/jpeg: {}
+        "206":
+          description: 部分內容（單一範圍）
+          headers:
+            Content-Range:
+              required: true
+              schema: { type: string }
+          content:
+            image/jpeg: {}
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /s/{token}/media:
+    get:
+      operationId: streamShareSoloMedia
+      summary: 串流分享媒體（單一影片）
+      description: 串流單一影片分享的媒體內容（200／206 單一範圍 Range）。
+      tags: [share-public]
+      x-vidora-auth-level: share-token
+      security: []
+      parameters:
+        - { name: token, in: path, required: true, schema: { type: string }, description: 分享權杖。 }
+        - { name: Range, in: header, required: false, schema: { type: string, pattern: "^bytes=" }, description: 位元組範圍（僅單一範圍）。 }
+      responses:
+        "200":
+          description: 完整媒體內容
+          content:
+            video/mp4: {}
+            application/octet-stream: {}
+        "206":
+          description: 部分內容（單一範圍）
+          headers:
+            Content-Range:
+              required: true
+              schema: { type: string }
+          content:
+            video/mp4: {}
+            application/octet-stream: {}
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/videos/{videoId}/shares:
+    get:
+      operationId: listVideoShares
+      summary: 影片分享連結清單
+      description: 列出影片的分享連結與分享能力狀態。
+      tags: [share-admin]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+      responses:
+        "200":
+          description: 分享清單
+          content:
+            application/json:
+              example: { shares: [{ id: "s-1" }], sharing_enabled: true, email_available: false }
+              schema:
+                type: object
+                required: [shares, sharing_enabled, email_available]
+                properties:
+                  shares: { type: array, items: { type: object }, description: 分享連結列。 }
+                  sharing_enabled: { type: boolean, description: 分享功能是否啟用。 }
+                  email_available: { type: boolean, description: 限信箱功能是否可用。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createVideoShare
+      summary: 建立影片分享連結
+      description: 建立一組影片分享連結。
+      tags: [share-admin]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: 分享設定（期限、密碼、限信箱等）。 }
+      responses:
+        "201":
+          description: 已建立
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [share]
+                properties:
+                  share: { type: object, description: 分享連結資料。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/videos/{videoId}/shares/{shareId}:
+    put:
+      operationId: updateVideoShare
+      summary: 更新影片分享連結
+      description: 更新分享連結設定。
+      tags: [share-admin]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+        - { name: shareId, in: path, required: true, schema: { type: string }, description: 分享連結 ID。 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: 更新設定。 }
+      responses:
+        "200":
+          description: 已更新
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [share]
+                properties:
+                  share: { type: object, description: 分享連結資料。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: revokeVideoShare
+      summary: 撤銷影片分享連結
+      description: 撤銷分享連結；`?permanent=1` 永久刪除紀錄。
+      tags: [share-admin]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+        - { name: shareId, in: path, required: true, schema: { type: string }, description: 分享連結 ID。 }
+        - { name: permanent, in: query, required: false, schema: { type: string, enum: ["1"] }, description: 加 `permanent=1` 永久刪除。 }
+      responses:
+        "200":
+          description: 已撤銷或刪除
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [revoked]
+                properties:
+                  revoked: { type: boolean, description: 已撤銷。 }
+                  deleted: { type: boolean, description: 永久刪除時為 true。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/folders/{folderId}/shares:
+    get:
+      operationId: listFolderShares
+      summary: 資料夾分享連結清單
+      description: 列出資料夾的分享連結。
+      tags: [share-admin]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: folderId, in: path, required: true, schema: { type: string }, description: 資料夾 ID。 }
+      responses:
+        "200":
+          description: 分享清單
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [shares, sharing_enabled, email_available]
+                properties:
+                  shares: { type: array, items: { type: object }, description: 分享連結列。 }
+                  sharing_enabled: { type: boolean, description: 分享功能是否啟用。 }
+                  email_available: { type: boolean, description: 限信箱功能是否可用。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createFolderShare
+      summary: 建立資料夾分享連結
+      description: 建立一組資料夾分享連結。
+      tags: [share-admin]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: folderId, in: path, required: true, schema: { type: string }, description: 資料夾 ID。 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: 分享設定。 }
+      responses:
+        "201":
+          description: 已建立
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [share]
+                properties:
+                  share: { type: object, description: 分享連結資料。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/folders/{folderId}/shares/{shareId}:
+    put:
+      operationId: updateFolderShare
+      summary: 更新資料夾分享連結
+      description: 更新分享連結設定。
+      tags: [share-admin]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: folderId, in: path, required: true, schema: { type: string }, description: 資料夾 ID。 }
+        - { name: shareId, in: path, required: true, schema: { type: string }, description: 分享連結 ID。 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: 更新設定。 }
+      responses:
+        "200":
+          description: 已更新
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [share]
+                properties:
+                  share: { type: object, description: 分享連結資料。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: revokeFolderShare
+      summary: 撤銷資料夾分享連結
+      description: 撤銷分享連結；`?permanent=1` 永久刪除紀錄。
+      tags: [share-admin]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: folderId, in: path, required: true, schema: { type: string }, description: 資料夾 ID。 }
+        - { name: shareId, in: path, required: true, schema: { type: string }, description: 分享連結 ID。 }
+        - { name: permanent, in: query, required: false, schema: { type: string, enum: ["1"] }, description: 加 `permanent=1` 永久刪除。 }
+      responses:
+        "200":
+          description: 已撤銷或刪除
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [revoked]
+                properties:
+                  revoked: { type: boolean, description: 已撤銷。 }
+                  deleted: { type: boolean, description: 永久刪除時為 true。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /s/{token}:
+    get:
+      operationId: normalizeShareLink
+      summary: 分享連結正規化
+      description: 將無尾斜線的分享連結 302 正規化為頁面路徑。
+      tags: [share-public]
+      x-vidora-auth-level: share-token
+      security: []
+      parameters:
+        - { name: token, in: path, required: true, schema: { type: string }, description: 分享權杖（授權依據）。 }
+      responses:
+        "302":
+          description: 導向 `/s/{token}/`
+          headers:
+            Location: { schema: { type: string } }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /s/{token}/:
+    get:
+      operationId: getSharePage
+      summary: 分享頁
+      description: 分享播放頁 HTML。
+      tags: [share-public]
+      x-vidora-auth-level: share-token
+      security: []
+      parameters:
+        - { name: token, in: path, required: true, schema: { type: string }, description: 分享權杖。 }
+      responses:
+        "200":
+          description: HTML 頁面
+          content:
+            text/html:
+              schema: { type: string }
+        "404": { $ref: "#/components/responses/Error" }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /s/{token}/login:
+    get:
+      operationId: getShareLogin
+      summary: 分享存取驗證頁／連結
+      description: 依分享設定呈現驗證頁，或回寄驗證連結。
+      tags: [share-public]
+      x-vidora-auth-level: share-token
+      security: []
+      parameters:
+        - { name: token, in: path, required: true, schema: { type: string }, description: 分享權杖。 }
+      responses:
+        "200":
+          description: 驗證頁或驗證連結資訊
+          content:
+            text/html:
+              schema: { type: string }
+            application/json:
+              schema: { type: object, description: 驗證連結資訊。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /s/{token}/info:
+    get:
+      operationId: getShareInfo
+      summary: 分享需求資訊
+      description: 查詢此分享連結的驗證需求（密碼／限信箱／限 Google）。
+      tags: [share-public]
+      x-vidora-auth-level: share-token
+      security: []
+      parameters:
+        - { name: token, in: path, required: true, schema: { type: string }, description: 分享權杖。 }
+      responses:
+        "200":
+          description: 驗證需求
+          content:
+            application/json:
+              example: { password_required: false, email_required: false, google_required: false }
+              schema:
+                type: object
+                required: [password_required, email_required, google_required]
+                properties:
+                  password_required: { type: boolean, description: 是否需要存取碼。 }
+                  email_required: { type: boolean, description: 是否限定信箱。 }
+                  google_required: { type: boolean, description: 是否限定 Google 帳號。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /s/{token}/viewer:
+    get:
+      operationId: getShareViewer
+      summary: 分享訪客身分
+      description: 查詢目前訪客的驗證狀態與信箱。
+      tags: [share-public]
+      x-vidora-auth-level: share-token
+      security: []
+      parameters:
+        - { name: token, in: path, required: true, schema: { type: string }, description: 分享權杖。 }
+      responses:
+        "200":
+          description: 訪客身分
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [authenticated, email]
+                properties:
+                  authenticated: { type: boolean, description: 是否已驗證。 }
+                  email: { type: string, description: 驗證信箱（未驗證為空）。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /s/{token}/google:
+    post:
+      operationId: startShareGoogleLogin
+      summary: 分享頁 Google 驗證
+      description: 發起分享訪客的 Google 驗證流程。
+      tags: [share-public]
+      x-vidora-auth-level: share-token
+      security: []
+      parameters:
+        - { name: token, in: path, required: true, schema: { type: string }, description: 分享權杖。 }
+      responses:
+        "200":
+          description: 授權網址
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [authorization_url]
+                properties:
+                  authorization_url: { type: string, description: Google 授權頁網址。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /s/{token}/code:
+    post:
+      operationId: submitShareAccessCode
+      summary: 送出分享存取碼
+      description: 送出訪客輸入的存取碼（202）。
+      tags: [share-public]
+      x-vidora-auth-level: share-token
+      security: []
+      parameters:
+        - { name: token, in: path, required: true, schema: { type: string }, description: 分享權杖。 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: 存取碼。 }
+      responses:
+        "202":
+          description: 已接受
+          content:
+            application/json:
+              schema: { type: object, description: 空物件。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /s/{token}/open:
+    post:
+      operationId: openShareAccess
+      summary: 開啟分享存取
+      description: 開啟（或續期）分享存取；Set-Cookie 記錄訪客授權。
+      tags: [share-public]
+      x-vidora-auth-level: share-token
+      security: []
+      parameters:
+        - { name: token, in: path, required: true, schema: { type: string }, description: 分享權杖。 }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, description: 開啟選項。 }
+      responses:
+        "200":
+          description: 存取狀態
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [active, expires_at]
+                properties:
+                  active: { type: boolean, description: 固定 true。 }
+                  expires_at: { type: string, description: 到期時間（ISO 8601）。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /s/{token}/watch:
+    post:
+      operationId: recordShareWatch
+      summary: 分享觀看事件
+      description: 記錄分享觀看事件並建立觀看授權。
+      tags: [share-public]
+      x-vidora-auth-level: share-token
+      security: []
+      parameters:
+        - { name: token, in: path, required: true, schema: { type: string }, description: 分享權杖。 }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, description: 觀看事件內容。 }
+      responses:
+        "200":
+          description: 已記錄
+          content:
+            application/json:
+              schema: { type: object, description: 觀看結果。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /s/{token}/videos/{videoId}/watch:
+    post:
+      operationId: recordShareVideoWatch
+      summary: 分享影片觀看事件
+      description: 記錄資料夾分享中單一影片的觀看事件。
+      tags: [share-public]
+      x-vidora-auth-level: share-token
+      security: []
+      parameters:
+        - { name: token, in: path, required: true, schema: { type: string }, description: 分享權杖。 }
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, description: 觀看事件內容。 }
+      responses:
+        "200":
+          description: 已記錄
+          content:
+            application/json:
+              schema: { type: object, description: 觀看結果。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /s/{token}/progress:
+    get:
+      operationId: getShareProgress
+      summary: 讀取觀看進度
+      description: 讀取分享訪客的觀看進度。
+      tags: [share-public]
+      x-vidora-auth-level: share-token
+      security: []
+      parameters:
+        - { name: token, in: path, required: true, schema: { type: string }, description: 分享權杖。 }
+      responses:
+        "200":
+          description: 進度
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [position_ms]
+                properties:
+                  position_ms: { description: 播放位置（毫秒）；無紀錄為 null。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: saveShareProgress
+      summary: 儲存觀看進度
+      description: 儲存分享訪客的觀看進度。
+      tags: [share-public]
+      x-vidora-auth-level: share-token
+      security: []
+      parameters:
+        - { name: token, in: path, required: true, schema: { type: string }, description: 分享權杖。 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: 進度內容（position_ms）。 }
+      responses:
+        "200":
+          description: 已儲存
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [saved]
+                properties:
+                  saved: { description: 儲存後的位置（毫秒）。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /s/{token}/videos/{videoId}/progress:
+    get:
+      operationId: getShareVideoProgress
+      summary: 讀取影片觀看進度
+      description: 讀取資料夾分享中單一影片的觀看進度。
+      tags: [share-public]
+      x-vidora-auth-level: share-token
+      security: []
+      parameters:
+        - { name: token, in: path, required: true, schema: { type: string }, description: 分享權杖。 }
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+      responses:
+        "200":
+          description: 進度
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [position_ms]
+                properties:
+                  position_ms: { description: 播放位置（毫秒）；無紀錄為 null。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: saveShareVideoProgress
+      summary: 儲存影片觀看進度
+      description: 儲存資料夾分享中單一影片的觀看進度。
+      tags: [share-public]
+      x-vidora-auth-level: share-token
+      security: []
+      parameters:
+        - { name: token, in: path, required: true, schema: { type: string }, description: 分享權杖。 }
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: 進度內容（position_ms）。 }
+      responses:
+        "200":
+          description: 已儲存
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [saved]
+                properties:
+                  saved: { description: 儲存後的位置（毫秒）。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /s/{token}/status:
+    get:
+      operationId: getShareStatus
+      summary: 分享狀態
+      description: 查詢分享連結與觀看授權狀態。
+      tags: [share-public]
+      x-vidora-auth-level: share-token
+      security: []
+      parameters:
+        - { name: token, in: path, required: true, schema: { type: string }, description: 分享權杖。 }
+      responses:
+        "200":
+          description: 狀態
+          content:
+            application/json:
+              schema: { type: object, description: 分享狀態內容。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /s/{token}/view:
+    get:
+      operationId: getShareView
+      summary: 分享梭視資料
+      description: 讀取分享頁的梭視資料（影片與授權資訊）。
+      tags: [share-public]
+      x-vidora-auth-level: share-token
+      security: []
+      parameters:
+        - { name: token, in: path, required: true, schema: { type: string }, description: 分享權杖。 }
+      responses:
+        "200":
+          description: 梭視資料
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [view]
+                properties:
+                  view: { type: object, description: 梭視資料。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /s/{token}/videos:
+    get:
+      operationId: getShareFolder
+      summary: 分享資料夾清單
+      description: 讀取資料夾分享的影片清單。
+      tags: [share-public]
+      x-vidora-auth-level: share-token
+      security: []
+      parameters:
+        - { name: token, in: path, required: true, schema: { type: string }, description: 分享權杖。 }
+      responses:
+        "200":
+          description: 資料夾內容
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [folder]
+                properties:
+                  folder: { type: object, description: 資料夾與影片清單。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/videos/{videoId}/chapters:
+    get:
+      operationId: getVideoChapters
+      summary: 章節內容
+      description: 讀取影片章節。
+      tags: [chapters]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+      responses:
+        "200":
+          description: 章節內容
+          content:
+            application/json:
+              schema: { type: object, description: 章節內容。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+    put:
+      operationId: saveChapters
+      summary: 儲存章節
+      description: 儲存整份章節編修。
+      tags: [chapters]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: 章節編修內容。 }
+      responses:
+        "200":
+          description: 儲存結果
+          content:
+            application/json:
+              schema: { type: object, description: 儲存後章節內容。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/videos/{videoId}/chapters/generate:
+    post:
+      operationId: generateChapters
+      summary: 產生章節
+      description: 以 AI 產生章節（排入工作，202）。
+      tags: [chapters]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, description: 產生選項。 }
+      responses:
+        "202":
+          description: 已排入工作
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [job]
+                properties:
+                  job: { type: object, description: 產生工作。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/videos/{videoId}/chapters/revisions:
+    get:
+      operationId: listChapterRevisions
+      summary: 章節修訂清單
+      description: 列出章節修訂歷史。
+      tags: [chapters]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+      responses:
+        "200":
+          description: 修訂清單
+          content:
+            application/json:
+              example: { revisions: [{ revision: 1 }] }
+              schema:
+                type: object
+                required: [revisions]
+                properties:
+                  revisions: { type: array, items: { type: object }, description: 修訂列。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/videos/{videoId}/playback:
+    get:
+      operationId: getVideoPlayback
+      summary: 播放衍生檔狀態
+      description: 查詢 WebM 衍生播放檔狀態（必要時觸發轉製）。
+      tags: [exports]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+      responses:
+        "200":
+          description: 狀態
+          content:
+            application/json:
+              example: { playback: { state: "ready", source_id: "abc" } }
+              schema:
+                type: object
+                required: [playback]
+                properties:
+                  playback: { type: object, description: 衍生檔狀態。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/videos/{videoId}/storyboards:
+    get:
+      operationId: getVideoStoryboard
+      summary: 故事板狀態
+      description: 查詢故事板狀態（必要時觸發產生）。
+      tags: [exports]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+      responses:
+        "200":
+          description: 狀態
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [storyboard]
+                properties:
+                  storyboard: { type: object, description: 故事板狀態。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/videos/{videoId}/bundle:
+    get:
+      operationId: downloadVideoBundle
+      summary: 下載匯出包
+      description: 下載影片的匯出包（zip；含字幕與章節等產出）。
+      tags: [exports]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+      responses:
+        "200":
+          description: 匯出包內容
+          content:
+            application/zip: {}
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/videos/{videoId}/exports/{exportId}:
+    get:
+      operationId: downloadVideoExport
+      summary: 下載匯出檔
+      description: 下載單一匯出產出檔（字幕、譯稿等）。
+      tags: [exports]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+        - { name: exportId, in: path, required: true, schema: { type: string }, description: 匯出檔 ID。 }
+      responses:
+        "200":
+          description: 匯出檔內容
+          content:
+            application/octet-stream: {}
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/videos/{videoId}/download:
+    get:
+      operationId: downloadMediaOriginal
+      summary: 下載原始媒體
+      description: 以下載方式取得原始媒體（附件標頭；支援 Range）。
+      tags: [exports]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+        - { name: Range, in: header, required: false, schema: { type: string, pattern: "^bytes=" }, description: 位元組範圍（僅單一範圍）。 }
+      responses:
+        "200":
+          description: 完整媒體內容
+          content:
+            video/mp4: {}
+            application/octet-stream: {}
+        "206":
+          description: 部分內容（單一範圍）
+          headers:
+            Content-Range:
+              required: true
+              schema: { type: string }
+          content:
+            video/mp4: {}
+            application/octet-stream: {}
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/jobs:
+    get:
+      operationId: listJobs
+      summary: 工作清單
+      description: 列出背景工作。
+      tags: [jobs]
+      x-vidora-auth-level: session
+      responses:
+        "200":
+          description: 工作清單
+          content:
+            application/json:
+              example: { jobs: [{ id: "j-1", state: "queued" }] }
+              schema:
+                type: object
+                required: [jobs]
+                properties:
+                  jobs: { type: array, items: { type: object }, description: 工作列。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/jobs/{jobId}:
+    get:
+      operationId: getJob
+      summary: 工作詳情
+      description: 讀取單一工作。
+      tags: [jobs]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: jobId, in: path, required: true, schema: { type: string }, description: 工作 ID。 }
+      responses:
+        "200":
+          description: 工作資料
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [job]
+                properties:
+                  job: { type: object, description: 工作資料。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/jobs/{jobId}/logs:
+    get:
+      operationId: getJobLogs
+      summary: 工作紀錄
+      description: 讀取工作事件紀錄。
+      tags: [jobs]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: jobId, in: path, required: true, schema: { type: string }, description: 工作 ID。 }
+      responses:
+        "200":
+          description: 工作與事件
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [job, events]
+                properties:
+                  job: { type: object, description: 工作資料。 }
+                  events: { type: array, items: { type: object }, description: 事件列。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/jobs/{jobId}/{action}:
+    post:
+      operationId: actOnJob
+      summary: 工作操作
+      description: 重試（`retry`，202）或取消（`cancel`）工作。
+      tags: [jobs]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: jobId, in: path, required: true, schema: { type: string }, description: 工作 ID。 }
+        - { name: action, in: path, required: true, schema: { type: string, enum: [retry, cancel] }, description: 操作類型。 }
+      responses:
+        "200":
+          description: 已取消
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [job]
+                properties:
+                  job: { type: object, description: 工作資料。 }
+        "202":
+          description: 已重試排入
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [job]
+                properties:
+                  job: { type: object, description: 工作資料。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/videos/{videoId}/jobs:
+    post:
+      operationId: createVideoJob
+      summary: 建立影片工作
+      description: 為影片排入處理工作（202）。
+      tags: [jobs]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: 工作需求。 }
+      responses:
+        "202":
+          description: 已排入
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [job]
+                properties:
+                  job: { type: object, description: 工作資料。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/videos/{videoId}/process:
+    post:
+      operationId: processVideo
+      summary: 一鍵處理
+      description: 一鍵排入整條處理管線（202）。
+      tags: [jobs]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, description: 處理選項。 }
+      responses:
+        "202":
+          description: 已排入
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [job]
+                properties:
+                  job: { type: object, description: 工作資料。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/videos/{videoId}/ask:
+    post:
+      operationId: askAboutVideo
+      summary: AI 提問
+      description: 針對影片內容提問並取得回答（含來源與建議）。
+      tags: [ai]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: 提問內容。 }
+      responses:
+        "200":
+          description: 回答
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [answer]
+                properties:
+                  answer: { type: string, description: 回答文字。 }
+                  suggestions: { type: array, items: { type: string }, description: 追問建議。 }
+                  sources: { type: array, items: { type: object }, description: 內容來源。 }
+                  web_sources: { type: array, items: { type: object }, description: 網路來源。 }
+                  citations: { type: array, items: { type: object }, description: 引用。 }
+                  messages: { type: array, items: { type: object }, description: 對話訊息。 }
+                  generation: { type: object, description: 產生紀錄。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/videos/{videoId}/chat:
+    get:
+      operationId: getVideoChat
+      summary: 對話歷史
+      description: 讀取影片的 AI 對話歷史。
+      tags: [ai]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+      responses:
+        "200":
+          description: 對話歷史
+          content:
+            application/json:
+              example: { messages: [{ role: "assistant", text: "好的" }] }
+              schema:
+                type: object
+                required: [messages]
+                properties:
+                  messages: { type: array, items: { type: object }, description: 對話訊息列。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: clearVideoChat
+      summary: 清除對話
+      description: 清除影片的 AI 對話歷史。
+      tags: [ai]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+      responses:
+        "200":
+          description: 已清除
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [deleted]
+                properties:
+                  deleted: { description: 被刪除的訊息數。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/chat/generations/{generationId}:
+    get:
+      operationId: getChatGeneration
+      summary: 產生紀錄
+      description: 讀取單次 AI 產生紀錄。
+      tags: [ai]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: generationId, in: path, required: true, schema: { type: string }, description: 產生紀錄 ID。 }
+      responses:
+        "200":
+          description: 產生紀錄
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [generation]
+                properties:
+                  generation: { type: object, description: 產生紀錄。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/chat/generations/{generationId}/cancel:
+    post:
+      operationId: cancelChatGeneration
+      summary: 取消產生
+      description: 取消進行中的 AI 產生。
+      tags: [ai]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: generationId, in: path, required: true, schema: { type: string }, description: 產生紀錄 ID。 }
+      responses:
+        "200":
+          description: 已取消
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [generation]
+                properties:
+                  generation: { type: object, description: 產生紀錄。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/videos/{videoId}/translate:
+    post:
+      operationId: translateVideo
+      summary: 翻譯
+      description: 排入翻譯工作（202）。
+      tags: [ai]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, description: 翻譯選項。 }
+      responses:
+        "202":
+          description: 已排入
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [job]
+                properties:
+                  job: { type: object, description: 工作資料。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/videos/{videoId}/transcribe:
+    post:
+      operationId: transcribeVideo
+      summary: 轉錄
+      description: 排入轉錄工作（202）。
+      tags: [ai]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, description: 轉錄選項。 }
+      responses:
+        "202":
+          description: 已排入
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [job]
+                properties:
+                  job: { type: object, description: 工作資料。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/videos/{videoId}/refetch:
+    post:
+      operationId: refetchVideo
+      summary: 重新抓取來源
+      description: 重新抓取來源資料。
+      tags: [ai]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+      responses:
+        "200":
+          description: 抓取結果
+          content:
+            application/json:
+              schema: { type: object, description: 抓取結果。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/videos/{videoId}/embed-captions:
+    post:
+      operationId: embedCaptions
+      summary: 內嵌字幕
+      description: 將字幕內嵌進媒體（201）。
+      tags: [ai]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, description: 內嵌選項（format、language）。 }
+      responses:
+        "201":
+          description: 已內嵌
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [video, embedded, format, language]
+                properties:
+                  video: { type: object, description: 影片資料。 }
+                  embedded: { type: boolean, description: 固定 true。 }
+                  format: { type: string, description: 字幕格式。 }
+                  language: { type: string, description: 語言代碼。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/videos/{videoId}/reading:
+    get:
+      operationId: getVideoReading
+      summary: 讀書文件
+      description: 讀取讀書文件（摘要、大綱、心智圖等）。
+      tags: [ai]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+      responses:
+        "200":
+          description: 讀書文件
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [documents, generated_at]
+                properties:
+                  documents: { type: array, items: { type: object }, description: 文件列。 }
+                  generated_at: { description: 產生時間。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: generateReading
+      summary: 產生讀書文件
+      description: 排入讀書文件產生工作（202）。
+      tags: [ai]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, description: 產生選項。 }
+      responses:
+        "202":
+          description: 已排入
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [job]
+                properties:
+                  job: { type: object, description: 工作資料。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/videos/{videoId}/reading-versions:
+    get:
+      operationId: listReadingVersions
+      summary: 讀書文件版本
+      description: 列出讀書文件的歷史版本。
+      tags: [ai]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+      responses:
+        "200":
+          description: 版本清單
+          content:
+            application/json:
+              schema: { type: object, description: 版本清單內容。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/videos/{videoId}/language:
+    put:
+      operationId: updateVideoLanguage
+      summary: 更新影片語言偏好
+      description: 更新影片的語言設定。
+      tags: [captions]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: 語言設定。 }
+      responses:
+        "200":
+          description: 已更新
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [video]
+                properties:
+                  video: { type: object, description: 影片資料。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/videos/{videoId}/subtitle-revisions:
+    get:
+      operationId: listSubtitleRevisions
+      summary: 字幕修訂清單
+      description: 列出字幕的目前修訂與歷史版本。
+      tags: [captions]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+      responses:
+        "200":
+          description: 修訂清單
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [current_revision, revisions]
+                properties:
+                  current_revision: { description: 目前修訂編號。 }
+                  revisions: { type: array, items: { type: object }, description: 版本列。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/videos/{videoId}/subtitle-revisions/{version}:
+    get:
+      operationId: getSubtitleRevision
+      summary: 字幕修訂內容
+      description: 讀取單一歷史版本的字幕內容。
+      tags: [captions]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+        - { name: version, in: path, required: true, schema: { type: string }, description: 版本 ID。 }
+      responses:
+        "200":
+          description: 版本內容
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [revision]
+                properties:
+                  revision: { type: object, description: 版本內容。 }
+        "404": { $ref: "#/components/responses/Error" }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/videos/{videoId}/subtitles:
+    put:
+      operationId: saveSubtitleBatch
+      summary: 儲存字幕批次
+      description: 一次套用多筆字幕段落與翻譯修改。
+      tags: [captions]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: 批次修改內容。 }
+      responses:
+        "200":
+          description: 儲存結果
+          content:
+            application/json:
+              example: { segments: [{ id: 1, text: "字幕文字" }], revision: 3, count: 1 }
+              schema:
+                type: object
+                required: [segments, revision, count]
+                properties:
+                  segments: { type: array, items: { type: object }, description: 儲存後段落。 }
+                  translation_cues: { type: array, items: { type: object }, description: 翻譯提示。 }
+                  revision: { description: 新修訂編號。 }
+                  count: { type: integer, description: 變更筆數。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/videos/{videoId}/subtitles/preview:
+    post:
+      operationId: previewSubtitleBatch
+      summary: 預覽字幕批次
+      description: 試算字幕批次的變更（不寫入）。
+      tags: [captions]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: 批次修改內容。 }
+      responses:
+        "200":
+          description: 試算結果
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [preview, segments, summary, revision]
+                properties:
+                  preview: { type: boolean, description: 固定 true。 }
+                  segments: { type: array, items: { type: object }, description: 試算後段落。 }
+                  changes: { type: array, items: { type: object }, description: 變更清單。 }
+                  summary: { type: string, description: 變更摘要。 }
+                  previous_revision: { description: 原修訂編號。 }
+                  revision: { description: 試算修訂編號。 }
+                  conflict: { description: 衝突資訊（如有）。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/videos/{videoId}/transcript:
+    post:
+      operationId: saveTranscript
+      summary: 儲存逐字稿
+      description: 儲存整份逐字稿（含詞庫校正套用）。
+      tags: [captions]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: 逐字稿內容。 }
+      responses:
+        "200":
+          description: 儲存結果
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [segments, count]
+                properties:
+                  segments: { type: array, items: { type: object }, description: 儲存後段落。 }
+                  corrections: { type: array, items: { type: object }, description: 套用的校正。 }
+                  count: { type: integer, description: 段落數。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/videos/{videoId}/transcript/{segmentId}:
+    put:
+      operationId: updateTranscriptSegment
+      summary: 更新逐字稿段落
+      description: 更新單一段落內容或時間。
+      tags: [captions]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+        - { name: segmentId, in: path, required: true, schema: { type: integer }, description: 段落 ID（數字）。 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: 段落更新內容。 }
+      responses:
+        "200":
+          description: 已更新
+          content:
+            application/json:
+              schema: { type: object, description: 更新後段落資訊。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/videos/{videoId}/translation-cues/{cueId}:
+    put:
+      operationId: updateTranslationCue
+      summary: 更新翻譯提示
+      description: 更新單一翻譯提示。
+      tags: [captions]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+        - { name: cueId, in: path, required: true, schema: { type: integer }, description: 提示 ID（數字）。 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: 提示更新內容。 }
+      responses:
+        "200":
+          description: 已更新
+          content:
+            application/json:
+              schema: { type: object, description: 更新後提示資訊。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/videos/{videoId}/translation-cues/merge:
+    post:
+      operationId: mergeTranslationCues
+      summary: 合併翻譯提示
+      description: 合併相鄰翻譯提示。
+      tags: [captions]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: 合併需求（提示 ID 等）。 }
+      responses:
+        "200":
+          description: 合併結果
+          content:
+            application/json:
+              schema: { type: object, description: 合併後內容。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/videos/{videoId}/translation-cues/{cueId}/split:
+    post:
+      operationId: splitTranslationCue
+      summary: 分割翻譯提示
+      description: 將翻譯提示一分為二。
+      tags: [captions]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+        - { name: cueId, in: path, required: true, schema: { type: integer }, description: 提示 ID（數字）。 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: 分割點。 }
+      responses:
+        "200":
+          description: 分割結果
+          content:
+            application/json:
+              schema: { type: object, description: 分割後內容。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/videos/{videoId}/translation-previews/{previewId}:
+    get:
+      operationId: getTranslationPreview
+      summary: 翻譯預覽
+      description: 讀取翻譯預覽內容。
+      tags: [captions]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+        - { name: previewId, in: path, required: true, schema: { type: string }, description: 預覽 ID。 }
+      responses:
+        "200":
+          description: 預覽內容
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [preview]
+                properties:
+                  preview: { type: object, description: 預覽內容。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/videos/{videoId}/translation-previews/{previewId}/apply:
+    post:
+      operationId: applyTranslationPreview
+      summary: 套用翻譯預覽
+      description: 將翻譯預覽寫入正式內容。
+      tags: [captions]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+        - { name: previewId, in: path, required: true, schema: { type: string }, description: 預覽 ID。 }
+      responses:
+        "200":
+          description: 已套用
+          content:
+            application/json:
+              schema: { type: object, description: 套用結果。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/videos/{videoId}/subtitle-layouts:
+    get:
+      operationId: listSubtitleLayouts
+      summary: 字幕版面清單
+      description: 列出字幕版面。
+      tags: [captions]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+      responses:
+        "200":
+          description: 版面清單
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [layouts]
+                properties:
+                  layouts: { type: array, items: { type: object }, description: 版面列。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/videos/{videoId}/subtitle-layouts/active:
+    get:
+      operationId: listActiveSubtitleLayouts
+      summary: 生效字幕版面
+      description: 僅列出生效中的字幕版面。
+      tags: [captions]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+      responses:
+        "200":
+          description: 版面清單
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [layouts]
+                properties:
+                  layouts: { type: array, items: { type: object }, description: 版面列。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/videos/{videoId}/subtitle-layout/{view}:
+    get:
+      operationId: getSubtitleLayoutView
+      summary: 字幕版面檢視
+      description: 讀取字幕版面的生效或歷史檢視（`active` 或 `history`）。
+      tags: [captions]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+        - { name: view, in: path, required: true, schema: { type: string, enum: [active, history] }, description: 檢視類型。 }
+      responses:
+        "200":
+          description: 版面內容
+          content:
+            application/json:
+              schema: { type: object, description: 版面內容或歷史。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: subtitleLayoutActionCompat
+      summary: 字幕版面操作（相容路徑）
+      description: |
+        與 `/subtitle-layouts/{action}` 同行為的相容路徑（`preview`／
+        `apply`／`restore`）；同一路徑的 GET 則接受 `active`／`history`。
+      tags: [captions]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+        - { name: view, in: path, required: true, schema: { type: string, enum: [preview, apply, restore] }, description: 版面操作類型（POST 僅接受操作值）。 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: 版面操作內容。 }
+      responses:
+        "200":
+          description: 操作結果
+          content:
+            application/json:
+              schema: { type: object, description: 操作結果（含版面狀態）。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/videos/{videoId}/subtitle-layouts/{action}:
+    post:
+      operationId: subtitleLayoutAction
+      summary: 字幕版面操作
+      description: 版面操作（`preview` 預覽、`apply` 套用、`restore` 還原）。
+      tags: [captions]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+        - { name: action, in: path, required: true, schema: { type: string, enum: [preview, apply, restore] }, description: 操作類型。 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: 版面操作內容。 }
+      responses:
+        "200":
+          description: 操作結果
+          content:
+            application/json:
+              schema: { type: object, description: 操作結果（含版面狀態）。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/videos/{videoId}/notes:
+    get:
+      operationId: listVideoNotes
+      summary: 學習筆記清單
+      description: 列出影片的學習筆記。
+      tags: [library]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+      responses:
+        "200":
+          description: 筆記清單
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [notes]
+                properties:
+                  notes: { type: array, items: { type: object }, description: 筆記列。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createVideoNote
+      summary: 新增學習筆記
+      description: 新增一則學習筆記。
+      tags: [library]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: 筆記內容。 }
+      responses:
+        "201":
+          description: 已建立
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [note]
+                properties:
+                  note: { type: object, description: 筆記資料。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/videos/{videoId}/notes/{noteId}:
+    put:
+      operationId: updateVideoNote
+      summary: 更新學習筆記
+      description: 更新一則學習筆記。
+      tags: [library]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+        - { name: noteId, in: path, required: true, schema: { type: integer }, description: 筆記 ID（數字）。 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: 筆記更新內容。 }
+      responses:
+        "200":
+          description: 已更新
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [note]
+                properties:
+                  note: { type: object, description: 筆記資料。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: deleteVideoNote
+      summary: 刪除學習筆記
+      description: 刪除一則學習筆記。
+      tags: [library]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+        - { name: noteId, in: path, required: true, schema: { type: integer }, description: 筆記 ID（數字）。 }
+      responses:
+        "200":
+          description: 已刪除
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [deleted, id]
+                properties:
+                  deleted: { type: boolean, description: 固定 true。 }
+                  id: { description: 被刪除的筆記 ID。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/feedback:
+    post:
+      operationId: createProblemReport
+      summary: 回報問題
+      description: 送出問題回報（可附影片 ID）。
+      tags: [meta]
+      x-vidora-auth-level: session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [description]
+              properties:
+                description: { type: string, description: 問題描述。 }
+                video_id: { type: string, description: 相關影片 ID（選填）。 }
+      responses:
+        "201":
+          description: 已送出
+          content:
+            application/json:
+              schema: { type: object, description: 回報結果。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/session:
+    get:
+      operationId: getSession
+      summary: 目前工作階段狀態
+      description: 回報驗證是否啟用與目前登入身分（未登入亦回 200，由欄位辨識）。
+      tags: [auth]
+      x-vidora-auth-level: public
+      security: [{}, { sessionCookie: [] }]
+      responses:
+        "200":
+          description: 工作階段狀態
+          content:
+            application/json:
+              example: { auth_enabled: true, user: { email: "user@example.com" } }
+              schema:
+                type: object
+                required: [auth_enabled]
+                properties:
+                  auth_enabled: { type: boolean, description: 是否啟用登入驗證。 }
+                  user: { description: 登入者資訊（未登入為 null）。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/auth/config:
+    get:
+      operationId: getAuthConfig
+      summary: 登入驗證（Turnstile）前端設定
+      description: 瀏覽器端登入驗證所需設定。
+      tags: [auth]
+      x-vidora-auth-level: public
+      security: [{}, { sessionCookie: [] }]
+      responses:
+        "200":
+          description: 驗證設定
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [enabled, site_key, action]
+                properties:
+                  enabled: { type: boolean, description: 是否啟用。 }
+                  site_key: { type: string, description: 站台金鑰。 }
+                  action: { type: string, description: 驗證動作名稱。 }
+        "503":
+          description: 登入驗證設定不完整（ErrorEnvelope）
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/user/sessions:
+    get:
+      operationId: listUserSessions
+      summary: 已登入裝置清單
+      description: 列出帳號的登入裝置與工作階段；未帶 session 回 401。
+      tags: [auth]
+      x-vidora-auth-level: public
+      security: [{}, { sessionCookie: [] }]
+      responses:
+        "200":
+          description: 裝置清單
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sessions, current_jti]
+                properties:
+                  sessions: { type: array, items: { type: object }, description: 裝置／工作階段列。 }
+                  current_jti: { type: string, description: 目前工作階段的 jti。 }
+        "401": { $ref: "#/components/responses/Error" }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/user/login-activity:
+    get:
+      operationId: getLoginActivity
+      summary: 登入活動紀錄
+      description: 最近的登入活動事件（含警示天數視窗）。
+      tags: [auth]
+      x-vidora-auth-level: public
+      security: [{}, { sessionCookie: [] }]
+      responses:
+        "200":
+          description: 活動紀錄
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [events, days]
+                properties:
+                  events: { type: array, items: { type: object }, description: 事件列。 }
+                  days: { type: integer, description: 回溯天數。 }
+        "401": { $ref: "#/components/responses/Error" }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/user/history:
+    get:
+      operationId: getUserHistory
+      summary: 觀看歷史
+      description: |
+        帳號的觀看歷史項目。讀取呼叫者自己的工作階段（無 session 回 401，
+        屬公開可達路由）。
+      tags: [auth]
+      x-vidora-auth-level: public
+      security: [{}, { sessionCookie: [] }]
+      responses:
+        "200":
+          description: 歷史項目
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { type: object }, description: 歷史項目列。 }
+        "401": { $ref: "#/components/responses/Error" }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/user/sessions/revoke-others:
+    post:
+      operationId: revokeOtherUserSessions
+      summary: 登出其他裝置
+      description: 撤銷目前以外的全部工作階段。
+      tags: [auth]
+      x-vidora-auth-level: session
+      responses:
+        "200":
+          description: 撤銷結果
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [revoked]
+                properties:
+                  revoked: { description: 撤銷的工作階段數。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/user/sessions/{jti}:
+    delete:
+      operationId: revokeUserSession
+      summary: 登出指定裝置
+      description: 撤銷單一裝置工作階段（不允許撤銷自己目前的工作階段）。
+      tags: [auth]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: jti, in: path, required: true, schema: { type: string, pattern: "^[0-9a-f]{32}$" }, description: 裝置 jti（32 位元十六進位）。 }
+      responses:
+        "200":
+          description: 已撤銷
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [revoked]
+                properties:
+                  revoked: { type: boolean, description: 固定 true。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/videos/{videoId}/watch:
+    post:
+      operationId: recordWatchActivityEvent
+      summary: 回報觀看事件
+      description: 記錄一筆播放觀看事件（僅登入帳號有活動紀錄）。
+      tags: [library]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: 觀看事件內容（4 KiB 上限）。
+      responses:
+        "200":
+          description: 已記錄
+          content:
+            application/json:
+              schema: { type: object }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/config:
+    get:
+      operationId: getAppConfig
+      summary: 前端組態
+      description: 瀏覽器端所需的版本、能力與上傳限制等組態。
+      tags: [meta]
+      x-vidora-auth-level: session
+      responses:
+        "200":
+          description: 組態
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [version, max_upload_bytes, upload_chunk_bytes]
+                properties:
+                  version: { type: string, description: 版本號。 }
+                  build_commit: { type: string, description: 建置 commit。 }
+                  ai_available: { type: boolean, description: AI 是否可用。 }
+                  vision_available: { type: boolean, description: 視覺能力是否可用。 }
+                  transcription_available: { type: boolean, description: 轉錄是否可用。 }
+                  google_search_available: { type: boolean, description: Google 搜尋是否可用（相容欄位）。 }
+                  web_search_available: { type: boolean, description: 網路搜尋是否可用。 }
+                  search: { type: object, description: 搜尋提供者狀態。 }
+                  max_upload_bytes: { description: 上傳大小上限（位元組）。 }
+                  upload_chunk_bytes: { description: 上傳分塊大小（位元組）。 }
+                  max_duration_seconds: { type: integer, description: 相容欄位；0 表示不限長度。 }
+                  caption_style: { type: object, description: 字幕樣式結構。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/folders:
+    get:
+      operationId: listFolders
+      summary: 資料夾清單
+      description: 列出帳號的資料夾。
+      tags: [library]
+      x-vidora-auth-level: session
+      responses:
+        "200":
+          description: 資料夾清單
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [folders]
+                properties:
+                  folders: { type: array, items: { type: object }, description: 資料夾列。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createFolder
+      summary: 新增資料夾
+      description: 建立資料夾。
+      tags: [library]
+      x-vidora-auth-level: session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: 資料夾屬性（如 name）。
+      responses:
+        "201":
+          description: 已建立
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [folder]
+                properties:
+                  folder: { type: object, description: 資料夾資料。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/folders/{folderId}:
+    put:
+      operationId: updateFolder
+      summary: 更新資料夾
+      description: 更新資料夾屬性。
+      tags: [library]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: folderId, in: path, required: true, schema: { type: string }, description: 資料夾 ID。 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: 欲更新的欄位。 }
+      responses:
+        "200":
+          description: 已更新
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [folder]
+                properties:
+                  folder: { type: object, description: 資料夾資料。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: deleteFolder
+      summary: 刪除資料夾
+      description: 刪除資料夾（含清理排序等關聯資料）。
+      tags: [library]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: folderId, in: path, required: true, schema: { type: string }, description: 資料夾 ID。 }
+      responses:
+        "200":
+          description: 已刪除
+          content:
+            application/json:
+              schema: { type: object, description: 刪除結果。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/folders/{folderId}/order:
+    get:
+      operationId: getFolderOrder
+      summary: 資料夾排序
+      description: 讀取資料夾的自訂排序快照。
+      tags: [library]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: folderId, in: path, required: true, schema: { type: string }, description: 資料夾 ID。 }
+      responses:
+        "200":
+          description: 排序快照
+          content:
+            application/json:
+              schema: { type: object, description: 排序快照內容。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+    put:
+      operationId: reorderFolder
+      summary: 套用資料夾排序
+      description: 以完整順序更新資料夾內影片排序。
+      tags: [library]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: folderId, in: path, required: true, schema: { type: string }, description: 資料夾 ID。 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: 新的排序內容。 }
+      responses:
+        "200":
+          description: 排序後清單
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [videos]
+                properties:
+                  videos: { type: array, items: { type: object }, description: 排序後影片列。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/videos:
+    get:
+      operationId: listVideos
+      summary: 影片清單
+      description: 分頁列出影片（含篩選與排序）。
+      tags: [library]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: folder_id, in: query, required: false, schema: { type: string }, description: 限某資料夾。 }
+        - { name: q, in: query, required: false, schema: { type: string }, description: 搜尋詞。 }
+      responses:
+        "200":
+          description: 影片清單
+          content:
+            application/json:
+              example: { videos: [{ id: "v-1", title: "示範影片" }], total: 1 }
+              schema:
+                type: object
+                required: [videos, total]
+                properties:
+                  videos: { type: array, items: { type: object }, description: 影片列。 }
+                  total: { type: integer, description: 總筆數。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createVideo
+      summary: 新增影片
+      description: 建立影片資料（後續以上傳或匯入補上媒體）。
+      tags: [library]
+      x-vidora-auth-level: session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: 影片屬性（如 title、folder_id）。 }
+      responses:
+        "201":
+          description: 已建立
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [video]
+                properties:
+                  video: { type: object, description: 影片資料。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/videos/{videoId}:
+    get:
+      operationId: getVideo
+      summary: 影片詳情
+      description: 單一影片的完整資料（限擁有人）。
+      tags: [library]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+      responses:
+        "200":
+          description: 影片資料
+          content:
+            application/json:
+              schema: { type: object, description: 影片完整資料。 }
+        "404": { $ref: "#/components/responses/Error" }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+    put:
+      operationId: updateVideo
+      summary: 更新影片
+      description: 更新影片屬性（標題、資料夾、語言偏好等）。
+      tags: [library]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: 欲更新的欄位。 }
+      responses:
+        "200":
+          description: 已更新
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [video]
+                properties:
+                  video: { type: object, description: 影片資料。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: deleteVideo
+      summary: 刪除影片
+      description: 刪除影片及其媒體與衍生資料。
+      tags: [library]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+      responses:
+        "200":
+          description: 已刪除
+          content:
+            application/json:
+              schema: { type: object, description: 刪除結果。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/videos/move-undos:
+    get:
+      operationId: listMoveUndos
+      summary: 可復原的移動
+      description: 列出近期可復原的影片移動紀錄。
+      tags: [library]
+      x-vidora-auth-level: session
+      responses:
+        "200":
+          description: 復原項目
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [undos]
+                properties:
+                  undos: { type: array, items: { type: object }, description: 可復原移動列。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/videos/move:
+    post:
+      operationId: moveVideos
+      summary: 移動影片
+      description: 批次移動影片至目標資料夾。
+      tags: [library]
+      x-vidora-auth-level: session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: 移動需求（來源影片、目標資料夾）。 }
+      responses:
+        "200":
+          description: 移動結果
+          content:
+            application/json:
+              schema: { type: object, description: 移動結果。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/videos/move-undos/{undoId}/undo:
+    post:
+      operationId: undoMove
+      summary: 復原移動
+      description: 復原一次影片移動。
+      tags: [library]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: undoId, in: path, required: true, schema: { type: string }, description: 復原紀錄 ID。 }
+      responses:
+        "200":
+          description: 復原結果
+          content:
+            application/json:
+              schema: { type: object, description: 復原結果。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/videos/{videoId}/media:
+    put:
+      operationId: uploadMediaOriginal
+      summary: 上傳原始媒體（一次性）
+      description: |
+        以原始二進位請求體上傳媒體（`video/*` 或
+        `application/octet-stream`）；完成後可選自動排入處理。
+      tags: [uploads]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+      requestBody:
+        required: true
+        content:
+          video/mp4: {}
+          application/octet-stream: {}
+      responses:
+        "201":
+          description: 上傳完成
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [video]
+                properties:
+                  video: { type: object, description: 影片資料。 }
+                  job: { description: 排入的處理工作（如有）；未排入為 null。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/videos/{videoId}/uploads:
+    post:
+      operationId: createUpload
+      summary: 開啟續傳工作階段
+      description: 開啟可續傳的上傳工作階段（分塊上傳）。
+      tags: [uploads]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: 上傳需求（檔名、型別、大小）。 }
+      responses:
+        "201":
+          description: 已開啟
+          content:
+            application/json:
+              example: { upload: { id: "up-1", received_bytes: 0 } }
+              schema:
+                type: object
+                required: [upload]
+                properties:
+                  upload: { type: object, description: 上傳工作階段狀態。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/videos/{videoId}/uploads/{uploadId}:
+    get:
+      operationId: getUploadStatus
+      summary: 上傳進度
+      description: 查詢續傳工作階段狀態。
+      tags: [uploads]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+        - { name: uploadId, in: path, required: true, schema: { type: string }, description: 上傳工作階段 ID。 }
+      responses:
+        "200":
+          description: 上傳狀態
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [upload]
+                properties:
+                  upload: { type: object, description: 上傳工作階段狀態。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+    put:
+      operationId: appendUploadChunk
+      summary: 附加上傳分塊
+      description: 以原始二進位請求體附加一個分塊（Content-Length 必要）。
+      tags: [uploads]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+        - { name: uploadId, in: path, required: true, schema: { type: string }, description: 上傳工作階段 ID。 }
+      requestBody:
+        required: true
+        content:
+          application/octet-stream: {}
+      responses:
+        "200":
+          description: 分塊已附加
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [upload]
+                properties:
+                  upload: { type: object, description: 上傳工作階段狀態。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: cancelUpload
+      summary: 取消上傳
+      description: 取消續傳工作階段。
+      tags: [uploads]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+        - { name: uploadId, in: path, required: true, schema: { type: string }, description: 上傳工作階段 ID。 }
+      responses:
+        "200":
+          description: 已取消
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [cancelled]
+                properties:
+                  cancelled: { type: boolean, description: 固定 true。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/videos/{videoId}/uploads/{uploadId}/complete:
+    post:
+      operationId: completeUpload
+      summary: 完成上傳
+      description: 提交組裝完成的檔案作為影片新媒體；可選自動排入處理。
+      tags: [uploads]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+        - { name: uploadId, in: path, required: true, schema: { type: string }, description: 上傳工作階段 ID。 }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, description: 完成選項（如是否排入處理）。 }
+      responses:
+        "201":
+          description: 已完成
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [video]
+                properties:
+                  video: { type: object, description: 影片資料。 }
+                  job: { description: 排入的處理工作（如有）；未排入為 null。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/videos/import-url:
+    post:
+      operationId: importFromURL
+      summary: 以網址匯入
+      description: |
+        以來源網址匯入影片；播放清單回預覽（200），單一影片建立
+        影片與下載工作（202）。
+      tags: [uploads]
+      x-vidora-auth-level: session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: 匯入需求（url 等）。 }
+      responses:
+        "200":
+          description: 播放清單預覽
+          content:
+            application/json:
+              schema: { type: object, description: 播放清單預覽內容。 }
+        "202":
+          description: 已建立影片與下載工作
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [video, job]
+                properties:
+                  video: { type: object, description: 影片資料。 }
+                  job: { type: object, description: 下載工作。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/videos/import-url/confirm:
+    post:
+      operationId: confirmPlaylistImport
+      summary: 確認播放清單匯入
+      description: 確認播放清單預覽的選取項目並建立匯入。
+      tags: [uploads]
+      x-vidora-auth-level: session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: 選取項目與選項。 }
+      responses:
+        "202":
+          description: 已建立
+          content:
+            application/json:
+              schema: { type: object, description: 匯入結果。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/videos/import-url/cancel:
+    post:
+      operationId: cancelPlaylistImport
+      summary: 取消播放清單匯入
+      description: 取消播放清單匯入預覽。
+      tags: [uploads]
+      x-vidora-auth-level: session
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, description: 取消選項。 }
+      responses:
+        "200":
+          description: 已取消
+          content:
+            application/json:
+              schema: { type: object, description: 取消結果。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+components:
+  schemas:
+    ErrorEnvelope:
+      type: object
+      required:
+        - error
+      properties:
+        error:
+          type: string
+          description: |
+            錯誤訊息（繁體中文）。非管理員且非本機安裝時，伺服器錯誤的訊息
+            可能被替換為通用文案。
+        error_id:
+          type: string
+          description: 錯誤追蹤編號；僅在 HTTP 5xx 或內部錯誤時出現。
+        retry_after:
+          type: integer
+          description: 建議重試等待秒數；僅速率限制錯誤（429）出現。
+      examples:
+        - { error: "操作過於頻繁，請 30 秒後再試。", retry_after: 30 }
+        - { error: "系統內部錯誤。", error_id: "a1b2c3d4e5" }
+      description: |
+        統一錯誤封套（契約 §1.2）。速率限制是唯一允許帶 `retry_after` 的錯誤。
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: vidora_session
+      description: |
+        工階段 Cookie（HttpOnly、SameSite=Lax、路徑 `/`）。登入流程完成後由
+        `Set-Cookie` 建立；API 呼叫一律以此 Cookie 授權。
+    googleLogin:
+      type: oauth2
+      description: |
+        Google 登入流程（瀏覽器重導：`/auth/google` → `/auth/callback`）。
+        此流程的產物是 session cookie（`vidora_session`），而非 API 呼叫憑證；
+        後續 API 呼叫以 sessionCookie 授權。
+      flows:
+        authorizationCode:
+          authorizationUrl: https://accounts.google.com/o/oauth2/v2/auth
+          tokenUrl: https://oauth2.googleapis.com/token
+          scopes:
+            openid: OpenID Connect 身分
+            email: 讀取 Google 帳號電子郵件
+  responses:
+    Error:
+      description: 錯誤回應（統一錯誤封套）
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+    MethodNotAllowed:
+      description: 方法不允許（Allow 標頭列出支援方法）
+      headers:
+        Allow: { schema: { type: string } }
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+x-vidora-exclusions:
+  - prefix: /static/
+    reason: |
+      靜態資產前綴（Q7-A 決議）——建置產物（HTML/JS/CSS/圖片）不納入覆蓋點算。
+      與公開路由凍結清單交叉驗證時，`GET /static/index.html`、
+      `GET /static/login.html` 兩筆標註為排除差異說明。

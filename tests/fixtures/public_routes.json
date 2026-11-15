@@ -29,6 +29,10 @@
   ],
   [
     "GET",
+    "/api/user/history"
+  ],
+  [
+    "GET",
     "/api/user/sessions"
   ],
   [
@@ -49,11 +53,19 @@
   ],
   [
     "GET",
+    "/healthz"
+  ],
+  [
+    "GET",
     "/login"
   ],
   [
     "GET",
     "/login/"
+  ],
+  [
+    "GET",
+    "/openapi.yaml"
   ],
   [
     "GET",
@@ -82,5 +94,9 @@
   [
     "POST",
     "/auth/google"
+  ],
+  [
+    "POST",
+    "/auth/logout"
   ]
 ]

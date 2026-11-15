@@ -319,6 +319,7 @@ func (s *Server) routes() {
 	s.get("/healthz", s.healthz)
 	s.get("/readyz", s.readyz)
 	s.get("/api/app-version", s.appVersion)
+	s.get("/openapi.yaml", s.openAPIDoc)
 	s.get("/{$}", func(w http.ResponseWriter, r *http.Request) { s.servePage(w, r, pageHome) })
 	s.get("/workspace", s.workspacePage)
 	s.get("/workspace/", s.workspacePage)

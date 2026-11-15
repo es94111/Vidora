@@ -296,6 +296,43 @@ VIDORA_TRUST_PROXY_CLIENT_IP=1
 - 網段信任只證明對端是「某個」Cloudflare 邊緣，不代表請求經過你自己的 zone；請以來源防火牆只放行 Cloudflare 網段，若前面有自己的 TLS 代理，建議在該代理啟用 Authenticated Origin Pulls。
 - 不要啟用 Managed Transform「Remove visitor IP headers」：它會移除 `CF-Connecting-IP`／`True-Client-IP` 等訪客 IP 標頭，Vidora 便取不到訪客 IP。
 
+## API 描述文件（OpenAPI v3.2.1）
+
+全部 HTTP API 以單一 OpenAPI Description（OAD）描述：`internal/openapi/openapi.yaml`
+（`go:embed` 進執行檔），並隨部署於 `GET /openapi.yaml` 公開提供
+（內容與版本庫檔案逐位元一致）。整合者可直接以此文件試串接任一端點。
+
+新增或變更 API 時的維護流程、三道驗證關卡指令、破壊性變更提報清單格式，
+見 [`specs/001-api-openapi-conformance/quickstart.md`](specs/001-api-openapi-conformance/quickstart.md)。重點：
+
+- 同一個提交 MUST 同步更新 `internal/openapi/openapi.yaml` 與端點清單
+  （`internal/web/openapi_inventory_test.go`），關卡會自動攔漏。
+- 行為調整僅限非破壊性；非破壞無法合規之處先列清單提報核准後，
+  才修訂 `docs/migration/contract.md` 與守門測試。
+- 描述說明文字以繁體中文撰寫；結構欄位名稱依 OAS 標準英文。
+
+### 整合者試串接指引（SC-004 演練素材）
+
+依描述文件即可試串接，建議順序（示範指令，`$BASE` 為部署根網址）：
+
+```bash
+# 1. 取得描述文件（與版本庫檔案逐位元一致）
+curl -s $BASE/openapi.yaml
+
+# 2. JSON API：讀取工作階段狀態（對照 OAD 的 getSession 回應 schema）
+curl -s $BASE/api/session
+
+# 3. 錯誤語意：對公開分享路徑給無效權杖（對照 ErrorEnvelope：
+#    {"error": "..."} 必備、error_id 僅 5xx）
+curl -i $BASE/s/invalid-token/info
+
+# 4. 媒體串流：對有權影片以 Range 請求部分內容（對照 206＋Content-Range）
+curl -i -H 'Range: bytes=0-1023' $BASE/media/$VIDEO_ID
+```
+
+正式驗收（SC-004 衡量協定）需由**未參與開發的受試者**執行上述情境並計時
+（3 類端點各一、每端點 ≤30 分鐘）；上述素材即標準情境內容。
+
 ## 測試
 
 測試全部是 Go `testing` 與 Node 執行的 TypeScript 腳本，不再需要 Python。Go 測試使用 `httptest` 與用完即丟的 SQLCipher 資料庫，fixture 自動提供合成金鑰，不使用真實部署資料；測試不需要網路，AI、儲存與下載供應商都以模擬物件取代。前端測試需要在 `PATH` 中有 Node（22.18 以上、可直接執行 `.ts`；CI 固定 Node 26），缺少時 `go test` 會略過標記為需要 Node 的案例。原生 FTS5／JSON 支援由 `vidora-ciphercheck selfcheck` 驗證。

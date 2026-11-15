@@ -114,3 +114,8 @@ jobs:
       # （沒有 skip 這種事）。
       - name: Run frontend harnesses
         run: node tests/frontend/run-all.ts
+
+      # 關卡 (a1)：OAD 語意 lint（OpenAPI Specification v3.2.1）。
+      # pin 版本唯一來源：specs/001-api-openapi-conformance/quickstart.md
+      - name: Lint OpenAPI Description (OAS v3.2.1)
+        run: npx --yes @redocly/cli@2.78.0 lint internal/openapi/openapi.yaml
