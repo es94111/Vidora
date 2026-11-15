@@ -183,6 +183,8 @@ func deriveRoutes(t *testing.T) []derivedRoute {
 	bareEvidenceFor := map[string]bool{}
 	seenAdd := map[string]bool{}
 	add := func(methods []string, template string) {
+		if strings.Contains(template, "generations") {
+		}
 		if template == "" {
 			return
 		}
@@ -297,6 +299,8 @@ func deriveRoutes(t *testing.T) []derivedRoute {
 						if fname == "chatGenerationPath" {
 							bareMethods = []string{"GET"} // bare item 僅 GET（cancel 為 POST）
 							tail = "{uuid36}"             // objectIDParam 同界
+						} else if fname == "apiDelete" && base == "/api/user/sessions/" {
+							tail = "{hex32}" // deviceJTI 同界
 						}
 						add(bareMethods, strings.TrimSuffix(base, "/")+"/"+tail)
 					}
@@ -305,10 +309,12 @@ func deriveRoutes(t *testing.T) []derivedRoute {
 					tail := m[1]
 					if composeTailValid(base, tail) {
 						tailMethods := methods
+						mid := "{param}"
 						if fname == "chatGenerationPath" {
 							tailMethods = []string{"POST"} // /cancel 僅 POST
+							mid = "{uuid36}"               // objectIDParam 同界
 						}
-						add(tailMethods, strings.TrimSuffix(base, "/")+"/{param}"+tail)
+						add(tailMethods, strings.TrimSuffix(base, "/")+"/"+mid+tail)
 					}
 				}
 				for _, m := range actionNeqRe.FindAllStringSubmatch(line, -1) {
@@ -819,6 +825,9 @@ func TestLinkageGateDetectsFictionalEndpoints(t *testing.T) {
 		{method: "DELETE", path: "/s/{token}/videos/{videoId}/watch", raw: map[string]any{"parameters": []any{}}},
 		// 第 5 輪反例：
 		{method: "GET", path: "/api/admin/backups/upload", raw: map[string]any{"parameters": []any{}}},
+		// 第 16 輪反例（cancel 中間槽／sessions 槽）：
+		{method: "POST", path: "/api/chat/generations/teleport/cancel", raw: map[string]any{"parameters": []any{}}},
+		{method: "DELETE", path: "/api/user/sessions/teleport", raw: map[string]any{"parameters": []any{}}},
 		// 第 15 輪反例（符號界／chat UUID 界）：
 		{method: "DELETE", path: "/api/videos/{videoId}/notes/-5", raw: map[string]any{"parameters": []any{}}},
 		{method: "GET", path: "/api/chat/generations/teleport", raw: map[string]any{"parameters": []any{}}},
