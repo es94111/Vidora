@@ -278,14 +278,8 @@ func dispatchSourceFiles(t *testing.T) []string {
 }
 
 var (
-	caseLiteralRe   = regexp.MustCompile(`case "(/[^"]*)"`)
-	prefixLiteralRe = regexp.MustCompile(`(?:CutPrefix|TrimPrefix)\([^,]+, "(/[^"]*)"`)
-	suffixLiteralRe = regexp.MustCompile(`(?:CutSuffix|TrimSuffix)\([^,]+, "(/[^"]*)"`)
-	getRouteRe      = regexp.MustCompile(`s\.get\("(/[^"]*)"`)
-	muxPatternRe    = regexp.MustCompile(`Handle(?:Func)?\("([A-Z]+ )?(/[^"]*)"`)
-	adminSuffixRe   = regexp.MustCompile(`suffix == "([a-z0-9][a-z0-9._/-]*)"`)
-	adminSetRe      = regexp.MustCompile(`(?:readSuffixes|settingsSuffixes) = setOf\(\[\]string\{([^}]*)\}`)
-	quotedTokenRe   = regexp.MustCompile(`"([a-z0-9][a-z0-9._/-]*)"`)
+	getRouteRe   = regexp.MustCompile(`s\.get\("(/[^"]*)"`)
+	muxPatternRe = regexp.MustCompile(`Handle(?:Func)?\("([A-Z]+ )?(/[^"]*)"`)
 )
 
 // isStaticAssetLiteral reports whether a dispatch literal is a static build
@@ -327,24 +321,26 @@ func dispatchLiterals(t *testing.T) map[string][]string {
 		}
 		text := string(data)
 		base := ""
-		for _, re := range []*regexp.Regexp{caseLiteralRe, getRouteRe} {
+		for _, re := range []*regexp.Regexp{caseStrRe, getRouteRe} {
 			for _, m := range re.FindAllStringSubmatch(text, -1) {
-				add("prefix", m[len(m)-1])
+				if strings.HasPrefix(m[len(m)-1], "/") {
+					add("prefix", m[len(m)-1])
+				}
 			}
 		}
-		for _, m := range prefixLiteralRe.FindAllStringSubmatch(text, -1) {
+		for _, m := range cutPrefixBaseRe.FindAllStringSubmatch(text, -1) {
 			add("prefix", m[1])
 		}
 		for _, line := range strings.Split(text, "\n") {
-			if m := prefixLiteralRe.FindStringSubmatch(line); m != nil {
+			if m := cutPrefixBaseRe.FindStringSubmatch(line); m != nil {
 				base = m[1]
 			}
-			for _, m := range suffixLiteralRe.FindAllStringSubmatch(line, -1) {
+			for _, m := range cutSuffixTailRe.FindAllStringSubmatch(line, -1) {
 				tail := m[1]
 				if tail == "/" {
 					continue
 				}
-				if base != "" && tail != "/" && !strings.Contains(tail, strings.TrimSuffix(base, "/")) && tail != base {
+				if base != "" && composeTailValid(base, tail) {
 					add("composed", strings.TrimSuffix(base, "/")+"/{param}"+tail)
 				}
 			}
@@ -352,11 +348,11 @@ func dispatchLiterals(t *testing.T) map[string][]string {
 		for _, m := range muxPatternRe.FindAllStringSubmatch(text, -1) {
 			add("prefix", m[2])
 		}
-		for _, m := range adminSuffixRe.FindAllStringSubmatch(text, -1) {
+		for _, m := range suffixEqRe.FindAllStringSubmatch(text, -1) {
 			add("admin", m[1])
 		}
-		for _, block := range adminSetRe.FindAllStringSubmatch(text, -1) {
-			for _, tok := range quotedTokenRe.FindAllStringSubmatch(block[1], -1) {
+		for _, block := range adminSetLocalRe.FindAllStringSubmatch(text, -1) {
+			for _, tok := range quotedTokRe.FindAllStringSubmatch(block[1], -1) {
 				add("admin", tok[1])
 			}
 		}

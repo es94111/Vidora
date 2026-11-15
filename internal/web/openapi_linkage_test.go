@@ -86,7 +86,7 @@ var (
 	adminSetLocalRe  = regexp.MustCompile(`(readSuffixes|settingsSuffixes) = setOf\(\[\]string\{([^}]*)\}`)
 	quotedTokRe      = regexp.MustCompile(`"([a-z0-9][a-z0-9._/-]*)"`)
 	regexAssignRe    = regexp.MustCompile("(\\w+Pattern|\\w+Mode)\\s*=\\s*regexp\\.MustCompile\\(`([^`]+)`\\)")
-	findVarRe        = regexp.MustCompile(`(\w+Pattern|\w+Mode)\.FindStringSubmatch\((?:resource|action)\)`)
+	findVarRe        = regexp.MustCompile(`(\w+Pattern|\w+Mode)\.FindStringSubmatch\((resource|action)\)`)
 	cutSuffixTailRe  = regexp.MustCompile(`(?:CutSuffix|TrimSuffix)\([^,]+, "(/[\w.-]+)"`)
 	cutPrefixBaseRe  = regexp.MustCompile(`(?:CutPrefix|TrimPrefix)\([^+,]+, "(/[^"]*)"`)
 )
@@ -371,6 +371,8 @@ func deriveRoutes(t *testing.T) []derivedRoute {
 					for _, r := range resourceEqRe.FindAllStringSubmatch(line, -1) {
 						if r[1] == "" {
 							add(scopeMethods, "/s/{token}/videos/{videoId}")
+						} else if strings.HasSuffix(r[1], "/") {
+							add(scopeMethods, "/s/{token}/videos/{videoId}/"+strings.TrimSuffix(r[1], "/")+"/{param}")
 						} else {
 							add(scopeMethods, "/s/{token}/videos/{videoId}/"+r[1])
 						}
@@ -381,7 +383,10 @@ func deriveRoutes(t *testing.T) []derivedRoute {
 							continue
 						}
 						for _, tmpl := range translateRegex(pattern) {
-							add(scopeMethods, "/s/{token}/videos/{videoId}/"+tmpl)
+							if f[2] == "resource" {
+								// resource 變體可再巢化於資料夾分享之下。
+								add(scopeMethods, "/s/{token}/videos/{videoId}/"+tmpl)
+							}
 							add(scopeMethods, "/s/{token}/"+tmpl)
 						}
 					}
@@ -397,16 +402,68 @@ func deriveRoutes(t *testing.T) []derivedRoute {
 // `{param}` may only stand where the derivation has a param or an
 // enum-covered literal). Mount templates ({mount}) never satisfy the reverse
 // direction: they only prove a namespace exists.
+//
+// Enum integrity: where the documented parameter declares an enum and any
+// covering derivation pins that slot to literals, EVERY enum value must be
+// routed (a covering literal per value) — an inflated enum cannot smuggle in
+// unrouted values.
 func documentedCoveredByDerived(op oadOperation, derived []derivedRoute) bool {
+	covered := false
+	literalSlots := map[string]map[string]bool{} // param 名 → 已路由字面值
 	for _, d := range derived {
 		if d.method != op.method || strings.Contains(d.template, "{mount}") {
 			continue
 		}
-		if templateCovers(d.template, op.path, op) {
-			return true
+		ok, slots := templateCoversWithSlots(d.template, op.path, op)
+		if !ok {
+			continue
+		}
+		covered = true
+		for name, values := range slots {
+			if literalSlots[name] == nil {
+				literalSlots[name] = map[string]bool{}
+			}
+			for _, v := range values {
+				literalSlots[name][v] = true
+			}
 		}
 	}
-	return false
+	if !covered {
+		return false
+	}
+	for name, values := range parameterEnums(op) {
+		routed, pinned := literalSlots[name]
+		if !pinned {
+			continue // 該槽皆由推導參數涵蓋：無字面路由要求
+		}
+		for _, v := range values {
+			if !routed[v] {
+				return false // enum 放寬出未路由的值
+			}
+		}
+	}
+	return true
+}
+
+// templateCoversWithSlots is templateCovers plus per-slot literal reporting.
+func templateCoversWithSlots(template, documented string, op oadOperation) (bool, map[string][]string) {
+	tSegs := pathSegments(template)
+	dSegs := pathSegments(documented)
+	if len(tSegs) != len(dSegs) {
+		return false, nil
+	}
+	enums := parameterEnums(op)
+	slots := map[string][]string{}
+	for i := range tSegs {
+		ok, lit, name := segmentMatchDetail(tSegs[i], dSegs[i], enums)
+		if !ok {
+			return false, nil
+		}
+		if lit != "" && name != "" {
+			slots[name] = append(slots[name], lit)
+		}
+	}
+	return true, slots
 }
 
 // templateCovers matches template vs documented per-segment through one
@@ -427,44 +484,91 @@ func segmentsMatch(tSegs, dSegs []string, enums map[string][]string) bool {
 	return true
 }
 
-// segmentMatches accepts: derived param covers anything; equal literals;
-// documented param over a derived literal only via its enum (or, for
-// dotted params like {sourceId}.webm, via the matching extension).
+// composeTailValid rejects garbage CutSuffix compositions (nested-call
+// parse artifacts) shared by both dispatch scanners.
+func composeTailValid(base, tail string) bool {
+	return tail != "/" && tail != base && !strings.Contains(tail, strings.TrimSuffix(base, "/"))
+}
+
+// parseSeg splits a segment into (paramName, literalTail) where a leading
+// `{...}` counts as the param part ("{mode}.vtt" → ("mode", ".vtt")).
+func parseSeg(seg string) (name, tail string, ok bool) {
+	open := strings.Index(seg, "{")
+	if open < 0 {
+		return "", "", false
+	}
+	close := strings.Index(seg[open:], "}")
+	if close < 0 {
+		return "", "", false
+	}
+	return seg[open+1 : open+close], seg[open+close+1:], true
+}
+
+// segmentMatchDetail accepts: equal literals; derived param (with exact tail
+// equality) over anything; documented param over a derived literal only via
+// its enum (dotted params additionally need exact tail equality). It reports
+// the routed literal and parameter name when the derivation pins the slot.
+func segmentMatchDetail(tSeg, dSeg string, enums map[string][]string) (ok bool, literal, paramName string) {
+	_, tTail, tIsParam := parseSeg(tSeg)
+	dName, dTail, dIsParam := parseSeg(dSeg)
+	if tIsParam {
+		if tIsParam && tTail == "" {
+			return true, "", "" // 衍生裸參數：涵蓋任意段
+		}
+		if dIsParam {
+			if dTail != tTail {
+				return false, "", ""
+			}
+			return true, "", ""
+		}
+		if !strings.HasSuffix(dSeg, tTail) {
+			return false, "", ""
+		}
+		return true, "", ""
+	}
+	if !dIsParam {
+		if tSeg != dSeg {
+			return false, "", ""
+		}
+		return true, tSeg, dNameOr(dSeg)
+	}
+	if dTail != "" && !strings.HasSuffix(tSeg, dTail) {
+		return false, "", ""
+	}
+	stem := strings.TrimSuffix(tSeg, dTail)
+	values, has := enums[dName]
+	if !has {
+		return false, "", "" // 文件參數無 enum：不得覆蓋推導字面
+	}
+	for _, v := range values {
+		if v == stem {
+			return true, stem, dName
+		}
+	}
+	return false, "", ""
+}
+
+// tailOf returns the literal tail after a leading param, or "" for plain
+// segments.
+func tailOf(seg string) string {
+	if _, tail, ok := parseSeg(seg); ok {
+		return tail
+	}
+	return ""
+}
+
+// dNameOr reports the param name of a documented segment ("" when literal).
+func dNameOr(seg string) string {
+	if name, _, ok := parseSeg(seg); ok {
+		return name
+	}
+	return ""
+}
+
+// segmentMatches is the boolean face of segmentMatchDetail.
 func segmentMatches(tSeg, dSeg string, enums map[string][]string) bool {
-	if strings.Contains(tSeg, "{") {
-		// 衍生段帶字面尾綴（如 {param}.webm）：文件段必須以同擴展結尾。
-		if close := strings.Index(tSeg, "}"); close >= 0 {
-			if ext := tSeg[close+1:]; ext != "" && !strings.HasSuffix(dSeg, ext) {
-				return false
-			}
-		}
-		return true
-	}
-	if !strings.Contains(dSeg, "{") {
-		return tSeg == dSeg
-	}
-	if open := strings.Index(dSeg, "{"); open >= 0 {
-		close := strings.Index(dSeg[open:], "}")
-		if close < 0 {
-			return false
-		}
-		name := dSeg[open+1 : open+close]
-		ext := dSeg[open+close+1:] // ".webm" / ".vtt" 等；可為空
-		if ext != "" && !strings.HasSuffix(tSeg, ext) {
-			return false
-		}
-		base := strings.TrimSuffix(tSeg, ext)
-		if values, ok := enums[name]; ok {
-			for _, v := range values {
-				if v == base {
-					return true
-				}
-			}
-			return false // 已宣告 enum：值不在列即不接受
-		}
-		return ext != "" // 未宣告 enum：僅接受擴展名相符
-	}
-	return false
+	ok, _, _ := segmentMatchDetail(tSeg, dSeg, enums)
+	return ok
 }
 
 // parameterEnums collects enum values of path parameters per name.
@@ -506,6 +610,14 @@ func TestLinkageGateDetectsFictionalEndpoints(t *testing.T) {
 		{method: "DELETE", path: "/s/{token}/videos/{videoId}/watch", raw: map[string]any{"parameters": []any{}}},
 		// 第 5 輪反例：
 		{method: "GET", path: "/api/admin/backups/upload", raw: map[string]any{"parameters": []any{}}},
+		// 第 7 輪反例：
+		{method: "POST", path: "/s/{token}/videos/{videoId}/videos/{x}/watch", raw: map[string]any{"parameters": []any{}}},
+		{method: "GET", path: "/s/{token}/playback/{sourceId}.webm.webm", raw: map[string]any{"parameters": []any{}}},
+		{method: "GET", path: "/s/{token}/captions/{mode}.vtt", raw: map[string]any{
+			"parameters": []any{map[string]any{
+				"name": "mode", "schema": map[string]any{"enum": []any{"original", "translated", "bilingual", "sign"}},
+			}},
+		}},
 		// 第 6 輪反例：
 		{method: "GET", path: "/s/{token}/playback/{sourceId}", raw: map[string]any{"parameters": []any{}}},
 		{method: "PUT", path: "/api/admin/backups/upload", raw: map[string]any{"parameters": []any{}}},
