@@ -276,11 +276,35 @@ func (c *StoryboardCache) fail(sourceID string, err error) error {
 	return fmt.Errorf("%w: %v", ErrEncodedUnavailable, err)
 }
 
+// waitFor blocks until the in-flight sprite build lands, failing fast when the
+// build already failed, the cache closed, or no builder owns the source. The
+// deadline has to use the wall clock: `now` is injectable, and a frozen clock
+// would spin here until the test binary's own timeout.
 func (c *StoryboardCache) waitFor(sourceID string) error {
-	deadline := c.now().Add(StoryboardTimeout(0))
-	for c.now().Before(deadline) {
+	deadline := time.Now().Add(StoryboardTimeout(0))
+	for time.Now().Before(deadline) {
 		if _, err := os.Stat(c.path(sourceID)); err == nil {
 			return nil
+		}
+		c.state.mu.Lock()
+		entry, failed := c.state.failures[sourceID]
+		closed := c.state.closed
+		pending := c.state.pending[sourceID]
+		if failed && entry.until.After(c.now()) {
+			c.state.mu.Unlock()
+			return fmt.Errorf("%w: %s", ErrEncodedUnavailable, entry.code)
+		}
+		c.state.mu.Unlock()
+		if closed {
+			return fmt.Errorf("%w: cache closed", ErrEncodedUnavailable)
+		}
+		if !pending {
+			// build 在清除 pending 之前就產出 artifact；上面的 stat 可能
+			// 落在那個窗口裡，回報前再確認一次。
+			if _, err := os.Stat(c.path(sourceID)); err == nil {
+				return nil
+			}
+			return fmt.Errorf("%w: sprite builder produced no artifact", ErrEncodedUnavailable)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}

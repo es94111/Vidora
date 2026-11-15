@@ -132,6 +132,13 @@ func (s *Server) requireSession(w http.ResponseWriter, r *http.Request) (*auth.S
 	return session, true
 }
 
+// jsonAtEOF reports whether the decoder consumed exactly one JSON value and
+// nothing more: `{"a":1} garbage` 整體並非有效 JSON。
+func jsonAtEOF(decoder *json.Decoder) bool {
+	_, err := decoder.Token()
+	return err == io.EOF
+}
+
 // readJSONBody is _body: a UTF-8 JSON object of at most limit bytes. It never
 // trusts a Content-Length beyond the cap.
 func readJSONBody(w http.ResponseWriter, r *http.Request, limit int64) (map[string]any, bool) {
@@ -154,6 +161,11 @@ func readJSONBody(w http.ResponseWriter, r *http.Request, limit int64) (map[stri
 	decoder := json.NewDecoder(strings.NewReader(trimmed))
 	decoder.UseNumber()
 	if err := decoder.Decode(&payload); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "請求內容必須是有效的 JSON。"})
+		return nil, false
+	}
+	// 尾端不得再有內容：`{"a":1} garbage` 整體並非有效 JSON。
+	if !jsonAtEOF(decoder) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "請求內容必須是有效的 JSON。"})
 		return nil, false
 	}

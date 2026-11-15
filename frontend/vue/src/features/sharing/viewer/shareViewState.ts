@@ -183,6 +183,11 @@ export function createShareViewerState(deps: ShareViewerStateDeps): ShareViewerS
   let suspended = false;
   let folderMode = false;
   let selectedVideo: string | null = null;
+  // F3/F4: `selectedVideo` and `generation` are plain closure state that
+  // computed() cannot track. These ticks bump at every mutation so `rows` and
+  // `generationView` re-derive when the folder selection or generation changes.
+  const selectionTick = ref(0);
+  const generationTick = ref(0);
   let currentViewId = "";
   let choosingVideo = false;
   let refreshingFolder = false;
@@ -379,7 +384,9 @@ export function createShareViewerState(deps: ShareViewerStateDeps): ShareViewerS
 
   const rows = computed<ShareVideoRowView[]>(() =>
     videos.value.map((item) => {
-      const selected = !folderModeRef.value || item.id === selectedVideo;
+      // selectionTick is always ≥ 0; reading it ties this view to selection changes.
+      const selected = selectionTick.value >= 0
+        && (!folderModeRef.value || item.id === selectedVideo);
       const progress = rowProgress(item.id, item.durationMs);
       return {
         id: item.id,
@@ -708,6 +715,7 @@ export function createShareViewerState(deps: ShareViewerStateDeps): ShareViewerS
       clearTimers();
       clearMedia();
       selectedVideo = id;
+      selectionTick.value += 1;
       renderView(next);
       return true;
     } catch (error) {
@@ -734,6 +742,7 @@ export function createShareViewerState(deps: ShareViewerStateDeps): ShareViewerS
         clearTimers();
         clearMedia();
         selectedVideo = null;
+        selectionTick.value += 1;
       }
       renderFolder(folder);
     } catch (error) {
@@ -751,6 +760,7 @@ export function createShareViewerState(deps: ShareViewerStateDeps): ShareViewerS
   /* ── stop/reset (share.ts:399-438) ────────────────────────────────────── */
   function reset(): number {
     generation += 1;
+    generationTick.value += 1;
     active.value = false;
     busy = false;
     unlockBusy.value = false;
@@ -767,6 +777,7 @@ export function createShareViewerState(deps: ShareViewerStateDeps): ShareViewerS
     refreshingFolder = false;
     listRefreshBusy.value = false;
     selectedVideo = null;
+    selectionTick.value += 1;
     videos.value = [];
     videoProgress.clear();
     currentViewId = "";
@@ -807,7 +818,8 @@ export function createShareViewerState(deps: ShareViewerStateDeps): ShareViewerS
     if (persisted || suspended) void initialize();
   }
 
-  const generationView = computed(() => generation);
+  // generationTick re-derives this view when reset() bumps the plain counter.
+  const generationView = computed(() => (generationTick.value, generation));
   const historyLinkVisible = computed(() => viewerAuthenticated.value && viewerEmail.value !== "");
   const historyLinkLabel = computed(() => SHARE_VIEWER_COPY.historyLinkLabel(viewerEmail.value));
   const listVisible = computed(() => folderModeRef.value || playbackVisible.value);

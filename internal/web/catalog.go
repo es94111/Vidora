@@ -132,6 +132,7 @@ func (s *Server) apiJobLogs(w http.ResponseWriter, r *http.Request, jobID string
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="vidora-job-%s.log"`, shortID))
 	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte(body))
 }

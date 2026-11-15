@@ -300,6 +300,9 @@ func New(options Options) (*Server, error) {
 	}
 	server.registerJobs()
 	server.routes()
+	// 拒收回應直接寫出、不會經過內層標頭 middleware，因此拒收路徑必須自己
+	// 套用安全性標頭（setSecurityHeaders）；內層正常回應仍由 withSecurityHeaders
+	// 覆蓋（它需要 withTransport 塞進 context 的 requestInfo）。
 	server.handler = server.withMiddleware(server.withTransport(server.withSecurityHeaders(server.mux)))
 	return server, nil
 }
@@ -775,6 +778,9 @@ func (s *Server) withMiddleware(next http.Handler) http.Handler {
 					"stack", string(debug.Stack()),
 				)
 				if !recorder.wroteHeader {
+					// 拒收回應直接寫出、不經過 withSecurityHeaders，必須自己
+					// 套用安全性標頭（與 transport 拒收路徑一致）。
+					setSecurityHeaders(recorder, r, s.policy.Secure())
 					writeJSON(recorder, http.StatusInternalServerError, map[string]any{
 						"error":    MessageInternal,
 						"error_id": errorID,
@@ -795,6 +801,9 @@ func (s *Server) withMiddleware(next http.Handler) http.Handler {
 		// ServeMux would answer /static/../x with a 307 before the handler runs.
 		// Python resolves the path and answers 404, so reject it explicitly.
 		if strings.HasPrefix(r.URL.Path, "/static/") && !canonicalPath(r.URL.Path) {
+			// 拒收回應直接寫出、不經過 withSecurityHeaders，必須自己套用
+			// 安全性標頭（與 transport 拒收路徑一致）。
+			setSecurityHeaders(recorder, r, s.policy.Secure())
 			writeJSON(recorder, http.StatusNotFound, map[string]any{"error": MessageStaticNotFound})
 			return
 		}

@@ -68,26 +68,31 @@ func requestJA4(r *http.Request) string {
 func (s *Server) withTransport(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		policy := s.policy
-		if r.Method == http.MethodGet && (r.URL.Path == "/healthz" || r.URL.Path == "/readyz") {
+		if r.Method == http.MethodGet || r.Method == http.MethodHead {
 			// Probes answer anyone on purpose: the orchestrator, the deploy
 			// controller and operator checks may arrive directly or through the
-			// proxy chain, and both responses carry no user data. That also
-			// means forwarded headers are fine here — enforcing the browser
-			// transport rules would 403 every probe the proxy chain relays.
-			next.ServeHTTP(w, r)
-			return
+			// proxy chain (and may use HEAD), and both responses carry no user
+			// data. That also means forwarded headers are fine here — enforcing
+			// the browser transport rules would 403 every probe the proxy chain
+			// relays.
+			if r.URL.Path == "/healthz" || r.URL.Path == "/readyz" {
+				next.ServeHTTP(w, r)
+				return
+			}
 		}
 		peer := peerAddress(r)
 		headers := requestHeaders(r)
 		origin, err := policy.RequestOrigin(headers, peer)
 		if err != nil {
 			s.logger.Warn("拒絕傳輸層請求", "path", store.Redact(r.URL.Path), "error", err)
+			setSecurityHeaders(w, r, policy.Secure())
 			writeJSON(w, http.StatusForbidden, map[string]any{"error": MessageInvalidTransport})
 			return
 		}
 		loginIP, err := policy.ClientIP(headers, peer)
 		if err != nil {
 			s.logger.Warn("無法解析用戶端位址", "path", store.Redact(r.URL.Path), "error", err)
+			setSecurityHeaders(w, r, policy.Secure())
 			writeJSON(w, http.StatusForbidden, map[string]any{"error": MessageInvalidTransport})
 			return
 		}
@@ -98,6 +103,7 @@ func (s *Server) withTransport(next http.Handler) http.Handler {
 			activityIP = canonicalPeer(peer)
 		}
 		if isMutation(r.Method) && !transport.SameOrigin(headers, origin) {
+			setSecurityHeaders(w, r, policy.Secure())
 			writeJSON(w, http.StatusForbidden, map[string]any{"error": MessageCrossOrigin})
 			return
 		}
@@ -116,30 +122,37 @@ func (s *Server) withTransport(next http.Handler) http.Handler {
 func (s *Server) withSecurityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _, _, secure := RequestInfo(r)
-		header := w.Header()
-		header.Set("X-Content-Type-Options", "nosniff")
-		header.Set("Referrer-Policy", "no-referrer")
-		header.Set("X-Frame-Options", "DENY")
-		header.Set("Cross-Origin-Opener-Policy", "same-origin")
-		header.Set("Cross-Origin-Resource-Policy", "same-origin")
-		header.Set("X-Permitted-Cross-Domain-Policies", "none")
-		header.Set("Permissions-Policy",
-			"camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()")
-		if secure {
-			header.Set("Strict-Transport-Security", "max-age=31536000")
-		}
-		if strings.HasPrefix(r.URL.Path, "/s/") {
-			// Guest share pages supply their own policy, including the stricter
-			// share-login CSP, so this block never overrides it.
-			header.Del("Referrer-Policy")
-			header.Del("X-Content-Type-Options")
-		} else if strings.TrimSuffix(r.URL.Path, "/") == "/login" {
-			header.Set("Content-Security-Policy", cspLogin)
-		} else {
-			header.Set("Content-Security-Policy", cspDefault)
-		}
+		setSecurityHeaders(w, r, secure)
 		next.ServeHTTP(w, r)
 	})
+}
+
+// setSecurityHeaders applies the response header set to w. The transport
+// rejection paths call it too: those answers are written before the inner
+// header middleware would ever run, and must not go out bare.
+func setSecurityHeaders(w http.ResponseWriter, r *http.Request, secure bool) {
+	header := w.Header()
+	header.Set("X-Content-Type-Options", "nosniff")
+	header.Set("Referrer-Policy", "no-referrer")
+	header.Set("X-Frame-Options", "DENY")
+	header.Set("Cross-Origin-Opener-Policy", "same-origin")
+	header.Set("Cross-Origin-Resource-Policy", "same-origin")
+	header.Set("X-Permitted-Cross-Domain-Policies", "none")
+	header.Set("Permissions-Policy",
+		"camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()")
+	if secure {
+		header.Set("Strict-Transport-Security", "max-age=31536000")
+	}
+	if strings.HasPrefix(r.URL.Path, "/s/") {
+		// Guest share pages supply their own policy, including the stricter
+		// share-login CSP, so this block never overrides it.
+		header.Del("Referrer-Policy")
+		header.Del("X-Content-Type-Options")
+	} else if strings.TrimSuffix(r.URL.Path, "/") == "/login" {
+		header.Set("Content-Security-Policy", cspLogin)
+	} else {
+		header.Set("Content-Security-Policy", cspDefault)
+	}
 }
 
 // admitLogin applies the login throttle. It writes the 429 answer and reports

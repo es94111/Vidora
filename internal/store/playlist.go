@@ -168,12 +168,15 @@ func (s *Store) CreatePlaylistImportPreview(ctx context.Context, owner, sourceUR
 // CancelPlaylistImportPreview drops a pending preview without creating any
 // library or job records.
 func (s *Store) CancelPlaylistImportPreview(ctx context.Context, previewID, owner string) (map[string]any, error) {
+	// SELECT 與 UPDATE 必須用同一組正規化後的鍵值，否則帶空白的呼叫
+	// 會「查得到卻取消不到」，回報 cancelled 但實際仍是 active。
+	previewID, owner = strings.TrimSpace(previewID), strings.TrimSpace(owner)
 	var result map[string]any
 	conflict := false
 	err := s.tx(ctx, func(tx *sql.Tx) error {
 		row, err := txRow(ctx, tx,
 			"SELECT state, expires_at FROM playlist_import_previews WHERE id = ? AND owner = ?",
-			strings.TrimSpace(previewID), strings.TrimSpace(owner))
+			previewID, owner)
 		if err != nil {
 			return err
 		}
@@ -323,6 +326,14 @@ func (s *Store) ConsumePlaylistImportPreview(ctx context.Context, previewID stri
 	}
 	videos := make([]any, 0, len(canonical))
 	jobs := make([]any, 0, len(canonical))
+	created := make([]string, 0, len(canonical))
+	// 中途失敗或輸在併發的守門寫回時，必須撤回本次已建立的影片與工作，
+	// 否則重試會把整批重複匯入（CreateURLImportJob 的 rollback 同款契約）。
+	rollback := func() {
+		for index := len(created) - 1; index >= 0; index-- {
+			_, _ = s.DeleteVideo(ctx, created[index], &owner)
+		}
+	}
 	summary := ""
 	if len(selection) > 0 {
 		summary, err = SummaryLanguageSelection(selection)
@@ -336,11 +347,14 @@ func (s *Store) ConsumePlaylistImportPreview(ctx context.Context, previewID stri
 		title := clipRunes(collapseWhitespace(textOfDefault(entry["title"], "YouTube 影片")), 160)
 		video, err := s.CreateVideo(ctx, title, confirmationFolder, &sourceURL, owner, "")
 		if err != nil {
+			rollback()
 			return nil, false, err
 		}
 		if video == nil {
+			rollback()
 			return nil, false, validationf("找不到這部影片。")
 		}
+		created = append(created, textOf(video["id"]))
 		if len(selection) > 0 {
 			if replaced, err := s.UpdateLanguage(ctx, textOf(video["id"]), selection, &owner); err == nil && replaced != nil {
 				video = replaced
@@ -356,9 +370,11 @@ func (s *Store) ConsumePlaylistImportPreview(ctx context.Context, previewID stri
 			Corrections: correctionsSnapshot,
 		})
 		if err != nil {
+			rollback()
 			return nil, false, err
 		}
 		if job == nil {
+			rollback()
 			return nil, false, validationf("找不到這部影片。")
 		}
 		videos = append(videos, video)
@@ -388,13 +404,21 @@ func (s *Store) ConsumePlaylistImportPreview(ctx context.Context, previewID stri
 	selectedJSON, _ := json.Marshal(canonical)
 	selectionJSON, _ := json.Marshal(selection)
 	outcomeJSON, _ := json.Marshal(outcome)
-	if _, err := s.db.ExecContext(ctx,
+	// 守門寫回必須確認真的佔到 active → consumed：兩個同時送出的相同請求
+	// 都會通過上方的狀態檢查，只有一個能寫回成功，輸的那個撤回建立的影片。
+	result, err := s.db.ExecContext(ctx,
 		"UPDATE playlist_import_previews SET state = 'consumed', selected_ids_json = ?, "+
 			"folder_id = ?, language_selection_json = ?, outcome_json = ? "+
 			"WHERE id = ? AND owner = ? AND state = 'active'",
 		string(selectedJSON), nullableString(confirmationFolder), string(selectionJSON),
-		string(outcomeJSON), textOf(row["id"]), owner); err != nil {
+		string(outcomeJSON), textOf(row["id"]), owner)
+	if err != nil {
+		rollback()
 		return nil, false, err
+	}
+	if affected, err := result.RowsAffected(); err != nil || affected != 1 {
+		rollback()
+		return nil, false, &PlaylistPreviewConflict{Message: "這份播放清單已匯入或已失效，請重新整理後再試。"}
 	}
 	return outcome, false, nil
 }

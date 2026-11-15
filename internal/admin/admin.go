@@ -60,13 +60,9 @@ const auditDetailLimit = 2000
 // Audit appends one operator action to the audit trail. Redaction happens
 // before truncation so a secret near the cut still cannot survive.
 func Audit(ctx context.Context, exec Execer, actor, action, target, detail string) error {
-	if len(target) > auditTargetLimit {
-		target = target[:auditTargetLimit]
-	}
-	redacted := store.Redact(detail)
-	if len(redacted) > auditDetailLimit {
-		redacted = redacted[:auditDetailLimit]
-	}
+	// 截斷以 rune 計（truncateRunes）：byte 切片會把多位元組字元切成非法 UTF-8。
+	target = truncateRunes(target, auditTargetLimit)
+	redacted := truncateRunes(store.Redact(detail), auditDetailLimit)
 	_, err := exec.ExecContext(ctx,
 		"INSERT INTO admin_audit(id, actor, action, target, detail, created_at) VALUES (?, ?, ?, ?, ?, ?)",
 		store.NewUUID(), actor, action, target, redacted, store.Now())

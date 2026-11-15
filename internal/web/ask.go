@@ -145,9 +145,11 @@ func (p askPromptSources) render(total *int) askPrompt {
 	kept := budget.Allocate()
 	transcript := askTranscriptContext(p.transcript, kept["transcript"])
 	history := askHistoryWithin(p.history, kept["history"])
+	// 問題以預算保留的版本送出（超長問題是縮短後的版本），用量記帳才與
+	// 實際送出的內容一致。
 	content := []any{map[string]any{
 		"type": "text",
-		"text": "問題：" + p.question + "\n目前影片時間：" + ai.Timestamp(p.snapshotTimeMS) + "\n" +
+		"text": "問題：" + kept["question"] + "\n目前影片時間：" + ai.Timestamp(p.snapshotTimeMS) + "\n" +
 			"畫面擷取時間：" + askFrameLabel(p.frameSent, p.snapshotTimeMS) + "\n\n" +
 			textOf(transcript["text"]) + kept["summary"] +
 			"影片字幕檢索結果：\n" + askOrNone(kept["cues"], "沒有找到相關字幕。") + "\n\n" +
@@ -502,12 +504,14 @@ func (s *Server) apiVideoAsk(w http.ResponseWriter, r *http.Request, videoID str
 	})
 }
 
-// askComplete builds the completion for one request without the ledger, which
-// answerQuestion then wraps. It keeps the keyword call and the answer call on
-// the same provider.
+// askComplete builds the completion for one request's auxiliary calls (the
+// web-search keyword generation). That call is part of the same logical
+// question the answer later charges for, so it must use follow-up semantics:
+// charging the question here would claim the share dedup key and make the
+// answer's own call fail with 409 (and double-count the owner's quota).
 func (s *Server) askComplete(ctx context.Context, attribution *usage.Context, provider ai.Provider) ai.CompleteFunc {
 	return func(messages []ai.Message, jsonMode bool) (string, error) {
-		return s.complete(ctx, attribution, provider, messages, jsonMode)
+		return s.completeAttempt(ctx, attribution, provider, messages, jsonMode, true)
 	}
 }
 

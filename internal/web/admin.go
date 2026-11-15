@@ -90,7 +90,8 @@ func (s *Server) adminAPI(w http.ResponseWriter, r *http.Request) {
 	if !admitted {
 		return
 	}
-	decision.Release()
+	// 並發槽必須等請求處理完才釋放；立即釋放等於沒限。
+	defer decision.Release()
 
 	if user == nil {
 		s.writeError(w, http.StatusUnauthorized, adminAuthMessage)

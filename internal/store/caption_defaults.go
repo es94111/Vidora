@@ -76,6 +76,32 @@ func (s *Store) captionDefaultsForOwner(ctx context.Context, owner string) (map[
 	return decodeCaptionDefaults(payload, err)
 }
 
+// captionDefaultsAll reads every owner's remembered payload in one query, for
+// callers that must not open a second connection while a rows cursor is open
+// (the pool is single-connection; a second query would deadlock).
+func (s *Store) captionDefaultsAll(ctx context.Context) (map[string]map[string]any, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT owner, payload FROM caption_defaults")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	defaults := map[string]map[string]any{}
+	for rows.Next() {
+		var owner, payload string
+		if err := rows.Scan(&owner, &payload); err != nil {
+			return nil, err
+		}
+		values, err := decodeCaptionDefaults(payload, nil)
+		if err != nil {
+			return nil, err
+		}
+		if values != nil {
+			defaults[owner] = values
+		}
+	}
+	return defaults, rows.Err()
+}
+
 func decodeCaptionDefaults(payload string, err error) (map[string]any, error) {
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -107,9 +133,10 @@ func applyCaptionDefaults(video map[string]any, defaults map[string]any) {
 }
 
 // rememberCaptionDefaultsTx stores the payload as the owner's last caption
-// parameters.
+// parameters. The timestamp comes from the Store clock so fixture comparisons
+// stay byte-identical under a frozen clock.
 func rememberCaptionDefaultsTx(ctx context.Context, tx *sql.Tx, owner string,
-	payload map[string]any) error {
+	payload map[string]any, now string) error {
 	encoded, err := json.Marshal(payload)
 	if err != nil {
 		return err
@@ -117,6 +144,6 @@ func rememberCaptionDefaultsTx(ctx context.Context, tx *sql.Tx, owner string,
 	_, err = tx.ExecContext(ctx,
 		"INSERT INTO caption_defaults(owner, payload, updated_at) VALUES (?, ?, ?) "+
 			"ON CONFLICT(owner) DO UPDATE SET payload = excluded.payload, updated_at = excluded.updated_at",
-		owner, string(encoded), Now())
+		owner, string(encoded), now)
 	return err
 }

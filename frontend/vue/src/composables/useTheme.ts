@@ -121,7 +121,9 @@ export function createThemeService(deps: ThemeDeps = {}): ThemeService {
 
   const onMediaChange = (): void => {
     // OS switch is followed live only while the mode is auto (theme.ts:100).
-    if (readMode() === "auto") apply("auto");
+    // mode.value tracks the *applied* mode: readMode() falls back to "auto"
+    // when storage is blocked and would clobber the in-page choice.
+    if (mode.value === "auto") apply("auto");
   };
   const onStorage = (event: Event): void => {
     // Cross-tab sync; key === null means storage.clear() elsewhere (theme.ts:103).
@@ -137,7 +139,9 @@ export function createThemeService(deps: ThemeDeps = {}): ThemeService {
     mode,
     resolved,
     setMode,
-    cycleMode: () => setMode(NEXT_THEME_MODE[readMode()]),
+    // Cycle the applied mode (mode.value), not readMode(): with blocked
+    // storage readMode() always returns "auto" and the cycle would stall.
+    cycleMode: () => setMode(NEXT_THEME_MODE[mode.value]),
     toggleLabel: () => themeToggleLabel(mode.value),
     dispose(): void {
       media?.removeEventListener("change", onMediaChange);

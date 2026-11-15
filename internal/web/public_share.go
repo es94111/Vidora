@@ -354,8 +354,16 @@ func (s *Server) shareOpen(w http.ResponseWriter, r *http.Request, token string)
 	if err != nil {
 		return err
 	}
+	// per-client 嘗試預算的客戶端識別必須取自受信任代理解析的 ClientIP
+	// （與登入限流同一把鍵）：直連都被傳輸層拒收，拿對端位址當鍵會讓
+	// 全體觀看者共用同一個額度桶。
+	_, loginIP, _, _ := RequestInfo(r)
+	client := loginIP
+	if client == "" {
+		client = canonicalPeer(peerAddress(r))
+	}
 	grant, err := s.shares.OpenView(r.Context(), token, payload,
-		canonicalPeer(peerAddress(r)), s.shareGoogleIdentity(r, token))
+		client, s.shareGoogleIdentity(r, token))
 	if err != nil {
 		return err
 	}
@@ -1106,6 +1114,10 @@ func shareBody(r *http.Request, limit int64) (map[string]any, error) {
 	decoder := json.NewDecoder(strings.NewReader(trimmed))
 	decoder.UseNumber()
 	if err := decoder.Decode(&payload); err != nil {
+		return nil, errShareMalformed
+	}
+	// 尾端不得再有內容：`{"a":1} garbage` 整體並非有效 JSON。
+	if !jsonAtEOF(decoder) {
 		return nil, errShareMalformed
 	}
 	object, ok := payload.(map[string]any)

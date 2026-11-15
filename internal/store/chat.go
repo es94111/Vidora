@@ -111,6 +111,7 @@ func (s *Store) AppendChatMessage(ctx context.Context, videoID, role, content st
 	}
 	messageID := NewUUID()
 	now := s.timestamp()
+	saved := false
 	err := s.tx(ctx, func(tx *sql.Tx) error {
 		state, err := queryVideoContextRow(ctx, tx, videoID)
 		if err != nil {
@@ -119,6 +120,7 @@ func (s *Store) AppendChatMessage(ctx context.Context, videoID, role, content st
 		if state == nil || (owner != nil && textOf(state["owner"]) != *owner) {
 			return nil
 		}
+		saved = true
 		_, err = tx.ExecContext(ctx,
 			"INSERT INTO chat_messages(id, video_id, owner, role, content, sources_json, "+
 				"web_sources_json, context_json, metadata_json, created_at) "+
@@ -130,6 +132,11 @@ func (s *Store) AppendChatMessage(ctx context.Context, videoID, role, content st
 	})
 	if err != nil {
 		return nil, err
+	}
+	if !saved {
+		// 影片不存在或不屬於呼叫端時沒有寫入任何訊息；與 store 的
+		// 「(nil, nil) = 不存在／非本人」契約一致，不得回傳假的已儲存形狀。
+		return nil, nil
 	}
 	return map[string]any{
 		"id":          messageID,

@@ -137,7 +137,7 @@ describe("Q03/X11 — stop is a server-side cancel and late answers stay dead", 
     const stops = harness.calls.filter((call) => call.action === "ai/stop");
     expect(stops).toHaveLength(1);
     expect(stops[0].body).toEqual({ request_id: "req-fixed", keepalive: false });
-    expect(harness.ask.noticeText.value).toBe(SHARE_VIEWER_COPY.askStopped);
+    expect(harness.ask.noticeText.value).toBe(SHARE_VIEWER_COPY.askStopRequested);
 
     slow.resolve(askResultFixture({ answer: "遲到的回答" }));
     await asking;

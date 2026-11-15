@@ -552,7 +552,7 @@ func (s *Store) UpdateSettings(ctx context.Context, videoID string, settings map
 		if equalCaptionDefaults(captionDefaultsPayload(defaults), payload) {
 			return nil
 		}
-		return rememberCaptionDefaultsTx(ctx, tx, ownerKey, payload)
+		return rememberCaptionDefaultsTx(ctx, tx, ownerKey, payload, s.timestamp())
 	}); err != nil {
 		return nil, err
 	}

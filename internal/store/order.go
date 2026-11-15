@@ -391,8 +391,12 @@ func (s *Store) UndoMove(ctx context.Context, undoID, owner string) (map[string]
 			if err != nil {
 				return err
 			}
-			if _, tracked := revisions[textOf(move["folder_id"])]; !tracked {
-				return &ConflictError{Reason: "無法復原：影片已變更或不存在，未移動任何影片。"}
+			// 來源是「無資料夾」（folder_id 為 null）時沒有來源資料夾可追蹤，
+			// 只有實際來自某個資料夾的移動才需要該資料夾仍在追蹤清單中。
+			if source := optionalString(move["folder_id"]); source != nil && *source != "" {
+				if _, tracked := revisions[*source]; !tracked {
+					return &ConflictError{Reason: "無法復原：影片已變更或不存在，未移動任何影片。"}
+				}
 			}
 		}
 		for _, move := range moves {

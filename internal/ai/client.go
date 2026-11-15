@@ -47,7 +47,7 @@ func (c ChatClient) Complete(ctx context.Context, provider Provider, messages []
 	if err != nil {
 		return nil, runtimeErrorf("無法編碼 AI 請求：%v", err)
 	}
-	request, err := http.NewRequest(http.MethodPost,
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost,
 		ReachableURL(strings.TrimSuffix(provider.BaseURL, "/")+"/chat/completions"),
 		bytes.NewReader(body))
 	if err != nil {

@@ -51,7 +51,12 @@
     }
   };
 
+  // Applied mode tracker: readMode() falls back to "auto" when storage is
+  // blocked, so cycling/OS-follow must read what this page actually applied.
+  let current: ThemeMode = "auto";
+
   const apply = (mode: ThemeMode) => {
+    current = mode;
     root.dataset.themeMode = mode;
     root.dataset.theme = resolve(mode);
     syncButtons(mode);
@@ -61,7 +66,7 @@
   const init = () => {
     for (const button of document.querySelectorAll("[data-theme-toggle]")) {
       button.addEventListener("click", () => {
-        const mode = NEXT_MODE[readMode()];
+        const mode = NEXT_MODE[current];
         try { window.localStorage.setItem(STORAGE_KEY, mode); } catch (_) { /* the click still switches this page */ }
         apply(mode);
       });
@@ -70,7 +75,7 @@
   };
 
   if (media) {
-    media.addEventListener("change", () => { if (readMode() === "auto") apply("auto"); });
+    media.addEventListener("change", () => { if (current === "auto") apply("auto"); });
   }
   window.addEventListener("storage", (event) => {
     if (event.key === STORAGE_KEY || event.key === null) apply(readMode());

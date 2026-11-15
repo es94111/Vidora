@@ -122,10 +122,14 @@ func maiRealtimeSession(ctx context.Context, endpoint, apiKey, model, code, lang
 		for {
 			_, data, readErr := conn.Read(readCtx)
 			if readErr != nil {
-				frames <- liveFrame{ended: true, close: readErr}
+				// 非阻塞送出（trySendLiveFrame）：consumer 提早返回時
+				// 阻塞 send 會讓此 goroutine 永久洩漏。
+				trySendLiveFrame(readCtx, frames, liveFrame{ended: true, close: readErr})
 				return
 			}
-			frames <- liveFrame{message: LiveMessage(data)}
+			if !trySendLiveFrame(readCtx, frames, liveFrame{message: LiveMessage(data)}) {
+				return
+			}
 		}
 	}()
 

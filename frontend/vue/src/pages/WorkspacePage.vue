@@ -32,10 +32,17 @@ import { useToast } from "../composables/useToast";
 import { isCancelled } from "../api/errors";
 import { resolveResumeSourceIdentity } from "../core/playerResume";
 import { fingerprintSource, type ResumePosition } from "../core/updateResume";
+import { createUpdateNoticeService, type UpdateNoticeService } from "../composables/useUpdateNotice";
 
 const session = useSessionStore();
 const library = useLibraryStore();
 const toast = useToast();
+
+// One update-notice service shared by the player seam and the notice banner:
+// the player's noteUnavailable() must surface on the banner (SharePage pattern).
+const updates: UpdateNoticeService | null =
+  typeof globalThis.fetch === "function" ? createUpdateNoticeService() : null;
+const playerUpdateNotice = updates ? { noteUnavailable: updates.noteUnavailable } : null;
 
 type BootState = "loading" | "gate" | "ready" | "offline";
 
@@ -151,9 +158,9 @@ onBeforeUnmount(() => {
       </div>
     </section>
 
-    <WorkspaceShell :hidden="bootState !== 'ready'" />
+    <WorkspaceShell :hidden="bootState !== 'ready'" :update-notice="playerUpdateNotice" />
     <BaseToast />
-    <UpdateNoticeBanner :collect-positions="collectPositions" />
+    <UpdateNoticeBanner :collect-positions="collectPositions" :service="updates" />
   </main>
 </template>
 

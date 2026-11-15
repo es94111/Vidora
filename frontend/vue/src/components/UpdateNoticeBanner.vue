@@ -26,10 +26,15 @@ const props = defineProps<{
   collectPositions?: CollectResumePositions | null;
   /** Reload seam (kept injectable for tests). */
   reload?: (() => void) | null;
+  /** Shared-service seam: a page passes its own service so the player's
+   * noteUnavailable() surfaces on this banner (SharePage pattern). */
+  service?: UpdateNoticeService | null;
 }>();
 
 const service: UpdateNoticeService | null =
-  typeof globalThis.fetch === "function" ? createUpdateNoticeService() : null;
+  props.service !== undefined
+    ? props.service
+    : (typeof globalThis.fetch === "function" ? createUpdateNoticeService() : null);
 
 const dismissedRevision: Ref<string> = ref("");
 const dismissedOffline: Ref<boolean> = ref(false);

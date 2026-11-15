@@ -607,10 +607,12 @@ func (s *Store) SplitTranslationCue(ctx context.Context, videoID string, cueID i
 			boundary := toInt(values["word_boundary"])
 			wordStart := toInt(rangeForSegment["word_start"])
 			wordEnd := toInt(rangeForSegment["word_end"])
-			if !(wordStart < boundary && boundary <= wordEnd) {
-				return validationf("分割詞序必須介於 %d 到 %d。", wordStart+1, wordEnd)
+			// word_end = -1 是 ReplaceSegments 的「直到段尾」開放式範圍；
+			// 驗證與時間取值都以該段最後一個詞序為準。
+			if wordEnd < 0 || wordEnd >= int64(len(timings)) {
+				wordEnd = int64(len(timings)) - 1
 			}
-			if boundary > int64(len(timings)) {
+			if !(wordStart < boundary && boundary <= wordEnd) {
 				return validationf("分割詞序必須介於 %d 到 %d。", wordStart+1, wordEnd)
 			}
 			firstEnd = timingEnd(timings, boundary-1)

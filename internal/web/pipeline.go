@@ -1367,20 +1367,33 @@ func muxSubtitles(ctx context.Context, source, subtitle, output, codec, language
 	command.Stdout = output_
 	command.Stderr = output_
 	if err := command.Run(); err != nil {
-		return fmt.Errorf("FFmpeg 無法寫入字幕：%s", tailOfText(output_.String(), 500))
+		return fmt.Errorf("FFmpeg 無法寫入字幕：%s", muxDetail(output_.String(), source, subtitle, output))
 	}
 	if _, err := os.Stat(output); err != nil {
-		return fmt.Errorf("FFmpeg 無法寫入字幕：%s", tailOfText(output_.String(), 500))
+		return fmt.Errorf("FFmpeg 無法寫入字幕：%s", muxDetail(output_.String(), source, subtitle, output))
 	}
 	return nil
 }
 
-// tailOfText keeps the last limit bytes, like Python's text[-limit:].
+// muxDetail keeps the tail of the FFmpeg output with server-side paths
+// scrubbed, like the audio export's detail handling: a viewer must never see
+// /.../vidora-embed-* temp paths.
+func muxDetail(raw, source, subtitle, output string) string {
+	detail := strings.ReplaceAll(raw, source, "影片檔")
+	detail = strings.ReplaceAll(detail, subtitle, "字幕檔")
+	detail = strings.ReplaceAll(detail, output, "輸出檔")
+	return tailOfText(detail, 500)
+}
+
+// tailOfText keeps the last limit runes, like Python's text[-limit:] (a
+// character slice): a byte cut can start mid-rune and garble the message
+// with invalid UTF-8.
 func tailOfText(text string, limit int) string {
-	if len(text) <= limit {
+	runes := []rune(text)
+	if len(runes) <= limit {
 		return text
 	}
-	return text[len(text)-limit:]
+	return string(runes[len(runes)-limit:])
 }
 
 // jobStepEmbed is _job_step_embed: render a caption video copy as its own video.

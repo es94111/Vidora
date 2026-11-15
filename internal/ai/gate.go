@@ -80,8 +80,16 @@ func (g *Gate) Wait(ctx context.Context, key string, limits ModelLimits) error {
 		entry.mu.Unlock()
 		return nil
 	}
-	entry.slot <- struct{}{}
+	// 排隊取得 slot 必須可取消：工作取消後不應再佔用 RPM 配額。
+	select {
+	case entry.slot <- struct{}{}:
+	case <-ctx.Done():
+		return runtimeErrorf("%s", "AI 呼叫已取消。")
+	}
 	defer func() { <-entry.slot }()
+	if err := ctx.Err(); err != nil {
+		return runtimeErrorf("%s", "AI 呼叫已取消。")
+	}
 	for {
 		now := g.now()
 		entry.mu.Lock()

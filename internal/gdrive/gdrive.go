@@ -28,6 +28,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -70,6 +71,9 @@ const (
 
 // ErrNotConnected reports that no Google account is linked yet.
 var ErrNotConnected = errors.New("尚未連接 Google 帳號")
+
+// ErrSyncRunning reports that a backup run already owns the registry flag.
+var ErrSyncRunning = errors.New("備份已在進行中，請稍候再試。")
 
 // Tokens is the OAuth token bundle held for the connected account.
 type Tokens struct {
@@ -161,6 +165,11 @@ type Service struct {
 	Endpoints  Endpoints
 	Now        func() time.Time
 	ChunkBytes int64
+
+	// settingsMu 保證每一輪 read-modify-write 都是臨界區：所有寫入者都要
+	// 經 updateSettings（或直接持有本鎖），避免以過期的整列快照回寫、
+	// 覆蓋並行儲存的 progress／Syncing／Tokens。
+	settingsMu sync.Mutex
 }
 
 // New builds a service over the management database.
@@ -213,6 +222,28 @@ func (s *Service) saveSettings(ctx context.Context, stored settings) error {
 	return err
 }
 
+// updateSettings runs one read-modify-write cycle on the single settings row
+// under settingsMu and applies only the fields mutate touches. Every writer
+// goes through here (or holds settingsMu directly): a stale whole-row
+// snapshot saved outside the lock could revert a concurrently persisted
+// progress, flag or token change.
+func (s *Service) updateSettings(ctx context.Context, mutate func(*settings)) error {
+	s.settingsMu.Lock()
+	defer s.settingsMu.Unlock()
+	stored, err := s.readSettings(ctx)
+	if err != nil {
+		return err
+	}
+	mutate(&stored)
+	return s.saveSettings(ctx, stored)
+}
+
+// rememberFolderID persists just the resolved backup folder id during a sync
+// run, without clobbering progress or token fields written meanwhile.
+func (s *Service) rememberFolderID(ctx context.Context, folderID string) error {
+	return s.updateSettings(ctx, func(st *settings) { st.FolderID = folderID })
+}
+
 // BeginConnect mints a one-time state and returns the consent URL for the
 // redirect URI the deployment exposes (…/api/admin/gdrive/callback).
 func (s *Service) BeginConnect(ctx context.Context, redirectURI string) (string, error) {
@@ -220,13 +251,12 @@ func (s *Service) BeginConnect(ctx context.Context, redirectURI string) (string,
 	if _, err := rand.Read(keyBytes); err != nil {
 		return "", err
 	}
-	stored, err := s.readSettings(ctx)
-	if err != nil {
-		return "", err
-	}
-	stored.ConnectKey = hex.EncodeToString(keyBytes)
-	stored.ConnectDue = s.now().Add(stateTTL)
-	if err := s.saveSettings(ctx, stored); err != nil {
+	connectKey := hex.EncodeToString(keyBytes)
+	connectDue := s.now().Add(stateTTL)
+	if err := s.updateSettings(ctx, func(st *settings) {
+		st.ConnectKey = connectKey
+		st.ConnectDue = connectDue
+	}); err != nil {
 		return "", err
 	}
 	query := url.Values{
@@ -234,7 +264,7 @@ func (s *Service) BeginConnect(ctx context.Context, redirectURI string) (string,
 		"redirect_uri":  {redirectURI},
 		"response_type": {"code"},
 		"scope":         {Scope},
-		"state":         {stored.ConnectKey},
+		"state":         {connectKey},
 		"access_type":   {"offline"},
 		"prompt":        {"consent"},
 	}
@@ -255,7 +285,13 @@ func (s *Service) Connect(ctx context.Context, state, code, redirectURI string) 
 	}
 	stored.ConnectKey = ""
 	if code == "" {
-		_ = s.saveSettings(ctx, stored)
+		_ = s.updateSettings(ctx, func(st *settings) {
+			// 只消費這次驗證過的 key：並行的 BeginConnect 剛換上的新 key
+			// 不得被這筆清除。
+			if st.ConnectKey == state {
+				st.ConnectKey = ""
+			}
+		})
 		return Status{}, errors.New("Google 未回傳授權碼。")
 	}
 	tokens, err := s.tokenExchange(ctx, url.Values{
@@ -266,7 +302,11 @@ func (s *Service) Connect(ctx context.Context, state, code, redirectURI string) 
 		"grant_type":    {"authorization_code"},
 	})
 	if err != nil {
-		_ = s.saveSettings(ctx, stored)
+		_ = s.updateSettings(ctx, func(st *settings) {
+			if st.ConnectKey == state {
+				st.ConnectKey = ""
+			}
+		})
 		return Status{}, err
 	}
 	sealed, err := s.Seal(tokensJSON(tokens))
@@ -277,9 +317,23 @@ func (s *Service) Connect(ctx context.Context, state, code, redirectURI string) 
 	stored.Email = ""
 	stored.FolderID = ""
 	// Persist before the follow-up calls: accessToken reads the row, not the
-	// local copy.
-	if err := s.saveSettings(ctx, stored); err != nil {
+	// local copy. 以 state 做 compare-and-swap 一次消費：整筆寫入只在這列
+	// 仍是本次驗證的 key 時生效，並行的 BeginConnect／Connect 不受影響。
+	consumed := false
+	if err := s.updateSettings(ctx, func(st *settings) {
+		if st.ConnectKey != state {
+			return
+		}
+		st.ConnectKey = ""
+		st.Tokens = sealed
+		st.Email = ""
+		st.FolderID = ""
+		consumed = true
+	}); err != nil {
 		return Status{}, err
+	}
+	if !consumed {
+		return Status{}, errors.New("Google 連線狀態驗證失敗，請從後台重新連接。")
 	}
 	status, err := s.discover(ctx, &stored)
 	if err != nil {
@@ -291,14 +345,11 @@ func (s *Service) Connect(ctx context.Context, state, code, redirectURI string) 
 // Disconnect drops the tokens. The sync registry is kept so a later reconnect
 // resumes without re-uploading everything.
 func (s *Service) Disconnect(ctx context.Context) error {
-	stored, err := s.readSettings(ctx)
-	if err != nil {
-		return err
-	}
-	stored.Tokens = ""
-	stored.Email = ""
-	stored.FolderID = ""
-	return s.saveSettings(ctx, stored)
+	return s.updateSettings(ctx, func(st *settings) {
+		st.Tokens = ""
+		st.Email = ""
+		st.FolderID = ""
+	})
 }
 
 // Status reports the connection, the backup folder and the last sync run.
@@ -332,7 +383,19 @@ func (s *Service) discover(ctx context.Context, stored *settings) (Status, error
 		}
 		stored.FolderID = folderID
 	}
-	if err := s.saveSettings(ctx, *stored); err != nil {
+	// 只補齊這次發現的欄位，且只在該列仍是同一份憑證時寫入：並行的
+	// Disconnect／Connect 已寫入的值不覆蓋、不得被這筆過期寫入復活。
+	if err := s.updateSettings(ctx, func(st *settings) {
+		if st.Tokens != stored.Tokens {
+			return
+		}
+		if st.Email == "" {
+			st.Email = stored.Email
+		}
+		if st.FolderID == "" {
+			st.FolderID = stored.FolderID
+		}
+	}); err != nil {
 		return Status{}, err
 	}
 	return s.render(ctx, *stored)
@@ -488,6 +551,11 @@ func (s *Service) uploadFile(ctx context.Context, folderID, name, mime string, s
 		if readErr != nil && !errors.Is(readErr, io.ErrUnexpectedEOF) && !errors.Is(readErr, io.EOF) {
 			return "", readErr
 		}
+		// 實體內容比宣告的 size 短時永遠補不滿上傳範圍；若帶著無效的
+		// Content-Range 繼續送出，只會讓伺服器重複回 308 卡死在迴圈裡。
+		if read == 0 && sent < size {
+			return "", fmt.Errorf("Google Drive 上傳中斷：%q 的內容長度小於宣告的 %d bytes。", name, size)
+		}
 		rangeHeader := fmt.Sprintf("bytes %d-%d/%d", sent, sent+int64(read)-1, size)
 		if size == 0 {
 			rangeHeader = "bytes */0"
@@ -591,7 +659,7 @@ func (s *Service) Sync(ctx context.Context, files []SyncFile, progress func(Sync
 					return report, err
 				}
 				stored.FolderID = folderID
-				if err := s.saveSettings(ctx, stored); err != nil {
+				if err := s.rememberFolderID(ctx, folderID); err != nil {
 					return report, err
 				}
 			}
@@ -610,7 +678,7 @@ func (s *Service) Sync(ctx context.Context, files []SyncFile, progress func(Sync
 						return report, err
 					}
 					stored.FolderID = folderID
-					if err := s.saveSettings(ctx, stored); err != nil {
+					if err := s.rememberFolderID(ctx, folderID); err != nil {
 						return report, err
 					}
 					folderID, err = s.FindOrCreateChildFolder(ctx, stored.FolderID, file.FolderName)
@@ -649,7 +717,7 @@ func (s *Service) Sync(ctx context.Context, files []SyncFile, progress func(Sync
 				return report, err
 			}
 			stored.FolderID = folderID
-			if err := s.saveSettings(ctx, stored); err != nil {
+			if err := s.rememberFolderID(ctx, folderID); err != nil {
 				return report, err
 			}
 		}
@@ -690,10 +758,17 @@ func (s *Service) recordFile(ctx context.Context, file SyncFile, driveID, status
 }
 
 // BeginSync stores the initial progress before the background worker starts.
+// The flag is claimed under settingsMu so the read-check-write is one
+// critical section and two concurrent triggers can never both start a run.
 func (s *Service) BeginSync(ctx context.Context, total int) error {
+	s.settingsMu.Lock()
+	defer s.settingsMu.Unlock()
 	stored, err := s.readSettings(ctx)
 	if err != nil {
 		return err
+	}
+	if stored.Syncing {
+		return ErrSyncRunning
 	}
 	stored.Syncing = true
 	stored.Progress = SyncProgress{Total: total}
@@ -702,6 +777,8 @@ func (s *Service) BeginSync(ctx context.Context, total int) error {
 
 // UpdateSyncProgress persists progress so status polling survives page navigation and reloads.
 func (s *Service) UpdateSyncProgress(ctx context.Context, progress SyncProgress) error {
+	s.settingsMu.Lock()
+	defer s.settingsMu.Unlock()
 	stored, err := s.readSettings(ctx)
 	if err != nil {
 		return err
@@ -715,6 +792,8 @@ func (s *Service) UpdateSyncProgress(ctx context.Context, progress SyncProgress)
 
 // FinishSync stores the run summary the status line shows.
 func (s *Service) FinishSync(ctx context.Context, report SyncReport, runErr error) error {
+	s.settingsMu.Lock()
+	defer s.settingsMu.Unlock()
 	stored, err := s.readSettings(ctx)
 	if err != nil {
 		return err
@@ -734,12 +813,7 @@ func (s *Service) FinishSync(ctx context.Context, report SyncReport, runErr erro
 
 // MarkSyncing records a run in progress so a second trigger is refused.
 func (s *Service) MarkSyncing(ctx context.Context, on bool) error {
-	stored, err := s.readSettings(ctx)
-	if err != nil {
-		return err
-	}
-	stored.Syncing = on
-	return s.saveSettings(ctx, stored)
+	return s.updateSettings(ctx, func(st *settings) { st.Syncing = on })
 }
 
 // accessToken resolves a usable bearer token, refreshing once when expired and
@@ -785,8 +859,13 @@ func (s *Service) accessToken(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	stored.Tokens = sealed
-	if err := s.saveSettings(ctx, stored); err != nil {
+	// 只更新 token 欄位，且僅在該列仍是剛才 refresh 的同一份 bundle 時才
+	// 寫入：並行的 Disconnect／Connect 必須生效，不得被這筆過期寫入復活。
+	if err := s.updateSettings(ctx, func(st *settings) {
+		if st.Tokens == stored.Tokens {
+			st.Tokens = sealed
+		}
+	}); err != nil {
 		return "", err
 	}
 	return refreshed.AccessToken, nil

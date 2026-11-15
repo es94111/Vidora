@@ -98,6 +98,19 @@ type liveFrame struct {
 	ended   bool
 }
 
+// trySendLiveFrame forwards one reader frame without ever blocking forever:
+// when the consumer returns early (setup timeout, upload failure, cancel) a
+// blocking send on a full buffer would leak this goroutine. It reports false
+// when the reader context ended before delivery.
+func trySendLiveFrame(readCtx context.Context, frames chan<- liveFrame, frame liveFrame) bool {
+	select {
+	case frames <- frame:
+		return true
+	case <-readCtx.Done():
+		return false
+	}
+}
+
 // geminiLiveSession runs one WebSocket session: setup, the whole clip, then the
 // finalized turns. The server has no "done" frame, so the end of a batch is the
 // connection closing or a few quiet seconds after audioStreamEnd.
@@ -134,10 +147,14 @@ func geminiLiveSession(ctx context.Context, url, apiKey string, setup map[string
 		for {
 			_, data, readErr := conn.Read(readCtx)
 			if readErr != nil {
-				frames <- liveFrame{ended: true, close: readErr}
+				// 非阻塞送出（trySendLiveFrame）：consumer 提早返回時
+				// 阻塞 send 會讓此 goroutine 永久洩漏。
+				trySendLiveFrame(readCtx, frames, liveFrame{ended: true, close: readErr})
 				return
 			}
-			frames <- liveFrame{message: LiveMessage(data)}
+			if !trySendLiveFrame(readCtx, frames, liveFrame{message: LiveMessage(data)}) {
+				return
+			}
 		}
 	}()
 

@@ -532,18 +532,21 @@ func (s *Server) apiEmbedCaptions(w http.ResponseWriter, r *http.Request, videoI
 	rendered := captions.Export(segments, subtitleFormat, language, cues, settingsOf(video))
 	subtitle := filepath.Join(dir, "captions."+subtitleFormat)
 	if err := os.WriteFile(subtitle, []byte(rendered), 0o644); err != nil {
-		s.writeError(w, http.StatusUnprocessableEntity, err.Error())
+		s.logger.Warn("字幕內嵌暫存寫入失敗", "error", store.Redact(err.Error()))
+		s.writeError(w, http.StatusInternalServerError, MessageInternal)
 		return
 	}
 	source := filepath.Join(dir, "source"+extension)
 	if err := s.mediaStorage().DownloadTo(textValue(video["media_key"]), source); err != nil {
-		s.writeError(w, http.StatusUnprocessableEntity, err.Error())
+		s.logger.Warn("字幕內嵌媒體下載失敗", "error", store.Redact(err.Error()))
+		s.writeError(w, http.StatusInternalServerError, MessageInternal)
 		return
 	}
 	output := filepath.Join(dir, "output"+extension)
 	codec := embedCodecFor(textValue(video["filename"]), subtitleFormat)
 	if err := muxSubtitles(ctx, source, subtitle, output, codec, language, subtitleFormat,
 		numberOf(video["duration_ms"])); err != nil {
+		// muxSubtitles 已把暫存路徑從訊息中清除，可以安全顯示。
 		s.writeError(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
@@ -562,7 +565,8 @@ func (s *Server) apiEmbedCaptions(w http.ResponseWriter, r *http.Request, videoI
 	if _, err := s.mediaSwitcher().Switch(ctx, copyID, output, textValue(video["filename"]),
 		mediaType, nil, &owner); err != nil {
 		s.discardVideo(ctx, copyID, owner)
-		s.writeError(w, http.StatusUnprocessableEntity, err.Error())
+		s.logger.Warn("字幕內嵌媒體寫入失敗", "error", store.Redact(err.Error()))
+		s.writeError(w, http.StatusInternalServerError, MessageInternal)
 		return
 	}
 	if _, err := s.store.ReplaceSegments(ctx, copyID, segments, &owner, nil); err != nil {
