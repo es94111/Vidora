@@ -1438,6 +1438,28 @@ paths:
           $ref: "#/components/responses/Error"
         default:
           $ref: "#/components/responses/Error"
+    put:
+      operationId: adminUpdateGDrive
+      summary: 更新 Google Drive 設定
+      description: 更新 Google Drive 備援設定。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: 更新內容。 }
+      responses:
+        "200":
+          description: 操作結果
+          content:
+            application/json:
+              schema: { type: object, description: 操作結果。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
   /api/admin/gdrive/callback:
     get:
       operationId: adminGDriveCallback
@@ -4458,6 +4480,48 @@ paths:
           content:
             application/json:
               schema: { type: object, description: 操作結果（含版面狀態）。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/videos/{videoId}/job:
+    get:
+      operationId: getVideoJob
+      summary: 影片最新工作
+      description: 讀取影片的最新背景工作（無工作時為 null）。
+      tags: [jobs]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+      responses:
+        "200":
+          description: 最新工作
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [job]
+                properties:
+                  job: { description: 工作資料；無工作為 null。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/videos/{videoId}/captions:
+    get:
+      operationId: getVideoCaptions
+      summary: 影片字幕
+      description: 取得影片字幕內容。
+      tags: [captions]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+      responses:
+        "200":
+          description: 字幕內容
+          content:
+            application/json:
+              schema: { type: object, description: 字幕內容。 }
         "4XX":
           $ref: "#/components/responses/Error"
         default:

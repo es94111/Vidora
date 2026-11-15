@@ -37,7 +37,7 @@ var funcMethods = map[string][]string{
 	"videoPut":           {"PUT"},
 	"videoDelete":        {"DELETE"},
 	"authRoutes":         {"GET", "POST"},
-	"mediaRoutes":        {"GET", "HEAD"},
+	"mediaRoutes":        {"GET"}, // HEAD 語意涵蓋於 GET 描述（HTTP 慣例）
 	"publicShare":        {"GET", "POST", "DELETE"},
 	"dispatchShare":      {"GET", "POST", "DELETE"},
 	"adminAPI":           {"GET", "POST", "PUT", "DELETE"},
@@ -96,6 +96,9 @@ var (
 	segJoinRe        = regexp.MustCompile(`segments\[(\d+)\] == "([\w.-]+)"`)
 	segZeroEqRe      = regexp.MustCompile(`segments\[0\] == "([\w.-]+)"`)
 	segArgRe         = regexp.MustCompile(`\([^()]*(?:w, r, )?[^()]*segments\[(\d+)\]`)
+	nameVarRe        = regexp.MustCompile(`:= strings\.TrimSuffix\(segments\[(\d+)\]`)
+	bareLen1Re       = regexp.MustCompile(`len\(segments\) == 1`)
+	baseCallRe       = regexp.MustCompile(`\(w, r, (?:videoID|name|rest)\)|\(w, r, segments\[0\]\)|\(w, r, videoID, (?:false|true)\)`)
 	partsArgRe       = regexp.MustCompile(`\([^()]*(?:w, r, )?[^()]*parts\[\d+\]`)
 	methodProbeRe    = regexp.MustCompile(`Method(\w+)`)
 	suffixEqRe       = regexp.MustCompile(`suffix == "([a-z0-9][a-z0-9._/-]*)"`)
@@ -107,6 +110,8 @@ var (
 	findVarRe        = regexp.MustCompile(`(\w+Pattern|\w+Mode)\.FindStringSubmatch\((resource|action)\)`)
 	cutSuffixTailRe  = regexp.MustCompile(`(?:CutSuffix|TrimSuffix)\([^,]+, "(/[\w.-]+)"`)
 	cutPrefixBaseRe  = regexp.MustCompile(`(?:CutPrefix|TrimPrefix)\([^+,]+, "(/[^"]*)"`)
+	getRouteRe       = regexp.MustCompile(`s\.get\("(/[^"]*)"`)
+	muxPatternRe     = regexp.MustCompile(`Handle(?:Func)?\("([A-Z]+ )?(/[^"]*)"`)
 )
 
 // translateRegex converts the simple route regexps used in this repo into
@@ -173,6 +178,9 @@ func funcBlocks(text string) map[string]string {
 func deriveRoutes(t *testing.T) []derivedRoute {
 	t.Helper()
 	derived := []derivedRoute{}
+	pendingBare := []string{}
+	bareEvidenceFor := map[string]bool{}
+	seenAdd := map[string]bool{}
 	add := func(methods []string, template string) {
 		if template == "" {
 			return
@@ -184,6 +192,11 @@ func deriveRoutes(t *testing.T) []derivedRoute {
 			return
 		}
 		for _, method := range methods {
+			key := strings.ToUpper(method) + " " + template
+			if seenAdd[key] {
+				continue
+			}
+			seenAdd[key] = true
 			derived = append(derived, derivedRoute{method: strings.ToUpper(method), template: template})
 		}
 	}
@@ -204,13 +217,44 @@ func deriveRoutes(t *testing.T) []derivedRoute {
 				methods = []string{"GET", "PUT"}
 			}
 			for _, tok := range quotedTokRe.FindAllStringSubmatch(m[2], -1) {
-				add(methods, "/api/admin/"+tok[1])
+				m2 := methods
+				if tok[1] == "gdrive/callback" {
+					m2 = []string{"GET"} // 回呼僅 GET（重導）
+				}
+				add(m2, "/api/admin/"+tok[1])
 			}
 		}
 		for fname, body := range funcBlocks(text) {
 			methods := funcMethods[fname]
 			if methods == nil {
 				continue
+			}
+			guardedCase := false
+			finalizeBare := func() {
+				for _, p := range pendingBare {
+					if bareEvidenceFor[p] {
+						add(methods, p)
+					}
+				}
+				pendingBare = nil
+			}
+			beginBare := func(p string) {
+				finalizeBare()
+				pendingBare = append(pendingBare, p)
+				bareEvidenceFor[p] = false
+				guardedCase = false
+			}
+			// authRoutes 逐形狀方法：logout 僅 POST、callback 僅 GET。
+			shapeMethods := func(shape string, base []string) []string {
+				if fname == "authRoutes" {
+					switch shape {
+					case "/auth/logout":
+						return []string{"POST"}
+					case "/auth/callback":
+						return []string{"GET"}
+					}
+				}
+				return base
 			}
 			// 字面分派（case／s.get／mux）。掛載前綴僅供正向使用。
 			for _, m := range caseMultiRe.FindAllStringSubmatch(body, -1) {
@@ -222,19 +266,15 @@ func deriveRoutes(t *testing.T) []derivedRoute {
 			}
 			for _, m := range caseStrRe.FindAllStringSubmatch(body, -1) {
 				if strings.HasPrefix(m[1], "/") {
-					add(methods, m[1])
+					add(shapeMethods(m[1], methods), m[1])
 				}
 			}
 			for _, m := range getRouteRe.FindAllStringSubmatch(body, -1) {
 				add(methods, m[1])
 			}
 			for _, m := range muxPatternRe.FindAllStringSubmatch(body, -1) {
-				lit := m[len(m)-1]
-				if strings.HasSuffix(lit, "/") {
-					add(methods, strings.TrimSuffix(lit, "/")+"/{mount}")
-				} else {
-					add(methods, lit)
-				}
+				lit := strings.TrimSuffix(m[len(m)-1], "/")
+				add(methods, lit+"/{mount}") // mux 註冊皆為掛載點
 			}
 			// CutPrefix 基底 × CutSuffix 尾段組合 + 單段項路由 + action !=。
 			base := ""
@@ -244,13 +284,21 @@ func deriveRoutes(t *testing.T) []derivedRoute {
 					// 單段項路由需明確證據（bare item handler）；下列為
 					// 分派鏈逐項盤點確認實際存在的組合（phantom 防護）。
 					if singleItemRoutes[fname+" "+base] {
-						add(methods, strings.TrimSuffix(base, "/")+"/{param}")
+						bareMethods := methods
+						if fname == "chatGenerationPath" {
+							bareMethods = []string{"GET"} // bare item 僅 GET（cancel 為 POST）
+						}
+						add(bareMethods, strings.TrimSuffix(base, "/")+"/{param}")
 					}
 				}
 				if m := cutSuffixTailRe.FindStringSubmatch(line); m != nil && base != "" {
 					tail := m[1]
 					if composeTailValid(base, tail) {
-						add(methods, strings.TrimSuffix(base, "/")+"/{param}"+tail)
+						tailMethods := methods
+						if fname == "chatGenerationPath" {
+							tailMethods = []string{"POST"} // /cancel 僅 POST
+						}
+						add(tailMethods, strings.TrimSuffix(base, "/")+"/{param}"+tail)
 					}
 				}
 				for _, m := range actionNeqRe.FindAllStringSubmatch(line, -1) {
@@ -261,8 +309,9 @@ func deriveRoutes(t *testing.T) []derivedRoute {
 			}
 			for _, m := range sharePathRe.FindAllStringSubmatch(body, -1) {
 				root := strings.TrimSuffix(m[1], "/")
-				add(methods, root+"/{param}/shares")
-				add(methods, root+"/{param}/shares/{param}")
+				// collection 表單：清單／建立；item 表單：更新／撤銷。
+				add([]string{"GET", "POST"}, root+"/{param}/shares")
+				add([]string{"PUT", "DELETE"}, root+"/{param}/shares/{param}")
 			}
 			// 方法守衛的表／正則使用點（EndpointCapability 的 method case
 			// 範圍、adminAPI 的行內方法探針）。
@@ -307,7 +356,14 @@ func deriveRoutes(t *testing.T) []derivedRoute {
 			if hasSeg {
 				inCase := false
 				casePaths := []string{}
+
 				emitJoins := func(line string) {
+					// media 家族的 segments 含基底段（segments[0]=videoID），
+					// 其餘家族的 segments 為基底之後的餘段。
+					padOffset := 1
+					if fname == "mediaRoutes" {
+						padOffset = 2
+					}
 					for _, casePath := range casePaths {
 						for _, j := range segJoinRe.FindAllStringSubmatch(line, -1) {
 							idx := 0
@@ -318,11 +374,23 @@ func deriveRoutes(t *testing.T) []derivedRoute {
 							}
 							add(methods, padded+"/"+j[2])
 						}
-						for _, j := range segArgRe.FindAllStringSubmatch(line, -1) {
+						for _, j := range nameVarRe.FindAllStringSubmatch(line, -1) {
 							idx := 0
 							fmt.Sscanf(j[1], "%d", &idx)
 							padded := casePath
-							for i := 1; i < idx; i++ {
+							for i := 0; i < idx-padOffset; i++ {
+								padded += "/{param}"
+							}
+							add(methods, padded+"/{param}")
+						}
+						for _, j := range segArgRe.FindAllStringSubmatch(line, -1) {
+							idx := 0
+							fmt.Sscanf(j[1], "%d", &idx)
+							if idx < padOffset {
+								continue
+							}
+							padded := casePath
+							for i := 0; i < idx-padOffset; i++ {
 								padded += "/{param}"
 							}
 							add(methods, padded+"/{param}")
@@ -335,7 +403,7 @@ func deriveRoutes(t *testing.T) []derivedRoute {
 				for _, line := range strings.Split(body, "\n") {
 					if m := segZeroEqRe.FindStringSubmatch(line); m != nil {
 						casePaths = []string{segBase + "/" + m[1]}
-						add(methods, casePaths[0])
+						beginBare(casePaths[0])
 						inCase = true
 						emitJoins(line)
 						continue
@@ -343,7 +411,9 @@ func deriveRoutes(t *testing.T) []derivedRoute {
 					if m := caseStrRe.FindStringSubmatch(line); m != nil && !strings.HasPrefix(m[1], "/") {
 						inCase = true
 						casePaths = []string{segBase + "/" + m[1]}
-						add(methods, casePaths[0])
+						beginBare(casePaths[0])
+						if fname == "apiGet" {
+						}
 						continue
 					}
 					if m := caseMultiRe.FindStringSubmatch(line); m != nil {
@@ -354,7 +424,7 @@ func deriveRoutes(t *testing.T) []derivedRoute {
 								continue
 							}
 							casePaths = append(casePaths, segBase+"/"+alt)
-							add(methods, segBase+"/"+alt)
+							beginBare(segBase + "/" + alt)
 						}
 						continue
 					}
@@ -365,12 +435,27 @@ func deriveRoutes(t *testing.T) []derivedRoute {
 					}
 					if inCase {
 						emitJoins(line)
+						if strings.Contains(line, "segments[") && strings.Contains(line, "==") {
+							guardedCase = true // 條件式深層守衛內
+						}
+						stripped := strings.ReplaceAll(line, "segments[0]", "")
+						hasDeepArg := strings.Contains(stripped, "segments[")
+						if fname == "apiGet" {
+						}
+						if !guardedCase && !hasDeepArg &&
+							(bareLen1Re.MatchString(line) || baseCallRe.MatchString(line)) {
+							for _, p := range pendingBare {
+								bareEvidenceFor[p] = true
+							}
+						}
 					}
 				}
+				finalizeBare()
 			}
+			//（各 case 於下一 case 開始時已結算；此處收尾最後一個。）
 			// share action／resource（方法探針守衛）。
 			if fname == "publicShare" {
-				add(methods, "/s/{token}")
+				add([]string{"GET"}, "/s/{token}") // 正規化 302 僅 GET
 			}
 			if fname == "dispatchShare" || fname == "publicShare" {
 				scopeMethods := methods
@@ -486,6 +571,43 @@ func templateCoversWithSlots(template, documented string, op oadOperation) (bool
 		}
 	}
 	return true, slots
+}
+
+// dispatchSourceFiles derives the complete dispatch source set by glob, so a
+// newly added handler file cannot silently narrow the scan.
+func dispatchSourceFiles(t *testing.T) []string {
+	t.Helper()
+	files := []string{}
+	for _, pattern := range []string{"*.go", "../access/*.go"} {
+		matches, err := filepath.Glob(pattern)
+		if err != nil {
+			t.Fatalf("列舉分派檔失敗：%v", err)
+		}
+		for _, name := range matches {
+			if strings.HasSuffix(name, "_test.go") {
+				continue
+			}
+			files = append(files, name)
+		}
+	}
+	if len(files) < 20 {
+		t.Fatalf("分派檔數量 %d 異常偏少，glob 可能失效", len(files))
+	}
+	return files
+}
+
+// isStaticAssetLiteral reports whether a dispatch literal is a static build
+// asset reference (Q7-A exclusion: /static/ and its direct asset names).
+func isStaticAssetLiteral(value string) bool {
+	if strings.HasPrefix(value, "/static/") {
+		return true
+	}
+	for _, suffix := range []string{".html", ".js", ".css", ".png", ".ico", ".svg", ".woff", ".map"} {
+		if strings.HasSuffix(value, suffix) {
+			return true
+		}
+	}
+	return false
 }
 
 // composeTailValid rejects garbage CutSuffix compositions (nested-call
@@ -622,6 +744,9 @@ func TestLinkageGateDetectsFictionalEndpoints(t *testing.T) {
 		{method: "DELETE", path: "/s/{token}/videos/{videoId}/watch", raw: map[string]any{"parameters": []any{}}},
 		// 第 5 輪反例：
 		{method: "GET", path: "/api/admin/backups/upload", raw: map[string]any{"parameters": []any{}}},
+		// 第 9 輪反例：
+		{method: "POST", path: "/api/chat/generations/{generationId}", raw: map[string]any{"parameters": []any{}}},
+		{method: "GET", path: "/api/chat/generations/{generationId}/cancel", raw: map[string]any{"parameters": []any{}}},
 		// 第 8 輪反例：
 		{method: "POST", path: "/api/jobs/{jobId}", raw: map[string]any{"parameters": []any{}}},
 		{method: "GET", path: "/s/{token}/playback/evil.webm", raw: map[string]any{"parameters": []any{}}},
