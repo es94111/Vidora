@@ -293,10 +293,12 @@ func deriveRoutes(t *testing.T) []derivedRoute {
 					// 分派鏈逐項盤點確認實際存在的組合（phantom 防護）。
 					if singleItemRoutes[fname+" "+base] {
 						bareMethods := methods
+						tail := "{param}"
 						if fname == "chatGenerationPath" {
 							bareMethods = []string{"GET"} // bare item 僅 GET（cancel 為 POST）
+							tail = "{uuid36}"             // objectIDParam 同界
 						}
-						add(bareMethods, strings.TrimSuffix(base, "/")+"/{param}")
+						add(bareMethods, strings.TrimSuffix(base, "/")+"/"+tail)
 					}
 				}
 				if m := cutSuffixTailRe.FindStringSubmatch(line); m != nil && base != "" && base != "/api/admin/" {
@@ -678,6 +680,21 @@ func segmentMatchDetail(tSeg, dSeg string, enums map[string][]string) (ok bool, 
 	tName, tTail, tIsParam := parseSeg(tSeg)
 	dName, dTail, dIsParam := parseSeg(dSeg)
 	if tIsParam {
+		if tName == "uuid36" {
+			// objectIDParam 同界：36 位 hex 連字元。
+			if dIsParam {
+				if dTail != tTail {
+					return false, "", ""
+				}
+				return true, "", ""
+			}
+			if tTail != "" && !strings.HasSuffix(dSeg, tTail) {
+				return false, "", ""
+			}
+			stem := strings.TrimSuffix(dSeg, tTail)
+			matched, _ := regexp.MatchString("^[0-9a-fA-F-]{36}$", stem)
+			return matched, "", ""
+		}
 		if tName == "num" {
 			// 數值槽標記（numericPath）：文件參數尾綴相等即可；字面須全數字。
 			if dIsParam {
@@ -690,6 +707,9 @@ func segmentMatchDetail(tSeg, dSeg string, enums map[string][]string) (ok bool, 
 				return false, "", ""
 			}
 			stem := strings.TrimSuffix(dSeg, tTail)
+			if matched, _ := regexp.MatchString("^[0-9]+$", stem); !matched {
+				return false, "", "" // 拒 +/− 號（numericPath 為純位數）
+			}
 			_, err := strconv.ParseInt(stem, 10, 64)
 			return err == nil, "", ""
 		}
@@ -799,6 +819,9 @@ func TestLinkageGateDetectsFictionalEndpoints(t *testing.T) {
 		{method: "DELETE", path: "/s/{token}/videos/{videoId}/watch", raw: map[string]any{"parameters": []any{}}},
 		// 第 5 輪反例：
 		{method: "GET", path: "/api/admin/backups/upload", raw: map[string]any{"parameters": []any{}}},
+		// 第 15 輪反例（符號界／chat UUID 界）：
+		{method: "DELETE", path: "/api/videos/{videoId}/notes/-5", raw: map[string]any{"parameters": []any{}}},
+		{method: "GET", path: "/api/chat/generations/teleport", raw: map[string]any{"parameters": []any{}}},
 		// 第 14 輪反例（admin 尾段誤組合／int64 上界）：
 		{method: "GET", path: "/api/admin/services/test-transcription", raw: map[string]any{"parameters": []any{}}},
 		{method: "DELETE", path: "/api/videos/{videoId}/notes/12345678901234567890", raw: map[string]any{"parameters": []any{}}},
