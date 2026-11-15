@@ -226,7 +226,7 @@ describe("E10 — 各編輯器各自的 base 與草稿", () => {
     // 重試 resends the same `expected_revision` (r7) — E10 own base.
     await wrapper.get("[data-testid='conflict-retry']").trigger("click");
     await flushPromises();
-    const bodies = requests.filter((entry) => entry.path.endsWith("/chapters")).map((entry) => entry.body as { expectedRevision: number | null });
+    const bodies = requests.filter((entry) => entry.path.endsWith("/chapters")).map((entry) => entry.body as { expectedRevision: number });
     expect(bodies).toHaveLength(2);
     expect(bodies[0].expectedRevision).toBe(7);
     expect(bodies[1].expectedRevision).toBe(7);

@@ -202,6 +202,7 @@ describe("core/dto upload and subtitle contracts", () => {
     expect(decodeSubtitleRevision({ id: "rev1" })).toBeNull();
     expect(decodeSubtitleRevision({ revision: 2 })).toBeNull();
     expect(decodeSubtitleRevision({ id: "rev1", revision: -1 })).toBeNull();
+    expect(decodeSubtitleRevision({ id: "rev1", revision: 1.5 })).toBeNull(); // 整數契約，不接受浮點
   });
 });
 

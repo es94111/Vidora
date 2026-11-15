@@ -24,17 +24,18 @@ interface WireCall {
   body: Record<string, unknown> | null;
 }
 
-function recordingClient(): { calls: WireCall[]; client: ReturnType<typeof createWorkspaceClient> } {
+function recordingClient(respond: (url: string, method: string) => unknown = () => ({})): { calls: WireCall[]; client: ReturnType<typeof createWorkspaceClient> } {
   const calls: WireCall[] = [];
   const fetchImpl: FetchLike = async (input, init) => {
     const url = String(input);
+    const method = init?.method ?? "GET";
     calls.push({
       url,
-      method: init?.method ?? "GET",
+      method,
       body: init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : null,
     });
     // Decode failures are irrelevant here: the wire body is the contract.
-    return jsonResponse(200, {});
+    return jsonResponse(200, respond(url, method));
   };
   const client = createWorkspaceClient({
     transport: createTransport({ fetchImpl }),
@@ -135,11 +136,8 @@ describe("W09 write-domain wire bodies (legacy JSON keys verbatim)", () => {
     // The server sends `revision` as a JSON integer and `chapters.Revision`
     // refuses anything else ("expected_revision 必須是非負整數。"). An empty
     // video starts at 0 — the decode must never collapse it to null/string.
-    const calls: WireCall[] = [];
-    const fetchImpl: FetchLike = async (input, init) => {
-      const url = String(input);
-      if (!init?.method || init.method === "GET") {
-        return jsonResponse(200, {
+    const { calls, client } = recordingClient((url, method) => (method === "GET" && url.endsWith("/chapters")
+      ? {
           video_id: "v1",
           revision: 0,
           source_revision: 0,
@@ -149,21 +147,14 @@ describe("W09 write-domain wire bodies (legacy JSON keys verbatim)", () => {
           model: "",
           updated_at: null,
           chapters: [],
-        });
-      }
-      calls.push({ url, method: init.method, body: init.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : null });
-      return jsonResponse(200, {});
-    };
-    const client = createWorkspaceClient({
-      transport: createTransport({ fetchImpl }),
-      onUnauthorized: () => undefined,
-    });
+        }
+      : {}));
 
     const info = await client.getChapters("v1");
     expect(info.revision).toBe(0);
     await client.generateChapters("v1", { expectedRevision: info.revision, overwriteConfirmed: false }).catch(() => null);
     await client.saveChapters("v1", { expectedRevision: info.revision, chapters: [] }).catch(() => null);
-    expect(calls[0]?.body).toEqual({ expected_revision: 0, overwrite_confirmed: false });
-    expect(calls[1]?.body).toEqual({ expected_revision: 0, chapters: [] });
+    expect(calls[1]?.body).toEqual({ expected_revision: 0, overwrite_confirmed: false });
+    expect(calls[2]?.body).toEqual({ expected_revision: 0, chapters: [] });
   });
 });

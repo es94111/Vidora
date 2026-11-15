@@ -378,16 +378,21 @@ export interface WorkspaceSubtitleApi {
 export interface WorkspaceChaptersApi {
   /** GET /api/videos/{id}/chapters (chapters.ts load). */
   getChapters(videoId: string, signal?: AbortSignal): Promise<ChapterInfo>;
-  /** PUT /api/videos/{id}/chapters `{ expected_revision, chapters }` (chapters.ts saveDraft). */
+  /**
+   * PUT /api/videos/{id}/chapters `{ expected_revision, chapters }`
+   * (chapters.ts saveDraft). `expectedRevision` is the decoded revision token
+   * carried verbatim — a non-negative integer (`chapters.Revision` refuses
+   * anything else); the body mapper never rewrites it (E10).
+   */
   saveChapters(
     videoId: string,
-    input: { expectedRevision: number | null; chapters: readonly ChapterEntryInput[] },
+    input: { expectedRevision: number; chapters: readonly ChapterEntryInput[] },
     signal?: AbortSignal,
   ): Promise<ChapterInfo>;
-  /** POST /api/videos/{id}/chapters/generate (chapters.ts generate). */
+  /** POST /api/videos/{id}/chapters/generate (chapters.ts generate) — same `expectedRevision` token contract as saveChapters. */
   generateChapters(
     videoId: string,
-    input: { expectedRevision: number | null; overwriteConfirmed: boolean },
+    input: { expectedRevision: number; overwriteConfirmed: boolean },
     signal?: AbortSignal,
   ): Promise<{ job: JobDetailInfo | null }>;
 }

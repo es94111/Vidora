@@ -20,6 +20,7 @@ import {
   readFiniteNumber,
   readNonEmptyString,
   readOptionalString,
+  readRevision,
   readString,
   readStringList,
 } from "../../core/validate";
@@ -639,7 +640,7 @@ function decodeChapterEntryValue(value: unknown): ChapterEntry | null {
 export function decodeShareViewerChapters(value: unknown): ChapterPayload | null {
   if (!isRecord(value)) return null;
   const payload: ChapterPayload = { enabled: value.enabled === true };
-  const revision = readOptionalString(value.revision);
+  const revision = readRevision(value.revision);
   const videoId = readOptionalString(value.video_id);
   if (revision !== null) payload.revision = revision;
   if (videoId !== null) payload.video_id = videoId;

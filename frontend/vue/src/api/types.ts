@@ -39,6 +39,7 @@ import {
   readMillis,
   readNonEmptyString,
   readOptionalString,
+  readRevision,
   readString,
   readStringList,
 } from "../core/validate";
@@ -643,7 +644,7 @@ export interface ChapterInfo {
    * (`chapters.Revision` refuses anything else), passed back verbatim as
    * `expected_revision` (never reinterpreted).
    */
-  revision: number | null;
+  revision: number;
   videoId: string | null;
   enabled: boolean;
   needsUpdate: boolean;
@@ -1199,18 +1200,17 @@ export function decodeChapterEntry(value: unknown): ChapterEntryInfo | null {
 }
 
 /**
- * The chapter optimistic lock is a non-negative revision integer on the wire
- * and is carried back verbatim; unknown shapes collapse to `null` (X28: null ≠ 0).
+ * chapters.ts ChapterPayload (chapters.ts:25-31). The optimistic-lock
+ * `revision` must be a valid non-negative integer (`chapters.Revision` refuses
+ * anything else) or the whole payload is refused (G21, like decodeUploadInfo):
+ * a broken token must never reach the wire as `expected_revision`.
  */
-function readChapterRevision(value: unknown): number | null {
-  return isFiniteNumber(value) && Number.isInteger(value) && value >= 0 ? value : null;
-}
-
-/** chapters.ts ChapterPayload (chapters.ts:25-31). */
 export function decodeChapterInfo(value: unknown): ChapterInfo | null {
   if (!isRecord(value)) return null;
+  const revision = readRevision(value.revision);
+  if (revision === null) return null;
   return {
-    revision: readChapterRevision(value.revision),
+    revision,
     videoId: readOptionalString(value.video_id),
     enabled: readBoolean(value.enabled),
     needsUpdate: readBoolean(value.needs_update),
