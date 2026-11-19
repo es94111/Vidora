@@ -45,6 +45,10 @@
   ],
   [
     "GET",
+    "/auth/mobile/start"
+  ],
+  [
+    "GET",
     "/history"
   ],
   [
@@ -98,5 +102,9 @@
   [
     "POST",
     "/auth/logout"
+  ],
+  [
+    "POST",
+    "/auth/mobile/token"
   ]
 ]

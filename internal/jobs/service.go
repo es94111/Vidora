@@ -375,6 +375,9 @@ type Service struct {
 	wake    chan struct{}
 	cancel  context.CancelFunc
 	started bool
+	// onFinished observes every job this worker settled as completed, failed
+	// or cancelled (see SetOnFinished). Guarded by mu.
+	onFinished func(job map[string]any)
 	// drained freezes the pool: no new claims, no reclaim writes. Guarded by mu.
 	// Set by the deployment "draining" role and by candidate startup; cleared by
 	// Activate. Running jobs keep their lease and finish normally.
@@ -792,7 +795,37 @@ func (s *Service) runJob(ctx context.Context, jobID string) (map[string]any, err
 		}
 	}
 
+	s.reportFinished(finished)
 	return finished, nil
+}
+
+// SetOnFinished installs the observer told about every job this worker
+// settled — completed, failed or cancelled; a lost lease is not reported
+// because another worker owns the outcome. It runs after the job's final row
+// is written and can never change it: a panic is contained and logged. The
+// push notifier uses it to tell the owner's phone a transcription finished.
+func (s *Service) SetOnFinished(observer func(job map[string]any)) {
+	s.mu.Lock()
+	s.onFinished = observer
+	s.mu.Unlock()
+}
+
+func (s *Service) reportFinished(finished map[string]any) {
+	if finished == nil {
+		return
+	}
+	s.mu.Lock()
+	observer := s.onFinished
+	s.mu.Unlock()
+	if observer == nil {
+		return
+	}
+	if err := runGuarded(func() error {
+		observer(finished)
+		return nil
+	}); err != nil {
+		s.logf("Vidora job %s finish observer crashed: %s", textOf(finished["id"]), store.Redact(err.Error()))
+	}
 }
 
 func (s *Service) heartbeat(jobContext *Context, done chan<- struct{}, stop <-chan struct{}) {

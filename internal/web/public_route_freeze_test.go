@@ -55,6 +55,9 @@ func publicRouteExpectations() map[string]routeExpectation {
 		"GET /auth/callback": {status: http.StatusNotFound, body: "登入未設定"},
 		"GET /auth/google":   {status: http.StatusNotFound, body: "登入尚未設定"},
 		"POST /auth/google":  {status: http.StatusNotFound, body: "登入尚未設定"},
+		// iPhone app sign-in (v1.87.0): same "not configured" answer.
+		"GET /auth/mobile/start":  {status: http.StatusNotFound, body: "登入尚未設定"},
+		"POST /auth/mobile/token": {status: http.StatusNotFound, body: "登入尚未設定"},
 	}
 }
 

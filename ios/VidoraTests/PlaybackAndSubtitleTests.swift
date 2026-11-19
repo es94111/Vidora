@@ -1,0 +1,96 @@
+import Foundation
+import Testing
+@testable import Vidora
+
+struct PlaybackPlanTests {
+    private let client = APIClient(baseURL: URL(string: "https://tt.shao.one")!, sessionToken: nil)
+
+    private func video(state: String?, webm: String? = "/media/v/playback/abc.webm") throws -> VideoDetail {
+        let playback = state.map { #","playback":{"state":"\#($0)","webm_url":"\#(webm ?? "")","original_url":"/media/v?v=key"}"# } ?? ""
+        let json = #"{"id":"v","title":"t","has_media":true,"media_key":"key""# + playback + "}"
+        return try APIClient.decoder.decode(VideoDetail.self, from: Data(json.utf8))
+    }
+
+    @Test func prefersAReadyWebMCopyWhenTheDevicePlaysIt() throws {
+        let sources = PlaybackPlan.sources(client: client, video: try video(state: "ready"), canPlayWebM: true)
+        #expect(sources.map(\.absoluteString) == [
+            "https://tt.shao.one/media/v/playback/abc.webm",
+            "https://tt.shao.one/media/v?v=key",
+        ])
+    }
+
+    @Test func fallsBackToTheOriginal() throws {
+        #expect(PlaybackPlan.sources(client: client, video: try video(state: "ready"), canPlayWebM: false)
+            .map(\.absoluteString) == ["https://tt.shao.one/media/v?v=key"])
+        #expect(PlaybackPlan.sources(client: client, video: try video(state: "pending"), canPlayWebM: true)
+            .map(\.absoluteString) == ["https://tt.shao.one/media/v?v=key"])
+        #expect(PlaybackPlan.sources(client: client, video: try video(state: nil), canPlayWebM: true)
+            .map(\.absoluteString) == ["https://tt.shao.one/media/v?v=key"])
+    }
+}
+
+struct SubtitleLineTests {
+    private let segments = [
+        Segment(id: "1", startMs: 0, endMs: 1000, sourceText: "One", translatedText: "一二"),
+        Segment(id: "2", startMs: 1000, endMs: 2000, sourceText: "two", translatedText: "一二"),
+        Segment(id: "3", startMs: 2500, endMs: 3000, sourceText: "Three", translatedText: ""),
+    ]
+    private let cues = [
+        TranslationCue(id: "a", startMs: 0, endMs: 2000, text: "一二", sourceSegmentIds: ["1", "2"]),
+        TranslationCue(id: "b", startMs: 2500, endMs: 3000, text: "三", sourceSegmentIds: ["3"]),
+    ]
+
+    @Test func bilingualShowsEachCueOnceUnderItsFirstSegment() {
+        let lines = SubtitleLines.build(segments: segments, cues: cues, mode: .bilingual)
+        #expect(lines.map(\.secondary) == ["一二", nil, "三"])
+        #expect(lines.allSatisfy { if case .segment = $0.target { true } else { false } })
+    }
+
+    @Test func translationListsCuesWhenTheVideoHasThem() {
+        let lines = SubtitleLines.build(segments: segments, cues: cues, mode: .translation)
+        #expect(lines.map(\.primary) == ["一二", "三"])
+        #expect(lines.first?.target == .cue("a"))
+        let withoutCues = SubtitleLines.build(segments: segments, cues: [], mode: .translation)
+        #expect(withoutCues.map(\.id) == ["s-1", "s-2"])
+    }
+
+    @Test func findsTheLinePlayingNow() {
+        let lines = SubtitleLines.build(segments: segments, cues: [], mode: .source)
+        #expect(SubtitleLines.activeIndex(in: lines, at: 0) == 0)
+        #expect(SubtitleLines.activeIndex(in: lines, at: 1500) == 1)
+        #expect(SubtitleLines.activeIndex(in: lines, at: 2200) == nil)
+        #expect(SubtitleLines.activeIndex(in: lines, at: 2999) == 2)
+        #expect(SubtitleLines.activeIndex(in: [], at: 10) == nil)
+    }
+}
+
+struct TextHelperTests {
+    @Test func formatsClockTimes() {
+        #expect(TimeFormat.clock(0) == "00:00")
+        #expect(TimeFormat.clock(61_000) == "01:01")
+        #expect(TimeFormat.clock(3_723_000) == "1:02:03")
+        #expect(TimeFormat.precise(123_456) == "02:03.4")
+        #expect(TimeFormat.clock(-5) == "00:00")
+    }
+
+    @Test func findsTheSharedLink() {
+        #expect(SharedLink.firstWebURL(in: "看這個 https://youtu.be/abc123?si=x 很棒")?.absoluteString == "https://youtu.be/abc123?si=x")
+        #expect(SharedLink.firstWebURL(in: "https://www.youtube.com/watch?v=a")?.host() == "www.youtube.com")
+        #expect(SharedLink.firstWebURL(in: "沒有連結") == nil)
+        #expect(SharedLink.firstWebURL(in: "mailto:a@example.com") == nil)
+    }
+
+    @Test func recognisesAVideoInsideAPlaylist() {
+        #expect(SharedLink.isVideoInPlaylist(URL(string: "https://www.youtube.com/watch?v=a&list=PL1")!))
+        #expect(!SharedLink.isVideoInPlaylist(URL(string: "https://www.youtube.com/playlist?list=PL1")!))
+        #expect(!SharedLink.isVideoInPlaylist(URL(string: "https://www.youtube.com/watch?v=a")!))
+    }
+
+    @Test func parsesAnswerMarkdownIntoBlocks() {
+        let blocks = MarkdownBlocks.parse("# 標題\n\n## 📌 核心問題\n> 引言\n- 一\n2. 二\n---\n段落 **粗體**\n```\ncode\n```")
+        #expect(blocks == [
+            .heading(1, "標題"), .heading(2, "📌 核心問題"), .quote("引言"),
+            .bullet("•", "一"), .bullet("2.", "二"), .rule, .paragraph("段落 **粗體**"), .code("code"),
+        ])
+    }
+}

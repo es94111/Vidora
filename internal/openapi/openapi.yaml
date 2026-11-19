@@ -1,7 +1,7 @@
 openapi: "3.2.1"
 info:
   title: Vidora API
-  version: 1.86.0
+  version: 1.87.0
   description: |
     Vidora 影片媒體平台的 HTTP API 描述文件（OpenAPI Specification v3.2.1）。
     本文件是 API 形狀的單一事實來源，隨部署於 `GET /openapi.yaml` 公開提供，
@@ -422,6 +422,109 @@ paths:
               description: 每行一個 cookie 值；Max-Age=0 清除 `vidora_session`。
               schema: { type: string }
         "405": { $ref: "#/components/responses/MethodNotAllowed" }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /auth/mobile/start:
+    get:
+      operationId: startMobileLogin
+      summary: 發起 iPhone App 登入
+      description: |
+        iPhone App 以系統瀏覽器（ASWebAuthenticationSession）開啟此網址，
+        帶上 PKCE S256 `code_challenge` 與固定的 `redirect_uri`
+        （`vidora://auth/callback`）。未啟用 Turnstile 時設定
+        `vidora_oauth_state` 後直接導向 Google（`prompt=select_account`）；
+        啟用 Turnstile 時設定 10 分鐘的 `vidora_mobile_login` cookie 並導向
+        `/login`，由既有登入頁完成驗證。`/auth/callback` 完成後不設定
+        `vidora_session`，改導回 `vidora://auth/callback?code=…`（失敗時帶
+        `error=cancelled|missing_code|not_allowed|failed`）。
+      tags: [auth]
+      x-vidora-auth-level: public
+      security: [{}, { googleLogin: [] }]
+      parameters:
+        - { name: code_challenge, in: query, required: true, schema: { type: string, pattern: "^[A-Za-z0-9_-]{43}$" }, description: PKCE S256 challenge（base64url，43 字元）。 }
+        - { name: code_challenge_method, in: query, required: false, schema: { type: string, enum: [S256] }, description: 僅接受 S256。 }
+        - { name: redirect_uri, in: query, required: true, schema: { type: string, enum: ["vidora://auth/callback"] }, description: App 回呼網址，必須完全相符。 }
+      responses:
+        "302":
+          description: 導向 Google 授權頁或登入頁（Set-Cookie state 或 mobile login cookie）
+          headers:
+            Location: { schema: { type: string } }
+            Set-Cookie:
+              description: 每行一個 cookie 值（不含標頭名）。
+              schema: { type: string }
+        "400":
+          description: 參數不正確（ErrorEnvelope）
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "404":
+          description: 登入尚未設定（ErrorEnvelope）
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "429":
+          description: 登入嘗試過於頻繁（ErrorEnvelope，含 retry_after）
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /auth/mobile/token:
+    post:
+      operationId: exchangeMobileLoginCode
+      summary: 以登入碼換取 App 工作階段
+      description: |
+        以 `/auth/callback` 導回 App 的一次性登入碼（2 分鐘內有效）加上
+        PKCE `code_verifier` 換取工作階段權杖。登入碼先被消耗才驗證
+        verifier，任何失敗都回同一則 400 訊息。成功回應帶
+        `Cache-Control: no-store`；權杖之後以 `Cookie: vidora_session=…`
+        送出，與網頁工作階段同樣 8 小時有效，並列入已登入裝置清單。
+      tags: [auth]
+      x-vidora-auth-level: public
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, code_verifier]
+              properties:
+                code: { type: string, description: 一次性登入碼。 }
+                code_verifier: { type: string, pattern: "^[A-Za-z0-9._~-]{43,128}$", description: PKCE verifier。 }
+      responses:
+        "200":
+          description: 工作階段權杖
+          content:
+            application/json:
+              example: { session_token: "eyJlbWFpbCI6InVzZXJAZXhhbXBsZS5jb20ifQ.c2ln", expires_at: 1795000000, email: "user@example.com" }
+              schema:
+                type: object
+                required: [session_token, expires_at, email]
+                properties:
+                  session_token: { type: string, description: vidora_session cookie 的值。 }
+                  expires_at: { type: integer, description: 到期時間（Unix 秒）。 }
+                  email: { type: string, description: 登入的帳號。 }
+        "400":
+          description: 登入碼無效或已過期（ErrorEnvelope）
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "404":
+          description: 登入尚未設定（ErrorEnvelope）
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "405": { $ref: "#/components/responses/MethodNotAllowed" }
+        "429":
+          description: 嘗試過於頻繁（ErrorEnvelope，含 retry_after）
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
         "4XX":
           $ref: "#/components/responses/Error"
         default:
@@ -4634,6 +4737,75 @@ paths:
           $ref: "#/components/responses/Error"
         default:
           $ref: "#/components/responses/Error"
+  /api/push-device:
+    put:
+      operationId: registerPushDevice
+      summary: 註冊 iPhone 推播裝置
+      description: |
+        將 APNs 裝置代碼綁定到目前帳號與工作階段；同一代碼重新註冊時改綁
+        給呼叫者。轉錄（重新轉錄或連結匯入的完整處理）完成或失敗時，伺服器
+        會推播到該帳號的所有裝置。伺服器未設定 APNs 時回 503。
+      tags: [meta]
+      x-vidora-auth-level: session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, environment]
+              properties:
+                token: { type: string, pattern: "^[0-9a-fA-F]{64,200}$", description: APNs 裝置代碼（十六進位）。 }
+                environment: { type: string, enum: [production, development], description: 代碼所屬的 APNs 環境。 }
+      responses:
+        "200":
+          description: 已註冊
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [registered, environment]
+                properties:
+                  registered: { type: boolean, description: 是否已註冊。 }
+                  environment: { type: string, description: 代碼所屬的 APNs 環境。 }
+        "503":
+          description: 伺服器尚未設定推播（ErrorEnvelope）
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: unregisterPushDevice
+      summary: 取消 iPhone 推播裝置
+      description: 移除呼叫者自己的推播註冊；App 登出前呼叫。他人的代碼不受影響。
+      tags: [meta]
+      x-vidora-auth-level: session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token: { type: string, pattern: "^[0-9a-fA-F]{64,200}$", description: APNs 裝置代碼（十六進位）。 }
+      responses:
+        "200":
+          description: 已處理
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [removed]
+                properties:
+                  removed: { type: boolean, description: 是否確實移除了呼叫者的註冊。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
   /api/session:
     get:
       operationId: getSession
@@ -4857,6 +5029,7 @@ paths:
                   upload_chunk_bytes: { description: 上傳分塊大小（位元組）。 }
                   max_duration_seconds: { type: integer, description: 相容欄位；0 表示不限長度。 }
                   caption_style: { type: object, description: 字幕樣式結構。 }
+                  push_available: { type: boolean, description: 伺服器是否已設定 iPhone 推播（APNs）。 }
         "4XX":
           $ref: "#/components/responses/Error"
         default:

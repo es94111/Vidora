@@ -437,6 +437,9 @@ func (s *Server) apiPut(w http.ResponseWriter, r *http.Request, path string) {
 		return
 	}
 	switch path {
+	case "/api/push-device":
+		s.apiRegisterPushDevice(w, r)
+		return
 	case "/api/lexicon":
 		s.apiSaveLexicon(w, r)
 		return
@@ -474,6 +477,11 @@ func (s *Server) apiDelete(w http.ResponseWriter, r *http.Request, path string) 
 	}
 	if rest, ok := strings.CutPrefix(path, "/api/user/sessions/"); ok && deviceJTI.MatchString(rest) {
 		s.apiUserRevokeSession(w, r, strings.ToLower(rest))
+		return
+	}
+	switch path {
+	case "/api/push-device":
+		s.apiUnregisterPushDevice(w, r)
 		return
 	}
 	if videoID, shareID, ok := sharePath(path, "/api/videos/"); ok {
@@ -816,5 +824,6 @@ func (s *Server) apiConfig(w http.ResponseWriter, r *http.Request) {
 		"upload_chunk_bytes":      configuredChunkSize(),
 		"max_duration_seconds":    0, // Kept for older clients; zero means no duration limit.
 		"caption_style":           captions.StyleSchemaPayload(),
+		"push_available":          s.push != nil,
 	})
 }

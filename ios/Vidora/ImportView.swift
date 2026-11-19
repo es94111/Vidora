@@ -1,0 +1,249 @@
+import SwiftUI
+
+enum ImportOutcome {
+    case video(VideoRoute)
+    case playlist(Int)
+}
+
+/// Explains notifications once, right before the first long-running task.
+struct PushPrimer: ViewModifier {
+    @Binding var isPresented: Bool
+    let proceed: () -> Void
+
+    func body(content: Content) -> some View {
+        content.alert("轉錄完成時通知你？", isPresented: $isPresented) {
+            Button("允許通知") {
+                Task {
+                    await PushManager.shared.requestPermission()
+                    proceed()
+                }
+            }
+            Button("以後再說", role: .cancel) {
+                PushManager.shared.markPrimerShown()
+                proceed()
+            }
+        } message: {
+            Text("影片轉錄可能需要幾分鐘。允許通知後，完成或失敗時 Vidora 會通知你，點通知即可開啟影片。")
+        }
+    }
+}
+
+extension View {
+    func pushPrimer(isPresented: Binding<Bool>, proceed: @escaping () -> Void) -> some View {
+        modifier(PushPrimer(isPresented: isPresented, proceed: proceed))
+    }
+}
+
+struct LanguagePicker: View {
+    @Environment(AppModel.self) private var app
+    @Binding var languageID: String?
+
+    var body: some View {
+        Picker("語音語言", selection: $languageID) {
+            Text("自動偵測").tag(String?.none)
+            ForEach(app.languages) { language in
+                Text(language.label).tag(String?.some(language.id))
+            }
+        }
+    }
+}
+
+extension Optional where Wrapped == String {
+    var languageSelection: LanguageSelection {
+        if let self { return .fixed(self) }
+        return .automatic
+    }
+}
+
+struct ImportView: View {
+    let initialURL: String
+    let folders: [Folder]
+    let onFinished: (ImportOutcome) -> Void
+
+    @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    @State private var address = ""
+    @State private var folderID: String?
+    @State private var languageID: String?
+    @State private var singleVideo = true
+    @State private var submitting = false
+    @State private var error: String?
+    @State private var preview: URLImportResult?
+    @State private var selected: Set<String> = []
+    @State private var showPrimer = false
+
+    private var parsedURL: URL? { SharedLink.firstWebURL(in: address) }
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if let preview {
+                    playlistPicker(preview)
+                } else {
+                    form
+                }
+            }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { cancel() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    if let preview {
+                        Button(submitting ? "匯入中…" : "匯入 \(selected.count) 部") { confirm(preview) }
+                            .disabled(submitting || selected.isEmpty)
+                    } else {
+                        Button(submitting ? "匯入中…" : "匯入") { beginImport() }
+                            .disabled(submitting || parsedURL == nil)
+                    }
+                }
+            }
+            .pushPrimer(isPresented: $showPrimer) { submit() }
+            .interactiveDismissDisabled(submitting)
+        }
+        .onAppear { if address.isEmpty { address = initialURL } }
+    }
+
+    private var form: some View {
+        Form {
+            Section {
+                TextField("https://www.youtube.com/watch?v=…", text: $address, axis: .vertical)
+                    .keyboardType(.URL)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                PasteButton(payloadType: String.self) { strings in
+                    if let first = strings.first { address = first }
+                }
+            } header: {
+                Text("影片連結")
+            } footer: {
+                Text("支援 YouTube 等公開影片網址。匯入後伺服器會在背景下載、轉錄與翻譯。")
+            }
+            if let url = parsedURL, SharedLink.isVideoInPlaylist(url) {
+                Section("匯入範圍") {
+                    Picker("匯入範圍", selection: $singleVideo) {
+                        Text("只匯入這部影片").tag(true)
+                        Text("選擇播放清單中的影片").tag(false)
+                    }
+                    .pickerStyle(.inline)
+                    .labelsHidden()
+                }
+            }
+            Section("設定") {
+                Picker("資料夾", selection: $folderID) {
+                    Text("未分類").tag(String?.none)
+                    ForEach(folders) { folder in
+                        Text(folder.name).tag(String?.some(folder.id))
+                    }
+                }
+                LanguagePicker(languageID: $languageID)
+            }
+            if let error {
+                Section { Text(error).foregroundStyle(.red) }
+            }
+        }
+        .navigationTitle("新增影片")
+    }
+
+    private func playlistPicker(_ preview: URLImportResult) -> some View {
+        let entries = preview.entries ?? []
+        return List {
+            Section {
+                ForEach(entries) { entry in
+                    Button {
+                        if selected.contains(entry.id) { selected.remove(entry.id) } else { selected.insert(entry.id) }
+                    } label: {
+                        HStack {
+                            Image(systemName: selected.contains(entry.id) ? "checkmark.circle.fill" : "circle")
+                                .foregroundStyle(selected.contains(entry.id) ? Color.accentColor : .secondary)
+                            VStack(alignment: .leading) {
+                                Text(entry.title.isEmpty ? "未命名影片" : entry.title)
+                                    .foregroundStyle(.primary)
+                                if let duration = entry.durationMs, duration > 0 {
+                                    Text(TimeFormat.clock(duration)).font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
+                }
+            } header: {
+                HStack {
+                    Text("\(entries.count) 部影片")
+                    Spacer()
+                    Button(selected.count == entries.count ? "全部取消" : "全選") {
+                        selected = selected.count == entries.count ? [] : Set(entries.map(\.id))
+                    }
+                    .font(.caption)
+                }
+            } footer: {
+                if let skipped = preview.skippedCount, skipped > 0 {
+                    Text("另有 \(skipped) 部影片無法匯入（私人、已移除或無法存取）。")
+                }
+            }
+            if let error {
+                Section { Text(error).foregroundStyle(.red) }
+            }
+        }
+        .navigationTitle(preview.playlistTitle ?? "播放清單")
+    }
+
+    private func beginImport() {
+        if PushManager.shared.shouldOfferPrimer {
+            showPrimer = true
+        } else {
+            submit()
+        }
+    }
+
+    private func submit() {
+        guard let url = parsedURL else { return }
+        submitting = true
+        error = nil
+        Task {
+            defer { submitting = false }
+            do {
+                let single = SharedLink.isVideoInPlaylist(url) && singleVideo
+                let result = try await app.client.importURL(
+                    url.absoluteString, folderID: folderID, language: languageID.languageSelection, singleVideo: single)
+                if result.isPlaylistPreview {
+                    selected = Set((result.entries ?? []).map(\.id))
+                    preview = result
+                } else if let video = result.video {
+                    dismiss()
+                    onFinished(.video(VideoRoute(id: video.id, title: video.displayTitle)))
+                } else {
+                    error = "伺服器沒有建立影片，請稍後再試。"
+                }
+            } catch {
+                self.error = app.message(for: error)
+            }
+        }
+    }
+
+    private func confirm(_ preview: URLImportResult) {
+        guard let previewID = preview.previewId else { return }
+        submitting = true
+        error = nil
+        let ordered = (preview.entries ?? []).map(\.id).filter { selected.contains($0) }
+        Task {
+            defer { submitting = false }
+            do {
+                let result = try await app.client.confirmPlaylist(
+                    previewID: previewID, selectedIDs: ordered, folderID: folderID,
+                    language: languageID.languageSelection)
+                dismiss()
+                onFinished(.playlist(result.importedCount ?? ordered.count))
+            } catch {
+                self.error = app.message(for: error)
+            }
+        }
+    }
+
+    private func cancel() {
+        if let previewID = preview?.previewId {
+            let client = app.client
+            Task { try? await client.cancelPlaylist(previewID: previewID) }
+        }
+        dismiss()
+    }
+}

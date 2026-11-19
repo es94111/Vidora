@@ -245,6 +245,12 @@ func TestDisableAndRevokeWriteRevokedAccounts(t *testing.T) {
 	if _, err := service.RevokeUser(ctx, adminStaff, "missing@example.test"); StatusOf(err) != 404 {
 		t.Fatalf("revoke missing = %v", err)
 	}
+	if err := service.Store.RegisterPushDevice(ctx, "ab", adminOwner, "jti", "production"); err != nil {
+		t.Fatalf("register push device: %v", err)
+	}
+	if err := service.Store.RegisterPushDevice(ctx, "cd", "other@example.test", "jti", "production"); err != nil {
+		t.Fatalf("register push device: %v", err)
+	}
 	if _, err := service.RevokeUser(ctx, adminStaff, adminOwner); err != nil {
 		t.Fatalf("revoke: %v", err)
 	}
@@ -252,6 +258,12 @@ func TestDisableAndRevokeWriteRevokedAccounts(t *testing.T) {
 		"SELECT revoked_before FROM revoked_accounts WHERE email = ?", adminOwner)
 	if err != nil || len(rows) != 1 {
 		t.Fatalf("revoked row = %v, %v", rows, err)
+	}
+	if devices, _ := service.Store.PushDevicesFor(ctx, adminOwner); len(devices) != 0 {
+		t.Fatalf("revoking sessions must forget the account's phones, kept %v", devices)
+	}
+	if devices, _ := service.Store.PushDevicesFor(ctx, "other@example.test"); len(devices) != 1 {
+		t.Fatalf("other accounts' phones must stay, got %v", devices)
 	}
 	if len(auditRows(t, service, "user.revoke_sessions")) != 1 {
 		t.Fatal("revoke must be audited")

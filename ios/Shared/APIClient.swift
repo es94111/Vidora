@@ -1,0 +1,155 @@
+import Foundation
+
+/// A failed request, already phrased for the person using the app.
+struct APIError: LocalizedError, Sendable, Equatable {
+    enum Kind: Sendable, Equatable {
+        case unauthorized
+        case forbidden
+        case notFound
+        case conflict
+        case rateLimited
+        case unavailable
+        case invalidRequest
+        case server
+        case network
+        case decoding
+    }
+
+    let kind: Kind
+    let status: Int
+    let message: String
+
+    var errorDescription: String? { message }
+
+    static func from(status: Int, body: Data) -> APIError {
+        let serverMessage = (try? JSONDecoder().decode(ErrorEnvelope.self, from: body))?.error
+        let kind: Kind
+        let fallback: String
+        switch status {
+        case 400, 413, 415, 422:
+            kind = .invalidRequest; fallback = "請求內容不正確。"
+        case 401:
+            kind = .unauthorized; fallback = "登入已過期，請重新登入。"
+        case 403:
+            kind = .forbidden; fallback = "此帳號沒有工作區權限。"
+        case 404:
+            kind = .notFound; fallback = "找不到這個項目。"
+        case 409:
+            kind = .conflict; fallback = "資料已變更，請重新整理後再試。"
+        case 429:
+            kind = .rateLimited; fallback = "請求過於頻繁，請稍後再試。"
+        case 503:
+            kind = .unavailable; fallback = "伺服器暫時無法提供這項功能。"
+        default:
+            kind = .server; fallback = "伺服器發生錯誤（\(status)），請稍後再試。"
+        }
+        let message = (serverMessage?.isEmpty == false) ? serverMessage! : fallback
+        return APIError(kind: kind, status: status, message: message)
+    }
+
+    static let network = APIError(kind: .network, status: 0, message: "無法連線到伺服器，請檢查網路後再試。")
+    static let decoding = APIError(kind: .decoding, status: 0, message: "伺服器回應格式不正確，請確認伺服器版本。")
+}
+
+struct ErrorEnvelope: Decodable, Sendable {
+    let error: String?
+}
+
+/// Decodes and ignores any successful body.
+struct EmptyResponse: Decodable, Sendable {}
+
+/// Talks to one Vidora server as one signed-in account. The session token is
+/// sent as the vidora_session cookie, exactly like the web workspace.
+final class APIClient: Sendable {
+    let baseURL: URL
+    let sessionToken: String?
+    private let session: URLSession
+
+    static let decoder: JSONDecoder = {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return decoder
+    }()
+
+    static let encoder: JSONEncoder = {
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        return encoder
+    }()
+
+    init(baseURL: URL, sessionToken: String?) {
+        self.baseURL = baseURL
+        self.sessionToken = sessionToken
+        let configuration = URLSessionConfiguration.ephemeral
+        // The session cookie is set by hand on every request; nothing the
+        // server sends back should be stored or replayed by URLSession.
+        configuration.httpShouldSetCookies = false
+        configuration.httpCookieAcceptPolicy = .never
+        configuration.httpCookieStorage = nil
+        configuration.timeoutIntervalForRequest = 30
+        configuration.timeoutIntervalForResource = 330
+        configuration.waitsForConnectivity = false
+        self.session = URLSession(configuration: configuration)
+    }
+
+    func url(_ path: String, query: [URLQueryItem] = []) -> URL {
+        var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)!
+        components.path = path.hasPrefix("/") ? path : "/" + path
+        components.queryItems = query.isEmpty ? nil : query
+        return components.url!
+    }
+
+    /// Resolves a server-relative path such as "/media/x?v=y".
+    func resolve(_ relative: String) -> URL? {
+        URL(string: relative, relativeTo: baseURL)?.absoluteURL
+    }
+
+    func get<T: Decodable & Sendable>(_ path: String, query: [URLQueryItem] = [], timeout: TimeInterval = 30) async throws -> T {
+        try await send("GET", path, query: query, body: nil as EmptyBody?, timeout: timeout)
+    }
+
+    func send<T: Decodable & Sendable, Body: Encodable & Sendable>(
+        _ method: String,
+        _ path: String,
+        query: [URLQueryItem] = [],
+        body: Body?,
+        timeout: TimeInterval = 30
+    ) async throws -> T {
+        var request = URLRequest(url: url(path, query: query), timeoutInterval: timeout)
+        request.httpMethod = method
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let sessionToken, !sessionToken.isEmpty {
+            request.setValue("\(AppConstants.sessionCookieName)=\(sessionToken)", forHTTPHeaderField: "Cookie")
+        }
+        if let body {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try APIClient.encoder.encode(body)
+        }
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let error as URLError where error.code == .cancelled {
+            throw CancellationError()
+        } catch {
+            throw APIError.network
+        }
+        guard let http = response as? HTTPURLResponse else { throw APIError.network }
+        guard (200..<300).contains(http.statusCode) else {
+            throw APIError.from(status: http.statusCode, body: data)
+        }
+        if T.self == EmptyResponse.self, let empty = EmptyResponse() as? T {
+            return empty
+        }
+        do {
+            return try APIClient.decoder.decode(T.self, from: data)
+        } catch {
+            throw APIError.decoding
+        }
+    }
+}
+
+/// Stands in for "no request body".
+struct EmptyBody: Encodable, Sendable {}

@@ -9,3 +9,6 @@ data
 **/.build
 static/*.js
 static/vue
+
+# The iPhone app is built with Xcode on a Mac and never ships in the image.
+ios

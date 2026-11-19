@@ -1,0 +1,255 @@
+import SwiftUI
+
+struct VideoView: View {
+    enum Panel: String, CaseIterable, Identifiable {
+        case subtitles
+        case ask
+        case chapters
+
+        var id: String { rawValue }
+
+        var label: String {
+            switch self {
+            case .subtitles: "字幕"
+            case .ask: "AI 問答"
+            case .chapters: "小節"
+            }
+        }
+    }
+
+    @Environment(AppModel.self) private var app
+    @State private var model: VideoModel
+    @State private var panel: Panel = .subtitles
+    @State private var captionMode: CaptionMode = .bilingual
+    @State private var showTranscribe = false
+    @State private var showPrimer = false
+    @State private var confirmRetranslate = false
+
+    init(route: VideoRoute) {
+        _model = State(initialValue: VideoModel(route: route))
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            playerArea
+            captionStrip
+            if let job = model.job, job.isActive {
+                JobBanner(job: job) { Task { await model.cancelJob(app: app) } }
+            }
+            Picker("檢視", selection: $panel) {
+                ForEach(Panel.allCases) { Text($0.label).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal)
+            .padding(.vertical, 8)
+            Group {
+                switch panel {
+                case .subtitles:
+                    SubtitlesView(model: model, mode: $captionMode)
+                case .ask:
+                    AskView(model: model)
+                case .chapters:
+                    ChaptersView(model: model)
+                }
+            }
+            .frame(maxHeight: .infinity)
+        }
+        .navigationTitle(model.title.isEmpty ? "影片" : model.title)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Menu {
+                    Button {
+                        if PushManager.shared.shouldOfferPrimer { showPrimer = true } else { showTranscribe = true }
+                    } label: {
+                        Label("重新轉錄", systemImage: "waveform")
+                    }
+                    .disabled(!(model.detail?.hasMedia ?? false) || !app.config.canTranscribe || (model.job?.isActive ?? false))
+                    Button {
+                        confirmRetranslate = true
+                    } label: {
+                        Label("重新翻譯（先比較）", systemImage: "character.bubble")
+                    }
+                    .disabled((model.detail?.segments.isEmpty ?? true) || !app.config.canUseAI || (model.job?.isActive ?? false))
+                    Divider()
+                    Button {
+                        Task { await model.load(app: app) }
+                    } label: {
+                        Label("重新整理", systemImage: "arrow.clockwise")
+                    }
+                } label: {
+                    Label("更多", systemImage: "ellipsis.circle")
+                }
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if let notice = model.notice {
+                NoticeToast(text: notice) { model.notice = nil }
+                    .padding()
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.default, value: model.notice)
+        .pushPrimer(isPresented: $showPrimer) { showTranscribe = true }
+        .sheet(isPresented: $showTranscribe) {
+            TranscribeSheet { language in
+                Task { await model.transcribe(language: language, app: app) }
+            }
+            .presentationDetents([.medium])
+        }
+        .confirmationDialog("重新翻譯", isPresented: $confirmRetranslate, titleVisibility: .visible) {
+            Button("產生候選翻譯") { Task { await model.retranslate(app: app) } }
+        } message: {
+            Text("會先產生候選譯文，完成後可逐段比較，再決定是否套用；目前的譯文不會被直接覆蓋。")
+        }
+        .sheet(item: $model.preview) { preview in
+            TranslationPreviewView(preview: preview) {
+                await model.applyPreview(preview, app: app)
+            }
+        }
+        .task { await model.load(app: app) }
+        .onDisappear { model.stop() }
+        .onChange(of: model.player.state) { _, state in
+            if state == .unplayable { model.handleUnplayable(app: app) }
+        }
+        .onChange(of: PushManager.shared.foregroundEvent) { _, event in
+            guard let event, event.route.videoID == model.videoID else { return }
+            Task { await model.refreshAfterNotification(app: app) }
+        }
+    }
+
+    @ViewBuilder
+    private var playerArea: some View {
+        ZStack {
+            Color.black
+            if model.detail?.hasMedia == true {
+                PlayerSurface(controller: model.player)
+            }
+            switch playerMessage {
+            case .some(let message):
+                VStack(spacing: 8) {
+                    if model.preparingWebM || model.player.state == .loading { ProgressView().tint(.white) }
+                    Text(message)
+                        .font(.callout)
+                        .multilineTextAlignment(.center)
+                        .foregroundStyle(.white.opacity(0.85))
+                        .padding()
+                }
+                .allowsHitTesting(false)
+            case .none:
+                EmptyView()
+            }
+        }
+        .aspectRatio(16 / 9, contentMode: .fit)
+        .frame(maxWidth: .infinity)
+    }
+
+    private var playerMessage: String? {
+        if model.isLoading { return nil }
+        guard let detail = model.detail else { return model.error }
+        if !detail.hasMedia {
+            return model.job?.isActive == true ? "影片下載中，完成後即可播放。" : "這部影片還沒有影片檔。"
+        }
+        if model.player.state == .unplayable {
+            return model.preparingWebM
+                ? "正在準備 iPhone 可播放的版本…"
+                : "此影片格式無法在 iPhone 播放，請改用電腦網頁版觀看。字幕、AI 問答與小節仍可使用。"
+        }
+        return nil
+    }
+
+    @ViewBuilder
+    private var captionStrip: some View {
+        let lines = SubtitleLines.build(segments: model.detail?.segments ?? [], cues: model.detail?.translationCues ?? [], mode: captionMode)
+        if let index = SubtitleLines.activeIndex(in: lines, at: model.player.currentMs) {
+            VStack(spacing: 2) {
+                Text(lines[index].primary)
+                    .font(.callout.weight(.medium))
+                if let secondary = lines[index].secondary {
+                    Text(secondary).font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal)
+            .padding(.vertical, 6)
+            .background(.bar)
+        }
+    }
+}
+
+struct JobBanner: View {
+    let job: Job
+    let cancel: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            ProgressView(value: Double(job.progress), total: 100)
+                .frame(width: 60)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(job.kindLabel)・\(job.statusLabel)").font(.footnote.weight(.medium))
+                if let step = job.step, !step.isEmpty {
+                    Text(step).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            Spacer()
+            Button("取消", role: .destructive, action: cancel)
+                .font(.footnote)
+        }
+        .padding(.horizontal)
+        .padding(.vertical, 8)
+        .background(Color.accentColor.opacity(0.08))
+    }
+}
+
+struct NoticeToast: View {
+    let text: String
+    let dismiss: () -> Void
+
+    var body: some View {
+        HStack(alignment: .top) {
+            Text(text).font(.callout)
+            Spacer(minLength: 8)
+            Button(action: dismiss) {
+                Image(systemName: "xmark").font(.caption.weight(.bold))
+            }
+            .accessibilityLabel("關閉")
+        }
+        .padding(12)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .shadow(radius: 4, y: 2)
+        .task {
+            try? await Task.sleep(for: .seconds(6))
+            dismiss()
+        }
+    }
+}
+
+struct TranscribeSheet: View {
+    let start: (LanguageSelection) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var languageID: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    LanguagePicker(languageID: $languageID)
+                } footer: {
+                    Text("重新轉錄會以新的逐字稿取代目前字幕（舊版本可在網頁版的版本紀錄還原），人工修改過的小節會保留。完成後若已允許通知，會推播告訴你。")
+                }
+            }
+            .navigationTitle("重新轉錄")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("開始") {
+                        start(languageID.languageSelection)
+                        dismiss()
+                    }
+                }
+            }
+        }
+    }
+}

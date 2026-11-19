@@ -47,7 +47,7 @@ func buildAtVersion(t *testing.T, version int) *sql.DB {
 
 // TestInPlaceUpgradeFromPythonCeiling covers the upgrade path a long-lived
 // deployment takes: v1.45.0 leaves the database at v43, and every later step
-// (44..55, all hand-written and flagged InPlace) must apply in place and
+// (44..56, all hand-written and flagged InPlace) must apply in place and
 // reproduce the fresh-build schema exactly.
 func TestInPlaceUpgradeFromPythonCeiling(t *testing.T) {
 	ctx := context.Background()
@@ -66,14 +66,14 @@ func TestInPlaceUpgradeFromPythonCeiling(t *testing.T) {
 	if err != nil {
 		t.Fatalf("in-place upgrade must apply the hand-written steps: %v", err)
 	}
-	if len(applied) != 12 || applied[0] != 44 || applied[1] != 45 || applied[2] != 46 ||
+	if len(applied) != 13 || applied[0] != 44 || applied[1] != 45 || applied[2] != 46 ||
 		applied[3] != 47 || applied[4] != 48 || applied[5] != 49 || applied[6] != 50 || applied[7] != 51 ||
-		applied[8] != 52 || applied[9] != 53 || applied[10] != 54 || applied[11] != 55 {
-		t.Fatalf("applied %v, want exactly [44 45 46 47 48 49 50 51 52 53 54 55]", applied)
+		applied[8] != 52 || applied[9] != 53 || applied[10] != 54 || applied[11] != 55 || applied[12] != 56 {
+		t.Fatalf("applied %v, want exactly [44 45 46 47 48 49 50 51 52 53 54 55 56]", applied)
 	}
 	version, err = CurrentVersion(ctx, handle)
-	if err != nil || version != 55 {
-		t.Fatalf("upgraded version = %d (%v), want 55", version, err)
+	if err != nil || version != 56 {
+		t.Fatalf("upgraded version = %d (%v), want 56", version, err)
 	}
 
 	upgraded, err := SchemaFingerprint(ctx, handle)
@@ -93,5 +93,43 @@ func TestInPlaceUpgradeFromPythonCeiling(t *testing.T) {
 			t.Fatalf("upgraded schema differs from fresh build at %d:\n fresh:    %s\n upgraded: %s",
 				index, reference[index], upgraded[index])
 		}
+	}
+}
+
+// TestPushDevicesUpgradeFromV55 is the v1.87.0 upgrade a running deployment
+// takes when it installs the new image: a populated v55 database gains only the
+// push_devices table, keeps its rows, and the step is never applied twice.
+func TestPushDevicesUpgradeFromV55(t *testing.T) {
+	ctx := context.Background()
+	handle := buildAtVersion(t, 55)
+	if _, err := handle.ExecContext(ctx,
+		"INSERT INTO caption_defaults(owner, payload, updated_at) VALUES ('owner@example.com', '{}', 'now')"); err != nil {
+		t.Fatalf("seed v55 row: %v", err)
+	}
+
+	applied, err := Apply(ctx, handle)
+	if err != nil {
+		t.Fatalf("upgrade v55: %v", err)
+	}
+	if len(applied) != 1 || applied[0] != 56 {
+		t.Fatalf("applied %v, want exactly [56]", applied)
+	}
+	var kept int
+	if err := handle.QueryRowContext(ctx, "SELECT COUNT(*) FROM caption_defaults").Scan(&kept); err != nil || kept != 1 {
+		t.Fatalf("existing rows = %d (%v), want 1", kept, err)
+	}
+	if _, err := handle.ExecContext(ctx,
+		"INSERT INTO push_devices(device_token, owner, session_jti, environment, created_at, updated_at) "+
+			"VALUES ('ab', 'owner@example.com', '', 'production', 'now', 'now')"); err != nil {
+		t.Fatalf("push_devices must exist after the upgrade: %v", err)
+	}
+	if _, err := handle.ExecContext(ctx,
+		"INSERT INTO push_devices(device_token, owner, session_jti, environment, created_at, updated_at) "+
+			"VALUES ('cd', 'owner@example.com', '', 'staging', 'now', 'now')"); err == nil {
+		t.Fatal("push_devices must reject an unknown environment")
+	}
+	again, err := Apply(ctx, handle)
+	if err != nil || len(again) != 0 {
+		t.Fatalf("second apply = %v (%v), want nothing", again, err)
 	}
 }

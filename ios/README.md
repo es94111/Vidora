@@ -1,0 +1,51 @@
+# Vidora iPhone App
+
+SwiftUI 原生 iPhone App（iOS 18 以上），連線到 Vidora 伺服器（1.87.0 以上）。預設伺服器為
+`https://tt.shao.one`，可在登入頁或「設定 → 變更伺服器」修改。
+
+## 功能
+
+- **登入**：Google 登入（系統瀏覽器＋PKCE，伺服器端點見根目錄 README「iPhone App 與推播通知」），工作階段 8 小時，過期自動回登入頁。
+- **影片庫**：搜尋、依資料夾篩選、下拉重新整理、顯示處理中的工作。
+- **新增影片**：貼上連結匯入；YouTube 播放清單會先預覽再勾選匯入。也可在 YouTube、Safari 按「分享 → Vidora」直接匯入單一影片，播放清單會交給 App 選擇。
+- **播放**：WebView 播放器，優先使用伺服器的 WebM 副本，原始檔無法播放時自動準備 WebM；仍無法播放時提示改用電腦網頁版。
+- **字幕**：原文／譯文／雙語，播放中的段落自動標示與跟隨，點一下跳到該段；可修改原文、譯文與開始／結束時間（±0.1 秒或設為目前位置）。
+- **AI**：針對影片提問（帶目前播放時間與最近 10 則對話）、可停止生成、點字幕來源跳轉；瀏覽與產生 AI 小節。
+- **重新轉錄／重新翻譯**：重新翻譯會先產生候選譯文，逐段比較後再決定是否套用。
+- **工作清單**：查看所有背景工作，可取消或重試。
+- **推播通知**：轉錄完成或失敗時通知，點通知開啟該影片（伺服器需設定 APNs）。
+
+## 專案結構
+
+| 路徑 | 內容 |
+| --- | --- |
+| `Vidora/` | App 本體（畫面、播放器、推播） |
+| `VidoraShare/` | 分享擴充功能 |
+| `Shared/` | App 與分享擴充功能共用：API client、資料模型、PKCE、Keychain、網址處理 |
+| `VidoraTests/` | 單元測試（Swift Testing） |
+| `Config/` | Info.plist 與 entitlements |
+| `scripts/` | 圖示產生與 TestFlight 上傳腳本 |
+
+識別碼：Team `3J24GFN36S`、Bundle ID `one.shao.vidora`／`one.shao.vidora.share`、App Group `group.one.shao.vidora`。
+
+## 開發
+
+```sh
+open ios/Vidora.xcodeproj           # 用 Xcode 開啟，選 Vidora scheme 執行
+xcodebuild -project ios/Vidora.xcodeproj -scheme Vidora \
+  -destination 'platform=iOS Simulator,name=iPhone 17' test
+```
+
+本機開發伺服器可用 `http://localhost:8000`（只有 localhost、127.0.0.1 與 `.local` 允許 HTTP）。模擬器也可用啟動參數指定：`-serverURL http://localhost:8000`。
+
+App 圖示由 `scripts/AppIcon.svg` 產生：`ios/scripts/make-app-icon.sh`（需要 `rsvg-convert`；輸出為不透明 1024×1024 PNG）。
+
+## 上傳 TestFlight（內部測試）
+
+1. 伺服器先升級到 1.87.0，並在伺服器 `.env` 設定 APNs（見根目錄 README），確認 `/api/config` 的 `push_available` 為 `true`。
+2. 第一次：`ios/scripts/testflight.sh --archive`，讓 Xcode 自動註冊 Bundle ID、App Group 與推播 capability。
+3. 第一次：到 [App Store Connect](https://appstoreconnect.apple.com) → App → ＋ 新增 App：平台 iOS、名稱「Vidora」（被占用時改「Vidora 影片學習」）、主要語言繁體中文、Bundle ID `one.shao.vidora`、SKU `vidora-ios`。
+4. 上傳：`ios/scripts/testflight.sh`。建置號自動使用 UTC 時間（`YYYYMMDD.HHMM`，時分去掉前導零，例如 `20261119.812`），每次上傳都不同。
+5. App Store Connect → TestFlight → 內部測試：建立群組、加入自己、開啟自動發布；Apple 處理完成後用 TestFlight App 安裝。
+
+`ExportOptions.plist` 設定 `testFlightInternalTestingOnly`，這個建置只能給內部測試者，不能送外部測試或 App Store 審核。App 宣告不使用非豁免加密（`ITSAppUsesNonExemptEncryption = NO`），並附隱私清單 `PrivacyInfo.xcprivacy`。

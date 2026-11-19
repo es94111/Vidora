@@ -347,7 +347,7 @@ func (m *Manager) RevokeSession(ctx context.Context, token string) (bool, error)
 	if err != nil {
 		return false, err
 	}
-	_, _ = m.store.MarkDeviceRevoked(ctx, textOf(payload["jti"]), email)
+	m.forgetDevice(ctx, textOf(payload["jti"]), email)
 	return changed, nil
 }
 
@@ -358,7 +358,16 @@ func (m *Manager) RevokeAccountSessions(ctx context.Context, email string) (bool
 		return false, err
 	}
 	_, _ = m.store.MarkAccountDevicesRevoked(ctx, email)
+	// Signing out everywhere must also silence every phone of the account.
+	_, _ = m.store.ForgetAccountPushDevices(ctx, email)
 	return true, nil
+}
+
+// forgetDevice marks one session's device revoked and drops the push
+// registrations that session made, so a signed-out phone stops being notified.
+func (m *Manager) forgetDevice(ctx context.Context, jti, email string) {
+	_, _ = m.store.MarkDeviceRevoked(ctx, jti, email)
+	_, _ = m.store.ForgetSessionPushDevices(ctx, jti, email)
 }
 
 // RevokeOtherSessions revokes every session of the account except the caller's.
@@ -390,7 +399,7 @@ func (m *Manager) RevokeOtherSessions(ctx context.Context, token string) (*int, 
 		if _, err := m.store.RevokeSession(ctx, stored.Fingerprint, current.Email, row.ExpiresAt); err != nil {
 			return nil, err
 		}
-		_, _ = m.store.MarkDeviceRevoked(ctx, row.JTI, current.Email)
+		m.forgetDevice(ctx, row.JTI, current.Email)
 		removed++
 	}
 	return &removed, nil
@@ -424,7 +433,7 @@ func (m *Manager) RevokeSessionByJTI(ctx context.Context, token, jti string) (*b
 	if _, err := m.store.RevokeSession(ctx, row.Fingerprint, current.Email, row.ExpiresAt); err != nil {
 		return nil, err
 	}
-	_, _ = m.store.MarkDeviceRevoked(ctx, jti, current.Email)
+	m.forgetDevice(ctx, jti, current.Email)
 	revoked := true
 	return &revoked, nil
 }

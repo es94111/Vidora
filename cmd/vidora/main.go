@@ -40,6 +40,7 @@ import (
 	"github.com/es94111/vidora/internal/mcperrors"
 	"github.com/es94111/vidora/internal/media"
 	"github.com/es94111/vidora/internal/pricing"
+	"github.com/es94111/vidora/internal/push"
 	"github.com/es94111/vidora/internal/quality"
 	"github.com/es94111/vidora/internal/search"
 	"github.com/es94111/vidora/internal/share"
@@ -82,6 +83,12 @@ func run() error {
 	// tokens and viewer cookies (審查 C3-4).
 	if shareSecret := strings.TrimSpace(os.Getenv("VIDORA_SHARE_LINK_SECRET")); len(shareSecret) > 0 && len(shareSecret) < 32 {
 		return fmt.Errorf("分享連結密鑰 VIDORA_SHARE_LINK_SECRET 過短，至少需要 32 字元")
+	}
+	// iPhone push is optional, but a half-configured APNs key must stop the
+	// start instead of silently never notifying anyone.
+	pushConfig, err := push.ConfigFromEnv(os.Getenv)
+	if err != nil {
+		return fmt.Errorf("推播設定無效：%w", err)
 	}
 	gates := gatesFor(conf.DeployRole)
 
@@ -276,6 +283,14 @@ func run() error {
 		options.Jobs = jobs.NewService(storeHandle, 0, 0, 0, func(message string) {
 			logger.Info(message)
 		})
+		if pushConfig != nil {
+			options.Push = &push.Notifier{
+				Sender: push.NewClient(*pushConfig),
+				Store:  storeHandle,
+				Logger: logger,
+			}
+			logger.Info("iPhone 推播通知已啟用", "topic", pushConfig.Topic)
+		}
 		options.AIAvailable = ai.HasAPIKey(chatProvider)
 		options.VisionAvailable = ai.VisionAvailable(chatProvider, settings)
 		options.TranscriptionAvailable = ai.HasAPIKey(ai.EnvironmentTranscriptionProvider(settings))
@@ -355,7 +370,12 @@ func run() error {
 				return err
 			},
 			UserSessions: func(ctx context.Context) error {
-				_, err := storeHandle.PruneDevices(ctx, 30)
+				if _, err := storeHandle.PruneDevices(ctx, 30); err != nil {
+					return err
+				}
+				// Phones re-register on every launch; a month of silence means
+				// the app is gone.
+				_, err := storeHandle.PrunePushDevices(ctx, 30)
 				return err
 			},
 			LoginActivity: func(ctx context.Context) error {
