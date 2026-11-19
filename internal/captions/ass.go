@@ -11,7 +11,9 @@ import (
 
 // The ASS exporter, ported from export_ass(), ass_style() and their helpers in
 // vidora/captions.py. The file is ASS v4+ with WrapStyle: 2: every line break
-// is chosen by wrapCaptionText, the player never re-flows the text.
+// is chosen by wrapCaptionText, the player never re-flows the text. A cue
+// longer than its style's line budget is shown as consecutive pages, exactly
+// like the in-app player pages it.
 
 // assPlayResX is the style canvas width; font sizes are ASS points on it.
 const assPlayResX = 1920
@@ -30,6 +32,18 @@ const assEventsFormat = "Format: Layer, Start, End, Style, Name, MarginL, Margin
 // assBraceEscapes turns a stray brace into a literal one. libass renders the
 // backslashed forms as plain text instead of opening an override block.
 var assBraceEscapes = strings.NewReplacer("{", `\{`, "}", `\}`)
+
+// assMinPageMS is the shortest page a paged cue may show; a cue too short to
+// give every page this long stays one event with every line (no text is ever
+// dropped).
+const assMinPageMS = 100
+
+// assOverrideBlock matches one {...} override block; assFontSizeOverride one
+// inline {\fs} size (or its bare reset) that a later page must inherit.
+var (
+	assOverrideBlock    = regexp.MustCompile(`\{[^}]*\}`)
+	assFontSizeOverride = regexp.MustCompile(`\{\\fs(\d+(?:\.\d+)?)?\}`)
+)
 
 var styleColourPattern = regexp.MustCompile(`^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$`)
 
@@ -388,26 +402,115 @@ func exportAss(segments []map[string]any, language string, settings map[string]a
 		if entry.order == 1 {
 			inlineTags = style["secondary_inline_font_scale"].(bool)
 		}
+		maxUnits, maxLines := assReadingBudget(style, entry.order == 1)
 		wrapped := make([]string, 0, 2)
 		for _, text := range strings.Split(cue.Text, "\n") {
 			if text == "" {
 				continue
 			}
-			wrapped = append(wrapped, wrapCaptionText(text, wrapWidth, wrapFontPx, wrapSpacingPx, inlineTags))
+			wrapped = append(wrapped, wrapCaptionText(text, wrapWidth, wrapFontPx, wrapSpacingPx, maxUnits, inlineTags))
 		}
 		content := strings.Join(wrapped, "\n")
-		if !inlineTags {
-			// With inline sizes on, the author's {\\fs} tags stay live; with
-			// them off every brace is escaped so stray text cannot change the
-			// appearance. The stored segment text is never modified either way.
-			content = assBraceEscapes.Replace(content)
-		}
-		content = strings.ReplaceAll(content, "\n", `\N`)
 		if content == "" {
 			continue
 		}
-		lines = append(lines, fmt.Sprintf("Dialogue: 0,%s,%s,%s,,0,0,0,,%s",
-			assTime(cue.StartMS), assTime(cue.EndMS), entry.name, content))
+		for _, page := range assPages(content, cue.StartMS, cue.EndMS, maxLines, inlineTags) {
+			text := page.text
+			if !inlineTags {
+				// With inline sizes on, the author's {\\fs} tags stay live;
+				// with them off every brace is escaped so stray text cannot
+				// change the appearance. The stored segment text is never
+				// modified either way.
+				text = assBraceEscapes.Replace(text)
+			}
+			lines = append(lines, fmt.Sprintf("Dialogue: 0,%s,%s,%s,,0,0,0,,%s",
+				assTime(page.start), assTime(page.end), entry.name, strings.ReplaceAll(text, "\n", `\N`)))
+		}
 	}
 	return strings.Join(lines, "\n") + "\n"
+}
+
+// assReadingBudget is one style's line budget: the character units a line may
+// hold and the lines one page shows. The primary (Chinese) style counts
+// full-width characters, two units each; the secondary (English) style counts
+// characters.
+func assReadingBudget(style map[string]any, secondary bool) (int, int) {
+	if secondary {
+		return style["secondary_max_line_chars"].(int), style["secondary_max_lines"].(int)
+	}
+	return style["max_line_chars"].(int) * 2, style["max_lines"].(int)
+}
+
+// assPage is one timed page of a wrapped cue.
+type assPage struct {
+	start, end int64
+	text       string
+}
+
+// assPages divides a wrapped cue into pages of at most maxLines lines, the
+// line counts as even as possible, each shown for a share of the cue's time
+// proportional to its text. A cue that fits, or that is too short to give
+// every page assMinPageMS, stays one event with all of its lines.
+func assPages(content string, start, end int64, maxLines int, inlineTags bool) []assPage {
+	whole := []assPage{{start: start, end: end, text: content}}
+	all := strings.Split(content, "\n")
+	if maxLines < 1 || len(all) <= maxLines {
+		return whole
+	}
+	groups := groupEvenly(len(all), (len(all)+maxLines-1)/maxLines)
+	texts := make([]string, 0, len(groups))
+	weights := make([]int, 0, len(groups))
+	total := 0
+	for _, group := range groups {
+		text := strings.Join(all[group[0]:group[len(group)-1]+1], "\n")
+		weight := max(1, assTextUnits(text, inlineTags))
+		texts = append(texts, text)
+		weights = append(weights, weight)
+		total += weight
+	}
+	pages := make([]assPage, 0, len(texts))
+	cursor := start
+	cumulative := 0
+	carried := ""
+	for index, text := range texts {
+		cumulative += weights[index]
+		boundary := end
+		if index < len(texts)-1 {
+			boundary = start + int64(math.Round(float64(end-start)*float64(cumulative)/float64(total)))
+		}
+		if boundary-cursor < assMinPageMS {
+			return whole
+		}
+		page := text
+		if inlineTags {
+			// A size set on an earlier page still applies to the text after
+			// it, so the next page opens with the size in force.
+			page = carried + text
+			if found := assFontSizeOverride.FindAllStringSubmatch(text, -1); len(found) > 0 {
+				last := found[len(found)-1]
+				carried = ""
+				if last[1] != "" {
+					carried = last[0]
+				}
+			}
+		}
+		pages = append(pages, assPage{start: cursor, end: boundary, text: page})
+		cursor = boundary
+	}
+	return pages
+}
+
+// assTextUnits counts a page's character units; live override blocks have
+// no width.
+func assTextUnits(text string, inlineTags bool) int {
+	if inlineTags {
+		text = assOverrideBlock.ReplaceAllString(text, "")
+	}
+	units := 0
+	for _, char := range text {
+		if char != '\n' {
+			units += glyphUnits(char)
+		}
+	}
+	return units
 }

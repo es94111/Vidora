@@ -203,8 +203,8 @@ func (s *Server) gdriveSyncFiles(ctx context.Context) ([]gdrive.SyncFile, error)
 		}
 		// Backed-up subtitle files obey one sentence per cue (一句一段) like
 		// every other download.
-		segments, cues = captions.SentenceSplit(segments, cues)
 		settings := settingsOf(ownerless)
+		segments, cues = captions.SentenceSplit(segments, cues, captions.BudgetFromSettings(settings))
 		format := gdriveSubtitleFormat(textValue(settings["caption_format"]))
 		language := gdriveSubtitleLanguage(settings)
 		subtitle := captions.Export(segments, format, language, cues, settings)

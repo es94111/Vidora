@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"github.com/es94111/vidora/internal/segmentation"
 )
 
 // ẞ (U+1E9E) 的小寫 ß 比原字元少一個 byte；Ⱥ (U+023A) 的小寫 ⱥ 多一個 byte。
@@ -146,5 +148,52 @@ func TestMergeRequiresAdjacentCues(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "相鄰") {
 		t.Errorf("錯誤訊息應說明需要相鄰，收到 %q", err.Error())
+	}
+}
+
+// translation_width 讓 split_long 依譯文寬度收窄原文切點，使跟著原文切段
+// 的譯文也落在自己的寬度內。
+func TestSplitLongPairsTranslationWidth(t *testing.T) {
+	translated := strings.Repeat("字", 40)
+	cue := func() map[string]any {
+		return map[string]any{
+			"id": 1, "start_ms": 0, "end_ms": 9000, "translated_text": translated,
+			"source_text": "Back up the original file and then restart the application now",
+		}
+	}
+	plain, _, err := ApplyOperations([]map[string]any{cue()}, []any{
+		map[string]any{"type": "split_long", "max_width": 35},
+	})
+	if err != nil {
+		t.Fatalf("ApplyOperations: %v", err)
+	}
+	paired, changes, err := ApplyOperations([]map[string]any{cue()}, []any{
+		map[string]any{"type": "split_long", "max_width": 35, "translation_width": 32},
+	})
+	if err != nil {
+		t.Fatalf("ApplyOperations: %v", err)
+	}
+	if len(paired) <= len(plain) || len(changes) != 1 {
+		t.Fatalf("配對切段 %d 段（%d 筆變更），預期多於未配對的 %d 段", len(paired), len(changes), len(plain))
+	}
+	joined := ""
+	for _, piece := range paired {
+		text := piece["translated_text"].(string)
+		joined += text
+		if width := segmentation.DisplayWidth(text); float64(width) > 32*1.35 {
+			t.Errorf("譯文片段 %q 寬 %d，超出譯文寬度", text, width)
+		}
+	}
+	if joined != translated {
+		t.Errorf("譯文拼回 %q，預期 %q", joined, translated)
+	}
+}
+
+func TestSplitLongRejectsTranslationWidthOutOfRange(t *testing.T) {
+	_, _, err := ApplyOperations([]map[string]any{
+		{"id": 1, "source_text": "one", "start_ms": 0, "end_ms": 1000},
+	}, []any{map[string]any{"type": "split_long", "translation_width": 10}})
+	if err == nil || !strings.Contains(err.Error(), "譯文寬度") {
+		t.Fatalf("超出範圍的譯文寬度應被拒絕，收到 %v", err)
 	}
 }

@@ -868,9 +868,13 @@ const FOLDER = {
   media_size_bytes: 2048, playable_count: 1, updated_at: new Date().toISOString(),
 };
 
+// Two-line caption pages: the workspace checks below show approved two-line
+// layouts whole; the one-line default budget is covered by the caption
+// engine harnesses.
 const DEFAULT_SETTINGS = {
   font_size: 22, font_color: "#ffffff", background_color: "#111827", background_opacity: 78,
   position: "bottom", caption_mode: "bilingual", caption_format: "vtt", glossary: [],
+  max_lines: 2, secondary_max_lines: 2,
 };
 
 function video(id: string, title: string, overrides: HarnessVideoPatchStub = {}): HarnessVideoStub {

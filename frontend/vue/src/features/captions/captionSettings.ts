@@ -24,12 +24,14 @@ import type {
 /** Captions schema groups, split by Chinese primary and English secondary styles. */
 export const STYLE_GROUP_LABELS: Readonly<Record<string, string>> = {
   primary_text: "中文主要字幕・文字",
+  primary_lines: "中文主要字幕・每次顯示字數",
   primary_colour: "中文主要字幕・顏色",
   primary_outline: "中文主要字幕・描邊與陰影",
   primary_placement: "中文主要字幕・位置與邊距",
   primary_scale: "中文主要字幕・縮放與間距",
   primary_advanced: "中文主要字幕・進階",
   secondary_text: "英文次要字幕・文字",
+  secondary_lines: "英文次要字幕・每次顯示字數",
   secondary_colour: "英文次要字幕・顏色",
   secondary_outline: "英文次要字幕・描邊與陰影",
   secondary_placement: "英文次要字幕・位置與邊距",

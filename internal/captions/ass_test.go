@@ -1,6 +1,7 @@
 package captions
 
 import (
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -151,7 +152,7 @@ func TestExportAssRoundTrip(t *testing.T) {
 		{"start_ms": 1000, "end_ms": 2500, "source_text": "甲,乙,丙", "translated_text": "上\n下"},
 	}
 	rendered := Export(segments, "ass", "bilingual", nil,
-		map[string]any{"style_name": "MyStyle", "outline_width": 99, "secondary_font_size": 20})
+		map[string]any{"style_name": "MyStyle", "outline_width": 99, "secondary_font_size": 20, "max_lines": 2})
 	for _, header := range []string{
 		"[Script Info]", "ScriptType: v4.00+", "WrapStyle: 2", "ScaledBorderAndShadow: yes",
 		"PlayResX: 1920", "PlayResY: 1080", "[V4+ Styles]", "[Events]", assEventsFormat,
@@ -206,5 +207,86 @@ func TestExportAssRoundTrip(t *testing.T) {
 		if rebuilt := "Dialogue: " + strings.Join(fields, ","); rebuilt != dialogue {
 			t.Errorf("round trip changed the line:\n got %q\nwant %q", rebuilt, dialogue)
 		}
+	}
+}
+
+// assDialogues returns the time span and text of every Dialogue line.
+func assDialogues(rendered string) [][3]string {
+	var dialogues [][3]string
+	for _, line := range strings.Split(rendered, "\n") {
+		if !strings.HasPrefix(line, "Dialogue: ") {
+			continue
+		}
+		fields := strings.SplitN(strings.TrimPrefix(line, "Dialogue: "), ",", 10)
+		dialogues = append(dialogues, [3]string{fields[1], fields[2], fields[9]})
+	}
+	return dialogues
+}
+
+// The default style shows one 16-character line per page; a longer cue is
+// balanced over pages that share its time by their text.
+func TestExportAssPagesOneLineCues(t *testing.T) {
+	segments := []map[string]any{
+		{"start_ms": 0, "end_ms": 4000, "source_text": "", "translated_text": strings.Repeat("字", 40)},
+	}
+	got := assDialogues(Export(segments, "ass", "translated", nil, nil))
+	want := [][3]string{
+		{"0:00:00.00", "0:00:01.40", strings.Repeat("字", 14)},
+		{"0:00:01.40", "0:00:02.80", strings.Repeat("字", 14)},
+		{"0:00:02.80", "0:00:04.00", strings.Repeat("字", 12)},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("dialogues = %q, want %q", got, want)
+	}
+}
+
+func TestExportAssPagesUpToMaxLines(t *testing.T) {
+	segments := []map[string]any{
+		{"start_ms": 0, "end_ms": 4000, "source_text": "", "translated_text": strings.Repeat("字", 40)},
+	}
+	got := assDialogues(Export(segments, "ass", "translated", nil, map[string]any{"max_lines": 2}))
+	want := [][3]string{
+		{"0:00:00.00", "0:00:02.80", strings.Repeat("字", 14) + `\N` + strings.Repeat("字", 14)},
+		{"0:00:02.80", "0:00:04.00", strings.Repeat("字", 12)},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("dialogues = %q, want %q", got, want)
+	}
+	english := []map[string]any{{
+		"start_ms": 0, "end_ms": 6000, "translated_text": "",
+		"source_text": "Please do not close the application during export because the file may be lost",
+	}}
+	for _, dialogue := range assDialogues(Export(english, "ass", "original", nil, nil)) {
+		if length := len([]rune(dialogue[2])); length > 42 || strings.Contains(dialogue[2], `\N`) {
+			t.Errorf("English page %q must be one line of at most 42 characters", dialogue[2])
+		}
+	}
+}
+
+// A cue too short to give every page 100 ms stays one event: nothing is cut.
+func TestExportAssKeepsShortCueWhole(t *testing.T) {
+	segments := []map[string]any{
+		{"start_ms": 0, "end_ms": 250, "source_text": "", "translated_text": strings.Repeat("字", 40)},
+	}
+	got := assDialogues(Export(segments, "ass", "translated", nil, nil))
+	want := [][3]string{{"0:00:00.00", "0:00:00.25",
+		strings.Repeat("字", 14) + `\N` + strings.Repeat("字", 14) + `\N` + strings.Repeat("字", 12)}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("dialogues = %q, want %q", got, want)
+	}
+}
+
+// Live {\fs} blocks have no width, are never split, and a size set on one page
+// still applies when the next page opens.
+func TestExportAssPagesKeepInlineSizes(t *testing.T) {
+	text := `{\fs60}` + strings.Repeat("大", 20) + `{\fs}` + strings.Repeat("小", 10)
+	segments := []map[string]any{{"start_ms": 0, "end_ms": 3000, "source_text": "", "translated_text": text}}
+	got := assDialogues(Export(segments, "ass", "translated", nil, map[string]any{"inline_font_scale": true}))
+	want := [][3]string{
+		{"0:00:00.00", "0:00:01.50", `{\fs60}` + strings.Repeat("大", 15)},
+		{"0:00:01.50", "0:00:03.00", `{\fs60}` + strings.Repeat("大", 5) + `{\fs}` + strings.Repeat("小", 10)},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("dialogues = %q, want %q", got, want)
 	}
 }

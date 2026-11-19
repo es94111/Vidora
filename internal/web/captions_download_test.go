@@ -196,3 +196,38 @@ func keysOf(entries map[string]string) []string {
 	sort.Strings(names)
 	return names
 }
+
+// TestVideoCaptionsDownloadFollowsCaptionBudget pins that downloads cut cues
+// to the video's own caption budget: one 16-character line by default, and
+// fewer, longer cues once the owner allows more text per page.
+func TestVideoCaptionsDownloadFollowsCaptionBudget(t *testing.T) {
+	server, manager := videoTestServer(t)
+	videoID, _ := seedVideo(t, server)
+	owner := adminTestStaff
+	ctx := context.Background()
+	if _, err := server.store.ReplaceSegments(ctx, videoID, []map[string]any{
+		{"start_ms": 0, "end_ms": 9000, "source_text": "", "translated_text": strings.Repeat("字", 50)},
+	}, &owner, nil); err != nil {
+		t.Fatalf("replace segments: %v", err)
+	}
+	cookie := signedIn(t, manager, adminTestStaff)
+	cues := func() int {
+		t.Helper()
+		vtt := adminRequest(t, server, http.MethodGet,
+			"/api/videos/"+videoID+"/captions?format=vtt&language=translated", cookie, "", nil)
+		if vtt.Code != http.StatusOK {
+			t.Fatalf("vtt status = %d (%s)", vtt.Code, vtt.Body)
+		}
+		return strings.Count(vtt.Body.String(), " --> ")
+	}
+	if got := cues(); got != 3 {
+		t.Errorf("default budget cues = %d, want 3", got)
+	}
+	if _, err := server.store.UpdateSettings(ctx, videoID,
+		map[string]any{"max_line_chars": 30, "max_lines": 2}, &owner); err != nil {
+		t.Fatalf("update settings: %v", err)
+	}
+	if got := cues(); got != 1 {
+		t.Errorf("two 30-character lines cues = %d, want 1", got)
+	}
+}

@@ -81,6 +81,10 @@ export interface CaptionsStyle {
   marginRight: number;
   marginVertical: number;
   format: CaptionsFormat;
+  /** Character units one line may hold: full-width characters count two. */
+  lineUnits?: number;
+  /** Lines one caption page shows at most. */
+  maxLines?: number;
 }
 
 export interface CaptionsTiming {
@@ -170,6 +174,7 @@ export interface CaptionsNativeLayout {
   viewport: CaptionsViewport;
   maxEm: number;
   maxLines: number;
+  maxUnits?: number;
 }
 
 export interface CaptionsPresentation {

@@ -393,9 +393,11 @@ function environment({ native = true, blob = true, sheet = true }: { native?: bo
   };
 }
 
+// Two-line pages, the budget these engine checks were written against; the
+// one-line default budget has its own checks below.
 const captionData = (): CaptionsHarnessCaptionData => ({
   id: "granted-video", revision: 1, duration_ms: 1000,
-  settings: { caption_format: "ass", caption_language_override: "bilingual" },
+  settings: { caption_format: "ass", caption_language_override: "bilingual", max_lines: 2, secondary_max_lines: 2 },
   segments: [{ id: 1, ordinal: 0, start_ms: 0, end_ms: 1000,
     source_text: "A: literal", translated_text: "B: literal", speaker: "PRIVATE SPEAKER" }],
   translation_cues: [], layout: null,
@@ -404,8 +406,8 @@ const descendants = (node: CaptionsHarnessElement): CaptionsHarnessElement[] => 
 
 await check("server schema and normalisation parity", () => {
   const { api } = environment();
-  assert.equal(schema.fields.length, 48);
-  assert.equal(schema.groups.length, 12);
+  assert.equal(schema.fields.length, 52);
+  assert.equal(schema.groups.length, 14);
   for (const { settings, expected } of normalisationCases) {
     assert.deepEqual(plain(api.normaliseValues(settings, schema)), expected, JSON.stringify(settings));
   }
@@ -483,7 +485,7 @@ await check("configurable controls and isolated instances", () => {
   const first = env.create(() => data, "shareLocal_", { onStyleInput: (values: CaptionsHarnessCaptionSettings) => changes.push(plain(values)) });
   const second = env.create(captionData(), "other_");
   first.engine.renderControls(); second.engine.renderControls();
-  assert.equal(first.panel.children.length, 12);
+  assert.equal(first.panel.children.length, 14);
   const inputs = descendants(first.panel).filter((node) => /^(INPUT|SELECT)$/.test(node.tagName));
   assert.deepEqual(inputs.map((node) => node.id).sort(), schema.fields.map((field) => `shareLocal_${field.key}`).sort());
   const font = inputs.find((node) => node.id === "shareLocal_font_size")!;
@@ -795,6 +797,30 @@ await check("narrow pagination preserves unbroken text and graphemes", () => {
   assert.ok(view.source.textContent.endsWith("}"));
   view.player.width = 640; view.player.height = 360; view.engine.apply();
   assert.ok(view.engine.pages(text, view.source).length < narrow.length);
+  view.engine.destroy();
+});
+
+await check("the default budget pages one even line at a time", () => {
+  const env = environment();
+  const data = captionData();
+  delete data.settings.max_lines;
+  delete data.settings.secondary_max_lines;
+  const chinese = "這是一段需要留在實際影片畫面內的長字幕";
+  const english = "Please do not close the application during export because the file may be lost";
+  data.segments[0].translated_text = chinese;
+  data.segments[0].source_text = english;
+  const view = env.create(data);
+  view.player.width = 1280; view.player.height = 720;
+  view.engine.apply();
+  // 16 Chinese characters per line, one line per page, evened out (10 + 9).
+  assert.deepEqual(plain(view.engine.pages(chinese, view.translation)), ["這是一段需要留在實際", "影片畫面內的長字幕"]);
+  // 42 English characters per line, broken between words.
+  const sourcePages = plain(view.engine.pages(english, view.source));
+  assert.equal(sourcePages.join(" "), english);
+  for (const page of sourcePages) assert.ok(page.length <= 42 && !page.includes("\n"), page);
+  data.settings.max_lines = 2;
+  view.engine.invalidate(); view.engine.apply();
+  assert.deepEqual(plain(view.engine.pages(chinese, view.translation)), ["這是一段需要留在實際\n影片畫面內的長字幕"]);
   view.engine.destroy();
 });
 
