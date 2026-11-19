@@ -19,7 +19,33 @@ const (
 	DefaultMaxWidth   = 68
 	MinPieceMS        = 200
 	MaxPiecesPerCue   = 200
+	// MinPairedWidth is the narrowest source cut PairedWidth hands out, so a
+	// wordy translation never shreds its source into one-word pieces.
+	MinPairedWidth = 16
 )
+
+// PairedWidth returns the cut width for one cue whose source and translation
+// travel together. SplitCue cuts the source and divides the translation over
+// the same number of pieces, so the source is cut narrower whenever its
+// translation is relatively wider: each translation piece then lands inside
+// translationWidth. A cue with only one language uses that language's width.
+func PairedWidth(sourceWidth, translationWidth int, source, translated string) int {
+	source = strings.TrimSpace(source)
+	translated = strings.TrimSpace(translated)
+	if source == "" {
+		return translationWidth
+	}
+	if translated == "" {
+		return sourceWidth
+	}
+	sourceTotal := DisplayWidth(source)
+	translationTotal := DisplayWidth(translated)
+	if sourceTotal <= 0 || translationTotal <= 0 {
+		return sourceWidth
+	}
+	scaled := translationWidth * sourceTotal / translationTotal
+	return maxInt(MinPairedWidth, minInt(sourceWidth, scaled))
+}
 
 // rankPenalty is _RANK_PENALTY.
 var rankPenalty = map[int]int{0: 0, 1: 18, 2: 26, 3: 40}

@@ -2236,7 +2236,7 @@ async function guestCaptionDefaultsAndPreferences() {
   const server = guestServer({ caption });
   const page = await guest(server, { storage });
   const video = await readyVideo(page);
-  assert.equal(page.el("shareCaptionStylePanel").children.length, 12);
+  assert.equal(page.el("shareCaptionStylePanel").children.length, 14);
   const controls = page.el("shareCaptionStylePanel").querySelectorAll("input,select");
   assert.deepEqual(controls.map((control: Element) => control.id).sort(), captionSchema.fields.map((field: SharingCaptionFieldStub) => `shareCaption_${field.key}`).sort());
   assert.equal(page.el("shareCaption_font_size").value, "32", "Old global preferences never override an owner's new defaults");
@@ -2352,7 +2352,8 @@ async function guestCaptionDefaultsAndPreferences() {
   await ephemeral.window.dispatch("pagehide");
 }
 async function guestCaptionPresentationAndCaptures() {
-  const caption = shareCaptionData("video-A", { caption_format: "ass" });
+  // Two-line pages, so both approved lines of the cue show together.
+  const caption = shareCaptionData("video-A", { caption_format: "ass", max_lines: 2, secondary_max_lines: 2 });
   caption.segments[0].source_text = "A: literal  source";
   caption.segments[0].translated_text = "B: 字面  翻譯";
   caption.layout = { language_mode: "bilingual", layouts: [{ cue_id: 1, ordinal: 0,

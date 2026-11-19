@@ -16,9 +16,20 @@ const (
 
 // StyleGroups lists the Chinese primary and English secondary sections in display order.
 var StyleGroups = []string{
-	"primary_text", "primary_colour", "primary_outline", "primary_placement", "primary_scale", "primary_advanced",
-	"secondary_text", "secondary_colour", "secondary_outline", "secondary_placement", "secondary_scale", "secondary_advanced",
+	"primary_text", "primary_lines", "primary_colour", "primary_outline", "primary_placement", "primary_scale",
+	"primary_advanced",
+	"secondary_text", "secondary_lines", "secondary_colour", "secondary_outline", "secondary_placement",
+	"secondary_scale", "secondary_advanced",
 }
+
+// Per-language reading budget: how much text one caption page shows. The
+// Chinese primary style counts characters (full width, two display units
+// each); the English secondary style counts Latin characters.
+const (
+	DefaultMaxLineChars          = 16
+	DefaultSecondaryMaxLineChars = 42
+	DefaultMaxLines              = 1
+)
 
 // StyleField is one control in the caption-style editor. The zero value of each
 // optional field means "absent", so the Has* flags decide which keys the payload
@@ -69,6 +80,10 @@ var primaryStyleSchema = []StyleField{
 	{Group: "text", Key: "italic", Type: "bool", Default: false, ASS: "Italic", Label: "斜體"},
 	{Group: "text", Key: "underline", Type: "bool", Default: false, ASS: "Underline", Label: "底線"},
 	{Group: "text", Key: "strikeout", Type: "bool", Default: false, ASS: "StrikeOut", Label: "刪除線"},
+	{Group: "lines", Key: "max_line_chars", Type: "int", Default: DefaultMaxLineChars, HasMin: true, Min: 10,
+		HasMax: true, Max: 40, ASS: "", Label: "每行字數", HasSuffix: true, Suffix: "字"},
+	{Group: "lines", Key: "max_lines", Type: "int", Default: DefaultMaxLines, HasMin: true, Min: 1,
+		HasMax: true, Max: 3, ASS: "", Label: "最多行數", HasSuffix: true, Suffix: "行"},
 	{Group: "colour", Key: "font_color", Type: "colour", Default: "#ffffff",
 		ASS: "PrimaryColour", Label: "主要顏色"},
 	{Group: "colour", Key: "secondary_color", Type: "colour", Default: "#0000ff",
@@ -134,6 +149,12 @@ func buildStyleSchema() []StyleField {
 		field.Label = "英文" + field.Label
 		if field.Key == "secondary_font_size" {
 			field.Default = 16
+		}
+		if field.Key == "secondary_max_line_chars" {
+			field.Default = DefaultSecondaryMaxLineChars
+			field.Min, field.Max = 24, 120
+			field.Label = "英文每行字元數"
+			field.Suffix = "字元"
 		}
 		if field.Key == "secondary_margin_v" {
 			field.Default = 85

@@ -16,12 +16,15 @@ const syntheticCutSpanMS = 3_600_000
 // Every viewer-facing subtitle artefact — downloads, bundles, share tracks,
 // burned-in renders — runs through this before it is written, so a stored
 // paragraph-length cue can never reach the screen again. Segments are cut on
-// sentence marks and, for run-on sentences, inside the 68 full-width picture
-// budget of segmentation.DefaultMaxWidth, with word timings when they are
-// available and proportional estimates otherwise. The translation of a source
-// sentence travels with it and is cut again on its own sentence marks, so no
-// cue text ever holds two sentences even when one source sentence translates
-// into several. The established segmentation rules still bound the cut: a
+// sentence marks and, for run-on sentences, inside the video's SplitBudget —
+// how much text one caption page of its style shows; the zero budget keeps
+// the legacy segmentation.DefaultMaxWidth for both languages — with word
+// timings when they are available and proportional estimates otherwise. A
+// source is cut narrower when its translation is relatively wider, so the
+// translation that travels with it fits its own budget. That translation is
+// cut again on its own sentence marks and budget, so no cue text ever holds
+// two sentences even when one source sentence translates into several. The
+// established segmentation rules still bound the cut: a
 // short tail keeps the splitter's 1.35x width grace instead of becoming a lone
 // fragment, and cues shorter than segmentation.MinPieceMS per piece are not
 // torn apart.
@@ -38,12 +41,13 @@ const syntheticCutSpanMS = 3_600_000
 // their sentence piece as a whole. When cutting is needed but no cue table
 // exists, one is derived from the translated fields so the one-sentence rule
 // can reach the output without inventing alignment that was never there.
-func SentenceSplit(segments, translationCues []map[string]any) ([]map[string]any, []map[string]any) {
+func SentenceSplit(segments, translationCues []map[string]any, budget SplitBudget) ([]map[string]any, []map[string]any) {
+	translationWidth := budget.translation()
 	working := make([]map[string]any, len(segments))
 	for index, segment := range segments {
 		working[index] = cloneMap(segment)
 	}
-	liftTranslations(working, translationCues)
+	liftTranslations(working, translationCues, translationWidth)
 	byID := segmentIndex(working)
 
 	// Cut every source into sentence pieces, keeping the pieces of one source
@@ -67,7 +71,7 @@ func SentenceSplit(segments, translationCues []map[string]any) ([]map[string]any
 			start = base
 		}
 		pieces, err := segmentation.SplitCue(candidate,
-			segmentation.DefaultMaxSeconds, segmentation.DefaultMaxWidth)
+			segmentation.DefaultMaxSeconds, budget.cueWidth(candidate))
 		// Defensive: SplitCue only fails on a nil cue, which a segment map
 		// never is; falling back to the uncut data beats inventing a cut.
 		if err != nil {
@@ -90,7 +94,7 @@ func SentenceSplit(segments, translationCues []map[string]any) ([]map[string]any
 	orphans := make(map[int]bool, len(translationCues))
 	cueHealthy := make([]bool, len(translationCues))
 	for index, cue := range translationCues {
-		cueCuts[index] = splitLoneCue(cue)
+		cueCuts[index] = splitLoneCue(cue, translationWidth)
 		if len(cueCuts[index]) > 1 {
 			changed = true
 		}
@@ -120,7 +124,7 @@ func SentenceSplit(segments, translationCues []map[string]any) ([]map[string]any
 			needsRebuild[original] = true
 		}
 		for _, piece := range run {
-			if len(splitPieceText(piece)) > 1 {
+			if len(splitPieceText(piece, translationWidth)) > 1 {
 				needsRebuild[original] = true
 				changed = true
 				cueTableExpected = true
@@ -253,7 +257,7 @@ func SentenceSplit(segments, translationCues []map[string]any) ([]map[string]any
 			continue
 		}
 		start, end := boundsOf(working[original])
-		cuts := splitLoneCue(map[string]any{"start_ms": start, "end_ms": end, "text": full})
+		cuts := splitLoneCue(map[string]any{"start_ms": start, "end_ms": end, "text": full}, translationWidth)
 		targets := positionsOf[original]
 		if len(cuts) == len(targets) {
 			// One sentence per piece: keep the field pairing and derive cues
@@ -522,15 +526,16 @@ type placedPiece struct {
 	assigned bool
 }
 
-// splitPieceText cuts one piece's translated field on its sentence marks.
-func splitPieceText(piece map[string]any) []map[string]any {
+// splitPieceText cuts one piece's translated field on its sentence marks and
+// inside the translation width.
+func splitPieceText(piece map[string]any, width int) []map[string]any {
 	text := strings.TrimSpace(stringOf(piece["translated_text"]))
 	if text == "" {
 		return nil
 	}
 	return splitLoneCue(map[string]any{
 		"start_ms": piece["start_ms"], "end_ms": piece["end_ms"], "text": text,
-	})
+	}, width)
 }
 
 // cloneMap copies one cue mapping: the values are reused, but the copy owns
@@ -587,7 +592,7 @@ func mappedSegments(segments []map[string]any, byID map[string]int, cue map[stri
 // several segments and its sentences divide cleanly, the sentences travel one
 // to one (plan §5.1); otherwise the established width-weighted division of the
 // store's backfill applies.
-func liftTranslations(segments []map[string]any, cues []map[string]any) {
+func liftTranslations(segments []map[string]any, cues []map[string]any, width int) {
 	if len(cues) == 0 || len(segments) == 0 {
 		return
 	}
@@ -616,7 +621,7 @@ func liftTranslations(segments []map[string]any, cues []map[string]any) {
 			continue
 		}
 		var pieces []string
-		if cuts := splitLoneCue(cue); len(cuts) == len(mapped) {
+		if cuts := splitLoneCue(cue, width); len(cuts) == len(mapped) {
 			for _, cut := range cuts {
 				pieces = append(pieces, stringOf(cut["text"]))
 			}
@@ -642,9 +647,9 @@ func liftTranslations(segments []map[string]any, cues []map[string]any) {
 }
 
 // splitLoneCue cuts one cue's own text on its sentence marks and inside the
-// picture width, keeping its timing monotonic. A source-less cue relies on
-// this alone; a paired cue uses it for the translation half.
-func splitLoneCue(cue map[string]any) []map[string]any {
+// translation width, keeping its timing monotonic. A source-less cue relies
+// on this alone; a paired cue uses it for the translation half.
+func splitLoneCue(cue map[string]any, width int) []map[string]any {
 	text := strings.TrimSpace(stringOf(cue["text"]))
 	start, end := boundsOf(cue)
 	if text == "" {
@@ -661,7 +666,7 @@ func splitLoneCue(cue map[string]any) []map[string]any {
 	pieces, err := segmentation.SplitCue(map[string]any{
 		"start_ms": start, "end_ms": end,
 		"source_text": "", "translated_text": text, "word_timings": []any{},
-	}, segmentation.DefaultMaxSeconds, segmentation.DefaultMaxWidth)
+	}, segmentation.DefaultMaxSeconds, width)
 	// Defensive: only a malformed map can fail here, and the uncut text is
 	// the honest fallback for it.
 	if err != nil || len(pieces) <= 1 {

@@ -60,6 +60,8 @@ var baseCaptionStyleSchema = []captionField{
 	boolField("italic", false),
 	boolField("underline", false),
 	boolField("strikeout", false),
+	intField("max_line_chars", 16, 10, 40),
+	intField("max_lines", 1, 1, 3),
 	colourField("font_color", "#ffffff"),
 	colourField("secondary_color", "#0000ff"),
 	colourField("outline_color", "#000000"),
@@ -99,6 +101,9 @@ func buildCaptionStyleSchema() []captionField {
 		field.Key = "secondary_" + field.Key
 		if field.Key == "secondary_font_size" {
 			field.Int = 16
+		}
+		if field.Key == "secondary_max_line_chars" {
+			field.Int, field.Low, field.High = 42, 24, 120
 		}
 		if field.Key == "secondary_margin_v" {
 			field.Int = 85

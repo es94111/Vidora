@@ -281,7 +281,7 @@ async function layoutChecks(schema: CaptionsLayoutSchema) {
     ["long unbroken bilingual", {}],
     ["approved long bilingual", { approved: true }],
     ["approved spacing and three-line breaks", { approved: true, sourceLines: ["  first source ", " second ", " third  "],
-      translatedLines: ["  第一行 ", " 第二行 ", " 第三行  "] }],
+      translatedLines: ["  第一行 ", " 第二行 ", " 第三行  "], settings: { max_lines: 3, secondary_max_lines: 3 } }],
     ["portrait picture", { videoWidth: 1080, videoHeight: 1920, approved: true }],
     ["square letterbox", { width: 640, height: 640 }],
     ["narrow picture", { width: 96, height: 54, approved: true }],
@@ -313,6 +313,30 @@ async function layoutChecks(schema: CaptionsLayoutSchema) {
         === JSON.stringify(config.sourceLines), `${name}: approved breaks and spacing should stay intact when they fit`);
     }
     view.destroy(); checks.push(name);
+  }
+  {
+    // The default budget shows one line of at most 16 Chinese characters,
+    // and a longer caption is paged evenly (10 + 9, not 16 + 3).
+    const translation = "這是一段需要留在實際影片畫面內的長字幕";
+    const view = fixture({ width: 1280, height: 720, source: "Short caption", translation });
+    await settle();
+    const first = view.translation.textContent!;
+    view.time(44.99);
+    const last = view.translation.textContent!;
+    require(first + last === translation && first.length === 10 && last.length === 9,
+      `one-line budget should page evenly: ${first} / ${last}`);
+    view.destroy(); checks.push("one-line budget pages evenly");
+  }
+  {
+    // Approved breaks are never re-flowed, but lines beyond the line budget
+    // are paged in turn.
+    const lines = ["  first source ", " second ", " third  "];
+    const view = fixture({ approved: true, sourceLines: lines, translatedLines: ["  第一行 ", " 第二行 ", " 第三行  "] });
+    await settle();
+    const shown = (seconds: number) => { view.time(seconds); return JSON.stringify([...view.source.children].map((node) => node.textContent)); };
+    require(shown(0.5) === JSON.stringify([lines[0]]) && shown(25) === JSON.stringify([lines[1]])
+      && shown(44.99) === JSON.stringify([lines[2]]), "approved lines beyond the line budget should page one at a time");
+    view.destroy(); checks.push("approved breaks paged by the line budget");
   }
   for (const format of ["ass", "vtt"]) {
     const sized = fixture({ nativeTrack: true, source: "Short caption", translation: "清楚但不遮擋畫面的字幕",
@@ -374,7 +398,7 @@ async function layoutChecks(schema: CaptionsLayoutSchema) {
       "independently styled native cues should be ordered and have positive durations");
     require(cue.snapToLines === false && (cue.line as number) >= 0 && (cue.line as number) < 100,
       "native caption anchors stay within the video viewport, including players without line-align support");
-    require(cue.getCueAsHTML().textContent!.split("\n").length <= 4, "each bilingual native cue should have a bounded line count");
+    require(cue.getCueAsHTML().textContent!.split("\n").length === 1, "each native cue should show one line under the default budget");
   }
   const pairedTranslation = cues.find((cue) => cue.text.includes("<c.translation>"));
   const pairedSource = pairedTranslation && cues.find((cue) => cue.text.includes("<c.source>")
@@ -478,6 +502,16 @@ try {
   result.result.value.push("actual wrapper fullscreen");
   await cdp("DOM.enable"); await cdp("CSS.enable");
   const nativeBounds = async (label: string, languages: number) => {
+    // Hold the frame still while measuring: one-line pages change the painted
+    // cue often, and a cue replaced mid-measurement leaves no node to measure.
+    await cdp("Runtime.evaluate", { expression: "captionNativeFixture.player.pause()" });
+    try {
+      await measureNativeBounds(label, languages);
+    } finally {
+      await cdp("Runtime.evaluate", { expression: "captionNativeFixture.player.play()", awaitPromise: true });
+    }
+  };
+  const measureNativeBounds = async (label: string, languages: number) => {
     const tree = await cdp("DOM.getDocument", { depth: -1, pierce: true });
     const nodes: CaptionsLayoutCdpDomNode[] = [];
     const visit = (node: CaptionsLayoutCdpDomNode, parent?: CaptionsLayoutCdpDomNode, cue = false) => {

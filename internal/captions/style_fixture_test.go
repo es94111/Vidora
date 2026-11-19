@@ -33,10 +33,10 @@ func TestStyleSchemaFixture(t *testing.T) {
 		t.Fatalf("%s is stale; rerun with UPDATE_FIXTURES=1", path)
 	}
 	payload := StyleSchemaPayload()
-	if groups := len(payload["groups"].([]any)); groups != 12 {
-		t.Fatalf("groups = %d, want 12", groups)
+	if groups := len(payload["groups"].([]any)); groups != 14 {
+		t.Fatalf("groups = %d, want 14", groups)
 	}
-	if fields := len(payload["fields"].([]any)); fields != 48 {
-		t.Fatalf("fields = %d, want 48", fields)
+	if fields := len(payload["fields"].([]any)); fields != 52 {
+		t.Fatalf("fields = %d, want 52", fields)
 	}
 }

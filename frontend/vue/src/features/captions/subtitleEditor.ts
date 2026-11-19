@@ -218,7 +218,44 @@ export function revisionCompareTitle(revision: { reason?: string; kind?: string;
 
 export const AUTO_SPLIT_MARKER_PREFIX = "vidora:auto-split:";
 export const AUTO_SPLIT_MAX_MS = 7000;
-export const AUTO_SPLIT_MAX_WIDTH = 68;
+
+/**
+ * How wide one stored cue may be, in `subtitleVisibleWidth` units (CJK counts
+ * double, whitespace not at all) — the client mirror of the server's
+ * `captions.BudgetFromSettings`. The translation (primary, Chinese) shows
+ * `max_lines` lines of `max_line_chars` full-width characters; the source
+ * (secondary, English) `secondary_max_lines` lines of
+ * `secondary_max_line_chars` characters, five sixths of them counted because
+ * the spaces between words are not.
+ */
+export interface SubtitleSplitBudget {
+  readonly sourceWidth: number;
+  readonly translationWidth: number;
+}
+
+const SPLIT_WIDTH_MIN = 20;
+const SPLIT_WIDTH_MAX = 200;
+
+/** A stored (server-validated) count, or the schema default when absent. */
+function settingCount(raw: unknown, fallback: number): number {
+  const value = typeof raw === "string" && raw.trim() !== "" ? Number(raw) : raw;
+  return typeof value === "number" && Number.isFinite(value) && value >= 1 ? Math.trunc(value) : fallback;
+}
+
+function splitWidth(width: number): number {
+  return Math.max(SPLIT_WIDTH_MIN, Math.min(SPLIT_WIDTH_MAX, width));
+}
+
+export function subtitleSplitBudget(values: Readonly<Record<string, unknown>> | null | undefined): SubtitleSplitBudget {
+  const settings = values ?? {};
+  const translation = settingCount(settings.max_line_chars, 16) * 2 * settingCount(settings.max_lines, 1);
+  const source = Math.floor(settingCount(settings.secondary_max_line_chars, 42)
+    * settingCount(settings.secondary_max_lines, 1) * 5 / 6);
+  return { sourceWidth: splitWidth(source), translationWidth: splitWidth(translation) };
+}
+
+/** The default style's budget: one line of 42 English or 16 Chinese characters. */
+export const DEFAULT_SPLIT_BUDGET: SubtitleSplitBudget = Object.freeze(subtitleSplitBudget({}));
 
 /** app.ts:4661-4668 `subtitleVisibleWidth` (CJK counts double). */
 export function subtitleVisibleWidth(text: string): number {
@@ -238,26 +275,37 @@ export function hasSentenceBreak(text: string): boolean {
     || /\n\s*\S/u.test(value);
 }
 
-/** app.ts:4677-4686 `hasLongSubtitleCue`. */
-export function hasLongSubtitleCue(segments: readonly SubtitleSegmentInfo[]): boolean {
+/** app.ts:4677-4686 `hasLongSubtitleCue`, measured against the video's budget. */
+export function hasLongSubtitleCue(segments: readonly SubtitleSegmentInfo[],
+  budget: SubtitleSplitBudget = DEFAULT_SPLIT_BUDGET): boolean {
   return segments.some((segment) => {
     const duration = Number(segment.endMs) - Number(segment.startMs);
     return (Number.isFinite(duration) && duration > AUTO_SPLIT_MAX_MS)
-      || subtitleVisibleWidth(segment.sourceText) > AUTO_SPLIT_MAX_WIDTH
-      || subtitleVisibleWidth(segment.translatedText) > AUTO_SPLIT_MAX_WIDTH
+      || subtitleVisibleWidth(segment.sourceText) > budget.sourceWidth
+      || subtitleVisibleWidth(segment.translatedText) > budget.translationWidth
       || hasSentenceBreak(segment.sourceText)
       || hasSentenceBreak(segment.translatedText);
   });
 }
 
-/** Per-video preference `vidora:auto-split:<videoId>` (5.6: each video its own). */
-export function autoSplitPreference(store: KeyValueStore | null | undefined, videoId: string): boolean {
-  return safeGet(store ?? null, AUTO_SPLIT_MARKER_PREFIX + videoId) === "1";
+/**
+ * The marker records the budget a video was cut to, so changing the caption
+ * style — or the older budget-less `"1"` marker — re-runs the cut once.
+ */
+export function autoSplitMarker(budget: SubtitleSplitBudget): string {
+  return `b:${budget.sourceWidth}:${budget.translationWidth}`;
 }
 
-export function markAutoSplitPreference(store: KeyValueStore | null | undefined, videoId: string, handled: boolean): void {
+/** Per-video preference `vidora:auto-split:<videoId>` (5.6: each video its own). */
+export function autoSplitPreference(store: KeyValueStore | null | undefined, videoId: string,
+  budget: SubtitleSplitBudget = DEFAULT_SPLIT_BUDGET): boolean {
+  return safeGet(store ?? null, AUTO_SPLIT_MARKER_PREFIX + videoId) === autoSplitMarker(budget);
+}
+
+export function markAutoSplitPreference(store: KeyValueStore | null | undefined, videoId: string, handled: boolean,
+  budget: SubtitleSplitBudget = DEFAULT_SPLIT_BUDGET): void {
   const key = AUTO_SPLIT_MARKER_PREFIX + videoId;
-  if (handled) safeSet(store ?? null, key, "1");
+  if (handled) safeSet(store ?? null, key, autoSplitMarker(budget));
   else safeRemove(store ?? null, key);
 }
 

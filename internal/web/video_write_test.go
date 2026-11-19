@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/es94111/vidora/internal/auth"
@@ -588,5 +589,44 @@ func TestSaveTranscriptSplitsParagraphCues(t *testing.T) {
 		if text := cues[index].(map[string]any)["text"]; text != want {
 			t.Errorf("cue %d text = %v, want %q", index, text, want)
 		}
+	}
+}
+
+// TestSubtitleBatchSplitLongUsesCaptionBudget pins that a split_long request
+// naming no width is cut to the video's own caption budget (one 16-character
+// line by default), while an explicit width keeps the caller's legacy cut.
+func TestSubtitleBatchSplitLongUsesCaptionBudget(t *testing.T) {
+	server, manager := videoTestServer(t)
+	videoID, _ := seedVideo(t, server)
+	owner := adminTestStaff
+	ctx := context.Background()
+	if _, err := server.store.ReplaceSegments(ctx, videoID, []map[string]any{
+		{"start_ms": 0, "end_ms": 9000, "source_text": "", "translated_text": strings.Repeat("字", 50)},
+	}, &owner, nil); err != nil {
+		t.Fatalf("replace segments: %v", err)
+	}
+	cookie := signedIn(t, manager, adminTestStaff)
+	preview := func(operation map[string]any) int {
+		t.Helper()
+		recorder := adminRequest(t, server, http.MethodPost, "/api/videos/"+videoID+"/subtitles/preview",
+			cookie, "application/json", map[string]any{"operations": []any{operation}})
+		if recorder.Code != http.StatusOK {
+			t.Fatalf("status = %d, body = %s", recorder.Code, recorder.Body)
+		}
+		segments, _ := decodeJSON(t, recorder)["segments"].([]any)
+		return len(segments)
+	}
+	if got := preview(map[string]any{"type": "split_long"}); got != 3 {
+		t.Errorf("default budget pieces = %d, want 3 one-line pieces", got)
+	}
+	if got := preview(map[string]any{"type": "split_long", "max_width": 68}); got != 2 {
+		t.Errorf("explicit legacy width pieces = %d, want 2", got)
+	}
+	if _, err := server.store.UpdateSettings(ctx, videoID,
+		map[string]any{"max_line_chars": 30, "max_lines": 2}, &owner); err != nil {
+		t.Fatalf("update settings: %v", err)
+	}
+	if got := preview(map[string]any{"type": "split_long"}); got != 1 {
+		t.Errorf("two 30-character lines pieces = %d, want the cue kept whole", got)
 	}
 }

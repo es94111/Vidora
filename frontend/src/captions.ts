@@ -87,6 +87,10 @@ interface CaptionsStyle {
   marginRight: number;
   marginVertical: number;
   format: CaptionsFormat;
+  /** Character units one line may hold: full-width characters count two. */
+  lineUnits: number;
+  /** Lines one caption page shows at most. */
+  maxLines: number;
 }
 
 interface CaptionsTiming {
@@ -184,6 +188,7 @@ interface CaptionsNativeLayout {
   viewport: CaptionsViewport;
   maxEm: number;
   maxLines: number;
+  maxUnits: number;
 }
 
 interface CaptionsNativeCue {
@@ -284,11 +289,14 @@ interface CaptionsGlobalApi {
 
   const SOURCE_FONT_SCALE = 0.72;
   const MISSING_TRANSLATION = "（尚未翻譯）";
+  /** Line budget defaults: 16 Chinese (primary) or 42 English (secondary) characters, one line. */
+  const DEFAULT_LINE_CHARS = { primary: 16, secondary: 42 } as const;
+  const MAX_PAGE_LINES = 3;
   const GROUP_LABELS = {
-    primary_text: "中文主要字幕・文字", primary_colour: "中文主要字幕・顏色",
+    primary_text: "中文主要字幕・文字", primary_lines: "中文主要字幕・每次顯示字數", primary_colour: "中文主要字幕・顏色",
     primary_outline: "中文主要字幕・描邊與陰影", primary_placement: "中文主要字幕・位置與邊距",
     primary_scale: "中文主要字幕・縮放與間距", primary_advanced: "中文主要字幕・進階",
-    secondary_text: "英文次要字幕・文字", secondary_colour: "英文次要字幕・顏色",
+    secondary_text: "英文次要字幕・文字", secondary_lines: "英文次要字幕・每次顯示字數", secondary_colour: "英文次要字幕・顏色",
     secondary_outline: "英文次要字幕・描邊與陰影", secondary_placement: "英文次要字幕・位置與邊距",
     secondary_scale: "英文次要字幕・縮放與間距", secondary_advanced: "英文次要字幕・進階",
   };
@@ -377,6 +385,8 @@ interface CaptionsGlobalApi {
     settings = settings || {};
     const values = styleValues(settings, schema, secondary);
     const alignment = values.caption_alignment || 2;
+    const lineChars = Number(values.max_line_chars);
+    const pageLines = Number(values.max_lines);
     return {
       values, alignment,
       fontSize: values.font_size ?? 22,
@@ -391,6 +401,11 @@ interface CaptionsGlobalApi {
       marginRight: values.margin_r ?? 60,
       marginVertical: values.margin_v ?? 55,
       format: settings.caption_format === "ass" ? "ass" : "vtt",
+      // The primary (Chinese) style counts full-width characters, two units
+      // each; the secondary (English) style counts characters.
+      lineUnits: (Number.isFinite(lineChars) && lineChars >= 1 ? Math.trunc(lineChars)
+        : DEFAULT_LINE_CHARS[secondary ? "secondary" : "primary"]) * (secondary ? 1 : 2),
+      maxLines: Number.isFinite(pageLines) && pageLines >= 1 ? Math.min(MAX_PAGE_LINES, Math.trunc(pageLines)) : 1,
     };
   }
 
@@ -607,7 +622,8 @@ interface CaptionsGlobalApi {
       fontSize, height: picture.height, vertical,
       viewport: picture.viewport || { left: 0, top: 0, width: 100, height: 100 },
       maxEm: Math.max(0.1, width / (fontSize + Math.max(0, style.values.spacing || 0) * 2) * 0.88),
-      maxLines: Math.max(1, Math.min(2, Math.floor(height / (fontSize * 1.5)))),
+      maxLines: Math.max(1, Math.min(style.maxLines || 1, Math.floor(height / (fontSize * 1.5)))),
+      maxUnits: style.lineUnits || Infinity,
     };
   }
 
@@ -643,7 +659,7 @@ interface CaptionsGlobalApi {
       currentStyle: CaptionsStyle, currentLayout: CaptionsNativeLayout) => {
       let text = lines.join("\n");
       if (currentStyle.format === "ass" && currentStyle.values.inline_font_scale) text = text.replace(/\{\\fs\d+(?:\.\d+)?\}/g, "");
-      return captionPagePlan(captionPages(text, currentLayout.maxEm, currentLayout.maxLines), timing);
+      return captionPagePlan(captionPages(text, currentLayout.maxEm, currentLayout.maxLines, false, currentLayout.maxUnits), timing);
     };
     for (let index = 0; index + 1 < times.length; index += 1) {
       const start = times[index];
@@ -730,49 +746,115 @@ interface CaptionsGlobalApi {
     return tokens;
   }
 
-  function captionWrapParagraph(paragraph: string, maxWidth: number, protectInline: boolean): string[] {
+  /**
+   * Character units of a text, the caption style's "characters per line"
+   * measure: a full-width character counts two, any other character or space
+   * one. Live {\fs} tags have no width when inline sizes are on.
+   */
+  function captionUnits(text: string, protectInline = false): number {
+    const raw = protectInline ? String(text ?? "").replace(/\{\\fs\d+(?:\.\d+)?\}/g, "") : String(text ?? "");
+    const clusters = graphemes ? Array.from(graphemes.segment(raw), (part) => part.segment) : Array.from(raw);
+    let units = 0;
+    for (const cluster of clusters) {
+      if (/^[\r\n]+$/.test(cluster)) continue;
+      units += CJK.test(cluster[0]) || /^[\p{Script=Han}\p{Extended_Pictographic}]/u.test(cluster) ? 2 : 1;
+    }
+    return units;
+  }
+
+  interface CaptionWrapToken { text: string; width: number; units: number; kind: "space" | "tag" | "word" }
+
+  function captionWrapTokens(paragraph: string, protectInline: boolean): CaptionWrapToken[] {
+    return captionTokens(paragraph, protectInline).map((token): CaptionWrapToken => {
+      if (/^\s+$/.test(token)) return { text: token, width: 0.3, units: 1, kind: "space" };
+      if (protectInline && /^\{\\fs\d+(?:\.\d+)?\}$/.test(token)) return { text: token, width: 0, units: 0, kind: "tag" };
+      return { text: token, width: captionMeasure(token), units: captionUnits(token), kind: "word" };
+    });
+  }
+
+  /** Greedy fill: a line holds at most maxWidth em and maxUnits character units. */
+  function captionFill(tokens: CaptionWrapToken[], maxWidth: number, maxUnits: number): string[] {
     const lines: string[] = [];
     let line = "";
     let width = 0;
+    let units = 0;
     let pendingSpace = false;
-    const pushLine = () => { lines.push(line.trimEnd()); line = ""; width = 0; pendingSpace = false; };
-    for (const token of captionTokens(paragraph, protectInline)) {
-      if (/^\s+$/.test(token)) { pendingSpace = Boolean(line); continue; }
-      if (protectInline && /^\{\\fs\d+(?:\.\d+)?\}$/.test(token)) { line += token; continue; }
-      const tokenWidth = captionMeasure(token);
-      if (width > 0 && width + (pendingSpace ? 0.3 : 0) + tokenWidth > maxWidth) pushLine();
-      if (tokenWidth > maxWidth) {
-        const characters = graphemes ? Array.from(graphemes.segment(token), (part) => part.segment) : Array.from(token);
+    const pushLine = () => { lines.push(line.trimEnd()); line = ""; width = 0; units = 0; pendingSpace = false; };
+    const overflows = (addWidth: number, addUnits: number) => width + addWidth > maxWidth || units + addUnits > maxUnits;
+    for (const token of tokens) {
+      if (token.kind === "space") { pendingSpace = Boolean(line); continue; }
+      if (token.kind === "tag") { line += token.text; continue; }
+      if (width > 0 && overflows((pendingSpace ? 0.3 : 0) + token.width, (pendingSpace ? 1 : 0) + token.units)) pushLine();
+      if (token.width > maxWidth || token.units > maxUnits) {
+        const characters = graphemes ? Array.from(graphemes.segment(token.text), (part) => part.segment) : Array.from(token.text);
         for (const character of characters) {
           const characterWidth = captionMeasure(character);
-          if (width > 0 && width + characterWidth > maxWidth) pushLine();
+          const characterUnits = captionUnits(character);
+          if (width > 0 && overflows(characterWidth, characterUnits)) pushLine();
           line += character;
           width += characterWidth;
+          units += characterUnits;
         }
         pendingSpace = false;
         continue;
       }
-      if (pendingSpace && line) { line += " "; width += 0.3; }
+      if (pendingSpace && line) { line += " "; width += 0.3; units += 1; }
       pendingSpace = false;
-      line += token;
-      width += tokenWidth;
+      line += token.text;
+      width += token.width;
+      units += token.units;
     }
     if (line || !lines.length) lines.push(line.trimEnd());
     return lines;
   }
 
-  function captionPages(text: string, maxEm: number, maxLines: number, protectInline = false): string[] {
-    const result: string[] = [];
-    let lines: string[] = [];
-    for (const paragraph of String(text ?? "").replace(/\r\n?/g, "\n").split("\n")) {
-      const wrapped = captionMeasure(paragraph, protectInline) <= maxEm ? [paragraph] : captionWrapParagraph(paragraph, maxEm, protectInline);
-      for (const line of wrapped) {
-        if (lines.length >= maxLines) { result.push(lines.join("\n")); lines = []; }
-        lines.push(line);
-      }
+  /**
+   * Wraps one paragraph into the fewest lines, then evens them out: the
+   * narrowest proportional limit that needs no extra line wins, so a long
+   * caption reads 13 + 13 + 11 rather than 16 + 16 + 5.
+   */
+  function captionWrapParagraph(paragraph: string, maxWidth: number, protectInline: boolean, maxUnits = Infinity): string[] {
+    const tokens = captionWrapTokens(paragraph, protectInline);
+    const greedy = captionFill(tokens, maxWidth, maxUnits);
+    const words = tokens.filter((token) => token.kind === "word");
+    // A word wider than a whole line is cut by character; evening such lines
+    // out would only cut more words.
+    if (greedy.length < 2 || !words.length || words.some((token) => token.width > maxWidth || token.units > maxUnits)) return greedy;
+    let low = Math.max(...words.map((token) => Math.max(token.width / maxWidth, token.units / maxUnits)));
+    let high = 1;
+    let best = greedy;
+    for (let step = 0; step < 16 && high - low > 1e-3; step += 1) {
+      const middle = (low + high) / 2;
+      const trial = captionFill(tokens, maxWidth * middle, maxUnits * middle);
+      if (trial.length <= greedy.length) { best = trial; high = middle; } else low = middle;
     }
-    if (lines.length) result.push(lines.join("\n"));
-    return result;
+    return best;
+  }
+
+  /** Splits lines into the fewest pages of at most maxLines, as even as possible. */
+  function captionGroupLines<T>(lines: T[], maxLines: number): T[][] {
+    const limit = Math.max(1, Math.floor(maxLines) || 1);
+    if (lines.length <= limit) return [lines];
+    const count = Math.ceil(lines.length / limit);
+    const base = Math.floor(lines.length / count);
+    const extra = lines.length % count;
+    const groups: T[][] = [];
+    let cursor = 0;
+    for (let index = 0; index < count; index += 1) {
+      const size = base + (index < extra ? 1 : 0);
+      groups.push(lines.slice(cursor, cursor + size));
+      cursor += size;
+    }
+    return groups;
+  }
+
+  function captionPages(text: string, maxEm: number, maxLines: number, protectInline = false, maxUnits = Infinity): string[] {
+    const lines: string[] = [];
+    for (const paragraph of String(text ?? "").replace(/\r\n?/g, "\n").split("\n")) {
+      const fits = captionMeasure(paragraph, protectInline) <= maxEm && captionUnits(paragraph, protectInline) <= maxUnits;
+      lines.push(...(fits ? [paragraph] : captionWrapParagraph(paragraph, maxEm, protectInline, maxUnits)));
+    }
+    return captionGroupLines(lines, maxLines).map((group) => group.join("\n"));
   }
 
   function styleReadout(field: CaptionsStyleField, value: CaptionsFieldValue): string {
@@ -1249,29 +1331,25 @@ interface CaptionsGlobalApi {
       const paddingY = padding[0] || 0;
       const paddingX = padding[1] ?? paddingY;
       const otherLanguage = bilingual ? (element === source ? 1 / SOURCE_FONT_SCALE : SOURCE_FONT_SCALE) : 0;
-      const maxLines = Math.max(1, Math.min(2, Math.floor((height - paddingY * (bilingual ? 4 : 2) - 4)
+      const data = getData();
+      const currentStyle = style(data?.settings, element === source && dataMode(data) !== "translated");
+      // The style's line budget, unless the picture is too short to hold it.
+      const maxLines = Math.max(1, Math.min(currentStyle.maxLines, Math.floor((height - paddingY * (bilingual ? 4 : 2) - 4)
         / (fontPx * 1.45 * (1 + otherLanguage)))));
       const spacing = Math.max(0, Number.parseFloat(element?.style?.letterSpacing) || 0);
       const maxEm = Math.max(0.1, (width - paddingX * 2) / (fontPx + spacing * 2) * 0.9);
-      const data = getData();
-      const currentStyle = style(data?.settings, element === source && dataMode(data) !== "translated");
       const protectInline = currentStyle.format === "ass" && currentStyle.values.inline_font_scale;
-      const key = `${maxEm.toFixed(2)}\u0000${maxLines}\u0000${protectInline}\u0000${raw}`;
+      const key = `${maxEm.toFixed(2)}\u0000${maxLines}\u0000${currentStyle.lineUnits}\u0000${protectInline}\u0000${raw}`;
       if (paginationCache.has(key)) return paginationCache.get(key)!;
-      const result = captionPages(raw, maxEm, maxLines, protectInline);
+      const result = captionPages(raw, maxEm, maxLines, protectInline, currentStyle.lineUnits);
       if (paginationCache.size >= 160) paginationCache.clear();
       paginationCache.set(key, result);
       return result;
     }
 
-    function pageText(text: string, element: HTMLElement, timing: CaptionsTiming | null | undefined, milliseconds: number): string {
-      if (!text || !Number.isFinite(Number(timing?.start_ms)) || !Number.isFinite(Number(timing?.end_ms))
-          || timing!.end_ms <= timing!.start_ms) return text;
-      const parts = pages(text, element);
-      if (parts.length <= 1) return text;
-      pagedThisRender = true;
-      const weights = parts.map((part) => Math.max(1, captionMeasure(part)));
-      let remaining = Math.max(0, Math.min(1, (milliseconds - timing!.start_ms) / (timing!.end_ms - timing!.start_ms)))
+    /** The page shown at this moment: pages share the cue's time by text width. */
+    function pageAt<T>(parts: T[], weights: number[], timing: CaptionsTiming, milliseconds: number): T {
+      let remaining = Math.max(0, Math.min(1, (milliseconds - timing.start_ms) / (timing.end_ms - timing.start_ms)))
         * weights.reduce((sum, value) => sum + value, 0);
       for (let index = 0; index < parts.length; index += 1) {
         if (remaining < weights[index]) return parts[index];
@@ -1280,13 +1358,39 @@ interface CaptionsGlobalApi {
       return parts[parts.length - 1];
     }
 
+    function timed(timing: CaptionsTiming | null | undefined): timing is CaptionsTiming {
+      return Number.isFinite(Number(timing?.start_ms)) && Number.isFinite(Number(timing?.end_ms))
+        && timing!.end_ms > timing!.start_ms;
+    }
+
+    function pageText(text: string, element: HTMLElement, timing: CaptionsTiming | null | undefined, milliseconds: number): string {
+      if (!text || !timed(timing)) return text;
+      const parts = pages(text, element);
+      if (parts.length <= 1) return text;
+      pagedThisRender = true;
+      return pageAt(parts, parts.map((part) => Math.max(1, captionMeasure(part))), timing, milliseconds);
+    }
+
+    /**
+     * Approved line breaks are never re-flowed, but more approved lines than
+     * the style shows at once are paged in groups of its line budget.
+     */
+    function approvedPage(lines: string[], timing: CaptionsTiming | null | undefined, milliseconds: number,
+      currentStyle: CaptionsStyle): string[] {
+      const groups = captionGroupLines(lines, currentStyle.maxLines || 1);
+      if (groups.length <= 1 || !timed(timing)) return lines;
+      pagedThisRender = true;
+      return pageAt(groups, groups.map((group) => Math.max(1, captionMeasure(group.join("\n")))), timing, milliseconds);
+    }
+
     function renderLines(element: HTMLElement, lines: string[], approved: boolean, timing: CaptionsTiming | null | undefined, milliseconds: number, currentStyle: CaptionsStyle, paginateApproved = false): string {
       element.replaceChildren();
       element.classList.toggle("approved-layout-lines", approved);
       let painted: string;
       if (approved) {
         const displayed = paginateApproved
-          ? pageText(lines.join("\n"), element, timing, milliseconds).split("\n") : lines;
+          ? pageText(lines.join("\n"), element, timing, milliseconds).split("\n")
+          : approvedPage(lines, timing, milliseconds, currentStyle);
         for (const line of displayed) {
           const node = doc.createElement("span");
           node.className = "caption-line";

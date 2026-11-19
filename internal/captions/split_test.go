@@ -23,7 +23,7 @@ func TestSentenceSplitCutsMultiSentenceCues(t *testing.T) {
 			map[string]any{"text": "我們出去走走", "start_ms": 1000, "end_ms": 2000},
 		},
 	}}
-	pieces, cues := SentenceSplit(segments, nil)
+	pieces, cues := SentenceSplit(segments, nil, SplitBudget{})
 	if len(pieces) != 2 {
 		t.Fatalf("pieces = %d (%+v), want 2", len(pieces), pieces)
 	}
@@ -74,7 +74,7 @@ func TestSentenceSplitRebuildsCuesOnePerSentence(t *testing.T) {
 		"source_segment_ids": []any{int64(7)},
 		"source_word_ranges": []any{},
 	}}
-	pieces, cues := SentenceSplit(segments, cueList)
+	pieces, cues := SentenceSplit(segments, cueList, SplitBudget{})
 	if len(pieces) != 2 || len(cues) != 2 {
 		t.Fatalf("pieces/cues = %d/%d, want 2/2", len(pieces), len(cues))
 	}
@@ -103,7 +103,7 @@ func TestSentenceSplitLiftsIndependentCueText(t *testing.T) {
 		"text":               "前半翻譯一句。後半翻譯一句。",
 		"source_segment_ids": []any{"500"},
 	}}
-	pieces, cues := SentenceSplit(segments, cueList)
+	pieces, cues := SentenceSplit(segments, cueList, SplitBudget{})
 	if len(pieces) != 2 {
 		t.Fatalf("pieces = %d, want 2", len(pieces))
 	}
@@ -135,7 +135,7 @@ func TestSentenceSplitKeepsCleanDataVerbatim(t *testing.T) {
 			"segment_id": int64(1), "word_start": 0, "word_end": 1,
 		}},
 	}}
-	gotSegments, gotCues := SentenceSplit(segments, cueList)
+	gotSegments, gotCues := SentenceSplit(segments, cueList, SplitBudget{})
 	if !reflect.DeepEqual(gotSegments, segments) {
 		t.Errorf("segments changed:\n got %+v\nwant %+v", gotSegments, segments)
 	}
@@ -151,7 +151,7 @@ func TestSentenceSplitCutsOrphanCues(t *testing.T) {
 		"id": int64(3), "ordinal": 0, "start_ms": 0, "end_ms": 2000,
 		"text": "一句甲。一句乙。",
 	}}
-	_, cues := SentenceSplit(nil, cueList)
+	_, cues := SentenceSplit(nil, cueList, SplitBudget{})
 	if len(cues) != 2 {
 		t.Fatalf("cues = %d (%+v), want 2", len(cues), cues)
 	}
@@ -173,7 +173,7 @@ func TestSentenceSplitBoundsCueWidth(t *testing.T) {
 		"id": int64(1), "ordinal": 0, "start_ms": 0, "end_ms": 8000,
 		"source_text": long,
 	}}
-	pieces, _ := SentenceSplit(segments, nil)
+	pieces, _ := SentenceSplit(segments, nil, SplitBudget{})
 	if len(pieces) < 2 {
 		t.Fatalf("pieces = %d, want the wide sentence cut", len(pieces))
 	}
@@ -201,7 +201,7 @@ func TestSentenceSplitCutsMultiSentenceTranslation(t *testing.T) {
 			"translated_text": "當然可以。完全沒問題。",
 		}
 	}
-	pieces, cues := SentenceSplit([]map[string]any{segment()}, nil)
+	pieces, cues := SentenceSplit([]map[string]any{segment()}, nil, SplitBudget{})
 	if len(pieces) != 1 {
 		t.Fatalf("pieces = %d, want the one source sentence kept whole", len(pieces))
 	}
@@ -217,7 +217,7 @@ func TestSentenceSplitCutsMultiSentenceTranslation(t *testing.T) {
 		"text":               "當然可以。完全沒問題。",
 		"source_segment_ids": []any{int64(1)},
 	}}
-	_, cues = SentenceSplit([]map[string]any{segment()}, withCue)
+	_, cues = SentenceSplit([]map[string]any{segment()}, withCue, SplitBudget{})
 	if len(cues) != 2 {
 		t.Fatalf("table cues = %d (%+v), want 2", len(cues), cues)
 	}
@@ -235,7 +235,7 @@ func TestSentenceSplitBoundsTranslationWidth(t *testing.T) {
 		"source_text":     "短句。",
 		"translated_text": long,
 	}}
-	pieces, cues := SentenceSplit(segments, nil)
+	pieces, cues := SentenceSplit(segments, nil, SplitBudget{})
 	if len(pieces) != 1 {
 		t.Fatalf("pieces = %d, want the source sentence kept whole", len(pieces))
 	}
@@ -276,7 +276,7 @@ func TestSentenceSplitKeepsCleanCuesBesideCutOnes(t *testing.T) {
 	}
 	_, cues := SentenceSplit(
 		[]map[string]any{cleanSegment, paragraph},
-		[]map[string]any{cleanCue, paragraphCue})
+		[]map[string]any{cleanCue, paragraphCue}, SplitBudget{})
 	if len(cues) != 3 {
 		t.Fatalf("cues = %d (%+v), want 1 verbatim + 2 rebuilt", len(cues), cues)
 	}
@@ -311,7 +311,7 @@ func TestSentenceSplitDoesNotDuplicateMultiSegmentCueText(t *testing.T) {
 		"text":               full,
 		"source_segment_ids": []any{int64(1), int64(2)},
 	}}
-	_, cues := SentenceSplit(segments, cueList)
+	_, cues := SentenceSplit(segments, cueList, SplitBudget{})
 	if len(cues) != 2 {
 		t.Fatalf("cues = %d (%+v), want 2", len(cues), cues)
 	}
@@ -342,7 +342,7 @@ func TestSentenceSplitGroupsPiecesUnderOneSentence(t *testing.T) {
 		"text":               "一句譯文就把兩句都說完了。",
 		"source_segment_ids": []any{int64(1)},
 	}}
-	pieces, cues := SentenceSplit(segments, cueList)
+	pieces, cues := SentenceSplit(segments, cueList, SplitBudget{})
 	if len(pieces) != 2 {
 		t.Fatalf("pieces = %d, want 2", len(pieces))
 	}
@@ -373,7 +373,7 @@ func TestSentenceSplitReadsJSONNumbers(t *testing.T) {
 		"text":               "前半翻譯一句。後半翻譯一句。",
 		"source_segment_ids": []any{"500"},
 	}
-	_, cues := SentenceSplit([]map[string]any{segment}, []map[string]any{cue})
+	_, cues := SentenceSplit([]map[string]any{segment}, []map[string]any{cue}, SplitBudget{})
 	if len(cues) != 2 {
 		t.Fatalf("cues = %d (%+v), want 2", len(cues), cues)
 	}
@@ -402,7 +402,7 @@ func TestSentenceSplitKeepsCueTimesPositive(t *testing.T) {
 			"text":               multiSentence,
 			"source_segment_ids": []any{int64(2)},
 		}
-		_, cues := SentenceSplit([]map[string]any{segment}, []map[string]any{cue})
+		_, cues := SentenceSplit([]map[string]any{segment}, []map[string]any{cue}, SplitBudget{})
 		return cues
 	}
 	tiny := run(2)
@@ -457,7 +457,7 @@ func TestSentenceSplitRepairsCorruptCueTimes(t *testing.T) {
 			"text":               "一。二。三。四。",
 			"source_segment_ids": []any{int64(1)},
 		}}
-		pieces, cues := SentenceSplit(segments, cueList)
+		pieces, cues := SentenceSplit(segments, cueList, SplitBudget{})
 		if len(pieces) != 2 {
 			t.Fatalf("pieces = %d, want 2", len(pieces))
 		}
@@ -495,7 +495,7 @@ func TestSentenceSplitKeepsSequentialCueTimes(t *testing.T) {
 		{"id": int64(10), "ordinal": 1, "start_ms": 1000, "end_ms": 2000,
 			"text": "譯二。", "source_segment_ids": []any{int64(1)}},
 	}
-	pieces, cues := SentenceSplit(segments, cueList)
+	pieces, cues := SentenceSplit(segments, cueList, SplitBudget{})
 	if len(pieces) != 2 {
 		t.Fatalf("pieces = %d, want 2", len(pieces))
 	}
@@ -526,7 +526,7 @@ func TestSentenceSplitBoundsTailGrace(t *testing.T) {
 		"id": int64(1), "ordinal": 0, "start_ms": 0, "end_ms": 8000,
 		"source_text": runOn,
 	}}
-	pieces, _ := SentenceSplit(segments, nil)
+	pieces, _ := SentenceSplit(segments, nil, SplitBudget{})
 	if len(pieces) != 1 {
 		t.Fatalf("pieces = %d, want the graced sentence kept whole", len(pieces))
 	}
@@ -563,7 +563,7 @@ func TestSentenceSplitNoReEmissionFromLiftedFields(t *testing.T) {
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			_, cues := SentenceSplit(
-				[]map[string]any{segment()}, []map[string]any{testCase.cue})
+				[]map[string]any{segment()}, []map[string]any{testCase.cue}, SplitBudget{})
 			if len(cues) != testCase.want {
 				t.Fatalf("cues = %d (%+v), want %d", len(cues), cues, testCase.want)
 			}
@@ -611,7 +611,7 @@ func TestSentenceSplitExportHasNoReEmission(t *testing.T) {
 				"start_ms": testCase.start, "end_ms": testCase.end,
 				"text": testCase.text, "source_segment_ids": []any{int64(1)},
 			}}
-			pieces, cues := SentenceSplit(segments, cueList)
+			pieces, cues := SentenceSplit(segments, cueList, SplitBudget{})
 			body := Export(pieces, "vtt", "translated", cues, nil)
 			seen := map[string]int{}
 			for _, block := range strings.Split(strings.TrimSuffix(body, "\n"), "\n\n")[1:] {
@@ -651,7 +651,7 @@ func TestSentenceSplitKeepsAsymmetricSentencesWhole(t *testing.T) {
 		"source_text":     "甲句。乙句。丙句。",
 		"translated_text": "First complete sentence here. Second complete sentence here.",
 	}}
-	pieces, cues := SentenceSplit(segments, nil)
+	pieces, cues := SentenceSplit(segments, nil, SplitBudget{})
 	if len(pieces) != 3 {
 		t.Fatalf("pieces = %d, want 3", len(pieces))
 	}
@@ -680,7 +680,7 @@ func TestSentenceSplitRepairsCorruptSegmentTimes(t *testing.T) {
 			"start_ms": testCase.start, "end_ms": testCase.end,
 			"source_text": "第一句在這裡。第二句在這裡。",
 		}}
-		pieces, _ := SentenceSplit(segments, nil)
+		pieces, _ := SentenceSplit(segments, nil, SplitBudget{})
 		if len(pieces) != 2 {
 			t.Fatalf("pieces = %d (%+v), want one per sentence", len(pieces), pieces)
 		}

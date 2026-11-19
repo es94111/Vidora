@@ -114,12 +114,13 @@ func TestParseSrtKeepsEntities(t *testing.T) {
 }
 
 // The exporters and the importer must round-trip author text exactly; the
-// times stay exact because they land on whole centiseconds.
+// times stay exact because they land on whole centiseconds. Two lines fit
+// one page here, so the cue is not paged into separate events.
 func TestExportImportRoundTrip(t *testing.T) {
 	assSegments := []map[string]any{
 		{"start_ms": 1000, "end_ms": 2500, "source_text": "甲,乙\n字{級} 與 normal{\\fs40}large", "translated_text": ""},
 	}
-	assOut := Export(assSegments, "ass", "original", nil, nil)
+	assOut := Export(assSegments, "ass", "original", nil, map[string]any{"secondary_max_lines": 2})
 	assBack, err := ParseTranscript(assOut, "out.ass", 10000)
 	if err != nil {
 		t.Fatalf("ass round trip: %v", err)

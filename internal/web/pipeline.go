@@ -512,7 +512,7 @@ func (s *Server) jobStepTranscribe(ctx context.Context, job *jobs.Context) error
 	}
 	// New subtitles are stored one sentence per cue (一句一段); every cut in
 	// the product goes through captions.SentenceSplit.
-	split, _ := captions.SentenceSplit(mapsOf(segments), nil)
+	split, _ := captions.SentenceSplit(mapsOf(segments), nil, captions.BudgetFromSettings(settingsOf(video)))
 	saved, err := s.store.ReplaceSegments(ctx, job.VideoID, split, jobOwner(job), nil)
 	if err != nil {
 		return err
@@ -1294,7 +1294,8 @@ func (s *Server) jobStepRender(ctx context.Context, job *jobs.Context) error {
 	translationCues := translationCuesOf(video)
 	// Every rendered subtitle is one sentence per cue, even for subtitles that
 	// were stored before sentence segmentation existed.
-	segments, translationCues = captions.SentenceSplit(segments, translationCues)
+	segments, translationCues = captions.SentenceSplit(segments, translationCues,
+		captions.BudgetFromSettings(settingsOf(video)))
 	rendered := captions.Export(segments, subtitleFormat, language, translationCues, settingsOf(video))
 	if err := os.WriteFile(subtitle, []byte(rendered), 0o644); err != nil {
 		return err
@@ -1429,7 +1430,8 @@ func (s *Server) jobStepEmbed(ctx context.Context, job *jobs.Context) error {
 	}
 	// The copy carries the same one-sentence-per-cue subtitles (一句一段) as
 	// every download, so the burned-in track never stacks sentences on screen.
-	splitSegments, splitCues := captions.SentenceSplit(segments, translationCuesOf(video))
+	splitSegments, splitCues := captions.SentenceSplit(segments, translationCuesOf(video),
+		captions.BudgetFromSettings(settingsOf(video)))
 	owner := textOf(job.Job["owner"])
 	if _, err := s.pinnedJobLayout(ctx, job.VideoID, owner, job.Params); err != nil {
 		return err

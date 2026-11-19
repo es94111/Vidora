@@ -14,7 +14,10 @@ import (
 // text breaks between characters but never before closing punctuation or
 // after opening brackets, Latin text breaks at spaces, and the lines of a long
 // caption are evened out. With protectTags the {...} override blocks count as
-// zero width and are never split.
+// zero width and are never split. Besides the picture width, a line may hold
+// at most maxUnits character units — a full-width character counts two, any
+// other character or space one — which is how the caption style's "characters
+// per line" reaches the file; maxUnits <= 0 means no character limit.
 
 // Characters that may not start or end a wrapped line (kinsoku rules).
 const (
@@ -32,9 +35,11 @@ var assTagPattern = regexp.MustCompile(`^\{[^}]*\}`)
 type wrapToken struct {
 	text       string
 	width      float64
+	units      int
 	wide       bool
 	space      string
 	spaceWidth float64
+	spaceUnits int
 	first      string
 	last       string
 	split      bool
@@ -60,9 +65,21 @@ func glyphEm(value rune) float64 {
 	return 0.55
 }
 
+// glyphUnits is the character units of one code point: two for a full-width
+// character, nothing for a combining mark and one for anything else.
+func glyphUnits(value rune) int {
+	if textlayout.Combining(value) {
+		return 0
+	}
+	if textlayout.EastAsianWide(value) {
+		return 2
+	}
+	return 1
+}
+
 // tokenizeWrap splits text into wrap tokens, folding protected {...} override
 // blocks into the surrounding word so they are never split or measured.
-func tokenizeWrap(text string, fontPx, spacingPx, maxWidth float64, protectTags bool) []wrapToken {
+func tokenizeWrap(text string, fontPx, spacingPx, maxWidth float64, maxUnits int, protectTags bool) []wrapToken {
 	var tokens []wrapToken
 	pending := ""
 	runes := []rune(text)
@@ -90,11 +107,14 @@ func tokenizeWrap(text string, fontPx, spacingPx, maxWidth float64, protectTags 
 			last := &tokens[len(tokens)-1]
 			last.space += string(char)
 			last.spaceWidth += advance
+			last.spaceUnits++
 			continue
 		}
 		wide := breaksByCharacter(char)
+		units := glyphUnits(char)
 		joins := len(tokens) > 0 && !wide && !tokens[len(tokens)-1].wide && tokens[len(tokens)-1].space == ""
-		if joins && tokens[len(tokens)-1].width+advance > maxWidth {
+		if joins && (tokens[len(tokens)-1].width+advance > maxWidth ||
+			(maxUnits > 0 && tokens[len(tokens)-1].units+units > maxUnits)) {
 			// A single word wider than a line has to be cut somewhere.
 			tokens[len(tokens)-1].split = true
 			joins = false
@@ -106,6 +126,7 @@ func tokenizeWrap(text string, fontPx, spacingPx, maxWidth float64, protectTags 
 		token := &tokens[len(tokens)-1]
 		token.text += string(char)
 		token.width += advance
+		token.units += units
 		if token.first == "" {
 			token.first = string(char)
 		}
@@ -134,6 +155,24 @@ func wrapLineWidth(tokens []wrapToken) float64 {
 	return width
 }
 
+// wrapLineUnits is the character units of a token line, counted like
+// wrapLineWidth.
+func wrapLineUnits(tokens []wrapToken) int {
+	units := 0
+	for index, token := range tokens {
+		units += token.units
+		if index < len(tokens)-1 {
+			units += token.spaceUnits
+		}
+	}
+	return units
+}
+
+// wrapFits reports whether a token line fits both limits.
+func wrapFits(tokens []wrapToken, maxWidth float64, maxUnits int) bool {
+	return wrapLineWidth(tokens) <= maxWidth && (maxUnits <= 0 || wrapLineUnits(tokens) <= maxUnits)
+}
+
 // wrapBreakAllowed applies the kinsoku rules to one candidate break.
 func wrapBreakAllowed(left, right wrapToken) bool {
 	if left.split {
@@ -150,18 +189,21 @@ func wrapBreakAllowed(left, right wrapToken) bool {
 
 // wrapFill is greedy fill; it returns the token indexes at which a new line
 // starts.
-func wrapFill(tokens []wrapToken, limit float64) []int {
+func wrapFill(tokens []wrapToken, limit float64, unitLimit int) []int {
 	var cuts []int
 	start := 0
 	for start < len(tokens) {
 		width := tokens[start].width
+		units := tokens[start].units
 		end := start + 1
 		for end < len(tokens) {
 			extended := width + tokens[end-1].spaceWidth + tokens[end].width
-			if extended > limit {
+			extendedUnits := units + tokens[end-1].spaceUnits + tokens[end].units
+			if extended > limit || (unitLimit > 0 && extendedUnits > unitLimit) {
 				break
 			}
 			width = extended
+			units = extendedUnits
 			end++
 		}
 		if end >= len(tokens) {
@@ -181,9 +223,10 @@ func wrapFill(tokens []wrapToken, limit float64) []int {
 }
 
 // wrapBalancedCuts picks the fewest lines first, then the narrowest width that
-// still gives that many.
-func wrapBalancedCuts(tokens []wrapToken, maxWidth float64) []int {
-	best := wrapFill(tokens, maxWidth)
+// still gives that many; the character limit stays fixed while the width
+// narrows, so balanced lines never exceed it.
+func wrapBalancedCuts(tokens []wrapToken, maxWidth float64, maxUnits int) []int {
+	best := wrapFill(tokens, maxWidth, maxUnits)
 	if len(best) == 0 {
 		return best
 	}
@@ -199,7 +242,7 @@ func wrapBalancedCuts(tokens []wrapToken, maxWidth float64) []int {
 			break
 		}
 		middle := (low + high) / 2
-		trial := wrapFill(tokens, middle)
+		trial := wrapFill(tokens, middle, maxUnits)
 		legal := true
 		for _, cut := range trial {
 			if !wrapBreakAllowed(tokens[cut-1], tokens[cut]) {
@@ -232,12 +275,12 @@ func wrapJoinTokens(tokens []wrapToken) string {
 }
 
 // wrapParagraph wraps one author line, or returns it untouched when it fits.
-func wrapParagraph(paragraph string, maxWidth, fontPx, spacingPx float64, protectTags bool) []string {
-	tokens := tokenizeWrap(textlayout.TrimSpace(paragraph), fontPx, spacingPx, maxWidth, protectTags)
-	if len(tokens) == 0 || wrapLineWidth(tokens) <= maxWidth {
+func wrapParagraph(paragraph string, maxWidth, fontPx, spacingPx float64, maxUnits int, protectTags bool) []string {
+	tokens := tokenizeWrap(textlayout.TrimSpace(paragraph), fontPx, spacingPx, maxWidth, maxUnits, protectTags)
+	if len(tokens) == 0 || wrapFits(tokens, maxWidth, maxUnits) {
 		return []string{paragraph}
 	}
-	bounds := append([]int{0}, wrapBalancedCuts(tokens, maxWidth)...)
+	bounds := append([]int{0}, wrapBalancedCuts(tokens, maxWidth, maxUnits)...)
 	bounds = append(bounds, len(tokens))
 	lines := make([]string, 0, len(bounds)-1)
 	for index := 0; index+1 < len(bounds); index++ {
@@ -246,13 +289,14 @@ func wrapParagraph(paragraph string, maxWidth, fontPx, spacingPx float64, protec
 	return lines
 }
 
-// wrapCaptionText breaks text into lines no wider than maxWidth pixels.
-func wrapCaptionText(text string, maxWidth, fontPx, spacingPx float64, protectTags bool) string {
+// wrapCaptionText breaks text into lines no wider than maxWidth pixels and,
+// when maxUnits > 0, no longer than maxUnits character units.
+func wrapCaptionText(text string, maxWidth, fontPx, spacingPx float64, maxUnits int, protectTags bool) string {
 	text = strings.ReplaceAll(text, "\r\n", "\n")
 	text = strings.ReplaceAll(text, "\r", "\n")
 	var lines []string
 	for _, paragraph := range strings.Split(text, "\n") {
-		lines = append(lines, wrapParagraph(paragraph, maxWidth, fontPx, spacingPx, protectTags)...)
+		lines = append(lines, wrapParagraph(paragraph, maxWidth, fontPx, spacingPx, maxUnits, protectTags)...)
 	}
 	return strings.Join(lines, "\n")
 }

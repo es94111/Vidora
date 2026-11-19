@@ -813,3 +813,39 @@ func TestShareCaptionsSplitParagraphCues(t *testing.T) {
 		}
 	}
 }
+
+// TestShareCaptionsFollowCaptionBudget pins that the guest caption track is
+// cut to the owner's caption budget — one 16-character line by default — like
+// every owner download.
+func TestShareCaptionsFollowCaptionBudget(t *testing.T) {
+	fixture := newShareServer(t)
+	videoID := fixture.seedVideo()
+	owner := shareTestOwner
+	if _, err := fixture.store.ReplaceSegments(context.Background(), videoID, []map[string]any{
+		{"start_ms": 0, "end_ms": 9000, "source_text": "", "translated_text": strings.Repeat("字", 50)},
+	}, &owner, nil); err != nil {
+		fixture.t.Fatalf("replace segments: %v", err)
+	}
+	token := fixture.shareLink(share.VideoScope(videoID), map[string]any{})
+	opened := fixture.do(http.MethodPost, "/s/"+token+"/open", `{}`, nil)
+	if opened.Code != http.StatusOK {
+		fixture.t.Fatalf("open status = %d, body %s", opened.Code, opened.Body.String())
+	}
+	session := ""
+	for _, header := range opened.Result().Header.Values("Set-Cookie") {
+		if strings.HasPrefix(header, share.ViewCookie+"=") {
+			session = strings.SplitN(strings.SplitN(header, ";", 2)[0], "=", 2)[1]
+		}
+	}
+	if session == "" {
+		fixture.t.Fatal("open did not set a view cookie")
+	}
+	track := fixture.do(http.MethodGet, "/s/"+token+"/captions/translated.vtt", "",
+		map[string]string{share.ViewCookie: session})
+	if track.Code != http.StatusOK {
+		fixture.t.Fatalf("track status = %d, body %s", track.Code, track.Body.String())
+	}
+	if got := strings.Count(track.Body.String(), " --> "); got != 3 {
+		t.Errorf("guest cues = %d, want 3 one-line cues:\n%s", got, track.Body.String())
+	}
+}

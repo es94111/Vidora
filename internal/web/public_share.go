@@ -635,7 +635,7 @@ func (s *Server) shareCaptionPayload(ctx context.Context, current *share.Share) 
 	}
 	// The guest player pages one sentence per cue (一句一段); legacy paragraph
 	// cues are cut on the way out instead of flooding the viewer's picture.
-	segments, cues = captions.SentenceSplit(segments, cues)
+	segments, cues = captions.SentenceSplit(segments, cues, captions.BudgetFromSettings(settingsOf(video)))
 	settings, _ := video["settings"].(map[string]any)
 	style := store.CleanCaptionStyle(settings)
 	defaults := make(map[string]any, len(captions.StyleSchema)+3)
@@ -726,7 +726,7 @@ func (s *Server) shareCaptions(w http.ResponseWriter, r *http.Request, token, vi
 	}
 	// Guest caption tracks show one sentence per cue (一句一段) just like the
 	// owner's downloads, so a shared video never floods the viewer's picture.
-	segments, cues = captions.SentenceSplit(segments, cues)
+	segments, cues = captions.SentenceSplit(segments, cues, captions.BudgetFromSettings(settingsOf(video)))
 	body := captions.Export(segments, "vtt", mode, cues, nil)
 	// A revocation that lands mid-render must still stop the download.
 	if _, err := s.sharedAccess(r, token, videoID); err != nil {

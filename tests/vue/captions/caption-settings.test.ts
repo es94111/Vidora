@@ -110,10 +110,10 @@ async function mountSettings(settingsOverrides: Record<string, unknown> | null =
 }
 
 describe("CaptionSettings — 伺服器 schema 驅動表單（C02, X19）", () => {
-  it("renders all 48 bilingual schema fields with schema ranges, lengths and choices", async () => {
+  it("renders all 52 bilingual schema fields with schema ranges, lengths and choices", async () => {
     const { wrapper } = await mountSettings();
-    expect(schema.fields).toHaveLength(48);
-    expect(schema.groups).toHaveLength(12);
+    expect(schema.fields).toHaveLength(52);
+    expect(schema.groups).toHaveLength(14);
     for (const field of schema.fields) {
       const input = wrapper.get(`#captionStyle_${field.key}`);
       if (field.type === "int") {
@@ -133,6 +133,14 @@ describe("CaptionSettings — 伺服器 schema 驅動表單（C02, X19）", () =
     expect(groups.map((group) => group.group)).toEqual(schema.groups);
     expect(groups.map((group) => group.label)).toContain("中文主要字幕・文字");
     expect(groups.map((group) => group.label)).toContain("英文次要字幕・文字");
+    expect(groups.map((group) => group.label)).toContain("中文主要字幕・每次顯示字數");
+    expect(groups.map((group) => group.label)).toContain("英文次要字幕・每次顯示字數");
+    // The per-line budget is a schema field like any other: 16 Chinese or 42
+    // English characters on one line by default.
+    expect(wrapper.get("#captionStyle_max_line_chars").attributes("min")).toBe("10");
+    expect(wrapper.get("#captionStyle_max_line_charsValue").text()).toBe("16字");
+    expect(wrapper.get("#captionStyle_secondary_max_line_charsValue").text()).toBe("42字元");
+    expect(wrapper.get("#captionStyle_max_linesValue").text()).toBe("1行");
   });
 
   it("clamps out-of-range values through the engine normalisers (驗證錯誤全由 schema 來)", async () => {
@@ -156,6 +164,22 @@ describe("CaptionSettings — 伺服器 schema 驅動表單（C02, X19）", () =
     expect(settings.values.font_color).toBe("#ffffff"); // schema default (fixture)
     // The readout reflects the clamped value (engine styleReadout).
     expect(wrapper.get("#captionStyle_font_sizeValue").text()).toBe("48");
+  });
+
+  it("bounds the per-line budget by the schema range", async () => {
+    const { wrapper, store } = await mountSettings();
+    const characters = wrapper.get("#captionStyle_max_line_chars");
+    await characters.setValue("99");
+    await characters.trigger("input");
+    const lines = wrapper.get("#captionStyle_secondary_max_lines");
+    await lines.setValue("9");
+    await lines.trigger("input");
+    await flushPromises();
+    await store.flushSettingsSave();
+    const saved = requests.filter((entry) => entry.method === "PUT" && entry.path === "/api/videos/vid-1").at(-1);
+    const values = (saved?.body as { settings: { values: Record<string, unknown> } }).settings.values;
+    expect(values.max_line_chars).toBe(40);
+    expect(values.secondary_max_lines).toBe(3);
   });
 
   it("adjusting every field round-trips through the schema (C02 全欄位)", async () => {

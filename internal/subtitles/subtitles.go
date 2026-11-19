@@ -451,11 +451,30 @@ func applySplitLong(cues, changes []map[string]any, operation map[string]any) ([
 	if maxWidth < 20 || maxWidth > 200 {
 		return nil, nil, operationErrorf("每則字幕寬度必須介於 20 到 200。")
 	}
+	// An optional translation_width pairs the two languages: each cue's
+	// source is cut narrower when its translation is relatively wider, so the
+	// translation divided along with it fits its own width too.
+	translationWidth := 0
+	if raw, present := operation["translation_width"]; present && raw != nil {
+		translationWidth, err = intOr(raw, 0)
+		if err != nil {
+			return nil, nil, operationErrorf("切分秒數與寬度必須是數字。")
+		}
+		if translationWidth < 20 || translationWidth > 200 {
+			return nil, nil, operationErrorf("每則譯文寬度必須介於 20 到 200。")
+		}
+	}
 	before := len(cues)
 	splitCues, added := 0, 0
 	pieces := make([]map[string]any, 0, before)
 	for _, cue := range cues {
-		split, err := segmentation.SplitCue(cue, maxSeconds, maxWidth)
+		width := maxWidth
+		if translationWidth > 0 {
+			source, _ := cue["source_text"].(string)
+			translated, _ := cue["translated_text"].(string)
+			width = segmentation.PairedWidth(maxWidth, translationWidth, source, translated)
+		}
+		split, err := segmentation.SplitCue(cue, maxSeconds, width)
 		if err != nil {
 			return nil, nil, operationErrorf("%s", err.Error())
 		}

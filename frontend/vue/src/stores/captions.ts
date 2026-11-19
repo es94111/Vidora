@@ -74,6 +74,8 @@ import {
   hasLongSubtitleCue,
   markAutoSplitPreference,
   splitLongOperation,
+  subtitleSplitBudget,
+  type SubtitleSplitBudget,
 } from "../features/captions/subtitleEditor";
 import type { KeyValueStore } from "../core/storage";
 
@@ -614,9 +616,15 @@ export const useCaptionsStore = defineStore("captions", () => {
 
   /* ── auto-split (app.ts:4640-4760 + `vidora:auto-split:<videoId>`) ──── */
 
+  /** The video's stored-cue budget; the server cuts split_long to the same one. */
+  function splitBudget(): SubtitleSplitBudget {
+    return subtitleSplitBudget(settings.value.values);
+  }
+
   async function runSplitLong(confirmSplit: (message: string) => boolean): Promise<void> {
     const forVideoId = videoId.value;
     const token = generation;
+    const budget = splitBudget();
     const operations: SubtitleOperation[] = [splitLongOperation()];
     const preview = await api().previewSubtitles(forVideoId, { operations, baseRevision: baseRevision.value ?? 0 });
     if (!isCurrent(token, forVideoId)) return;
@@ -626,7 +634,7 @@ export const useCaptionsStore = defineStore("captions", () => {
     }
     const change = preview.changes.find((item) => item.type === "split_long");
     if (!change || !change.pieces) {
-      markAutoSplitPreference(localStore(), forVideoId, true);
+      markAutoSplitPreference(localStore(), forVideoId, true, budget);
       notify("success", "目前字幕都已是短句");
       return;
     }
@@ -636,7 +644,7 @@ export const useCaptionsStore = defineStore("captions", () => {
     if (!isCurrent(token, forVideoId)) return;
     if (result.applied) {
       applyBatchResult(result);
-      markAutoSplitPreference(localStore(), forVideoId, true);
+      markAutoSplitPreference(localStore(), forVideoId, true, budget);
     }
   }
 
@@ -648,8 +656,9 @@ export const useCaptionsStore = defineStore("captions", () => {
   async function autoSplitExistingSubtitles(): Promise<void> {
     const forVideoId = videoId.value;
     if (!forVideoId) return;
-    if (autoSplitPreference(localStore(), forVideoId)) return;
-    if (!hasLongSubtitleCue(segments.value)) return;
+    const budget = splitBudget();
+    if (autoSplitPreference(localStore(), forVideoId, budget)) return;
+    if (!hasLongSubtitleCue(segments.value, budget)) return;
     const token = generation;
     try {
       const job = await api().getVideoJob(forVideoId);
@@ -661,7 +670,7 @@ export const useCaptionsStore = defineStore("captions", () => {
       if (preview.conflict) return;
       const change = preview.changes.find((item) => item.type === "split_long");
       if (!change || !change.pieces) {
-        markAutoSplitPreference(localStore(), forVideoId, true);
+        markAutoSplitPreference(localStore(), forVideoId, true, budget);
         return;
       }
       const activeJob = await api().getVideoJob(forVideoId);
@@ -671,7 +680,7 @@ export const useCaptionsStore = defineStore("captions", () => {
       if (!isCurrent(token, forVideoId)) return;
       if (result.applied) {
         applyBatchResult(result);
-        markAutoSplitPreference(localStore(), forVideoId, true);
+        markAutoSplitPreference(localStore(), forVideoId, true, budget);
       }
     } catch {
       // A background convenience must never prevent a video from opening.

@@ -13,7 +13,15 @@ import { flushPromises } from "@vue/test-utils";
 import { createPinia, type Pinia } from "pinia";
 import "../../../frontend/src/captions";
 import { setCaptionsApiLoader } from "@/features/captions/captionsApi";
-import { autoSplitPreference, markAutoSplitPreference, hasLongSubtitleCue, subtitleVisibleWidth, AUTO_SPLIT_MARKER_PREFIX } from "@/features/captions/subtitleEditor";
+import {
+  autoSplitPreference,
+  markAutoSplitPreference,
+  hasLongSubtitleCue,
+  subtitleSplitBudget,
+  subtitleVisibleWidth,
+  AUTO_SPLIT_MARKER_PREFIX,
+  DEFAULT_SPLIT_BUDGET,
+} from "@/features/captions/subtitleEditor";
 import { useCaptionsStore } from "@/stores/captions";
 import { decodeVideoDetail, type VideoDetailInfo } from "@/api/types";
 import fixtures from "./fixtures/subtitle-fixtures.json";
@@ -212,6 +220,45 @@ describe("自動分割偏好 `vidora:auto-split:<videoId>`（5.6）", () => {
     expect(subtitleVisibleWidth("abcd")).toBe(4);
     expect(hasLongSubtitleCue([])).toBe(false);
     expect(hasLongSubtitleCue([{ id: "x", startMs: 0, endMs: 7001, sourceText: "a", translatedText: "", speaker: null }])).toBe(true);
+  });
+
+  it("measures cues against the caption style's budget, like the server", () => {
+    // One line of 42 English characters counts 35 units; 16 Chinese count 32.
+    expect(DEFAULT_SPLIT_BUDGET).toEqual({ sourceWidth: 35, translationWidth: 32 });
+    expect(subtitleSplitBudget({ max_line_chars: 20, max_lines: 2, secondary_max_line_chars: 60, secondary_max_lines: 2 }))
+      .toEqual({ sourceWidth: 100, translationWidth: 80 });
+    expect(subtitleSplitBudget({ max_line_chars: 40, max_lines: 3, secondary_max_line_chars: 120, secondary_max_lines: 3 }))
+      .toEqual({ sourceWidth: 200, translationWidth: 200 });
+    expect(subtitleSplitBudget({ max_line_chars: "18", max_lines: null })).toEqual({ sourceWidth: 35, translationWidth: 36 });
+    const seventeen = [{ id: "x", startMs: 0, endMs: 3000, sourceText: "", translatedText: "一".repeat(17), speaker: null }];
+    expect(hasLongSubtitleCue(seventeen)).toBe(true);
+    expect(hasLongSubtitleCue(seventeen, subtitleSplitBudget({ max_line_chars: 20 }))).toBe(false);
+  });
+
+  it("records the budget a video was cut to and re-runs once for any other", () => {
+    const store = window.localStorage;
+    const wide = subtitleSplitBudget({ max_line_chars: 30, max_lines: 2 });
+    markAutoSplitPreference(store, "A", true);
+    expect(store.getItem(`${AUTO_SPLIT_MARKER_PREFIX}A`)).toBe("b:35:32");
+    expect(autoSplitPreference(store, "A")).toBe(true);
+    expect(autoSplitPreference(store, "A", wide)).toBe(false);
+    markAutoSplitPreference(store, "A", true, wide);
+    expect(autoSplitPreference(store, "A", wide)).toBe(true);
+    // The budget-less marker written before line budgets existed re-runs.
+    store.setItem(`${AUTO_SPLIT_MARKER_PREFIX}B`, "1");
+    expect(autoSplitPreference(store, "B")).toBe(false);
+  });
+
+  it("re-cuts a video once more when it only carries the old marker", async () => {
+    window.localStorage.setItem(`${AUTO_SPLIT_MARKER_PREFIX}A`, "1");
+    const { client, requests } = fakeClient();
+    const store = useCaptionsStore(pinia);
+    store.setClient(client);
+    store.attach(detailFor("A"));
+    await flushPromises();
+    await flushPromises();
+    expect(requests.some((entry) => entry.path.endsWith("/subtitles/preview"))).toBe(true);
+    expect(window.localStorage.getItem(`${AUTO_SPLIT_MARKER_PREFIX}A`)).toBe("b:35:32");
   });
 });
 

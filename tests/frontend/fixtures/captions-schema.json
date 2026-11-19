@@ -53,6 +53,28 @@
       "type": "bool"
     },
     {
+      "ass": "",
+      "default": 16,
+      "group": "primary_lines",
+      "key": "max_line_chars",
+      "label": "每行字數",
+      "max": 40,
+      "min": 10,
+      "suffix": "字",
+      "type": "int"
+    },
+    {
+      "ass": "",
+      "default": 1,
+      "group": "primary_lines",
+      "key": "max_lines",
+      "label": "最多行數",
+      "max": 3,
+      "min": 1,
+      "suffix": "行",
+      "type": "int"
+    },
+    {
       "ass": "PrimaryColour",
       "default": "#ffffff",
       "group": "primary_colour",
@@ -288,6 +310,28 @@
       "type": "bool"
     },
     {
+      "ass": "",
+      "default": 42,
+      "group": "secondary_lines",
+      "key": "secondary_max_line_chars",
+      "label": "英文每行字元數",
+      "max": 120,
+      "min": 24,
+      "suffix": "字元",
+      "type": "int"
+    },
+    {
+      "ass": "",
+      "default": 1,
+      "group": "secondary_lines",
+      "key": "secondary_max_lines",
+      "label": "英文最多行數",
+      "max": 3,
+      "min": 1,
+      "suffix": "行",
+      "type": "int"
+    },
+    {
       "ass": "OutlineColour",
       "default": "#000000",
       "group": "secondary_colour",
@@ -473,12 +517,14 @@
   ],
   "groups": [
     "primary_text",
+    "primary_lines",
     "primary_colour",
     "primary_outline",
     "primary_placement",
     "primary_scale",
     "primary_advanced",
     "secondary_text",
+    "secondary_lines",
     "secondary_colour",
     "secondary_outline",
     "secondary_placement",

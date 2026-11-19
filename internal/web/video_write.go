@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -253,6 +254,11 @@ func (s *Server) apiSubtitleBatch(w http.ResponseWriter, r *http.Request, videoI
 		s.writeError(w, http.StatusBadRequest, messageRevisionNotAnInteger)
 		return
 	}
+	operations, err = s.fillSplitBudget(r.Context(), videoID, owner, operations)
+	if err != nil {
+		s.storeFailure(w, err)
+		return
+	}
 	result, err := s.store.UpdateSubtitles(r.Context(), videoID, operations, baseRevision, &owner, preview)
 	if err != nil {
 		s.storeFailure(w, err)
@@ -445,7 +451,7 @@ func (s *Server) apiSaveTranscript(w http.ResponseWriter, r *http.Request, video
 	// Imported subtitles are stored one sentence per cue (一句一段). A legacy
 	// paragraph import is cut here, and its translation travels with the
 	// source sentence it belongs to.
-	segments, cueList = captions.SentenceSplit(segments, cueList)
+	segments, cueList = captions.SentenceSplit(segments, cueList, captions.BudgetFromSettings(settingsOf(video)))
 	saved, err := s.store.ReplaceSegments(r.Context(), videoID, segments, &owner, translationCueInputs(cueList))
 	if err != nil {
 		s.storeFailure(w, err)
@@ -463,6 +469,50 @@ func (s *Server) apiSaveTranscript(w http.ResponseWriter, r *http.Request, video
 	writeJSON(w, http.StatusOK, map[string]any{
 		"segments": saved, "translation_cues": cueList, "count": len(saved),
 	})
+}
+
+// fillSplitBudget gives every split_long operation that names no width the
+// video's own caption budget, so stored cues are cut to how much text one
+// caption page of its style shows. An operation that names a width keeps its
+// own widths untouched.
+func (s *Server) fillSplitBudget(ctx context.Context, videoID, owner string, operations []any) ([]any, error) {
+	var budget *captions.SplitBudget
+	var filled []any
+	for index, raw := range operations {
+		operation, ok := raw.(map[string]any)
+		if !ok || strings.ToLower(strings.TrimSpace(textOf(operation["type"]))) != "split_long" {
+			continue
+		}
+		if operation["max_width"] != nil || operation["translation_width"] != nil {
+			continue
+		}
+		if budget == nil {
+			video, err := s.store.GetVideo(ctx, videoID, &owner)
+			if errors.Is(err, store.ErrNotFound) {
+				// The batch itself reports the missing video.
+				return operations, nil
+			}
+			if err != nil {
+				return nil, err
+			}
+			value := captions.BudgetFromSettings(settingsOf(video))
+			budget = &value
+		}
+		if filled == nil {
+			filled = append([]any(nil), operations...)
+		}
+		withBudget := make(map[string]any, len(operation)+2)
+		for key, value := range operation {
+			withBudget[key] = value
+		}
+		withBudget["max_width"] = budget.SourceWidth
+		withBudget["translation_width"] = budget.TranslationWidth
+		filled[index] = withBudget
+	}
+	if filled == nil {
+		return operations, nil
+	}
+	return filled, nil
 }
 
 // apiUpdateTranscriptSegment is PUT /api/videos/{id}/transcript/{id}.

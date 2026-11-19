@@ -252,7 +252,7 @@ func (s *Server) apiTranscribeVideo(w http.ResponseWriter, r *http.Request, vide
 	}
 	// New subtitles are stored one sentence per cue (一句一段); every cut in
 	// the product goes through captions.SentenceSplit.
-	split, _ := captions.SentenceSplit(segments, nil)
+	split, _ := captions.SentenceSplit(segments, nil, captions.BudgetFromSettings(settingsOf(video)))
 	if request.Verify {
 		if _, err := s.store.RecordDetectedLanguage(ctx, videoID, detected); err != nil {
 			s.storeFailure(w, err)
@@ -528,7 +528,7 @@ func (s *Server) apiEmbedCaptions(w http.ResponseWriter, r *http.Request, videoI
 	cues := translationCuesOf(video)
 	// Burned-in subtitles obey one sentence per cue (一句一段) like every
 	// download, even for subtitles stored before segmentation existed.
-	segments, cues = captions.SentenceSplit(segments, cues)
+	segments, cues = captions.SentenceSplit(segments, cues, captions.BudgetFromSettings(settingsOf(video)))
 	rendered := captions.Export(segments, subtitleFormat, language, cues, settingsOf(video))
 	subtitle := filepath.Join(dir, "captions."+subtitleFormat)
 	if err := os.WriteFile(subtitle, []byte(rendered), 0o644); err != nil {
@@ -697,7 +697,7 @@ func (s *Server) apiVideoCaptions(w http.ResponseWriter, r *http.Request, videoI
 	}
 	// Downloads and the JSON data export always carry one sentence per cue
 	// (一句一段), even for subtitles stored before segmentation existed.
-	segments, cues = captions.SentenceSplit(segments, cues)
+	segments, cues = captions.SentenceSplit(segments, cues, captions.BudgetFromSettings(settingsOf(video)))
 	language := "bilingual"
 	if format != "json" {
 		layout, err := s.resolveActiveLayout(ctx, videoID, owner, query.Get("layout"))
@@ -788,7 +788,7 @@ func (s *Server) apiVideoBundle(w http.ResponseWriter, r *http.Request, videoID 
 	// Every artefact in the bundle carries one sentence per cue (一句一段),
 	// including transcript.json, so a re-import cannot resurrect paragraph
 	// cues even for subtitles stored before segmentation existed.
-	segments, cues = captions.SentenceSplit(segments, cues)
+	segments, cues = captions.SentenceSplit(segments, cues, captions.BudgetFromSettings(settingsOf(video)))
 	buffer := &bytes.Buffer{}
 	archive := zip.NewWriter(buffer)
 	fail := func(err error) {
