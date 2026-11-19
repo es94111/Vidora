@@ -66,6 +66,18 @@ func (s *Server) authRoutes(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.authCallback(w, r)
+	case "/auth/mobile/start":
+		if r.Method != http.MethodGet {
+			methodNotAllowed(w, "GET")
+			return
+		}
+		s.authMobileStart(w, r)
+	case "/auth/mobile/token":
+		if r.Method != http.MethodPost {
+			methodNotAllowed(w, "POST")
+			return
+		}
+		s.authMobileToken(w, r)
 	default:
 		s.notFound(w, r)
 	}
@@ -126,7 +138,10 @@ func (s *Server) authGoogle(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, http.StatusInternalServerError, MessageInternal)
 		return
 	}
-	if session != nil {
+	// An app login in progress must reach Google even when this browser already
+	// has a web session: the app needs its own.
+	mobile := pendingMobileChallenge(r)
+	if session != nil && mobile == "" {
 		if wantsJSON {
 			writeJSON(w, http.StatusOK, map[string]any{"authorization_url": "/workspace"})
 			return
@@ -163,19 +178,27 @@ func (s *Server) authGoogle(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	state, err := s.states.NewState("")
+	binding := ""
+	if mobile != "" {
+		binding = auth.MobileStatePrefix + mobile
+	}
+	state, err := s.states.NewState(binding)
 	if err != nil {
 		s.writeError(w, http.StatusForbidden, err.Error())
 		return
 	}
 	setCookie(w, auth.StateCookieName, state, int(auth.OAuthStateTTL.Seconds()), s.secureAuthCookie(r))
+	if mobile != "" {
+		// The state now carries the challenge; the cookie has done its job.
+		setCookie(w, auth.MobileLoginCookieName, "", 0, s.secureAuthCookie(r))
+	}
 	if wantsJSON {
 		writeJSON(w, http.StatusOK, map[string]any{
-			"authorization_url": s.signIn.AuthorizationURL(state, false),
+			"authorization_url": s.signIn.AuthorizationURL(state, mobile != ""),
 		})
 		return
 	}
-	redirect(w, s.signIn.AuthorizationURL(state, false))
+	redirect(w, s.signIn.AuthorizationURL(state, mobile != ""))
 }
 
 // turnstileResponse reads the challenge answer from the POST body. Python
@@ -216,6 +239,10 @@ func (s *Server) authCallback(w http.ResponseWriter, r *http.Request) {
 	shareToken, ok := s.states.ConsumeLoginState(state)
 	if !ok {
 		s.callbackFailure(w, http.StatusBadRequest, "登入狀態驗證失敗，請返回 Vidora 重試。")
+		return
+	}
+	if challenge, ok := strings.CutPrefix(shareToken, auth.MobileStatePrefix); ok {
+		s.completeMobileLogin(w, r, challenge, secure)
 		return
 	}
 	if shareToken != "" {

@@ -1,6 +1,6 @@
 {
  "generated_by": "vidora/migrations.py (frozen at v1.46.0)",
- "latest_version": 55,
+ "latest_version": 56,
  "placeholders": {
   "now": "{{now}}",
   "uuid": "{{uuid}}"
@@ -1659,6 +1659,21 @@
    "statements": [
     {
      "sql": "CREATE TABLE IF NOT EXISTS caption_defaults (owner TEXT PRIMARY KEY, payload TEXT NOT NULL, updated_at TEXT NOT NULL)",
+     "params": []
+    }
+   ]
+  },
+  {
+   "version": 56,
+   "name": "push_devices",
+   "in_place": true,
+   "statements": [
+    {
+     "sql": "CREATE TABLE IF NOT EXISTS push_devices (device_token TEXT PRIMARY KEY, owner TEXT NOT NULL, session_jti TEXT NOT NULL DEFAULT '', environment TEXT NOT NULL CHECK(environment IN ('production', 'development')), created_at TEXT NOT NULL, updated_at TEXT NOT NULL)",
+     "params": []
+    },
+    {
+     "sql": "CREATE INDEX IF NOT EXISTS push_devices_owner ON push_devices(owner)",
      "params": []
     }
    ]

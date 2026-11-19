@@ -16,3 +16,12 @@ node_modules/
 # Go 測試與覆蓋率產物
 *.test
 *.out
+
+# iPhone App（ios/）：Xcode 建置產物、封存與個人設定不入版控
+/ios/build/
+/ios/DerivedData/
+*.xcarchive
+*.ipa
+*.dSYM.zip
+xcuserdata/
+*.xcuserstate

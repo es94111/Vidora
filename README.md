@@ -307,6 +307,41 @@ VIDORA_TRUST_PROXY_CLIENT_IP=1
 - 網段信任只證明對端是「某個」Cloudflare 邊緣，不代表請求經過你自己的 zone；請以來源防火牆只放行 Cloudflare 網段，若前面有自己的 TLS 代理，建議在該代理啟用 Authenticated Origin Pulls。
 - 不要啟用 Managed Transform「Remove visitor IP headers」：它會移除 `CF-Connecting-IP`／`True-Client-IP` 等訪客 IP 標頭，Vidora 便取不到訪客 IP。
 
+## iPhone App 與推播通知
+
+`ios/` 是 SwiftUI 原生 iPhone App（iOS 18 以上），預設連線 `https://tt.shao.one`，可在 App 內改成其他 Vidora 伺服器（需 1.87.0 以上）。提供 Google 登入、貼上連結或從其他 App「分享」匯入、播放（WebView）、AI 問答與小節、重新轉錄、候選翻譯比較後套用、字幕文字與時間微調、工作清單，以及轉錄完成或失敗時的推播通知。建置與上傳 TestFlight 的步驟見 [`ios/README.md`](ios/README.md)。
+
+### App 登入
+
+App 以系統瀏覽器（`ASWebAuthenticationSession`）走既有的 Google 登入，搭配 PKCE：
+
+1. `GET /auth/mobile/start?code_challenge=<S256>&code_challenge_method=S256&redirect_uri=vidora://auth/callback`：參數不符一律 `400`，`redirect_uri` 只接受這個固定值，伺服器不會導向其他網址。未啟用 Turnstile 時經登入限流後直接導向 Google（`prompt=select_account`）；啟用時設定 10 分鐘的 `vidora_mobile_login` cookie 並導向 `/login`，沿用既有登入頁與驗證。
+2. `/auth/callback` 完成 Google 身分與允許名單驗證後**不設定網頁 cookie**，而是把新工作階段暫存在 `auth_ephemeral`（只存登入碼指紋、單次使用、2 分鐘有效），導回 `vidora://auth/callback?code=…`；取消或失敗時改帶 `error=cancelled|missing_code|not_allowed|failed`。
+3. `POST /auth/mobile/token` `{code, code_verifier}`：經獨立的 `exchange` 登入限流，先消耗登入碼再驗證 PKCE，回傳 `{session_token, expires_at, email}`（`Cache-Control: no-store`）。任何失敗都回同一則 `400`。
+
+App 之後以 `Cookie: vidora_session=<token>` 呼叫既有 API。工作階段與網頁相同為 8 小時，會出現在「已登入裝置」並可撤銷；網頁登入、分享頁 Google 驗證與 Turnstile 行為不變。
+
+### 推播通知（APNs）
+
+轉錄工作（重新轉錄 `transcribe`，以及連結／分享匯入的完整處理 `pipeline`）**完成或失敗**時推播到擁有者的 iPhone，例如「轉錄完成：《影片標題》的字幕已可查看」；取消、其他工作類型不推播。標題最多 80 字並會經過 Apple 推播服務；點通知直接開啟該影片。發送在背景進行，每台裝置最多等待 10 秒，不重試，也不影響工作結果。APNs 回報 `410`、`BadDeviceToken`、`Unregistered` 或 `DeviceTokenNotForTopic` 的裝置會自動移除。
+
+伺服器設定（四項都填或都不填；只填一部分或金鑰無法解析時拒絕啟動）：
+
+```dotenv
+VIDORA_APNS_KEY_ID=ABC123DEFG        # Apple Developer → Keys 建立的 APNs 金鑰 ID
+VIDORA_APNS_TEAM_ID=3J24GFN36S       # 開發者 Team ID
+VIDORA_APNS_TOPIC=one.shao.vidora    # App 的 Bundle ID
+VIDORA_APNS_KEY_BASE64=<base64 -i AuthKey_ABC123DEFG.p8 | tr -d '\n'>
+```
+
+`.p8` 金鑰只能下載一次，請與其他機密一起保存，不要提交到 Git。`/api/config` 的 `push_available` 告訴 App 伺服器是否已設定推播；未設定時 App 照常使用，只是沒有通知。
+
+- `PUT /api/push-device` `{token, environment}`：會員註冊或更新裝置（`token` 為 64–200 字元十六進位，`environment` 為 `production` 或 `development`），同一代碼重新註冊時改綁到目前帳號與工作階段；未設定 APNs 時回 `503`，訪客回 `403`。
+- `DELETE /api/push-device` `{token}`：只會移除呼叫者自己的註冊；App 登出前先呼叫。
+- 撤銷單一工作階段會移除該工作階段的註冊；登出所有裝置或管理員撤銷帳號工作階段會移除該帳號全部註冊；30 天未更新的註冊由定期維護清除；發送前會重新確認帳號仍在允許名單且不是訪客。
+
+推播註冊存於 `push_devices`（schema v56）。安裝 1.87.0 映像並啟動時由既有自動遷移建立資料表，不需任何手動步驟；`candidate`／`draining` 角色仍不執行遷移。**回滾提醒**：資料庫升到 v56 後，1.86 以前的程式會因資料庫較新而拒絕啟動，回滾時需同時還原前版映像與升級前的資料備份。
+
 ## API 描述文件（OpenAPI v3.2.1）
 
 全部 HTTP API 以單一 OpenAPI Description（OAD）描述：`internal/openapi/openapi.yaml`

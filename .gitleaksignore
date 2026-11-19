@@ -1,0 +1,2 @@
+# 已確認的誤判：v1.87.0 第一版 OpenAPI 範例中的假 session_token（後續 commit 已改為 <session-token>）。
+fc9b2d27945241ad334661041d5f1172a14335c2:internal/openapi/openapi.yaml:generic-api-key:504

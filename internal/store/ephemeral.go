@@ -7,12 +7,14 @@ import (
 	"time"
 )
 
-// Auth ephemeral row kinds (migration v49): pending OAuth states and used
-// Turnstile challenges. Rows carry only fingerprints — the raw values never
-// reach the database.
+// Auth ephemeral row kinds (migration v49): pending OAuth states, used
+// Turnstile challenges and the one-time codes the iPhone app trades for its
+// session. Keys carry only fingerprints — the raw values never reach the
+// database.
 const (
-	AuthEphemeralState     = "state"
-	AuthEphemeralTurnstile = "turnstile"
+	AuthEphemeralState      = "state"
+	AuthEphemeralTurnstile  = "turnstile"
+	AuthEphemeralMobileCode = "mobile_code"
 )
 
 // TryInsertAuthEphemeral records one short-lived value. inserted=false means

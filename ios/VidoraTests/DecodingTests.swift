@@ -1,0 +1,99 @@
+import Foundation
+import Testing
+@testable import Vidora
+
+struct DecodingTests {
+    private func decode<T: Decodable>(_ type: T.Type, _ json: String) throws -> T {
+        try APIClient.decoder.decode(T.self, from: Data(json.utf8))
+    }
+
+    @Test func decodesAVideoWithIntegerIdsAndPlayback() throws {
+        let response = try decode(VideoDetailResponse.self, """
+        {"video":{"id":"3f9b1c2e-0000-4000-8000-000000000001","title":"期末簡報","has_media":true,
+         "media_key":"owner/a.mp4","duration_ms":61000,
+         "segments":[{"id":12,"start_ms":0,"end_ms":1500,"source_text":"Hello","translated_text":"你好","speaker":null}],
+         "translation_cues":[{"id":3,"start_ms":0,"end_ms":1500,"text":"你好","source_segment_ids":[12]}],
+         "playback":{"state":"ready","webm_url":"/media/x/playback/abc.webm","original_url":"/media/x?v=k","retry_after":0},
+         "settings":{"anything":1}}}
+        """)
+        let video = response.video
+        #expect(video.displayTitle == "期末簡報")
+        #expect(video.segments.first?.id == "12")
+        #expect(video.segments.first?.translatedText == "你好")
+        #expect(video.translationCues.first?.sourceSegmentIds == ["12"])
+        #expect(video.playback?.isReady == true)
+    }
+
+    @Test func toleratesAVideoWithoutMediaOrSubtitles() throws {
+        let response = try decode(VideoDetailResponse.self, #"{"video":{"id":"abc","title":"","has_media":false,"playback":null}}"#)
+        #expect(response.video.segments.isEmpty)
+        #expect(response.video.playback == nil)
+        #expect(response.video.displayTitle == "未命名影片")
+    }
+
+    @Test func readsTheTranslationPreviewIdFromTheJobCheckpoint() throws {
+        let response = try decode(JobResponse.self, """
+        {"job":{"id":"j1","kind":"translate_preview","status":"completed","video_id":"v1","progress":100,
+         "error":"","checkpoint":{"translation_preview_id":"p-9","other":[1,2]}}}
+        """)
+        let job = try #require(response.job)
+        #expect(job.translationPreviewId == "p-9")
+        #expect(job.error == nil)
+        #expect(!job.isActive)
+        #expect(job.kindLabel == "候選翻譯")
+    }
+
+    @Test func distinguishesASingleImportFromAPlaylistPreview() throws {
+        let single = try decode(URLImportResult.self, #"{"video":{"id":"v1","title":"影片"},"job":{"id":"j1","status":"queued"}}"#)
+        #expect(!single.isPlaylistPreview)
+        #expect(single.video?.id == "v1")
+        let playlist = try decode(URLImportResult.self, """
+        {"preview_id":"p1","playlist_title":"課程","entries":[{"id":"a","title":"第一集","duration_ms":1000}],"skipped_count":2}
+        """)
+        #expect(playlist.isPlaylistPreview)
+        #expect(playlist.entries?.count == 1)
+    }
+
+    @Test func decodesTheMobileTokenExchange() throws {
+        let token = try decode(MobileTokenResponse.self, #"{"session_token":"a.b","expires_at":1795000000,"email":"me@example.com"}"#)
+        #expect(token.sessionToken == "a.b")
+        #expect(token.expiresAt == 1_795_000_000)
+    }
+
+    @Test func decodesAskAnswersWithSources() throws {
+        let response = try decode(AskResponse.self, """
+        {"answer":"# 重點","sources":[{"id":4,"start_ms":12000.0,"end_ms":15000,"source_text":"x","translated_text":"甲"}],
+         "web_sources":[{"link":"https://example.com/a","title":"範例"},{"url":"javascript:alert(1)"}],
+         "messages":[{"id":7,"role":"assistant","content":"# 重點","sources":[],"web_sources":[]}]}
+        """)
+        #expect(response.sources?.first?.startMs == 12000)
+        #expect(response.webSources?.first?.url?.host() == "example.com")
+        #expect(response.webSources?.last?.url == nil)
+        #expect(response.messages?.first?.id == "7")
+    }
+
+    @Test func decodesChaptersAndConfig() throws {
+        let chapters = try decode(ChapterInfo.self, """
+        {"revision":3,"video_id":"v","enabled":true,"chapters":[{"id":"c1","title":"開場","points":["介紹"],"start_ms":0,"end_ms":5000}]}
+        """)
+        #expect(chapters.revision == 3)
+        #expect(chapters.chapters.first?.points == ["介紹"])
+        let config = try decode(AppConfig.self, #"{"version":"1.87.0","ai_available":true,"transcription_available":true,"push_available":true}"#)
+        #expect(config.canPush && config.canUseAI && config.canTranscribe)
+    }
+
+    @Test func turnsErrorEnvelopesIntoMessages() {
+        let error = APIError.from(status: 403, body: Data(#"{"error":"登入訪客目前只能使用個人分享觀看紀錄與帳號安全功能。"}"#.utf8))
+        #expect(error.kind == .forbidden)
+        #expect(error.message == "登入訪客目前只能使用個人分享觀看紀錄與帳號安全功能。")
+        #expect(APIError.from(status: 401, body: Data()).message == "登入已過期，請重新登入。")
+        #expect(APIError.from(status: 500, body: Data("oops".utf8)).kind == .server)
+    }
+
+    @Test func encodesRequestBodiesInSnakeCase() throws {
+        let data = try APIClient.encoder.encode(LanguageSelection.fixed("en"))
+        let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(object["mode"] as? String == "fixed")
+        #expect(object["ids"] as? [String] == ["en"])
+    }
+}

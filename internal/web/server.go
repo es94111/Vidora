@@ -40,6 +40,7 @@ import (
 	"github.com/es94111/vidora/internal/jobs"
 	"github.com/es94111/vidora/internal/media"
 	"github.com/es94111/vidora/internal/pricing"
+	"github.com/es94111/vidora/internal/push"
 	"github.com/es94111/vidora/internal/quality"
 	"github.com/es94111/vidora/internal/search"
 	"github.com/es94111/vidora/internal/share"
@@ -145,6 +146,10 @@ type Options struct {
 	// Usage records every AI request: quota, cost and the activity row. Nil
 	// skips accounting, which only a deployment without a database reaches.
 	Usage *usage.Service
+	// Push tells the owner's iPhones that a transcription finished. Nil means
+	// APNs is not configured: /api/config reports push_available=false and the
+	// app never registers.
+	Push *push.Notifier
 	// Environment is the deployment's settings map, which resolves the AI
 	// provider when no managed service is configured. Nil reads os.Environ.
 	Environment map[string]string
@@ -185,6 +190,8 @@ type Server struct {
 	geoip                  *geoip.Locator
 	gdrive                 *gdrive.Service
 	usage                  *usage.Service
+	push                   *push.Notifier
+	pushPending            sync.WaitGroup
 	uploads                *media.UploadRegistry
 	importGuardOverride    *downloader.Guard
 	environment            map[string]string
@@ -270,6 +277,7 @@ func New(options Options) (*Server, error) {
 		geoip:                  options.GeoIP,
 		gdrive:                 options.GDrive,
 		usage:                  options.Usage,
+		push:                   options.Push,
 		uploads:                options.Uploads,
 		importGuardOverride:    options.ImportGuard,
 		environment:            options.Environment,
@@ -399,7 +407,9 @@ func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, http.StatusInternalServerError, MessageInternal)
 		return
 	}
-	if !s.authEnabled() || session != nil {
+	// A pending iPhone app login keeps the page even for a signed-in browser,
+	// so the app can complete its own Google sign-in.
+	if !s.authEnabled() || (session != nil && pendingMobileChallenge(r) == "") {
 		redirect(w, "/workspace")
 		return
 	}

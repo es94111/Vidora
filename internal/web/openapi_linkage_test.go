@@ -256,9 +256,9 @@ func deriveRoutes(t *testing.T) []derivedRoute {
 			shapeMethods := func(shape string, base []string) []string {
 				if fname == "authRoutes" {
 					switch shape {
-					case "/auth/logout":
+					case "/auth/logout", "/auth/mobile/token":
 						return []string{"POST"}
-					case "/auth/callback":
+					case "/auth/callback", "/auth/mobile/start":
 						return []string{"GET"}
 					}
 				}

@@ -469,6 +469,10 @@ func (s *Service) RevokeUser(ctx context.Context, actor, email string) (map[stri
 			email, s.Now().Unix(), now); err != nil {
 			return err
 		}
+		// Revoking every session also silences the account's iPhones.
+		if _, err := tx.ExecContext(ctx, "DELETE FROM push_devices WHERE owner = ?", email); err != nil {
+			return err
+		}
 		return Audit(ctx, tx, actor, "user.revoke_sessions", email, "")
 	})
 	if err != nil {

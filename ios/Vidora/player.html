@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  video { width: 100%; height: 100%; background: #000; display: block; }
+</style>
+</head>
+<body>
+<video id="player" playsinline controls preload="metadata"></video>
+<script>
+(function () {
+  "use strict";
+  var video = document.getElementById("player");
+  var post = function (message) {
+    window.webkit.messageHandlers.vidora.postMessage(message);
+  };
+  var queue = [];
+  var pendingSeekMs = null;
+  var lastReportedMs = -1;
+
+  function playNext() {
+    if (!queue.length) {
+      post({ type: "unplayable" });
+      return;
+    }
+    video.src = queue.shift();
+    video.load();
+  }
+
+  video.addEventListener("error", playNext);
+  video.addEventListener("loadedmetadata", function () {
+    post({ type: "duration", ms: Math.round((video.duration || 0) * 1000) });
+    if (pendingSeekMs !== null) {
+      video.currentTime = pendingSeekMs / 1000;
+      pendingSeekMs = null;
+    }
+    post({ type: "loaded" });
+  });
+  video.addEventListener("timeupdate", function () {
+    var ms = Math.round(video.currentTime * 1000);
+    if (Math.abs(ms - lastReportedMs) >= 200) {
+      lastReportedMs = ms;
+      post({ type: "time", ms: ms });
+    }
+  });
+  video.addEventListener("seeked", function () {
+    lastReportedMs = Math.round(video.currentTime * 1000);
+    post({ type: "time", ms: lastReportedMs });
+  });
+  video.addEventListener("playing", function () { post({ type: "state", playing: true }); });
+  video.addEventListener("pause", function () { post({ type: "state", playing: false }); });
+
+  window.vidoraPlayer = {
+    load: function (sources, startMs) {
+      queue = sources.slice();
+      pendingSeekMs = startMs > 0 ? startMs : null;
+      playNext();
+    },
+    seek: function (ms, play) {
+      if (video.readyState >= 1) {
+        video.currentTime = ms / 1000;
+      } else {
+        pendingSeekMs = ms;
+      }
+      if (play) { video.play().catch(function () {}); }
+    },
+    pause: function () { video.pause(); }
+  };
+
+  post({ type: "ready", webm: video.canPlayType('video/webm; codecs="vp9, opus"') !== "" });
+})();
+</script>
+</body>
+</html>

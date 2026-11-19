@@ -31,6 +31,9 @@ func (s *Server) registerJobs() {
 	for kind := range jobSteps {
 		s.jobs.Register(kind, s.runVideoJob)
 	}
+	if s.push != nil {
+		s.jobs.SetOnFinished(s.notifyJobFinished)
+	}
 }
 
 // chaptersJob is _job_step_chapters: generate against the frozen source, then
