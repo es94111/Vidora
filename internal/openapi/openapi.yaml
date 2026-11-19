@@ -501,7 +501,7 @@ paths:
           description: 工作階段權杖
           content:
             application/json:
-              example: { session_token: "eyJlbWFpbCI6InVzZXJAZXhhbXBsZS5jb20ifQ.c2ln", expires_at: 1795000000, email: "user@example.com" }
+              example: { session_token: "<session-token>", expires_at: 1795000000, email: "user@example.com" }
               schema:
                 type: object
                 required: [session_token, expires_at, email]
