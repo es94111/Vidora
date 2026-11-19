@@ -26,6 +26,17 @@ enum PlaybackPlan {
     }
 }
 
+/// One video frame taken for an Ask AI question.
+struct CapturedFrame: Sendable {
+    let dataURL: String
+    let image: Data
+    let ms: Int
+}
+
+enum FrameCaptureError: Error {
+    case unavailable
+}
+
 /// Drives the WKWebView video player and mirrors its playback position.
 @MainActor
 @Observable
@@ -45,6 +56,8 @@ final class PlayerController {
     @ObservationIgnored let webView: WKWebView
     @ObservationIgnored private var pageReady = false
     @ObservationIgnored private var pendingSources: [URL]?
+    @ObservationIgnored private var captions: [CaptionCue]?
+    @ObservationIgnored private var sentCaptions: [CaptionCue]?
     @ObservationIgnored private var handler: MessageProxy?
 
     init() {
@@ -68,6 +81,7 @@ final class PlayerController {
     func load(client: APIClient, token: String?) async {
         state = .loading
         pageReady = false
+        sentCaptions = nil
         if let token, let host = client.baseURL.host() {
             var properties: [HTTPCookiePropertyKey: Any] = [
                 .name: AppConstants.sessionCookieName, .value: token, .domain: host, .path: "/",
@@ -112,12 +126,45 @@ final class PlayerController {
         webView.evaluateJavaScript("window.vidoraPlayer.pause()")
     }
 
+    /// Replaces the cues of the native text track. Cues set before the
+    /// player page is ready are sent once it is.
+    func setCaptions(_ cues: [CaptionCue]) {
+        captions = cues
+        guard pageReady, cues != sentCaptions else { return }
+        sendCaptions()
+    }
+
+    private func sendCaptions() {
+        guard let captions else { return }
+        let list: [[String: Any]] = captions.map { ["start": $0.startMs, "end": $0.endMs, "text": $0.text] }
+        guard let data = try? JSONSerialization.data(withJSONObject: list),
+              let json = String(data: data, encoding: .utf8)
+        else { return }
+        sentCaptions = captions
+        webView.evaluateJavaScript("window.vidoraPlayer.setCaptions(\(json))")
+    }
+
+    /// Takes the frame on screen as a small JPEG, waiting up to five seconds
+    /// for the video to have one.
+    func captureFrame() async throws -> CapturedFrame {
+        guard pageReady, state == .ready else { throw FrameCaptureError.unavailable }
+        let result = try await webView.callAsyncJavaScript(
+            "return await window.vidoraPlayer.capture();", arguments: [:], in: nil, contentWorld: .page)
+        guard let object = result as? [String: Any],
+              let dataURL = object["dataUrl"] as? String,
+              let image = FrameImage.data(fromDataURL: dataURL, allowPNG: false)
+        else { throw FrameCaptureError.unavailable }
+        let ms = (object["ms"] as? NSNumber)?.intValue ?? currentMs
+        return CapturedFrame(dataURL: dataURL, image: image, ms: max(0, ms))
+    }
+
     fileprivate func receive(_ body: Any) {
         guard let message = body as? [String: Any], let type = message["type"] as? String else { return }
         switch type {
         case "ready":
             canPlayWebM = message["webm"] as? Bool ?? false
             pageReady = true
+            sendCaptions()
             if let pending = pendingSources {
                 pendingSources = nil
                 play(sources: pending)

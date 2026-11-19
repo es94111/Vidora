@@ -20,7 +20,6 @@ struct VideoView: View {
     @Environment(AppModel.self) private var app
     @State private var model: VideoModel
     @State private var panel: Panel = .subtitles
-    @State private var captionMode: CaptionMode = .bilingual
     @State private var showTranscribe = false
     @State private var showPrimer = false
     @State private var confirmRetranslate = false
@@ -45,7 +44,7 @@ struct VideoView: View {
             Group {
                 switch panel {
                 case .subtitles:
-                    SubtitlesView(model: model, mode: $captionMode)
+                    SubtitlesView(model: model, mode: $model.captionMode)
                 case .ask:
                     AskView(model: model)
                 case .chapters:
@@ -160,7 +159,7 @@ struct VideoView: View {
 
     @ViewBuilder
     private var captionStrip: some View {
-        let lines = SubtitleLines.build(segments: model.detail?.segments ?? [], cues: model.detail?.translationCues ?? [], mode: captionMode)
+        let lines = SubtitleLines.build(segments: model.detail?.segments ?? [], cues: model.detail?.translationCues ?? [], mode: model.captionMode)
         if let index = SubtitleLines.activeIndex(in: lines, at: model.player.currentMs) {
             VStack(spacing: 2) {
                 Text(lines[index].primary)

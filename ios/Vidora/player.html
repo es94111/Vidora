@@ -20,6 +20,84 @@
   var queue = [];
   var pendingSeekMs = null;
   var lastReportedMs = -1;
+  // One script-owned text track carries the subtitles chosen in the app. It
+  // stays hidden inline, where the app draws its own caption strip, and is
+  // shown in native fullscreen and Picture in Picture.
+  var captionTrack = video.addTextTrack("subtitles", "字幕", "");
+  captionTrack.mode = "hidden";
+  var frameMaxWidth = 640;
+  var frameMaxChars = 400000;
+  var frameWaitMs = 5000;
+
+  function presentationMode() {
+    if (video.webkitPresentationMode) return video.webkitPresentationMode;
+    return video.webkitDisplayingFullscreen ? "fullscreen" : "inline";
+  }
+
+  function showCaptions(showing) {
+    captionTrack.mode = showing ? "showing" : "hidden";
+  }
+
+  function syncCaptionVisibility() {
+    showCaptions(presentationMode() !== "inline");
+  }
+
+  function setCaptions(list) {
+    // A disabled track hides its cue list, so open it long enough to clear.
+    var previous = captionTrack.mode;
+    if (previous === "disabled") captionTrack.mode = "hidden";
+    var existing = captionTrack.cues ? Array.prototype.slice.call(captionTrack.cues) : [];
+    existing.forEach(function (cue) { captionTrack.removeCue(cue); });
+    list.forEach(function (item) {
+      captionTrack.addCue(new VTTCue(item.start / 1000, item.end / 1000, item.text));
+    });
+    if (previous === "disabled") captionTrack.mode = "disabled";
+  }
+
+  function frameReady() {
+    return video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0 && !video.error;
+  }
+
+  function waitForFrame() {
+    return new Promise(function (resolve, reject) {
+      var events = ["loadeddata", "canplay", "seeked", "timeupdate", "playing"];
+      var preload = video.preload;
+      var settled = false;
+      var timeout = null;
+      function finish(error) {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeout);
+        events.forEach(function (name) { video.removeEventListener(name, check); });
+        video.removeEventListener("error", fail);
+        if (video.preload === "auto") video.preload = preload;
+        if (error) { reject(error); } else { resolve(); }
+      }
+      function fail() { finish(new Error("影片畫面無法載入")); }
+      function check() {
+        if (video.error) { fail(); } else if (frameReady()) { finish(); }
+      }
+      timeout = setTimeout(function () { finish(new Error("等待影片畫面逾時")); }, frameWaitMs);
+      events.forEach(function (name) { video.addEventListener(name, check); });
+      video.addEventListener("error", fail);
+      check();
+      // A metadata-only preload may never decode a frame until asked.
+      if (!settled) video.preload = "auto";
+    });
+  }
+
+  function captureFrame() {
+    var scale = Math.min(1, frameMaxWidth / video.videoWidth);
+    var canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+    canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+    var ms = Math.max(0, Math.floor((video.currentTime || 0) * 1000));
+    canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
+    var dataUrl = canvas.toDataURL("image/jpeg", 0.7);
+    if (dataUrl.length > frameMaxChars) dataUrl = canvas.toDataURL("image/jpeg", 0.5);
+    if (dataUrl.indexOf("data:image/jpeg;base64,") !== 0) throw new Error("無法擷取影片畫面");
+    return { dataUrl: dataUrl, ms: ms };
+  }
 
   function playNext() {
     if (!queue.length) {
@@ -37,6 +115,7 @@
       video.currentTime = pendingSeekMs / 1000;
       pendingSeekMs = null;
     }
+    syncCaptionVisibility();
     post({ type: "loaded" });
   });
   video.addEventListener("timeupdate", function () {
@@ -52,6 +131,11 @@
   });
   video.addEventListener("playing", function () { post({ type: "state", playing: true }); });
   video.addEventListener("pause", function () { post({ type: "state", playing: false }); });
+  video.addEventListener("webkitbeginfullscreen", function () { showCaptions(true); });
+  video.addEventListener("webkitendfullscreen", function () {
+    showCaptions(video.webkitPresentationMode === "picture-in-picture");
+  });
+  video.addEventListener("webkitpresentationmodechanged", syncCaptionVisibility);
 
   window.vidoraPlayer = {
     load: function (sources, startMs) {
@@ -67,7 +151,14 @@
       }
       if (play) { video.play().catch(function () {}); }
     },
-    pause: function () { video.pause(); }
+    pause: function () { video.pause(); },
+    setCaptions: setCaptions,
+    capture: function () {
+      if (frameReady()) {
+        try { return Promise.resolve(captureFrame()); } catch (error) { return Promise.reject(error); }
+      }
+      return waitForFrame().then(captureFrame);
+    }
   };
 
   post({ type: "ready", webm: video.canPlayType('video/webm; codecs="vp9, opus"') !== "" });

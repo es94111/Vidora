@@ -80,6 +80,38 @@ struct DecodingTests {
         #expect(chapters.chapters.first?.points == ["介紹"])
         let config = try decode(AppConfig.self, #"{"version":"1.87.0","ai_available":true,"transcription_available":true,"push_available":true}"#)
         #expect(config.canPush && config.canUseAI && config.canTranscribe)
+        #expect(!config.canAttachFrame)
+        let vision = try decode(AppConfig.self, #"{"ai_available":true,"vision_available":true}"#)
+        #expect(vision.visionAvailable == true)
+        #expect(vision.canAttachFrame)
+        let visionWithoutAI = try decode(AppConfig.self, #"{"ai_available":false,"vision_available":true}"#)
+        #expect(!visionWithoutAI.canAttachFrame)
+    }
+
+    @Test func readsTheFrameAQuestionCarried() throws {
+        let history = try decode(ChatHistory.self, """
+        {"messages":[
+         {"id":1,"role":"user","content":"jpeg","context":{"frame_thumbnail":"data:image/jpeg;base64,/9j/4AAQSkZJRg==","frame_attachment":true}},
+         {"id":2,"role":"user","content":"png","context":{"frame_thumbnail":"data:image/png;base64,iVBORw0KGgo="}},
+         {"id":3,"role":"user","content":"gif","context":{"frame_thumbnail":"data:image/gif;base64,R0lGODlh"}},
+         {"id":4,"role":"user","content":"remote","context":{"frame_thumbnail":"https://example.com/frame.jpg"}},
+         {"id":5,"role":"user","content":"broken","context":{"frame_thumbnail":"data:image/jpeg;base64,***"}},
+         {"id":6,"role":"user","content":"number","context":{"frame_thumbnail":7}},
+         {"id":7,"role":"user","content":"empty","context":{}},
+         {"id":8,"role":"assistant","content":"none"}
+        ]}
+        """)
+        let frames = history.messages.map(\.frameImage)
+        #expect(frames[0] == Data(base64Encoded: "/9j/4AAQSkZJRg=="))
+        #expect(frames[1] == Data(base64Encoded: "iVBORw0KGgo="))
+        #expect(frames[2...].allSatisfy { $0 == nil })
+        #expect(history.messages.map(\.content) == ["jpeg", "png", "gif", "remote", "broken", "number", "empty", "none"])
+    }
+
+    @Test func acceptsOnlyJPEGFramesFromThePlayer() {
+        #expect(FrameImage.data(fromDataURL: "data:image/jpeg;base64,/9j/4AAQSkZJRg==", allowPNG: false) != nil)
+        #expect(FrameImage.data(fromDataURL: "data:image/png;base64,iVBORw0KGgo=", allowPNG: false) == nil)
+        #expect(FrameImage.data(fromDataURL: "data:image/jpeg;base64,", allowPNG: false) == nil)
     }
 
     @Test func turnsErrorEnvelopesIntoMessages() {

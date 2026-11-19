@@ -40,10 +40,13 @@ struct SessionInfo: Decodable, Sendable {
 struct AppConfig: Decodable, Sendable, Equatable {
     var version: String?
     var aiAvailable: Bool?
+    var visionAvailable: Bool?
     var transcriptionAvailable: Bool?
     var pushAvailable: Bool?
 
     var canUseAI: Bool { aiAvailable ?? false }
+    /// Ask AI can carry a video frame only when the model reads pictures.
+    var canAttachFrame: Bool { canUseAI && (visionAvailable ?? false) }
     var canTranscribe: Bool { transcriptionAvailable ?? false }
     var canPush: Bool { pushAvailable ?? false }
 }
@@ -393,8 +396,21 @@ struct ChatMessage: Decodable, Sendable, Identifiable, Hashable {
     let content: String
     let sources: [ChatSource]
     let webSources: [WebSource]
+    /// The video frame a question carried, from `context.frame_thumbnail`.
+    let frameImage: Data?
 
-    private enum CodingKeys: String, CodingKey { case id, role, content, sources, webSources }
+    private enum CodingKeys: String, CodingKey { case id, role, content, sources, webSources, context }
+
+    private struct Context: Decodable {
+        let frameThumbnail: String?
+
+        private enum CodingKeys: String, CodingKey { case frameThumbnail }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            frameThumbnail = try? container.decodeIfPresent(String.self, forKey: .frameThumbnail)
+        }
+    }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -403,14 +419,18 @@ struct ChatMessage: Decodable, Sendable, Identifiable, Hashable {
         content = (try? container.decodeIfPresent(String.self, forKey: .content)) ?? ""
         sources = ((try? container.decodeIfPresent([ChatSource].self, forKey: .sources)) ?? nil) ?? []
         webSources = ((try? container.decodeIfPresent([WebSource].self, forKey: .webSources)) ?? nil) ?? []
+        let context = (try? container.decodeIfPresent(Context.self, forKey: .context)) ?? nil
+        frameImage = context?.frameThumbnail.flatMap { FrameImage.data(fromDataURL: $0) }
     }
 
-    init(id: String, role: String, content: String, sources: [ChatSource] = [], webSources: [WebSource] = []) {
+    init(id: String, role: String, content: String, sources: [ChatSource] = [], webSources: [WebSource] = [],
+         frameImage: Data? = nil) {
         self.id = id
         self.role = role
         self.content = content
         self.sources = sources
         self.webSources = webSources
+        self.frameImage = frameImage
     }
 
     var isUser: Bool { role == "user" }

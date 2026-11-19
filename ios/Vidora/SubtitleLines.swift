@@ -98,3 +98,32 @@ enum SubtitleLines {
         return candidate
     }
 }
+
+/// One cue of the player's native text track, already escaped for WebVTT.
+struct CaptionCue: Equatable, Sendable {
+    let startMs: Int
+    let endMs: Int
+    let text: String
+}
+
+/// Turns the subtitle lines on screen into the text track native fullscreen
+/// and Picture in Picture show.
+enum CaptionTrack {
+    static func cues(lines: [SubtitleLine]) -> [CaptionCue] {
+        lines.compactMap { line in
+            guard line.endMs > line.startMs else { return nil }
+            let parts = [line.primary, line.secondary ?? ""]
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            guard !parts.isEmpty else { return nil }
+            return CaptionCue(startMs: line.startMs, endMs: line.endMs, text: escape(parts.joined(separator: "\n")))
+        }
+    }
+
+    /// WebVTT cue text reads `&`, `<` and `>` as markup.
+    static func escape(_ text: String) -> String {
+        text.replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+    }
+}

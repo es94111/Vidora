@@ -38,14 +38,18 @@ struct AskView: View {
                                     .id(message.id)
                             }
                             if let pending = model.pendingQuestion {
-                                ChatBubble(message: ChatMessage(id: "pending", role: "user", content: pending)) { _ in }
+                                ChatBubble(message: ChatMessage(id: "pending", role: "user", content: pending,
+                                                                frameImage: model.pendingFrame)) { _ in }
                                 HStack(spacing: 8) {
                                     ProgressView()
-                                    Text("AI 正在回答…").foregroundStyle(.secondary)
+                                    Text(model.capturingFrame ? "正在擷取畫面…" : "AI 正在回答…").foregroundStyle(.secondary)
                                     Button("停止") { Task { await model.stopAsking(app: app) } }
                                         .buttonStyle(.bordered)
                                 }
                                 .id("thinking")
+                            }
+                            if let notice = model.askNotice {
+                                Text(notice).font(.footnote).foregroundStyle(.secondary)
                             }
                             if let error = model.askError {
                                 Text(error).font(.callout).foregroundStyle(.red)
@@ -69,14 +73,28 @@ struct AskView: View {
         }
     }
 
+    /// The frame toggle works only for a model that reads pictures and a
+    /// video that is ready to give one.
+    private var frameAvailable: Bool {
+        app.config.canAttachFrame && model.detail?.hasMedia == true && model.player.state == .ready
+    }
+
     private var inputBar: some View {
-        HStack(alignment: .bottom, spacing: 8) {
+        let attachFrame = model.includeFrame && frameAvailable
+        return HStack(alignment: .bottom, spacing: 8) {
             Menu {
                 Button("清除對話", systemImage: "trash", role: .destructive) { confirmClear = true }
                     .disabled(model.chat.isEmpty)
             } label: {
                 Image(systemName: "ellipsis.circle").font(.title3)
             }
+            Toggle(isOn: Bindable(model).includeFrame) {
+                Label("附上目前畫面", systemImage: attachFrame ? "camera.fill" : "camera")
+            }
+            .toggleStyle(.button)
+            .labelStyle(.iconOnly)
+            .disabled(!frameAvailable)
+            .accessibilityLabel("附上目前畫面")
             TextField("在 \(TimeFormat.clock(model.player.currentMs)) 提問…", text: $question, axis: .vertical)
                 .lineLimit(1...5)
                 .textFieldStyle(.roundedBorder)
@@ -85,7 +103,10 @@ struct AskView: View {
                 let text = question
                 question = ""
                 focused = false
-                Task { await model.ask(text, app: app) }
+                Task {
+                    let answered = await model.ask(text, includeFrame: attachFrame, app: app)
+                    if !answered && question.isEmpty { question = text }
+                }
             } label: {
                 Image(systemName: "arrow.up.circle.fill").font(.title2)
             }
@@ -106,9 +127,14 @@ struct ChatBubble: View {
         if message.isUser {
             HStack {
                 Spacer(minLength: 40)
-                Text(message.content)
-                    .padding(10)
-                    .background(Color.accentColor.opacity(0.15), in: RoundedRectangle(cornerRadius: 12))
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(message.content)
+                    if let frame = message.frameImage {
+                        FrameThumbnail(data: frame)
+                    }
+                }
+                .padding(10)
+                .background(Color.accentColor.opacity(0.15), in: RoundedRectangle(cornerRadius: 12))
             }
         } else {
             VStack(alignment: .leading, spacing: 10) {
@@ -147,6 +173,68 @@ struct ChatBubble: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+/// The video frame a question carried. Tapping it opens the full picture.
+struct FrameThumbnail: View {
+    let data: Data
+    @State private var image: UIImage?
+    @State private var showFull = false
+
+    var body: some View {
+        Group {
+            if let image {
+                Button {
+                    showFull = true
+                } label: {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(maxWidth: 160)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("提問當下的影片畫面")
+            } else {
+                RoundedRectangle(cornerRadius: 8)
+                    .fill(Color.secondary.opacity(0.15))
+                    .frame(width: 160, height: 90)
+            }
+        }
+        .task {
+            let decoded = UIImage(data: data)
+            image = await decoded?.byPreparingForDisplay() ?? decoded
+        }
+        .fullScreenCover(isPresented: $showFull) {
+            if let image { FrameViewer(image: image) }
+        }
+    }
+}
+
+struct FrameViewer: View {
+    let image: UIImage
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            Color.black.ignoresSafeArea()
+            Image(uiImage: image)
+                .resizable()
+                .scaledToFit()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .accessibilityLabel("提問當下的影片畫面")
+            Button {
+                dismiss()
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.title)
+                    .symbolRenderingMode(.hierarchical)
+                    .foregroundStyle(.white)
+            }
+            .padding()
+            .accessibilityLabel("關閉")
         }
     }
 }
