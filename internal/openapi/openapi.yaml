@@ -1,7 +1,7 @@
 openapi: "3.2.1"
 info:
   title: Vidora API
-  version: 1.85.1
+  version: 1.86.0
   description: |
     Vidora 影片媒體平台的 HTTP API 描述文件（OpenAPI Specification v3.2.1）。
     本文件是 API 形狀的單一事實來源，隨部署於 `GET /openapi.yaml` 公開提供，
