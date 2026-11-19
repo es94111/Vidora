@@ -52,3 +52,15 @@ enum SharedLink {
         return hasList && hasVideo
     }
 }
+
+enum FrameImage {
+    /// The bytes of a `data:image/jpeg;base64,…` (or PNG) URL. Anything else —
+    /// a remote address, another image type or broken base64 — is nil.
+    static func data(fromDataURL text: String, allowPNG: Bool = true) -> Data? {
+        let prefixes = allowPNG ? ["data:image/jpeg;base64,", "data:image/png;base64,"] : ["data:image/jpeg;base64,"]
+        guard let prefix = prefixes.first(where: text.hasPrefix) else { return nil }
+        let encoded = text.dropFirst(prefix.count)
+        guard !encoded.isEmpty, let data = Data(base64Encoded: String(encoded)), !data.isEmpty else { return nil }
+        return data
+    }
+}

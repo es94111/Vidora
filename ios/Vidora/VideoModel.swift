@@ -15,11 +15,18 @@ final class VideoModel {
     private(set) var chatLoaded = false
     private(set) var askingGenerationID: String?
     private(set) var pendingQuestion: String?
+    private(set) var pendingFrame: Data?
+    private(set) var capturingFrame = false
     private(set) var isLoading = false
     private(set) var preparingWebM = false
+    var captionMode: CaptionMode = .bilingual {
+        didSet { syncCaptions() }
+    }
+    var includeFrame = true
     var error: String?
     var notice: String?
     var askError: String?
+    var askNotice: String?
     var preview: TranslationPreview?
     let player = PlayerController()
 
@@ -27,6 +34,7 @@ final class VideoModel {
     @ObservationIgnored private var webmTask: Task<Void, Never>?
     @ObservationIgnored private var playerLoaded = false
     @ObservationIgnored private var lastReportedJobID: String?
+    @ObservationIgnored private var stopRequested = false
 
     init(route: VideoRoute) {
         videoID = route.id
@@ -57,6 +65,7 @@ final class VideoModel {
     private func apply(_ loaded: VideoDetail, app: AppModel) {
         detail = loaded
         title = loaded.displayTitle
+        syncCaptions()
         if loaded.hasMedia && !playerLoaded {
             playerLoaded = true
             Task {
@@ -109,6 +118,13 @@ final class VideoModel {
 
     func seek(to milliseconds: Int) {
         player.seek(to: milliseconds)
+    }
+
+    /// Keeps the native fullscreen captions on the subtitles chosen here.
+    private func syncCaptions() {
+        let lines = SubtitleLines.build(
+            segments: detail?.segments ?? [], cues: detail?.translationCues ?? [], mode: captionMode)
+        player.setCaptions(CaptionTrack.cues(lines: lines))
     }
 
     // MARK: Jobs
@@ -247,40 +263,71 @@ final class VideoModel {
         }
     }
 
-    func ask(_ question: String, app: AppModel) async {
+    /// Asks one question, optionally with the frame on screen when it is sent.
+    /// Returns false when nothing was answered, so the question can be kept.
+    func ask(_ question: String, includeFrame: Bool, app: AppModel) async -> Bool {
         let trimmed = question.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, askingGenerationID == nil else { return }
+        guard !trimmed.isEmpty, askingGenerationID == nil else { return false }
         let generationID = UUID().uuidString.lowercased()
         askingGenerationID = generationID
         pendingQuestion = trimmed
+        pendingFrame = nil
         askError = nil
+        askNotice = nil
+        stopRequested = false
         let history = chat.map { ChatTurn(role: $0.role, content: $0.content) }
         defer {
             askingGenerationID = nil
             pendingQuestion = nil
+            pendingFrame = nil
+            capturingFrame = false
+        }
+        var snapshotMs = player.currentMs
+        var frame: CapturedFrame?
+        if includeFrame {
+            capturingFrame = true
+            frame = try? await player.captureFrame()
+            capturingFrame = false
+            if stopRequested {
+                askError = "已停止生成。"
+                return false
+            }
+            guard let frame else {
+                askError = "無法擷取目前畫面，問題尚未送出。請等影片載入完成後重試，或關閉「附上目前畫面」。"
+                return false
+            }
+            snapshotMs = frame.ms
+            pendingFrame = frame.image
         }
         do {
             let response = try await app.client.ask(
-                videoID: videoID, question: trimmed, snapshotMs: player.currentMs,
+                videoID: videoID, question: trimmed, snapshotMs: snapshotMs, frameDataURL: frame?.dataURL ?? "",
                 history: history, generationID: generationID)
             if response.cancelled == true {
                 askError = response.notice ?? "已停止生成。"
-                return
+                return false
             }
             if let saved = response.messages, !saved.isEmpty {
                 chat.append(contentsOf: saved)
             } else {
-                chat.append(ChatMessage(id: UUID().uuidString, role: "user", content: trimmed))
+                chat.append(ChatMessage(id: UUID().uuidString, role: "user", content: trimmed, frameImage: frame?.image))
                 chat.append(ChatMessage(id: UUID().uuidString, role: "assistant", content: response.answer ?? "",
                                         sources: response.sources ?? [], webSources: response.webSources ?? []))
             }
+            let notice = response.notice?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            askNotice = notice.isEmpty ? nil : notice
+            return true
         } catch {
             askError = app.message(for: error)
+            return false
         }
     }
 
     func stopAsking(app: AppModel) async {
         guard let generationID = askingGenerationID else { return }
+        stopRequested = true
+        // A question still waiting for its frame has not been sent yet.
+        guard !capturingFrame else { return }
         try? await app.client.cancelGeneration(generationID)
     }
 
@@ -288,6 +335,7 @@ final class VideoModel {
         do {
             try await app.client.clearChat(videoID: videoID)
             chat = []
+            askNotice = nil
         } catch {
             askError = app.message(for: error)
         }

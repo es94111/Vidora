@@ -204,10 +204,12 @@ extension APIClient {
         let _: EmptyResponse = try await send("DELETE", "/api/videos/\(videoID)/chat", body: nil as EmptyBody?)
     }
 
-    /// Answers can take minutes, so this request waits up to 300 seconds.
-    func ask(videoID: String, question: String, snapshotMs: Int, history: [ChatTurn], generationID: String) async throws -> AskResponse {
+    /// Answers can take minutes, so this request waits up to 300 seconds. An
+    /// empty `frameDataURL` asks without a picture.
+    func ask(videoID: String, question: String, snapshotMs: Int, frameDataURL: String, history: [ChatTurn],
+             generationID: String) async throws -> AskResponse {
         try await send("POST", "/api/videos/\(videoID)/ask", body: AskRequest(
-            question: question, frameDataUrl: "", googleSearch: false,
+            question: question, frameDataUrl: frameDataURL, googleSearch: false,
             snapshotTimeMs: max(0, snapshotMs), history: Array(history.suffix(10)), generationId: generationID),
             timeout: 300)
     }

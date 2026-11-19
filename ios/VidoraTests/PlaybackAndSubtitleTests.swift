@@ -62,6 +62,29 @@ struct SubtitleLineTests {
         #expect(SubtitleLines.activeIndex(in: lines, at: 2999) == 2)
         #expect(SubtitleLines.activeIndex(in: [], at: 10) == nil)
     }
+
+    @Test func buildsTheFullscreenCaptionTrack() {
+        let lines = SubtitleLines.build(segments: segments, cues: cues, mode: .bilingual)
+        #expect(CaptionTrack.cues(lines: lines) == [
+            CaptionCue(startMs: 0, endMs: 1000, text: "One\n一二"),
+            CaptionCue(startMs: 1000, endMs: 2000, text: "two"),
+            CaptionCue(startMs: 2500, endMs: 3000, text: "Three\n三"),
+        ])
+        let translation = SubtitleLines.build(segments: segments, cues: cues, mode: .translation)
+        #expect(CaptionTrack.cues(lines: translation).map(\.text) == ["一二", "三"])
+    }
+
+    @Test func escapesAndDropsUnusableCaptionCues() {
+        let lines = [
+            SubtitleLine(target: .segment("1"), startMs: 0, endMs: 1000, primary: "Tom & <b>Jerry</b>", secondary: " "),
+            SubtitleLine(target: .segment("2"), startMs: 1000, endMs: 2000, primary: "  ", secondary: nil),
+            SubtitleLine(target: .segment("3"), startMs: 3000, endMs: 3000, primary: "zero length", secondary: nil),
+            SubtitleLine(target: .segment("4"), startMs: 5000, endMs: 4000, primary: "backwards", secondary: nil),
+        ]
+        #expect(CaptionTrack.cues(lines: lines) == [
+            CaptionCue(startMs: 0, endMs: 1000, text: "Tom &amp; &lt;b&gt;Jerry&lt;/b&gt;"),
+        ])
+    }
 }
 
 struct TextHelperTests {
