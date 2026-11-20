@@ -541,37 +541,9 @@ func Generate(segments any, durationMs any, complete ai.CompleteFunc,
 	chunks := TranscriptChunks(cues, nil)
 	drafts := make([]Draft, 0, len(cues))
 	for index, chunk := range chunks {
-		messages := []ai.Message{
-			{Role: "system", Content: ChapterSystem},
-			{Role: "user", Content: transcriptPrompt(chunk)},
-		}
-		var current []Draft
-		for attempt := 0; ; attempt++ {
-			if err := runCheck(check); err != nil {
-				return nil, err
-			}
-			raw, err := complete(messages, true)
-			if err != nil {
-				return nil, err
-			}
-			if err := runCheck(check); err != nil {
-				return nil, err
-			}
-			payload, err := parseJSON(raw)
-			if err == nil {
-				current, err = generationDrafts(payload, chunk)
-			}
-			if err == nil {
-				break
-			}
-			if attempt+1 >= generationAttempts {
-				return nil, err
-			}
-			// A corrective retry shows the model its rejected reply and the
-			// rule it broke, so the next answer fixes the shape.
-			messages = append(messages,
-				ai.Message{Role: "assistant", Content: clipReply(raw)},
-				ai.Message{Role: "user", Content: generationCorrection(err)})
+		current, err := generateChunk(chunk, complete, parseJSON, check)
+		if err != nil {
+			return nil, err
 		}
 		if len(drafts) > 0 {
 			merged, err := mergeAtBoundary(drafts, current, complete, parseJSON, check)
@@ -615,6 +587,86 @@ func Generate(segments any, durationMs any, complete ai.CompleteFunc,
 // generationAttempts bounds one chunk's model calls: the first answer plus
 // corrective retries for a reply that cannot be used.
 const generationAttempts = 3
+
+// SplitMinCues is the smallest chunk that is split in half after its replies
+// stayed unusable; each half then has at least four cues.
+const SplitMinCues = 8
+
+// GenerationError reports a transcript chunk whose replies stayed unusable
+// after every corrective retry and split. Its message is the last rule the
+// reply broke, unchanged; Unwrap keeps that rule's own error type.
+type GenerationError struct {
+	Err error
+}
+
+func (e *GenerationError) Error() string { return e.Err.Error() }
+
+func (e *GenerationError) Unwrap() error { return e.Err }
+
+// generateChunk drafts one chunk's chapters. A chunk of at least SplitMinCues
+// cues the model keeps answering unusably is split in half and each half is
+// drafted on its own — a shorter transcript is easier to cover cue by cue —
+// then the two halves are offered to the same boundary merge as two chunks.
+func generateChunk(chunk []Cue, complete ai.CompleteFunc, parseJSON func(string) (any, error),
+	check func() error) ([]Draft, error) {
+	drafts, err := draftChunk(chunk, complete, parseJSON, check)
+	var generation *GenerationError
+	if err == nil || !errors.As(err, &generation) || len(chunk) < SplitMinCues {
+		return drafts, err
+	}
+	middle := len(chunk) / 2
+	left, err := generateChunk(chunk[:middle], complete, parseJSON, check)
+	if err != nil {
+		return nil, err
+	}
+	right, err := generateChunk(chunk[middle:], complete, parseJSON, check)
+	if err != nil {
+		return nil, err
+	}
+	right, err = mergeAtBoundary(left, right, complete, parseJSON, check)
+	if err != nil {
+		return nil, err
+	}
+	return append(left, right...), nil
+}
+
+// draftChunk asks for one chunk's chapters, retrying an unusable reply with
+// the rule it broke at most generationAttempts times in all.
+func draftChunk(chunk []Cue, complete ai.CompleteFunc, parseJSON func(string) (any, error),
+	check func() error) ([]Draft, error) {
+	messages := []ai.Message{
+		{Role: "system", Content: ChapterSystem},
+		{Role: "user", Content: transcriptPrompt(chunk)},
+	}
+	for attempt := 0; ; attempt++ {
+		if err := runCheck(check); err != nil {
+			return nil, err
+		}
+		raw, err := complete(messages, true)
+		if err != nil {
+			return nil, err
+		}
+		if err := runCheck(check); err != nil {
+			return nil, err
+		}
+		payload, err := parseJSON(raw)
+		var current []Draft
+		if err == nil {
+			current, err = generationDrafts(payload, chunk)
+		}
+		if err == nil {
+			return current, nil
+		}
+		if attempt+1 >= generationAttempts {
+			return nil, &GenerationError{Err: err}
+		}
+		// A corrective retry shows the model its rejected reply and the rule
+		// it broke, so the next answer fixes the shape.
+		messages = append(messages,
+			ai.Message{Role: "assistant", Content: clipReply(raw)},
+			ai.Message{Role: "user", Content: generationCorrection(err)})
+	}
+}
 
 // generationDrafts parses one chunk's reply, repairing the mechanical
 // deviations models actually make and handing the result to the same strict
@@ -672,7 +724,12 @@ func mergeAtBoundary(drafts []Draft, current []Draft, complete ai.CompleteFunc,
 		{Role: "user", Content: boundaryPrompt(drafts[len(drafts)-1], current[0])},
 	}, true)
 	if err != nil {
-		return nil, err
+		if checkErr := runCheck(check); checkErr != nil {
+			return nil, checkErr
+		}
+		// The merge only tidies a transport boundary: an unanswered decision
+		// keeps the two chapters apart, like an unreadable one.
+		return current, nil
 	}
 	if err := runCheck(check); err != nil {
 		return nil, err

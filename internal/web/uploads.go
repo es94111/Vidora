@@ -385,7 +385,7 @@ func (s *Server) apiCancelUpload(w http.ResponseWriter, r *http.Request, videoID
 func (s *Server) finalizeUpload(r *http.Request, videoID, owner, temporary, filename, mediaType string, query url.Values) (map[string]any, map[string]any, error) {
 	ctx := r.Context()
 	autoProcess := firstQueryValue(query, "auto_process") == "1" || firstQueryValue(query, "auto_process") == "true"
-	if autoProcess && (!s.transcriptionAvailable || !s.chatAvailable()) {
+	if autoProcess && !s.autoProcessReady(ctx) {
 		autoProcess = false
 	}
 	var selection map[string]any
@@ -547,9 +547,41 @@ func firstQueryValue(query url.Values, name string) string {
 // chatAvailable reports whether a chat provider is configured, which is what
 // auto_process needs before it can queue a pipeline.
 func (s *Server) chatAvailable() bool {
-	provider, err := s.chatProvider(context.Background())
+	return s.chatReady(context.Background())
+}
+
+// chatReady is chatAvailable for a request: the live provider chain, so a
+// service saved in the administrator interface counts as soon as it is saved.
+func (s *Server) chatReady(ctx context.Context) bool {
+	provider, err := s.chatProvider(ctx)
 	if err != nil {
 		return false
 	}
 	return ai.HasAPIKey(provider)
+}
+
+// transcriptionReady reports whether speech can be transcribed now. The
+// startup flag only sees the environment; a transcription service saved later
+// in the administrator interface is found through the live provider chain.
+func (s *Server) transcriptionReady(ctx context.Context) bool {
+	if s.transcriptionAvailable {
+		return true
+	}
+	provider, err := s.transcriptionProvider(ctx)
+	if err != nil {
+		return false
+	}
+	return ai.HasAPIKey(provider)
+}
+
+// aiReady is the published ai_available: the startup flag or a chat service
+// configured since.
+func (s *Server) aiReady(ctx context.Context) bool {
+	return s.aiAvailable || s.chatReady(ctx)
+}
+
+// autoProcessReady reports whether an upload or URL import can queue the
+// whole pipeline (transcription, translation, chapters and summary) at once.
+func (s *Server) autoProcessReady(ctx context.Context) bool {
+	return s.transcriptionReady(ctx) && s.chatReady(ctx)
 }

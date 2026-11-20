@@ -263,12 +263,15 @@ func (s *Store) ListChapterRevisions(ctx context.Context, videoID string, owner 
 // chapterPublishKinds are the job kinds allowed to publish chapters.
 var chapterPublishKinds = map[string]bool{"chapters": true, "pipeline": true, "transcribe": true}
 
-// PublishChapters saves a generated set and completes the job under one write
-// lock, so a stop, a source edit or a manual save cannot win afterwards. It
-// returns the saved payload and the finished job row.
+// PublishChapters saves a generated set under one write lock, so a stop, a
+// source edit or a manual save cannot win afterwards. A chapters job is
+// completed in the same transaction. An automatic one (pipeline, transcribe)
+// only records the result in its checkpoint and stays running under its
+// lease: later stages still run, and the worker finishes it the usual way.
+// It returns the saved payload and the job row as written.
 func (s *Store) PublishChapters(ctx context.Context, jobID, leaseOwner string,
 	values []chapters.Chapter, model string) (map[string]any, map[string]any, error) {
-	var result, finished map[string]any
+	var result, written map[string]any
 	err := s.tx(ctx, func(tx *sql.Tx) error {
 		job, err := txRow(ctx, tx, "SELECT * FROM processing_jobs WHERE id = ?", jobID)
 		if err != nil {
@@ -343,15 +346,18 @@ func (s *Store) PublishChapters(ctx context.Context, jobID, leaseOwner string,
 		if err != nil {
 			return err
 		}
-		step := "小節已儲存"
 		if automatic {
-			step = "處理完成"
-		}
-		if _, err := tx.ExecContext(ctx,
+			if _, err := tx.ExecContext(ctx,
+				"UPDATE processing_jobs SET step = ?, checkpoint_json = ?, updated_at = ? WHERE id = ?",
+				"小節已儲存", string(encoded), now, jobID,
+			); err != nil {
+				return err
+			}
+		} else if _, err := tx.ExecContext(ctx,
 			"UPDATE processing_jobs SET status = 'completed', step = ?, progress = 100, "+
 				"checkpoint_json = ?, lease_owner = '', lease_expires_at = NULL, error = '', "+
 				"updated_at = ?, finished_at = ? WHERE id = ?",
-			step, string(encoded), now, now, jobID,
+			"小節已儲存", string(encoded), now, now, jobID,
 		); err != nil {
 			return err
 		}
@@ -359,11 +365,11 @@ func (s *Store) PublishChapters(ctx context.Context, jobID, leaseOwner string,
 		if err != nil {
 			return err
 		}
-		finished = JobPayload(row)
+		written = JobPayload(row)
 		return nil
 	})
 	if err != nil {
 		return nil, nil, err
 	}
-	return result, finished, nil
+	return result, written, nil
 }

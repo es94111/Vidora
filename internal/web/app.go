@@ -573,7 +573,7 @@ func (s *Server) sessionPayload(r *http.Request) (map[string]any, error) {
 		"membership_role":         productRole,
 		"google_search_available": webSearchAvailable,
 		"web_search_available":    webSearchAvailable,
-		"ai_available":            s.aiAvailable,
+		"ai_available":            s.aiReady(r.Context()),
 	}
 	if session == nil {
 		return payload, nil
@@ -814,9 +814,9 @@ func (s *Server) apiConfig(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"version":                 s.version,
 		"build_commit":            s.build.BuildCommit,
-		"ai_available":            s.aiAvailable,
+		"ai_available":            s.aiReady(r.Context()),
 		"vision_available":        s.visionAvailable,
-		"transcription_available": s.transcriptionAvailable,
+		"transcription_available": s.transcriptionReady(r.Context()),
 		"google_search_available": webSearchAvailable,
 		"web_search_available":    webSearchAvailable,
 		"search":                  searchStatus,

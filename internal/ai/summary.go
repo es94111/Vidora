@@ -34,6 +34,32 @@ var readingAssetKeys = []string{
 // complete summary whose format was unusable.
 const summaryRepairAttempts = 2
 
+// summaryReplyAttempts bounds one summary request — a transcript part or the
+// six reading bodies — the first answer plus corrective retries for a reply
+// that cannot be read at all.
+const summaryReplyAttempts = 3
+
+// summaryReplyEchoLimit bounds the rejected reply echoed inside a corrective
+// retry.
+const summaryReplyEchoLimit = 4000
+
+// summaryCorrection is the corrective turn after an unusable summary reply: it
+// names the rule the reply broke, so the next answer fixes the shape.
+func summaryCorrection(reason string) string {
+	return "上一則輸出未通過檢查，未儲存：" + reason + "\n請依原本的要求重新輸出完整結果。" + JSONReplyRules
+}
+
+// withSummaryCorrection appends the rejected reply and the rule it broke.
+func withSummaryCorrection(messages []Message, raw, reason string) []Message {
+	echo := raw
+	if runes := []rune(raw); len(runes) > summaryReplyEchoLimit {
+		echo = string(runes[:summaryReplyEchoLimit])
+	}
+	return append(messages,
+		Message{Role: "assistant", Content: echo},
+		Message{Role: "user", Content: summaryCorrection(reason)})
+}
+
 // readingAssetSystemPrompt frames both the first reading-asset request and any
 // repair request, so a repaired body is written under the same instructions.
 const readingAssetSystemPrompt = "你是影片學習編輯。根據提供的逐字稿產生可讀、忠於原文的閱讀材料。" +
@@ -191,15 +217,29 @@ func SummariseChunks(complete CompleteFunc, chunks [][]string, onProgress func(d
 		if onProgress != nil {
 			onProgress(position, total)
 		}
-		raw, err := complete([]Message{
+		summary, err := summariseChunk(complete, []Message{
 			{Role: "system", Content: "你是影片學習編輯。以下是一段逐字稿分段，請只根據內容整理重點。" +
 				"不可補造沒有出現的事實，並保留可回查的時間標記。" + JSONReplyRules},
 			{Role: "user", Content: "回傳兩個欄位：points（3 到 8 條重點字串，每條含時間標記）與 " +
 				"quotes（最多 5 條，物件陣列，欄位 time 與 text，text 須為逐字稿原文）。" +
 				fmt.Sprintf("\n\n分段 %d／%d：\n", position, total) + strings.Join(chunk, "\n")},
-		}, true)
+		}, position, total)
 		if err != nil {
-			return nil, fmt.Errorf("第 %d／%d 段摘要失敗：%v", position, total, err)
+			return nil, err
+		}
+		summaries = append(summaries, summary)
+	}
+	return summaries, nil
+}
+
+// summariseChunk asks for one part's points and quotes, retrying an unusable
+// reply with the rule it broke at most summaryReplyAttempts times in all. A
+// failed call keeps its own error type behind the part's message.
+func summariseChunk(complete CompleteFunc, messages []Message, position, total int) (ChunkSummary, error) {
+	for attempt := 1; ; attempt++ {
+		raw, err := complete(messages, true)
+		if err != nil {
+			return ChunkSummary{}, fmt.Errorf("第 %d／%d 段摘要失敗：%w", position, total, err)
 		}
 		parsed, parseErr := ParseJSONReply(raw)
 		var payload map[string]any
@@ -208,10 +248,16 @@ func SummariseChunks(complete CompleteFunc, chunks [][]string, onProgress func(d
 		}
 		if payload == nil {
 			message := pythonJSONDecodeError(raw)
+			reason := "回應不是有效 JSON"
 			if parseErr == nil {
 				message = fmt.Sprintf("'%s' object has no attribute 'get'", pythonTypeName(parsed))
+				reason = "回應必須是單一 JSON 物件"
 			}
-			return nil, fmt.Errorf("第 %d／%d 段摘要失敗：%s", position, total, message)
+			if attempt >= summaryReplyAttempts {
+				return ChunkSummary{}, runtimeErrorf("第 %d／%d 段摘要失敗：%s", position, total, message)
+			}
+			messages = withSummaryCorrection(messages, raw, reason)
+			continue
 		}
 		points := []string{}
 		for _, item := range pyIterable(payload["points"]) {
@@ -232,11 +278,14 @@ func SummariseChunks(complete CompleteFunc, chunks [][]string, onProgress func(d
 			quotes = append(quotes, SummaryQuote{Time: pyStrip(textOf(fields["time"])), Text: text})
 		}
 		if len(points) == 0 && len(quotes) == 0 {
-			return nil, fmt.Errorf("第 %d／%d 段摘要沒有回傳可用的重點。", position, total)
+			if attempt >= summaryReplyAttempts {
+				return ChunkSummary{}, runtimeErrorf("第 %d／%d 段摘要沒有回傳可用的重點。", position, total)
+			}
+			messages = withSummaryCorrection(messages, raw, "points 與 quotes 都沒有可用內容")
+			continue
 		}
-		summaries = append(summaries, ChunkSummary{Index: position, Points: points, Quotes: quotes})
+		return ChunkSummary{Index: position, Points: points, Quotes: quotes}, nil
 	}
-	return summaries, nil
 }
 
 // RenderChunkSummaries renders the reduced parts as one block for the final pass.
@@ -610,7 +659,9 @@ func NormalizeReadingAsset(kind string, value any, allowLegacy bool) (string, bo
 }
 
 // GenerateReadingAssets produces the six reading bodies a viewer reads beside
-// the video. onProgress reports chunk summarising for long recordings. A
+// the video. onProgress reports chunk summarising for long recordings. A reply
+// that is not a JSON object or lacks one of the four short bodies is asked
+// again with the rule it broke, up to summaryReplyAttempts requests in all; a
 // complete summary the model formats badly is re-requested up to
 // summaryRepairAttempts times before the call fails.
 func GenerateReadingAssets(complete CompleteFunc, segments []map[string]any, onProgress func(done, total int)) (map[string]string, error) {
@@ -631,7 +682,7 @@ func GenerateReadingAssets(complete CompleteFunc, segments []map[string]any, onP
 		}
 		transcript = RenderChunkSummaries(summaries)
 	}
-	raw, err := complete([]Message{
+	messages := []Message{
 		{Role: "system", Content: readingAssetSystemPrompt},
 		{Role: "user", Content: "產生以下六個欄位：intro_original（一段原文簡介）、intro_zh（一段繁中簡介）、" +
 			"summary_original（原文精簡總結）、summary_zh（繁中精簡總結），以上四欄必須是非空字串。" +
@@ -640,17 +691,22 @@ func GenerateReadingAssets(complete CompleteFunc, segments []map[string]any, onP
 			"Action items／行動項目；章節重點與行動項目使用清單。不可回傳巢狀 JSON 物件作為完整總結，" +
 			"不可補造逐字稿沒有支持的事實。若沒有可核對的引述，明確寫出沒有提供引述。" +
 			"六欄都必須有內容。" + JSONReplyRules + "\n\n逐字稿或分段摘要：\n" + transcript},
-	}, true)
-	if err != nil {
-		return nil, err
 	}
-	parsed, err := ParseJSONReply(raw)
-	if err != nil {
-		return nil, runtimeErrorf("%v", err)
-	}
-	payload, ok := parsed.(map[string]any)
-	if !ok {
-		return nil, runtimeErrorf("'%s' object has no attribute 'get'", pythonTypeName(parsed))
+	var payload map[string]any
+	for attempt := 1; ; attempt++ {
+		raw, err := complete(messages, true)
+		if err != nil {
+			return nil, err
+		}
+		fields, reason, failure := readReadingAssets(raw)
+		if failure == nil {
+			payload = fields
+			break
+		}
+		if attempt >= summaryReplyAttempts {
+			return nil, failure
+		}
+		messages = withSummaryCorrection(messages, raw, reason)
 	}
 	result := map[string]string{}
 	var invalid []string
@@ -669,6 +725,31 @@ func GenerateReadingAssets(complete CompleteFunc, segments []map[string]any, onP
 		return result, nil
 	}
 	return repairFullSummaries(complete, transcript, payload, result, invalid)
+}
+
+// readReadingAssets checks a reading-asset reply: a JSON object whose four
+// short bodies are usable. It returns the object, or the rule the reply broke
+// (for the corrective retry) with the error the call fails with.
+func readReadingAssets(raw string) (map[string]any, string, error) {
+	parsed, err := ParseJSONReply(raw)
+	if err != nil {
+		return nil, "回應不是有效 JSON", runtimeErrorf("%v", err)
+	}
+	payload, ok := parsed.(map[string]any)
+	if !ok {
+		return nil, "回應必須是單一 JSON 物件",
+			runtimeErrorf("'%s' object has no attribute 'get'", pythonTypeName(parsed))
+	}
+	for _, key := range readingAssetKeys {
+		if isFullSummaryKey(key) {
+			continue
+		}
+		if _, ok := NormalizeReadingAsset(key, payload[key], false); !ok {
+			return nil, fmt.Sprintf("「%s」必須是非空字串", key),
+				readingAssetError(key, describeAsset(key, payload[key]))
+		}
+	}
+	return payload, "", nil
 }
 
 func readingAssetError(key, info string) error {

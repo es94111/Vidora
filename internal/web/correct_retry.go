@@ -86,3 +86,9 @@ func correctRetryMessage(batch, total, attempt, replyRunes int, err error) strin
 func correctSplitMessage(batch, total, leftSize, rightSize int) string {
 	return fmt.Sprintf("第 %d／%d 批校正回覆多次無法解析，將拆成前 %d 段與後 %d 段字幕分批重試。", batch, total, leftSize, rightSize)
 }
+
+// correctSkipMessage is the job-log line for a batch whose correction was
+// given up: its subtitles keep their current text and the job carries on.
+func correctSkipMessage(batch, total int, err error) string {
+	return fmt.Sprintf("第 %d／%d 批校正仍無法取得可用結果，保留這批原字幕並繼續。錯誤：%v", batch, total, err)
+}

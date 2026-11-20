@@ -539,7 +539,10 @@ func TestGenerateReadingAssetsRepairTransportErrorIsReturned(t *testing.T) {
 	repairExpectCalls(t, script, 2)
 }
 
-func TestGenerateReadingAssetsDoesNotRepairOtherFields(t *testing.T) {
+// A short body the reply left unusable is not patched by the full-summary
+// repair: the whole request is asked again with the rule it broke, and only a
+// reply that stays unusable after summaryReplyAttempts requests fails.
+func TestGenerateReadingAssetsRetriesUnusableShortFields(t *testing.T) {
 	cases := []struct {
 		name  string
 		value any
@@ -551,15 +554,82 @@ func TestGenerateReadingAssetsDoesNotRepairOtherFields(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, script, err := repairRun(repairReplyOf(t, repairFields(map[string]any{
+			bad := repairReplyOf(t, repairFields(map[string]any{
 				"intro_zh":              tc.value,
 				"summary_full_original": "沒有標題",
-			})))
+			}))
+			_, script, err := repairRun(bad, bad, bad)
 
-			repairExpectCalls(t, script, 1)
+			repairExpectCalls(t, script, 3)
 			plain := repairExpectPlainError(t, err, "摘要服務回傳的「intro_zh」格式不正確或內容不完整，請稍後重試。")
 			repairExpectContains(t, "detail", plain.Detail(), tc.want)
+			last := script.calls[2].messages
+			if len(last) != 6 || last[2].Role != "assistant" || last[2].Content != bad.body {
+				t.Fatalf("third call does not echo the rejected replies: %#v", last)
+			}
+			correction, _ := last[5].Content.(string)
+			repairExpectContains(t, "correction", correction, "未通過檢查", "「intro_zh」必須是非空字串")
 		})
+	}
+}
+
+func TestGenerateReadingAssetsRecoversAfterUnusableReply(t *testing.T) {
+	cases := []struct {
+		name   string
+		first  repairReply
+		reason string
+	}{
+		{name: "not json", first: repairReply{body: "抱歉，我無法處理這個請求。"}, reason: "回應不是有效 JSON"},
+		{name: "not an object", first: repairReply{body: `["x"]`}, reason: "回應必須是單一 JSON 物件"},
+		{name: "blank short field", reason: "「summary_zh」必須是非空字串"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			first := tc.first
+			if first.body == "" {
+				first = repairReplyOf(t, repairFields(map[string]any{"summary_zh": " "}))
+			}
+			result, script, err := repairRun(first, repairReplyOf(t, repairFields(nil)))
+			if err != nil {
+				t.Fatalf("GenerateReadingAssets() error = %v", err)
+			}
+			repairExpectCalls(t, script, 2)
+			if result["summary_zh"] != "摘要。" || result["summary_full_zh"] != repairValidChinese {
+				t.Fatalf("result = %v", result)
+			}
+			second := script.calls[1].messages
+			correction, _ := second[len(second)-1].Content.(string)
+			repairExpectContains(t, "correction", correction, tc.reason)
+		})
+	}
+}
+
+func TestSummariseChunksRetriesUnusablePart(t *testing.T) {
+	script := &repairScript{replies: []repairReply{
+		{body: "not json"},
+		{body: `{"points":[],"quotes":[]}`},
+		{body: `{"points":["[00:00:00] 重點"],"quotes":[]}`},
+	}}
+	summaries, err := ai.SummariseChunks(script.complete, [][]string{{"[00:00:00] a"}}, nil)
+	if err != nil {
+		t.Fatalf("SummariseChunks() error = %v", err)
+	}
+	repairExpectCalls(t, script, 3)
+	if len(summaries) != 1 || len(summaries[0].Points) != 1 {
+		t.Fatalf("summaries = %#v", summaries)
+	}
+}
+
+func TestSummariseChunksKeepsTheCallErrorType(t *testing.T) {
+	unavailable := &ai.PlainError{Message: "AI 服務回應 502；暫時無法使用。", Status: 502}
+	script := &repairScript{replies: []repairReply{{err: unavailable}}}
+	_, err := ai.SummariseChunks(script.complete, [][]string{{"[00:00:00] a"}}, nil)
+	var plain *ai.PlainError
+	if !errors.As(err, &plain) || plain.Status != 502 {
+		t.Fatalf("error = %#v, want the call's PlainError behind the part message", err)
+	}
+	if !strings.HasPrefix(err.Error(), "第 1／1 段摘要失敗：") {
+		t.Fatalf("message = %q", err.Error())
 	}
 }
 
