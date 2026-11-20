@@ -60,20 +60,63 @@ struct MobileTokenResponse: Decodable, Sendable {
 struct Folder: Decodable, Sendable, Identifiable, Hashable {
     let id: String
     let name: String
+    let archived: Bool
     let videoCount: Int?
 
-    private enum CodingKeys: String, CodingKey { case id, name, videoCount }
+    private enum CodingKeys: String, CodingKey { case id, name, archived, videoCount }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = container.flexibleString(.id) ?? ""
         name = (try? container.decodeIfPresent(String.self, forKey: .name)) ?? ""
+        if let flag = try? container.decodeIfPresent(Bool.self, forKey: .archived) {
+            archived = flag
+        } else {
+            archived = (container.flexibleInt(.archived) ?? 0) != 0
+        }
         videoCount = container.flexibleInt(.videoCount)
     }
+
+    init(id: String, name: String, archived: Bool = false, videoCount: Int? = nil) {
+        self.id = id
+        self.name = name
+        self.archived = archived
+        self.videoCount = videoCount
+    }
+
+    var displayName: String { name.isEmpty ? "未命名資料夾" : name }
 }
 
 struct FolderList: Decodable, Sendable {
     let folders: [Folder]
+}
+
+/// POST /api/folders and PUT /api/folders/{id}.
+struct FolderResponse: Decodable, Sendable {
+    let folder: Folder
+}
+
+extension Array where Element == Folder {
+    /// Folders in use, in the server's name order.
+    var activeFolders: [Folder] { filter { !$0.archived } }
+    var archivedFolders: [Folder] { filter(\.archived) }
+    /// What "全部影片" holds: every video in a folder that is still in use.
+    var activeVideoTotal: Int { activeFolders.reduce(0) { $0 + ($1.videoCount ?? 0) } }
+}
+
+/// Folder names as the server stores them: no surrounding whitespace and at
+/// most 120 characters, so the app never sends a name it would reject.
+enum FolderName {
+    static let maxLength = 120
+
+    static func clean(_ input: String) -> String {
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        let scalars = trimmed.unicodeScalars
+        guard scalars.count > maxLength else { return trimmed }
+        var limited = String.UnicodeScalarView()
+        limited.append(contentsOf: scalars.prefix(maxLength))
+        return String(limited).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
 }
 
 struct VideoSummary: Decodable, Sendable, Identifiable, Hashable {
@@ -84,9 +127,11 @@ struct VideoSummary: Decodable, Sendable, Identifiable, Hashable {
     let durationMs: Int?
     let segmentCount: Int?
     let sourceUrl: String?
+    let folderId: String?
+    let folderName: String?
 
     private enum CodingKeys: String, CodingKey {
-        case id, title, translatedTitle, hasMedia, durationMs, segmentCount, sourceUrl
+        case id, title, translatedTitle, hasMedia, durationMs, segmentCount, sourceUrl, folderId, folderName
     }
 
     init(from decoder: Decoder) throws {
@@ -98,9 +143,11 @@ struct VideoSummary: Decodable, Sendable, Identifiable, Hashable {
         durationMs = container.flexibleInt(.durationMs)
         segmentCount = container.flexibleInt(.segmentCount)
         sourceUrl = try? container.decodeIfPresent(String.self, forKey: .sourceUrl)
+        folderId = container.flexibleString(.folderId)
+        folderName = try? container.decodeIfPresent(String.self, forKey: .folderName)
     }
 
-    init(id: String, title: String) {
+    init(id: String, title: String, folderId: String? = nil, folderName: String? = nil) {
         self.id = id
         self.title = title
         translatedTitle = nil
@@ -108,6 +155,8 @@ struct VideoSummary: Decodable, Sendable, Identifiable, Hashable {
         durationMs = nil
         segmentCount = nil
         sourceUrl = nil
+        self.folderId = folderId
+        self.folderName = folderName
     }
 
     var displayTitle: String { title.isEmpty ? "未命名影片" : title }
@@ -116,6 +165,56 @@ struct VideoSummary: Decodable, Sendable, Identifiable, Hashable {
 struct VideoPage: Decodable, Sendable {
     let videos: [VideoSummary]
     let total: Int?
+}
+
+/// GET /api/folders/{id}/order: the folder's whole manual order and the
+/// revision a new order must be saved against.
+struct FolderOrder: Decodable, Sendable {
+    let revision: Int
+    let videos: [VideoSummary]
+
+    private enum CodingKeys: String, CodingKey { case revision, videos }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        revision = container.flexibleInt(.revision) ?? 0
+        videos = ((try? container.decodeIfPresent([VideoSummary].self, forKey: .videos)) ?? nil) ?? []
+    }
+}
+
+/// PUT /api/folders/{id}/order answers with the reordered folder.
+struct VideoList: Decodable, Sendable {
+    let videos: [VideoSummary]
+}
+
+/// One move that can still be undone (for 24 hours).
+struct MoveUndo: Decodable, Sendable, Equatable {
+    let id: String
+    let videoCount: Int
+    let expiresAt: String?
+
+    private enum CodingKeys: String, CodingKey { case id, videoCount, expiresAt }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = container.flexibleString(.id) ?? ""
+        videoCount = container.flexibleInt(.videoCount) ?? 0
+        expiresAt = try? container.decodeIfPresent(String.self, forKey: .expiresAt)
+    }
+}
+
+/// POST /api/videos/move. `undo` is null when nothing actually moved.
+struct MoveResult: Decodable, Sendable {
+    let videos: [VideoSummary]
+    let undo: MoveUndo?
+
+    private enum CodingKeys: String, CodingKey { case videos, undo }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        videos = ((try? container.decodeIfPresent([VideoSummary].self, forKey: .videos)) ?? nil) ?? []
+        undo = (try? container.decodeIfPresent(MoveUndo.self, forKey: .undo)) ?? nil
+    }
 }
 
 struct Segment: Decodable, Sendable, Identifiable, Hashable {
@@ -177,8 +276,12 @@ struct Playback: Decodable, Sendable, Equatable {
     let webmUrl: String?
     let originalUrl: String?
     let retryAfter: Double?
+    /// The original is an H.264/AAC MP4 that plays as it is (server 1.88.0+);
+    /// there is no separate WebM copy to wait for.
+    let direct: Bool?
 
     var isReady: Bool { state == "ready" }
+    var isDirect: Bool { direct ?? false }
 }
 
 struct VideoDetail: Decodable, Sendable {
@@ -188,12 +291,13 @@ struct VideoDetail: Decodable, Sendable {
     let mediaKey: String?
     let durationMs: Int?
     let sourceUrl: String?
+    let folderId: String?
     let segments: [Segment]
     let translationCues: [TranslationCue]
     let playback: Playback?
 
     private enum CodingKeys: String, CodingKey {
-        case id, title, hasMedia, mediaKey, durationMs, sourceUrl, segments, translationCues, playback
+        case id, title, hasMedia, mediaKey, durationMs, sourceUrl, folderId, segments, translationCues, playback
     }
 
     init(from decoder: Decoder) throws {
@@ -204,6 +308,7 @@ struct VideoDetail: Decodable, Sendable {
         mediaKey = try? container.decodeIfPresent(String.self, forKey: .mediaKey)
         durationMs = container.flexibleInt(.durationMs)
         sourceUrl = try? container.decodeIfPresent(String.self, forKey: .sourceUrl)
+        folderId = container.flexibleString(.folderId)
         segments = ((try? container.decodeIfPresent([Segment].self, forKey: .segments)) ?? nil) ?? []
         translationCues = ((try? container.decodeIfPresent([TranslationCue].self, forKey: .translationCues)) ?? nil) ?? []
         playback = try? container.decodeIfPresent(Playback.self, forKey: .playback)

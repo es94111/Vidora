@@ -185,6 +185,8 @@ struct ProblemView: View {
 struct ImportPresentation: Identifiable {
     let id = UUID()
     let initialURL: String
+    /// The folder the sheet was opened from, preselected for the import.
+    var folderID: String? = nil
 }
 
 struct MainTabs: View {
@@ -193,7 +195,7 @@ struct MainTabs: View {
     @Environment(AppModel.self) private var app
     @Environment(\.scenePhase) private var scenePhase
     @State private var tab: TabID = .library
-    @State private var libraryPath: [VideoRoute] = []
+    @State private var libraryPath: [LibraryRoute] = []
     @State private var jobsPath: [VideoRoute] = []
     @State private var importPresentation: ImportPresentation?
     @State private var library = LibraryModel()
@@ -202,37 +204,51 @@ struct MainTabs: View {
         TabView(selection: $tab) {
             Tab("影片庫", systemImage: "play.rectangle.on.rectangle", value: TabID.library) {
                 NavigationStack(path: $libraryPath) {
-                    LibraryView(model: library, importPresentation: $importPresentation)
-                        .navigationDestination(for: VideoRoute.self) { VideoView(route: $0) }
+                    LibraryView(importPresentation: $importPresentation)
+                        .navigationDestination(for: LibraryRoute.self) { route in
+                            switch route {
+                            case .videos(let scope):
+                                FolderVideosView(scope: scope, importPresentation: $importPresentation)
+                            case .video(let video):
+                                VideoView(route: video)
+                            }
+                        }
                 }
+                .libraryToasts()
             }
             Tab("工作", systemImage: "list.bullet.rectangle", value: TabID.jobs) {
                 NavigationStack(path: $jobsPath) {
                     JobsView()
                         .navigationDestination(for: VideoRoute.self) { VideoView(route: $0) }
                 }
+                .libraryToasts()
             }
             Tab("設定", systemImage: "gearshape", value: TabID.settings) {
                 NavigationStack { SettingsView() }
             }
         }
+        .environment(library)
         .sheet(item: $importPresentation) { presentation in
-            ImportView(initialURL: presentation.initialURL, folders: library.folders) { outcome in
+            ImportView(initialURL: presentation.initialURL, folders: library.activeFolders,
+                       initialFolderID: presentation.folderID) { outcome in
                 switch outcome {
                 case .video(let route):
                     tab = .library
-                    libraryPath = [route]
+                    libraryPath.append(.video(route))
                 case .playlist:
                     tab = .library
                 }
-                Task { await library.reload(app: app) }
+                Task { await library.changed(app: app) }
             }
         }
         .onChange(of: PushManager.shared.openedRoute) { _, route in
             guard let route else { return }
             PushManager.shared.openedRoute = nil
             tab = .library
-            libraryPath = [VideoRoute(id: route.videoID, title: "")]
+            libraryPath = [.video(VideoRoute(id: route.videoID, title: ""))]
+        }
+        .onChange(of: PushManager.shared.foregroundEvent) { _, _ in
+            Task { await library.changed(app: app) }
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { pickUpSharedLink() }
@@ -241,9 +257,10 @@ struct MainTabs: View {
             pickUpSharedLink()
             if let route = PushManager.shared.openedRoute {
                 PushManager.shared.openedRoute = nil
-                libraryPath = [VideoRoute(id: route.videoID, title: "")]
+                libraryPath = [.video(VideoRoute(id: route.videoID, title: ""))]
             }
         }
+        .task { await library.watchJobs(app: app) }
     }
 
     /// A playlist shared from another app waits in the App Group until the

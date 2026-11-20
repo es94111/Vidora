@@ -18,6 +18,16 @@ var ErrVideoMissing = errors.New("無法建立影片資料。")
 type Switcher struct {
 	Storage Storage
 	Store   *store.Store
+	// Probe decides whether the new file plays without a WebM copy; nil
+	// means WebPlayable. Tests replace it to avoid depending on ffprobe.
+	Probe func(ctx context.Context, path, filename string) bool
+}
+
+func (s *Switcher) webPlayable(ctx context.Context, path, filename string) bool {
+	if s.Probe != nil {
+		return s.Probe(ctx, path, filename)
+	}
+	return WebPlayable(ctx, path, filename)
 }
 
 // NewKey builds a storage key that cannot collide with an earlier upload:
@@ -34,8 +44,9 @@ func NewKey(videoID, filename string) (string, error) {
 // Switch stores sourcePath and repoints videoID at it.
 //
 // Storage backends consume the source file when saving, so the size is read
-// first. The old object is only removed once the record points at the new one,
-// and the new object is removed again if the record could not be switched.
+// and the direct-play probe runs first. The old object is only removed once
+// the record points at the new one, and the new object is removed again if the
+// record could not be switched.
 func (s *Switcher) Switch(ctx context.Context, videoID, sourcePath, filename, mediaType string, values map[string]any, owner *string) (map[string]any, error) {
 	if s == nil || s.Storage == nil || s.Store == nil {
 		return nil, errors.New("media switcher is not configured")
@@ -45,6 +56,7 @@ func (s *Switcher) Switch(ctx context.Context, videoID, sourcePath, filename, me
 		return nil, err
 	}
 	size := info.Size()
+	playable := s.webPlayable(ctx, sourcePath, filename)
 	key, err := NewKey(videoID, filename)
 	if err != nil {
 		return nil, err
@@ -65,6 +77,9 @@ func (s *Switcher) Switch(ctx context.Context, videoID, sourcePath, filename, me
 	}
 	if previousKey != nil && *previousKey != "" && *previousKey != savedKey {
 		s.discard(*previousKey)
+	}
+	if err := s.Store.SetMediaWebPlayable(ctx, videoID, savedKey, playable); err != nil {
+		return nil, fmt.Errorf("switch media: %w", err)
 	}
 	merged := make(map[string]any, len(values)+1)
 	for field, value := range values {

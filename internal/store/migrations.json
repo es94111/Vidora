@@ -1,6 +1,6 @@
 {
  "generated_by": "vidora/migrations.py (frozen at v1.46.0)",
- "latest_version": 56,
+ "latest_version": 57,
  "placeholders": {
   "now": "{{now}}",
   "uuid": "{{uuid}}"
@@ -1674,6 +1674,17 @@
     },
     {
      "sql": "CREATE INDEX IF NOT EXISTS push_devices_owner ON push_devices(owner)",
+     "params": []
+    }
+   ]
+  },
+  {
+   "version": 57,
+   "name": "media_web_playable",
+   "in_place": true,
+   "statements": [
+    {
+     "sql": "ALTER TABLE videos ADD COLUMN media_web_playable INTEGER NOT NULL DEFAULT 0",
      "params": []
     }
    ]

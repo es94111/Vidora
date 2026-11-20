@@ -19,6 +19,22 @@ struct PlaybackPlanTests {
         ])
     }
 
+    @Test func playsADirectOriginalAsItsOnlySource() throws {
+        let json = #"{"id":"v","title":"t","has_media":true,"media_key":"key","playback":{"state":"ready","direct":true,"#
+            + #""webm_url":"/media/v?v=key","original_url":"/media/v?v=key"}}"#
+        let video = try APIClient.decoder.decode(VideoDetail.self, from: Data(json.utf8))
+        #expect(video.playback?.isDirect == true)
+        for canPlayWebM in [true, false] {
+            #expect(PlaybackPlan.sources(client: client, video: video, canPlayWebM: canPlayWebM)
+                .map(\.absoluteString) == ["https://tt.shao.one/media/v?v=key"])
+        }
+    }
+
+    @Test func treatsAMissingDirectFlagAsAWebMCopy() throws {
+        let playback = try #require(try video(state: "ready").playback)
+        #expect(!playback.isDirect)
+    }
+
     @Test func fallsBackToTheOriginal() throws {
         #expect(PlaybackPlan.sources(client: client, video: try video(state: "ready"), canPlayWebM: false)
             .map(\.absoluteString) == ["https://tt.shao.one/media/v?v=key"])

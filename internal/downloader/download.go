@@ -71,11 +71,23 @@ func (fetcher *Fetcher) Download(ctx context.Context, raw, outputDir string, max
 	return &Result{Title: title, DurationMS: durationMS, Path: path}, nil
 }
 
+// formatOptions choose the stored file. H.264 video up to 1080p with AAC audio
+// is preferred and merged into an MP4, which browsers and iPhone play as it is
+// without a WebM copy. A site without such streams still yields its best
+// format, merged into MKV when MP4 cannot hold it, and keeps the WebM path.
+//
+// The metadata pass uses the same options, so the size it reports and the
+// limits applied to it describe the file the download will actually fetch.
+var formatOptions = []string{
+	"--format", "bv*+ba/b",
+	"--format-sort", "vcodec:h264,res:1080,acodec:aac",
+	"--merge-output-format", "mp4/mkv",
+}
+
 // inspect reads the metadata without media so the limits can be applied first.
 func (fetcher *Fetcher) inspect(ctx context.Context, target string) (map[string]any, error) {
-	output, err := fetcher.run(ctx, target,
-		"--no-playlist", "--skip-download", "--dump-single-json",
-	)
+	options := append([]string{"--no-playlist", "--skip-download", "--dump-single-json"}, formatOptions...)
+	output, err := fetcher.run(ctx, target, options...)
 	if err != nil {
 		if errors.Is(err, ErrMissingYtDlp) {
 			return nil, err
@@ -91,11 +103,8 @@ func (fetcher *Fetcher) inspect(ctx context.Context, target string) (map[string]
 
 // fetch performs the download itself, capped at maxBytes.
 func (fetcher *Fetcher) fetch(ctx context.Context, target, directory string, maxBytes int64) error {
-	options := []string{
-		"--no-playlist",
-		"--format", "bv*+ba/b",
-		"--output", filepath.Join(directory, "%(id)s.%(ext)s"),
-	}
+	options := append([]string{"--no-playlist"}, formatOptions...)
+	options = append(options, "--output", filepath.Join(directory, "%(id)s.%(ext)s"))
 	if maxBytes > 0 {
 		options = append(options, "--max-filesize", strconv.FormatInt(maxBytes, 10))
 	}

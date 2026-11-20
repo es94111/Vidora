@@ -232,6 +232,7 @@ func decodeVideo(row map[string]any) (map[string]any, error) {
 	video["exports"] = []any{}
 	video["favorite"] = toInt(video["favorite"]) != 0
 	video["folder_archived"] = toInt(video["folder_archived"]) != 0
+	video["media_web_playable"] = toInt(video["media_web_playable"]) != 0
 	return video, nil
 }
 

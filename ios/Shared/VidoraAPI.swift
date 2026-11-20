@@ -61,6 +61,27 @@ private struct PushDeviceRequest: Encodable, Sendable {
     let environment: String?
 }
 
+private struct FolderNameRequest: Encodable, Sendable {
+    let name: String
+}
+
+private struct FolderArchiveRequest: Encodable, Sendable {
+    let archived: Bool
+}
+
+/// POST /api/videos/move: `{"video_ids": […], "folder_id": "…"}`.
+struct MoveVideosRequest: Encodable, Sendable, Equatable {
+    let videoIds: [String]
+    let folderId: String
+}
+
+/// PUT /api/folders/{id}/order: the folder's complete new order and the
+/// revision it was read at, so a concurrent change is refused (409).
+struct ReorderFolderRequest: Encodable, Sendable, Equatable {
+    let videoIds: [String]
+    let expectedRevision: Int
+}
+
 enum JobAction: String, Sendable {
     case cancel
     case retry
@@ -92,21 +113,64 @@ extension APIClient {
 
     // MARK: Library
 
+    /// Every folder of the account, archived ones included.
     func folders() async throws -> [Folder] {
-        let list: FolderList = try await get("/api/folders", query: [URLQueryItem(name: "archived", value: "0")])
+        let list: FolderList = try await get("/api/folders")
         return list.folders
     }
 
+    func createFolder(name: String) async throws -> Folder {
+        let response: FolderResponse = try await send("POST", "/api/folders", body: FolderNameRequest(name: name))
+        return response.folder
+    }
+
+    func renameFolder(_ folderID: String, to name: String) async throws -> Folder {
+        let response: FolderResponse = try await send("PUT", "/api/folders/\(folderID)", body: FolderNameRequest(name: name))
+        return response.folder
+    }
+
+    /// Archiving hides the folder and its videos from the library; restoring
+    /// brings both back. Nothing is deleted either way.
+    func setFolderArchived(_ folderID: String, archived: Bool) async throws -> Folder {
+        let response: FolderResponse = try await send("PUT", "/api/folders/\(folderID)",
+            body: FolderArchiveRequest(archived: archived))
+        return response.folder
+    }
+
+    /// One page of videos. Without a folder this lists every video in a folder
+    /// that is still in use; a folder lists its own videos in their manual
+    /// order, whether or not the folder is archived.
     func videos(search: String, folderID: String?, offset: Int, limit: Int) async throws -> VideoPage {
         var query = [
-            URLQueryItem(name: "archived", value: "0"),
             URLQueryItem(name: "limit", value: String(limit)),
             URLQueryItem(name: "offset", value: String(offset)),
         ]
         let trimmed = search.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty { query.append(URLQueryItem(name: "q", value: trimmed)) }
-        if let folderID { query.append(URLQueryItem(name: "folder_id", value: folderID)) }
+        if let folderID {
+            query.append(URLQueryItem(name: "folder_id", value: folderID))
+        } else {
+            query.insert(URLQueryItem(name: "archived", value: "0"), at: 0)
+        }
         return try await get("/api/videos", query: query)
+    }
+
+    func folderOrder(_ folderID: String) async throws -> FolderOrder {
+        try await get("/api/folders/\(folderID)/order")
+    }
+
+    func reorderFolder(_ folderID: String, videoIDs: [String], expectedRevision: Int) async throws -> [VideoSummary] {
+        let list: VideoList = try await send("PUT", "/api/folders/\(folderID)/order",
+            body: ReorderFolderRequest(videoIds: videoIDs, expectedRevision: expectedRevision))
+        return list.videos
+    }
+
+    func moveVideos(_ videoIDs: [String], to folderID: String) async throws -> MoveResult {
+        try await send("POST", "/api/videos/move", body: MoveVideosRequest(videoIds: videoIDs, folderId: folderID))
+    }
+
+    func undoMove(_ undoID: String) async throws {
+        let _: EmptyResponse = try await send("POST", "/api/videos/move-undos/\(undoID)/undo", body: EmptyBody())
     }
 
     func video(_ id: String) async throws -> VideoDetail {

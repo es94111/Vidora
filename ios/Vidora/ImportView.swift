@@ -57,6 +57,7 @@ extension Optional where Wrapped == String {
 
 struct ImportView: View {
     let initialURL: String
+    /// The folders a video may be imported into (only folders in use).
     let folders: [Folder]
     let onFinished: (ImportOutcome) -> Void
 
@@ -71,6 +72,17 @@ struct ImportView: View {
     @State private var preview: URLImportResult?
     @State private var selected: Set<String> = []
     @State private var showPrimer = false
+
+    /// Opening the sheet inside a folder picks that folder; anywhere else the
+    /// server's default folder is used.
+    init(initialURL: String, folders: [Folder], initialFolderID: String? = nil,
+         onFinished: @escaping (ImportOutcome) -> Void) {
+        self.initialURL = initialURL
+        self.folders = folders
+        self.onFinished = onFinished
+        let usable = initialFolderID.flatMap { id in folders.contains { $0.id == id } ? id : nil }
+        _folderID = State(initialValue: usable)
+    }
 
     private var parsedURL: URL? { SharedLink.firstWebURL(in: address) }
 
@@ -131,9 +143,9 @@ struct ImportView: View {
             }
             Section("設定") {
                 Picker("資料夾", selection: $folderID) {
-                    Text("未分類").tag(String?.none)
+                    Text("預設資料夾").tag(String?.none)
                     ForEach(folders) { folder in
-                        Text(folder.name).tag(String?.some(folder.id))
+                        Text(folder.displayName).tag(String?.some(folder.id))
                     }
                 }
                 LanguagePicker(languageID: $languageID)
