@@ -97,7 +97,7 @@ func (s *Server) apiImportURL(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, preview)
 		return
 	}
-	autoProcess := s.transcriptionAvailable && s.chatAvailable()
+	autoProcess := s.autoProcessReady(ctx)
 	corrections, err := s.store.CorrectionSnapshot(ctx, owner)
 	if err != nil {
 		s.storeFailure(w, err)
@@ -166,7 +166,7 @@ func (s *Server) apiConfirmPlaylistImport(w http.ResponseWriter, r *http.Request
 		options.Selection = selection
 	}
 	outcome, replayed, err := s.store.ConsumePlaylistImportPreview(ctx, previewID,
-		body["selected_ids"], owner, s.transcriptionAvailable && s.chatAvailable(), options)
+		body["selected_ids"], owner, s.autoProcessReady(ctx), options)
 	if err != nil {
 		s.writeImportStoreFailure(w, err, "無法匯入這份播放清單：")
 		return

@@ -287,6 +287,20 @@ func (c *Context) DropCheckpoint(ctx context.Context, names ...string) (map[stri
 	return c.writeCheckpoint(ctx, payload)
 }
 
+// ReplaceCheckpoint adopts a checkpoint another writer already stored under
+// this lease (a store transaction that saved stage results with its own
+// write), so a later SaveCheckpoint keeps those results instead of
+// overwriting them with the stale in-memory copy.
+func (c *Context) ReplaceCheckpoint(values map[string]any) {
+	payload := map[string]any{}
+	for key, value := range values {
+		payload[key] = value
+	}
+	c.mu.Lock()
+	c.Checkpoint = payload
+	c.mu.Unlock()
+}
+
 func (c *Context) writeCheckpoint(ctx context.Context, payload map[string]any) (map[string]any, error) {
 	updated, err := c.Service.store().SaveJobCheckpoint(ctx, c.JobID, c.LeaseOwner, payload)
 	if err != nil {

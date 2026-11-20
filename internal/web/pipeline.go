@@ -47,6 +47,14 @@ var jobStepWindows = map[string][2]int{
 	"translate": {50, 85}, "assets": {85, 100},
 }
 
+// pipelineChapterWindow and pipelineSummaryWindow are the progress ranges of
+// the last two stages of a full pipeline: chapters come before the summary, so
+// the core results are ready first and a summary failure cannot hold them up.
+var (
+	pipelineChapterWindow = [2]int{85, 95}
+	pipelineSummaryWindow = [2]int{95, 100}
+)
+
 // transcriptBatchSize is the cue count each translation request carries.
 const transcriptBatchSize = 20
 
@@ -57,16 +65,32 @@ func (s *Server) runVideoJob(ctx context.Context, job *jobs.Context) error {
 	if !ok {
 		return fmt.Errorf("不支援的工作類型：%s", job.Kind)
 	}
+	return s.runJobSteps(ctx, job, steps, s.jobStepHandlers())
+}
+
+// runJobSteps runs steps in order. An automatic job resumes a model stage that
+// failed transiently from its checkpoint (see runStageWithResume), and a full
+// pipeline whose summary still fails afterwards completes with a warning:
+// transcription, translation and chapters are the results it must deliver.
+func (s *Server) runJobSteps(ctx context.Context, job *jobs.Context, steps []string,
+	handlers map[string]func(context.Context, *jobs.Context) error) error {
+	resumes := 0
 	for _, name := range steps {
 		if err := job.Check(ctx); err != nil {
 			return err
 		}
-		step, ok := s.jobStepHandlers()[name]
+		step, ok := handlers[name]
 		if !ok {
 			return fmt.Errorf("不支援的工作類型：%s", job.Kind)
 		}
-		if err := step(ctx, job); err != nil {
-			return err
+		if err := s.runStageWithResume(ctx, job, name, step, &resumes); err != nil {
+			if name != "assets" || job.Kind != "pipeline" || jobStopError(ctx, err) {
+				return err
+			}
+			if err := skipFailedSummary(ctx, job, err); err != nil {
+				return err
+			}
+			continue
 		}
 		if name == "download" && job.Kind == "pipeline" && !job.AutoProcess {
 			// Only the fetch was asked for, so stop before the model work.
@@ -87,11 +111,23 @@ func (s *Server) runVideoJob(ctx context.Context, job *jobs.Context) error {
 	return nil
 }
 
+// skipFailedSummary closes a pipeline whose summary could not be produced:
+// the chapters, translations and subtitles are already saved, so the job
+// completes and the summary can be generated again from the reading panel.
+func skipFailedSummary(ctx context.Context, job *jobs.Context, failure error) error {
+	if _, err := job.SaveCheckpoint(ctx, map[string]any{"assets_skipped": "failed"}); err != nil {
+		return err
+	}
+	warn(ctx, job, fmt.Sprintf("簡介與摘要產生失敗：%s；轉錄、翻譯與小節已完成，可稍後在閱讀區重新產生摘要。",
+		clipText(collapseSpaces(failure.Error()), 300)))
+	return report(ctx, job, "處理完成", progressOf(100), "")
+}
+
 // jobStepSequence is JOB_STEPS.
 func jobStepSequence(kind string) ([]string, bool) {
 	switch kind {
 	case "pipeline":
-		return []string{"download", "transcribe", "ai_correct", "translate", "assets", "automatic_chapters"}, true
+		return []string{"download", "transcribe", "ai_correct", "translate", "automatic_chapters", "assets"}, true
 	case "refetch":
 		return []string{"download"}, true
 	case "transcribe":
@@ -851,7 +887,15 @@ func (s *Server) jobStepAICorrect(ctx context.Context, job *jobs.Context) error 
 						warn(ctx, job, correctSplitMessage(batchIndex+1, totalBatches, leftSize, rightSize))
 					})
 				if err != nil {
-					return err
+					// Correction only polishes the transcript: a batch the model
+					// still answers unusably after its retries and split keeps
+					// its current text instead of failing the whole job.
+					var format *ai.TranscriptCorrectionFormatError
+					if !errors.As(err, &format) || ctx.Err() != nil {
+						return err
+					}
+					corrected = nil
+					warn(ctx, job, correctSkipMessage(batchIndex+1, totalBatches, err))
 				}
 			}
 			accepted := map[int]string{}
@@ -1188,7 +1232,7 @@ func (s *Server) jobStepAssets(ctx context.Context, job *jobs.Context) error {
 	s.translateVideoTitle(ctx, job, provider)
 	low, high := jobStepWindows["assets"][0], jobStepWindows["assets"][1]
 	if job.Kind == "pipeline" {
-		high = 95
+		low, high = pipelineSummaryWindow[0], pipelineSummaryWindow[1]
 	}
 	if err := report(ctx, job, "生成簡介與摘要", progressOf(low), "開始生成簡介與摘要。"); err != nil {
 		return err
@@ -1237,11 +1281,7 @@ func (s *Server) jobStepAssets(ctx context.Context, job *jobs.Context) error {
 	if _, err := job.SaveCheckpoint(ctx, map[string]any{"assets": true}); err != nil {
 		return err
 	}
-	step := "處理完成"
-	if job.Kind == "pipeline" {
-		step = "摘要已完成"
-	}
-	return report(ctx, job, step, progressOf(high), fmt.Sprintf("已生成 %d 份閱讀素材。", len(saved)))
+	return report(ctx, job, "處理完成", progressOf(high), fmt.Sprintf("已生成 %d 份閱讀素材。", len(saved)))
 }
 
 // jobStepRender is _job_step_render: write a subtitle video and keep it as a
@@ -1566,13 +1606,23 @@ func (s *Server) jobStepAutomaticChapters(ctx context.Context, job *jobs.Context
 	if checkpointBool(job, "automatic_chapters") {
 		return nil
 	}
+	low, high := 50, 99
+	if job.Kind == "pipeline" {
+		low, high = pipelineChapterWindow[0], pipelineChapterWindow[1]
+	}
+	// The pipeline still produces its summary after the chapters, so only a
+	// job whose last stage this is reports the whole job as done.
+	doneStep, doneProgress := "處理完成", 100
+	if job.Kind == "pipeline" {
+		doneStep, doneProgress = "小節已完成", high
+	}
 	skip := func(reason, message string) error {
 		if _, err := job.SaveCheckpoint(ctx, map[string]any{
 			"automatic_chapters": true, "automatic_chapters_skipped": reason,
 		}); err != nil {
 			return err
 		}
-		return report(ctx, job, "處理完成", progressOf(100), message)
+		return report(ctx, job, doneStep, progressOf(doneProgress), message)
 	}
 	provider, err := s.chatProvider(ctx)
 	if err != nil {
@@ -1629,26 +1679,16 @@ func (s *Server) jobStepAutomaticChapters(ctx context.Context, job *jobs.Context
 			return err
 		}
 	}
-	low, high := 50, 99
-	if job.Kind == "pipeline" {
-		low = 95
-	}
 	if err := s.generateChaptersRange(ctx, job, provider, source, low, high); err != nil {
 		return err
 	}
-	skipped := ""
-	if job.CompletedJob != nil {
-		if checkpoint, ok := job.CompletedJob["checkpoint"].(map[string]any); ok {
-			skipped = textValue(checkpoint["automatic_chapters_skipped"])
-		}
+	// PublishChapters already stored automatic_chapters and the revision in
+	// the checkpoint the job context adopted, under the same write lock.
+	message := "已自動產生影片小節。"
+	if textValue(job.Checkpoint["automatic_chapters_skipped"]) == "manually_edited" {
+		message = "生成期間小節已被人工編修，已保留編修內容。"
 	}
-	if skipped == "manually_edited" {
-		note(ctx, job, "生成期間小節已被人工編修，已保留編修內容。")
-	} else {
-		note(ctx, job, "已自動產生影片小節。")
-	}
-	_, err = job.SaveCheckpoint(ctx, map[string]any{"automatic_chapters": true})
-	return err
+	return report(ctx, job, doneStep, progressOf(doneProgress), message)
 }
 
 // mapsOf narrows a []any of decoded cues to the []map[string]any the store wants.
@@ -1717,8 +1757,12 @@ func (s *Server) jobComplete(ctx context.Context, provider ai.Provider, owner *s
 	return s.jobCompleteWithAttribution(ctx, provider, owner, "", "", operation)
 }
 
+// jobCompleteForJob is the chat call a background job stage makes: attributed
+// to the job, and repeated after a transient service failure (see
+// retryingJobComplete) so one dropped answer does not fail the whole job.
 func (s *Server) jobCompleteForJob(ctx context.Context, provider ai.Provider, job *jobs.Context, operation string) ai.CompleteFunc {
-	return s.jobCompleteWithAttribution(ctx, provider, jobOwner(job), job.VideoID, job.JobID, operation)
+	return retryingJobComplete(ctx, job,
+		s.jobCompleteWithAttribution(ctx, provider, jobOwner(job), job.VideoID, job.JobID, operation))
 }
 
 func (s *Server) jobCompleteWithAttribution(ctx context.Context, provider ai.Provider, owner *string,
@@ -1762,10 +1806,11 @@ func (s *Server) generateChaptersRange(ctx context.Context, job *jobs.Context, p
 	if err != nil {
 		return err
 	}
-	complete, err := s.completeFunc(ctx, attribution)
+	direct, err := s.completeFunc(ctx, attribution)
 	if err != nil {
 		return err
 	}
+	complete := retryingJobComplete(ctx, job, direct)
 	values, err := chapters.Generate(source.Segments, source.DurationMS, complete, ai.ParseJSONReply,
 		newRequestUUID, func() error { return job.Check(ctx) },
 		func(done, total int) {
@@ -1781,12 +1826,20 @@ func (s *Server) generateChaptersRange(ctx context.Context, job *jobs.Context, p
 	if err := job.Check(ctx); err != nil {
 		return err
 	}
-	_, finished, err := s.store.PublishChapters(ctx, job.JobID, job.LeaseOwner, values, provider.Model)
+	_, written, err := s.store.PublishChapters(ctx, job.JobID, job.LeaseOwner, values, provider.Model)
 	if err != nil {
 		return chapterJobError(err)
 	}
-	if finished != nil {
-		job.CompletedJob = finished
+	if written == nil {
+		return nil
+	}
+	if job.Kind == "chapters" {
+		// A chapters job was completed in the publishing transaction.
+		job.CompletedJob = written
+		return nil
+	}
+	if checkpoint, ok := written["checkpoint"].(map[string]any); ok {
+		job.ReplaceCheckpoint(checkpoint)
 	}
 	return nil
 }

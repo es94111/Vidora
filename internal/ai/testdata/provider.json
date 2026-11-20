@@ -7708,6 +7708,56 @@
                   "role": "user"
                 }
               ]
+            },
+            {
+              "json_mode": true,
+              "messages": [
+                {
+                  "content": "你是影片學習編輯。根據提供的逐字稿產生可讀、忠於原文的閱讀材料。不可補造逐字稿沒有支持的事實。完整總結須有核心結論、章節重點、關鍵引述與行動項目。原文版本使用逐字稿主要語言，中文版本使用台灣繁體中文。只回傳一個完整、可直接解析的 JSON 物件，不輸出任何其他文字：不加 Markdown 程式碼區塊、前言、說明、註解或尾註。回覆的第一個字元必須是 {，最後一個字元必須是 }。使用雙引號；字串內的雙引號、反斜線與控制字元必須跳脫；不使用尾逗號；不得截斷 JSON。只使用指定的欄位名稱與型別，不輸出未定義欄位或範例佔位字；不得省略必填欄位。",
+                  "role": "system"
+                },
+                {
+                  "content": "產生以下六個欄位：intro_original（一段原文簡介）、intro_zh（一段繁中簡介）、summary_original（原文精簡總結）、summary_zh（繁中精簡總結），以上四欄必須是非空字串。summary_full_original 與 summary_full_zh 也必須是 Markdown 字串，並各自以四個二級標題分節：Core conclusion／核心結論、Chapter highlights／章節重點、Key quotes／關鍵引述、Action items／行動項目；章節重點與行動項目使用清單。不可回傳巢狀 JSON 物件作為完整總結，不可補造逐字稿沒有支持的事實。若沒有可核對的引述，明確寫出沒有提供引述。六欄都必須有內容。只回傳一個完整、可直接解析的 JSON 物件，不輸出任何其他文字：不加 Markdown 程式碼區塊、前言、說明、註解或尾註。回覆的第一個字元必須是 {，最後一個字元必須是 }。使用雙引號；字串內的雙引號、反斜線與控制字元必須跳脫；不使用尾逗號；不得截斷 JSON。只使用指定的欄位名稱與型別，不輸出未定義欄位或範例佔位字；不得省略必填欄位。\n\n逐字稿或分段摘要：\n[00:00:00] hello / 你好\n[01:01:01] world",
+                  "role": "user"
+                },
+                {
+                  "content": "{\"intro_original\": \"intro\", \"intro_zh\": \"\", \"summary_original\": \"s\", \"summary_zh\": \"s\", \"summary_full_original\": \"## Core conclusion\\n\\n\\u7d50\\u8ad6\\n\\n## Chapter highlights\\n\\n- \\u4e00\\n\\n## Key quotes\\n\\n- 00:01\\uff1a\\u539f\\u8a71\\n\\n## Action items\\n\\n- \\u505a\", \"summary_full_zh\": \"## \\u6838\\u5fc3\\u7d50\\u8ad6\\n\\n\\u7d50\\u8ad6\\n\\n## \\u7ae0\\u7bc0\\u91cd\\u9ede\\n\\n- \\u4e00\\n\\n## \\u95dc\\u9375\\u5f15\\u8ff0\\n\\n- \\u539f\\u8a71\\n\\n## \\u884c\\u52d5\\u9805\\u76ee\\n\\n- \\u505a\"}",
+                  "role": "assistant"
+                },
+                {
+                  "content": "上一則輸出未通過檢查，未儲存：「intro_zh」必須是非空字串\n請依原本的要求重新輸出完整結果。只回傳一個完整、可直接解析的 JSON 物件，不輸出任何其他文字：不加 Markdown 程式碼區塊、前言、說明、註解或尾註。回覆的第一個字元必須是 {，最後一個字元必須是 }。使用雙引號；字串內的雙引號、反斜線與控制字元必須跳脫；不使用尾逗號；不得截斷 JSON。只使用指定的欄位名稱與型別，不輸出未定義欄位或範例佔位字；不得省略必填欄位。",
+                  "role": "user"
+                }
+              ]
+            },
+            {
+              "json_mode": true,
+              "messages": [
+                {
+                  "content": "你是影片學習編輯。根據提供的逐字稿產生可讀、忠於原文的閱讀材料。不可補造逐字稿沒有支持的事實。完整總結須有核心結論、章節重點、關鍵引述與行動項目。原文版本使用逐字稿主要語言，中文版本使用台灣繁體中文。只回傳一個完整、可直接解析的 JSON 物件，不輸出任何其他文字：不加 Markdown 程式碼區塊、前言、說明、註解或尾註。回覆的第一個字元必須是 {，最後一個字元必須是 }。使用雙引號；字串內的雙引號、反斜線與控制字元必須跳脫；不使用尾逗號；不得截斷 JSON。只使用指定的欄位名稱與型別，不輸出未定義欄位或範例佔位字；不得省略必填欄位。",
+                  "role": "system"
+                },
+                {
+                  "content": "產生以下六個欄位：intro_original（一段原文簡介）、intro_zh（一段繁中簡介）、summary_original（原文精簡總結）、summary_zh（繁中精簡總結），以上四欄必須是非空字串。summary_full_original 與 summary_full_zh 也必須是 Markdown 字串，並各自以四個二級標題分節：Core conclusion／核心結論、Chapter highlights／章節重點、Key quotes／關鍵引述、Action items／行動項目；章節重點與行動項目使用清單。不可回傳巢狀 JSON 物件作為完整總結，不可補造逐字稿沒有支持的事實。若沒有可核對的引述，明確寫出沒有提供引述。六欄都必須有內容。只回傳一個完整、可直接解析的 JSON 物件，不輸出任何其他文字：不加 Markdown 程式碼區塊、前言、說明、註解或尾註。回覆的第一個字元必須是 {，最後一個字元必須是 }。使用雙引號；字串內的雙引號、反斜線與控制字元必須跳脫；不使用尾逗號；不得截斷 JSON。只使用指定的欄位名稱與型別，不輸出未定義欄位或範例佔位字；不得省略必填欄位。\n\n逐字稿或分段摘要：\n[00:00:00] hello / 你好\n[01:01:01] world",
+                  "role": "user"
+                },
+                {
+                  "content": "{\"intro_original\": \"intro\", \"intro_zh\": \"\", \"summary_original\": \"s\", \"summary_zh\": \"s\", \"summary_full_original\": \"## Core conclusion\\n\\n\\u7d50\\u8ad6\\n\\n## Chapter highlights\\n\\n- \\u4e00\\n\\n## Key quotes\\n\\n- 00:01\\uff1a\\u539f\\u8a71\\n\\n## Action items\\n\\n- \\u505a\", \"summary_full_zh\": \"## \\u6838\\u5fc3\\u7d50\\u8ad6\\n\\n\\u7d50\\u8ad6\\n\\n## \\u7ae0\\u7bc0\\u91cd\\u9ede\\n\\n- \\u4e00\\n\\n## \\u95dc\\u9375\\u5f15\\u8ff0\\n\\n- \\u539f\\u8a71\\n\\n## \\u884c\\u52d5\\u9805\\u76ee\\n\\n- \\u505a\"}",
+                  "role": "assistant"
+                },
+                {
+                  "content": "上一則輸出未通過檢查，未儲存：「intro_zh」必須是非空字串\n請依原本的要求重新輸出完整結果。只回傳一個完整、可直接解析的 JSON 物件，不輸出任何其他文字：不加 Markdown 程式碼區塊、前言、說明、註解或尾註。回覆的第一個字元必須是 {，最後一個字元必須是 }。使用雙引號；字串內的雙引號、反斜線與控制字元必須跳脫；不使用尾逗號；不得截斷 JSON。只使用指定的欄位名稱與型別，不輸出未定義欄位或範例佔位字；不得省略必填欄位。",
+                  "role": "user"
+                },
+                {
+                  "content": "{\"intro_original\": \"intro\", \"intro_zh\": \"\", \"summary_original\": \"s\", \"summary_zh\": \"s\", \"summary_full_original\": \"## Core conclusion\\n\\n\\u7d50\\u8ad6\\n\\n## Chapter highlights\\n\\n- \\u4e00\\n\\n## Key quotes\\n\\n- 00:01\\uff1a\\u539f\\u8a71\\n\\n## Action items\\n\\n- \\u505a\", \"summary_full_zh\": \"## \\u6838\\u5fc3\\u7d50\\u8ad6\\n\\n\\u7d50\\u8ad6\\n\\n## \\u7ae0\\u7bc0\\u91cd\\u9ede\\n\\n- \\u4e00\\n\\n## \\u95dc\\u9375\\u5f15\\u8ff0\\n\\n- \\u539f\\u8a71\\n\\n## \\u884c\\u52d5\\u9805\\u76ee\\n\\n- \\u505a\"}",
+                  "role": "assistant"
+                },
+                {
+                  "content": "上一則輸出未通過檢查，未儲存：「intro_zh」必須是非空字串\n請依原本的要求重新輸出完整結果。只回傳一個完整、可直接解析的 JSON 物件，不輸出任何其他文字：不加 Markdown 程式碼區塊、前言、說明、註解或尾註。回覆的第一個字元必須是 {，最後一個字元必須是 }。使用雙引號；字串內的雙引號、反斜線與控制字元必須跳脫；不使用尾逗號；不得截斷 JSON。只使用指定的欄位名稱與型別，不輸出未定義欄位或範例佔位字；不得省略必填欄位。",
+                  "role": "user"
+                }
+              ]
             }
           ],
           "label": "incomplete",
@@ -7718,6 +7768,8 @@
             }
           },
           "replies": [
+            "{\"intro_original\": \"intro\", \"intro_zh\": \"\", \"summary_original\": \"s\", \"summary_zh\": \"s\", \"summary_full_original\": \"## Core conclusion\\n\\n\\u7d50\\u8ad6\\n\\n## Chapter highlights\\n\\n- \\u4e00\\n\\n## Key quotes\\n\\n- 00:01\\uff1a\\u539f\\u8a71\\n\\n## Action items\\n\\n- \\u505a\", \"summary_full_zh\": \"## \\u6838\\u5fc3\\u7d50\\u8ad6\\n\\n\\u7d50\\u8ad6\\n\\n## \\u7ae0\\u7bc0\\u91cd\\u9ede\\n\\n- \\u4e00\\n\\n## \\u95dc\\u9375\\u5f15\\u8ff0\\n\\n- \\u539f\\u8a71\\n\\n## \\u884c\\u52d5\\u9805\\u76ee\\n\\n- \\u505a\"}",
+            "{\"intro_original\": \"intro\", \"intro_zh\": \"\", \"summary_original\": \"s\", \"summary_zh\": \"s\", \"summary_full_original\": \"## Core conclusion\\n\\n\\u7d50\\u8ad6\\n\\n## Chapter highlights\\n\\n- \\u4e00\\n\\n## Key quotes\\n\\n- 00:01\\uff1a\\u539f\\u8a71\\n\\n## Action items\\n\\n- \\u505a\", \"summary_full_zh\": \"## \\u6838\\u5fc3\\u7d50\\u8ad6\\n\\n\\u7d50\\u8ad6\\n\\n## \\u7ae0\\u7bc0\\u91cd\\u9ede\\n\\n- \\u4e00\\n\\n## \\u95dc\\u9375\\u5f15\\u8ff0\\n\\n- \\u539f\\u8a71\\n\\n## \\u884c\\u52d5\\u9805\\u76ee\\n\\n- \\u505a\"}",
             "{\"intro_original\": \"intro\", \"intro_zh\": \"\", \"summary_original\": \"s\", \"summary_zh\": \"s\", \"summary_full_original\": \"## Core conclusion\\n\\n\\u7d50\\u8ad6\\n\\n## Chapter highlights\\n\\n- \\u4e00\\n\\n## Key quotes\\n\\n- 00:01\\uff1a\\u539f\\u8a71\\n\\n## Action items\\n\\n- \\u505a\", \"summary_full_zh\": \"## \\u6838\\u5fc3\\u7d50\\u8ad6\\n\\n\\u7d50\\u8ad6\\n\\n## \\u7ae0\\u7bc0\\u91cd\\u9ede\\n\\n- \\u4e00\\n\\n## \\u95dc\\u9375\\u5f15\\u8ff0\\n\\n- \\u539f\\u8a71\\n\\n## \\u884c\\u52d5\\u9805\\u76ee\\n\\n- \\u505a\"}"
           ],
           "segments": [
@@ -8700,6 +8752,56 @@
                   "role": "user"
                 }
               ]
+            },
+            {
+              "json_mode": true,
+              "messages": [
+                {
+                  "content": "你是影片學習編輯。以下是一段逐字稿分段，請只根據內容整理重點。不可補造沒有出現的事實，並保留可回查的時間標記。只回傳一個完整、可直接解析的 JSON 物件，不輸出任何其他文字：不加 Markdown 程式碼區塊、前言、說明、註解或尾註。回覆的第一個字元必須是 {，最後一個字元必須是 }。使用雙引號；字串內的雙引號、反斜線與控制字元必須跳脫；不使用尾逗號；不得截斷 JSON。只使用指定的欄位名稱與型別，不輸出未定義欄位或範例佔位字；不得省略必填欄位。",
+                  "role": "system"
+                },
+                {
+                  "content": "回傳兩個欄位：points（3 到 8 條重點字串，每條含時間標記）與 quotes（最多 5 條，物件陣列，欄位 time 與 text，text 須為逐字稿原文）。\n\n分段 2／2：\n[00:00:01] b",
+                  "role": "user"
+                },
+                {
+                  "content": "not json",
+                  "role": "assistant"
+                },
+                {
+                  "content": "上一則輸出未通過檢查，未儲存：回應不是有效 JSON\n請依原本的要求重新輸出完整結果。只回傳一個完整、可直接解析的 JSON 物件，不輸出任何其他文字：不加 Markdown 程式碼區塊、前言、說明、註解或尾註。回覆的第一個字元必須是 {，最後一個字元必須是 }。使用雙引號；字串內的雙引號、反斜線與控制字元必須跳脫；不使用尾逗號；不得截斷 JSON。只使用指定的欄位名稱與型別，不輸出未定義欄位或範例佔位字；不得省略必填欄位。",
+                  "role": "user"
+                }
+              ]
+            },
+            {
+              "json_mode": true,
+              "messages": [
+                {
+                  "content": "你是影片學習編輯。以下是一段逐字稿分段，請只根據內容整理重點。不可補造沒有出現的事實，並保留可回查的時間標記。只回傳一個完整、可直接解析的 JSON 物件，不輸出任何其他文字：不加 Markdown 程式碼區塊、前言、說明、註解或尾註。回覆的第一個字元必須是 {，最後一個字元必須是 }。使用雙引號；字串內的雙引號、反斜線與控制字元必須跳脫；不使用尾逗號；不得截斷 JSON。只使用指定的欄位名稱與型別，不輸出未定義欄位或範例佔位字；不得省略必填欄位。",
+                  "role": "system"
+                },
+                {
+                  "content": "回傳兩個欄位：points（3 到 8 條重點字串，每條含時間標記）與 quotes（最多 5 條，物件陣列，欄位 time 與 text，text 須為逐字稿原文）。\n\n分段 2／2：\n[00:00:01] b",
+                  "role": "user"
+                },
+                {
+                  "content": "not json",
+                  "role": "assistant"
+                },
+                {
+                  "content": "上一則輸出未通過檢查，未儲存：回應不是有效 JSON\n請依原本的要求重新輸出完整結果。只回傳一個完整、可直接解析的 JSON 物件，不輸出任何其他文字：不加 Markdown 程式碼區塊、前言、說明、註解或尾註。回覆的第一個字元必須是 {，最後一個字元必須是 }。使用雙引號；字串內的雙引號、反斜線與控制字元必須跳脫；不使用尾逗號；不得截斷 JSON。只使用指定的欄位名稱與型別，不輸出未定義欄位或範例佔位字；不得省略必填欄位。",
+                  "role": "user"
+                },
+                {
+                  "content": "not json",
+                  "role": "assistant"
+                },
+                {
+                  "content": "上一則輸出未通過檢查，未儲存：回應不是有效 JSON\n請依原本的要求重新輸出完整結果。只回傳一個完整、可直接解析的 JSON 物件，不輸出任何其他文字：不加 Markdown 程式碼區塊、前言、說明、註解或尾註。回覆的第一個字元必須是 {，最後一個字元必須是 }。使用雙引號；字串內的雙引號、反斜線與控制字元必須跳脫；不使用尾逗號；不得截斷 JSON。只使用指定的欄位名稱與型別，不輸出未定義欄位或範例佔位字；不得省略必填欄位。",
+                  "role": "user"
+                }
+              ]
             }
           ],
           "chunks": [
@@ -8729,6 +8831,8 @@
           ],
           "replies": [
             "{\"points\": [\"\\u91cd\\u9ede A\", \" \"], \"quotes\": [{\"time\": \"00:00\", \"text\": \"\\u539f\\u8a71\"}, {\"text\": \" \"}, \"x\"]}",
+            "not json",
+            "not json",
             "not json"
           ]
         },
@@ -8743,6 +8847,56 @@
                 },
                 {
                   "content": "回傳兩個欄位：points（3 到 8 條重點字串，每條含時間標記）與 quotes（最多 5 條，物件陣列，欄位 time 與 text，text 須為逐字稿原文）。\n\n分段 1／1：\n[00:00:00] a",
+                  "role": "user"
+                }
+              ]
+            },
+            {
+              "json_mode": true,
+              "messages": [
+                {
+                  "content": "你是影片學習編輯。以下是一段逐字稿分段，請只根據內容整理重點。不可補造沒有出現的事實，並保留可回查的時間標記。只回傳一個完整、可直接解析的 JSON 物件，不輸出任何其他文字：不加 Markdown 程式碼區塊、前言、說明、註解或尾註。回覆的第一個字元必須是 {，最後一個字元必須是 }。使用雙引號；字串內的雙引號、反斜線與控制字元必須跳脫；不使用尾逗號；不得截斷 JSON。只使用指定的欄位名稱與型別，不輸出未定義欄位或範例佔位字；不得省略必填欄位。",
+                  "role": "system"
+                },
+                {
+                  "content": "回傳兩個欄位：points（3 到 8 條重點字串，每條含時間標記）與 quotes（最多 5 條，物件陣列，欄位 time 與 text，text 須為逐字稿原文）。\n\n分段 1／1：\n[00:00:00] a",
+                  "role": "user"
+                },
+                {
+                  "content": "{\"points\":[],\"quotes\":[]}",
+                  "role": "assistant"
+                },
+                {
+                  "content": "上一則輸出未通過檢查，未儲存：points 與 quotes 都沒有可用內容\n請依原本的要求重新輸出完整結果。只回傳一個完整、可直接解析的 JSON 物件，不輸出任何其他文字：不加 Markdown 程式碼區塊、前言、說明、註解或尾註。回覆的第一個字元必須是 {，最後一個字元必須是 }。使用雙引號；字串內的雙引號、反斜線與控制字元必須跳脫；不使用尾逗號；不得截斷 JSON。只使用指定的欄位名稱與型別，不輸出未定義欄位或範例佔位字；不得省略必填欄位。",
+                  "role": "user"
+                }
+              ]
+            },
+            {
+              "json_mode": true,
+              "messages": [
+                {
+                  "content": "你是影片學習編輯。以下是一段逐字稿分段，請只根據內容整理重點。不可補造沒有出現的事實，並保留可回查的時間標記。只回傳一個完整、可直接解析的 JSON 物件，不輸出任何其他文字：不加 Markdown 程式碼區塊、前言、說明、註解或尾註。回覆的第一個字元必須是 {，最後一個字元必須是 }。使用雙引號；字串內的雙引號、反斜線與控制字元必須跳脫；不使用尾逗號；不得截斷 JSON。只使用指定的欄位名稱與型別，不輸出未定義欄位或範例佔位字；不得省略必填欄位。",
+                  "role": "system"
+                },
+                {
+                  "content": "回傳兩個欄位：points（3 到 8 條重點字串，每條含時間標記）與 quotes（最多 5 條，物件陣列，欄位 time 與 text，text 須為逐字稿原文）。\n\n分段 1／1：\n[00:00:00] a",
+                  "role": "user"
+                },
+                {
+                  "content": "{\"points\":[],\"quotes\":[]}",
+                  "role": "assistant"
+                },
+                {
+                  "content": "上一則輸出未通過檢查，未儲存：points 與 quotes 都沒有可用內容\n請依原本的要求重新輸出完整結果。只回傳一個完整、可直接解析的 JSON 物件，不輸出任何其他文字：不加 Markdown 程式碼區塊、前言、說明、註解或尾註。回覆的第一個字元必須是 {，最後一個字元必須是 }。使用雙引號；字串內的雙引號、反斜線與控制字元必須跳脫；不使用尾逗號；不得截斷 JSON。只使用指定的欄位名稱與型別，不輸出未定義欄位或範例佔位字；不得省略必填欄位。",
+                  "role": "user"
+                },
+                {
+                  "content": "{\"points\":[],\"quotes\":[]}",
+                  "role": "assistant"
+                },
+                {
+                  "content": "上一則輸出未通過檢查，未儲存：points 與 quotes 都沒有可用內容\n請依原本的要求重新輸出完整結果。只回傳一個完整、可直接解析的 JSON 物件，不輸出任何其他文字：不加 Markdown 程式碼區塊、前言、說明、註解或尾註。回覆的第一個字元必須是 {，最後一個字元必須是 }。使用雙引號；字串內的雙引號、反斜線與控制字元必須跳脫；不使用尾逗號；不得截斷 JSON。只使用指定的欄位名稱與型別，不輸出未定義欄位或範例佔位字；不得省略必填欄位。",
                   "role": "user"
                 }
               ]
@@ -8767,6 +8921,8 @@
             ]
           ],
           "replies": [
+            "{\"points\":[],\"quotes\":[]}",
+            "{\"points\":[],\"quotes\":[]}",
             "{\"points\":[],\"quotes\":[]}"
           ]
         }
