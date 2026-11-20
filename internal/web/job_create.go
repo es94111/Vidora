@@ -340,6 +340,16 @@ func (s *Server) apiCreateVideoJob(w http.ResponseWriter, r *http.Request, video
 	}
 	ctx := r.Context()
 	params := map[string]any{}
+	if kind == "translate" {
+		switch strings.ToLower(option("scope")) {
+		case "", translateScopeAll:
+		case translateScopeMissing:
+			params["scope"] = translateScopeMissing
+		default:
+			s.writeError(w, http.StatusBadRequest, messageTranslateScopeInvalid)
+			return
+		}
+	}
 	if kind == "audio-export" {
 		for key := range body {
 			if key != "kind" && key != "format" {

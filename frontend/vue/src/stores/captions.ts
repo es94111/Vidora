@@ -71,13 +71,18 @@ import { schemaDefaults } from "../features/captions/captionSettings";
 import {
   autoSplitPreference,
   autoSplitPreferenceStore,
+  autoTranslateAttempted,
   hasLongSubtitleCue,
   markAutoSplitPreference,
+  markAutoTranslateAttempt,
+  missingTranslationSegments,
   splitLongOperation,
   subtitleSplitBudget,
   type SubtitleSplitBudget,
 } from "../features/captions/subtitleEditor";
 import type { KeyValueStore } from "../core/storage";
+import { useSessionStore } from "./session";
+import { useToast } from "../composables/useToast";
 
 /** Legacy `notify()` (app.ts:919-925) — one neutral toast per outcome. */
 export type CaptionsNotifier = (kind: "success" | "error", message: string) => void;
@@ -97,7 +102,7 @@ function engineSegment(segment: SubtitleSegmentInfo): CaptionsSegment {
 }
 
 function engineCue(cue: TranslationCueInfo): CaptionsTranslationCue {
-  return { start_ms: cue.startMs, end_ms: cue.endMs, text: cue.text };
+  return { start_ms: cue.startMs, end_ms: cue.endMs, text: cue.text, source_segment_ids: cue.sourceSegmentIds };
 }
 
 export const useCaptionsStore = defineStore("captions", () => {
@@ -155,6 +160,8 @@ export const useCaptionsStore = defineStore("captions", () => {
   const baseRevision = ref(0);
   const durationMs = ref(0);
   const language: Ref<LanguageSelectionInfo | null> = ref(null);
+  /** Background jobs (the translation fill among them) need the media file. */
+  const hasMedia = ref(false);
 
   const segmentById: ComputedRef<Map<string, SubtitleSegmentInfo>> = computed(() => {
     const map = new Map<string, SubtitleSegmentInfo>();
@@ -167,6 +174,11 @@ export const useCaptionsStore = defineStore("captions", () => {
     for (const segment of segments.value) map.set(segment.id, segment.sourceText);
     return map;
   });
+
+  /** The segments a viewer still sees as「（尚未翻譯）」. */
+  const missingTranslations: ComputedRef<SubtitleSegmentInfo[]> = computed(() =>
+    missingTranslationSegments(segments.value, translationCues.value));
+  const missingTranslationCount: ComputedRef<number> = computed(() => missingTranslations.value.length);
 
   /** Wire-shaped views for the classic engine (rebuilt only on replacement). */
   const engineSegments: ComputedRef<CaptionsSegment[]> = computed(() => segments.value.map(engineSegment));
@@ -687,6 +699,58 @@ export const useCaptionsStore = defineStore("captions", () => {
     }
   }
 
+  /* ── missing translations: background fill (`vidora:auto-translate:<id>`) ── */
+
+  /**
+   * Queues a `translate` job with `scope: "missing"`, which only translates
+   * the segments without a translation and keeps every existing one. It needs
+   * missing segments, a media file, a chat AI and no queued/running job.
+   *
+   * The automatic call (opening a video, after an import) is a silent
+   * background convenience: it also stays away from a video whose latest job
+   * was cancelled, and tries each subtitle revision once — the marker is
+   * written before the job starts. A manual call (the editor's 補翻缺漏
+   * button) skips both checks and throws its failure for the caller to show.
+   * Resolves true when a job was queued.
+   */
+  async function autoFillMissingTranslations(options: { manual?: boolean } = {}): Promise<boolean> {
+    const manual = options.manual === true;
+    const forVideoId = videoId.value;
+    const count = missingTranslationCount.value;
+    if (!forVideoId || !count || !hasMedia.value || !useSessionStore().capabilities?.aiAvailable) return false;
+    const revision = baseRevision.value;
+    if (!manual && autoTranslateAttempted(localStore(), forVideoId, revision)) return false;
+    const token = generation;
+    try {
+      const job = await api().getVideoJob(forVideoId);
+      if (!isCurrent(token, forVideoId)) return false;
+      if (job && (job.status === "queued" || job.status === "running")) {
+        if (manual) throw new Error("影片正在背景處理，請完成後再補翻缺漏。");
+        return false;
+      }
+      if (!manual && job?.status === "cancelled") return false;
+      if (!manual) markAutoTranslateAttempt(localStore(), forVideoId, revision);
+      await api().startVideoJob(forVideoId, "translate", { scope: "missing" }, "");
+      if (!manual && isCurrent(token, forVideoId)) {
+        const message = `偵測到 ${count} 段字幕尚未翻譯，已在背景自動補翻。`;
+        // The workspace wires no captions notifier, so the shared toast says it.
+        if (notifier) notify("success", message);
+        else useToast().show("success", message);
+      }
+      return true;
+    } catch (cause) {
+      if (manual) throw cause;
+      // A background convenience must never disturb the editor.
+      return false;
+    }
+  }
+
+  /** Opening a video: the automatic cut runs first, then the fill reads its result. */
+  async function runAutomaticSubtitleWork(): Promise<void> {
+    await autoSplitExistingSubtitles();
+    await autoFillMissingTranslations();
+  }
+
   /* ── reload after 409「讀取遠端」/ app.ts:2264-2280 reloadSubtitles ───── */
 
   async function reloadSubtitles(): Promise<void> {
@@ -699,6 +763,7 @@ export const useCaptionsStore = defineStore("captions", () => {
     settings.value = detail.settings ?? emptySettings();
     baseRevision.value = detail.currentSubtitleRevision ?? 0;
     language.value = detail.language ?? null;
+    hasMedia.value = detail.hasMedia === true;
     clearLayoutPreview();
   }
 
@@ -838,6 +903,7 @@ export const useCaptionsStore = defineStore("captions", () => {
       baseRevision.value = 0;
       durationMs.value = 0;
       language.value = null;
+      hasMedia.value = false;
       return;
     }
     videoId.value = detail.id;
@@ -847,9 +913,10 @@ export const useCaptionsStore = defineStore("captions", () => {
     baseRevision.value = detail.currentSubtitleRevision ?? 0;
     durationMs.value = detail.durationMs ?? 0;
     language.value = detail.language ?? null;
+    hasMedia.value = detail.hasMedia === true;
     // Optional detail loads beside the player (app.ts:2146, :2149).
     void loadLayouts();
-    void autoSplitExistingSubtitles();
+    void runAutomaticSubtitleWork();
   }
 
   function detach(): void {
@@ -915,6 +982,8 @@ export const useCaptionsStore = defineStore("captions", () => {
     importTranscript,
     runSplitLong,
     autoSplitExistingSubtitles,
+    missingTranslationCount,
+    autoFillMissingTranslations,
     reloadSubtitles,
     startVideoJob,
     startVideoProcessing,

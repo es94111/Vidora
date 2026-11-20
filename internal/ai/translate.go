@@ -556,6 +556,12 @@ func requestCueTranslations(complete CompleteFunc, items []orderedObject, dictio
 // cueTranslation returns the translated text and its word-aligned cues for one
 // reply entry. A fragment mapping that does not cover the source words exactly
 // is dropped so the caller falls back to one whole-cue mapping.
+//
+// The fragments tile the whole segment: the first starts with the segment, each
+// one lasts until the next fragment's first word begins, and the last ends with
+// the segment, so a pause between words never leaves the source on screen
+// without its translation. Times that do not strictly increase fall back to
+// the whole-cue mapping as well.
 func cueTranslation(segment, entry map[string]any) (string, []map[string]any) {
 	segmentID := intOf(segment["id"])
 	text := pyStrip(textOf(entry["text"]))
@@ -597,10 +603,14 @@ func cueTranslation(segment, entry map[string]any) (string, []map[string]any) {
 				}
 			}
 			if contiguous {
-				for _, item := range valid {
-					first, last := words[item.start], words[item.end]
-					start := maxInt(intOf(segment["start_ms"]), intOf(first["start_ms"]))
-					end := minInt(intOf(segment["end_ms"]), intOf(last["end_ms"]))
+				segmentStart, segmentEnd := intOf(segment["start_ms"]), intOf(segment["end_ms"])
+				start := segmentStart
+				for index, item := range valid {
+					end := segmentEnd
+					if index+1 < len(valid) {
+						next := intOf(words[valid[index+1].start]["start_ms"])
+						end = maxInt(segmentStart, minInt(segmentEnd, next))
+					}
 					if end <= start {
 						normalized = []map[string]any{}
 						break
@@ -616,6 +626,7 @@ func cueTranslation(segment, entry map[string]any) (string, []map[string]any) {
 							"word_end":   item.end,
 						}},
 					})
+					start = end
 				}
 			}
 		}

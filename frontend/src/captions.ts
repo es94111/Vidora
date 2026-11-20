@@ -108,6 +108,7 @@ interface CaptionsSegment extends CaptionsTiming {
 
 interface CaptionsTranslationCue extends CaptionsTiming {
   text?: string | null;
+  source_segment_ids?: ReadonlyArray<string | number> | null;
 }
 
 interface CaptionsLayoutLineDetail {
@@ -550,6 +551,54 @@ interface CaptionsGlobalApi {
     return -1;
   }
 
+  // Each source segment's own translation cues in time order, so a segment
+  // shown between its word-aligned cues keeps its translation on screen.
+  const segmentCueCaches = new WeakMap<object, Map<string, CaptionsTranslationCue[]>>();
+
+  function cuesBySegment(cues: CaptionsTranslationCue[]): Map<string, CaptionsTranslationCue[]> {
+    let mapped = segmentCueCaches.get(cues);
+    if (mapped) return mapped;
+    mapped = new Map();
+    for (const cue of cues) {
+      if (!cue || !String(cue.text || "").trim() || !Array.isArray(cue.source_segment_ids)) continue;
+      const ids = new Set(cue.source_segment_ids.map((value) => String(value ?? "").trim()).filter(Boolean));
+      for (const id of ids) {
+        const own = mapped.get(id);
+        if (own) own.push(cue);
+        else mapped.set(id, [cue]);
+      }
+    }
+    for (const own of mapped.values()) own.sort((left, right) => Number(left.start_ms) - Number(right.start_ms));
+    segmentCueCaches.set(cues, mapped);
+    return mapped;
+  }
+
+  /**
+   * The cue a source segment holds while none of its cues is active: the last
+   * one that already started, or the first one in the lead-in before it. Its
+   * timing stretches until the segment's next cue (or the segment's end), so
+   * pages advance over the time the text actually stays on screen. Cues that
+   * name no source segment never hold; their gaps stay untranslated.
+   */
+  function heldTranslation(segment: CaptionsSegment | null, cues: CaptionsTranslationCue[],
+    milliseconds: number): { cue: CaptionsTranslationCue; timing: CaptionsTranslationCue } | null {
+    if (!segment || segment.id == null || !cues.length) return null;
+    const own = cuesBySegment(cues).get(String(segment.id).trim());
+    if (!own?.length) return null;
+    let position = -1;
+    for (let index = 0; index < own.length; index += 1) {
+      if (Number(own[index].start_ms) <= milliseconds) position = index;
+    }
+    if (position < 0) {
+      const first = own[0];
+      return { cue: first, timing: { ...first,
+        start_ms: Math.min(Number(segment.start_ms), Number(first.start_ms)), end_ms: Number(first.end_ms) } };
+    }
+    const cue = own[position];
+    const until = position + 1 < own.length ? Number(own[position + 1].start_ms) : Number(segment.end_ms);
+    return { cue, timing: { ...cue, end_ms: Math.max(Number(cue.end_ms), until) } };
+  }
+
   /** A renderer-independent snapshot, also usable by a host's frame capture. */
   function selectCaption(data: CaptionsData | null | undefined, milliseconds: number): CaptionsSnapshot {
     const segments = Array.isArray(data?.segments) ? data.segments : [];
@@ -557,7 +606,9 @@ interface CaptionsGlobalApi {
     const durationMs = data?.duration_ms;
     const index = findActiveIndex(segments, milliseconds, durationMs);
     const segment = segments[index] || null;
-    const translationCue = cues[findActiveIndex(cues, milliseconds, durationMs)] || null;
+    const activeCue = cues[findActiveIndex(cues, milliseconds, durationMs)] || null;
+    const held = activeCue ? null : heldTranslation(segment, cues, milliseconds);
+    const translationCue = activeCue || held?.cue || null;
     const row = segment ? layoutCueFor(segment, index, data?.layout) : null;
     const mode = dataMode(data);
     const sourceText = String(segment?.source_text || "");
@@ -571,7 +622,7 @@ interface CaptionsGlobalApi {
       sourceApproved: Boolean(row),
       translatedApproved: !cues.length && Boolean(row),
       sourceTiming: segment,
-      translationTiming: translationCue || segment,
+      translationTiming: held?.timing || translationCue || segment,
     };
   }
 

@@ -19,6 +19,14 @@
 @import "../../../../../static/captions.css";
 @import "../../../../../static/player-controls.css";
 
+/* The transcript footer keeps its translation actions together on the right. */
+.transcript-footer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-3);
+}
+
 /* W08 placeholder entries keep the legacy hit area while disabled. */
 .new-video-button[disabled],
 .primary-button[disabled],

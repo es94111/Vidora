@@ -103,6 +103,7 @@ export interface CaptionsSegment extends CaptionsTiming {
 
 export interface CaptionsTranslationCue extends CaptionsTiming {
   text?: string | null;
+  source_segment_ids?: ReadonlyArray<string | number> | null;
 }
 
 export interface CaptionsLayoutItem {
