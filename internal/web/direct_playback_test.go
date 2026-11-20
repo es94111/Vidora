@@ -26,9 +26,9 @@ func playbackOf(t *testing.T, body []byte) map[string]any {
 	return playback
 }
 
-// webmState reports the cache state of a video's WebM copy without asking for
+// copyState reports the cache state of a video's MP4 copy without asking for
 // one: "idle" means no encode was ever started for it.
-func (f *shareServer) webmState(videoID string) string {
+func (f *shareServer) copyState(videoID string) string {
 	f.t.Helper()
 	video, err := f.store.GetVideo(context.Background(), videoID, nil)
 	if err != nil {
@@ -37,17 +37,17 @@ func (f *shareServer) webmState(videoID string) string {
 	return f.server.playback.Describe(textOf(video["media_key"]), sourceVersion(video), false).State
 }
 
-// TestDirectlyPlayableMediaSkipsTheWebMCopy covers the owner and guest playback
+// TestDirectlyPlayableMediaSkipsTheCopy covers the owner and guest playback
 // payloads of an H.264/AAC MP4: the "copy" is the original itself, ready at
-// once, and no WebM encode is started — while any other file keeps the
-// on-demand WebM path.
-func TestDirectlyPlayableMediaSkipsTheWebMCopy(t *testing.T) {
+// once, and no encode is started — while any other file keeps the on-demand
+// MP4 copy path.
+func TestDirectlyPlayableMediaSkipsTheCopy(t *testing.T) {
 	fixture := newShareServer(t)
 	fixture.server.playback.SetFFmpeg(func() (string, error) { return "/bin/false", nil })
 	ctx := context.Background()
 	cookies := fixture.cookie()
 
-	// The WebM cache keys on the stored file, so the direct video gets its own
+	// The copy cache keys on the stored file, so the direct video gets its own
 	// key rather than the one every other seeded video shares.
 	direct := fixture.seedVideo()
 	directKey := shareTestOwner + "/direct.mp4"
@@ -73,8 +73,8 @@ func TestDirectlyPlayableMediaSkipsTheWebMCopy(t *testing.T) {
 	if source, _ := playback["source_id"].(string); !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(source) {
 		t.Fatalf("source_id = %q, want the playback source id", source)
 	}
-	if state := fixture.webmState(direct); state != media.StateIdle {
-		t.Fatalf("WebM cache state = %q, want idle: a directly playable file must never be encoded", state)
+	if state := fixture.copyState(direct); state != media.StateIdle {
+		t.Fatalf("copy cache state = %q, want idle: a directly playable file must never be encoded", state)
 	}
 
 	detail := fixture.do(http.MethodGet, "/api/videos/"+direct, "", cookies)
@@ -88,8 +88,9 @@ func TestDirectlyPlayableMediaSkipsTheWebMCopy(t *testing.T) {
 	other := fixture.seedVideo()
 	encoded := playbackOf(t, fixture.do(http.MethodGet, "/api/videos/"+other+"/playback", "", cookies).Body.Bytes())
 	if encoded["direct"] != false || encoded["webm_url"] == encoded["original_url"] ||
-		!strings.HasSuffix(textOf(encoded["webm_url"]), ".webm") || encoded["state"] != media.StatePreparing {
-		t.Fatalf("WebM playback payload = %v", encoded)
+		!strings.HasSuffix(textOf(encoded["webm_url"]), ".mp4") || encoded["state"] != media.StatePreparing ||
+		encoded["mime_type"] != media.PlaybackMimeType {
+		t.Fatalf("copy playback payload = %v", encoded)
 	}
 
 	token := fixture.shareLink(share.VideoScope(direct), map[string]any{})
@@ -112,8 +113,8 @@ func TestDirectlyPlayableMediaSkipsTheWebMCopy(t *testing.T) {
 		guestPlayback["original_url"] != "/s/"+token+"/media" || guestPlayback["webm_url"] != "/s/"+token+"/media" {
 		t.Fatalf("share playback payload = %v", guestPlayback)
 	}
-	if state := fixture.webmState(direct); state != media.StateIdle {
-		t.Fatalf("WebM cache state after the share = %q, want idle", state)
+	if state := fixture.copyState(direct); state != media.StateIdle {
+		t.Fatalf("copy cache state after the share = %q, want idle", state)
 	}
 }
 

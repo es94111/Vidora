@@ -178,7 +178,8 @@ extension APIClient {
         return response.video
     }
 
-    /// Asks the server for the WebM copy, starting the transcode when needed.
+    /// Asks the server for the playback copy (an MP4 from server 1.91.0),
+    /// starting the transcode when needed.
     func preparePlayback(videoID: String) async throws -> Playback {
         let response: PlaybackResponse = try await get("/api/videos/\(videoID)/playback")
         return response.playback

@@ -18,9 +18,12 @@ var ErrVideoMissing = errors.New("無法建立影片資料。")
 type Switcher struct {
 	Storage Storage
 	Store   *store.Store
-	// Probe decides whether the new file plays without a WebM copy; nil
+	// Probe decides whether the new file plays without a playback copy; nil
 	// means WebPlayable. Tests replace it to avoid depending on ffprobe.
 	Probe func(ctx context.Context, path, filename string) bool
+	// OnSwitched receives the updated video row once the record points at the
+	// new file, so its playback copy can start right away. nil skips it.
+	OnSwitched func(video map[string]any)
 }
 
 func (s *Switcher) webPlayable(ctx context.Context, path, filename string) bool {
@@ -89,6 +92,9 @@ func (s *Switcher) Switch(ctx context.Context, videoID, sourcePath, filename, me
 	updated, err := s.Store.UpdateVideo(ctx, videoID, merged, owner)
 	if err != nil {
 		return nil, fmt.Errorf("switch media: %w", err)
+	}
+	if s.OnSwitched != nil {
+		s.OnSwitched(updated)
 	}
 	return updated, nil
 }

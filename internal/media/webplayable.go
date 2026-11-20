@@ -15,14 +15,13 @@ const webPlayableProbeTimeout = time.Minute
 
 // WebPlayable reports whether an uploaded or imported file plays as it is in
 // browsers and on iPhone: an MP4 holding 8-bit 4:2:0 H.264 video with AAC or
-// MP3 audio, or no audio at all. Such a file needs no WebM playback copy.
+// MP3 audio, or no audio at all. Such a file needs no MP4 playback copy.
 //
 // Anything ffprobe cannot confirm — a missing tool, a read error, another
 // container or codec — counts as not playable, which keeps the file on the
-// WebM path that works for every format.
+// playback-copy path that works for every format.
 func WebPlayable(ctx context.Context, path, filename string) bool {
-	extension := strings.ToLower(filepath.Ext(filename))
-	if extension != ".mp4" && extension != ".m4v" {
+	if !directPlayableName(filename) {
 		return false
 	}
 	ffprobe, err := exec.LookPath("ffprobe")
@@ -46,18 +45,29 @@ func WebPlayable(ctx context.Context, path, filename string) bool {
 	return webPlayableReport(output)
 }
 
-// probeReport is the part of ffprobe's JSON output WebPlayable reads.
+// directPlayableName reports whether a file or storage key carries one of the
+// MP4 extensions a directly playable original must have.
+func directPlayableName(filename string) bool {
+	extension := strings.ToLower(filepath.Ext(filename))
+	return extension == ".mp4" || extension == ".m4v"
+}
+
+// probeReport is the part of ffprobe's JSON output WebPlayable and the
+// playback encoder read.
 type probeReport struct {
 	Streams []struct {
 		CodecType   string `json:"codec_type"`
 		CodecName   string `json:"codec_name"`
 		PixFmt      string `json:"pix_fmt"`
+		Width       int    `json:"width"`
+		Height      int    `json:"height"`
 		Disposition struct {
 			AttachedPic int `json:"attached_pic"`
 		} `json:"disposition"`
 	} `json:"streams"`
 	Format struct {
 		FormatName string `json:"format_name"`
+		Duration   string `json:"duration"`
 		Tags       struct {
 			MajorBrand string `json:"major_brand"`
 		} `json:"tags"`

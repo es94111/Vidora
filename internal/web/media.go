@@ -12,7 +12,7 @@ import (
 	"github.com/es94111/vidora/internal/media"
 )
 
-// Playing back and downloading stored media. The originals, the derived WebM
+// Playing back and downloading stored media. The originals, the derived MP4
 // and the storyboard sprite sheet all stream through media.ServeObject, which
 // owns range handling and the periodic authorization re-check.
 
@@ -22,7 +22,7 @@ var derivedSourceID = regexp.MustCompile(`^[0-9a-f]{64}$`)
 // mediaStorage returns the configured object store, or nil.
 func (s *Server) mediaStorage() media.Storage { return s.storage }
 
-// apiPlayback returns the playback status, preparing the WebM on demand.
+// apiPlayback returns the playback status, preparing the MP4 copy on demand.
 func (s *Server) apiPlayback(w http.ResponseWriter, r *http.Request, videoID string) {
 	video, err := s.ownedVideo(r, videoID)
 	if err != nil {
@@ -54,9 +54,13 @@ func (s *Server) apiStoryboards(w http.ResponseWriter, r *http.Request, videoID 
 // URLs the player polls and plays. An empty prefix means the owner's own
 // routes; a guest prefix keeps every URL under the share link.
 //
+// The copy's URL keeps the historical name "webm_url" so players built for the
+// WebM copy keep working; it now points at the H.264/AAC MP4 copy, and
+// "mime_type" says so.
+//
 // A file recorded as directly playable (an H.264/AAC MP4) is reported as a
 // ready copy whose URL is the original itself, so every player — including
-// ones that only know the WebM contract — plays the original and no WebM is
+// ones that only know the WebM contract — plays the original and no copy is
 // ever encoded for it.
 func (s *Server) playbackPayload(video map[string]any, prefix string, prepare bool) map[string]any {
 	videoID := textOf(video["id"])
@@ -66,7 +70,7 @@ func (s *Server) playbackPayload(video map[string]any, prefix string, prepare bo
 		prefix = fmt.Sprintf("/media/%s/", videoID)
 	}
 	payload := map[string]any{
-		"webm_url": prefix + "playback/" + s.playbackSourceID(video) + ".webm",
+		"webm_url": prefix + "playback/" + s.playbackSourceID(video) + media.PlaybackExtension,
 		"direct":   false,
 	}
 	if private {
@@ -143,12 +147,12 @@ func (s *Server) storyboardPayload(video map[string]any, prefix string, prepare 
 	return payload
 }
 
-// playbackSourceID is the artifact id a ready WebM would carry.
+// playbackSourceID is the artifact id a ready MP4 copy would carry.
 func (s *Server) playbackSourceID(video map[string]any) string {
 	if s.playback == nil {
 		return ""
 	}
-	return s.playback.Describe(textOf(video["media_key"]), sourceVersion(video), false).SourceID
+	return s.playback.SourceID(textOf(video["media_key"]), sourceVersion(video))
 }
 
 func derivedStatusPayload(status media.DerivedStatus) map[string]any {
@@ -162,6 +166,9 @@ func derivedStatusPayload(status media.DerivedStatus) map[string]any {
 	}
 	if status.Error != "" {
 		payload["error"] = status.Error
+	}
+	if status.State == media.StatePreparing {
+		payload["progress"] = status.Progress
 	}
 	return payload
 }
@@ -187,12 +194,12 @@ func (s *Server) mediaRoutes(w http.ResponseWriter, r *http.Request) {
 	case 3:
 		switch segments[1] {
 		case "playback":
-			name := strings.TrimSuffix(segments[2], ".webm")
-			if !strings.HasSuffix(segments[2], ".webm") || !derivedSourceID.MatchString(name) {
+			name := strings.TrimSuffix(segments[2], ".mp4")
+			if !strings.HasSuffix(segments[2], ".mp4") || !derivedSourceID.MatchString(name) {
 				s.notFound(w, r)
 				return
 			}
-			s.serveWebM(w, r, segments[0], name)
+			s.servePlaybackCopy(w, r, segments[0], name)
 		case "storyboards":
 			name := strings.TrimSuffix(segments[2], ".jpg")
 			if !strings.HasSuffix(segments[2], ".jpg") || !derivedSourceID.MatchString(name) {
@@ -248,8 +255,9 @@ func (s *Server) serveMedia(w http.ResponseWriter, r *http.Request, videoID stri
 	})
 }
 
-// serveWebM streams the derived WebM, refusing a URL for a superseded source.
-func (s *Server) serveWebM(w http.ResponseWriter, r *http.Request, videoID, sourceID string) {
+// servePlaybackCopy streams the derived MP4, refusing a URL for a superseded
+// source.
+func (s *Server) servePlaybackCopy(w http.ResponseWriter, r *http.Request, videoID, sourceID string) {
 	video, err := s.ownedVideo(r, videoID)
 	if err != nil {
 		s.writeError(w, http.StatusInternalServerError, MessageInternal)

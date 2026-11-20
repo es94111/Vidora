@@ -227,6 +227,12 @@ func run() error {
 		options.Store = storeHandle
 		options.Media = storage
 		options.Playback = media.NewPlaybackCache(storage, filepath.Join(conf.DataDir, "playback"))
+		// An MP4 stored before direct playback was probed (1.88.0) is marked
+		// playable when its copy is first requested, instead of being copied.
+		options.Playback.OnDirectSource = func(key string) (bool, error) {
+			return storeHandle.SetMediaWebPlayableByKey(context.Background(), key)
+		}
+		playbackBackfill := media.NewPlaybackBackfill(options.Playback, storeHandle)
 		options.Storyboards = media.NewStoryboardCache(storage, filepath.Join(conf.DataDir, "storyboards"))
 		options.SignIn = auth.NewSignIn(options.Sessions, storeHandle, auth.WithSignInActivity(loginActivity))
 		options.States = states
@@ -401,6 +407,7 @@ func run() error {
 				pricingService.Tick(ctx)
 				return nil
 			},
+			Playback: playbackBackfill.Tick,
 		}
 		if gates.maintenance {
 			stopMaintenance := adminService.StartMaintenance(ctx, maintenance, time.Minute)

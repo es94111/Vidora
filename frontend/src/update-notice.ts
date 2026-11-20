@@ -304,7 +304,7 @@ interface Window {
           const value = mediaSource(player);
           if (!value) continue;
           const source = new URL(value);
-          const match = source.pathname.startsWith(prefix) && /^([A-Za-z0-9-]{1,80})\/(?:media|playback\/[a-f0-9]{64}\.webm)$/.exec(source.pathname.slice(prefix.length));
+          const match = source.pathname.startsWith(prefix) && /^([A-Za-z0-9-]{1,80})\/(?:media|playback\/[a-f0-9]{64}\.mp4)$/.exec(source.pathname.slice(prefix.length));
           if (match) page.searchParams.set("resume", match[1]);
         }
         if (page.href !== window.location.href) window.history.replaceState(null, "", page.href);

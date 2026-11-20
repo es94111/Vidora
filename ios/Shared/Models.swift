@@ -273,15 +273,27 @@ struct TranslationCue: Decodable, Sendable, Identifiable, Hashable {
 
 struct Playback: Decodable, Sendable, Equatable {
     let state: String?
+    /// The playback copy's URL. The name is historical: from server 1.91.0 it
+    /// points at an H.264/AAC MP4 copy, which every iPhone plays.
     let webmUrl: String?
     let originalUrl: String?
     let retryAfter: Double?
     /// The original is an H.264/AAC MP4 that plays as it is (server 1.88.0+);
-    /// there is no separate WebM copy to wait for.
+    /// there is no separate copy to wait for.
     let direct: Bool?
+    /// The copy's type: `video/mp4` from server 1.91.0, WebM before.
+    let mimeType: String?
+    /// How far the copy is prepared, 0–99, while it is being made (1.91.0+).
+    let progress: Int?
 
     var isReady: Bool { state == "ready" }
     var isDirect: Bool { direct ?? false }
+    /// The server makes MP4 copies, which play on every iPhone.
+    var isMP4Copy: Bool { mimeType?.lowercased().hasPrefix("video/mp4") ?? false }
+
+    /// Whether this device can play the server's copy: always for an MP4,
+    /// and for an older server's WebM only when WebKit plays WebM.
+    func copyPlayable(canPlayWebM: Bool) -> Bool { isMP4Copy || canPlayWebM }
 }
 
 struct VideoDetail: Decodable, Sendable {

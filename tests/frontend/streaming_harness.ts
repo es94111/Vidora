@@ -227,9 +227,9 @@ function fixture(kind: StreamingTestKind, supported = true): StreamingTestFixtur
     const prefix = kind === "private" ? `/media/${id}/` : `/s/token/videos/${id}/`;
     return { id, media_key: `${id}.mp4`, playback: {
       source_id: id.repeat(64).slice(0, 64), state: status, retry_after: 5,
-      mime_type: 'video/webm; codecs="vp9, opus"',
+      mime_type: 'video/mp4; codecs="avc1.640028, mp4a.40.2"',
       original_url: kind === "private" ? `/media/${id}?v=${id}.mp4` : prefix + "media",
-      webm_url: prefix + `playback/${id.repeat(64).slice(0, 64)}.webm`,
+      webm_url: prefix + `playback/${id.repeat(64).slice(0, 64)}.mp4`,
       status_url: kind === "private" ? `/api/videos/${id}/playback` : prefix + "playback",
     } };
   };
@@ -329,7 +329,7 @@ for (const kind of ["private", "share"] as const) {
     const data = f.data("first", "ready");
     f.configure(data);
     assert.equal(f.player.src, new URL(data.playback.webm_url, origin).href);
-    assert.match(f.player.mime, /vp9, opus/);
+    assert.match(f.player.mime, /^video\/mp4; codecs="avc1/);
     assert.equal(f.notice.textContent, "", "normal streaming should be silent");
     assert.equal(f.notice.hidden, true);
     f.player.readyState = 1;

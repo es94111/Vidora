@@ -21,7 +21,6 @@ type mediaFixture struct {
 		PlaybackProfile        string `json:"playback_profile"`
 		PlaybackMimeType       string `json:"playback_mime_type"`
 		PlaybackRetrySeconds   int64  `json:"playback_retry_seconds"`
-		PlaybackCacheBytes     int64  `json:"playback_cache_bytes"`
 		PlaybackCacheSeconds   int64  `json:"playback_cache_seconds"`
 		StoryboardProfile      string `json:"storyboard_profile"`
 		StoryboardColumns      int    `json:"storyboard_columns"`
@@ -99,7 +98,6 @@ func TestConstantsMatchPython(t *testing.T) {
 		{"playback profile", PlaybackProfile, constants.PlaybackProfile},
 		{"playback mime type", PlaybackMimeType, constants.PlaybackMimeType},
 		{"playback retry", int64(RetrySeconds), constants.PlaybackRetrySeconds},
-		{"playback cache bytes", int64(PlaybackCacheBytes), constants.PlaybackCacheBytes},
 		{"playback cache age", int64(PlaybackCacheAge / time.Second), constants.PlaybackCacheSeconds},
 		{"storyboard profile", StoryboardProfile, constants.StoryboardProfile},
 		{"storyboard columns", StoryboardColumns, constants.StoryboardColumns},

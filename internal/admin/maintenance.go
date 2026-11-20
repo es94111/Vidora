@@ -25,6 +25,9 @@ type MaintenanceSteps struct {
 	Uploads       func(context.Context) error
 	Pricing       func(context.Context) error
 	AuthEphemeral func(context.Context) error
+	// Playback converts older videos into MP4 playback copies one at a time
+	// and sweeps copies whose source is gone ("playback_copies").
+	Playback func(context.Context) error
 }
 
 func (s *Service) maintenanceSteps(steps MaintenanceSteps) []struct {
@@ -119,6 +122,11 @@ func (s *Service) StartMaintenance(ctx context.Context, steps MaintenanceSteps, 
 			if steps.Pricing != nil {
 				if err := guardedMaintenanceStep(ctx, steps.Pricing); err != nil {
 					log.Printf("Vidora pricing maintenance failed; it will retry on the next tick.")
+				}
+			}
+			if steps.Playback != nil {
+				if err := guardedMaintenanceStep(ctx, steps.Playback); err != nil {
+					log.Printf("Vidora playback_copies maintenance failed; it will retry on the next tick.")
 				}
 			}
 			timer.Reset(interval)

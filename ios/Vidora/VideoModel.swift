@@ -18,7 +18,9 @@ final class VideoModel {
     private(set) var pendingFrame: Data?
     private(set) var capturingFrame = false
     private(set) var isLoading = false
-    private(set) var preparingWebM = false
+    private(set) var preparingCopy = false
+    /// How far the server has prepared the copy, 0–99, when it reports it.
+    private(set) var copyProgress: Int?
     var captionMode: CaptionMode = .bilingual {
         didSet { syncCaptions() }
     }
@@ -31,7 +33,7 @@ final class VideoModel {
     let player = PlayerController()
 
     @ObservationIgnored private var pollTask: Task<Void, Never>?
-    @ObservationIgnored private var webmTask: Task<Void, Never>?
+    @ObservationIgnored private var copyTask: Task<Void, Never>?
     @ObservationIgnored private var playerLoaded = false
     @ObservationIgnored private var lastReportedJobID: String?
     @ObservationIgnored private var stopRequested = false
@@ -90,28 +92,44 @@ final class VideoModel {
     private func startPlayback(app: AppModel) {
         guard let detail else { return }
         player.play(sources: PlaybackPlan.sources(client: app.client, video: detail, canPlayWebM: player.canPlayWebM))
+        // The original may still play, but an MP4 copy that is not ready yet
+        // is started now, so it is further along if the original fails.
+        if let playback = detail.playback, !playback.isDirect, !playback.isReady, playback.isMP4Copy {
+            Task { _ = try? await app.client.preparePlayback(videoID: videoID) }
+        }
     }
 
-    /// The original upload is often a format iPhone cannot decode. When this
-    /// device plays WebM, ask the server for its WebM copy and wait for it.
+    /// The original upload is often a format iPhone cannot decode. Ask the
+    /// server for its playback copy and keep polling every three seconds until
+    /// it is ready, it failed, or the video is closed.
     func handleUnplayable(app: AppModel) {
-        guard player.canPlayWebM, webmTask == nil, detail?.playback?.isReady != true else { return }
-        preparingWebM = true
-        webmTask = Task {
+        guard copyTask == nil, let playback = detail?.playback, !playback.isDirect, !playback.isReady,
+              playback.copyPlayable(canPlayWebM: player.canPlayWebM)
+        else { return }
+        preparingCopy = true
+        copyProgress = nil
+        copyTask = Task {
             defer {
-                preparingWebM = false
-                webmTask = nil
+                preparingCopy = false
+                copyProgress = nil
+                copyTask = nil
             }
-            for _ in 0..<60 {
-                guard !Task.isCancelled else { return }
-                guard let playback = try? await app.client.preparePlayback(videoID: videoID) else { return }
-                if playback.isReady, let webm = playback.webmUrl.flatMap(app.client.resolve) {
-                    player.play(sources: [webm], startMs: player.currentMs)
-                    return
+            var failures = 0
+            while !Task.isCancelled {
+                do {
+                    let playback = try await app.client.preparePlayback(videoID: videoID)
+                    failures = 0
+                    if playback.isReady, let copy = playback.webmUrl.flatMap(app.client.resolve) {
+                        player.play(sources: [copy], startMs: player.currentMs)
+                        return
+                    }
+                    if playback.state == "failed" { return }
+                    copyProgress = playback.progress
+                } catch {
+                    failures += 1
+                    if failures >= 5 { return }
                 }
-                if playback.state == "failed" { return }
-                let delay = min(30, max(5, playback.retryAfter ?? 5))
-                try? await Task.sleep(for: .seconds(delay))
+                try? await Task.sleep(for: .seconds(3))
             }
         }
     }
@@ -149,8 +167,8 @@ final class VideoModel {
     func stop() {
         pollTask?.cancel()
         pollTask = nil
-        webmTask?.cancel()
-        webmTask = nil
+        copyTask?.cancel()
+        copyTask = nil
         player.pause()
     }
 
