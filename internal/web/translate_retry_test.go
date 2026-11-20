@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -403,5 +404,115 @@ func TestTranslateRetryMessageKeepsReplyOutOfTheLine(t *testing.T) {
 	}
 	if want := fmt.Sprintf("回應 %d 字元", utf8.RuneCountInString(reply)); !strings.Contains(got, want) {
 		t.Errorf("retry line = %q, missing %q", got, want)
+	}
+}
+
+// stubbornResponder answers every translation request for the ids it is asked
+// about, except that the stubborn ids always come back blank.
+func stubbornResponder(stubborn ...int) (ai.CompleteFunc, *int) {
+	calls := 0
+	blank := map[string]bool{}
+	for _, id := range stubborn {
+		blank[fmt.Sprint(id)] = true
+	}
+	idPattern := regexp.MustCompile(`"id": (\d+)`)
+	return func(messages []ai.Message, _ bool) (string, error) {
+		calls++
+		prompt, _ := messages[len(messages)-1].Content.(string)
+		if index := strings.LastIndex(prompt, "待翻譯片段："); index >= 0 {
+			prompt = prompt[index:]
+		}
+		entries := []string{}
+		for _, match := range idPattern.FindAllStringSubmatch(prompt, -1) {
+			text := "譯文 " + match[1]
+			if blank[match[1]] {
+				text = ""
+			}
+			entries = append(entries, fmt.Sprintf(`{"id":%s,"text":%q}`, match[1], text))
+		}
+		return `{"translations":[` + strings.Join(entries, ",") + `]}`, nil
+	}, &calls
+}
+
+func numberedSegments(ids ...int) []map[string]any {
+	segments := make([]map[string]any, 0, len(ids))
+	for index, id := range ids {
+		segments = append(segments, map[string]any{
+			"id": id, "source_text": fmt.Sprintf("source %d", id),
+			"start_ms": index * 1000, "end_ms": (index + 1) * 1000,
+		})
+	}
+	return segments
+}
+
+func resultIDs(results []map[string]any) []int {
+	ids := make([]int, 0, len(results))
+	for _, result := range results {
+		ids = append(ids, int(numberOf(result["id"])))
+	}
+	return ids
+}
+
+// A segment the model keeps answering blank is skipped by the tolerant batch,
+// while the strict batch (preview and the synchronous route) still fails.
+func TestTranslateCueBatchTolerantSkipsStubbornSegment(t *testing.T) {
+	segments := numberedSegments(1, 2, 3, 4, 5)
+	strict, _ := stubbornResponder(3)
+	if _, err := translateCueBatch(context.Background(), strict, segments, nil, "", nil, nil); err == nil {
+		t.Fatal("strict translateCueBatch() succeeded, want the blank segment to fail the batch")
+	}
+	complete, _ := stubbornResponder(3)
+	got, unresolved, err := translateCueBatchTolerant(context.Background(), complete, segments, nil, "", nil, nil)
+	if err != nil {
+		t.Fatalf("translateCueBatchTolerant() error = %v", err)
+	}
+	if !reflect.DeepEqual(resultIDs(got), []int{1, 2, 4, 5}) {
+		t.Errorf("translated ids = %v, want 1, 2, 4, 5", resultIDs(got))
+	}
+	for _, result := range got {
+		if result["text"] != fmt.Sprintf("譯文 %d", numberOf(result["id"])) {
+			t.Errorf("result = %#v, want its own translation", result)
+		}
+	}
+	if !reflect.DeepEqual(resultIDs(unresolved), []int{3}) {
+		t.Errorf("unresolved ids = %v, want 3", resultIDs(unresolved))
+	}
+}
+
+// More stubborn segments than the limit look like a systemic failure, which
+// still fails the batch with the format error.
+func TestTranslateCueBatchTolerantStopsAfterTheLimit(t *testing.T) {
+	complete, _ := stubbornResponder(2, 3, 5, 7)
+	_, _, err := translateCueBatchTolerant(context.Background(), complete,
+		numberedSegments(1, 2, 3, 4, 5, 6, 7, 8), nil, "", nil, nil)
+	var format *ai.TranslationFormatError
+	if !errors.As(err, &format) {
+		t.Fatalf("error = %v, want a translation format error after %d skipped segments", err, unresolvedSegmentLimit)
+	}
+}
+
+// A batch of translatable segments that produced no translation at all fails
+// even though each segment alone would fit within the limit.
+func TestTranslateCueBatchTolerantFailsWhenNothingTranslates(t *testing.T) {
+	complete, _ := stubbornResponder(1, 2)
+	_, _, err := translateCueBatchTolerant(context.Background(), complete, numberedSegments(1, 2), nil, "", nil, nil)
+	var format *ai.TranslationFormatError
+	if !errors.As(err, &format) {
+		t.Fatalf("error = %v, want a translation format error", err)
+	}
+	single, _ := stubbornResponder(1)
+	got, unresolved, err := translateCueBatchTolerant(context.Background(), single, numberedSegments(1), nil, "", nil, nil)
+	if err != nil || len(got) != 0 || !reflect.DeepEqual(resultIDs(unresolved), []int{1}) {
+		t.Fatalf("single stubborn segment = %v, %v, %v; want it skipped", got, unresolved, err)
+	}
+}
+
+// Transport errors are never treated as a stubborn segment.
+func TestTranslateCueBatchTolerantStopsOnTransportError(t *testing.T) {
+	boom := errors.New("無法連線至 AI 服務")
+	script := &batchScript{t: t, failures: map[int]error{0: boom}}
+	_, unresolved, err := translateCueBatchTolerant(context.Background(), script.complete, batchSegments(), nil, "", nil, nil)
+	if !errors.Is(err, boom) || len(unresolved) != 0 || script.calls != 1 {
+		t.Fatalf("error = %v, unresolved = %v, calls = %d; want the transport error after one call", err, unresolved, script.calls)
 	}
 }

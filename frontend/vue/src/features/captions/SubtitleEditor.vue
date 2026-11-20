@@ -411,6 +411,7 @@ async function importFile(event: Event): Promise<void> {
     // moves baseRevision to the server's).
     await library.refresh(captions.videoId).catch(() => undefined);
     await captions.reloadSubtitles().catch(() => undefined);
+    void captions.autoFillMissingTranslations();
   } catch (cause) {
     toast.show("error", failureMessage(cause));
   } finally {
@@ -440,7 +441,7 @@ function transcribe(): void {
     try {
       await captions.startVideoJob("transcribe", { language_selection: selection }, "");
       toast.show("success", session.capabilities?.aiAvailable
-        ? "已在背景開始轉錄與 AI 小節生成；完成後自動更新，保留人工小節編修"
+        ? "已在背景開始轉錄、翻譯與 AI 小節生成；完成後自動更新，保留人工小節編修"
         : "已在背景開始轉錄；完成後字幕會自動更新，可關閉頁面稍後回來");
     } catch (cause) {
       toast.show("error", failureMessage(cause));
@@ -460,6 +461,32 @@ function retranslate(): void {
     try {
       await captions.startVideoJob("translate_preview", {}, "");
       toast.show("success", "已在背景產生候選翻譯；完成後可逐段比較，再選擇是否套用");
+    } catch (cause) {
+      toast.show("error", failureMessage(cause));
+    }
+  })();
+}
+
+/** 補翻缺漏: translate only the segments still marked「（尚未翻譯）」. */
+const missingTranslationCount = computed(() => captions.missingTranslationCount);
+
+function fillMissingTranslations(): void {
+  void (async () => {
+    const video = library.currentVideo;
+    if (!video || !missingTranslationCount.value) return;
+    if (!video.hasMedia) {
+      toast.show("error", "請先上傳影片");
+      return;
+    }
+    if (!session.capabilities?.aiAvailable) {
+      toast.show("error", AI_KEY_HINT);
+      return;
+    }
+    const count = missingTranslationCount.value;
+    try {
+      if (await captions.autoFillMissingTranslations({ manual: true })) {
+        toast.show("success", `已在背景補翻 ${count} 段尚未翻譯的字幕；既有譯文保持不變`);
+      }
     } catch (cause) {
       toast.show("error", failureMessage(cause));
     }
@@ -725,7 +752,17 @@ defineExpose({
 
     <div v-if="segments.length" class="transcript-footer" data-testid="transcript-footer">
       <span>字幕時間會對應影片原始時間軸</span>
-      <button class="text-button" type="button" title="先產生候選譯文供逐段比較" @click="retranslate">重新翻譯（先比較） <span>→</span></button>
+      <span class="transcript-footer-actions">
+        <button
+          v-if="missingTranslationCount"
+          class="text-button"
+          type="button"
+          data-testid="fill-missing-translations"
+          title="只翻譯尚未翻譯的段落，保留既有譯文"
+          @click="fillMissingTranslations"
+        >補翻缺漏（{{ missingTranslationCount }} 段）</button>
+        <button class="text-button" type="button" title="先產生候選譯文供逐段比較" @click="retranslate">重新翻譯（先比較） <span>→</span></button>
+      </span>
     </div>
 
     <BaseDialog :open="batchOpen" label="批次校正字幕" @request-close="closeNested">

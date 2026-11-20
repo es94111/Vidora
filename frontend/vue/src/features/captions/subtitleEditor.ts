@@ -313,6 +313,48 @@ export function autoSplitPreferenceStore(): KeyValueStore | null {
   return windowStorage("local");
 }
 
+/* ── missing translations + automatic fill (`vidora:auto-translate:<videoId>`) ── */
+
+/**
+ * The segments that still show「（尚未翻譯）」, in order: a non-blank source
+ * with a blank translation, no translation cue naming the segment as its
+ * source, and no cue without sources overlapping it in time. The server's
+ * `missingTranslationSegments` (internal/web/translate_fill.go) applies the
+ * same rule when it fills them.
+ */
+export function missingTranslationSegments(segments: readonly SubtitleSegmentInfo[],
+  cues: readonly TranslationCueInfo[]): SubtitleSegmentInfo[] {
+  const covered = new Set<string>();
+  const unlinked: Array<{ start: number; end: number }> = [];
+  for (const cue of cues) {
+    if (!String(cue.text || "").trim()) continue;
+    const ids = cue.sourceSegmentIds.map((id) => String(id).trim()).filter(Boolean);
+    for (const id of ids) covered.add(id);
+    if (!ids.length) unlinked.push({ start: Number(cue.startMs), end: Number(cue.endMs) });
+  }
+  return segments.filter((segment) => String(segment.sourceText || "").trim() !== ""
+    && String(segment.translatedText || "").trim() === ""
+    && !covered.has(String(segment.id).trim())
+    && !unlinked.some((cue) => cue.start < Number(segment.endMs) && cue.end > Number(segment.startMs)));
+}
+
+export const AUTO_TRANSLATE_MARKER_PREFIX = "vidora:auto-translate:";
+
+/**
+ * The automatic fill tries each subtitle revision once: the marker holds the
+ * revision it last started from, so a cue the model cannot translate is not
+ * retried on every visit, while any later edit (a new revision) is.
+ */
+export function autoTranslateAttempted(store: KeyValueStore | null | undefined, videoId: string,
+  revision: number): boolean {
+  return safeGet(store ?? null, AUTO_TRANSLATE_MARKER_PREFIX + videoId) === String(revision);
+}
+
+export function markAutoTranslateAttempt(store: KeyValueStore | null | undefined, videoId: string,
+  revision: number): void {
+  safeSet(store ?? null, AUTO_TRANSLATE_MARKER_PREFIX + videoId, String(revision));
+}
+
 /** Corrupt/missing values read back as "not handled" (X32). */
 
 /** app.ts:4704-4708 — the manual split confirm copy. */

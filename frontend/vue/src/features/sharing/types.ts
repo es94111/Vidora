@@ -554,6 +554,10 @@ function decodeTranslationCue(value: unknown): CaptionsTranslationCue | null {
   const cue: CaptionsTranslationCue = { start_ms: startMs, end_ms: endMs };
   const text = readOptionalString(value.text);
   if (text !== null) cue.text = text;
+  if (Array.isArray(value.source_segment_ids)) {
+    cue.source_segment_ids = value.source_segment_ids
+      .filter((id): id is string | number => typeof id === "string" || (typeof id === "number" && Number.isFinite(id)));
+  }
   return cue;
 }
 

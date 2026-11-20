@@ -95,7 +95,7 @@ func jobStepSequence(kind string) ([]string, bool) {
 	case "refetch":
 		return []string{"download"}, true
 	case "transcribe":
-		return []string{"transcribe", "ai_correct", "automatic_chapters"}, true
+		return []string{"transcribe", "ai_correct", "translate", "automatic_chapters"}, true
 	case "translate":
 		return []string{"translate"}, true
 	case "translate_preview":
@@ -928,15 +928,55 @@ func (s *Server) jobStepAICorrect(ctx context.Context, job *jobs.Context) error 
 	return report(ctx, job, "AI 轉錄校正", progressOf(high), doneNote)
 }
 
-// jobStepTranslate is _job_step_translate.
+// jobStepTranslate is _job_step_translate. The default scope retranslates
+// every batch; the "missing" scope (the transcribe job and the automatic fill)
+// only translates the segments that still have no translation. A segment the
+// model cannot translate after every retry is skipped instead of failing the
+// job, and a full pass ends with one fill sweep over whatever is still missing.
 func (s *Server) jobStepTranslate(ctx context.Context, job *jobs.Context) error {
 	if checkpointBool(job, "translate") {
 		return nil
 	}
-	provider, err := s.requireAI(ctx, "翻譯字幕")
+	provider, err := s.chatProvider(ctx)
 	if err != nil {
 		return err
 	}
+	if !ai.HasAPIKey(provider) {
+		if job.Kind == "transcribe" {
+			if _, err := job.SaveCheckpoint(ctx, map[string]any{
+				"translate": true, "translate_skipped": "no_chat_provider",
+			}); err != nil {
+				return err
+			}
+			note(ctx, job, "轉錄已完成；未設定對話 AI，略過翻譯。")
+			return nil
+		}
+		return fmt.Errorf("尚未設定 %s。", ai.ChatKeyHint)
+	}
+	low, high := jobStepWindows["translate"][0], jobStepWindows["translate"][1]
+	if translateScope(job) == translateScopeMissing {
+		if job.Kind == "translate" {
+			low, high = 0, 100
+		}
+		if err := s.fillMissingTranslations(ctx, job, provider, low, high, false); err != nil {
+			return err
+		}
+	} else {
+		if err := s.translateAllBatches(ctx, job, provider, low, high); err != nil {
+			return err
+		}
+		if err := s.fillMissingTranslations(ctx, job, provider, high, high, true); err != nil {
+			return err
+		}
+	}
+	_, err = job.SaveCheckpoint(ctx, map[string]any{"translate": true})
+	return err
+}
+
+// translateAllBatches is the resumable full pass: every batch is translated
+// and written on its own, keyed by segment id, so a crash resumes at the next
+// batch and a skipped segment never shifts its neighbours.
+func (s *Server) translateAllBatches(ctx context.Context, job *jobs.Context, provider ai.Provider, low, high int) error {
 	video, err := s.jobVideo(ctx, job, false)
 	if err != nil {
 		return err
@@ -972,7 +1012,6 @@ func (s *Server) jobStepTranslate(ctx context.Context, job *jobs.Context) error 
 	}); err != nil {
 		return err
 	}
-	low, high := jobStepWindows["translate"][0], jobStepWindows["translate"][1]
 	done := resumeFrom
 	if done > total {
 		done = total
@@ -998,7 +1037,7 @@ func (s *Server) jobStepTranslate(ctx context.Context, job *jobs.Context) error 
 			end = len(segments)
 		}
 		batch := segments[offset:end]
-		precedentStart := offset - 4
+		precedentStart := offset - translateContextSegments
 		if precedentStart < 0 {
 			precedentStart = 0
 		}
@@ -1006,42 +1045,21 @@ func (s *Server) jobStepTranslate(ctx context.Context, job *jobs.Context) error 
 		for _, item := range segments[precedentStart:offset] {
 			parts = append(parts, textValue(item["source_text"]))
 		}
-		translated, err := translateCueBatch(ctx, complete, batch, terms, strings.Join(parts, " "), func(attempt, replyRunes int, retryErr error) {
-			warn(ctx, job, translateRetryMessage(index+1, total, attempt, replyRunes, retryErr))
-		}, func(leftSize, rightSize int) {
-			warn(ctx, job, translateSplitMessage(index+1, total, leftSize, rightSize))
-		})
+		translated, unresolved, err := translateCueBatchTolerant(ctx, complete, batch, terms, strings.Join(parts, " "),
+			func(attempt, replyRunes int, retryErr error) {
+				warn(ctx, job, translateRetryMessage(index+1, total, attempt, replyRunes, retryErr))
+			}, func(leftSize, rightSize int) {
+				warn(ctx, job, translateSplitMessage(index+1, total, leftSize, rightSize))
+			})
 		if err != nil {
 			return err
 		}
-		if len(translated) != len(batch) {
-			return errors.New("翻譯結果不完整，已停止本階段以免寫入錯誤字幕。")
-		}
-		translations := make([]store.TranslationText, 0, len(batch))
-		expected := map[int64]string{}
-		cues := []any{}
-		for position, item := range batch {
-			id := int64(numberOf(item["id"]))
-			translations = append(translations, store.TranslationText{ID: id, Text: textValue(translated[position]["text"])})
-			expected[id] = textValue(item["source_text"])
-			if list, ok := translated[position]["cues"].([]any); ok {
-				cues = append(cues, list...)
-			}
-		}
-		if _, err := s.store.UpdateTranslations(ctx, job.VideoID, translations, jobOwner(job), expected, cues, nil); err != nil {
-			return err
-		}
-		written, err := s.jobVideo(ctx, job, false)
+		saved, err := s.saveTranslatedBatch(ctx, job, batch, translated)
 		if err != nil {
 			return err
 		}
-		nextRevision := int64(numberOf(written["current_subtitle_revision"]))
-		if nextRevision == 0 {
-			nextRevision = revision
-		}
-		if _, err := job.SaveCheckpoint(ctx, map[string]any{
-			"translated_batches": index + 1, "subtitle_revision": nextRevision,
-		}); err != nil {
+		translateBatchProblems(ctx, job, "翻譯", index+1, total, unresolved, saved)
+		if _, err := job.SaveCheckpoint(ctx, map[string]any{"translated_batches": index + 1}); err != nil {
 			return err
 		}
 		if err := report(ctx, job, "翻譯字幕", progressOf(low+(high-low)*(index+1)/total),
@@ -1049,8 +1067,7 @@ func (s *Server) jobStepTranslate(ctx context.Context, job *jobs.Context) error 
 			return err
 		}
 	}
-	_, err = job.SaveCheckpoint(ctx, map[string]any{"translate": true})
-	return err
+	return nil
 }
 
 // jobStepTranslatePreview is _job_step_translate_preview: build a full candidate

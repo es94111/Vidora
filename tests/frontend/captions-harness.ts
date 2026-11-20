@@ -60,6 +60,7 @@ interface CaptionsHarnessTranslationCue {
   start_ms: number;
   end_ms: number;
   text: string;
+  source_segment_ids?: Array<string | number>;
 }
 interface CaptionsHarnessLayoutEntry {
   cue_id: number;
@@ -89,6 +90,7 @@ interface CaptionsHarnessSnapshot {
   mode: string;
   sourceLines: string[];
   translatedLines: string[];
+  translationTiming?: { start_ms: number; end_ms: number } | null;
 }
 interface CaptionsHarnessPresentation {
   note: string;
@@ -628,6 +630,37 @@ await check("approved whitespace and independent translation gaps", () => {
   assert.equal(view.overlay.hidden, true);
   assert.deepEqual(plain(view.engine.snapshot().translatedLines), []);
   assert.equal(view.track.track.mode, "disabled");
+  view.engine.destroy();
+});
+
+await check("word-aligned cues hold their segment through pauses", () => {
+  const env = environment();
+  const data = captionData();
+  data.segments[0].source_text = "one two three";
+  data.translation_cues = [
+    { id: 4, start_ms: 200, end_ms: 400, text: "一", source_segment_ids: ["1"] },
+    { id: 5, start_ms: 600, end_ms: 800, text: "二", source_segment_ids: [1] },
+  ];
+  const view = env.create(data);
+  view.engine.apply();
+  const at = (seconds: number) => {
+    view.setTime(seconds); view.player.dispatch("timeupdate");
+    return view.translation.textContent;
+  };
+  assert.equal(at(0.1), "一", "the lead-in before the first word shows the segment's first cue");
+  assert.equal(at(0.3), "一");
+  assert.equal(at(0.5), "一", "a pause between words keeps the previous cue");
+  assert.equal(at(0.7), "二");
+  assert.equal(at(0.9), "二", "the tail after the last word keeps the last cue");
+  const held = view.engine.snapshot(500);
+  assert.equal(held.translationTiming?.start_ms, 200);
+  assert.equal(held.translationTiming?.end_ms, 600, "a held cue pages until the next cue starts");
+  const payload = view.engine.nativePayload();
+  assert.ok(!payload.includes("（尚未翻譯）"), "the native track has no untranslated gaps inside the segment");
+  assert.match(payload, /00:00:00\.400 --> 00:00:00\.600[^\n]*\n<c\.translation>一<\/c>/);
+  data.translation_cues = [{ id: 6, start_ms: 200, end_ms: 400, text: "unlinked" }];
+  view.engine.apply();
+  assert.equal(at(0.5), "（尚未翻譯）", "cues without a source segment keep their gaps untranslated");
   view.engine.destroy();
 });
 

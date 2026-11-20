@@ -3786,7 +3786,7 @@ paths:
     post:
       operationId: createVideoJob
       summary: 建立影片工作
-      description: 為影片排入處理工作（202）。
+      description: 為影片排入處理工作（202）。`translate` 工作可帶 `scope`：`all`（預設，重新翻譯全部字幕）或 `missing`（只翻譯缺譯文的字幕、保留既有譯文）；其他值回應 400。
       tags: [jobs]
       x-vidora-auth-level: session
       parameters:
