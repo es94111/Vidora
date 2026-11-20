@@ -1730,8 +1730,23 @@ func truthyValue(value any) bool {
 }
 
 // mediaSwitcher is the storage-plus-record pair every media replacement needs.
+// Every replacement — upload, URL import, refetch and subtitled copies — also
+// starts the MP4 playback copy of a file that cannot play as it is.
 func (s *Server) mediaSwitcher() *media.Switcher {
-	return &media.Switcher{Storage: s.mediaStorage(), Store: s.store}
+	return &media.Switcher{Storage: s.mediaStorage(), Store: s.store, OnSwitched: s.preparePlaybackCopy}
+}
+
+// preparePlaybackCopy starts the MP4 copy of a newly stored file in the
+// background, so it is usually ready before anyone opens the video on iPhone.
+func (s *Server) preparePlaybackCopy(video map[string]any) {
+	if s.playback == nil || video == nil || video["media_web_playable"] == true {
+		return
+	}
+	key := textOf(video["media_key"])
+	if key == "" {
+		return
+	}
+	s.playback.Describe(key, sourceVersion(video), true)
 }
 
 // contentTypeForName is content_type_for: the declared type of a media filename.

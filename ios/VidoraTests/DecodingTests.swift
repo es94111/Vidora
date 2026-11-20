@@ -22,6 +22,19 @@ struct DecodingTests {
         #expect(video.segments.first?.translatedText == "你好")
         #expect(video.translationCues.first?.sourceSegmentIds == ["12"])
         #expect(video.playback?.isReady == true)
+        #expect(video.playback?.progress == nil)
+    }
+
+    @Test func decodesTheMP4CopyTypeAndProgress() throws {
+        let response = try decode(PlaybackResponse.self, """
+        {"playback":{"state":"preparing","source_id":"abc","direct":false,"progress":42,
+         "mime_type":"video/mp4; codecs=\\"avc1.640028, mp4a.40.2\\"",
+         "webm_url":"/media/x/playback/abc.mp4","original_url":"/media/x?v=k","retry_after":0}}
+        """)
+        #expect(response.playback.progress == 42)
+        #expect(response.playback.isMP4Copy)
+        #expect(!response.playback.isReady)
+        #expect(response.playback.webmUrl == "/media/x/playback/abc.mp4")
     }
 
     @Test func toleratesAVideoWithoutMediaOrSubtitles() throws {

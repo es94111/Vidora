@@ -278,3 +278,30 @@ func TestReplaceMediaResetsDirectPlayback(t *testing.T) {
 		t.Fatalf("media_web_playable = %#v (%v), want false for the new file", video["media_web_playable"], err)
 	}
 }
+
+// TestSwitchHandsTheUpdatedVideoToOnSwitched lets the server start the
+// playback copy from the final row: new key, new revision, probe result.
+func TestSwitchHandsTheUpdatedVideoToOnSwitched(t *testing.T) {
+	switcher, _, _, records := newSwitcher(t)
+	switcher.Probe = func(context.Context, string, string) bool { return false }
+	var seen []map[string]any
+	switcher.OnSwitched = func(video map[string]any) { seen = append(seen, video) }
+	videoID := mustCreateVideo(t, records, "owner-1")
+	source := filepath.Join(t.TempDir(), "clip.mkv")
+	writeFile(t, source, "mkv")
+	updated, err := switcher.Switch(context.Background(), videoID, source, "clip.mkv", "video/x-matroska", nil, nil)
+	if err != nil {
+		t.Fatalf("switch: %v", err)
+	}
+	if len(seen) != 1 || seen[0]["media_key"] != updated["media_key"] || seen[0]["media_web_playable"] != false ||
+		toInt64(seen[0]["current_source_version"]) < 1 {
+		t.Fatalf("OnSwitched saw %v, want the updated row", seen)
+	}
+	missing := filepath.Join(t.TempDir(), "absent.mkv")
+	if _, err := switcher.Switch(context.Background(), videoID, missing, "absent.mkv", "video/x-matroska", nil, nil); err == nil {
+		t.Fatalf("a missing source must fail")
+	}
+	if len(seen) != 1 {
+		t.Fatalf("a failed switch must not notify: %v", seen)
+	}
+}

@@ -1,43 +1,75 @@
 package media
 
 import (
+	"bufio"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
 
-// Playback constants, copied from streaming.py.
+// Playback constants. The copy is an H.264/AAC MP4 because every browser and
+// the iPhone app play it, and a source that already holds H.264 only needs a
+// new container, which takes seconds instead of a full encode.
 const (
 	// PlaybackProfile names the transcode recipe; bumping it invalidates every
 	// derived artifact.
-	PlaybackProfile    = "vp9-opus-720p30-v1"
-	PlaybackMimeType   = `video/webm; codecs="vp9, opus"`
-	PlaybackExtension  = ".webm"
-	PlaybackCacheBytes = int64(10) << 30
-	PlaybackCacheAge   = 7 * 24 * time.Hour
+	PlaybackProfile   = "h264-aac-mp4-v1"
+	PlaybackMimeType  = `video/mp4; codecs="avc1.640028, mp4a.40.2"`
+	PlaybackExtension = ".mp4"
+	// PlaybackCacheAge bounds how long an encode waits for a free slot and how
+	// old an abandoned work directory must be before it is swept. Finished
+	// copies do not expire: they live as long as their source is current.
+	PlaybackCacheAge = 7 * 24 * time.Hour
 	// PlaybackMaxPending bounds concurrent encodes.
 	PlaybackMaxPending = 2
+	// PlaybackMaxResolution caps the shorter side of a re-encoded copy (1080p);
+	// smaller sources are never scaled up.
+	PlaybackMaxResolution = 1080
+	// PlaybackWaitLimit bounds how long a caller waits for an encode another
+	// request or process is already running.
+	PlaybackWaitLimit = 6 * time.Hour
+	// PlaybackBackgroundThreads keeps a backfill encode from taking every core
+	// away from the requests a viewer is waiting for.
+	PlaybackBackgroundThreads = 2
+
+	// legacyPlaybackExtension names the WebM copies earlier releases produced.
+	legacyPlaybackExtension = ".webm"
+	playbackProbeTimeout    = time.Minute
 )
 
 // ErrEncodedUnavailable reports an artifact that could not be produced.
 var ErrEncodedUnavailable = errors.New("encoded stream is unavailable")
 
-// PlaybackCache derives browser-playable WebM copies of stored originals.
+// PlaybackCache derives H.264/AAC MP4 copies of stored originals that browsers
+// and the iPhone app cannot play as they are.
 type PlaybackCache struct {
 	state     cacheState
 	originals Storage
 	root      string
 	ffmpeg    func() (string, error)
+	probe     func(ctx context.Context, path string) (SourceInfo, error)
 	slots     chan struct{}
 	now       func() time.Time
+	// progress holds the 0–99 percentage of each running encode; state.mu
+	// guards it.
+	progress map[string]int
+
+	// OnDirectSource records that the original stored under key already plays
+	// as it is (an H.264/AAC MP4 that was never probed, from before 1.88.0).
+	// It reports whether a video row was marked; when one was, no copy is
+	// made. nil keeps encoding such files like any other.
+	OnDirectSource func(key string) (bool, error)
 }
 
 func NewPlaybackCache(originals Storage, root string) *PlaybackCache {
@@ -46,8 +78,10 @@ func NewPlaybackCache(originals Storage, root string) *PlaybackCache {
 		originals: originals,
 		root:      root,
 		ffmpeg:    func() (string, error) { return exec.LookPath("ffmpeg") },
+		probe:     ProbeSource,
 		slots:     make(chan struct{}, PlaybackMaxPending),
 		now:       time.Now,
+		progress:  map[string]int{},
 	}
 }
 
@@ -59,16 +93,29 @@ func (c *PlaybackCache) SetFFmpeg(lookup func() (string, error)) {
 	}
 }
 
+// SetProbe overrides how an original's streams are read. Tests use it to avoid
+// depending on ffprobe.
+func (c *PlaybackCache) SetProbe(probe func(ctx context.Context, path string) (SourceInfo, error)) {
+	if probe != nil {
+		c.probe = probe
+	}
+}
+
 func (c *PlaybackCache) Root() string { return c.root }
 
 func (c *PlaybackCache) path(sourceID string) string {
 	return filepath.Join(c.root, sourceID+PlaybackExtension)
 }
 
+// SourceID names the copy of one source revision.
+func (c *PlaybackCache) SourceID(key string, revision int64) string {
+	return derivedID(PlaybackProfile, namespaceOf(c.originals), key, revision)
+}
+
 // Describe reports the current state of a derived artifact and, when prepare is
 // true, starts an encode in the background.
 func (c *PlaybackCache) Describe(key string, revision int64, prepare bool) DerivedStatus {
-	sourceID := derivedID(PlaybackProfile, namespaceOf(c.originals), key, revision)
+	sourceID := c.SourceID(key, revision)
 	now := c.now()
 
 	c.state.mu.Lock()
@@ -86,8 +133,9 @@ func (c *PlaybackCache) Describe(key string, revision int64, prepare bool) Deriv
 		return DerivedStatus{SourceID: sourceID, MimeType: PlaybackMimeType, State: StatePreparing}
 	}
 	if c.state.pending[sourceID] {
+		progress := c.progress[sourceID]
 		c.state.mu.Unlock()
-		return DerivedStatus{SourceID: sourceID, MimeType: PlaybackMimeType, State: StatePreparing}
+		return DerivedStatus{SourceID: sourceID, MimeType: PlaybackMimeType, State: StatePreparing, Progress: progress}
 	}
 	if reason := c.ffmpegMissingLocked(); reason != "" {
 		c.state.mu.Unlock()
@@ -101,13 +149,49 @@ func (c *PlaybackCache) Describe(key string, revision int64, prepare bool) Deriv
 	c.state.mu.Unlock()
 
 	// encode releases the pending marker, so Describe must not clear it.
-	go c.encode(sourceID, key)
+	go c.encode(sourceID, key, false)
 	return DerivedStatus{SourceID: sourceID, MimeType: PlaybackMimeType, State: StatePreparing}
+}
+
+// StartBackground begins a low-priority encode for a source nobody is waiting
+// for. It only starts while no other encode is pending, so a viewer's request
+// never queues behind the backfill, and it reports whether it started.
+func (c *PlaybackCache) StartBackground(key string, revision int64) bool {
+	sourceID := c.SourceID(key, revision)
+	c.state.mu.Lock()
+	c.state.expireFailuresLocked(c.now())
+	if c.state.closed || len(c.state.pending) > 0 {
+		c.state.mu.Unlock()
+		return false
+	}
+	if _, failed := c.state.failures[sourceID]; failed {
+		c.state.mu.Unlock()
+		return false
+	}
+	if _, err := os.Stat(c.path(sourceID)); err == nil {
+		c.state.mu.Unlock()
+		return false
+	}
+	if reason := c.ffmpegMissingLocked(); reason != "" {
+		c.state.mu.Unlock()
+		return false
+	}
+	c.state.pending[sourceID] = true
+	c.state.mu.Unlock()
+	go c.encode(sourceID, key, true)
+	return true
+}
+
+// Busy reports whether any encode is pending or running.
+func (c *PlaybackCache) Busy() bool {
+	c.state.mu.Lock()
+	defer c.state.mu.Unlock()
+	return len(c.state.pending) > 0
 }
 
 // Ensure blocks until the artifact exists, returning its path.
 func (c *PlaybackCache) Ensure(key string, revision int64) (string, error) {
-	sourceID := derivedID(PlaybackProfile, namespaceOf(c.originals), key, revision)
+	sourceID := c.SourceID(key, revision)
 	path := c.path(sourceID)
 	if _, err := os.Stat(path); err == nil {
 		return path, nil
@@ -121,8 +205,12 @@ func (c *PlaybackCache) Ensure(key string, revision int64) (string, error) {
 		}
 		return path, nil
 	}
-	if err := c.encode(sourceID, key); err != nil {
+	if err := c.encode(sourceID, key, false); err != nil {
 		return "", err
+	}
+	// An original that turned out to play as it is gets no copy.
+	if _, err := os.Stat(path); err != nil {
+		return "", fmt.Errorf("%w: %v", ErrEncodedUnavailable, err)
 	}
 	return path, nil
 }
@@ -164,12 +252,14 @@ func (c *PlaybackCache) claim(sourceID string) bool {
 func (c *PlaybackCache) release(sourceID string) {
 	c.state.mu.Lock()
 	delete(c.state.pending, sourceID)
+	delete(c.progress, sourceID)
 	c.state.mu.Unlock()
 }
 
 // encode produces one artifact. The caller owns the pending marker for
-// sourceID; encode always clears it, even on failure.
-func (c *PlaybackCache) encode(sourceID, key string) (err error) {
+// sourceID; encode always clears it, even on failure. A background encode is
+// one nobody waits for, so it runs on fewer threads.
+func (c *PlaybackCache) encode(sourceID, key string, background bool) (err error) {
 	defer c.release(sourceID)
 	// A panic here runs outside any request and would end the process; surface
 	// it as the encode's error instead so Ensure reports a failure (審查 B).
@@ -190,7 +280,9 @@ func (c *PlaybackCache) encode(sourceID, key string) (err error) {
 	if err := os.MkdirAll(c.root, 0o755); err != nil {
 		return err
 	}
-	prune(c.root, PlaybackExtension, sourceID, PlaybackCacheBytes, PlaybackCacheAge)
+	// Finished copies stay as long as their source is current (the backfill
+	// removes orphans); only work directories a crashed process left behind
+	// are swept here.
 	pruneWorkDirs(c.root, PlaybackCacheAge)
 
 	workDir, err := c.workDir(sourceID)
@@ -225,53 +317,32 @@ func (c *PlaybackCache) encode(sourceID, key string) (err error) {
 	if err := c.originals.DownloadTo(key, source); err != nil {
 		return c.fail(sourceID, err)
 	}
-	output := filepath.Join(workDir, "output"+PlaybackExtension)
 	binary, err := c.ffmpeg()
 	if err != nil {
 		return c.fail(sourceID, err)
 	}
-	args := []string{
-		"-hide_banner", "-nostdin", "-y", "-loglevel", "error",
-		"-protocol_whitelist", "file,pipe",
-		"-i", source,
-		"-map", "0:v:0", "-map", "0:a:0?",
-		"-map_metadata", "-1", "-map_chapters", "-1",
-		"-vf", "scale=-2:720",
-		"-c:v", "libvpx-vp9", "-crf", "34", "-b:v", "0", "-row-mt", "1",
-		"-threads", "2",
-		"-c:a", "libopus", "-b:a", "96k", "-ac", "2",
-		"-f", "webm", output,
+	info, probeErr := c.probe(context.Background(), source)
+	if probeErr == nil && info.Direct && directPlayableName(key) && c.OnDirectSource != nil {
+		recorded, err := c.OnDirectSource(key)
+		if err != nil {
+			return c.fail(sourceID, err)
+		}
+		if recorded {
+			return nil
+		}
 	}
-	timeout := PlaybackTimeout(0)
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
-	command := exec.CommandContext(ctx, binary, args...)
-	command.Stdout = nil
-	command.Stderr = nil
-	// 註冊進行中的程序，Close 才能真正中止轉檔（map 未接線時 Kill 迴圈是
-	// 死碼，關閉只能乾等 ffmpeg 自己逾時）。註冊與 closed 檢查必須同屬
-	// 一個臨界區：否則程序可能在 Close 的 Kill 掃描之後才啟動，永遠漏殺。
-	if err := command.Start(); err != nil {
-		return c.fail(sourceID, err)
+
+	output := filepath.Join(workDir, "output"+PlaybackExtension)
+	plan := planPlayback(info, probeErr == nil)
+	runErr := c.transcode(sourceID, binary, source, output, plan, background, info.Duration)
+	if runErr != nil && plan.remuxes() {
+		// A stream that would not move into MP4 as it is (odd timestamps, a
+		// broken bitstream) usually still decodes, so encode everything.
+		_ = os.Remove(output)
+		runErr = c.transcode(sourceID, binary, source, output, playbackPlan{}, background, info.Duration)
 	}
-	c.state.mu.Lock()
-	if c.state.closed {
-		c.state.mu.Unlock()
-		_ = command.Process.Kill()
-		_ = command.Wait()
-		return fmt.Errorf("%w: cache closed", ErrEncodedUnavailable)
-	}
-	c.state.processes[sourceID] = command.Process
-	c.state.mu.Unlock()
-	runErr := command.Wait()
-	c.state.mu.Lock()
-	delete(c.state.processes, sourceID)
-	c.state.mu.Unlock()
 	if runErr != nil {
 		return c.fail(sourceID, runErr)
-	}
-	if err := ValidateWebM(output); err != nil {
-		return c.fail(sourceID, err)
 	}
 	if err := os.Rename(output, c.path(sourceID)); err != nil {
 		return c.fail(sourceID, err)
@@ -280,6 +351,222 @@ func (c *PlaybackCache) encode(sourceID, key string) (err error) {
 	delete(c.state.failures, sourceID)
 	c.state.mu.Unlock()
 	return nil
+}
+
+// transcode runs one ffmpeg pass and checks that it wrote an MP4.
+func (c *PlaybackCache) transcode(sourceID, binary, source, output string, plan playbackPlan, background bool, duration float64) error {
+	ctx, cancel := context.WithTimeout(context.Background(), PlaybackTimeout(duration))
+	defer cancel()
+	command := exec.CommandContext(ctx, binary, playbackArgs(source, output, plan, background)...)
+	command.Stderr = nil
+	stdout, err := command.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	// 註冊進行中的程序，Close 才能真正中止轉檔（map 未接線時 Kill 迴圈是
+	// 死碼，關閉只能乾等 ffmpeg 自己逾時）。註冊與 closed 檢查必須同屬
+	// 一個臨界區：否則程序可能在 Close 的 Kill 掃描之後才啟動，永遠漏殺。
+	if err := command.Start(); err != nil {
+		return err
+	}
+	c.state.mu.Lock()
+	if c.state.closed {
+		c.state.mu.Unlock()
+		_ = command.Process.Kill()
+		_, _ = io.Copy(io.Discard, stdout)
+		_ = command.Wait()
+		return fmt.Errorf("%w: cache closed", ErrEncodedUnavailable)
+	}
+	c.state.processes[sourceID] = command.Process
+	c.progress[sourceID] = 0
+	c.state.mu.Unlock()
+	c.followProgress(sourceID, stdout, duration)
+	runErr := command.Wait()
+	c.state.mu.Lock()
+	delete(c.state.processes, sourceID)
+	c.state.mu.Unlock()
+	if runErr != nil {
+		return runErr
+	}
+	return ValidateMP4(output)
+}
+
+// followProgress reads ffmpeg's -progress stream until the process closes it.
+func (c *PlaybackCache) followProgress(sourceID string, reader io.Reader, duration float64) {
+	scanner := bufio.NewScanner(reader)
+	for scanner.Scan() {
+		percent, ok := encodeProgress(scanner.Text(), duration)
+		if !ok {
+			continue
+		}
+		c.state.mu.Lock()
+		if c.state.pending[sourceID] {
+			c.progress[sourceID] = percent
+		}
+		c.state.mu.Unlock()
+	}
+	// A line too long for the scanner stops it early; keep draining so ffmpeg
+	// never blocks on a full pipe.
+	_, _ = io.Copy(io.Discard, reader)
+}
+
+// encodeProgress turns one ffmpeg -progress line into a 0–99 percentage of
+// duration (seconds). ffmpeg reports out_time_ms in microseconds as well.
+func encodeProgress(line string, duration float64) (int, bool) {
+	key, value, found := strings.Cut(strings.TrimSpace(line), "=")
+	if !found || duration <= 0 || (key != "out_time_us" && key != "out_time_ms") {
+		return 0, false
+	}
+	micros, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
+	if err != nil || micros < 0 {
+		return 0, false
+	}
+	percent := int(micros / 1e6 / duration * 100)
+	if percent > 99 {
+		percent = 99
+	}
+	return percent, true
+}
+
+// SourceInfo is what the encoder needs to know about an original.
+type SourceInfo struct {
+	VideoCodec string
+	PixFmt     string
+	// AudioCodec is empty when the file has no audio.
+	AudioCodec string
+	Width      int
+	Height     int
+	// Duration is in seconds; 0 when unknown.
+	Duration float64
+	// Direct reports the WebPlayable stream rules: an MP4 container holding
+	// 8-bit 4:2:0 H.264 with AAC/MP3 audio or none.
+	Direct bool
+}
+
+// ProbeSource reads an original's streams with ffprobe. Only local files may
+// be opened.
+func ProbeSource(ctx context.Context, path string) (SourceInfo, error) {
+	ffprobe, err := exec.LookPath("ffprobe")
+	if err != nil {
+		return SourceInfo{}, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, playbackProbeTimeout)
+	defer cancel()
+	output, err := exec.CommandContext(ctx, ffprobe,
+		"-v", "error", "-protocol_whitelist", "file",
+		"-show_entries", "format=format_name,duration:format_tags=major_brand:"+
+			"stream=codec_type,codec_name,pix_fmt,width,height:stream_disposition=attached_pic",
+		"-of", "json", path).Output()
+	if err != nil {
+		return SourceInfo{}, err
+	}
+	return sourceInfoReport(output)
+}
+
+// sourceInfoReport reads an ffprobe report. The first video stream that is not
+// cover art and the first audio stream are the ones the encoder maps.
+func sourceInfoReport(output []byte) (SourceInfo, error) {
+	var report probeReport
+	if err := json.Unmarshal(output, &report); err != nil {
+		return SourceInfo{}, err
+	}
+	info := SourceInfo{Direct: webPlayableReport(output)}
+	videoFound, audioFound := false, false
+	for _, stream := range report.Streams {
+		switch stream.CodecType {
+		case "video":
+			if videoFound || stream.Disposition.AttachedPic != 0 {
+				continue
+			}
+			videoFound = true
+			info.VideoCodec = stream.CodecName
+			info.PixFmt = stream.PixFmt
+			info.Width = stream.Width
+			info.Height = stream.Height
+		case "audio":
+			if audioFound {
+				continue
+			}
+			audioFound = true
+			info.AudioCodec = stream.CodecName
+		}
+	}
+	if !videoFound {
+		return info, errors.New("source has no video stream")
+	}
+	if duration, err := strconv.ParseFloat(strings.TrimSpace(report.Format.Duration), 64); err == nil && duration > 0 {
+		info.Duration = duration
+	}
+	return info, nil
+}
+
+// playbackPlan is how one encode treats each stream: copied as it is, or
+// encoded to H.264/AAC.
+type playbackPlan struct {
+	copyVideo bool
+	copyAudio bool
+}
+
+// planPlayback keeps every stream the MP4 copy can carry unchanged. A source
+// the probe could not read is fully encoded.
+func planPlayback(info SourceInfo, known bool) playbackPlan {
+	if !known {
+		return playbackPlan{}
+	}
+	return playbackPlan{
+		copyVideo: info.VideoCodec == "h264" && (info.PixFmt == "yuv420p" || info.PixFmt == "yuvj420p"),
+		copyAudio: info.AudioCodec == "aac",
+	}
+}
+
+func (p playbackPlan) remuxes() bool { return p.copyVideo || p.copyAudio }
+
+// playbackScale caps the shorter side at PlaybackMaxResolution without
+// upscaling, keeps the aspect ratio and keeps both sides even for H.264.
+var playbackScale = fmt.Sprintf(
+	"scale='if(gt(iw,ih),-2,trunc(min(%[1]d,iw)/2)*2)':'if(gt(iw,ih),trunc(min(%[1]d,ih)/2)*2,-2)'",
+	PlaybackMaxResolution)
+
+// playbackArgs builds one ffmpeg invocation. The output path is always the last
+// argument.
+func playbackArgs(source, output string, plan playbackPlan, background bool) []string {
+	args := []string{
+		"-hide_banner", "-nostdin", "-y", "-loglevel", "error",
+		"-protocol_whitelist", "file,pipe",
+	}
+	if plan.copyVideo {
+		// Containers such as AVI may carry packets without timestamps, which
+		// MP4 cannot store.
+		args = append(args, "-fflags", "+genpts")
+	}
+	args = append(args,
+		"-i", source,
+		"-map", "0:V:0", "-map", "0:a:0?", "-sn", "-dn",
+		"-map_metadata", "-1", "-map_chapters", "-1",
+	)
+	if plan.copyVideo {
+		args = append(args, "-c:v", "copy", "-tag:v", "avc1")
+	} else {
+		args = append(args,
+			"-vf", playbackScale,
+			"-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
+			"-profile:v", "high", "-pix_fmt", "yuv420p",
+		)
+	}
+	if plan.copyAudio {
+		args = append(args, "-c:a", "copy")
+	} else {
+		args = append(args, "-c:a", "aac", "-b:a", "160k", "-ac", "2")
+	}
+	if background {
+		args = append(args, "-threads", strconv.Itoa(PlaybackBackgroundThreads))
+	}
+	return append(args,
+		"-max_muxing_queue_size", "1024",
+		"-movflags", "+faststart",
+		"-progress", "pipe:1", "-nostats",
+		"-f", "mp4", output,
+	)
 }
 
 // PlaybackTimeout returns how long an encode may run. A zero duration means the
@@ -317,7 +604,7 @@ func (c *PlaybackCache) fail(sourceID string, err error) error {
 func (c *PlaybackCache) waitFor(sourceID string) error {
 	// The deadline has to use the wall clock: `now` is injectable, and a
 	// frozen clock would spin here until the test binary's own timeout.
-	deadline := time.Now().Add(PlaybackTimeout(0))
+	deadline := time.Now().Add(PlaybackWaitLimit)
 	for time.Now().Before(deadline) {
 		if _, err := os.Stat(c.path(sourceID)); err == nil {
 			return nil
@@ -347,10 +634,58 @@ func (c *PlaybackCache) waitFor(sourceID string) error {
 	return fmt.Errorf("%w: timed out waiting for the encoder", ErrEncodedUnavailable)
 }
 
-// Prune trims the cache to its age and byte budget, keeping whichever artifact
-// was just requested.
-func (c *PlaybackCache) Prune(keep string) {
-	prune(c.root, PlaybackExtension, keep, PlaybackCacheBytes, PlaybackCacheAge)
+// RemoveOrphans deletes copies whose source is no longer current: the video
+// was deleted, its file was replaced, or it now plays as it is. current holds
+// the source ids that must stay. A copy still being encoded, or younger than
+// minAge, is kept, because the caller's list may predate it. It returns how
+// many copies were removed.
+func (c *PlaybackCache) RemoveOrphans(current map[string]bool, minAge time.Duration) int {
+	matches, err := filepath.Glob(filepath.Join(c.root, "*"+PlaybackExtension))
+	if err != nil {
+		return 0
+	}
+	// File times come from the real clock, so the cutoff must as well.
+	cutoff := time.Now().Add(-minAge)
+	removed := 0
+	for _, path := range matches {
+		sourceID := strings.TrimSuffix(filepath.Base(path), PlaybackExtension)
+		if current[sourceID] {
+			continue
+		}
+		c.state.mu.Lock()
+		pending := c.state.pending[sourceID]
+		c.state.mu.Unlock()
+		if pending {
+			continue
+		}
+		info, err := os.Stat(path)
+		if err != nil || info.IsDir() || info.ModTime().After(cutoff) {
+			continue
+		}
+		if os.Remove(path) == nil {
+			removed++
+		}
+	}
+	return removed
+}
+
+// RemoveLegacy deletes the WebM copies releases before 1.91.0 produced; no URL
+// points at them any more. It returns how many were removed.
+func (c *PlaybackCache) RemoveLegacy() int {
+	matches, err := filepath.Glob(filepath.Join(c.root, "*"+legacyPlaybackExtension))
+	if err != nil {
+		return 0
+	}
+	removed := 0
+	for _, path := range matches {
+		if info, err := os.Stat(path); err != nil || info.IsDir() {
+			continue
+		}
+		if os.Remove(path) == nil {
+			removed++
+		}
+	}
+	return removed
 }
 
 // Close stops accepting new encodes and kills any encode in flight.
@@ -364,29 +699,20 @@ func (c *PlaybackCache) Close() {
 	c.state.mu.Unlock()
 }
 
-// ValidateWebM checks the EBML magic and the DocType string that browsers
-// require before they will play a file.
-func ValidateWebM(path string) error {
+// ValidateMP4 checks that a file starts with the ISO BMFF "ftyp" box every MP4
+// player looks for first.
+func ValidateMP4(path string) error {
 	file, err := os.Open(path)
 	if err != nil {
 		return err
 	}
 	defer file.Close()
-	info, err := file.Stat()
-	if err != nil {
-		return err
+	header := make([]byte, 8)
+	if _, err := io.ReadFull(file, header); err != nil {
+		return errors.New("encoded file is not an MP4 file")
 	}
-	if info.Size() < 4 {
-		return errors.New("encoded file is empty")
-	}
-	header := make([]byte, 4096)
-	count, _ := file.Read(header)
-	header = header[:count]
-	if count < 4 || header[0] != 0x1a || header[1] != 0x45 || header[2] != 0xdf || header[3] != 0xa3 {
-		return errors.New("encoded file is not a WebM stream")
-	}
-	if !strings.Contains(string(header), "webm") {
-		return errors.New("encoded file is not a WebM stream")
+	if string(header[4:8]) != "ftyp" {
+		return errors.New("encoded file is not an MP4 file")
 	}
 	return nil
 }

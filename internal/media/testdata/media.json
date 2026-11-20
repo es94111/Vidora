@@ -1,9 +1,8 @@
 {
  "constants": {
-  "playback_cache_bytes": 10737418240,
   "playback_cache_seconds": 604800,
-  "playback_mime_type": "video/webm; codecs=\"vp9, opus\"",
-  "playback_profile": "vp9-opus-720p30-v1",
+  "playback_mime_type": "video/mp4; codecs=\"avc1.640028, mp4a.40.2\"",
+  "playback_profile": "h264-aac-mp4-v1",
   "playback_retry_seconds": 300,
   "storyboard_cache_bytes": 2147483648,
   "storyboard_cache_seconds": 604800,

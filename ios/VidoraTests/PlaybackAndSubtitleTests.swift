@@ -5,11 +5,16 @@ import Testing
 struct PlaybackPlanTests {
     private let client = APIClient(baseURL: URL(string: "https://tt.shao.one")!, sessionToken: nil)
 
-    private func video(state: String?, webm: String? = "/media/v/playback/abc.webm") throws -> VideoDetail {
-        let playback = state.map { #","playback":{"state":"\#($0)","webm_url":"\#(webm ?? "")","original_url":"/media/v?v=key"}"# } ?? ""
+    private func video(state: String?, webm: String? = "/media/v/playback/abc.webm", mime: String? = nil) throws -> VideoDetail {
+        let mimeField = mime.map { #","mime_type":"\#($0)""# } ?? ""
+        let playback = state.map {
+            #","playback":{"state":"\#($0)","webm_url":"\#(webm ?? "")","original_url":"/media/v?v=key""# + mimeField + "}"
+        } ?? ""
         let json = #"{"id":"v","title":"t","has_media":true,"media_key":"key""# + playback + "}"
         return try APIClient.decoder.decode(VideoDetail.self, from: Data(json.utf8))
     }
+
+    private let mp4Mime = #"video/mp4; codecs=\"avc1.640028, mp4a.40.2\""#
 
     @Test func prefersAReadyWebMCopyWhenTheDevicePlaysIt() throws {
         let sources = PlaybackPlan.sources(client: client, video: try video(state: "ready"), canPlayWebM: true)
@@ -17,6 +22,27 @@ struct PlaybackPlanTests {
             "https://tt.shao.one/media/v/playback/abc.webm",
             "https://tt.shao.one/media/v?v=key",
         ])
+    }
+
+    @Test func usesAReadyMP4CopyWithoutWebMSupport() throws {
+        let video = try video(state: "ready", webm: "/media/v/playback/abc.mp4", mime: mp4Mime)
+        #expect(video.playback?.isMP4Copy == true)
+        for canPlayWebM in [true, false] {
+            #expect(PlaybackPlan.sources(client: client, video: video, canPlayWebM: canPlayWebM).map(\.absoluteString) == [
+                "https://tt.shao.one/media/v/playback/abc.mp4",
+                "https://tt.shao.one/media/v?v=key",
+            ])
+        }
+    }
+
+    @Test func onlyAnMP4CopyPlaysWithoutWebMSupport() throws {
+        let mp4 = try #require(try video(state: "preparing", mime: mp4Mime).playback)
+        let webm = try #require(try video(state: "preparing", mime: #"video/webm; codecs=\"vp9, opus\""#).playback)
+        let unknown = try #require(try video(state: "preparing").playback)
+        #expect(mp4.copyPlayable(canPlayWebM: false))
+        #expect(!webm.copyPlayable(canPlayWebM: false))
+        #expect(webm.copyPlayable(canPlayWebM: true))
+        #expect(!unknown.copyPlayable(canPlayWebM: false))
     }
 
     @Test func playsADirectOriginalAsItsOnlySource() throws {
@@ -39,6 +65,8 @@ struct PlaybackPlanTests {
         #expect(PlaybackPlan.sources(client: client, video: try video(state: "ready"), canPlayWebM: false)
             .map(\.absoluteString) == ["https://tt.shao.one/media/v?v=key"])
         #expect(PlaybackPlan.sources(client: client, video: try video(state: "pending"), canPlayWebM: true)
+            .map(\.absoluteString) == ["https://tt.shao.one/media/v?v=key"])
+        #expect(PlaybackPlan.sources(client: client, video: try video(state: "preparing", mime: mp4Mime), canPlayWebM: false)
             .map(\.absoluteString) == ["https://tt.shao.one/media/v?v=key"])
         #expect(PlaybackPlan.sources(client: client, video: try video(state: nil), canPlayWebM: true)
             .map(\.absoluteString) == ["https://tt.shao.one/media/v?v=key"])

@@ -829,7 +829,7 @@ func TestLinkageGateDetectsFictionalEndpoints(t *testing.T) {
 		{method: "GET", path: "/api/admin/services/test-transcription", raw: map[string]any{"parameters": []any{}}},
 		{method: "DELETE", path: "/api/videos/{videoId}/notes/12345678901234567890", raw: map[string]any{"parameters": []any{}}},
 		// 第 13 輪反例（media 名稱槽／split 中間槽）：
-		{method: "GET", path: "/media/{videoId}/playback/evil.webm", raw: map[string]any{"parameters": []any{}}},
+		{method: "GET", path: "/media/{videoId}/playback/evil.mp4", raw: map[string]any{"parameters": []any{}}},
 		{method: "POST", path: "/api/videos/{videoId}/translation-cues/teleport/split", raw: map[string]any{"parameters": []any{}}},
 		// 第 12 輪反例（數值槽泛配字面／case 字面重複）：
 		{method: "DELETE", path: "/api/videos/{videoId}/notes/teleport", raw: map[string]any{"parameters": []any{}}},
@@ -846,10 +846,10 @@ func TestLinkageGateDetectsFictionalEndpoints(t *testing.T) {
 		{method: "GET", path: "/api/chat/generations/{generationId}/cancel", raw: map[string]any{"parameters": []any{}}},
 		// 第 8 輪反例：
 		{method: "POST", path: "/api/jobs/{jobId}", raw: map[string]any{"parameters": []any{}}},
-		{method: "GET", path: "/s/{token}/playback/evil.webm", raw: map[string]any{"parameters": []any{}}},
+		{method: "GET", path: "/s/{token}/playback/evil.mp4", raw: map[string]any{"parameters": []any{}}},
 		// 第 7 輪反例：
 		{method: "POST", path: "/s/{token}/videos/{videoId}/videos/{x}/watch", raw: map[string]any{"parameters": []any{}}},
-		{method: "GET", path: "/s/{token}/playback/{sourceId}.webm.webm", raw: map[string]any{"parameters": []any{}}},
+		{method: "GET", path: "/s/{token}/playback/{sourceId}.mp4.mp4", raw: map[string]any{"parameters": []any{}}},
 		{method: "GET", path: "/s/{token}/captions/{mode}.vtt", raw: map[string]any{
 			"parameters": []any{map[string]any{
 				"name": "mode", "schema": map[string]any{"enum": []any{"original", "translated", "bilingual", "sign"}},

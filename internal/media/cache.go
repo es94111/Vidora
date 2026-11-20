@@ -33,6 +33,8 @@ type DerivedStatus struct {
 	State      string `json:"state"`
 	Error      string `json:"error,omitempty"`
 	RetryAfter int64  `json:"retry_after"`
+	// Progress is the 0–99 percentage of a playback encode that is preparing.
+	Progress int `json:"progress,omitempty"`
 }
 
 type failure struct {

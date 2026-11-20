@@ -139,7 +139,7 @@ struct VideoView: View {
             switch playerMessage {
             case .some(let message):
                 VStack(spacing: 8) {
-                    if model.preparingWebM || model.player.state == .loading { ProgressView().tint(.white) }
+                    if model.preparingCopy || model.player.state == .loading { ProgressView().tint(.white) }
                     Text(message)
                         .font(.callout)
                         .multilineTextAlignment(.center)
@@ -162,8 +162,8 @@ struct VideoView: View {
             return model.job?.isActive == true ? "影片下載中，完成後即可播放。" : "這部影片還沒有影片檔。"
         }
         if model.player.state == .unplayable {
-            return model.preparingWebM
-                ? "正在準備 iPhone 可播放的版本…"
+            return model.preparingCopy
+                ? "正在準備 iPhone 可播放的版本…" + (model.copyProgress.map { " \($0)%" } ?? "")
                 : "此影片格式無法在 iPhone 播放，請改用電腦網頁版觀看。字幕、AI 問答與小節仍可使用。"
         }
         return nil

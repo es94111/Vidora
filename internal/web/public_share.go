@@ -61,11 +61,11 @@ var (
 	shareWatchPattern = regexp.MustCompile(`^videos/([A-Za-z0-9-]+)/watch$`)
 	// shareNestedPattern is one video inside a link, with the same
 	// sub-resources the frozen dispatch chain answers.
-	shareNestedPattern = regexp.MustCompile(`^videos/([A-Za-z0-9-]+)(?:/(media|playback(?:/[0-9a-f]{64}\.webm)?|` +
+	shareNestedPattern = regexp.MustCompile(`^videos/([A-Za-z0-9-]+)(?:/(media|playback(?:/[0-9a-f]{64}\.mp4)?|` +
 		`status|progress|ai|ai/stop|storyboards(?:/[0-9a-f]{64}\.jpg)?|captions/(?:original|translated|bilingual)\.vtt))?$`)
-	shareWebMPattern   = regexp.MustCompile(`^playback/([0-9a-f]{64})\.webm$`)
-	shareBoardsPattern = regexp.MustCompile(`^storyboards(?:/([0-9a-f]{64})\.jpg)?$`)
-	shareCaptionMode   = regexp.MustCompile(`^captions/(original|translated|bilingual)\.vtt$`)
+	sharePlaybackPattern = regexp.MustCompile(`^playback/([0-9a-f]{64})\.mp4$`)
+	shareBoardsPattern   = regexp.MustCompile(`^storyboards(?:/([0-9a-f]{64})\.jpg)?$`)
+	shareCaptionMode     = regexp.MustCompile(`^captions/(original|translated|bilingual)\.vtt$`)
 )
 
 // shareHeaders writes the guest policy ShareRoutes.end_headers adds. The
@@ -206,7 +206,7 @@ func (s *Server) dispatchShare(w http.ResponseWriter, r *http.Request, token, ac
 			case resource == "playback":
 				return s.sharePlayback(w, r, token, videoID)
 			case strings.HasPrefix(resource, "playback/"):
-				name := strings.TrimSuffix(strings.TrimPrefix(resource, "playback/"), ".webm")
+				name := strings.TrimSuffix(strings.TrimPrefix(resource, "playback/"), ".mp4")
 				return s.shareMedia(w, r, token, videoID, name)
 			case resource == "status":
 				return s.shareVideoStatus(w, r, token, videoID)
@@ -220,7 +220,7 @@ func (s *Server) dispatchShare(w http.ResponseWriter, r *http.Request, token, ac
 		return s.sharePlayback(w, r, token, "")
 	}
 	if method == http.MethodGet {
-		if match := shareWebMPattern.FindStringSubmatch(action); match != nil {
+		if match := sharePlaybackPattern.FindStringSubmatch(action); match != nil {
 			return s.shareMedia(w, r, token, "", match[1])
 		}
 		if match := shareBoardsPattern.FindStringSubmatch(action); match != nil {
@@ -740,7 +740,7 @@ func (s *Server) shareCaptions(w http.ResponseWriter, r *http.Request, token, vi
 	return nil
 }
 
-// sharePlayback reports the derived WebM status under the guest prefix.
+// sharePlayback reports the derived MP4 status under the guest prefix.
 func (s *Server) sharePlayback(w http.ResponseWriter, r *http.Request, token, videoID string) error {
 	access, err := s.sharedAccess(r, token, videoID)
 	if err != nil {
@@ -766,7 +766,7 @@ func (s *Server) sharePlayback(w http.ResponseWriter, r *http.Request, token, vi
 	return nil
 }
 
-// shareMedia streams the stored original or a derived WebM. sourceID is empty
+// shareMedia streams the stored original or the derived MP4. sourceID is empty
 // for the original.
 func (s *Server) shareMedia(w http.ResponseWriter, r *http.Request, token, videoID, sourceID string) error {
 	access, err := s.sharedAccess(r, token, videoID)
@@ -783,7 +783,7 @@ func (s *Server) shareMedia(w http.ResponseWriter, r *http.Request, token, video
 		return err == nil
 	}
 	if sourceID != "" {
-		return s.streamShareWebM(w, r, current, sourceID, allowed)
+		return s.streamSharePlaybackCopy(w, r, current, sourceID, allowed)
 	}
 	storage := s.mediaStorage()
 	if storage == nil {
@@ -806,9 +806,10 @@ func (s *Server) shareMedia(w http.ResponseWriter, r *http.Request, token, video
 	return nil
 }
 
-// streamShareWebM is _serve_webm: the derived file, re-authorized both on the
-// share grant and on the video still being the one the link was made for.
-func (s *Server) streamShareWebM(w http.ResponseWriter, r *http.Request, current *share.Share, sourceID string, allowed func() bool) error {
+// streamSharePlaybackCopy is _serve_webm: the derived file, re-authorized both
+// on the share grant and on the video still being the one the link was made
+// for.
+func (s *Server) streamSharePlaybackCopy(w http.ResponseWriter, r *http.Request, current *share.Share, sourceID string, allowed func() bool) error {
 	video, err := s.sharePlaybackVideo(r.Context(), current)
 	if err != nil {
 		return err

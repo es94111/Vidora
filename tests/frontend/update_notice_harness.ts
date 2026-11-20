@@ -273,7 +273,7 @@ function environment({ revision = A, build = A, href = page, storage = new Memor
   assert.equal(nextPlayer.currentTime, 42.5); assert.equal(nextPlayer.playbackRate, 1.5);
   assert.equal(nextPlayer.playCount, 1); assert.equal(nextPlayer.paused, true);
 }
-for (const media of ["media", `playback/${"d".repeat(64)}.webm`]) {
+for (const media of ["media", `playback/${"d".repeat(64)}.mp4`]) {
   const shareSource = `/s/SecretShareToken/videos/video-123/${media}`;
   const player = new Player(shareSource, "sharedVideo"); player.paused = false;
   const env = environment({ href: "https://vidora.example/s/SecretShareToken", players: [player] });
@@ -288,7 +288,7 @@ for (const media of ["media", `playback/${"d".repeat(64)}.webm`]) {
 // A completed derivative can become preferred during refresh without changing source identity.
 for (const href of [page, "https://vidora.example/s/SecretShareToken"]) {
   const prefix = href === page ? "/api/videos/video-123" : "/s/SecretShareToken/videos/video-123";
-  const canonical = `${prefix}/playback/${"d".repeat(64)}.webm`;
+  const canonical = `${prefix}/playback/${"d".repeat(64)}.mp4`;
   const player = new Player(href === page ? mediaPath : `${prefix}/media`);
   player.dataset.playbackSource = new URL(canonical, href).href;
   const env = environment({ href, players: [player] }); await env.check(); await env.api.refresh();
@@ -349,7 +349,7 @@ for (const href of [page, "https://vidora.example/s/SecretShareToken"]) {
 for (const shared of [false, true]) {
   const prefix = shared ? "/s/SecretShareToken/videos/video-123" : "/api/videos/video-123";
   const original = shared ? `${prefix}/media` : mediaPath;
-  const canonical = `${prefix}/playback/${"d".repeat(64)}.webm`;
+  const canonical = `${prefix}/playback/${"d".repeat(64)}.mp4`;
   for (const paused of [true, false]) {
     const player = new Player(original);
     player.dataset.playbackSource = new URL(canonical, page).href;

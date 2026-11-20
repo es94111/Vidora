@@ -1,7 +1,7 @@
 openapi: "3.2.1"
 info:
   title: Vidora API
-  version: 1.90.0
+  version: 1.91.0
   description: |
     Vidora 影片媒體平台的 HTTP API 描述文件（OpenAPI Specification v3.2.1）。
     本文件是 API 形狀的單一事實來源，隨部署於 `GET /openapi.yaml` 公開提供，
@@ -573,13 +573,14 @@ paths:
           $ref: "#/components/responses/Error"
         default:
           $ref: "#/components/responses/Error"
-  /media/{videoId}/playback/{sourceId}.webm:
+  /media/{videoId}/playback/{sourceId}.mp4:
     get:
       operationId: streamMediaPlayback
-      summary: 串流 WebM 轉製檔
+      summary: 串流 MP4 播放副本
       description: |
-        串流衍生的 WebM 播放檔（200／206 Range）。來源已變更時 409；
-        轉製中 202（狀態 JSON）、失敗 503（狀態 JSON）。限擁有人可讀。
+        串流衍生的 H.264／AAC MP4 播放副本（200／206 Range）。來源已變更時
+        409；轉製中 202（狀態 JSON）、失敗 503（狀態 JSON）。限擁有人可讀。
+        1.91.0 起副本改為 MP4，舊的 `.webm` 網址回 404。
       tags: [uploads]
       x-vidora-auth-level: session
       parameters:
@@ -588,9 +589,9 @@ paths:
         - { name: Range, in: header, required: false, schema: { type: string, pattern: "^bytes=" }, description: 位元組範圍（僅單一範圍）。 }
       responses:
         "200":
-          description: 完整 WebM 內容
+          description: 完整 MP4 內容
           content:
-            video/webm: {}
+            video/mp4: {}
         "202":
           description: 轉製中（狀態 JSON）
           content:
@@ -607,7 +608,7 @@ paths:
               required: true
               schema: { type: string }
           content:
-            video/webm: {}
+            video/mp4: {}
         "404": { $ref: "#/components/responses/Error" }
         "409":
           description: 影片來源已變更（ErrorEnvelope）
@@ -2493,8 +2494,10 @@ paths:
       operationId: getSharePlayback
       summary: 分享播放衍生檔
       description: |
-        讀取分享影片的 WebM 衍生檔（202 轉製中、503 失敗）。可直接播放的
-        H.264／AAC MP4 以 `direct: true` 回報，`webm_url` 為分享頁下的原檔網址。
+        讀取分享影片的 MP4 播放副本狀態（202 轉製中、503 失敗）；欄位沿用
+        `webm_url` 名稱，內容是 MP4 副本網址，轉製中另回 `progress`（0–99）。
+        可直接播放的 H.264／AAC MP4 以 `direct: true` 回報，`webm_url` 為分享頁
+        下的原檔網址。
       tags: [share-public]
       x-vidora-auth-level: share-token
       security: []
@@ -2533,11 +2536,11 @@ paths:
           $ref: "#/components/responses/Error"
         default:
           $ref: "#/components/responses/Error"
-  /s/{token}/videos/{videoId}/playback/{sourceId}.webm:
+  /s/{token}/videos/{videoId}/playback/{sourceId}.mp4:
     get:
       operationId: streamSharePlayback
-      summary: 串流分享 WebM
-      description: 串流分享影片的 WebM 衍生檔（200／206 Range）。
+      summary: 串流分享 MP4 播放副本
+      description: 串流分享影片的 H.264／AAC MP4 播放副本（200／206 Range）。
       tags: [share-public]
       x-vidora-auth-level: share-token
       security: []
@@ -2548,9 +2551,9 @@ paths:
         - { name: Range, in: header, required: false, schema: { type: string, pattern: "^bytes=" }, description: 位元組範圍（僅單一範圍）。 }
       responses:
         "200":
-          description: 完整 WebM 內容
+          description: 完整 MP4 內容
           content:
-            video/webm: {}
+            video/mp4: {}
         "206":
           description: 部分內容（單一範圍）
           headers:
@@ -2558,7 +2561,7 @@ paths:
               required: true
               schema: { type: string }
           content:
-            video/webm: {}
+            video/mp4: {}
         "4XX":
           $ref: "#/components/responses/Error"
         default:
@@ -2696,8 +2699,9 @@ paths:
       operationId: getShareSoloPlayback
       summary: 分享播放衍生檔（單一影片）
       description: |
-        讀取單一影片分享的 WebM 衍生檔狀態。可直接播放的 H.264／AAC MP4 以
-        `direct: true` 回報，`webm_url` 為分享頁下的原檔網址。
+        讀取單一影片分享的 MP4 播放副本狀態（`webm_url` 為副本網址，轉製中另回
+        `progress`）。可直接播放的 H.264／AAC MP4 以 `direct: true` 回報，
+        `webm_url` 為分享頁下的原檔網址。
       tags: [share-public]
       x-vidora-auth-level: share-token
       security: []
@@ -2717,11 +2721,11 @@ paths:
           $ref: "#/components/responses/Error"
         default:
           $ref: "#/components/responses/Error"
-  /s/{token}/playback/{sourceId}.webm:
+  /s/{token}/playback/{sourceId}.mp4:
     get:
       operationId: streamShareSoloPlayback
-      summary: 串流分享 WebM（單一影片）
-      description: 串流單一影片分享的 WebM 衍生檔（200／206 Range）。
+      summary: 串流分享 MP4 播放副本（單一影片）
+      description: 串流單一影片分享的 H.264／AAC MP4 播放副本（200／206 Range）。
       tags: [share-public]
       x-vidora-auth-level: share-token
       security: []
@@ -2731,9 +2735,9 @@ paths:
         - { name: Range, in: header, required: false, schema: { type: string, pattern: "^bytes=" }, description: 位元組範圍（僅單一範圍）。 }
       responses:
         "200":
-          description: 完整 WebM 內容
+          description: 完整 MP4 內容
           content:
-            video/webm: {}
+            video/mp4: {}
         "206":
           description: 部分內容（單一範圍）
           headers:
@@ -2741,7 +2745,7 @@ paths:
               required: true
               schema: { type: string }
           content:
-            video/webm: {}
+            video/mp4: {}
         "4XX":
           $ref: "#/components/responses/Error"
         default:
@@ -3568,10 +3572,13 @@ paths:
       operationId: getVideoPlayback
       summary: 播放衍生檔狀態
       description: |
-        查詢 WebM 衍生播放檔狀態（必要時觸發轉製）。原檔為瀏覽器可直接播放的
+        查詢 MP4 播放副本狀態（必要時觸發轉製）。原檔為瀏覽器可直接播放的
         H.264／AAC MP4 時，`direct` 為 true、`state` 固定為 `ready`，
-        `webm_url` 與 `original_url` 同為原檔網址，伺服器不會轉製 WebM；
-        其他檔案 `direct` 為 false，維持原本的 WebM 流程。
+        `webm_url` 與 `original_url` 同為原檔網址，伺服器不會轉製；其他檔案
+        `direct` 為 false，`webm_url` 是 H.264／AAC MP4 副本網址（沿用舊欄位
+        名稱），`mime_type` 為 `video/mp4; codecs="avc1.640028, mp4a.40.2"`，
+        轉製中另回 `progress`（0–99）。H.264 來源只換容器，其他編碼重新編碼為
+        最高 1080p。
       tags: [exports]
       x-vidora-auth-level: session
       parameters:
@@ -3581,12 +3588,12 @@ paths:
           description: 狀態
           content:
             application/json:
-              example: { playback: { state: "ready", source_id: "abc", direct: false } }
+              example: { playback: { state: "preparing", source_id: "abc", direct: false, progress: 42 } }
               schema:
                 type: object
                 required: [playback]
                 properties:
-                  playback: { type: object, description: 衍生檔狀態；`direct` 表示直接播放原檔。 }
+                  playback: { type: object, description: 衍生檔狀態；`direct` 表示直接播放原檔，`progress` 為轉製進度。 }
         "4XX":
           $ref: "#/components/responses/Error"
         default:
@@ -5629,8 +5636,8 @@ paths:
       description: |
         以來源網址匯入影片；播放清單回預覽（200），單一影片建立
         影片與下載工作（202）。下載優先選擇最高 1080p 的 H.264 視訊與 AAC
-        音訊並合併為 MP4（可直接播放，不需 WebM 衍生檔）；來源沒有相容格式時
-        改存 MKV 並沿用 WebM 播放流程。
+        音訊並合併為 MP4（可直接播放，不需播放副本）；來源沒有相容格式時
+        改存 MKV，並在背景產生 MP4 播放副本。
       tags: [uploads]
       x-vidora-auth-level: session
       requestBody:
