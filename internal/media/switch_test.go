@@ -212,3 +212,69 @@ func TestSwitchMissingSourceIsReported(t *testing.T) {
 		t.Fatalf("a missing source file should fail")
 	}
 }
+
+// TestSwitchRecordsDirectPlayback checks the probe result lands on the new
+// file and that the next replacement starts over from "not playable".
+func TestSwitchRecordsDirectPlayback(t *testing.T) {
+	switcher, _, _, records := newSwitcher(t)
+	probed := []string{}
+	switcher.Probe = func(_ context.Context, path, filename string) bool {
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("the probe must run before storage consumes the file: %v", err)
+		}
+		probed = append(probed, filename)
+		return filename == "clip.mp4"
+	}
+	videoID := mustCreateVideo(t, records, "owner-1")
+
+	first := filepath.Join(t.TempDir(), "clip.mp4")
+	writeFile(t, first, "aaaa")
+	updated, err := switcher.Switch(context.Background(), videoID, first, "clip.mp4", "video/mp4", nil, nil)
+	if err != nil {
+		t.Fatalf("first switch: %v", err)
+	}
+	if updated["media_web_playable"] != true {
+		t.Fatalf("media_web_playable = %#v, want true", updated["media_web_playable"])
+	}
+
+	second := filepath.Join(t.TempDir(), "clip.mkv")
+	writeFile(t, second, "bbbb")
+	updated, err = switcher.Switch(context.Background(), videoID, second, "clip.mkv", "video/x-matroska", nil, nil)
+	if err != nil {
+		t.Fatalf("second switch: %v", err)
+	}
+	if updated["media_web_playable"] != false {
+		t.Fatalf("media_web_playable = %#v, want false after the replacement", updated["media_web_playable"])
+	}
+	if strings.Join(probed, ",") != "clip.mp4,clip.mkv" {
+		t.Fatalf("probed %v, want one probe per replacement", probed)
+	}
+}
+
+// TestReplaceMediaResetsDirectPlayback pins the store half: a replacement
+// clears the flag, and a late probe result for an older key is ignored.
+func TestReplaceMediaResetsDirectPlayback(t *testing.T) {
+	records := openSwitchStore(t)
+	ctx := context.Background()
+	videoID := mustCreateVideo(t, records, "owner-1")
+	if _, _, err := records.ReplaceMedia(ctx, videoID, "a.mp4", videoID+"/a.mp4", "video/mp4"); err != nil {
+		t.Fatalf("replace: %v", err)
+	}
+	if err := records.SetMediaWebPlayable(ctx, videoID, videoID+"/a.mp4", true); err != nil {
+		t.Fatalf("set playable: %v", err)
+	}
+	video, err := records.GetVideo(ctx, videoID, nil)
+	if err != nil || video["media_web_playable"] != true {
+		t.Fatalf("media_web_playable = %#v (%v), want true", video["media_web_playable"], err)
+	}
+	if _, _, err := records.ReplaceMedia(ctx, videoID, "b.mp4", videoID+"/b.mp4", "video/mp4"); err != nil {
+		t.Fatalf("replace again: %v", err)
+	}
+	if err := records.SetMediaWebPlayable(ctx, videoID, videoID+"/a.mp4", true); err != nil {
+		t.Fatalf("late set: %v", err)
+	}
+	video, err = records.GetVideo(ctx, videoID, nil)
+	if err != nil || video["media_web_playable"] != false {
+		t.Fatalf("media_web_playable = %#v (%v), want false for the new file", video["media_web_playable"], err)
+	}
+}

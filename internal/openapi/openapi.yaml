@@ -1,7 +1,7 @@
 openapi: "3.2.1"
 info:
   title: Vidora API
-  version: 1.87.2
+  version: 1.88.0
   description: |
     Vidora 影片媒體平台的 HTTP API 描述文件（OpenAPI Specification v3.2.1）。
     本文件是 API 形狀的單一事實來源，隨部署於 `GET /openapi.yaml` 公開提供，
@@ -2492,7 +2492,9 @@ paths:
     get:
       operationId: getSharePlayback
       summary: 分享播放衍生檔
-      description: 讀取分享影片的 WebM 衍生檔（202 轉製中、503 失敗）。
+      description: |
+        讀取分享影片的 WebM 衍生檔（202 轉製中、503 失敗）。可直接播放的
+        H.264／AAC MP4 以 `direct: true` 回報，`webm_url` 為分享頁下的原檔網址。
       tags: [share-public]
       x-vidora-auth-level: share-token
       security: []
@@ -2693,7 +2695,9 @@ paths:
     get:
       operationId: getShareSoloPlayback
       summary: 分享播放衍生檔（單一影片）
-      description: 讀取單一影片分享的 WebM 衍生檔狀態。
+      description: |
+        讀取單一影片分享的 WebM 衍生檔狀態。可直接播放的 H.264／AAC MP4 以
+        `direct: true` 回報，`webm_url` 為分享頁下的原檔網址。
       tags: [share-public]
       x-vidora-auth-level: share-token
       security: []
@@ -3563,7 +3567,11 @@ paths:
     get:
       operationId: getVideoPlayback
       summary: 播放衍生檔狀態
-      description: 查詢 WebM 衍生播放檔狀態（必要時觸發轉製）。
+      description: |
+        查詢 WebM 衍生播放檔狀態（必要時觸發轉製）。原檔為瀏覽器可直接播放的
+        H.264／AAC MP4 時，`direct` 為 true、`state` 固定為 `ready`，
+        `webm_url` 與 `original_url` 同為原檔網址，伺服器不會轉製 WebM；
+        其他檔案 `direct` 為 false，維持原本的 WebM 流程。
       tags: [exports]
       x-vidora-auth-level: session
       parameters:
@@ -3573,12 +3581,12 @@ paths:
           description: 狀態
           content:
             application/json:
-              example: { playback: { state: "ready", source_id: "abc" } }
+              example: { playback: { state: "ready", source_id: "abc", direct: false } }
               schema:
                 type: object
                 required: [playback]
                 properties:
-                  playback: { type: object, description: 衍生檔狀態。 }
+                  playback: { type: object, description: 衍生檔狀態；`direct` 表示直接播放原檔。 }
         "4XX":
           $ref: "#/components/responses/Error"
         default:
@@ -5620,7 +5628,9 @@ paths:
       summary: 以網址匯入
       description: |
         以來源網址匯入影片；播放清單回預覽（200），單一影片建立
-        影片與下載工作（202）。
+        影片與下載工作（202）。下載優先選擇最高 1080p 的 H.264 視訊與 AAC
+        音訊並合併為 MP4（可直接播放，不需 WebM 衍生檔）；來源沒有相容格式時
+        改存 MKV 並沿用 WebM 播放流程。
       tags: [uploads]
       x-vidora-auth-level: session
       requestBody:

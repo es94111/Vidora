@@ -845,9 +845,11 @@ func (s *Store) ReplaceMedia(ctx context.Context, videoID, filename, mediaKey, m
 				return err
 			}
 		}
+		// A new file has not been checked yet, so it starts on the WebM path
+		// until SetMediaWebPlayable records the probe result for this key.
 		_, err = tx.Exec(
 			"UPDATE videos SET filename = ?, media_key = ?, media_type = ?, last_played_ms = 0, "+
-				"current_source_version = ? WHERE id = ?",
+				"current_source_version = ?, media_web_playable = 0 WHERE id = ?",
 			filename, mediaKey, mediaType, sourceVersion, videoID)
 		return err
 	})
@@ -859,4 +861,15 @@ func (s *Store) ReplaceMedia(ctx context.Context, videoID, filename, mediaKey, m
 		return nil, nil, err
 	}
 	return video, previousKey, nil
+}
+
+// SetMediaWebPlayable records whether the stored file plays in browsers and on
+// iPhone as it is, so playback can skip the WebM copy. The write only lands
+// while mediaKey is still the video's current file: a probe that finished
+// after another replacement must not mark the newer file.
+func (s *Store) SetMediaWebPlayable(ctx context.Context, videoID, mediaKey string, playable bool) error {
+	_, err := s.db.ExecContext(ctx,
+		"UPDATE videos SET media_web_playable = ? WHERE id = ? AND media_key = ?",
+		boolInt(playable), videoID, mediaKey)
+	return err
 }

@@ -53,6 +53,11 @@ func (s *Server) apiStoryboards(w http.ResponseWriter, r *http.Request, videoID 
 // playbackPayload mirrors _playback_payload: the derived status plus the three
 // URLs the player polls and plays. An empty prefix means the owner's own
 // routes; a guest prefix keeps every URL under the share link.
+//
+// A file recorded as directly playable (an H.264/AAC MP4) is reported as a
+// ready copy whose URL is the original itself, so every player — including
+// ones that only know the WebM contract — plays the original and no WebM is
+// ever encoded for it.
 func (s *Server) playbackPayload(video map[string]any, prefix string, prepare bool) map[string]any {
 	videoID := textOf(video["id"])
 	mediaKey := textOf(video["media_key"])
@@ -62,6 +67,7 @@ func (s *Server) playbackPayload(video map[string]any, prefix string, prepare bo
 	}
 	payload := map[string]any{
 		"webm_url": prefix + "playback/" + s.playbackSourceID(video) + ".webm",
+		"direct":   false,
 	}
 	if private {
 		payload["original_url"] = fmt.Sprintf("/media/%s?v=%s", videoID, quote(mediaKey))
@@ -70,7 +76,18 @@ func (s *Server) playbackPayload(video map[string]any, prefix string, prepare bo
 		payload["original_url"] = prefix + "media"
 		payload["status_url"] = prefix + "playback"
 	}
-	if s.playback != nil {
+	if video["media_web_playable"] == true {
+		mimeType := textOf(video["media_type"])
+		if mimeType == "" {
+			mimeType = "video/mp4"
+		}
+		payload["direct"] = true
+		payload["webm_url"] = payload["original_url"]
+		payload["source_id"] = s.playbackSourceID(video)
+		payload["state"] = media.StateReady
+		payload["mime_type"] = mimeType
+		payload["retry_after"] = 0
+	} else if s.playback != nil {
 		for key, value := range derivedStatusPayload(s.playback.Describe(mediaKey, sourceVersion(video), prepare)) {
 			payload[key] = value
 		}

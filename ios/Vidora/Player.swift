@@ -3,9 +3,14 @@ import SwiftUI
 import WebKit
 
 /// Picks what the in-app player tries, in order: the WebM copy when this
-/// device plays WebM and the copy is ready, then the original upload.
+/// device plays WebM and the copy is ready, then the original upload. An
+/// original the server marks as directly playable (an H.264/AAC MP4) is the
+/// only source: it plays as it is and has no copy.
 enum PlaybackPlan {
     static func sources(client: APIClient, video: VideoDetail, canPlayWebM: Bool) -> [URL] {
+        if video.playback?.isDirect == true, let original = originalURL(client: client, video: video) {
+            return [original]
+        }
         var urls: [URL] = []
         if canPlayWebM, let playback = video.playback, playback.isReady,
            let webm = playback.webmUrl.flatMap(client.resolve) {

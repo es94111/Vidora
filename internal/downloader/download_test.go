@@ -255,6 +255,32 @@ func TestDownloadStoresLargestVideo(t *testing.T) {
 	}
 }
 
+// TestDownloadPrefersAnMP4BothPasses checks the metadata pass and the download
+// ask for the same H.264/AAC-first selection merged into an MP4, so the size
+// limit is applied to the file that is actually fetched.
+func TestDownloadPrefersAnMP4BothPasses(t *testing.T) {
+	fake := fakeScript(t, `{"title":"影片","duration":3}`, map[string]int{"video.mp4": 16})
+	fetcher := &downloader.Fetcher{Guard: allowLoopback(), Binary: fake.script}
+	if _, err := fetcher.Download(context.Background(), origin(t), t.TempDir(), 1000, 0); err != nil {
+		t.Fatalf("Download: %v", err)
+	}
+	for invocation := 1; invocation <= 2; invocation++ {
+		args := fake.args(t, invocation)
+		for option, want := range map[string]string{
+			"--format":              "bv*+ba/b",
+			"--format-sort":         "vcodec:h264,res:1080,acodec:aac",
+			"--merge-output-format": "mp4/mkv",
+		} {
+			if got := valueOf(args, option); got != want {
+				t.Fatalf("invocation %d: %s = %q, want %q (args %v)", invocation, option, got, want, args)
+			}
+		}
+	}
+	if !contains(fake.args(t, 1), "--skip-download") {
+		t.Fatalf("the first pass must only read metadata")
+	}
+}
+
 // TestDownloadFallsBackToGenericTitle matches the Python default title.
 func TestDownloadFallsBackToGenericTitle(t *testing.T) {
 	fake := fakeScript(t, `{"duration":1}`, map[string]int{"video.mp4": 8})

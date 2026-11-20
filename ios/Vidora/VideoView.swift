@@ -23,6 +23,7 @@ struct VideoView: View {
     @State private var showTranscribe = false
     @State private var showPrimer = false
     @State private var confirmRetranslate = false
+    @State private var moving: MoveRequest?
 
     init(route: VideoRoute) {
         _model = State(initialValue: VideoModel(route: route))
@@ -72,6 +73,12 @@ struct VideoView: View {
                     .disabled((model.detail?.segments.isEmpty ?? true) || !app.config.canUseAI || (model.job?.isActive ?? false))
                     Divider()
                     Button {
+                        moving = MoveRequest(videoIDs: [model.videoID], currentFolderID: model.detail?.folderId)
+                    } label: {
+                        Label("移動到資料夾…", systemImage: "folder")
+                    }
+                    .disabled(model.detail == nil)
+                    Button {
                         Task { await model.load(app: app) }
                     } label: {
                         Label("重新整理", systemImage: "arrow.clockwise")
@@ -104,6 +111,11 @@ struct VideoView: View {
         .sheet(item: $model.preview) { preview in
             TranslationPreviewView(preview: preview) {
                 await model.applyPreview(preview, app: app)
+            }
+        }
+        .sheet(item: $moving) { request in
+            MoveToFolderSheet(request: request) {
+                Task { await model.load(app: app) }
             }
         }
         .task { await model.load(app: app) }
