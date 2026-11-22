@@ -283,11 +283,13 @@ func SpendAnonymous(ctx context.Context, tx *sql.Tx, shareID string) error {
 	return err
 }
 
-// Cancel marks one logical question as stopped. It was already charged and is
-// deliberately not refunded.
+// Cancel marks one logical question as stopped while its answer is pending.
+// It was already charged and is deliberately not refunded.
 func Cancel(ctx context.Context, tx *sql.Tx, shareID, requestHash string) (bool, error) {
 	result, err := tx.ExecContext(ctx,
-		"UPDATE share_ai_requests SET cancelled = 1 WHERE share_id = ? AND request_hash = ?", shareID, requestHash)
+		"UPDATE share_ai_requests SET cancelled = 1 WHERE share_id = ? AND request_hash = ? AND NOT EXISTS ("+
+			"SELECT 1 FROM share_chat_messages WHERE share_id = ? AND request_hash = ? AND role = 'assistant')",
+		shareID, requestHash, shareID, requestHash)
 	if err != nil {
 		return false, err
 	}

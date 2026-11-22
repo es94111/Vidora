@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"strings"
 )
 
@@ -22,24 +23,15 @@ const (
 	MaxChatGenerations = 200
 )
 
-// ChatRoles are the roles a stored message may carry.
-var ChatRoles = []string{"user", "assistant"}
+// ErrChatGenerationCancelled means the viewer stopped the request before its
+// turn was saved.
+var ErrChatGenerationCancelled = errors.New("使用者停止生成。")
 
 // ChatGenerationStatuses are the states a generation may end in.
 var ChatGenerationStatuses = []string{"running", "completed", "cancelled", "failed"}
 
 // validationText is validationf for a message that carries no formatting.
 func validationText(message string) error { return &ValidationError{Reason: message} }
-
-// chatRoleValid reports whether role is one of the two stored roles.
-func chatRoleValid(role string) bool {
-	for _, candidate := range ChatRoles {
-		if candidate == role {
-			return true
-		}
-	}
-	return false
-}
 
 // decodeChat renders one stored message.
 func decodeChat(row map[string]any) map[string]any {
@@ -83,17 +75,64 @@ func (s *Store) ListChatMessages(ctx context.Context, videoID string, owner *str
 	return messages, nil
 }
 
-// AppendChatMessage stores one question or answer; the owner comes from the
-// video row, so a caller cannot attach a message to someone else's video.
-func (s *Store) AppendChatMessage(ctx context.Context, videoID, role, content string, owner *string, sources, webSources []any, turnContext, metadata map[string]any) (map[string]any, error) {
-	role = strings.ToLower(strings.TrimSpace(role))
-	if !chatRoleValid(role) {
-		return nil, validationText("對話角色不正確。")
+// ChatTurn contains the two messages and their context for one generation.
+type ChatTurn struct {
+	Question, Answer               string
+	QuestionContext, AnswerContext map[string]any
+	Sources, WebSources            []any
+	Metadata                       map[string]any
+}
+
+// CompleteChatGeneration saves the turn and completes the generation together.
+// A nil turn completes a request that opted out of chat memory.
+func (s *Store) CompleteChatGeneration(ctx context.Context, generationID, videoID, owner string, turn *ChatTurn) ([]map[string]any, error) {
+	now := s.timestamp()
+	saved := []map[string]any{}
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		var status string
+		if err := tx.QueryRowContext(ctx,
+			"SELECT g.status FROM chat_generations g JOIN videos v ON v.id = g.video_id "+
+				"WHERE g.id = ? AND g.video_id = ? AND g.owner = ? AND v.owner = ?",
+			generationID, videoID, owner, owner).Scan(&status); err != nil {
+			return wrapNotFound(err)
+		}
+		switch status {
+		case "cancelled":
+			return ErrChatGenerationCancelled
+		case "running":
+		default:
+			return &ConflictError{Reason: "這個問題已處理，請使用新的生成識別碼重新提問。"}
+		}
+		var answerID *string
+		if turn != nil {
+			question, err := insertChatMessage(ctx, tx, videoID, owner, "user", turn.Question,
+				nil, nil, turn.QuestionContext, nil, now)
+			if err != nil {
+				return err
+			}
+			answer, err := insertChatMessage(ctx, tx, videoID, owner, "assistant", turn.Answer,
+				turn.Sources, turn.WebSources, turn.AnswerContext, turn.Metadata, now)
+			if err != nil {
+				return err
+			}
+			id := textOf(answer["id"])
+			answerID = &id
+			saved = append(saved, question, answer)
+		}
+		_, err := tx.ExecContext(ctx,
+			"UPDATE chat_generations SET status = 'completed', error = '', answer_message_id = ?, "+
+				"updated_at = ?, finished_at = ? WHERE id = ?", answerID, now, now, generationID)
+		return err
+	})
+	if err != nil {
+		return nil, err
 	}
-	text := strings.TrimSpace(content)
-	if len([]rune(text)) > MaxChatMessageChars {
-		text = string([]rune(text)[:MaxChatMessageChars])
-	}
+	return saved, nil
+}
+
+func insertChatMessage(ctx context.Context, tx *sql.Tx, videoID, owner, role, content string,
+	sources, webSources []any, turnContext, metadata map[string]any, now string) (map[string]any, error) {
+	text := chatMessageText(content)
 	if text == "" {
 		return nil, validationText("對話內容不能空白。")
 	}
@@ -110,33 +149,13 @@ func (s *Store) AppendChatMessage(ctx context.Context, videoID, role, content st
 		metadata = map[string]any{}
 	}
 	messageID := NewUUID()
-	now := s.timestamp()
-	saved := false
-	err := s.tx(ctx, func(tx *sql.Tx) error {
-		state, err := queryVideoContextRow(ctx, tx, videoID)
-		if err != nil {
-			return err
-		}
-		if state == nil || (owner != nil && textOf(state["owner"]) != *owner) {
-			return nil
-		}
-		saved = true
-		_, err = tx.ExecContext(ctx,
-			"INSERT INTO chat_messages(id, video_id, owner, role, content, sources_json, "+
-				"web_sources_json, context_json, metadata_json, created_at) "+
-				"VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-			messageID, videoID, textOf(state["owner"]), role, text,
-			canonicalJSON(sources), canonicalJSON(webSources),
-			canonicalJSON(turnContext), canonicalJSON(metadata), now)
-		return err
-	})
-	if err != nil {
+	if _, err := tx.ExecContext(ctx,
+		"INSERT INTO chat_messages(id, video_id, owner, role, content, sources_json, "+
+			"web_sources_json, context_json, metadata_json, created_at) "+
+			"VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+		messageID, videoID, owner, role, text, canonicalJSON(sources), canonicalJSON(webSources),
+		canonicalJSON(turnContext), canonicalJSON(metadata), now); err != nil {
 		return nil, err
-	}
-	if !saved {
-		// 影片不存在或不屬於呼叫端時沒有寫入任何訊息；與 store 的
-		// 「(nil, nil) = 不存在／非本人」契約一致，不得回傳假的已儲存形狀。
-		return nil, nil
 	}
 	return map[string]any{
 		"id":          messageID,
@@ -148,6 +167,10 @@ func (s *Store) AppendChatMessage(ctx context.Context, videoID, role, content st
 		"metadata":    metadata,
 		"created_at":  now,
 	}, nil
+}
+
+func chatMessageText(value string) string {
+	return truncateRunes(strings.TrimSpace(value), MaxChatMessageChars)
 }
 
 // ClearChatMessages drops a video's conversation and reports how many messages

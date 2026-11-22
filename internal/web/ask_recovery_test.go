@@ -9,7 +9,9 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/es94111/vidora/internal/ai"
 	"github.com/es94111/vidora/internal/share"
@@ -90,24 +92,30 @@ func TestAskReplyRecovery(t *testing.T) {
 		}
 		t.Run(surface, func(t *testing.T) {
 			for _, test := range []struct {
-				name      string
-				replies   []askProviderReply
-				want      string
-				stopOn    int
-				suggested string
+				name           string
+				replies        []askProviderReply
+				want           string
+				stopOn         int
+				stopBeforeSave bool
+				stopAfterSave  bool
+				suggested      string
 			}{
-				{"structured", []askProviderReply{{answerField + `,"suggestions":{"similar":["能解釋數值孔徑嗎？"]}}`, "stop"}}, detailed, 0, "能解釋數值孔徑嗎？"},
-				{"suggestions truncated", []askProviderReply{{answerField + `,"suggestions":{"similar":["下一題`, "length"}}, detailed, 0, ""},
-				{"answer truncated", []askProviderReply{truncated, markdown}, detailed, 0, ""},
-				{"plain text truncated", []askProviderReply{{"# 解析度\n\n範例 `{\"answer\":\"範例文字\"}`\n\n- 數值孔徑", "length"}, markdown}, detailed, 0, ""},
-				{"markdown with JSON example", []askProviderReply{truncated, {codeExample, "stop"}}, codeExample, 0, ""},
-				{"empty answer", []askProviderReply{{" \n", "stop"}, markdown}, detailed, 0, ""},
-				{"unusable answer", []askProviderReply{{`{"suggestions":{}}`, "stop"}, markdown}, detailed, 0, ""},
-				{"retry unsuccessful", []askProviderReply{truncated, {nil, "stop"}}, fallback, 0, ""},
-				{"short answer", []askProviderReply{{`{"answer":"是。"}`, "stop"}}, "是。", 0, ""},
-				{"legacy plain text", []askProviderReply{{detailed, ""}}, detailed, 0, ""},
-				{"stopped before retry", []askProviderReply{truncated}, "", 1, ""},
-				{"stopped during retry", []askProviderReply{truncated, markdown}, "", 2, ""},
+				{name: "structured", replies: []askProviderReply{{answerField + `,"suggestions":{"similar":["能解釋數值孔徑嗎？"]}}`, "stop"}}, want: detailed, stopAfterSave: true, suggested: "能解釋數值孔徑嗎？"},
+				{name: "suggestions truncated", replies: []askProviderReply{{answerField + `,"suggestions":{"similar":["下一題`, "length"}}, want: detailed},
+				{name: "prefaced answer without suggestions", replies: []askProviderReply{{"整理結果如下：\n```json\n" + answerField + "}\n```", "stop"}}, want: detailed},
+				{name: "prefaced JSON truncated", replies: []askProviderReply{{"整理結果如下：\n```json\n" + answerField + `,"suggestions":{"similar":["下一題`, "length"}}, want: detailed},
+				{name: "answer truncated", replies: []askProviderReply{truncated, markdown}, want: detailed},
+				{name: "plain text truncated", replies: []askProviderReply{{"# 解析度\n\n範例 `{\"answer\":\"範例文字\"}`\n\n- 數值孔徑", "length"}, markdown}, want: detailed},
+				{name: "markdown with JSON example", replies: []askProviderReply{truncated, {codeExample, "stop"}}, want: codeExample},
+				{name: "empty answer", replies: []askProviderReply{{" \n", "stop"}, markdown}, want: detailed},
+				{name: "unusable answer", replies: []askProviderReply{{`{"suggestions":{}}`, "stop"}, markdown}, want: detailed},
+				{name: "retry unsuccessful", replies: []askProviderReply{truncated, {nil, "stop"}}, want: fallback},
+				{name: "short answer", replies: []askProviderReply{{`{"answer":"是。"}`, "stop"}}, want: "是。"},
+				{name: "legacy plain text", replies: []askProviderReply{{detailed, ""}}, want: detailed},
+				{name: "legacy JSON example", replies: []askProviderReply{{codeExample, ""}}, want: codeExample},
+				{name: "stopped before retry", replies: []askProviderReply{truncated}, stopOn: 1},
+				{name: "stopped during retry", replies: []askProviderReply{truncated, markdown}, stopOn: 2},
+				{name: "stopped before saving", replies: []askProviderReply{truncated, markdown}, stopBeforeSave: true},
 			} {
 				t.Run(test.name, func(t *testing.T) {
 					fixture := newShareServer(t)
@@ -137,16 +145,38 @@ func TestAskReplyRecovery(t *testing.T) {
 						login := signedIn(t, fixture.auth, shareTestOwner)
 						cookies = map[string]string{login.Name: login.Value}
 					}
+					stop := func(wantCancelled bool) {
+						reply := fixture.do(http.MethodPost, stopPath, stopBody, cookies)
+						marker := `"status":"cancelled"`
+						if shared {
+							marker = `"cancelled":true`
+						}
+						if reply.Code != http.StatusOK || strings.Contains(reply.Body.String(), marker) != wantCancelled {
+							t.Errorf("stop = %d %s, want cancelled %v", reply.Code, reply.Body.String(), wantCancelled)
+						}
+					}
+					var stopOnNextWrite atomic.Bool
+					if test.stopBeforeSave {
+						fixture.store.SetClock(func() time.Time {
+							if stopOnNextWrite.Swap(false) {
+								stop(true)
+							}
+							return time.Now()
+						})
+					}
 					calls := mockAskReplies(t, fixture, test.replies, func(attempt int) {
 						if attempt == test.stopOn {
-							stop := fixture.do(http.MethodPost, stopPath, stopBody, cookies)
-							if stop.Code != http.StatusOK || !strings.Contains(stop.Body.String(), `"cancelled"`) {
-								t.Errorf("stop = %d %s", stop.Code, stop.Body.String())
-							}
+							stop(true)
+						}
+						if test.stopBeforeSave && attempt == len(test.replies) {
+							stopOnNextWrite.Store(true)
 						}
 					})
 					body := fmt.Sprintf(`{"question":%q,"generation_id":%q,"request_id":%q,"snapshot_time_ms":5000}`, question, generation, requestID)
 					response := decodeAskTestResponse(t, fixture.do(http.MethodPost, path, body, cookies))
+					if test.stopAfterSave {
+						stop(false)
+					}
 					history := decodeAskTestResponse(t, fixture.do(http.MethodGet, historyPath, "", cookies))
 					seen := calls()
 					if len(seen) != len(test.replies) {
@@ -165,7 +195,7 @@ func TestAskReplyRecovery(t *testing.T) {
 						}
 					}
 					assertAskCounts(t, fixture, quotaQuery, len(seen))
-					if test.stopOn > 0 {
+					if test.stopOn > 0 || test.stopBeforeSave {
 						if !response.Cancelled || len(response.Messages) != 0 || len(history.Messages) != 0 {
 							t.Fatalf("stopped question left a reply: response %+v, history %+v", response, history)
 						}

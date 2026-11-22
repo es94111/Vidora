@@ -172,58 +172,78 @@ func ParseAskReply(response map[string]any, question string, jsonMode bool) (str
 	}
 	raw, _ := message["content"].(string)
 	text := strings.Trim(strings.TrimSpace(raw), invisiblePrefixes+" \t\r\n")
-	body := jsonReplyText(text)
-	// In Markdown mode a complete fenced code example belongs to the answer.
-	markdownFence := !jsonMode && strings.HasPrefix(text, "```") && strings.HasSuffix(text, "```")
-	var answer string
-	var suggestions any
-	switch {
-	case strings.HasPrefix(body, "{") && !markdownFence:
-		answer, suggestions = readAskFields(body)
-	case reason == "length":
-		return "", SuggestionGroups{}, ErrIncompleteAskReply
-	case !jsonMode:
-		answer = text
-	default:
-		if payload, err := ParseJSONReply(text); err == nil {
-			fields, _ := payload.(map[string]any)
-			answer, _ = fields["answer"].(string)
-			suggestions = fields["suggestions"]
-		} else if !strings.HasPrefix(strings.ToLower(text), "```json") {
-			// Older providers sometimes ignore JSON mode and return Markdown.
-			answer = text
-		}
+	fields, wrapped := askReplyObject(text, jsonMode)
+	if !wrapped && reason != "length" {
+		// Older providers may ignore JSON mode and return Markdown directly.
+		fields.answer = text
 	}
-	answer = strings.TrimSpace(answer)
+	answer := strings.TrimSpace(fields.answer)
 	if answer == "" {
 		return "", SuggestionGroups{}, ErrIncompleteAskReply
 	}
-	return answer, NormalizeSuggestions(suggestions, question), nil
+	return answer, NormalizeSuggestions(fields.suggestions, question), nil
+}
+
+type askReplyFields struct {
+	answer         string
+	suggestions    any
+	hasAnswer      bool
+	hasSuggestions bool
+}
+
+func askReplyObject(text string, jsonMode bool) (askReplyFields, bool) {
+	body := jsonReplyText(text)
+	closedFence := strings.HasPrefix(text, "```") && strings.HasSuffix(text, "```")
+	if offset := strings.IndexByte(body, '{'); offset >= 0 {
+		fields := readAskFields(body[offset:])
+		if offset == 0 {
+			if !closedFence || (jsonMode && (fields.hasAnswer || fields.hasSuggestions)) {
+				return fields, true
+			}
+		} else if jsonMode && fields.hasAnswer {
+			// A prefaced reply is an envelope when both expected keys are
+			// present or the object stands on its own at the end of the reply.
+			object := strings.TrimSuffix(strings.TrimSpace(body[offset:]), "```")
+			if fields.hasSuggestions || json.Valid([]byte(object)) {
+				return fields, true
+			}
+		}
+	}
+	if jsonMode && !closedFence {
+		if strings.HasPrefix(strings.ToLower(text), "```json") ||
+			(strings.HasPrefix(text, "[") && json.Valid([]byte(text))) {
+			return askReplyFields{}, true
+		}
+	}
+	return askReplyFields{}, false
 }
 
 // readAskFields keeps complete top-level fields even if the tail of the object
 // is broken. The decoder rejects an answer string cut off mid-value.
-func readAskFields(body string) (answer string, suggestions any) {
+func readAskFields(body string) askReplyFields {
 	decoder := json.NewDecoder(strings.NewReader(body))
 	decoder.UseNumber()
 	_, _ = decoder.Token() // The opening brace was checked by the caller.
+	var fields askReplyFields
 	for decoder.More() {
 		key, err := decoder.Token()
 		if err != nil {
 			break
 		}
+		fields.hasAnswer = fields.hasAnswer || key == "answer"
+		fields.hasSuggestions = fields.hasSuggestions || key == "suggestions"
 		var value any
 		if err := decoder.Decode(&value); err != nil {
 			break
 		}
 		switch key {
 		case "answer":
-			answer, _ = value.(string)
+			fields.answer, _ = value.(string)
 		case "suggestions":
-			suggestions = value
+			fields.suggestions = value
 		}
 	}
-	return answer, suggestions
+	return fields
 }
 
 // collapseWhitespace joins the words of text with single spaces.

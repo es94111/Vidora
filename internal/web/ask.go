@@ -42,8 +42,6 @@ const (
 	askHistoryTurns = 10
 	// askFrameBytes is the largest frame accepted, as a data URL.
 	askFrameBytes = 3_000_000
-	// askPersistChars bounds one stored message.
-	askPersistChars = store.MaxChatMessageChars
 )
 
 // askSummaryKinds are the reading assets that describe the live subtitles.
@@ -222,9 +220,12 @@ func canRetryAsk(ctx context.Context, isCancelled func() (bool, error)) bool {
 	return err == nil && !cancelled
 }
 
-func askFallbackNotice(failure error) string {
+func askFallbackNotice(failure error, hasSubtitles bool) string {
 	if errors.Is(failure, ai.ErrIncompleteAskReply) {
-		return "AI 未能產生完整回答，以下為相關字幕片段。"
+		if hasSubtitles {
+			return "AI 未能產生完整回答，以下為相關字幕片段。"
+		}
+		return "AI 未能產生完整回答。"
 	}
 	return "AI 回答暫時不可用，已改用字幕檢索結果：" + usage.SafeError(failure)
 }
@@ -658,7 +659,7 @@ func (s *Server) answerQuestion(ctx context.Context, w http.ResponseWriter, requ
 			if request.frameSent {
 				request.frameStatus = "failed"
 			}
-			request.notices = append(request.notices, askFallbackNotice(failure))
+			request.notices = append(request.notices, askFallbackNotice(failure, len(request.matches) > 0))
 		} else {
 			answer, suggestions = reply.answer, reply.suggestions
 			if request.frameSent {
@@ -705,18 +706,22 @@ func (s *Server) answerQuestion(ctx context.Context, w http.ResponseWriter, requ
 		"used_tokens":       prompt.budget.UsedTokens(),
 	}
 
-	cancelled, err := isCancelled()
-	if err != nil {
-		s.finishAskGeneration(ctx, request.generationID, request.videoID, "failed", usage.SafeError(err))
-		s.storeFailure(w, err)
-		return
+	metadata["suggestions"] = suggestions
+	var turn *store.ChatTurn
+	if persist, ok := request.body["persist"].(bool); !ok || persist {
+		turn = &store.ChatTurn{
+			Question: request.question, Answer: answer,
+			QuestionContext: mergeMaps(turnContext, map[string]any{"frame_thumbnail": askFrameThumbnail(request.frameDataURL)}),
+			AnswerContext:   turnContext,
+			Sources:         sources, WebSources: mapsToAny(request.webResults), Metadata: metadata,
+		}
 	}
-	if cancelled {
+	saved, err := s.store.CompleteChatGeneration(ctx, request.generationID, request.videoID, request.owner, turn)
+	if errors.Is(err, store.ErrChatGenerationCancelled) {
 		// The viewer stopped this answer: keep the record, write nothing back.
-		s.finishAskGeneration(ctx, request.generationID, request.videoID, "cancelled", "使用者停止生成。")
 		request.activity.Finish(ctx, "cancelled")
 		writeJSON(w, http.StatusOK, map[string]any{
-			"answer":      answer,
+			"answer":      "",
 			"sources":     []any{},
 			"web_sources": request.webResults,
 			"citations":   citations,
@@ -730,39 +735,10 @@ func (s *Server) answerQuestion(ctx context.Context, w http.ResponseWriter, requ
 		})
 		return
 	}
-	metadata["suggestions"] = suggestions
-	saved := []map[string]any{}
-	if persist, ok := request.body["persist"].(bool); !ok || persist {
-		questionMessage, err := s.store.AppendChatMessage(ctx, request.videoID, "user", request.question,
-			&request.owner, nil, nil,
-			mergeMaps(turnContext, map[string]any{"frame_thumbnail": askFrameThumbnail(request.frameDataURL)}), nil)
-		if err != nil {
-			s.finishAskGeneration(ctx, request.generationID, request.videoID, "failed", usage.SafeError(err))
-			s.storeFailure(w, err)
-			return
-		}
-		if questionMessage != nil {
-			saved = append(saved, questionMessage)
-		}
-		answerMessage, err := s.store.AppendChatMessage(ctx, request.videoID, "assistant", answer,
-			&request.owner, sources, mapsToAny(request.webResults), turnContext, metadata)
-		if err != nil {
-			s.finishAskGeneration(ctx, request.generationID, request.videoID, "failed", usage.SafeError(err))
-			s.storeFailure(w, err)
-			return
-		}
-		if answerMessage != nil {
-			saved = append(saved, answerMessage)
-		}
-	}
-	var answerMessageID *string
-	if len(saved) > 0 {
-		value := textOf(saved[len(saved)-1]["id"])
-		answerMessageID = &value
-	}
-	if _, err := s.store.FinishChatGeneration(ctx, request.generationID, "completed", "",
-		answerMessageID, &request.videoID); err != nil {
-		s.logger.Debug("ask generation finish failed", "error", err)
+	if err != nil {
+		s.finishAskGeneration(ctx, request.generationID, request.videoID, "failed", usage.SafeError(err))
+		s.storeFailure(w, err)
+		return
 	}
 	// Record before writing: the client may read activity at once.
 	request.activity.Finish(ctx, "")
