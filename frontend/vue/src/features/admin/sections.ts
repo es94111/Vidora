@@ -1,13 +1,8 @@
 /**
  * Admin section registry + role capability matrix (M01, X24).
  *
- * Copy and structure follow static/admin.html + admin.ts:753-831 verbatim:
- * section titles/eyebrows/descriptions, the sidebar's group order, filter
- * specs, and the `can` / `canView` / `canManageUser` predicates. UI
- * visibility is presentation only — every API call is still authorized by
- * the Go handlers (1.4.2); these predicates decide what is *shown* and,
- * just as importantly, what is *loaded* (X24: sensitive data is never
- * fetched up-front and hidden afterwards).
+ * Each section retains its own capability, hash, filters and read request.
+ * The navigation groups related sections without changing those contracts.
  */
 import type { AdminSessionInfo, AdminUserRow } from "./types";
 
@@ -39,7 +34,6 @@ export type AdminSectionId =
 
 export interface AdminSectionSpec {
   title: string;
-  eyebrow: string;
   description: string;
   create?: string;
   export?: boolean;
@@ -47,30 +41,30 @@ export interface AdminSectionSpec {
 
 /** admin.ts:753-782 SECTIONS. */
 export const SECTIONS: Record<AdminSectionId, AdminSectionSpec> = {
-  overview: { title: "總覽", eyebrow: "WORKSPACE AT A GLANCE", description: "掌握使用者、AI 請求與背景工作的實際狀態。所有數據來自此工作區。" },
-  users: { title: "使用者管理", eyebrow: "PEOPLE & ACCESS", description: "管理登入授權與每月 AI 請求額度。停用帳號不會刪除既有影片與檔案。", create: "新增使用者" },
-  services: { title: "AI 服務管理", eyebrow: "YOUR AI INFRASTRUCTURE", description: "管理對話與語音轉錄服務，為每種類型選擇一個預設服務，並設定各自的重試與 RPM／TPM／RPD 呼叫限制；可指定備援服務，主服務無法使用時自動切換。", create: "新增 AI 服務" },
-  keys: { title: "AI 金鑰管理", eyebrow: "SECRETS, KEPT SECRET", description: "集中管理加密金鑰與服務綁定。只顯示遮罩與指紋，不提供金鑰回讀。", create: "新增 AI 金鑰" },
-  activity: { title: "使用者活動紀錄", eyebrow: "WATCH, SIGN IN & ASK", description: "查看最近 90 天的觀看、登入與 AI 使用紀錄；僅完整管理員可存取。", export: true },
-  usage: { title: "AI 使用紀錄", eyebrow: "REQUESTS & UTILIZATION", description: "追蹤請求結果、模型、耗時與可取得的 Token 數量，不記錄提示詞或模型回答。", export: true },
-  errors: { title: "服務錯誤紀錄", eyebrow: "ISSUES TO INVESTIGATE", description: "集中檢查 AI、背景工作與 HTTP 錯誤；確認排除後可標記為已處理。", export: true },
-  feedback: { title: "問題回報", eyebrow: "USER-REPORTED PROBLEMS", description: "檢視使用者主動提交的問題描述與選擇附上的影片內容。" },
-  audit: { title: "管理稽核紀錄", eyebrow: "AN ACCOUNTABLE WORKSPACE", description: "檢視管理員操作的執行者、時間與變更摘要。稽核紀錄唯讀，匯出操作亦會被記錄。", export: true },
-  jobs: { title: "處理工作", eyebrow: "CROSS-WORKSPACE OPERATIONS", description: "檢視所有使用者的背景工作與處理日誌，可取消進行中的工作或重試失敗的工作。" },
-  health: { title: "系統健康", eyebrow: "LOCAL SYSTEM READINESS", description: "檢查本機設定、儲存空間與必要相依項目。此處不是外部 AI 服務的即時健康探測。" },
-  updates: { title: "系統更新", eyebrow: "UPDATE WITHOUT A SERVER LOGIN", description: "由完整管理員檢查並更新 Vidora Docker 映像，保留資料卷與設定，並追蹤重啟結果。" },
-  retention: { title: "資料保留政策", eyebrow: "KEEP ONLY WHAT YOU NEED", description: "設定紀錄保留期限，讓系統定期維護；必要時也可手動執行清理。" },
-  "login-rate-limit": { title: "登入限流", eyebrow: "LOGIN ADMISSION CONTROL", description: "全站登入與 OAuth callback 保護；僅完整管理員可設定，不影響訪客分享的獨立限流。" },
-  "api-rate-limits": { title: "API 限流", eyebrow: "EXPENSIVE ENDPOINTS, BOUNDED", description: "限制 Ask AI、影片上傳、網址匯入與管理端點的請求頻率與並行數；超限回傳 429 與 Retry-After。" },
-  "web-search": { title: "網路搜尋", eyebrow: "LIVE SOURCES, YOUR KEYS", description: "設定 Ask AI 使用的搜尋供應商與加密金鑰；資料庫金鑰優先於環境變數，只顯示指紋不回讀。" },
-  roles: { title: "管理角色", eyebrow: "LEAST PRIVILEGE BY DESIGN", description: "管理角色僅能由部署環境授予。每次 API 都重新驗證權限，無法在網頁自行升級。" },
-  alerts: { title: "異常通知", eyebrow: "KNOW BEFORE IT ESCALATES", description: "集中追蹤失敗率、卡住工作、請求配額及預算警示；可啟用自訂 HTTPS Webhook。" },
-  backups: { title: "備份與復原", eyebrow: "RECOVERY WITH CONFIDENCE", description: "排程資料庫與本機媒體備份，支援備份檔上傳、驗證、下載與安全還原。", create: "立即備份" },
-  "google-drive": { title: "Google Drive 備份", eyebrow: "VIDEOS, OFF-SITE", description: "連接 Google 帳號，每部影片各自備份到一個資料夾，內含影片原檔與字幕檔。" },
-  costs: { title: "AI 成本報表", eyebrow: "ESTIMATES, NOT INVOICES", description: "依請求當下單價與供應商回報 Token 估算 USD。未知成本不當作零，預算只告警、不阻擋。" },
-  quality: { title: "服務品質分析", eyebrow: "MEASURE WHAT MATTERS", description: "比較各服務／模型的成功率、平均與 P95 延遲。排除尚未完成及被配額阻擋的請求。" },
-  pricing: { title: "模型單價", eyebrow: "TRANSPARENT TOKEN PRICING", description: "手動單價優先；未匹配時使用自動同步的 models.dev 價格目錄。變更不會追溯重算歷史請求。", create: "新增模型單價" },
-  budgets: { title: "月預算", eyebrow: "WARN, NEVER BLOCK", description: "設定全站與每使用者的 UTC 月預算及警示比例；僅供估算警示，不取代原有請求次數配額。" },
+  overview: { title: "總覽", description: "掌握使用者、AI 請求與背景工作的實際狀態。所有數據來自此工作區。" },
+  users: { title: "使用者管理", description: "管理登入授權與每月 AI 請求額度。停用帳號不會刪除既有影片與檔案。", create: "新增使用者" },
+  services: { title: "AI 服務", description: "管理對話與語音轉錄服務，為每種類型選擇一個預設服務，並設定各自的重試與 RPM／TPM／RPD 呼叫限制；可指定備援服務，主服務無法使用時自動切換。", create: "新增 AI 服務" },
+  keys: { title: "AI 金鑰", description: "集中管理加密金鑰與服務綁定。只顯示遮罩與指紋，不提供金鑰回讀。", create: "新增 AI 金鑰" },
+  activity: { title: "使用者活動紀錄", description: "查看最近 90 天的觀看、登入與 AI 使用紀錄；僅完整管理員可存取。", export: true },
+  usage: { title: "AI 使用紀錄", description: "追蹤請求結果、模型、耗時與可取得的 Token 數量，不記錄提示詞或模型回答。", export: true },
+  errors: { title: "服務錯誤紀錄", description: "集中檢查 AI、背景工作與 HTTP 錯誤；確認排除後可標記為已處理。", export: true },
+  feedback: { title: "問題回報", description: "檢視使用者主動提交的問題描述與選擇附上的影片內容。" },
+  audit: { title: "管理稽核紀錄", description: "檢視管理員操作的執行者、時間與變更摘要。稽核紀錄唯讀，匯出操作亦會被記錄。", export: true },
+  jobs: { title: "處理工作", description: "檢視所有使用者的背景工作與處理日誌，可取消進行中的工作或重試失敗的工作。" },
+  health: { title: "系統健康", description: "檢查本機設定、儲存空間與必要相依項目。此處不是外部 AI 服務的即時健康探測。" },
+  updates: { title: "系統更新", description: "由完整管理員檢查並更新 Vidora Docker 映像，保留資料卷與設定，並追蹤重啟結果。" },
+  retention: { title: "資料保留政策", description: "設定紀錄保留期限，讓系統定期維護；必要時也可手動執行清理。" },
+  "login-rate-limit": { title: "登入限流", description: "全站登入與 OAuth callback 保護；僅完整管理員可設定，不影響訪客分享的獨立限流。" },
+  "api-rate-limits": { title: "API 限流", description: "限制 Ask AI、影片上傳、網址匯入與管理端點的請求頻率與並行數；超限回傳 429 與 Retry-After。" },
+  "web-search": { title: "網路搜尋", description: "設定 Ask AI 使用的搜尋供應商與加密金鑰；資料庫金鑰優先於環境變數，只顯示指紋不回讀。" },
+  roles: { title: "管理角色", description: "管理角色僅能由部署環境授予。每次 API 都重新驗證權限，無法在網頁自行升級。" },
+  alerts: { title: "異常通知", description: "集中追蹤失敗率、卡住工作、請求配額及預算警示；可啟用自訂 HTTPS Webhook。" },
+  backups: { title: "網站備份與復原", description: "排程資料庫與本機媒體備份，支援備份檔上傳、驗證、下載與安全還原。", create: "立即備份" },
+  "google-drive": { title: "Google Drive 備份", description: "連接 Google 帳號，每部影片各自備份到一個資料夾，內含影片原檔與字幕檔。" },
+  costs: { title: "AI 成本報表", description: "依請求當下單價與供應商回報 Token 估算 USD。未知成本不當作零，預算只告警、不阻擋。" },
+  quality: { title: "服務品質分析", description: "比較各服務／模型的成功率、平均與 P95 延遲。排除尚未完成及被配額阻擋的請求。" },
+  pricing: { title: "模型單價", description: "手動單價優先；未匹配時使用自動同步的 models.dev 價格目錄。變更不會追溯重算歷史請求。", create: "新增模型單價" },
+  budgets: { title: "月預算", description: "設定全站與每使用者的 UTC 月預算及警示比例；僅供估算警示，不取代原有請求次數配額。" },
 };
 
 /** admin.ts:785 SECTION_CAPABILITIES. */
@@ -177,54 +171,43 @@ export const FILTERS: Record<string, AdminFilterSpec[]> = {
   ],
 };
 
-/** static/admin.html sidebar: group headers + items in display order. */
-export interface AdminNavGroup {
+interface AdminNavTopic {
   label: string;
-  sections: AdminSectionId[];
+  sections: readonly AdminSectionId[];
 }
 
-export const NAV_GROUPS: AdminNavGroup[] = [
+interface AdminNavGroup {
+  label: string;
+  topics: readonly AdminNavTopic[];
+}
+
+export const NAV_GROUPS: readonly AdminNavGroup[] = [
   {
-    label: "工作區",
-    sections: ["overview", "users", "roles", "jobs", "activity"],
+    label: "使用者",
+    topics: [
+      { label: "帳號與權限", sections: ["users", "roles", "login-rate-limit"] },
+      { label: "活動與用量", sections: ["activity", "usage"] },
+    ],
   },
   {
-    label: "AI 平台",
-    sections: ["services", "keys", "web-search", "usage", "costs", "quality", "pricing", "budgets"],
+    label: "AI 設定",
+    topics: [
+      { label: "服務與金鑰", sections: ["services", "keys", "web-search"] },
+      { label: "成本與預算", sections: ["costs", "pricing", "budgets"] },
+    ],
   },
   {
-    label: "營運與治理",
-    sections: ["alerts", "backups", "google-drive", "errors", "feedback", "audit", "health", "updates", "login-rate-limit", "api-rate-limits", "retention"],
+    label: "錯誤與備份",
+    topics: [
+      { label: "錯誤與回報", sections: ["errors", "feedback", "alerts", "quality", "jobs"] },
+      { label: "系統狀態", sections: ["overview", "health", "updates"] },
+      { label: "備份與復原", sections: ["backups", "google-drive"] },
+      { label: "管理紀錄與政策", sections: ["audit", "retention", "api-rate-limits"] },
+    ],
   },
 ];
 
-/** Sidebar icon glyphs (static/admin.html nav-icon, aria-hidden). */
-export const NAV_ICONS: Record<AdminSectionId, string> = {
-  overview: "◫",
-  users: "◎",
-  roles: "◇",
-  jobs: "↻",
-  activity: "◷",
-  services: "✳",
-  keys: "⚿",
-  "web-search": "⌕",
-  usage: "▥",
-  costs: "＄",
-  quality: "∿",
-  pricing: "≍",
-  budgets: "◴",
-  alerts: "♧",
-  backups: "▣",
-  "google-drive": "☁",
-  errors: "!",
-  feedback: "✉",
-  audit: "≡",
-  health: "♡",
-  updates: "↑",
-  "login-rate-limit": "◷",
-  "api-rate-limits": "⏱",
-  retention: "◷",
-};
+const NAV_SECTIONS = NAV_GROUPS.flatMap((group) => group.topics.flatMap((topic) => topic.sections));
 
 const SECTION_IDS: ReadonlySet<string> = new Set(Object.keys(SECTIONS));
 
@@ -232,10 +215,10 @@ export function isSectionId(value: string): value is AdminSectionId {
   return SECTION_IDS.has(value);
 }
 
-/** admin.ts:1195-1198 currentHash — unknown/hidden hashes fall back to overview. */
-export function resolveSectionId(hash: string, session: AdminSessionInfo | null): AdminSectionId {
+export function resolveSectionId(hash: string, session: AdminSessionInfo | null): AdminSectionId | null {
   const name = hash.replace(/^#/, "");
-  return isSectionId(name) && canView(session, name) ? name : "overview";
+  if (isSectionId(name) && canView(session, name)) return name;
+  return NAV_SECTIONS.find((section) => canView(session, section)) ?? null;
 }
 
 /** Legacy per-section query builder (admin.ts:1280-1292 queryFor). */

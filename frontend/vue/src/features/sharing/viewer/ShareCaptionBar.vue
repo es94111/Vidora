@@ -10,53 +10,32 @@
  * of this page — this bar only switches presentation.
  */
 import type { CaptionPreferenceStore } from "./captionPreferences";
+import CaptionDisplayBar from "../../captions/CaptionDisplayBar.vue";
 import { SHARE_VIEWER_COPY } from "./viewerCopy";
 
-const props = defineProps<{
+defineProps<{
   prefs: CaptionPreferenceStore;
   visible: boolean;
+  styleExpanded: boolean;
 }>();
 const emit = defineEmits<{
   "mode-change": [mode: string];
   "format-change": [format: string];
+  "open-style": [event: MouseEvent];
 }>();
-
-const MODES: readonly { value: string; label: string }[] = [
-  { value: "none", label: SHARE_VIEWER_COPY.captionNone },
-  { value: "translated", label: SHARE_VIEWER_COPY.captionTranslated },
-  { value: "bilingual", label: SHARE_VIEWER_COPY.captionBilingual },
-];
-
-function selectMode(mode: string): void {
-  emit("mode-change", mode);
-}
-
-function toggleFormat(): void {
-  emit("format-change", props.prefs.format() === "ass" ? "vtt" : "ass");
-}
 </script>
 
 <template>
-  <div class="caption-bar" :hidden="!props.visible" data-testid="share-caption-bar">
-    <span class="caption-bar-label">{{ SHARE_VIEWER_COPY.captionModeLabel }}</span>
-    <div class="caption-mode-segments" role="group" :aria-label="SHARE_VIEWER_COPY.captionModeLabel">
-      <button
-        v-for="mode in MODES"
-        :key="mode.value"
-        class="caption-mode-button"
-        type="button"
-        :data-share-caption-mode="mode.value"
-        :aria-pressed="props.prefs.mode() === mode.value ? 'true' : 'false'"
-        data-testid="share-caption-mode"
-        @click="selectMode(mode.value)"
-      >{{ mode.label }}</button>
-    </div>
-    <button
-      class="chip-button format-button"
-      type="button"
-      :title="SHARE_VIEWER_COPY.captionFormatTitle"
-      data-testid="share-caption-format"
-      @click="toggleFormat()"
-    >{{ props.prefs.format().toUpperCase() }}</button>
-  </div>
+  <CaptionDisplayBar
+    v-if="visible"
+    :mode="prefs.mode()"
+    :format="prefs.format()"
+    :format-title="SHARE_VIEWER_COPY.captionFormatTitle"
+    :style-expanded="styleExpanded"
+    style-controls="shareDock"
+    data-testid="share-caption-bar"
+    @mode-change="emit('mode-change', $event)"
+    @format-change="emit('format-change', $event)"
+    @open-style="emit('open-style', $event)"
+  />
 </template>

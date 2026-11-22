@@ -16,11 +16,14 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { flushPromises, mount } from "@vue/test-utils";
 import { createPinia } from "pinia";
+import type { Component } from "vue";
 import "../../../frontend/src/captions";
 import CaptionSettings from "@/features/captions/CaptionSettings.vue";
+import PlayerStagePanel from "@/features/workspace/PlayerStagePanel.vue";
 import { setCaptionsApiLoader, captionsApi } from "@/features/captions/captionsApi";
 import { playbackSelection, schemaDefaults, styleGroups } from "@/features/captions/captionSettings";
 import { useCaptionsStore } from "@/stores/captions";
+import { useLibraryStore } from "@/stores/library";
 import { decodeVideoDetail, type VideoDetailInfo } from "@/api/types";
 import schemaFixture from "../../frontend/fixtures/captions-schema.json";
 import fixtures from "./fixtures/subtitle-fixtures.json";
@@ -87,7 +90,7 @@ interface Mounted {
   store: ReturnType<typeof useCaptionsStore>;
 }
 
-async function mountSettings(settingsOverrides: Record<string, unknown> | null = null): Promise<Mounted> {
+async function mountSettings(settingsOverrides: Record<string, unknown> | null = null, component: Component = CaptionSettings): Promise<Mounted> {
   const fake = fakeClient({ onRequest: (entry) => requests.push(entry) });
   const pinia = createPinia();
   const store = useCaptionsStore(pinia);
@@ -97,9 +100,10 @@ async function mountSettings(settingsOverrides: Record<string, unknown> | null =
   const decoded = decodeVideoDetail(wireDetail(settingsOverrides ? { settings: settingsOverrides } : {}));
   if (!decoded) throw new Error("fixture decode failed");
   store.attach(decoded as VideoDetailInfo);
-  const wrapper = mount(CaptionSettings, {
+  if (component === PlayerStagePanel) useLibraryStore(pinia).currentVideo = decoded;
+  const wrapper = mount(component, {
     attachTo: document.body,
-    global: { plugins: [pinia], stubs: { teleport: true } },
+    global: { plugins: [pinia], stubs: { teleport: true, PlayerShell: true } },
   });
   await flushPromises();
   await flushPromises();
@@ -245,9 +249,9 @@ describe("CaptionSettings — 樣式 reset／偏好優先序（C07, C03）", () 
   });
 });
 
-describe("CaptionSettings — 呈現切換不下載、不動播放（C01, X21）", () => {
+describe("PlayerStagePanel — 字幕列呈現切換（C01, X21）", () => {
   it("mode and format toggles only save settings — no download fires", async () => {
-    const { wrapper, store } = await mountSettings();
+    const { wrapper, store } = await mountSettings(null, PlayerStagePanel);
     const anchorClicks: string[] = [];
     const originalClick = HTMLAnchorElement.prototype.click;
     HTMLAnchorElement.prototype.click = function click(this: HTMLAnchorElement): void {
@@ -255,7 +259,7 @@ describe("CaptionSettings — 呈現切換不下載、不動播放（C01, X21）
     };
     try {
       await wrapper.get("[data-caption-mode='translated']").trigger("click");
-      await wrapper.get("#captionFormatButton").trigger("click");
+      await wrapper.get('[data-testid="caption-display-format"]').trigger("click");
       await store.flushSettingsSave();
     } finally {
       HTMLAnchorElement.prototype.click = originalClick;
@@ -274,8 +278,9 @@ describe("CaptionSettings — 呈現切換不下載、不動播放（C01, X21）
   });
 
   it("the format chip keeps the legacy title (不影響下載格式)", async () => {
-    const { wrapper } = await mountSettings();
-    expect(wrapper.get("#captionFormatButton").attributes("title")).toBe("切換畫面字幕呈現（不影響下載格式）");
-    expect(wrapper.get("#captionFormatButton").text()).toBe("ASS");
+    const { wrapper } = await mountSettings(null, PlayerStagePanel);
+    const format = wrapper.get('[data-testid="caption-display-format"]');
+    expect(format.attributes("title")).toBe("切換畫面字幕呈現（不影響下載格式）");
+    expect(format.text()).toBe("ASS");
   });
 });

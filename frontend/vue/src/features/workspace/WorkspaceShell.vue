@@ -2,12 +2,8 @@
 /**
  * WorkspaceShell — /workspace 的工作區骨架（W07, 計畫 P5-1、§5.1、§5.2）.
  *
- * DOM structure, copy and a11y mirror static/index.html (the icon sprite,
- * sidebar, empty state and study view stay verbatim). Panels come from the
- * registry in features/workspace/panels.ts: this batch mounts 影片庫 in the
- * sidebar, 播放器 on the fixed stage node and tool panels in the More menu;
- * later batches register their own descriptors without touching this file's
- * feature siblings.
+ * Panels come from the registry in features/workspace/panels.ts. The shell
+ * mounts the library, stable player stage, Ask panel and grouped tools.
  *
  * Hard rules kept here:
  * - The stage panel is a fixed node: toggling panels, re-rendering lists or
@@ -28,8 +24,6 @@
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type PropType } from "vue";
 import BaseDialog from "../../components/BaseDialog.vue";
-import ThemeToggle from "../../components/ThemeToggle.vue";
-import TimezoneToggle from "../../components/TimezoneToggle.vue";
 import FolderDialog from "../library/FolderDialog.vue";
 import VideoTagsDialog from "../library/VideoTagsDialog.vue";
 import { runLibraryAction, useLibraryNotifier } from "../library/notify";
@@ -43,17 +37,8 @@ import StudyNotesShelf from "../notes/StudyNotesShelf.vue";
 import ReportProblemDialog from "../feedback/ReportProblemDialog.vue";
 import AccountSecurityPanel from "../account/components/AccountSecurityPanel.vue";
 import TranslationPreviewDialog from "../captions/TranslationPreviewDialog.vue";
-import {
-  CAPTION_EXPORT_LANGUAGE_OPTIONS,
-  captionExportLanguage,
-  captionsExportFilename,
-  captionsExportPath,
-  triggerDownload,
-  videoBundlePath,
-  videoDownloadPath,
-  type BundleKind,
-  type CaptionExportLanguage,
-} from "../jobs/download";
+import VideoDownloadOptions from "../jobs/VideoDownloadOptions.vue";
+import { videoDownloadPath } from "../jobs/download";
 import {
   libraryErrorMessage,
   useLibraryStore,
@@ -124,12 +109,18 @@ const askPanel = computed(() => panels.value.find((panel) => panel.id === "ask")
 const askPanelComponent = computed(() =>
   askPanel.value ? resolveWorkspacePanelComponent(askPanel.value) : null);
 const toolPanels = computed(() => panels.value.filter(
-  (panel) => panel.placement === "tool" && panel.id !== "ask",
+  (panel) => panel.placement === "tool" && panel.id !== "ask" && panel.id !== "caption-settings",
 ));
+const captionTools = new Set(["subtitles", "subtitle-layout", "glossary"]);
+const videoTools = new Set([...captionTools, "chapters", "reading"]);
+const emptyToolPanels = computed(() => toolPanels.value.filter((panel) => !videoTools.has(panel.id)));
+const moreToolGroups = computed(() => [
+  { label: "字幕工具", panels: toolPanels.value.filter((panel) => captionTools.has(panel.id)) },
+  { label: "學習與處理", panels: toolPanels.value.filter((panel) => !captionTools.has(panel.id)) },
+]);
 const toolMenuButtonIds: Readonly<Record<string, string>> = {
   jobs: "jobCenterButton",
   subtitles: "subtitleEditorButton",
-  "caption-settings": "captionSettingsButton",
   "subtitle-layout": "subtitleLayoutButton",
   glossary: "glossaryButton",
   chapters: "chaptersButton",
@@ -413,53 +404,7 @@ watch(
 const moreMenuOpen = ref(false);
 const moreMenuButton = ref<HTMLButtonElement | null>(null);
 const exportMenuOpen = ref(false);
-
-/**
- * app.ts:3915-3923 `downloadExport`: the download language is the *layout*
- * language (`activeCaptionLanguageDefault() || "bilingual"`) — a playback
- * preference never changes the output default (C11). The legacy menu labels
- * stay verbatim (index.html:197).
- */
-const CAPTION_EXPORT_FORMATS: ReadonlyArray<{ value: string; label: string }> = [
-  { value: "vtt", label: "雙語 WebVTT" },
-  { value: "srt", label: "雙語 SRT" },
-  { value: "ass", label: "雙語 ASS" },
-  { value: "json", label: "字幕 JSON" },
-];
-
-/** W08 留白⑤: the 版面語言選單 (W09 CaptionOutputDialog options, C11). */
-const exportLanguageChoice = ref<CaptionExportLanguage>("bilingual");
-
-function toggleExportMenu(): void {
-  exportMenuOpen.value = !exportMenuOpen.value;
-  if (exportMenuOpen.value) {
-    // app.ts:1105-1107: opening the menu lands on the layout-language default
-    // (`exportLanguageDefault`); the playback preference never feeds it (C11).
-    exportLanguageChoice.value = captions.exportLanguageDefault();
-  }
-}
-
-function onExportLanguageChange(event: Event): void {
-  const target = event.target;
-  if (!(target instanceof HTMLSelectElement)) return;
-  exportLanguageChoice.value = captionExportLanguage(target.value, captions.exportLanguageDefault());
-}
-
-/** app.ts:3915-3923 downloadExport: temporary anchor GET, then clean up (F09). */
-function downloadCaptionExport(format: string): void {
-  const video = currentVideo.value;
-  if (!video) return;
-  exportMenuOpen.value = false;
-  const language = exportLanguageChoice.value;
-  triggerDownload(
-    captionsExportPath(video.id, format, language),
-    captionsExportFilename(language, format),
-  );
-}
-
-function videoBundleHref(kind: BundleKind): string {
-  return currentVideo.value ? videoBundlePath(currentVideo.value.id, kind) : "#";
-}
+const exportLanguageDefault = computed(() => captions.exportLanguageDefault());
 
 function videoDownloadHref(): string {
   return currentVideo.value ? videoDownloadPath(currentVideo.value.id) : "#";
@@ -480,6 +425,7 @@ function closeMoreMenu(restoreFocus = false): void {
 }
 
 function onMoreMenuKeydown(event: KeyboardEvent): void {
+  if (!moreMenuOpen.value) return;
   if (event.key === "Escape") {
     event.preventDefault();
     event.stopPropagation();
@@ -913,6 +859,7 @@ async function logout(): Promise<void> {
       <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.500 2.600 3.800 5.600 3.800 9s-1.300 6.400-3.800 9c-2.500-2.600-3.800-5.600-3.800-9S9.500 5.600 12 3z"/></symbol>
       <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
       <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+      <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></symbol>
     </svg>
 
     <button
@@ -965,7 +912,6 @@ async function logout(): Promise<void> {
       />
 
       <div class="sidebar-bottom">
-        <TimezoneToggle />
         <a id="adminNavLink" class="admin-link" href="/admin" :hidden="!adminVisible">
           <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-shield"/></svg><span>管理員後台</span>
         </a>
@@ -1042,28 +988,38 @@ async function logout(): Promise<void> {
               @click.stop="toggleMoreMenu($event)"
             >更多工具</button>
             <div id="workspaceEmptyMoreMenu" class="workspace-more-panel workspace-empty-more-panel" :hidden="!moreMenuOpen" @click.stop>
-              <section class="workspace-more-group" aria-label="學習工具">
-                <h2>學習工具</h2>
-                <button
-                  v-for="panel in toolPanels"
-                  :id="toolMenuButtonId(panel.id)"
-                  :key="panel.id"
-                  class="tool-button"
-                  type="button"
-                  :data-panel-id="panel.id"
-                  :title="panel.title"
-                  @click="openPanelById(panel.id, true)"
-                >
-                  <svg class="icon" aria-hidden="true" focusable="false"><use :href="`#${panel.icon}`"/></svg>
-                  <span>{{ panel.label }}</span>
-                  <span
-                    v-if="panel.id === 'jobs'"
-                    id="activeJobBadge"
-                    class="job-center-badge"
-                    data-testid="active-job-badge"
-                    :hidden="activeJobCount === 0"
-                  >{{ activeJobBadgeText }}</span>
-                </button>
+              <section class="workspace-more-group" aria-label="學習與處理">
+                <h2>學習與處理</h2>
+                <div class="workspace-more-items">
+                  <button
+                    v-for="panel in emptyToolPanels"
+                    :id="toolMenuButtonId(panel.id)"
+                    :key="panel.id"
+                    class="tool-button"
+                    type="button"
+                    :data-panel-id="panel.id"
+                    :title="panel.title"
+                    @click="openPanelById(panel.id, true)"
+                  >
+                    <svg class="icon" aria-hidden="true" focusable="false"><use :href="`#${panel.icon}`"/></svg>
+                    <span>{{ panel.label }}</span>
+                    <span
+                      v-if="panel.id === 'jobs'"
+                      id="activeJobBadge"
+                      class="job-center-badge"
+                      data-testid="active-job-badge"
+                      :hidden="activeJobCount === 0"
+                    >{{ activeJobBadgeText }}</span>
+                  </button>
+                </div>
+              </section>
+              <section class="workspace-more-group" aria-label="顯示與支援">
+                <h2>顯示與支援</h2>
+                <div class="workspace-more-items">
+                  <button id="workspaceAppearanceButton" class="tool-button" type="button" @click="openAppearanceDialog">外觀設定</button>
+                  <button id="workspaceShortcutsButton" class="tool-button" type="button" @click="openShortcutsDialog">鍵盤快捷鍵</button>
+                  <button id="reportProblemButton" class="tool-button" type="button" @click="openReportProblem">回報問題</button>
+                </div>
               </section>
             </div>
           </div>
@@ -1105,7 +1061,6 @@ async function logout(): Promise<void> {
               </span>
             </div>
           </div>
-          <ThemeToggle />
           <nav class="workspace-toolbar" aria-label="影片工具">
             <button
               id="askAiToggleButton"
@@ -1125,123 +1080,105 @@ async function logout(): Promise<void> {
                 aria-controls="workspaceMoreMenu"
                 :aria-expanded="moreMenuOpen ? 'true' : 'false'"
                 @click.stop="toggleMoreMenu($event)"
-              >更多</button>
+              ><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-more"/></svg><span class="tool-label">更多</span></button>
               <div id="workspaceMoreMenu" class="workspace-more-panel" :hidden="!moreMenuOpen" @click.stop>
                 <section class="workspace-more-group" aria-label="影片管理">
                   <h2>影片管理</h2>
-                  <button id="renameVideoButton" class="tool-button" type="button" @click="openRenameDialog">重新命名</button>
-                  <a
-                    v-if="safeSourceHref"
-                    class="tool-button"
-                    :href="safeSourceHref"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >開啟原始網址</a>
-                  <button id="shareCurrentVideoButton" class="tool-button" type="button" @click="openShareManager">分享影片</button>
-                  <button id="editVideoTagsButton" class="tool-button" type="button" @click="openTagsDialog">編輯標籤</button>
-                  <button
-                    id="manageCurrentFolderButton"
-                    class="tool-button"
-                    type="button"
-                    :disabled="!currentFolder"
-                    @click="openCurrentFolderDialog"
-                  >管理目前資料夾</button>
-                  <label class="move-video-action" :hidden="store.archived || store.activeFolders.length === 0">
-                    <span>移至資料夾</span>
-                    <select
-                      id="moveVideoFolderSelect"
-                      aria-label="將影片移至資料夾"
-                      :value="moveTarget"
-                      :disabled="store.mutating"
-                      @change="onMoveTargetChange"
-                    >
-                      <option
-                        v-for="folder in store.activeFolders.filter((item) => !item.archived)"
-                        :key="folder.id"
-                        :value="folder.id"
-                      >{{ folder.name }}</option>
-                    </select>
-                  </label>
-                  <button
-                    id="refetchVideoButton"
-                    class="tool-button"
-                    type="button"
-                    :disabled="!currentVideo?.sourceUrl"
-                    :title="currentVideo?.sourceUrl ? '重新下載原始網址影片' : '只有網址匯入的影片可以重新取得'"
-                    @click="refetchVideo"
-                  >重新取得影片</button>
+                  <div class="workspace-more-items">
+                    <button id="renameVideoButton" class="tool-button" type="button" @click="openRenameDialog">重新命名</button>
+                    <button id="editVideoTagsButton" class="tool-button" type="button" @click="openTagsDialog">編輯標籤</button>
+                    <button id="shareCurrentVideoButton" class="tool-button" type="button" @click="openShareManager">分享影片</button>
+                    <a
+                      v-if="safeSourceHref"
+                      class="tool-button"
+                      :href="safeSourceHref"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >開啟原始網址</a>
+                    <button
+                      id="refetchVideoButton"
+                      class="tool-button"
+                      type="button"
+                      :disabled="!currentVideo.sourceUrl"
+                      :title="currentVideo.sourceUrl ? '重新下載原始網址影片' : '只有網址匯入的影片可以重新取得'"
+                      @click="refetchVideo"
+                    >重新取得影片</button>
+                    <button
+                      id="manageCurrentFolderButton"
+                      class="tool-button"
+                      type="button"
+                      :disabled="!currentFolder"
+                      @click="openCurrentFolderDialog"
+                    >管理目前資料夾</button>
+                    <label class="move-video-action" :hidden="store.archived || store.activeFolders.length === 0">
+                      <span>移至資料夾</span>
+                      <select
+                        id="moveVideoFolderSelect"
+                        aria-label="將影片移至資料夾"
+                        :value="moveTarget"
+                        :disabled="store.mutating"
+                        @change="onMoveTargetChange"
+                      >
+                        <option
+                          v-for="folder in store.activeFolders.filter((item) => !item.archived)"
+                          :key="folder.id"
+                          :value="folder.id"
+                        >{{ folder.name }}</option>
+                      </select>
+                    </label>
+                  </div>
                 </section>
-                <section class="workspace-more-group" aria-label="學習工具">
-                  <h2>學習工具</h2>
-                  <button
-                    v-for="panel in toolPanels"
-                    :id="toolMenuButtonId(panel.id)"
-                    :key="panel.id"
-                    class="tool-button"
-                    type="button"
-                    :data-panel-id="panel.id"
-                    :title="panel.title"
-                    @click="openPanelById(panel.id, true)"
-                  >
-                    <svg class="icon" aria-hidden="true" focusable="false"><use :href="`#${panel.icon}`"/></svg>
-                    <span>{{ panel.label }}</span>
-                    <span
-                      v-if="panel.id === 'jobs'"
-                      id="activeJobBadge"
-                      class="job-center-badge"
-                      data-testid="active-job-badge"
-                      :hidden="activeJobCount === 0"
-                    >{{ activeJobBadgeText }}</span>
-                  </button>
+                <section v-for="group in moreToolGroups" :key="group.label" class="workspace-more-group" :aria-label="group.label">
+                  <h2>{{ group.label }}</h2>
+                  <div class="workspace-more-items">
+                    <button
+                      v-for="panel in group.panels"
+                      :id="toolMenuButtonId(panel.id)"
+                      :key="panel.id"
+                      class="tool-button"
+                      type="button"
+                      :data-panel-id="panel.id"
+                      :title="panel.title"
+                      @click="openPanelById(panel.id, true)"
+                    >
+                      <svg class="icon" aria-hidden="true" focusable="false"><use :href="`#${panel.icon}`"/></svg>
+                      <span>{{ panel.label }}</span>
+                      <span
+                        v-if="panel.id === 'jobs'"
+                        id="activeJobBadge"
+                        class="job-center-badge"
+                        data-testid="active-job-badge"
+                        :hidden="activeJobCount === 0"
+                      >{{ activeJobBadgeText }}</span>
+                    </button>
+                  </div>
                 </section>
                 <section class="workspace-more-group" aria-label="匯出與下載">
                   <h2>匯出與下載</h2>
-                  <button id="audioExportButton" class="tool-button" type="button" @click="openAudioExportDialog">音訊匯出（MP3/M4A）</button>
-                  <div class="export-menu-wrap">
+                  <div class="workspace-more-items">
                     <button
                       id="exportMenuButton"
                       class="tool-button"
                       type="button"
                       aria-controls="exportMenu"
                       :aria-expanded="exportMenuOpen ? 'true' : 'false'"
-                      @click.stop="toggleExportMenu"
-                    >匯出字幕</button>
-                    <div id="exportMenu" class="export-menu" :hidden="!exportMenuOpen">
-                      <label class="export-language-label" for="exportLanguageSelect">
-                        <span>輸出語言</span>
-                        <select
-                          id="exportLanguageSelect"
-                          data-testid="export-language-select"
-                          :value="exportLanguageChoice"
-                          @change="onExportLanguageChange"
-                        >
-                          <option
-                            v-for="option in CAPTION_EXPORT_LANGUAGE_OPTIONS"
-                            :key="option.value"
-                            :value="option.value"
-                          >{{ option.label }}</option>
-                        </select>
-                      </label>
-                      <a
-                        v-for="format in CAPTION_EXPORT_FORMATS"
-                        :key="format.value"
-                        href="#"
-                        :data-format="format.value"
-                        @click.prevent="downloadCaptionExport(format.value)"
-                      >{{ format.label }}</a>
-                    </div>
+                      @click="exportMenuOpen = !exportMenuOpen"
+                    >字幕與資料包</button>
+                    <button id="audioExportButton" class="tool-button" type="button" @click="openAudioExportDialog">音訊匯出（MP3/M4A）</button>
+                    <a id="downloadVideoLink" class="tool-button" :href="videoDownloadHref()" :hidden="!currentVideo?.hasMedia">下載目前影片</a>
                   </div>
-                  <a id="downloadVideoLink" class="tool-button" :href="videoDownloadHref()" :hidden="!currentVideo?.hasMedia">下載目前影片</a>
-                  <a id="downloadBundleLink" class="tool-button" :href="videoBundleHref('all')">下載摘要、簡介與逐字稿（含字幕）</a>
-                  <a id="downloadTextBundleLink" class="tool-button" :href="videoBundleHref('text')">只下載文字 ZIP</a>
-                  <a id="downloadCaptionsBundleLink" class="tool-button" :href="videoBundleHref('captions')">只下載字幕 ZIP</a>
+                  <div id="exportMenu" :hidden="!exportMenuOpen">
+                    <VideoDownloadOptions v-if="exportMenuOpen" :video-id="currentVideo.id" :default-language="exportLanguageDefault" />
+                  </div>
                 </section>
-                <section class="workspace-more-group" aria-label="偏好設定">
-                  <h2>偏好設定</h2>
-                  <button id="workspaceAppearanceButton" class="tool-button" type="button" @click="openAppearanceDialog">外觀設定</button>
-                  <button id="workspaceShortcutsButton" class="tool-button" type="button" @click="openShortcutsDialog">鍵盤快捷鍵</button>
+                <section class="workspace-more-group" aria-label="顯示與支援">
+                  <h2>顯示與支援</h2>
+                  <div class="workspace-more-items">
+                    <button id="workspaceAppearanceButton" class="tool-button" type="button" @click="openAppearanceDialog">外觀設定</button>
+                    <button id="workspaceShortcutsButton" class="tool-button" type="button" @click="openShortcutsDialog">鍵盤快捷鍵</button>
+                    <button id="reportProblemButton" class="tool-button" type="button" @click="openReportProblem">回報問題</button>
+                  </div>
                 </section>
-                <button id="reportProblemButton" class="tool-button" type="button" @click="openReportProblem">回報問題</button>
                 <button id="deleteVideoButton" class="tool-button menu-danger" type="button" @click="deleteVideo">刪除影片</button>
               </div>
             </div>
@@ -1269,6 +1206,7 @@ async function logout(): Promise<void> {
                 :load-engine="props.loadEngine"
                 :update-notice="props.updateNotice"
                 @upload-media="openUploadReplace"
+                @open-caption-style="openPanelById('caption-settings')"
               />
               <StudyNotesShelf class="workspace-notes-shelf" />
             </div>

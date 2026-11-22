@@ -54,6 +54,9 @@
 .player-control-button:focus-visible{outline:2px solid var(--accent,#19d3d8);outline-offset:1px}
 .player-control-button svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .player-controls .player-volume{flex:none;width:64px;height:24px;margin:0;accent-color:var(--accent,#19d3d8)}
+.player-audio{position:relative;flex:none}
+.player-audio-panel{align-items:center;gap:4px}
+.player-audio-toggle[aria-expanded=true]{background:var(--player-hover)}
 .player-clock{flex:none;font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
 .player-current-chapter{flex:1;min-width:0;overflow:hidden;color:var(--player-chapter-ink);font-size:13px;text-overflow:ellipsis;white-space:nowrap}
 .player-controls .player-speed{flex:none;min-width:56px;min-height:32px;height:32px;padding:0 4px;border:1px solid var(--player-track);border-radius:var(--r-sm,8px);background:var(--player-speed-bg);color:inherit;font-size:12px}
@@ -64,6 +67,13 @@
    durations) and the buttons keep breathing room instead of a 2px squeeze. */
 @media(max-width:600px){.player-controls{padding-inline:var(--sp-2,8px)}.player-control-row{gap:6px}.player-controls .player-volume{display:none}.player-control-button{width:40px;height:40px}.player-clock{flex-shrink:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.player-current-chapter{font-size:12px}.player-controls .player-speed{min-width:48px}}
 @container(max-width:600px){.player-control-row{gap:6px}.player-controls .player-volume{display:none}.player-control-button{width:40px;height:40px}.player-clock{flex-shrink:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.player-current-chapter{font-size:12px}.player-controls .player-speed{min-width:48px}}
+@media(max-width:600px){.player-control-row-grouped{--audio-toggle-display:grid;--audio-panel-position:absolute;--audio-panel-display:none;--audio-panel-bg:var(--player-preview-bg);--audio-panel-padding:4px 8px;--audio-panel-border:1px solid var(--player-track)}}
+@container(max-width:600px){.player-control-row-grouped{--audio-toggle-display:grid;--audio-panel-position:absolute;--audio-panel-display:none;--audio-panel-bg:var(--player-preview-bg);--audio-panel-padding:4px 8px;--audio-panel-border:1px solid var(--player-track)}}
+.player-controls .player-audio-toggle{display:var(--audio-toggle-display,none)}
+.player-audio-panel{position:var(--audio-panel-position,static);display:var(--audio-panel-display,flex);right:0;bottom:calc(100% + 6px);z-index:1}
+.player-audio.open .player-audio-panel{display:flex;padding:var(--audio-panel-padding,0);border:var(--audio-panel-border,0);border-radius:8px;background:var(--audio-panel-bg,transparent)}
+.player-controls .player-audio-panel .player-volume{display:block}
+.player-audio-panel .player-volume:focus-visible{outline:2px solid var(--accent,#19d3d8);outline-offset:2px}
 /* Narrow phones: the chapter title takes its own line under the buttons so it
    never becomes an unreadable sliver between the clock and the speed select. */
 @container(max-width:430px){.player-control-row{flex-wrap:wrap}.player-current-chapter{order:9;flex:1 0 100%;min-width:0;padding-top:2px}.player-current-chapter:empty{display:none}}

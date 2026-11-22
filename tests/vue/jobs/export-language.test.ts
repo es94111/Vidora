@@ -77,13 +77,26 @@ describe("features/jobs/download — downloadExport 版面語言選單", () => {
 
     const select = wrapper.get("[data-testid='export-language-select']");
     await select.setValue("original");
-    await wrapper.get("[data-format='srt']").trigger("click");
+    await wrapper.get("[data-testid='export-format-select']").setValue("srt");
+    await wrapper.get("#exportMenu form").trigger("submit");
 
     expect(clickedAnchors).toHaveLength(1);
     expect(clickedAnchors[0].href).toContain(
       `/api/videos/${ID_A}/captions?format=srt&language=original`,
     );
     expect(clickedAnchors[0].download).toBe("vidora-original.srt");
+  });
+
+  it("updates a single ZIP link for each bundle choice", async () => {
+    const wrapper = harness.mountShell();
+    await flushPromises();
+    await wrapper.get("#exportMenuButton").trigger("click");
+    const select = wrapper.get("[data-testid='bundle-kind-select']");
+    for (const kind of ["all", "text", "captions"]) {
+      await select.setValue(kind);
+      expect(wrapper.get("[data-testid='download-bundle']").attributes("href")).toBe(`/api/videos/${ID_A}/bundle?kind=${kind}`);
+    }
+    expect(wrapper.findAll("#exportMenu a")).toHaveLength(1);
   });
 
   it("an unknown pick falls back to the exportLanguageDefault semantics", () => {

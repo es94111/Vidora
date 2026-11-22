@@ -19,15 +19,7 @@ import { useReadingStore } from "../../stores/reading";
 import { useSessionStore } from "../../stores/session";
 import { useLibraryStore } from "../../stores/library";
 import { videoTitleText } from "../library/labels";
-import {
-  CAPTION_EXPORT_LANGUAGE_OPTIONS,
-  captionExportLanguage,
-  captionsExportFilename,
-  captionsExportPath,
-  triggerDownload,
-  videoBundlePath,
-  type CaptionExportLanguage,
-} from "../jobs/download";
+import VideoDownloadOptions from "../jobs/VideoDownloadOptions.vue";
 import BaseDialog from "../../components/BaseDialog.vue";
 import CaptionOutputDialog from "./CaptionOutputDialog.vue";
 import { parseReadingBlocks, type InlineNode } from "./readingMarkdown";
@@ -48,6 +40,7 @@ const toast = useToast();
 
 const outputOpen = ref(false);
 const outputMode = ref<"embed" | "export">("embed");
+const downloadOpen = ref(false);
 
 const title = computed(() => readingTitle(videoTitleText(library.currentVideo)));
 const documentsByKind = computed(() => new Map(reading.documents.map((item) => [item.kind, item])));
@@ -134,33 +127,6 @@ function generate(): void {
  * follows its changes; the playback preference never feeds it (C11).
  */
 const exportLanguageDefault = computed(() => reading.outputLanguageDefault());
-const exportLanguageChoice = ref<CaptionExportLanguage>("bilingual");
-watch(exportLanguageDefault, (value) => {
-  exportLanguageChoice.value = value;
-}, { immediate: true });
-
-function onExportLanguageChange(event: Event): void {
-  const target = event.target;
-  if (!(target instanceof HTMLSelectElement)) return;
-  exportLanguageChoice.value = captionExportLanguage(target.value, exportLanguageDefault.value);
-}
-
-const EXPORT_FORMATS: ReadonlyArray<{ value: string; label: string }> = [
-  { value: "vtt", label: "雙語 WebVTT" },
-  { value: "srt", label: "雙語 SRT" },
-  { value: "ass", label: "雙語 ASS" },
-  { value: "json", label: "字幕 JSON" },
-];
-
-function downloadExport(format: string): void {
-  const videoId = captions.videoId;
-  if (!videoId) return;
-  const language = exportLanguageChoice.value;
-  triggerDownload(
-    captionsExportPath(videoId, format, language),
-    captionsExportFilename(language, format),
-  );
-}
 
 function openOutput(mode: "embed" | "export"): void {
   const video = library.currentVideo;
@@ -176,9 +142,6 @@ function openOutput(mode: "embed" | "export"): void {
   outputOpen.value = true;
 }
 
-function bundleHref(kind: "all" | "text" | "captions"): string {
-  return captions.videoId ? videoBundlePath(captions.videoId, kind) : "#";
-}
 </script>
 
 <template>
@@ -265,37 +228,24 @@ function bundleHref(kind: "all" | "text" | "captions"): string {
 
     <!-- 下載／匯出入口 (C11) -->
     <div class="reading-exports" role="group" aria-label="下載與匯出">
-      <button class="text-button" type="button" data-testid="reading-export-menu-button">匯出字幕</button>
-      <ul class="reading-export-menu" data-testid="reading-export-menu">
-        <li class="reading-export-language">
-          <label for="readingExportLanguageSelect">輸出語言
-            <select
-              id="readingExportLanguageSelect"
-              data-testid="reading-export-language-select"
-              :value="exportLanguageChoice"
-              @change="onExportLanguageChange"
-            >
-              <option
-                v-for="option in CAPTION_EXPORT_LANGUAGE_OPTIONS"
-                :key="option.value"
-                :value="option.value"
-              >{{ option.label }}</option>
-            </select>
-          </label>
-        </li>
-        <li v-for="item in EXPORT_FORMATS" :key="item.value">
-          <button class="text-button" type="button" :data-format="item.value" @click="downloadExport(item.value)">{{ item.label }}</button>
-        </li>
-      </ul>
+      <button
+        v-if="captions.videoId"
+        class="text-button"
+        type="button"
+        :aria-expanded="downloadOpen"
+        aria-controls="readingDownloadOptions"
+        data-testid="reading-export-menu-button"
+        @click="downloadOpen = !downloadOpen"
+      >字幕與資料包</button>
       <button class="text-button" type="button" data-testid="open-caption-output-embed" @click="openOutput('embed')">
         {{ CAPTION_OUTPUT_MODES.embed.title }}
       </button>
       <button class="text-button" type="button" data-testid="open-caption-output-export" @click="openOutput('export')">
         {{ CAPTION_OUTPUT_MODES.export.title }}
       </button>
-      <a class="text-button" :href="bundleHref('all')">下載摘要、簡介與逐字稿（含字幕）</a>
-      <a class="text-button" :href="bundleHref('text')">只下載文字 ZIP</a>
-      <a class="text-button" :href="bundleHref('captions')">只下載字幕 ZIP</a>
+    </div>
+    <div id="readingDownloadOptions" :hidden="!downloadOpen">
+      <VideoDownloadOptions v-if="downloadOpen" :video-id="captions.videoId" :default-language="exportLanguageDefault" />
     </div>
 
     <BaseDialog :open="outputOpen" :label="CAPTION_OUTPUT_MODES[outputMode].title" @request-close="outputOpen = false">

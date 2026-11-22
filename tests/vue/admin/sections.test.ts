@@ -34,13 +34,12 @@ const operator = session("operator", ["users.read", "users.write", "jobs.read", 
 const viewer = session("viewer", ["users.read", "jobs.read", "errors.read", "audit.read", "usage.read", "overview.read", "activity.read"]);
 const member = session("", [], true);
 const guest = session("", [], false);
+const navSections = NAV_GROUPS.flatMap((group) => group.topics.flatMap((topic) => topic.sections));
 
 describe("role capability matrix (M01)", () => {
   it("admin sees every section including activity (full admin + exports.read)", () => {
-    for (const group of NAV_GROUPS) {
-      for (const section of group.sections) {
-        expect(canView(admin, section), section).toBe(true);
-      }
+    for (const section of navSections) {
+      expect(canView(admin, section), section).toBe(true);
     }
   });
 
@@ -70,10 +69,8 @@ describe("role capability matrix (M01)", () => {
 
   it("member / guest / unauthenticated sessions see nothing", () => {
     for (const denied of [member, guest, null]) {
-      for (const group of NAV_GROUPS) {
-        for (const section of group.sections) {
-          expect(canView(denied, section), section).toBe(false);
-        }
+      for (const section of navSections) {
+        expect(canView(denied, section), section).toBe(false);
       }
     }
   });
@@ -120,17 +117,18 @@ describe("section queries (M06/M07)", () => {
     expect(validateFilterRange("quality", { start: "2026-01-01", end: "2026-02-01" })).toBeNull();
   });
 
-  it("hash resolution falls back to overview for unknown or hidden sections", () => {
+  it("hash resolution keeps existing destinations and falls back to the first permitted view", () => {
     expect(resolveSectionId("#keys", admin)).toBe("keys");
-    expect(resolveSectionId("#keys", operator)).toBe("overview");
-    expect(resolveSectionId("#nope", admin)).toBe("overview");
+    expect(resolveSectionId("#google-drive", admin)).toBe("google-drive");
+    expect(resolveSectionId("#overview", admin)).toBe("overview");
+    expect(resolveSectionId("#keys", operator)).toBe("users");
+    expect(resolveSectionId("#nope", admin)).toBe("users");
+    expect(resolveSectionId("", session("viewer", ["errors.read"]))).toBe("errors");
+    expect(resolveSectionId("#users", guest)).toBeNull();
   });
 
-  it("every nav item maps to a section spec (static/admin.html alignment)", () => {
-    const navSections = NAV_GROUPS.flatMap((group) => group.sections);
-    for (const section of navSections) {
-      expect(SECTIONS[section], section).toBeTruthy();
-    }
-    expect(new Set(navSections).size).toBe(Object.keys(SECTIONS).length);
+  it("each section belongs to exactly one topic under the three main tabs", () => {
+    expect(NAV_GROUPS.map((group) => group.label)).toEqual(["使用者", "AI 設定", "錯誤與備份"]);
+    expect([...navSections].sort()).toEqual(Object.keys(SECTIONS).sort());
   });
 });

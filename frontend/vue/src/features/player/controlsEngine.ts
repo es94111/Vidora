@@ -109,6 +109,7 @@ export async function mountControlsEngine(options: ControlsEngineOptions): Promi
   const captured = captureEventRegistrations(() => api.create({
     player: options.player,
     container: options.container,
+    groupedControls: true,
     ...(options.enabled ? { enabled: options.enabled } : {}),
     ...(options.canInteract ? { canInteract: options.canInteract } : {}),
     ...(options.onFullscreen ? { onFullscreen: options.onFullscreen } : {}),

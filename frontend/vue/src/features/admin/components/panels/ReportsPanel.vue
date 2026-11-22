@@ -15,7 +15,7 @@ import AdminEditorDialog from "../AdminEditorDialog.vue";
 import { payloadOf, usePanelContext } from "../../panel";
 import { costsOwnerRowCells, COSTS_OWNER_HEADERS, QUALITY_HEADERS, qualityRowCells } from "../../rows";
 import { number, opsUsd } from "../../format";
-import { FILTERS, SECTIONS, can } from "../../sections";
+import { FILTERS, SECTIONS, can, canView } from "../../sections";
 import { opsDecimal, opsOwnerBudgets } from "../../validate";
 import type { AdminTableModel } from "../../rowModel";
 import type { AdminBudgetsData, AdminCostsData, AdminQualityData } from "../../types";
@@ -24,7 +24,7 @@ const props = defineProps<{
   kind: "costs" | "quality" | "budgets";
 }>();
 
-const { store, ui, clock } = usePanelContext();
+const { store, ui, clock, navigate } = usePanelContext();
 
 const costs: ComputedRef<AdminCostsData | null> = computed(() => payloadOf(store.sectionResult, "costs"));
 const quality: ComputedRef<AdminQualityData | null> = computed(() => payloadOf(store.sectionResult, "quality"));
@@ -99,29 +99,24 @@ function snapshot(state: BudgetEditorState): string {
   return JSON.stringify([state.globalUsd, state.warnPercent, state.perOwner]);
 }
 
-async function openEditor(): Promise<void> {
-  if (!canEditBudgets.value || editorOpen.value) return;
-  try {
-    const data = await ui.api.readSection("budgets", {});
-    if (data.kind !== "budgets") return;
-    const owners = Object.entries(data.data.perOwnerUsd ?? {})
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([owner, amount]) => `${owner}=${amount}`)
-      .join("\n");
-    const state: BudgetEditorState = {
-      globalUsd: data.data.globalUsd ?? "",
-      warnPercent: data.data.warnPercent === null ? "80" : String(data.data.warnPercent),
-      perOwner: owners,
-      baseline: "",
-    };
-    state.baseline = snapshot(state);
-    editor.value = state;
-    editorError.value = "";
-    editorOpen.value = true;
-    store.guards.editorOpen = true;
-  } catch (cause) {
-    store.showNotice(cause instanceof Error ? cause.message : "操作失敗（未知錯誤），請重新整理後重試。", true);
-  }
+function openEditor(): void {
+  const data = budgets.value;
+  if (!data || !canEditBudgets.value || editorOpen.value || store.loadStatus === "loading") return;
+  const owners = Object.entries(data.perOwnerUsd ?? {})
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([owner, amount]) => `${owner}=${amount}`)
+    .join("\n");
+  const state: BudgetEditorState = {
+    globalUsd: data.globalUsd ?? "",
+    warnPercent: data.warnPercent === null ? "80" : String(data.warnPercent),
+    perOwner: owners,
+    baseline: "",
+  };
+  state.baseline = snapshot(state);
+  editor.value = state;
+  editorError.value = "";
+  editorOpen.value = true;
+  store.guards.editorOpen = true;
 }
 
 async function requestClose(): Promise<void> {
@@ -175,7 +170,7 @@ async function discardGuard(): Promise<boolean> {
   return !editorOpen.value;
 }
 
-defineExpose({ create: props.kind === "budgets" ? openEditor : undefined, discardGuard });
+defineExpose({ discardGuard });
 </script>
 
 <template>
@@ -187,7 +182,7 @@ defineExpose({ create: props.kind === "budgets" ? openEditor : undefined, discar
           <h2>AI 成本估算 · {{ costs.month || '—' }}</h2>
           <p>依請求當下單價與供應商回報 Token 估算 USD。這是估算，不是供應商帳單。</p>
         </div>
-        <button v-if="canEditBudgets" type="button" class="button secondary small" @click="openEditor">編輯月預算</button>
+        <a v-if="canView(store.session, 'budgets')" class="button secondary small" href="#budgets" @click.prevent="navigate('budgets')">查看月預算</a>
       </div>
       <AdminFilters
         section="costs"
@@ -355,7 +350,7 @@ defineExpose({ create: props.kind === "budgets" ? openEditor : undefined, discar
           <h2>月預算設定</h2>
           <p>依 UTC 月份計算；只告警，永遠不會阻擋 AI 推論。</p>
         </div>
-        <button v-if="canEditBudgets" type="button" class="button secondary small" @click="openEditor">編輯預算</button>
+        <button v-if="canEditBudgets" type="button" class="button secondary small" :disabled="store.loadStatus === 'loading'" @click="openEditor">編輯預算</button>
       </div>
       <div class="metrics-grid">
         <div class="metric">

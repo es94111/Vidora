@@ -34,6 +34,7 @@ export interface PlayerShortcutTargets {
   controls: () => { toggleFullscreen(): Promise<void> } | null;
   /** Dialog guard (legacy `anyDialogOpen()`); Escape passes through. */
   isDialogOpen?: () => boolean;
+  canInteract?: () => boolean;
   /** Legacy `notify` for the rate-change toast. */
   onNotice?: (message: string) => void;
   now?: () => number;
@@ -71,9 +72,10 @@ export function usePlayerShortcuts(targets: PlayerShortcutTargets): PlayerShortc
     // A dialog owns the keyboard (app.ts:5922-5923).
     if (targets.isDialogOpen?.() && event.key !== "Escape") return;
     const player = targets.player();
-    if (!player || player.hidden) return;
+    if (!player || player.hidden || targets.canInteract?.() === false) return;
     const key = event.key.toLowerCase();
     if (event.code === "Space" || key === "k") {
+      if (event.code === "Space" && target?.closest("button, summary, a[href], [role=button]")) return;
       event.preventDefault();
       // play() may be rejected by autoplay policy: caught, never unhandled (G23).
       if (player.paused || player.ended) player.play().catch(() => undefined);

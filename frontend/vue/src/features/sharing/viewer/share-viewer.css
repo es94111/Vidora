@@ -41,6 +41,76 @@
   min-height: 100%;
 }
 
+.share-page .share-controls {
+  gap: var(--sp-3);
+}
+
+.share-page .menu-group {
+  min-width: 0;
+  gap: var(--sp-2);
+}
+
+.share-action-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+
+.share-action-row > button {
+  flex: 1 1 88px;
+  width: auto;
+  min-width: 0;
+}
+
+.share-preference-row,
+.share-theme-setting {
+  align-items: center;
+}
+
+.share-theme-setting {
+  display: flex;
+  gap: var(--sp-2);
+  font-size: var(--fs-13);
+}
+
+.share-page-settings .theme-toggle {
+  flex: none;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+}
+
+.share-page-settings .timezone-toggle > span {
+  display: inline;
+}
+
+@media (max-width: 720px) {
+  .share-page .share-toolbar-idle {
+    position: static;
+    display: flex;
+    height: auto;
+    padding: 0;
+    border: 0;
+    background: transparent;
+  }
+
+  .share-toolbar-idle .tool-more {
+    min-width: 44px;
+    height: 44px;
+  }
+
+  .share-toolbar-idle .share-actions-menu {
+    top: 60px;
+    bottom: auto;
+  }
+
+  .share-page .share-check,
+  .share-page .share-action-row > button {
+    min-height: 44px;
+  }
+}
+
 /* Vue hand-off hosts stay layout-neutral (structure only, G16). */
 .share-caption-style-host {
   min-height: 0;

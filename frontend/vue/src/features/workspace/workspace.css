@@ -304,20 +304,15 @@
   min-height: var(--h-control);
 }
 
-.workspace-empty-more-panel {
-  grid-template-columns: 1fr;
-  width: min(380px, calc(100vw - var(--sidebar-width) - var(--sp-6)));
-}
-
 .workspace-more-panel {
   position: absolute;
   top: calc(100% + var(--sp-2));
   right: 0;
   z-index: var(--z-menu);
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--sp-3) var(--sp-5);
-  width: min(720px, calc(100vw - var(--sidebar-width) - var(--sp-6)));
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-4);
+  width: min(660px, calc(100vw - var(--sidebar-width) - var(--sp-6)));
   max-height: calc(100dvh - 96px);
   padding: var(--sp-4);
   overflow: auto;
@@ -326,6 +321,10 @@
   background: var(--menu-bg), var(--surface);
   box-shadow: var(--shadow-pop);
   overscroll-behavior: contain;
+}
+
+.workspace-more-panel.workspace-empty-more-panel {
+  width: min(420px, calc(100vw - var(--sidebar-width) - var(--sp-6)));
 }
 
 .workspace-more-panel[hidden],
@@ -351,12 +350,20 @@
   text-transform: uppercase;
 }
 
+.workspace-more-items {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 128px), 1fr));
+  gap: var(--sp-2);
+}
+
 .workspace-more-panel .tool-button,
-.workspace-more-panel .move-video-action,
-.workspace-more-panel .export-menu a {
+.workspace-more-panel .move-video-action {
   display: flex;
+  flex-direction: row;
   align-items: center;
+  gap: var(--sp-2);
   width: 100%;
+  height: auto;
   min-height: var(--h-control-sm);
   padding: var(--sp-2) var(--sp-3);
   border: 1px solid var(--line);
@@ -370,8 +377,7 @@
   transition: border-color var(--t-fast), background-color var(--t-fast);
 }
 
-.workspace-more-panel .tool-button:hover:not(:disabled),
-.workspace-more-panel .export-menu a:hover {
+.workspace-more-panel .tool-button:hover:not(:disabled) {
   border-color: var(--line-strong);
   background: var(--chip);
 }
@@ -386,7 +392,8 @@
 }
 
 .workspace-more-panel .menu-danger {
-  align-self: end;
+  justify-self: end;
+  width: auto;
   color: var(--danger-ink);
 }
 
@@ -396,40 +403,13 @@
 }
 
 .workspace-more-panel .move-video-action {
+  flex-wrap: wrap;
   justify-content: space-between;
-  gap: var(--sp-2);
 }
 
-.workspace-more-panel .move-video-action select,
-.workspace-more-panel .export-language-label select {
+.workspace-more-panel .move-video-action select {
   min-width: 0;
-  max-width: 60%;
-}
-
-.workspace-more-panel .export-menu {
-  display: grid;
-  gap: var(--sp-2);
-  margin: var(--sp-2) 0 0;
-  padding: 0;
-  border: 0;
-}
-
-.workspace-more-panel .export-menu[hidden] {
-  display: none;
-}
-
-.workspace-more-panel .export-language-label {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--sp-2);
-  color: var(--text-2);
-  font-size: var(--fs-13);
-}
-
-.workspace-more-panel .export-menu a {
-  min-height: var(--h-control-sm);
-  font-size: var(--fs-13);
+  max-width: 100%;
 }
 
 .app-shell .account-security-entry {
@@ -631,23 +611,14 @@
     padding: var(--sp-3);
   }
 
-  .workspace-more-group {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .workspace-more-panel.workspace-empty-more-panel {
+    bottom: calc(env(safe-area-inset-bottom) + var(--sp-2));
+    width: auto;
   }
 
-  .workspace-more-group h2 {
-    grid-column: 1 / -1;
-  }
-
-  .workspace-more-group[aria-label="影片管理"] .move-video-action,
-  .workspace-more-group[aria-label="學習工具"],
-  .workspace-more-group[aria-label="匯出與下載"],
-  .workspace-more-group[aria-label="偏好設定"] {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .workspace-more-panel > .menu-danger {
-    width: 100%;
+  .workspace-more-panel .tool-button,
+  .workspace-more-panel .move-video-action {
+    min-height: 44px;
   }
 }
 

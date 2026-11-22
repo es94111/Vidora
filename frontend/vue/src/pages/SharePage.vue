@@ -2,8 +2,7 @@
 /**
  * SharePage — the share viewer page (`/s/<token>/`, W11 viewer half).
  *
- * Structure and copy mirror static/share.html + frontend/src/share.ts 1:1
- * (the behavioural spec); the data path is the share-scoped model in
+ * The data path is the share-scoped model in
  * features/sharing/viewer (X07/X16: never a workspace store, never a token in
  * storage or logs). The P4 PlayerShell embeds one fixed `<video>` node (X09)
  * with the classic controls/captions/chapters engine hosts; panels toggle
@@ -13,7 +12,7 @@
  * and carries no watch-event/question-retention/management wording — the
  * mounted page is scanned by tests/vue/sharing-viewer/viewer-copy.test.ts.
  */
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import PlayerShell from "../features/player/PlayerShell.vue";
 import ThemeToggle from "../components/ThemeToggle.vue";
 import TimezoneToggle from "../components/TimezoneToggle.vue";
@@ -226,23 +225,22 @@ function snapshotCaptions(): SnapshotCaptionSource | null {
 
 const playerMessage = ref("");
 const captionNote = ref("");
+type DockTab = "ask" | "chapters" | "style" | "reading";
 const dockOpen = ref(false);
-const dockTab = ref<"ask" | "chapters" | "style" | "reading">("ask");
+const dockTab = ref<DockTab>("ask");
+const dockRef = ref<HTMLElement | null>(null);
+let dockOpener: HTMLElement | null = null;
 const theater = ref(false);
 const actionsOpen = ref(false);
-const listExpanded = ref(true);
+const actionsButton = ref<HTMLButtonElement | null>(null);
+const actionsWrap = ref<HTMLElement | null>(null);
+const listButton = ref<HTMLButtonElement | null>(null);
+const listExpanded = ref(false);
 const sidebarCollapsed = ref(false);
 const lastCaption = ref("bilingual");
 
-const playPauseLabel = ref<string>(SHARE_VIEWER_COPY.play);
-const speedValue = ref("1");
-const volumeValue = ref("100");
-const muteLabel = ref<string>(SHARE_VIEWER_COPY.mute);
-const mutePressed = ref(false);
 const snapshotDisabled = ref(true);
-const viewingDisabled = ref(true);
-const fullscreenLabel = ref<string>(SHARE_VIEWER_COPY.fullscreen);
-const fullscreenTitle = ref<string>(SHARE_VIEWER_COPY.fullscreenTitle);
+const loopEnabled = ref(false);
 
 const listViewport = typeof window.matchMedia === "function" ? window.matchMedia("(max-width: 860px)") : null;
 const narrow = ref(listViewport?.matches === true);
@@ -252,8 +250,13 @@ const askAvailable = computed(() => Boolean(askModel.ai.value?.enabled));
 const readingAvailable = computed(() => Boolean(state.view.value?.reading));
 const viewing = computed(() => state.active.value && state.playbackVisible.value);
 
+// On a phone, start with the video whenever the link is ready to play.
+watch([narrow, viewing, state.folderMode], ([isNarrow, playing, isFolder]) => {
+  if (isNarrow) listExpanded.value = isFolder && !playing;
+}, { immediate: true });
+
 const dockTools = computed(() => {
-  const tools: { id: "ask" | "chapters" | "style" | "reading"; label: string; icon: string | null }[] = [];
+  const tools: { id: DockTab; label: string; icon: string | null }[] = [];
   if (viewing.value && askAvailable.value) tools.push({ id: "ask", label: SHARE_VIEWER_COPY.askTool, icon: "#i-spark" });
   if (viewing.value && state.chaptersEnabled.value) tools.push({ id: "chapters", label: SHARE_VIEWER_COPY.chaptersTool, icon: "#i-sliders" });
   if (viewing.value && captionsConfigured.value) tools.push({ id: "style", label: SHARE_VIEWER_COPY.captionsTool, icon: "#i-sliders" });
@@ -261,8 +264,8 @@ const dockTools = computed(() => {
   return tools;
 });
 
-const toolbarVisible = computed(() => viewing.value);
 const dockVisible = computed(() => dockOpen.value && dockTools.value.length > 0);
+const learningTools = computed(() => dockTools.value.filter((tool) => tool.id === "chapters" || tool.id === "reading"));
 
 function syncDock(): void {
   const tools = dockTools.value;
@@ -273,8 +276,12 @@ function syncDock(): void {
 }
 
 watch(dockTools, syncDock, { flush: "post" });
+watch(viewing, (active) => {
+  if (!active) closeActions();
+  syncSnapshotAvailability();
+});
 
-function setDock(open: boolean, tab: "ask" | "chapters" | "style" | "reading" = dockTab.value): void {
+function setDock(open: boolean, tab: DockTab = dockTab.value): void {
   const tool = dockTools.value.find((entry) => entry.id === tab);
   if (!tool) return;
   if (open && !state.ensureActive()) return;
@@ -282,19 +289,39 @@ function setDock(open: boolean, tab: "ask" | "chapters" | "style" | "reading" = 
   dockOpen.value = open;
   if (open) {
     theater.value = false;
-    actionsOpen.value = false;
+    closeActions();
     if (narrow.value) listExpanded.value = false;
   }
 }
 
-function toggleTheater(): void {
-  theater.value = !theater.value;
-  if (theater.value) setDock(false, dockTab.value);
-  actionsOpen.value = false;
+function toggleDockTool(tab: DockTab, event: MouseEvent): void {
+  if (dockOpen.value && dockTab.value === tab) {
+    closeDock(true);
+    return;
+  }
+  const button = event.currentTarget;
+  if (button instanceof HTMLElement) {
+    dockOpener = actionsWrap.value?.contains(button) ? actionsButton.value : button;
+  }
+  setDock(true, tab);
+  if (dockOpen.value) void nextTick(() => dockRef.value?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus());
 }
 
-function toggleActions(): void {
-  actionsOpen.value = !actionsOpen.value && state.playbackVisible.value;
+function closeDock(restoreFocus = false): void {
+  dockOpen.value = false;
+  if (restoreFocus) dockOpener?.focus();
+  dockOpener = null;
+}
+
+function toggleTheater(): void {
+  theater.value = !theater.value;
+  if (theater.value) closeDock();
+  closeActions(actionsOpen.value);
+}
+
+function closeActions(restoreFocus = false): void {
+  actionsOpen.value = false;
+  if (restoreFocus) actionsButton.value?.focus();
 }
 
 /** share.ts:1029-1041 `viewingAction` — expiry guard + error copy + resync. */
@@ -306,41 +333,16 @@ function viewingAction(action: () => void): void {
   } catch {
     playerMessage.value = SHARE_VIEWER_COPY.operationUnavailable;
   }
-  if (scope === state.generation.value) syncPlaybackControls();
+  if (scope === state.generation.value) syncSnapshotAvailability();
 }
 
-function syncPlaybackControls(): void {
-  shellRef.value?.syncControls();
+function syncSnapshotAvailability(): void {
   const video = playerEl();
-  if (!video) return;
-  viewingDisabled.value = !state.active.value || !state.playbackVisible.value;
-  playPauseLabel.value = video.paused ? SHARE_VIEWER_COPY.play : SHARE_VIEWER_COPY.pause;
-  speedValue.value = String(video.playbackRate);
-  muteLabel.value = video.muted ? SHARE_VIEWER_COPY.unmute : SHARE_VIEWER_COPY.mute;
-  mutePressed.value = video.muted;
-  volumeValue.value = String(Math.round((video.muted ? 0 : video.volume) * 100));
-  snapshotDisabled.value = !state.active.value || video.seeking || video.readyState < 2
+  snapshotDisabled.value = !viewing.value || !video || video.seeking || video.readyState < 2
     || !video.videoWidth || !video.videoHeight;
-  const wrap = shellRef.value?.wrapEl ?? null;
-  const full = document.fullscreenElement === wrap || readVendor(document, "webkitFullscreenElement") === wrap;
-  fullscreenLabel.value = full ? SHARE_VIEWER_COPY.fullscreenExit : SHARE_VIEWER_COPY.fullscreen;
-  const fullscreenPossible = Boolean(
-    (wrap && (isVoidAction(readVendor(wrap, "requestFullscreen")) || isVoidAction(readVendor(wrap, "webkitRequestFullscreen"))))
-    || isVoidAction(readVendor(video, "webkitEnterFullscreen")),
-  );
-  fullscreenTitle.value = fullscreenPossible
-    ? SHARE_VIEWER_COPY.fullscreenTitle
-    : SHARE_VIEWER_COPY.fullscreenUnavailableTitle;
 }
 
 /* ── playback actions (share.html:70-88) ──────────────────────────────── */
-
-function togglePlayback(): void {
-  const video = playerEl();
-  if (!video) return;
-  if (video.paused) video.play().catch(() => undefined);
-  else video.pause();
-}
 
 function seekBy(seconds: number): void {
   const video = playerEl();
@@ -348,65 +350,15 @@ function seekBy(seconds: number): void {
   video.currentTime = Math.min(video.duration, Math.max(0, video.currentTime + seconds));
 }
 
-function setSpeed(value: string): void {
-  const video = playerEl();
-  if (!video) return;
-  video.playbackRate = Math.max(0.25, Math.min(3, Number(value) || 1));
-}
-
-function toggleMute(): void {
-  const video = playerEl();
-  if (video) video.muted = !video.muted;
-}
-
-function setVolume(value: string): void {
-  const video = playerEl();
-  if (!video) return;
-  video.volume = Math.max(0, Math.min(1, Number(value) / 100 || 0));
-  video.muted = video.volume === 0;
-}
-
-function setLoop(checked: boolean): void {
-  const video = playerEl();
-  if (video) video.loop = checked;
-}
-
-function onSpeedChange(event: Event): void {
-  const target = event.target;
-  if (target instanceof HTMLSelectElement) viewingAction(() => setSpeed(target.value));
-}
-
-function onVolumeInput(event: Event): void {
-  const target = event.target;
-  if (target instanceof HTMLInputElement) viewingAction(() => setVolume(target.value));
-}
-
 function onLoopChange(event: Event): void {
   const target = event.target;
-  if (target instanceof HTMLInputElement) viewingAction(() => setLoop(target.checked));
-}
-
-/** share.ts:2207-2234 `toggleFullscreen` — use native or wrapper fullscreen when available. */
-async function toggleFullscreen(): Promise<void> {
-  if (!state.ensureActive()) return;
-  const wrap = shellRef.value?.wrapEl ?? null;
-  const video = playerEl();
-  if (!wrap || !video) return;
-  try {
-    const request = readVendor(wrap, "requestFullscreen");
-    const requestWebkit = readVendor(wrap, "webkitRequestFullscreen");
-    const enterNative = readVendor(video, "webkitEnterFullscreen");
-    const webkitExit = readVendor(document, "webkitExitFullscreen");
-    if (document.fullscreenElement === wrap) await document.exitFullscreen();
-    else if (readVendor(document, "webkitFullscreenElement") === wrap && isVoidAction(webkitExit)) webkitExit.call(document);
-    else if (isVoidAction(request)) await request.call(wrap);
-    else if (isVoidAction(requestWebkit)) requestWebkit.call(wrap);
-    else if (isVoidAction(enterNative)) enterNative.call(video);
-    else playerMessage.value = SHARE_VIEWER_COPY.fullscreenFallback;
-  } catch {
-    playerMessage.value = SHARE_VIEWER_COPY.fullscreenFailed;
-  }
-  syncPlaybackControls();
+  if (!(target instanceof HTMLInputElement)) return;
+  viewingAction(() => {
+    const video = playerEl();
+    if (!video) return;
+    video.loop = target.checked;
+    loopEnabled.value = video.loop;
+  });
 }
 
 /**
@@ -417,6 +369,7 @@ async function toggleFullscreen(): Promise<void> {
 const PLAYER_NOTICE_MAP: Readonly<Record<string, string>> = {
   "影片來源已變更，請重新開啟影片。": SHARE_VIEWER_COPY.sourceChanged,
   "影片無法播放，請下載影片或使用其他瀏覽器。": SHARE_VIEWER_COPY.playbackFailed,
+  "此瀏覽器不支援全螢幕播放。": SHARE_VIEWER_COPY.fullscreenFallback,
 };
 
 function onPlayerNotice(text: string): void {
@@ -482,6 +435,7 @@ function setCaptionFormat(format: string): void {
 
 /** share.ts:833-837 `onStyleInput` — engine edits land in the X26 scope. */
 function onStyleInput(values: Record<string, string | number | boolean>, event: Event): void {
+  if (!state.ensureActive()) return;
   const target = event.target;
   const id = target !== null && target instanceof HTMLElement ? target.id : "";
   const key = id.slice("captionStyle_".length);
@@ -533,26 +487,24 @@ const mediaHandlers: [string, EventListener][] = [
     state.progress.queue(true);
     askModel.tickTime();
     askModel.tickPreview(true);
-    syncPlaybackControls();
+    syncSnapshotAvailability();
   }],
   ["ended", () => state.progress.queue(true)],
   ["loadedmetadata", () => {
     askModel.tickTime();
     askModel.tickPreview(true);
-    syncPlaybackControls();
+    syncSnapshotAvailability();
   }],
   ["loadeddata", () => {
     askModel.tickPreview(true);
-    syncPlaybackControls();
+    syncSnapshotAvailability();
   }],
-  ["seeking", syncPlaybackControls],
+  ["seeking", syncSnapshotAvailability],
   ["emptied", () => {
     askModel.tickTime();
     askModel.tickPreview(true);
-    syncPlaybackControls();
+    syncSnapshotAvailability();
   }],
-  ["ratechange", syncPlaybackControls],
-  ["volumechange", syncPlaybackControls],
   ["enterpictureinpicture", () => {
     const exit = readVendor(document, "exitPictureInPicture");
     if (isVoidAction(exit)) exit.call(document);
@@ -574,7 +526,6 @@ watch(
 );
 
 const documentHandlers: [string, EventListener][] = [
-  ["fullscreenchange", syncPlaybackControls],
   ["visibilitychange", () => state.onVisibilityChange()],
   ["pagehide", () => state.onPageHide()],
   ["pageshow", (event) => state.onPageShow((event as PageTransitionEvent).persisted === true)],
@@ -589,6 +540,17 @@ function onDocumentKeydown(event: Event): void {
   const keyEvent = event as KeyboardEvent;
   if (keyEvent.defaultPrevented || keyEvent.isComposing || keyEvent.altKey || keyEvent.ctrlKey || keyEvent.metaKey) return;
   const target = keyEvent.target instanceof HTMLElement ? keyEvent.target : null;
+  if (keyEvent.key === "Escape") {
+    if (actionsOpen.value) closeActions(true);
+    else if (dockOpen.value) closeDock(true);
+    else if (narrow.value && listExpanded.value && state.listVisible.value) {
+      listExpanded.value = false;
+      listButton.value?.focus();
+    }
+    else return;
+    keyEvent.preventDefault();
+    return;
+  }
   if (target && (target.isContentEditable || target.closest("input, textarea, select, button, summary, [contenteditable]"))) return;
   const key = keyEvent.key.toLowerCase();
   if (key === "c" && captionsConfigured.value) {
@@ -600,26 +562,13 @@ function onDocumentKeydown(event: Event): void {
   if (key === "t") {
     keyEvent.preventDefault();
     viewingAction(toggleTheater);
-    return;
-  }
-  if (keyEvent.key === "Escape") {
-    if (actionsOpen.value) {
-      actionsOpen.value = false;
-      keyEvent.preventDefault();
-    } else if (dockOpen.value) {
-      setDock(false);
-      keyEvent.preventDefault();
-    } else if (narrow.value && listExpanded.value && state.listVisible.value) {
-      listExpanded.value = false;
-      keyEvent.preventDefault();
-    }
   }
 }
 
 function onDocumentClick(event: Event): void {
   const target = event.target instanceof Node ? event.target : null;
-  if (actionsOpen.value && target && !document.getElementById("shareActionsWrap")?.contains(target)) {
-    actionsOpen.value = false;
+  if (actionsOpen.value && target && !actionsWrap.value?.contains(target)) {
+    closeActions();
   }
   if (narrow.value && listExpanded.value && target
     && !document.getElementById("shareFolder")?.contains(target)
@@ -628,11 +577,11 @@ function onDocumentClick(event: Event): void {
   }
   // share.ts:2303-2305 — the dock tool buttons toggle it, so their clicks
   // are excluded from the "clicked outside" close (≤ 1180px float behavior).
-  const dockToggle = target instanceof Element ? target.closest("[data-tool]") : null;
+  const dockToggle = target instanceof Element ? target.closest("[data-tool], .caption-style-button") : null;
   if (dockOpen.value && window.innerWidth <= 1180 && target
-    && !document.getElementById("shareDock")?.contains(target)
+    && !dockRef.value?.contains(target)
     && !dockToggle) {
-    setDock(false);
+    closeDock();
   }
 }
 
@@ -660,6 +609,13 @@ const expanded = computed(() => state.listVisible.value && (narrow.value ? listE
 function toggleList(): void {
   if (narrow.value) listExpanded.value = !listExpanded.value;
   else sidebarCollapsed.value = !sidebarCollapsed.value;
+}
+
+async function selectListVideo(id: string): Promise<void> {
+  if (await state.selectFolderVideo(id) && narrow.value) {
+    listExpanded.value = false;
+    listButton.value?.focus({ preventScroll: true });
+  }
 }
 
 /* ── lifecycle ────────────────────────────────────────────────────────── */
@@ -704,6 +660,7 @@ const viewLabel = computed(() => state.viewTitle.value || SHARE_PAGE_TITLE);
     >
       <button
         id="shareListToggle"
+        ref="listButton"
         class="mobile-library-button"
         type="button"
         :aria-label="SHARE_VIEWER_COPY.listToggleOpen"
@@ -718,7 +675,7 @@ const viewLabel = computed(() => state.viewTitle.value || SHARE_PAGE_TITLE);
         :state="state"
         :expanded="expanded"
         :narrow="narrow"
-        @select="(id) => state.selectFolderVideo(id)"
+        @select="selectListVideo"
         @refresh="state.refreshFolder()"
         @toggle="toggleList()"
       />
@@ -729,59 +686,70 @@ const viewLabel = computed(() => state.viewTitle.value || SHARE_PAGE_TITLE);
               <div class="title-row"><h1 id="shareTitle" tabindex="-1">{{ viewLabel }}</h1></div>
               <p class="video-original-title" :hidden="!state.originalTitle.value" data-testid="share-original-title">{{ state.originalTitle.value }}</p>
             </div>
-            <TimezoneToggle />
-            <ThemeToggle />
-            <nav id="shareWorkspaceToolbar" class="workspace-toolbar" :aria-label="SHARE_VIEWER_COPY.toolbarAria" :hidden="!toolbarVisible">
+            <nav id="shareWorkspaceToolbar" class="workspace-toolbar" :class="{ 'share-toolbar-idle': !viewing }" :aria-label="SHARE_VIEWER_COPY.toolbarAria">
               <button
-                v-for="tool in dockTools"
-                :key="tool.id"
-                class="tool-button"
-                :class="{ 'tool-primary': tool.id === 'ask' }"
+                v-if="viewing && askAvailable"
+                class="tool-button tool-primary"
                 type="button"
                 aria-controls="shareDock"
-                :aria-expanded="dockOpen && dockTab === tool.id ? 'true' : 'false'"
-                :data-tool="tool.id"
-                :data-testid="`share-tool-${tool.id}`"
-                @click="setDock(!(dockOpen && dockTab === tool.id), tool.id)"
-              ><svg class="icon" aria-hidden="true"><use :href="tool.icon ?? '#i-book'"/></svg><span class="tool-label">{{ tool.label }}</span></button>
-              <div id="shareActionsWrap" class="actions-menu-wrap">
+                :aria-expanded="dockOpen && dockTab === 'ask'"
+                data-tool="ask"
+                data-testid="share-tool-ask"
+                @click="toggleDockTool('ask', $event)"
+              ><svg class="icon" aria-hidden="true"><use href="#i-spark"/></svg><span class="tool-label">{{ SHARE_VIEWER_COPY.askTool }}</span></button>
+              <div id="shareActionsWrap" ref="actionsWrap" class="actions-menu-wrap">
                 <button
                   id="shareMoreActionsButton"
+                  ref="actionsButton"
                   class="tool-button tool-more"
                   type="button"
                   :aria-label="SHARE_VIEWER_COPY.moreActions"
                   aria-controls="shareActionsMenu"
                   :aria-expanded="actionsOpen ? 'true' : 'false'"
                   data-testid="share-more-actions"
-                  @click="toggleActions()"
+                  @click="actionsOpen = !actionsOpen"
                 ><svg class="icon" aria-hidden="true"><use href="#i-more"/></svg><span class="tool-label">{{ SHARE_VIEWER_COPY.moreLabel }}</span></button>
                 <div id="shareActionsMenu" class="video-actions-menu share-actions-menu" :hidden="!actionsOpen" data-testid="share-actions-menu">
-                  <fieldset id="shareViewingFields" class="share-controls" :disabled="viewingDisabled">
-                    <legend class="sr-only">{{ SHARE_VIEWER_COPY.viewingLegend }}</legend>
-                    <div class="menu-group">
+                  <div class="share-controls">
+                    <section v-if="viewing" class="menu-group" :aria-label="SHARE_VIEWER_COPY.playGroup">
                       <h2 class="menu-heading">{{ SHARE_VIEWER_COPY.playGroup }}</h2>
-                      <button type="button" title="播放／暫停（空白鍵）" data-testid="share-play-pause" @click="viewingAction(togglePlayback)">{{ playPauseLabel }}</button>
-                      <button type="button" title="倒退 10 秒（←）" data-testid="share-seek-back" @click="viewingAction(() => seekBy(-10))">{{ SHARE_VIEWER_COPY.seekBack }}</button>
-                      <button type="button" title="前進 10 秒（→）" data-testid="share-seek-forward" @click="viewingAction(() => seekBy(10))">{{ SHARE_VIEWER_COPY.seekForward }}</button>
-                      <label class="processing-language-action">{{ SHARE_VIEWER_COPY.speedLabel }}
-                        <select :value="speedValue" :aria-label="SHARE_VIEWER_COPY.speedLabel" data-testid="share-speed" @change="onSpeedChange">
-                          <option v-for="rate in ['0.25','0.5','0.75','1','1.25','1.5','1.75','2','2.25','2.5','2.75','3']" :key="rate" :value="rate">{{ rate }}×</option>
-                        </select>
-                      </label>
-                      <button type="button" :aria-pressed="mutePressed ? 'true' : 'false'" title="切換靜音（M）" data-testid="share-mute" @click="viewingAction(toggleMute)">{{ muteLabel }}</button>
-                      <label class="processing-language-action">{{ SHARE_VIEWER_COPY.volumeLabel }}
-                        <input type="range" min="0" max="100" step="1" :value="volumeValue" :aria-label="SHARE_VIEWER_COPY.volumeLabel" data-testid="share-volume" @input="onVolumeInput">
-                      </label>
-                      <label class="share-check"><input type="checkbox" data-testid="share-loop" @change="onLoopChange">{{ SHARE_VIEWER_COPY.loop }}</label>
-                    </div>
-                    <div class="menu-group">
+                      <div class="share-action-row">
+                        <button type="button" title="倒退 10 秒（←）" data-testid="share-seek-back" @click="viewingAction(() => seekBy(-10))">{{ SHARE_VIEWER_COPY.seekBack }}</button>
+                        <button type="button" title="前進 10 秒（→）" data-testid="share-seek-forward" @click="viewingAction(() => seekBy(10))">{{ SHARE_VIEWER_COPY.seekForward }}</button>
+                      </div>
+                      <label class="share-check"><input type="checkbox" :checked="loopEnabled" data-testid="share-loop" @change="onLoopChange">{{ SHARE_VIEWER_COPY.loop }}</label>
+                    </section>
+                    <section v-if="viewing" class="menu-group" :aria-label="SHARE_VIEWER_COPY.watchGroup">
                       <h2 class="menu-heading">{{ SHARE_VIEWER_COPY.watchGroup }}</h2>
-                      <button type="button" :aria-pressed="theater ? 'true' : 'false'" title="劇院模式（T）" data-testid="share-theater" @click="viewingAction(toggleTheater)">{{ SHARE_VIEWER_COPY.theater }}</button>
-                      <button type="button" :disabled="snapshotDisabled" data-testid="share-snapshot-button" @click="snapshot.capture()">{{ SHARE_VIEWER_COPY.snapshot }}</button>
-                      <button type="button" :aria-label="SHARE_VIEWER_COPY.fullscreen" :title="fullscreenTitle" data-testid="share-fullscreen" @click="toggleFullscreen()">{{ fullscreenLabel }}</button>
-                      <details class="share-shortcuts"><summary>{{ SHARE_VIEWER_COPY.shortcutsSummary }}</summary><p>{{ SHARE_VIEWER_COPY.shortcuts }}</p></details>
-                    </div>
-                  </fieldset>
+                      <div class="share-action-row">
+                        <button type="button" :aria-pressed="theater" title="劇院模式（T）" data-testid="share-theater" @click="viewingAction(toggleTheater)">{{ SHARE_VIEWER_COPY.theater }}</button>
+                        <button type="button" :disabled="snapshotDisabled" data-testid="share-snapshot-button" @click="snapshot.capture()">{{ SHARE_VIEWER_COPY.snapshot }}</button>
+                      </div>
+                    </section>
+                    <section v-if="learningTools.length" class="menu-group" :aria-label="SHARE_VIEWER_COPY.learningGroup">
+                      <h2 class="menu-heading">{{ SHARE_VIEWER_COPY.learningGroup }}</h2>
+                      <div class="share-action-row">
+                        <button
+                          v-for="tool in learningTools"
+                          :key="tool.id"
+                          type="button"
+                          aria-controls="shareDock"
+                          :aria-expanded="dockOpen && dockTab === tool.id"
+                          :data-tool="tool.id"
+                          :data-testid="`share-tool-${tool.id}`"
+                          @click="toggleDockTool(tool.id, $event)"
+                        >{{ tool.label }}</button>
+                      </div>
+                    </section>
+                    <section class="menu-group share-page-settings" :aria-label="SHARE_VIEWER_COPY.displayGroup">
+                      <h2 class="menu-heading">{{ SHARE_VIEWER_COPY.displayGroup }}</h2>
+                      <div class="share-action-row share-preference-row">
+                        <div class="share-theme-setting"><span>主題</span><ThemeToggle /></div>
+                        <TimezoneToggle />
+                      </div>
+                    </section>
+                    <details v-if="viewing" class="share-shortcuts"><summary>{{ SHARE_VIEWER_COPY.shortcutsSummary }}</summary><p>{{ SHARE_VIEWER_COPY.shortcuts }}</p></details>
+                  </div>
                 </div>
               </div>
             </nav>
@@ -808,6 +776,7 @@ const viewLabel = computed(() => state.viewTitle.value || SHARE_PAGE_TITLE);
                     :chapters-read-only="true"
                     :chapters-request="null"
                     :show-chapters-host="false"
+                    :can-interact="state.ensureActive"
                     :update-notice="updates ? { noteUnavailable: updates.noteUnavailable } : null"
                     @notice="onPlayerNotice"
                     @style-input="onStyleInput($event.values, $event.event)"
@@ -816,9 +785,11 @@ const viewLabel = computed(() => state.viewTitle.value || SHARE_PAGE_TITLE);
                   />
                   <ShareCaptionBar
                     :prefs="state.captionPrefs"
-                    :visible="captionsConfigured"
+                    :visible="viewing && captionsConfigured"
+                    :style-expanded="dockOpen && dockTab === 'style'"
                     @mode-change="setCaptionMode"
                     @format-change="setCaptionFormat"
+                    @open-style="toggleDockTool('style', $event)"
                   />
                 </section>
                 <p class="share-player-message" role="status" :hidden="!captionNote" data-testid="share-caption-note">{{ captionNote }}</p>
@@ -834,7 +805,7 @@ const viewLabel = computed(() => state.viewTitle.value || SHARE_PAGE_TITLE);
                   >{{ state.historyLinkLabel.value }}</a>
                 </div>
               </div>
-              <aside id="shareDock" class="assistant-column" :aria-label="SHARE_VIEWER_COPY.dockAria" :hidden="!dockVisible" data-testid="share-dock">
+              <aside id="shareDock" ref="dockRef" class="assistant-column" :aria-label="SHARE_VIEWER_COPY.dockAria" :hidden="!dockVisible" data-testid="share-dock">
                 <div class="dock-tabs" role="tablist" :aria-label="SHARE_VIEWER_COPY.dockTabsAria">
                   <button
                     v-for="tool in dockTools"
@@ -846,7 +817,7 @@ const viewLabel = computed(() => state.viewTitle.value || SHARE_PAGE_TITLE);
                     :data-testid="`share-dock-tab-${tool.id}`"
                     @click="setDock(true, tool.id)"
                   ><svg v-if="tool.icon" class="icon" aria-hidden="true"><use :href="tool.icon"/></svg>{{ tool.label }}</button>
-                  <button class="icon-button assistant-close" type="button" :aria-label="SHARE_VIEWER_COPY.dockClose" data-testid="share-dock-close" @click="setDock(false)">
+                  <button class="icon-button assistant-close" type="button" :aria-label="SHARE_VIEWER_COPY.dockClose" data-testid="share-dock-close" @click="closeDock(true)">
                     <svg class="icon" aria-hidden="true"><use href="#i-close"/></svg>
                   </button>
                 </div>

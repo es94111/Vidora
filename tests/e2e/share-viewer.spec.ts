@@ -32,7 +32,7 @@ test.describe("S：分享觀看頁（實機）", () => {
   test("分享頁不顯示視覺浮水印，仍可使用全螢幕 @needs-real-browser", async ({ page }) => {
     await openShare(page);
     await expect(page.getByTestId("share-watermark")).toHaveCount(0);
-    await page.getByTestId("share-fullscreen").click();
+    await page.getByRole("button", { name: "全螢幕", exact: true }).click();
     await expect(page.getByTestId("player-video")).toBeVisible();
     await page.keyboard.press("Escape");
   });
