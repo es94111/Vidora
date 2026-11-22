@@ -3087,6 +3087,10 @@ paths:
       responses:
         "200":
           description: HTML 頁面
+          headers:
+            Content-Security-Policy:
+              description: 觀看頁的圖片來源允許同源圖片與內嵌影格預覽（`img-src 'self' data:`）。
+              schema: { type: string }
           content:
             text/html:
               schema: { type: string }
@@ -3699,12 +3703,24 @@ paths:
           description: 工作清單
           content:
             application/json:
-              example: { jobs: [{ id: "j-1", state: "queued" }] }
+              example:
+                jobs:
+                  - { id: "j-1", status: "queued", video_title: "Final Presentation", video_translated_title: "期末簡報" }
               schema:
                 type: object
                 required: [jobs]
                 properties:
-                  jobs: { type: array, items: { type: object }, description: 工作列。 }
+                  jobs:
+                    type: array
+                    description: 工作列。
+                    items:
+                      type: object
+                      additionalProperties: true
+                      properties:
+                        id: { type: string, description: 工作 ID。 }
+                        status: { type: string, description: 工作狀態。 }
+                        video_title: { type: string, description: 影片的原始標題。 }
+                        video_translated_title: { type: string, description: 影片的翻譯標題。尚無譯名時回傳空字串。 }
         "4XX":
           $ref: "#/components/responses/Error"
         default:

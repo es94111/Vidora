@@ -216,6 +216,33 @@ describe("S08 capability matrix — only published capabilities render", () => {
     expect(document.activeElement).toBe(more.element);
   });
 
+  it("enables Ask AI capture when the video frame is ready and suspends it while seeking", async () => {
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ drawImage: vi.fn() } as unknown as CanvasRenderingContext2D);
+    vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue("data:image/jpeg;base64,fixture");
+    const wrapper = await mountShare(wireView({ ai: { enabled: true, vision_available: true } }));
+    const player = wrapper.get<HTMLVideoElement>('[data-testid="player-video"]');
+    const readyState = vi.spyOn(player.element, "readyState", "get").mockReturnValue(1);
+    const seeking = vi.spyOn(player.element, "seeking", "get").mockReturnValue(false);
+    vi.spyOn(player.element, "videoWidth", "get").mockReturnValue(320);
+    vi.spyOn(player.element, "videoHeight", "get").mockReturnValue(180);
+    await wrapper.get('[data-testid="share-tool-ask"]').trigger("click");
+    const capture = wrapper.get<HTMLButtonElement>('[data-testid="share-ask-capture"]');
+    expect(capture.element.disabled).toBe(true);
+
+    readyState.mockReturnValue(2);
+    await player.trigger("loadeddata");
+    expect(capture.element.disabled).toBe(false);
+    await capture.trigger("click");
+    expect(wrapper.get('[data-testid="share-ask-time"]').text()).toBe("固定 0:00");
+
+    seeking.mockReturnValue(true);
+    await player.trigger("seeking");
+    expect(capture.element.disabled).toBe(true);
+    seeking.mockReturnValue(false);
+    await player.trigger("seeked");
+    expect(capture.element.disabled).toBe(false);
+  });
+
   it("shows the snapshot preview after capturing from More and hides it when cleared", async () => {
     const drawImage = vi.fn();
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ drawImage } as unknown as CanvasRenderingContext2D);

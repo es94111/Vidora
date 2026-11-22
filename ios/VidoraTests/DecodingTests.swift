@@ -7,9 +7,24 @@ struct DecodingTests {
         try APIClient.decoder.decode(T.self, from: Data(json.utf8))
     }
 
+    @Test func videoListTitlesPreferNonblankTranslations() throws {
+        let page = try decode(VideoPage.self, """
+        {"videos":[
+          {"id":"v1","title":"Final Presentation","translated_title":" 期末簡報 "},
+          {"id":"v2","title":"New Upload","translated_title":"   "},
+          {"id":"v3","title":"Older Video"},
+          {"id":"v4","translated_title":"只有譯名"},
+          {"id":"v5","title":" ","translated_title":null}
+        ]}
+        """)
+
+        #expect(page.videos.map(\.displayTitle) == ["期末簡報", "New Upload", "Older Video", "只有譯名", "未命名影片"])
+        #expect(page.videos.first?.title == "Final Presentation")
+    }
+
     @Test func decodesAVideoWithIntegerIdsAndPlayback() throws {
         let response = try decode(VideoDetailResponse.self, """
-        {"video":{"id":"3f9b1c2e-0000-4000-8000-000000000001","title":"期末簡報","has_media":true,
+        {"video":{"id":"3f9b1c2e-0000-4000-8000-000000000001","title":"Final Presentation","translated_title":"期末簡報","has_media":true,
          "media_key":"owner/a.mp4","duration_ms":61000,
          "segments":[{"id":12,"start_ms":0,"end_ms":1500,"source_text":"Hello","translated_text":"你好","speaker":null}],
          "translation_cues":[{"id":3,"start_ms":0,"end_ms":1500,"text":"你好","source_segment_ids":[12]}],
@@ -18,6 +33,7 @@ struct DecodingTests {
         """)
         let video = response.video
         #expect(video.displayTitle == "期末簡報")
+        #expect(video.title == "Final Presentation")
         #expect(video.segments.first?.id == "12")
         #expect(video.segments.first?.translatedText == "你好")
         #expect(video.translationCues.first?.sourceSegmentIds == ["12"])
@@ -54,6 +70,18 @@ struct DecodingTests {
         #expect(job.error == nil)
         #expect(!job.isActive)
         #expect(job.kindLabel == "候選翻譯")
+    }
+
+    @Test func jobListTitlesPreferTranslationsAndSupportOlderServers() throws {
+        let result = try decode(JobList.self, """
+        {"jobs":[
+          {"id":"j1","video_title":"Final Presentation","video_translated_title":"期末簡報"},
+          {"id":"j2","video_title":"Older Video"},
+          {"id":"j3","video_translated_title":" "}
+        ]}
+        """)
+
+        #expect(result.jobs.map(\.displayVideoTitle) == ["期末簡報", "Older Video", "影片"])
     }
 
     @Test func distinguishesASingleImportFromAPlaylistPreview() throws {

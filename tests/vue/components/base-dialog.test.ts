@@ -85,6 +85,28 @@ describe("components/BaseDialog focus management (U04)", () => {
     expect(document.activeElement).toBe(last); // Shift+Tab wraps to the last
   });
 
+  it("cycles to a closed disclosure summary past hidden and disabled controls", async () => {
+    mounted = mount(BaseDialog, {
+      props: { open: true, label: "測試對話框" },
+      slots: {
+        default: () => [
+          h("details", [h("summary", "觀看設定"), h("button", "收合中的按鈕")]),
+          h("div", { hidden: true }, [h("button", "隱藏畫面中的按鈕")]),
+          h("fieldset", { disabled: true }, [h("input")]),
+        ],
+      },
+    });
+    await nextTick();
+
+    const close = document.querySelector<HTMLButtonElement>(".vidora-dialog-close")!;
+    const summary = document.querySelector<HTMLElement>(".vidora-dialog summary")!;
+    close.focus();
+    pressKey(close, "Tab", true);
+    expect(document.activeElement).toBe(summary);
+    pressKey(summary, "Tab");
+    expect(document.activeElement).toBe(close);
+  });
+
   it("esc emits request-close but never closes itself (dirty-guard hook, G10/X12)", async () => {
     mounted = mount(BaseDialog, {
       props: { open: false, label: "草稿編輯" },

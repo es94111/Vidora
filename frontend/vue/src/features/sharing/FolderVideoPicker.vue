@@ -4,7 +4,6 @@
  * share-manager.ts:658-758). Behaviour is ported 1:1:
  * - search filters by display title, 全選 covers only the visible matches and
  *   reports indeterminate state (:720-727);
- * - each row's meta keeps the legacy `duration · 已收藏 · 未選取` shape (:713);
  * - the emitted selection keeps legacy `values()` order (:727-733): checked
  *   known videos in folder order first, then ids that disappeared from the
  *   folder (they stay members until the server revokes them — S07 ordering);
@@ -23,10 +22,8 @@ const props = withDefaults(defineProps<{
   videos: ShareFolderVideo[];
   modelValue: string[];
   disabled?: boolean;
-  groupLabel?: string;
 }>(), {
   disabled: false,
-  groupLabel: SHARE_COPY.pickerListLabel,
 });
 
 const emit = defineEmits<{
@@ -129,38 +126,47 @@ const countText = computed<string>(() => {
 </script>
 
 <template>
-  <div class="folder-share-picker" role="group" :aria-label="groupLabel">
+  <div class="folder-share-picker" role="group" :aria-label="SHARE_COPY.pickerListLabel">
     <p v-if="videos.length === 0" class="folder-share-empty">{{ SHARE_COPY.pickerEmpty }}</p>
     <template v-else>
+      <input
+        v-model="search"
+        type="search"
+        class="folder-share-search"
+        :placeholder="SHARE_COPY.pickerSearchPlaceholder"
+        :aria-label="SHARE_COPY.pickerSearchLabel"
+        :disabled="disabled"
+        @keydown.enter.prevent
+      >
       <div class="folder-share-toolbar">
-        <input
-          v-model="search"
-          type="search"
-          class="folder-share-search"
-          :placeholder="SHARE_COPY.pickerSearchPlaceholder"
-          :aria-label="SHARE_COPY.pickerSearchLabel"
-        >
-        <label class="folder-share-select-all">
-          <input
-            type="checkbox"
-            class="folder-share-select-all-input"
-            :checked="selectAllChecked"
-            :indeterminate.prop="selectAllIndeterminate"
-            :disabled="disabled || visibleEntries.length === 0"
-            @change="toggleSelectAll"
-          >
-          <span>{{ selectAllLabel }}</span>
-        </label>
-        <button
-          type="button"
-          class="folder-share-clear"
-          :disabled="disabled || selected.size === 0"
-          @click="clearAll"
-        >{{ SHARE_COPY.pickerClear }}</button>
+        <p class="folder-share-selection-count" role="status" aria-atomic="true">{{ countText }}</p>
+        <div class="folder-share-picker-actions">
+          <label class="folder-share-select-all">
+            <input
+              type="checkbox"
+              class="folder-share-select-all-input"
+              :checked="selectAllChecked"
+              :indeterminate.prop="selectAllIndeterminate"
+              :disabled="disabled || visibleEntries.length === 0"
+              @change="toggleSelectAll"
+            >
+            <span>{{ selectAllLabel }}</span>
+          </label>
+          <button
+            type="button"
+            class="text-button folder-share-clear"
+            :disabled="disabled || selected.size === 0"
+            @click="clearAll"
+          >{{ SHARE_COPY.pickerClear }}</button>
+        </div>
       </div>
-      <p class="folder-share-selection-count" role="status" aria-live="polite">{{ countText }}</p>
-      <ul class="folder-share-video-list" :aria-label="SHARE_COPY.pickerListLabel">
-        <li v-for="entry in visibleEntries" :key="entry.video.id" class="folder-share-video">
+      <ul v-if="visibleEntries.length" class="folder-share-video-list" :aria-label="SHARE_COPY.pickerListLabel">
+        <li
+          v-for="entry in visibleEntries"
+          :key="entry.video.id"
+          class="folder-share-video"
+          :class="{ 'is-selected': isChecked(entry.video.id) }"
+        >
           <label class="folder-share-choice">
             <input
               type="checkbox"
@@ -172,13 +178,13 @@ const countText = computed<string>(() => {
             <span class="folder-share-video-text">
               <span class="folder-share-video-title">{{ entry.title }}</span>
               <span class="folder-share-video-meta">
-                {{ pickerMetaText(entry.video, isChecked(entry.video.id)) }}
+                {{ pickerMetaText(entry.video) }}
               </span>
             </span>
           </label>
         </li>
       </ul>
-      <p v-if="visibleEntries.length === 0" class="folder-share-empty">{{ SHARE_COPY.pickerNoMatch }}</p>
+      <p v-else class="folder-share-empty">{{ SHARE_COPY.pickerNoMatch }}</p>
     </template>
   </div>
 </template>

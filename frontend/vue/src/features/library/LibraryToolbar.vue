@@ -54,9 +54,10 @@ const shareTarget = computed<ShareManagerTarget | null>(() =>
 /** app.ts:1556-1557 — folder sharing follows the active folder + mutation state. */
 const folderShareHidden = computed<boolean>(() => store.archived || !store.currentFolderId);
 
-function openShare(mode: ShareTargetKind): void {
+function openShare(mode: ShareTargetKind, trigger?: EventTarget | null): void {
   const target = mode === "folder" ? folderTarget.value : videoTarget.value;
   if (!target) return; // legacy open() bails silently without a target
+  if (trigger instanceof HTMLElement) trigger.focus();
   shareMode.value = mode;
   shareOpen.value = true;
 }
@@ -141,7 +142,7 @@ function reload(): void {
         type="button"
         :hidden="folderShareHidden"
         :disabled="store.mutating"
-        @click="openShare('folder')"
+        @click="openShare('folder', $event.currentTarget)"
       >分享資料夾</button>
     </div>
     <ShareManagerDialog

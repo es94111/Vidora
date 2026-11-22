@@ -1,10 +1,6 @@
 /**
- * Share manager copy — transcribed verbatim from the legacy owner UI
- * (frontend/src/share-manager.ts + static/index.html:688-731). Line numbers
- * below point at the legacy source of each string so behaviour-equivalence
- * review can diff them directly (S15 keeps the viewer-facing pages free of any
- * retention disclosure — nothing viewer-facing lives here; this dialog is the
- * owner's management UI only).
+ * Copy for the owner share manager. Source references point to the matching
+ * strings in frontend/src/share-manager.ts and static/index.html.
  */
 
 /** share-manager.ts:197 — status chip labels; unknown states read 狀態不明. */
@@ -53,7 +49,6 @@ export const SHARE_COPY = {
   createLegend: "建立新連結",
   createHelp: "建立後可在下方每個連結的「調整一般分享設定」修改觀看限制，網址與統計保持不變；資料夾影片選取、Ask AI 與變更通知分別管理。",
   folderSelectionTitle: "選取可觀看的影片",
-  folderSelectionHelp: "僅分享明確選取且可播放的影片。可清空選取並保留同一連結，之後再加入影片；新增或移入資料夾的影片不會自動加入任何分享連結。",
   labelField: "連結名稱（選填）",
   labelPlaceholder: "例如：客戶審閱",
   passwordField: "觀看密碼（選填）",
@@ -80,6 +75,14 @@ export const SHARE_COPY = {
   listHelp: "可隨時查看、複製完整網址與觀看統計，並調整連結名稱與選填觀看限制。取消分享無法復原，所有對應網址與觀看授權都會失效；已開啟的播放頁最遲約 15 秒停止。",
   listEmpty: "尚未建立分享連結。", // share-manager.ts:265
   unnamedLink: "未命名連結", // :272
+  folderListTitle: "連結清單",
+  folderCreateTitle: "建立連結",
+  folderCreateCancel: "取消建立",
+  folderManageButton: "管理",
+  folderBackToList: "返回連結清單",
+  folderLinkVideos: (count: number): string => `${count} 部影片`,
+  folderLinkViews: (count: number): string => `觀看 ${count} 次`,
+  folderCreateSelectionHelp: "連結只分享勾選的影片。日後加入資料夾的影片也需手動勾選。",
 
   /* ── card facts (share-manager.ts:275-302) ────────────────────────────── */
   factViews: "觀看次數",
@@ -103,6 +106,7 @@ export const SHARE_COPY = {
 
   /* ── stats details (share-manager.ts:303-316) ─────────────────────────── */
   statsSummary: "觀看統計與最近紀錄",
+  folderStatsSummary: "連結資訊與觀看統計",
   statsHelp: "每次成功解鎖新頁面計一次觀看；每日日期依 UTC 統計，觀看時間依選取的顯示時區。",
   dailyTitle: "每日觀看",
   dailyRow: (day: string, views: number): string => `${day}：${views} 次`,
@@ -122,6 +126,7 @@ export const SHARE_COPY = {
 
   /* ── actions (share-manager.ts:318-355) ───────────────────────────────── */
   revokeButton: "取消分享",
+  folderDangerSummary: "取消分享與刪除",
   revokeConfirm: "確定取消此連結？此動作無法復原，已開啟的播放頁也會停止授權。",
   revokeConfirmButton: "確定取消",
   keepLink: "保留連結",
@@ -177,6 +182,7 @@ export const SHARE_COPY = {
   aiTitle: "Ask AI 提問",
   aiInvalidNotice: "此連結已失效，無法再調整 Ask AI。", // :608
   aiAllowLabel: "允許觀看者針對這部影片使用 Ask AI",
+  folderAiAllowLabel: "允許觀看者針對此連結的影片使用 Ask AI",
   aiLimitField: "匿名累計提問上限（留空＝不開放匿名提問）",
   aiLimitPlaceholder: "留空表示不開放匿名提問",
   aiUsageNoLimit: (used: number): string => `匿名提問目前未設定上限（不開放）；已使用 ${used} 次。`,
@@ -197,6 +203,7 @@ export const SHARE_COPY = {
   selectionSave: "儲存影片選取（不寄送通知）",
   selectionSaved: (added: number, removed: number): string =>
     `已儲存，未寄信。最近變更：新增 ${added} 部、移除 ${removed} 部；可在變更紀錄明確選取通知與收件者。新影片不會自動分享。`, // :778
+  selectionMissingShare: "伺服器未回傳已更新的影片選取。",
   selectionFailed: (message: string): string =>
     `無法確認分享更新結果：${message}。請重新整理確認已儲存內容再操作；尚未寄送通知。`, // :791
 
@@ -224,15 +231,14 @@ export const SHARE_COPY = {
   pickerEmpty: "目前沒有可播放的影片。",
   pickerSearchPlaceholder: "搜尋影片名稱…",
   pickerSearchLabel: "搜尋可分享的影片",
-  pickerSelectAllFiltered: (count: number): string => `全選目前搜尋結果（${count}）`,
-  pickerSelectAll: (count: number): string => `全選全部影片（${count}）`,
-  pickerClear: "清除全部",
+  pickerSelectAllFiltered: (count: number): string => `全選搜尋結果（${count}）`,
+  pickerSelectAll: (count: number): string => `全選（${count}）`,
+  pickerClear: "清除選取",
   pickerCount: (selected: number, total: number): string => `已選取 ${selected} / ${total} 部影片`,
   pickerCountFiltered: (visible: number): string => `（搜尋中顯示 ${visible} 部）`,
   pickerListLabel: "可分享的影片",
   pickerNoMatch: "沒有符合搜尋的影片。",
   pickerFavorite: "已收藏",
-  pickerUnselected: "未選取",
   durationMissing: "時長未提供", // formatDuration, :647-654
   defaultVideoTitle: "影片", // videoTitle, :655-657
 

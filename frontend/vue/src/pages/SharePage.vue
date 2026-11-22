@@ -46,6 +46,7 @@ const shellRef = ref<InstanceType<typeof PlayerShell> | null>(null);
 const stylePanelRef = ref<InstanceType<typeof ShareCaptionStylePanel> | null>(null);
 const snapshotPanelRef = ref<InstanceType<typeof ShareSnapshotPanel> | null>(null);
 const chaptersHostRef = ref<InstanceType<typeof ChaptersHost> | null>(null);
+const snapshotReady = ref(false);
 
 function playerEl(): HTMLVideoElement | null {
   return shellRef.value?.playerEl ?? null;
@@ -93,11 +94,7 @@ askModel = createShareAskModel({
   scope: () => stateModel.askScope(),
   frame: snapshot,
   playheadMs: () => Math.max(0, Math.round((playerEl()?.currentTime ?? 0) * 1000)),
-  frameReady: () => {
-    const video = playerEl();
-    return Boolean(video && !video.hidden && !video.error && !video.seeking
-      && video.videoWidth > 0 && video.videoHeight > 0 && video.readyState >= 2);
-  },
+  frameReady: () => snapshotReady.value,
   stopShare: (reason) => stateModel.stopPlayback(reason),
   newRequestId: () => window.crypto?.randomUUID?.() ?? `ask-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`,
 });
@@ -239,7 +236,6 @@ const listExpanded = ref(false);
 const sidebarCollapsed = ref(false);
 const lastCaption = ref("bilingual");
 
-const snapshotDisabled = ref(true);
 const loopEnabled = ref(false);
 
 const listViewport = typeof window.matchMedia === "function" ? window.matchMedia("(max-width: 860px)") : null;
@@ -342,8 +338,8 @@ function viewingAction(action: () => void): void {
 
 function syncSnapshotAvailability(): void {
   const video = playerEl();
-  snapshotDisabled.value = !viewing.value || !video || video.seeking || video.readyState < 2
-    || !video.videoWidth || !video.videoHeight;
+  snapshotReady.value = Boolean(viewing.value && video && !video.hidden && !video.error && !video.seeking
+    && video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0);
 }
 
 /* ── playback actions (share.html:70-88) ──────────────────────────────── */
@@ -504,6 +500,7 @@ const mediaHandlers: [string, EventListener][] = [
     syncSnapshotAvailability();
   }],
   ["seeking", syncSnapshotAvailability],
+  ["error", syncSnapshotAvailability],
   ["emptied", () => {
     askModel.tickTime();
     askModel.tickPreview(true);
@@ -525,6 +522,7 @@ watch(
     if (video) {
       for (const [type, handler] of mediaHandlers) video.addEventListener(type, handler);
     }
+    syncSnapshotAvailability();
   },
   { flush: "post" },
 );
@@ -731,7 +729,7 @@ const viewLabel = computed(() => state.viewTitle.value || SHARE_PAGE_TITLE);
                       <h2 class="menu-heading">{{ SHARE_VIEWER_COPY.watchGroup }}</h2>
                       <div class="share-action-row">
                         <button type="button" :aria-pressed="theater" title="劇院模式（T）" data-testid="share-theater" @click="viewingAction(toggleTheater)">{{ SHARE_VIEWER_COPY.theater }}</button>
-                        <button type="button" :disabled="snapshotDisabled" data-testid="share-snapshot-button" @click="captureSnapshot">{{ SHARE_VIEWER_COPY.snapshot }}</button>
+                        <button type="button" :disabled="!snapshotReady" data-testid="share-snapshot-button" @click="captureSnapshot">{{ SHARE_VIEWER_COPY.snapshot }}</button>
                       </div>
                     </section>
                     <section v-if="learningTools.length" class="menu-group" :aria-label="SHARE_VIEWER_COPY.learningGroup">

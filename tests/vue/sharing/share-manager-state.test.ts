@@ -15,7 +15,7 @@ import {
   type ShareManagerController,
 } from "@/features/sharing/shareState";
 import { SHARE_COPY } from "@/features/sharing/copy";
-import type { ShareCreatePayload, ShareManagerItem, ShareSettingsPayload } from "@/features/sharing/types";
+import type { ShareCreatePayload, ShareListResult, ShareManagerItem, ShareSettingsPayload } from "@/features/sharing/types";
 import { fakeSharingClient, folderShareItem, folderVideo, shareItem, type FakeSharingClient } from "./fixtures";
 
 function makeController(
@@ -84,7 +84,7 @@ describe("S01 create/revoke/delete run exactly once (share-manager.ts:951-1011)"
     expect(client.count("createShare")).toBe(1); // S01: no duplicate link
 
     deferred.resolve?.({ share: shareItem({ id: "s-new" }), deliveries: [] });
-    expect(await first).toEqual({ kind: "created" });
+    expect(await first).toEqual({ kind: "created", shareId: "s-new" });
     expect(controller.shares.value[0]?.id).toBe("s-new");
     expect(controller.statusText.value).toBe(SHARE_COPY.createDone);
     // X16: the typed password never survives the submission.
@@ -311,6 +311,28 @@ describe("folder share flows (selection delta + notifications, :763-851)", () =>
     expect(client.lastArgs("updateSelection")[3]).toEqual({ video_ids: ["v-keep"], expected_revision: 6 });
   });
 
+  it("keeps the confirmed selection and revision when refreshing the list fails", async () => {
+    const before = folderShareItem({ id: "s1", videoIds: ["v-keep"] });
+    const updated = folderShareItem({
+      id: "s1", videoIds: ["v-keep", "v-added"], changes: { revision: 7, added: 3, removed: 1 },
+    });
+    let reads = 0;
+    const client = fakeSharingClient({
+      listShares: () => ++reads === 1
+        ? Promise.resolve({ shares: [before], sharingEnabled: true, emailAvailable: true })
+        : Promise.reject(createNetworkError()),
+      updateSelection: () => Promise.resolve({ share: updated, deliveries: [] }),
+    });
+    const controller = makeController(client, { targetId: () => "f1" });
+    await controller.openSession("folder", { id: "f1", name: "教材夾" });
+
+    const outcome = await controller.saveSelection("s1", { video_ids: ["v-keep", "v-added"], expected_revision: 6 });
+
+    expect(outcome).toEqual({ kind: "saved", added: 1, removed: 0 });
+    expect(controller.findShare("s1")).toEqual(updated);
+    expect(controller.errorText.value).toContain("無法載入分享清單");
+  });
+
   it("keeps the selection draft and says 尚未寄送通知 on failure (S02)", async () => {
     const client = fakeSharingClient({
       listFolderVideos: () => Promise.resolve([folderVideo()]),
@@ -406,6 +428,31 @@ describe("session fences (share-manager.ts:233-258, :853-888)", () => {
     deferred.resolve?.({ shares: [shareItem()], sharingEnabled: true, emailAvailable: true });
     await opening;
     expect(controller.shares.value).toEqual([]); // late response cannot resurrect state
+  });
+
+  it("ignores a creation refresh that finishes after the dialog reopens", async () => {
+    const pendingRefresh: { resolve?: (value: ShareListResult) => void } = {};
+    const empty: ShareListResult = { shares: [], sharingEnabled: true, emailAvailable: true };
+    let reads = 0;
+    const client = fakeSharingClient({
+      listShares: () => {
+        if (++reads !== 2) return Promise.resolve(empty);
+        return new Promise((resolve) => { pendingRefresh.resolve = resolve; });
+      },
+    });
+    const controller = makeController(client);
+    await openVideoSession(controller);
+    const creation = controller.submitCreate(CREATE_PAYLOAD);
+    await expect.poll(() => pendingRefresh.resolve).toBeTypeOf("function");
+
+    controller.dismiss();
+    await openVideoSession(controller);
+    controller.createDraft.value.password = "next-session-password";
+    pendingRefresh.resolve?.({ ...empty, shares: [shareItem({ id: "old-link" })] });
+
+    expect(await creation).toEqual({ kind: "stale" });
+    expect(controller.createDraft.value.password).toBe("next-session-password");
+    expect(controller.shares.value).toEqual([]);
   });
 
   it("auto-dismisses when the library target moves on (:251-258)", async () => {

@@ -237,8 +237,8 @@ describe("folder picker semantics (share-manager.ts:658-758)", () => {
     expect(formatPickerDuration(3_725_000)).toBe("1:02:05");
     expect(videoDisplayTitle({ title: "原題", translatedTitle: "譯題" })).toBe("譯題");
     expect(videoDisplayTitle({ title: null, translatedTitle: null })).toBe("影片");
-    expect(pickerMetaText({ durationMs: 65_000, favorite: true }, false)).toBe("1:05 · 已收藏 · 未選取");
-    expect(pickerMetaText({ durationMs: null, favorite: false }, true)).toBe("時長未提供");
+    expect(pickerMetaText({ durationMs: 65_000, favorite: true })).toBe("1:05 · 已收藏");
+    expect(pickerMetaText({ durationMs: null, favorite: false })).toBe("時長未提供");
   });
 });
 

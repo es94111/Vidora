@@ -27,6 +27,7 @@ import { fakeSharingClient, folderShareItem, folderVideo, shareItem, type FakeSh
 const TARGET: ShareManagerTarget = { id: "v1", name: "教材" };
 const FOLDER_TARGET: ShareManagerTarget = { id: "f1", name: "教材夾" };
 const EXPIRES_AT = "2026-07-01T04:00:00.000Z";
+const originalClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
 
 let wrappers: VueWrapper[] = [];
 
@@ -109,7 +110,9 @@ async function click(element: HTMLElement): Promise<void> {
 }
 
 async function submitCreateForm(): Promise<void> {
-  q("#shareCreateForm").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  const form = (q("#shareCreateButton") as HTMLButtonElement).form;
+  if (!form) throw new Error("找不到建立連結表單");
+  form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
   await flushPromises();
 }
 
@@ -128,6 +131,8 @@ afterEach(() => {
   for (const wrapper of wrappers) wrapper.unmount();
   wrappers = [];
   document.body.innerHTML = "";
+  if (originalClipboard) Object.defineProperty(navigator, "clipboard", originalClipboard);
+  else Reflect.deleteProperty(navigator, "clipboard");
 });
 
 describe("S01 through the real form (share-manager.ts:951-974)", () => {
@@ -388,28 +393,190 @@ describe("sharing capabilities are fixed through the editor", () => {
 });
 
 describe("folder shares (S01 create/edit/撤銷 + selection serialization)", () => {
-  it("creates with the picker selection in legacy values() order", async () => {
-    let reads = 0;
+  it("shows existing links as summaries and restores the originating management button", async () => {
     const client = fakeSharingClient({
-      listFolderVideos: () => Promise.resolve([
-        folderVideo({ id: "v-keep", title: "甲" }),
-        folderVideo({ id: "v-2", title: "乙" }),
+      listFolderVideos: () => Promise.resolve([folderVideo()]),
+      listShares: () => listResult([
+        folderShareItem({ id: "first", label: "講師協作", viewCount: 8 }),
+        folderShareItem({ id: "second", label: "客戶審閱", status: "expired" }),
       ]),
-      listShares: () => {
-        reads += 1;
-        return listResult(reads === 1 ? [] : [folderShareItem()]);
-      },
     });
     folderDialog(client);
     await flushPromises();
 
-    const createPicker = qAll("#shareCreateFields .folder-share-video input");
-    await setChecked(createPicker[1] as HTMLElement, true); // pick 乙 only
-    await submitCreateForm();
+    expect(text("#folderShareListTitle")).toBe(SHARE_COPY.folderListTitle);
+    expect(qAll(".folder-share-summary")).toHaveLength(2);
+    expect(text('[data-share-id="first"] .folder-share-link-meta')).toContain("2 部影片");
+    expect(text('[data-share-id="first"] .folder-share-link-meta')).toContain("觀看 8 次");
+    expect(text('[data-share-id="second"] .share-link-status')).toBe("已到期");
+    expect(qAll(".folder-share-create, .folder-share-picker, .share-url-field")).toHaveLength(0);
+    await click(q('[data-share-id="first"] .folder-share-manage-button'));
+
+    expect(qAll(".share-link-card:not([hidden])")).toHaveLength(1);
+    expect(text(".folder-share-detail h3")).toBe("講師協作");
+    expect(document.activeElement).toBe(q(".folder-share-detail h3"));
+    expect(qAll(".folder-share-detail > details[open]")).toEqual([q(".folder-share-selection")]);
+
+    await click(buttonByText(SHARE_COPY.folderBackToList));
+    expect(document.activeElement).toBe(q('[data-share-id="first"] .folder-share-manage-button'));
+    expect(qAll(".folder-share-summary:not([hidden])")).toHaveLength(2);
+  });
+
+  it("distinguishes loading, failure, and an empty list on a successful retry", async () => {
+    let reads = 0;
+    const client = fakeSharingClient({
+      listShares: () => ++reads === 1 ? Promise.reject(createNetworkError()) : listResult([]),
+    });
+    folderDialog(client);
+    expect(text(".share-manager-status")).toBe(SHARE_COPY.loading);
+    expect(qAll(".share-list-empty, .folder-share-create")).toHaveLength(0);
+
+    await flushPromises();
+    expect(text(".share-manager-error")).toContain("無法載入分享清單");
+    expect(qAll(".share-list-empty, .folder-share-create")).toHaveLength(0);
+
+    await click(q("#shareRefreshButton"));
+    expect(document.activeElement).toBe(q("#folderShareCreateTitle"));
+    await click(buttonByText(SHARE_COPY.folderCreateCancel));
+    expect(text(".share-list-empty")).toBe(SHARE_COPY.listEmpty);
+    expect(document.activeElement).toBe(buttonByText(SHARE_COPY.folderCreateTitle));
+  });
+
+  it("stays on the list when sharing is unavailable", async () => {
+    const client = fakeSharingClient({ listShares: () => listResult([], { sharingEnabled: false }) });
+    folderDialog(client);
+    await flushPromises();
+
+    expect(qAll(".folder-share-create")).toHaveLength(0);
+    expect(text("#shareUnavailableTitle")).toBe(SHARE_COPY.unavailableTitle);
+    expect(buttonByText(SHARE_COPY.folderCreateTitle).hasAttribute("disabled")).toBe(true);
+  });
+
+  it("creates from the empty list using the filtered selection and focuses the new link", async () => {
+    let reads = 0;
+    const created = folderShareItem({ id: "new-folder-link", label: "新連結" });
+    const client = fakeSharingClient({
+      listFolderVideos: () => Promise.resolve([
+        folderVideo({ id: "v-keep", title: "甲" }),
+        folderVideo({ id: "v-2", title: "乙" }),
+        folderVideo({ id: "v-3", title: "乙的續集" }),
+      ]),
+      listShares: () => {
+        reads += 1;
+        return listResult(reads === 1 ? [] : [folderShareItem(), created]);
+      },
+      createShare: () => Promise.resolve({ share: created, deliveries: [] }),
+    });
+    folderDialog(client);
+    await flushPromises();
+
+    expect(q(".share-create-options").hasAttribute("open")).toBe(false);
+    await setValue(".folder-share-search", "乙");
+    expect(qAll(".folder-share-video")).toHaveLength(2);
+    await setChecked(q(".folder-share-select-all-input"), true);
+    (q("#shareCreateButton") as HTMLButtonElement).click();
+    await flushPromises();
 
     expect(client.count("createShare")).toBe(1);
     const payload = client.lastArgs("createShare")[2] as { video_ids?: string[] };
-    expect(payload.video_ids).toEqual(["v-2"]);
+    expect(payload.video_ids).toEqual(["v-2", "v-3"]);
+    expect(qAll(".folder-share-create")).toHaveLength(0);
+    expect(document.activeElement).toBe(q('[data-share-id="new-folder-link"] .folder-share-copy-button'));
+  });
+
+  it("keeps the failed creation draft until cancellation and clears its password", async () => {
+    const client = fakeSharingClient({
+      listFolderVideos: () => Promise.resolve([folderVideo()]),
+      createShare: () => Promise.reject(createNetworkError()),
+    });
+    folderDialog(client);
+    await flushPromises();
+
+    await setValue("#shareLabel", "建立草稿");
+    await setValue("#sharePassword", "draft-password");
+    await setChecked(q(".folder-share-video input"), true);
+    await submitCreateForm();
+
+    expect(inputValue("#shareLabel")).toBe("建立草稿");
+    expect(inputValue("#sharePassword")).toBe("");
+    expect((q(".folder-share-video input") as HTMLInputElement).checked).toBe(true);
+    expect(document.activeElement).toBe(q(".share-manager-error"));
+    await click(buttonByText(SHARE_COPY.folderCreateCancel));
+    await click(buttonByText(SHARE_COPY.folderCreateTitle));
+    expect(inputValue("#shareLabel")).toBe("");
+    expect((q(".folder-share-video input") as HTMLInputElement).checked).toBe(false);
+  });
+
+  it("reveals and selects only the copied row's URL when clipboard access fails", async () => {
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: async () => { throw new DOMException("Clipboard denied", "NotAllowedError"); } },
+    });
+    const client = fakeSharingClient({
+      listShares: () => listResult([folderShareItem({ id: "first" }), folderShareItem({ id: "second" })]),
+    });
+    folderDialog(client);
+    await flushPromises();
+    await click(q('[data-share-id="second"] .folder-share-copy-button'));
+
+    const input = q('[data-share-id="second"] .share-url-field input') as HTMLInputElement;
+    expect(input.readOnly).toBe(true);
+    expect(input.value).toBe(`${window.location.origin}/s/token_ABC-123_/`);
+    expect([input.selectionStart, input.selectionEnd]).toEqual([0, input.value.length]);
+    expect(document.activeElement).toBe(input);
+    expect(qAll(".share-url-field")).toHaveLength(1);
+    expect(text(".share-manager-status")).toBe(SHARE_COPY.copyFailed);
+  });
+
+  it("remembers non-password editor drafts only for the open dialog", async () => {
+    const client = fakeSharingClient({
+      listFolderVideos: () => Promise.resolve([folderVideo({ id: "v-keep" }), folderVideo({ id: "v-2" })]),
+      listShares: () => listResult([folderShareItem()]),
+    });
+    const wrapper = folderDialog(client);
+    await flushPromises();
+    await click(q(".folder-share-manage-button"));
+    openSettings();
+    await setValue(".share-settings-label input", "連結草稿");
+    await setValue(".share-settings-password-mode select", "change");
+    await setValue(".share-settings-password input", "draft-password");
+    await setChecked(q('.folder-share-editor input[value="v-2"]'), true);
+
+    await click(buttonByText(SHARE_COPY.folderBackToList));
+    await click(q(".folder-share-manage-button"));
+    openSettings();
+    expect(inputValue(".share-settings-label input")).toBe("連結草稿");
+    expect(inputValue(".share-settings-password input")).toBe("");
+    expect(inputValue(".share-settings-password-mode select")).toBe("keep");
+    expect((q('.folder-share-editor input[value="v-2"]') as HTMLInputElement).checked).toBe(true);
+
+    await wrapper.setProps({ open: false });
+    await wrapper.setProps({ open: true });
+    await flushPromises();
+    await click(q(".folder-share-manage-button"));
+    expect(inputValue(".share-settings-label input")).toBe(folderShareItem().label);
+    expect((q('.folder-share-editor input[value="v-2"]') as HTMLInputElement).checked).toBe(false);
+  });
+
+  it("returns to the list after confirming deletion of the managed link", async () => {
+    let deleted = false;
+    const client = fakeSharingClient({
+      listShares: () => listResult(deleted ? [] : [folderShareItem()]),
+      deleteShare: () => { deleted = true; return Promise.resolve(); },
+    });
+    folderDialog(client);
+    await flushPromises();
+    await click(q(".folder-share-manage-button"));
+    (q(".share-danger-zone") as HTMLDetailsElement).open = true;
+    await click(buttonByText(SHARE_COPY.deleteButton));
+    expect(document.activeElement).toBe(buttonByText(SHARE_COPY.keepLink));
+    expect(client.count("deleteShare")).toBe(0);
+    await click(buttonByText(SHARE_COPY.deleteConfirmButton));
+
+    expect(client.count("deleteShare")).toBe(1);
+    expect(qAll(".folder-share-detail, .folder-share-create")).toHaveLength(0);
+    expect(document.activeElement).toBe(q("#folderShareListTitle"));
+    expect(text(".share-manager-status")).toBe(SHARE_COPY.deleteDone);
   });
 
   it("saves the selection with content revision and preserves missing ids", async () => {
@@ -426,6 +593,7 @@ describe("folder shares (S01 create/edit/撤銷 + selection serialization)", () 
     });
     folderDialog(client);
     await flushPromises();
+    await click(q(".folder-share-manage-button"));
 
     // The editor picker keeps `v-gone` (it left the folder) and adds 乙.
     const editorPicker = qAll(".folder-share-editor .folder-share-video input");
@@ -437,6 +605,7 @@ describe("folder shares (S01 create/edit/撤銷 + selection serialization)", () 
       expected_revision: 6,
     });
     expect(text(".share-manager-status")).toBe(SHARE_COPY.selectionSaved(3, 1));
+    expect(client.count("sendNotification")).toBe(0);
   });
 
   it("rejects notification sends without selections/recipients (legacy copy)", async () => {
@@ -446,10 +615,20 @@ describe("folder shares (S01 create/edit/撤銷 + selection serialization)", () 
     });
     folderDialog(client);
     await flushPromises();
+    await click(q(".folder-share-manage-button"));
+    (q(".folder-share-changes") as HTMLDetailsElement).open = true;
 
     await click(buttonByText(SHARE_COPY.notifySend));
     expect(client.count("sendNotification")).toBe(0);
     expect(text(".share-manager-error")).toBe(SHARE_COPY.notifyInvalid);
+
+    await setChecked(q('.folder-share-changes input[type="checkbox"]'), true);
+    await setValue('.folder-share-changes input[type="text"]', "viewer@example.com");
+    await click(buttonByText(SHARE_COPY.notifySend));
+    expect(client.lastArgs("sendNotification")[3]).toEqual({
+      notification: { change_ids: ["chg-1"], recipients: ["viewer@example.com"] },
+    });
+    expect(client.count("updateSelection")).toBe(0);
   });
 });
 

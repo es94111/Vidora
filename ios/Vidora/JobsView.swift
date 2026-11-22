@@ -12,7 +12,7 @@ struct JobsView: View {
                 Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
             }
             ForEach(jobs) { job in
-                NavigationLink(value: VideoRoute(id: job.videoId, title: job.videoTitle ?? "")) {
+                NavigationLink(value: VideoRoute(id: job.videoId, title: job.displayVideoTitle)) {
                     JobRow(job: job)
                 }
                 .swipeActions(edge: .trailing) {
@@ -69,7 +69,7 @@ struct JobRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(job.videoTitle?.isEmpty == false ? job.videoTitle! : "影片")
+            Text(job.displayVideoTitle)
                 .font(.body.weight(.medium))
                 .lineLimit(2)
             HStack(spacing: 6) {

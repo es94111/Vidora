@@ -243,14 +243,10 @@ export function selectionValues(selectedIds: Iterable<string>, videos: readonly 
 }
 
 /** share-manager.ts:709 / :718-719 — meta line under each picker title. */
-export function pickerMetaText(
-  video: Pick<ShareFolderVideo, "durationMs" | "favorite">,
-  selected: boolean,
-): string {
+export function pickerMetaText(video: Pick<ShareFolderVideo, "durationMs" | "favorite">): string {
   return [
     formatPickerDuration(video.durationMs),
     video.favorite ? SHARE_COPY.pickerFavorite : "",
-    selected ? "" : SHARE_COPY.pickerUnselected,
   ].filter(Boolean).join(" · ");
 }
 
