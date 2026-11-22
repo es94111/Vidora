@@ -6,10 +6,6 @@
  * untouched for the classic build.
  */
 
-.share-manager-dialog .vidora-dialog {
-  width: min(46rem, 100%);
-}
-
 .share-manager-target {
   margin: 0 0 0.5rem;
   font-weight: 600;
@@ -214,48 +210,64 @@
 .folder-share-picker {
   display: flex;
   flex-direction: column;
-  gap: 0.4rem;
+  gap: var(--sp-2);
 }
 
-.folder-share-toolbar {
+.folder-share-toolbar,
+.folder-share-picker-actions {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: var(--sp-2);
   flex-wrap: wrap;
 }
 
-.folder-share-search {
-  flex: 1 1 12rem;
-  font: inherit;
-  padding: 0.3rem 0.45rem;
-  border: 1px solid var(--line, #d3dcdf);
-  border-radius: 6px;
-  background: var(--panel, #f7fafa);
-  color: var(--text, #172528);
+.folder-share-toolbar {
+  justify-content: space-between;
+}
+
+.folder-share-selection-count,
+.folder-share-empty {
+  color: var(--text-2);
+  font-size: var(--fs-14);
 }
 
 .folder-share-video-list {
   list-style: none;
   margin: 0;
   padding: 0;
-  max-height: 14rem;
-  overflow: auto;
-  border: 1px solid var(--line, #d3dcdf);
-  border-radius: 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
 }
 
 .folder-share-video {
-  border-bottom: 1px solid var(--line, #d3dcdf);
-  padding: 0.25rem 0.5rem;
+  border-bottom: 1px solid var(--line);
 }
 
-.folder-share-video:last-child {
-  border-bottom: none;
+.folder-share-video:first-child { border-radius: var(--r-md) var(--r-md) 0 0; }
+.folder-share-video:last-child { border: 0; border-radius: 0 0 var(--r-md) var(--r-md); }
+.folder-share-video:only-child { border-radius: var(--r-md); }
+.folder-share-video.is-selected { background: var(--accent-soft); }
+.folder-share-video:focus-within { outline: 2px solid var(--focus); outline-offset: -2px; }
+
+.folder-share-video .folder-share-choice,
+.folder-share-select-all {
+  min-height: 2.75rem;
+  cursor: pointer;
+}
+
+.folder-share-video .folder-share-choice {
+  padding: var(--sp-2) var(--sp-3);
+}
+
+.folder-share-video input,
+.folder-share-select-all input {
+  margin: 0;
 }
 
 .folder-share-video-text {
   display: flex;
   flex-direction: column;
+  min-width: 0;
 }
 
 .folder-share-video-meta {
@@ -271,4 +283,298 @@
   display: flex;
   flex-direction: column;
   gap: 0.1rem;
+}
+
+.vidora-dialog.folder-share-dialog {
+  --folder-share-gutter: var(--sp-6);
+  display: flex;
+  flex-direction: column;
+  width: min(46rem, 100%);
+  max-height: calc(100vh - 2rem);
+  max-height: calc(100dvh - 2rem);
+  overflow: hidden;
+  border-color: var(--line-strong);
+  border-radius: var(--r-xl);
+  overflow-wrap: anywhere;
+}
+
+.folder-share-dialog > .vidora-dialog-header,
+.folder-share-dialog > .vidora-dialog-footer {
+  flex: none;
+  padding: var(--sp-4) var(--folder-share-gutter);
+  background: var(--surface);
+}
+
+.folder-share-dialog > .vidora-dialog-body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 0;
+}
+
+.folder-share-dialog-heading {
+  min-width: 0;
+}
+
+.folder-share-dialog .vidora-dialog-title {
+  font-size: var(--fs-20);
+}
+
+.folder-share-dialog .share-manager-target {
+  margin: var(--sp-1) 0 0;
+  color: var(--text-2);
+  font-weight: 400;
+}
+
+.folder-share-dialog .vidora-dialog-close {
+  flex: none;
+  width: 2.75rem;
+  font-size: var(--fs-24);
+}
+
+.folder-share-dialog button {
+  min-height: 2.75rem;
+}
+
+.folder-share-dialog button[aria-disabled="true"] {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.folder-share-navigation,
+.folder-share-navigation-actions,
+.folder-share-link-buttons {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+
+.folder-share-navigation {
+  flex: none;
+  justify-content: space-between;
+  padding: var(--sp-3) var(--folder-share-gutter) var(--sp-2);
+}
+
+.folder-share-dialog .share-manager-feedback.has-feedback {
+  flex: none;
+  padding: var(--sp-2) var(--folder-share-gutter);
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.folder-share-dialog .share-manager-feedback > :not(:empty) + :not(:empty) {
+  margin-top: var(--sp-2);
+}
+
+.folder-share-scroll {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: var(--sp-3) var(--folder-share-gutter) var(--sp-6);
+  scroll-padding: var(--sp-2) var(--folder-share-gutter);
+}
+
+.folder-share-dialog .share-list-empty,
+.folder-share-dialog .folder-share-empty {
+  padding: var(--sp-4);
+  border: 1px dashed var(--line);
+  border-radius: var(--r-md);
+  text-align: center;
+}
+
+.folder-share-link-list {
+  margin: 0;
+}
+
+.folder-share-dialog .share-link-card {
+  gap: var(--sp-3);
+  padding: var(--sp-4);
+  border-radius: var(--r-lg);
+}
+
+.folder-share-dialog .share-link-heading {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  align-items: baseline;
+}
+
+.folder-share-dialog .share-link-heading h4 {
+  min-width: 0;
+  font-size: var(--fs-16);
+}
+
+.folder-share-dialog .share-link-status[data-status="active"] {
+  background: var(--ok-bg);
+  border-color: var(--ok-line);
+}
+
+.folder-share-link-meta {
+  display: flex;
+  gap: var(--sp-1) var(--sp-3);
+  flex-wrap: wrap;
+  font-size: var(--fs-14);
+  color: var(--text-2);
+}
+
+.folder-share-dialog .folder-share-detail {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.folder-share-detail .share-url-field {
+  flex-basis: 10rem;
+}
+
+.folder-share-create,
+.folder-share-create-selection,
+.folder-share-dialog #shareCreateFields,
+.folder-share-dialog .share-create-options-body {
+  display: grid;
+  gap: var(--sp-4);
+  min-width: 0;
+}
+
+.folder-share-dialog fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.folder-share-dialog label:not(.folder-share-choice, .folder-share-select-all, .share-ai-toggle) {
+  display: grid;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+
+.folder-share-dialog :is(input:not([type="checkbox"]), textarea, select) {
+  width: 100%;
+  min-width: 0;
+  min-height: 2.75rem;
+  border-color: var(--control-line);
+  background: var(--field);
+}
+
+.folder-share-dialog .share-form-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: var(--sp-4);
+  margin: 0;
+}
+
+.folder-share-dialog small {
+  color: var(--text-2);
+}
+
+.folder-share-dialog details {
+  padding-inline: var(--sp-4);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface);
+}
+
+.folder-share-dialog details > summary {
+  min-height: 2.75rem;
+  padding-block: var(--sp-3);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.folder-share-dialog details[open] {
+  padding-bottom: var(--sp-4);
+}
+
+.folder-share-dialog details[open] > summary {
+  margin-bottom: var(--sp-3);
+  border-bottom: 1px solid var(--line);
+}
+
+.folder-share-dialog :is(.folder-share-editor, .share-settings-fields, .share-ai-settings, .share-statistics, .folder-share-changes) > :not(summary) + :not(summary),
+.folder-share-dialog .share-link-copy > p:not(:first-child) {
+  margin-top: var(--sp-3);
+}
+
+.folder-share-dialog .folder-share-editor > div {
+  display: flex;
+  max-height: none;
+  overflow: visible;
+}
+
+.folder-share-dialog .folder-share-editor button {
+  margin-top: 0;
+}
+
+.folder-share-dialog .share-ai-toggle {
+  flex-direction: row;
+}
+
+.folder-share-dialog .share-link-facts {
+  grid-template-columns: fit-content(44%) minmax(0, 1fr);
+}
+
+.folder-share-dialog .share-view-stats h5 {
+  margin: var(--sp-3) 0 var(--sp-1);
+}
+
+.folder-share-dialog .share-view-stats ul {
+  margin: 0;
+  padding-inline-start: var(--sp-5);
+}
+
+.folder-share-dialog .share-danger-zone {
+  margin-top: var(--sp-2);
+}
+
+.folder-share-dialog .share-danger-zone > summary,
+.folder-share-dialog .share-link-actions > p {
+  color: var(--danger-ink);
+}
+
+.folder-share-dialog .share-link-actions > p {
+  flex-basis: 100%;
+}
+
+@media (min-width: 600px) {
+  .folder-share-dialog .folder-share-summary {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: var(--sp-1) var(--sp-4);
+  }
+
+  .folder-share-summary .share-link-heading { grid-area: 1 / 1; }
+  .folder-share-summary .folder-share-link-meta { grid-area: 2 / 1; }
+  .folder-share-summary .folder-share-link-buttons { grid-area: 1 / 2 / span 2; }
+  .folder-share-summary .share-link-copy { grid-column: 1 / -1; margin-top: var(--sp-2); }
+}
+
+@media (max-width: 599px) {
+  .vidora-dialog.folder-share-dialog {
+    --folder-share-gutter: var(--sp-4);
+  }
+
+  .folder-share-dialog :is(input:not([type="checkbox"]), textarea, select) {
+    font-size: 1rem;
+  }
+}
+
+@media (max-width: 440px) {
+  .folder-share-navigation > h3 {
+    flex-basis: 100%;
+  }
+
+  .folder-share-dialog > .vidora-dialog-footer > button {
+    flex: 1 1 auto;
+  }
+}
+
+@media (max-height: 480px) {
+  .folder-share-dialog > .vidora-dialog-header,
+  .folder-share-dialog > .vidora-dialog-footer {
+    padding-block: var(--sp-2);
+  }
+
+  .folder-share-scroll {
+    padding-block: var(--sp-2) var(--sp-4);
+  }
 }

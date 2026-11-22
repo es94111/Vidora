@@ -250,6 +250,31 @@ func decodeBody(t *testing.T, recorder *httptest.ResponseRecorder) map[string]an
 	return payload
 }
 
+func TestMobileJobListIncludesTranslatedVideoTitle(t *testing.T) {
+	f := newMobileFixture(t, false)
+	ctx := context.Background()
+	video, err := f.store.CreateVideo(ctx, "Final Presentation", nil, nil, mobileOwner, "期末簡報")
+	if err != nil {
+		t.Fatalf("create video: %v", err)
+	}
+	if _, err := f.store.CreateJob(ctx, store.JobOptions{VideoID: textOf(video["id"])}); err != nil {
+		t.Fatalf("create job: %v", err)
+	}
+
+	response := f.do(http.MethodGet, "/api/jobs", "", []*http.Cookie{f.session(mobileOwner)}, nil)
+	if response.Code != http.StatusOK {
+		t.Fatalf("job list status %d, body %q", response.Code, response.Body.String())
+	}
+	jobs, ok := decodeBody(t, response)["jobs"].([]any)
+	if !ok || len(jobs) != 1 {
+		t.Fatalf("expected one job, got %v", jobs)
+	}
+	job, ok := jobs[0].(map[string]any)
+	if !ok || job["video_title"] != "Final Presentation" || job["video_translated_title"] != "期末簡報" {
+		t.Fatalf("expected the original and translated titles, got %v", jobs[0])
+	}
+}
+
 func TestMobileLoginHandsTheAppItsOwnSession(t *testing.T) {
 	f := newMobileFixture(t, false)
 	callback := f.googleRoundTrip("&code=google-code")

@@ -1,7 +1,7 @@
 // The guest share surface: everything under /s/{token}/.
 //
 // A share link is a capability, so the order of the Python route table is the
-// contract: the same branch order, the same messages, and the same headers.
+// contract for branch order, messages, and guest isolation.
 // Nothing here trusts a viewer session until share.AuthorizedView has resolved
 // one, and every payload re-authorizes before it is written.
 package web
@@ -57,8 +57,9 @@ var (
 	// a request for the link itself from a request for one of its actions.
 	sharePagePattern = regexp.MustCompile(`^/s/(` + share.TokenPattern + `)(?:/(.*))?$`)
 	// shareLoginPattern marks the one page allowed to load the challenge.
-	shareLoginPattern = regexp.MustCompile(`^/s/` + share.TokenPattern + `/login/?$`)
-	shareWatchPattern = regexp.MustCompile(`^videos/([A-Za-z0-9-]+)/watch$`)
+	shareLoginPattern      = regexp.MustCompile(`^/s/` + share.TokenPattern + `/login/?$`)
+	shareViewerPagePattern = regexp.MustCompile(`^/s/` + share.TokenPattern + `/$`)
+	shareWatchPattern      = regexp.MustCompile(`^videos/([A-Za-z0-9-]+)/watch$`)
 	// shareNestedPattern is one video inside a link, with the same
 	// sub-resources the frozen dispatch chain answers.
 	shareNestedPattern = regexp.MustCompile(`^videos/([A-Za-z0-9-]+)(?:/(media|playback(?:/[0-9a-f]{64}\.mp4)?|` +
@@ -86,8 +87,13 @@ func (s *Server) shareHeaders(next http.Handler) http.Handler {
 		if loginPage {
 			challenge = " https://challenges.cloudflare.com"
 		}
+		imageSources := "'self'"
+		if r.Method == http.MethodGet && shareViewerPagePattern.MatchString(r.URL.Path) {
+			// Ask AI renders JPEG data URLs captured from the viewer's video canvas.
+			imageSources += " data:"
+		}
 		policy := "default-src 'none'; script-src 'self'" + challenge + "; style-src 'self'; " +
-			"img-src 'self'; media-src 'self' blob:; connect-src 'self'" + challenge + "; " +
+			"img-src " + imageSources + "; media-src 'self' blob:; connect-src 'self'" + challenge + "; " +
 			"form-action 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'"
 		if loginPage {
 			policy += "; frame-src" + challenge

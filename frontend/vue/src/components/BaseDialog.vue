@@ -26,6 +26,8 @@ const props = withDefaults(defineProps<{
   open: boolean;
   /** Accessible name; also rendered as the default title text. */
   label?: string;
+  /** Optional layout class on the teleported panel. */
+  panelClass?: string;
   /** Teleport target selector (G19). */
   to?: string;
   closeOnEsc?: boolean;
@@ -51,17 +53,31 @@ let mutedNodes: HTMLElement[] = [];
 
 const FOCUSABLE_SELECTOR = [
   "a[href]",
-  "button:not([disabled])",
-  "input:not([disabled])",
-  "select:not([disabled])",
-  "textarea:not([disabled])",
-  '[tabindex]:not([tabindex="-1"])',
+  "button",
+  'input:not([type="hidden"])',
+  "select",
+  "textarea",
+  "details > summary:first-of-type",
+  "[tabindex]",
 ].join(", ");
 
+function isTabStop(node: HTMLElement): boolean {
+  if (node.matches(":disabled") || node.closest('[hidden], [inert], [aria-hidden="true"]')) return false;
+  if (node.hasAttribute("tabindex") && node.tabIndex < 0) return false;
+
+  const closedDetails = "details:not([open])";
+  for (let detail = node.closest(closedDetails); detail; detail = detail.parentElement?.closest(closedDetails) ?? null) {
+    if (!detail.querySelector(":scope > summary")?.contains(node)) return false;
+  }
+  return true;
+}
+
 function focusableElements(): HTMLElement[] {
-  if (!rootRef.value) return [];
-  return Array.from(rootRef.value.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR))
-    .filter((node) => !node.hasAttribute("hidden") && node.getAttribute("aria-hidden") !== "true");
+  const root = rootRef.value;
+  if (!root) return [];
+  const hasLayout = root.getClientRects().length > 0;
+  return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter((node) =>
+    isTabStop(node) && (!hasLayout || (node.getClientRects().length > 0 && getComputedStyle(node).visibility === "visible")));
 }
 
 function requestClose(reason: CloseReason): void {
@@ -203,6 +219,7 @@ watch(() => props.to, async () => {
     >
       <section
         class="vidora-dialog"
+        :class="panelClass"
         role="dialog"
         aria-modal="true"
         :aria-label="label || undefined"

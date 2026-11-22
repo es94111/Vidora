@@ -119,6 +119,16 @@ enum FolderName {
     }
 }
 
+private func preferredVideoTitle(original: String?, translated: String?) -> String? {
+    if let translated = translated?.trimmingCharacters(in: .whitespacesAndNewlines), !translated.isEmpty {
+        return translated
+    }
+    if let original = original?.trimmingCharacters(in: .whitespacesAndNewlines), !original.isEmpty {
+        return original
+    }
+    return nil
+}
+
 struct VideoSummary: Decodable, Sendable, Identifiable, Hashable {
     let id: String
     let title: String
@@ -159,7 +169,7 @@ struct VideoSummary: Decodable, Sendable, Identifiable, Hashable {
         self.folderName = folderName
     }
 
-    var displayTitle: String { title.isEmpty ? "未命名影片" : title }
+    var displayTitle: String { preferredVideoTitle(original: title, translated: translatedTitle) ?? "未命名影片" }
 }
 
 struct VideoPage: Decodable, Sendable {
@@ -299,6 +309,7 @@ struct Playback: Decodable, Sendable, Equatable {
 struct VideoDetail: Decodable, Sendable {
     let id: String
     let title: String
+    let translatedTitle: String?
     let hasMedia: Bool
     let mediaKey: String?
     let durationMs: Int?
@@ -309,13 +320,14 @@ struct VideoDetail: Decodable, Sendable {
     let playback: Playback?
 
     private enum CodingKeys: String, CodingKey {
-        case id, title, hasMedia, mediaKey, durationMs, sourceUrl, folderId, segments, translationCues, playback
+        case id, title, translatedTitle, hasMedia, mediaKey, durationMs, sourceUrl, folderId, segments, translationCues, playback
     }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = container.flexibleString(.id) ?? ""
         title = (try? container.decodeIfPresent(String.self, forKey: .title)) ?? ""
+        translatedTitle = try? container.decodeIfPresent(String.self, forKey: .translatedTitle)
         hasMedia = (try? container.decodeIfPresent(Bool.self, forKey: .hasMedia)) ?? false
         mediaKey = try? container.decodeIfPresent(String.self, forKey: .mediaKey)
         durationMs = container.flexibleInt(.durationMs)
@@ -326,7 +338,7 @@ struct VideoDetail: Decodable, Sendable {
         playback = try? container.decodeIfPresent(Playback.self, forKey: .playback)
     }
 
-    var displayTitle: String { title.isEmpty ? "未命名影片" : title }
+    var displayTitle: String { preferredVideoTitle(original: title, translated: translatedTitle) ?? "未命名影片" }
 }
 
 struct VideoDetailResponse: Decodable, Sendable {
@@ -343,6 +355,7 @@ struct Job: Decodable, Sendable, Identifiable, Hashable {
     let status: String
     let videoId: String
     let videoTitle: String?
+    let videoTranslatedTitle: String?
     let step: String?
     let progress: Int
     let error: String?
@@ -350,7 +363,7 @@ struct Job: Decodable, Sendable, Identifiable, Hashable {
     let translationPreviewId: String?
 
     private enum CodingKeys: String, CodingKey {
-        case id, kind, status, videoId, videoTitle, step, progress, error, createdAt, checkpoint
+        case id, kind, status, videoId, videoTitle, videoTranslatedTitle, step, progress, error, createdAt, checkpoint
     }
 
     private enum CheckpointKeys: String, CodingKey { case translationPreviewId }
@@ -362,6 +375,7 @@ struct Job: Decodable, Sendable, Identifiable, Hashable {
         status = (try? container.decodeIfPresent(String.self, forKey: .status)) ?? ""
         videoId = container.flexibleString(.videoId) ?? ""
         videoTitle = try? container.decodeIfPresent(String.self, forKey: .videoTitle)
+        videoTranslatedTitle = try? container.decodeIfPresent(String.self, forKey: .videoTranslatedTitle)
         step = try? container.decodeIfPresent(String.self, forKey: .step)
         progress = container.flexibleInt(.progress) ?? 0
         let message = try? container.decodeIfPresent(String.self, forKey: .error)
@@ -373,6 +387,8 @@ struct Job: Decodable, Sendable, Identifiable, Hashable {
             translationPreviewId = nil
         }
     }
+
+    var displayVideoTitle: String { preferredVideoTitle(original: videoTitle, translated: videoTranslatedTitle) ?? "影片" }
 
     var isActive: Bool { status == "queued" || status == "running" }
 

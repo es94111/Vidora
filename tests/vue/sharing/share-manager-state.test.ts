@@ -15,7 +15,7 @@ import {
   type ShareManagerController,
 } from "@/features/sharing/shareState";
 import { SHARE_COPY } from "@/features/sharing/copy";
-import type { ShareCreatePayload, ShareManagerItem, ShareSettingsPayload } from "@/features/sharing/types";
+import type { ShareCreatePayload, ShareListResult, ShareManagerItem, ShareSettingsPayload } from "@/features/sharing/types";
 import { fakeSharingClient, folderShareItem, folderVideo, shareItem, type FakeSharingClient } from "./fixtures";
 
 function makeController(
@@ -84,7 +84,7 @@ describe("S01 create/revoke/delete run exactly once (share-manager.ts:951-1011)"
     expect(client.count("createShare")).toBe(1); // S01: no duplicate link
 
     deferred.resolve?.({ share: shareItem({ id: "s-new" }), deliveries: [] });
-    expect(await first).toEqual({ kind: "created" });
+    expect(await first).toEqual({ kind: "created", shareId: "s-new" });
     expect(controller.shares.value[0]?.id).toBe("s-new");
     expect(controller.statusText.value).toBe(SHARE_COPY.createDone);
     // X16: the typed password never survives the submission.
@@ -406,6 +406,31 @@ describe("session fences (share-manager.ts:233-258, :853-888)", () => {
     deferred.resolve?.({ shares: [shareItem()], sharingEnabled: true, emailAvailable: true });
     await opening;
     expect(controller.shares.value).toEqual([]); // late response cannot resurrect state
+  });
+
+  it("ignores a creation refresh that finishes after the dialog reopens", async () => {
+    const pendingRefresh: { resolve?: (value: ShareListResult) => void } = {};
+    const empty: ShareListResult = { shares: [], sharingEnabled: true, emailAvailable: true };
+    let reads = 0;
+    const client = fakeSharingClient({
+      listShares: () => {
+        if (++reads !== 2) return Promise.resolve(empty);
+        return new Promise((resolve) => { pendingRefresh.resolve = resolve; });
+      },
+    });
+    const controller = makeController(client);
+    await openVideoSession(controller);
+    const creation = controller.submitCreate(CREATE_PAYLOAD);
+    await expect.poll(() => pendingRefresh.resolve).toBeTypeOf("function");
+
+    controller.dismiss();
+    await openVideoSession(controller);
+    controller.createDraft.value.password = "next-session-password";
+    pendingRefresh.resolve?.({ ...empty, shares: [shareItem({ id: "old-link" })] });
+
+    expect(await creation).toEqual({ kind: "stale" });
+    expect(controller.createDraft.value.password).toBe("next-session-password");
+    expect(controller.shares.value).toEqual([]);
   });
 
   it("auto-dismisses when the library target moves on (:251-258)", async () => {

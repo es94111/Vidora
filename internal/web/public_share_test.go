@@ -221,6 +221,45 @@ func TestShareLinkNormalisesAndServesThePage(t *testing.T) {
 	}
 }
 
+func TestShareFrameImagesAreAllowedOnlyOnTheViewingPage(t *testing.T) {
+	fixture := newShareServer(t)
+	token := fixture.shareLink(share.VideoScope(fixture.seedVideo()),
+		map[string]any{"allowed_emails": []string{"viewer@example.com"}})
+	for _, tc := range []struct {
+		name       string
+		pathSuffix string
+		status     int
+		imgSrc     string
+	}{
+		{"viewing page", "/", http.StatusOK, "img-src 'self' data:"},
+		{"bare link redirect", "", http.StatusFound, "img-src 'self'"},
+		{"share login page", "/login", http.StatusOK, "img-src 'self'"},
+		{"share info API", "/info", http.StatusOK, "img-src 'self'"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			response := fixture.do(http.MethodGet, "/s/"+token+tc.pathSuffix, "", nil)
+			if response.Code != tc.status {
+				t.Fatalf("status = %d, want %d", response.Code, tc.status)
+			}
+			policy := response.Header().Get("Content-Security-Policy")
+			imgSrc := ""
+			for _, entry := range strings.Split(policy, ";") {
+				directive := strings.TrimSpace(entry)
+				if strings.HasPrefix(directive, "img-src ") {
+					imgSrc = directive
+					break
+				}
+			}
+			if imgSrc != tc.imgSrc {
+				t.Fatalf("image policy = %q, want %q", imgSrc, tc.imgSrc)
+			}
+			if strings.Count(policy, "data:") != strings.Count(tc.imgSrc, "data:") {
+				t.Fatalf("unexpected data: source outside the image policy: %q", policy)
+			}
+		})
+	}
+}
+
 func TestShareUnknownLinkAndActionAreNotFound(t *testing.T) {
 	fixture := newShareServer(t)
 

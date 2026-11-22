@@ -58,7 +58,7 @@ export type EditorSaveOutcome =
   | { kind: "stale" };
 
 export type CreateOutcome =
-  | { kind: "created" }
+  | { kind: "created"; shareId: string }
   | { kind: "failed"; message: string }
   | { kind: "stale" };
 
@@ -200,9 +200,7 @@ export function createShareManagerController(
     listLoaded.value = false;
     sharingEnabled.value = false;
     emailAvailable.value = false;
-    // clearSecrets: create password and every settings password input.
-    createDraft.value.password = "";
-    createDraft.value.allowedEmailsInput = ""; // `$("shareEmails").value = ""` (:243)
+    createDraft.value = defaultCreateForm();
     errorText.value = "";
     statusText.value = "";
   }
@@ -233,7 +231,6 @@ export function createShareManagerController(
     mode.value = nextMode;
     targetId.value = String(target.id);
     targetName.value = target.name;
-    createDraft.value = defaultCreateForm(); // `$("shareCreateForm").reset()` (:1025)
     setMessage("error", "");
     setMessage("status", SHARE_COPY.loading);
     const scope = sessionRevision;
@@ -319,14 +316,16 @@ export function createShareManagerController(
       shares.value = [share, ...shares.value]; // `shares.unshift(share)` (:966)
       setMessage("status", SHARE_COPY.createDone);
       await refreshWithScope(scope);
-      return { kind: "created" };
+      return isCurrent(scope) ? { kind: "created", shareId: share.id } : { kind: "stale" };
     } catch (cause) {
       if (!isCurrent(scope)) return { kind: "stale" };
       setMessage("error", SHARE_COPY.createFailed(shareErrorMessage(cause)));
       return { kind: "failed", message: SHARE_COPY.createFailed(shareErrorMessage(cause)) };
     } finally {
-      createDraft.value.password = ""; // finally clear (:972)
-      if (active.value && scope === sessionRevision) submitting.value = false;
+      if (active.value && scope === sessionRevision) {
+        createDraft.value.password = ""; // finally clear (:972)
+        submitting.value = false;
+      }
     }
   }
 

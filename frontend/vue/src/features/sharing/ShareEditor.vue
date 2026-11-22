@@ -3,7 +3,7 @@
  * ShareEditor — one owner share-link card (legacy `renderList` card body +
  * `linkControls`/`generalSettings`/`aiSettings`/`folderSelectionEditor`/
  * `changeHistory`/actions, share-manager.ts:278-355, :381-556, :557-645,
- * :763-851, :907-949). All copy is verbatim (`copy.ts` notes each legacy line).
+ * :763-851, :907-949). Folder links render a summary until opened for editing.
  *
  * S02/X12 delta (mandated): section drafts survive a 409/network failure and
  * remote refreshes; the base snapshot is kept separately so the card can
@@ -16,7 +16,7 @@
  * `fields.clearPassword()` finally, :448), when the section collapses (:553)
  * and with the draft reset; `share.path` is display/copy only.
  */
-import { computed, ref, watch, type Ref } from "vue";
+import { computed, nextTick, ref, watch, type Ref } from "vue";
 import { useTimezone } from "../../composables/useTimezone";
 import FolderVideoPicker from "./FolderVideoPicker.vue";
 import {
@@ -41,20 +41,26 @@ import type { ShareChange, ShareFolderVideo, ShareManagerItem, ShareSettingsPayl
 const props = defineProps<{
   share: ShareManagerItem;
   folderMode: boolean;
+  manageFolderLink?: boolean;
   videos: ShareFolderVideo[];
   controller: ShareManagerController;
 }>();
+
+const emit = defineEmits<{ manage: [shareId: string] }>();
 
 const time = useTimezone();
 const controller = props.controller;
 const emailAvailable = controller.emailAvailable;
 const folderVideosLoaded = controller.folderVideosLoaded;
+const folderSummary = computed(() => props.folderMode && !props.manageFolderLink);
+const linkName = computed(() => props.share.label || SHARE_COPY.unnamedLink);
 
 const timezoneHelp = computed<string>(() =>
   `依${time.label.value}顯示與輸入；${SHARE_COPY.expiresEmptyHelp}。`);
 
 /* ── link controls (share-manager.ts:907-949) ─────────────────────────────── */
 const copyBusy = ref(false);
+const manualUrlVisible = ref(false);
 const urlInput: Ref<HTMLInputElement | null> = ref(null);
 
 const shareUrl = computed<string>(() => {
@@ -71,41 +77,47 @@ const linkProblem = computed<string>(() => {
   return shareUrl.value ? "" : SHARE_COPY.linkInvalid;
 });
 
-const urlAriaLabel = computed<string>(() =>
-  `${props.share.label || SHARE_COPY.unnamedLink}的分享網址`);
+const urlAriaLabel = computed(() => `${linkName.value}的分享網址`);
 
-async function copyUrl(): Promise<void> {
+async function copyUrl(event: MouseEvent): Promise<void> {
   const url = shareUrl.value;
-  if (!url || copyBusy.value) return;
+  const button = event.currentTarget;
+  if (!url || copyBusy.value || !(button instanceof HTMLButtonElement)) return;
+  const isCurrentButton = () => button.isConnected && !button.closest("[hidden]") && shareUrl.value === url;
   copyBusy.value = true;
-  let copied = false;
   try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(url);
-      copied = true;
+    let copied = false;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(url);
+        copied = true;
+      }
+    } catch {
+      // Fall back to a selected read-only field when clipboard access fails.
     }
-  } catch {
-    // A selected read-only field remains usable without clipboard permission.
-  }
-  if (!copied) {
-    const input = urlInput.value;
-    if (input) {
+    if (!isCurrentButton()) return;
+    if (!copied) {
+      if (folderSummary.value) {
+        manualUrlVisible.value = true;
+        await nextTick();
+      }
+      const input = urlInput.value;
+      if (!input || !isCurrentButton()) return;
       input.focus();
       input.select();
-      input.setSelectionRange(0, input.value.length);
+      try {
+        copied = Boolean(document.execCommand?.("copy"));
+      } catch {
+        copied = false;
+      }
     }
-    try {
-      copied = Boolean(document.execCommand?.("copy"));
-    } catch {
-      copied = false;
-    }
+    controller.statusText.value = copied ? SHARE_COPY.copyDone : SHARE_COPY.copyFailed;
+  } finally {
+    copyBusy.value = false;
   }
-  controller.statusText.value = copied ? SHARE_COPY.copyDone : SHARE_COPY.copyFailed;
-  copyBusy.value = false;
 }
 
 /* ── general settings (:381-556) ──────────────────────────────────────────── */
-const settingsOpen = ref(false);
 const settingsStatus = ref("");
 const settingsDetails: Ref<HTMLDetailsElement | null> = ref(null);
 const settingsPassword: Ref<HTMLInputElement | null> = ref(null);
@@ -149,7 +161,7 @@ function clearPassword(): void {
 function onPasswordModeChange(): void {
   // share-manager.ts:538-542 — switching modes always empties the input.
   settingsDraft.value.password = "";
-  if (settingsDraft.value.passwordMode === "change") settingsPassword.value?.focus();
+  if (settingsDraft.value.passwordMode === "change") void nextTick(() => settingsPassword.value?.focus());
 }
 
 function collapseSettings(): void {
@@ -176,9 +188,7 @@ function focusSettings(): void {
 
 function onSettingsToggle(): void {
   // share-manager.ts:553 — collapsing the section clears the password draft.
-  const details = settingsDetails.value;
-  settingsOpen.value = details ? details.open : false;
-  if (!settingsOpen.value) clearPassword();
+  if (!settingsDetails.value?.open) clearPassword();
 }
 
 async function saveGeneral(): Promise<void> {
@@ -411,6 +421,7 @@ function onChangeToggle(changeId: string, event: Event): void {
 
 /* ── actions (:318-355) ───────────────────────────────────────────────────── */
 const confirmAction = ref<"" | "revoke" | "delete">("");
+const dangerSection = ref<HTMLElement | null>(null);
 const activeLink = computed<boolean>(() => !props.share.revokedAt && props.share.status !== "revoked");
 
 const deleteWarning = computed<string>(() => SHARE_COPY.deleteConfirm(
@@ -421,29 +432,79 @@ function mutationBlocked(): boolean {
   return controller.mutationDisabled();
 }
 
-async function confirmRevoke(): Promise<void> {
+watch(() => props.manageFolderLink, (managing) => {
+  if (managing) {
+    if (!settingsDirty.value) resetSettingsDraft();
+    if (!aiDirty.value) resetAiDraft();
+    if (!selectionDirty.value) resetSelectionDraft();
+  } else {
+    clearPassword();
+    confirmAction.value = "";
+    manualUrlVisible.value = false;
+  }
+});
+
+function requestConfirmation(action: "revoke" | "delete"): void {
+  confirmAction.value = action;
+  if (props.folderMode) void nextTick(() => dangerSection.value?.querySelector<HTMLElement>(".share-keep-link")?.focus());
+}
+
+function clearConfirmation(): void {
   confirmAction.value = "";
+  if (props.folderMode) dangerSection.value?.querySelector<HTMLElement>("summary")?.focus();
+}
+
+async function confirmRevoke(): Promise<void> {
+  clearConfirmation();
   await controller.revokeShare(props.share.id); // S13: list state follows below
 }
 
 async function confirmDelete(): Promise<void> {
-  confirmAction.value = "";
+  clearConfirmation();
   await controller.deleteShare(props.share.id);
 }
 </script>
 
 <template>
-  <article class="share-link-card">
+  <article
+    class="share-link-card"
+    :class="{ 'folder-share-summary': folderSummary, 'folder-share-detail': manageFolderLink }"
+    :data-share-id="folderMode ? share.id : undefined"
+  >
     <div class="share-link-heading">
-      <h4>{{ share.label || SHARE_COPY.unnamedLink }}</h4>
+      <h3 v-if="manageFolderLink" tabindex="-1" data-folder-share-heading>{{ linkName }}</h3>
+      <h4 v-else>{{ linkName }}</h4>
       <span class="share-link-status" :data-status="share.status">{{ shareStatusLabel(share.status) }}</span>
     </div>
+
+    <template v-if="folderSummary">
+      <p class="folder-share-link-meta">
+        <span>{{ SHARE_COPY.folderLinkVideos(share.videoIds?.length ?? 0) }}</span>
+        <span>{{ SHARE_COPY.folderLinkViews(share.viewCount ?? 0) }}</span>
+      </p>
+      <div class="folder-share-link-buttons">
+        <button
+          v-if="!linkProblem"
+          class="outline-button folder-share-copy-button"
+          type="button"
+          :aria-label="`${SHARE_COPY.copyButton}：${linkName}`"
+          :aria-disabled="copyBusy"
+          @click="copyUrl"
+        >{{ SHARE_COPY.copyButton }}</button>
+        <button
+          class="outline-button folder-share-manage-button"
+          type="button"
+          :aria-label="`${SHARE_COPY.folderManageButton}：${linkName}`"
+          @click="emit('manage', share.id)"
+        >{{ SHARE_COPY.folderManageButton }}</button>
+      </div>
+    </template>
 
     <!-- link controls (:907-949) -->
     <div v-if="linkProblem" class="share-link-copy">
       <p class="share-manager-help">{{ linkProblem }}</p>
     </div>
-    <div v-else class="share-link-copy">
+    <div v-else-if="!folderSummary || manualUrlVisible" class="share-link-copy">
       <div class="share-created-copy">
         <label class="share-url-field">
           {{ SHARE_COPY.shareUrlLabel }}
@@ -455,317 +516,342 @@ async function confirmDelete(): Promise<void> {
             :aria-label="urlAriaLabel"
           >
         </label>
-        <button type="button" :disabled="copyBusy" @click="copyUrl">{{ SHARE_COPY.copyButton }}</button>
+        <button
+          v-if="!folderSummary"
+          :class="{ 'outline-button': folderMode }"
+          type="button"
+          :aria-disabled="copyBusy"
+          @click="copyUrl"
+        >{{ SHARE_COPY.copyButton }}</button>
       </div>
-      <p v-if="share.status !== 'active'" class="share-manager-help">{{ SHARE_COPY.linkInactive }}</p>
+      <p v-if="!folderSummary && share.status !== 'active'" class="share-manager-help">{{ SHARE_COPY.linkInactive }}</p>
     </div>
 
-    <!-- general settings (:381-556) -->
-    <details
-      ref="settingsDetails"
-      class="share-general-settings"
-      :data-share-id="share.id"
-      @toggle="onSettingsToggle"
-    >
-      <summary>{{ SHARE_COPY.settingsSummary }}</summary>
-      <p v-if="!activeLink" class="share-manager-help">{{ SHARE_COPY.revokedNotice }}</p>
-      <fieldset
-        v-else
-        class="share-settings-fields"
-        data-share-mutation="true"
-        :disabled="mutationBlocked()"
+    <template v-if="!folderSummary">
+      <details v-if="folderMode" class="folder-share-selection" :open="share.status === 'active' && activeLink">
+        <summary>{{ SHARE_COPY.selectionLegend }}</summary>
+        <fieldset
+          class="folder-share-editor"
+          :disabled="!activeLink || mutationBlocked() || !folderVideosLoaded"
+          :aria-label="SHARE_COPY.selectionLegend"
+        >
+          <FolderVideoPicker
+            v-model="selectionDraft"
+            :videos="videos"
+            :disabled="!activeLink || mutationBlocked() || !folderVideosLoaded"
+          />
+          <p v-if="selectionRemoteChanged" class="share-manager-help share-settings-comparison">
+            {{ SHARE_COPY.settingsChangedElsewhere(SHARE_COPY.selectionLegend) }}
+          </p>
+          <div class="share-selection-actions">
+            <button
+              v-if="selectionDirty || selectionRemoteChanged"
+              class="outline-button"
+              type="button"
+              data-share-mutation="true"
+              :disabled="mutationBlocked()"
+              @click="resetSelectionDraft"
+            >{{ SHARE_COPY.settingsResetDraft }}</button>
+            <button
+              v-if="activeLink"
+              class="share-primary"
+              type="button"
+              data-share-mutation="true"
+              :disabled="mutationBlocked() || !folderVideosLoaded"
+              @click="saveSelection"
+            >{{ SHARE_COPY.selectionSave }}</button>
+          </div>
+        </fieldset>
+      </details>
+
+      <!-- general settings (:381-556) -->
+      <details
+        ref="settingsDetails"
+        class="share-general-settings"
+        :data-share-id="share.id"
+        @toggle="onSettingsToggle"
       >
-        <legend>{{ SHARE_COPY.settingsLegend }}</legend>
-        <div class="share-form-grid">
-          <label class="share-settings-label">
-            {{ SHARE_COPY.settingsLabelField }}
-            <input v-model="settingsDraft.label" type="text" maxlength="80">
+        <summary>{{ SHARE_COPY.settingsSummary }}</summary>
+        <p v-if="!activeLink" class="share-manager-help">{{ SHARE_COPY.revokedNotice }}</p>
+        <fieldset
+          v-else
+          class="share-settings-fields"
+          data-share-mutation="true"
+          :disabled="mutationBlocked()"
+        >
+          <legend>{{ SHARE_COPY.settingsLegend }}</legend>
+          <div class="share-form-grid">
+            <label class="share-settings-label">
+              {{ SHARE_COPY.settingsLabelField }}
+              <input v-model="settingsDraft.label" type="text" maxlength="80">
+            </label>
+            <label class="share-settings-password-mode">
+              {{ SHARE_COPY.passwordModeField }}
+              <select v-model="settingsDraft.passwordMode" @change="onPasswordModeChange">
+                <option
+                  v-for="option in passwordModeOptions"
+                  :key="option.value"
+                  :value="option.value"
+                >{{ option.text }}</option>
+              </select>
+            </label>
+            <label v-show="settingsDraft.passwordMode === 'change'" class="share-settings-password">
+              {{ SHARE_COPY.passwordNewField }}
+              <input
+                ref="settingsPassword"
+                v-model="settingsDraft.password"
+                type="password"
+                minlength="8"
+                maxlength="128"
+                autocomplete="new-password"
+                data-share-secret="true"
+                :disabled="settingsDraft.passwordMode !== 'change'"
+              >
+            </label>
+            <label class="share-settings-expires">
+              {{ SHARE_COPY.expiresField }}
+              <input v-model="settingsDraft.expiresInput" type="datetime-local" step="1">
+              <small>{{ timezoneHelp }}</small>
+            </label>
+            <label class="share-settings-max-views">
+              {{ SHARE_COPY.maxViewsSettingsField }}
+              <input
+                v-model="settingsDraft.maxViewsInput"
+                type="number"
+                min="1"
+                max="1000000"
+                step="1"
+                inputmode="numeric"
+              >
+            </label>
+          </div>
+          <label class="share-settings-emails">
+            {{ SHARE_COPY.emailsSettingsField }}
+            <textarea
+              v-model="settingsDraft.allowedEmailsInput"
+              rows="2"
+              :placeholder="SHARE_COPY.emailsPlaceholder"
+            ></textarea>
           </label>
-          <label class="share-settings-password-mode">
-            {{ SHARE_COPY.passwordModeField }}
-            <select v-model="settingsDraft.passwordMode" @change="onPasswordModeChange">
-              <option
-                v-for="option in passwordModeOptions"
-                :key="option.value"
-                :value="option.value"
-              >{{ option.text }}</option>
-            </select>
+          <p class="share-manager-help">{{ SHARE_COPY.emailsSettingsHelp }}</p>
+          <p class="share-manager-help">{{ SHARE_COPY.settingsKeepHelp }}</p>
+          <p class="share-manager-help">{{ SHARE_COPY.settingsRightsHelp }}</p>
+          <p v-if="settingsComparison" class="share-manager-help share-settings-comparison">{{ settingsComparison }}</p>
+          <div class="share-settings-actions">
+            <button
+              :class="{ 'text-button': folderMode }"
+              type="button"
+              data-share-mutation="true"
+              :disabled="mutationBlocked()"
+              @click="collapseSettings"
+            >{{ SHARE_COPY.settingsClose }}</button>
+            <button
+              v-if="settingsDirty || remoteSettingsChanges.length > 0"
+              :class="{ 'outline-button': folderMode }"
+              type="button"
+              data-share-mutation="true"
+              :disabled="mutationBlocked()"
+              @click="resetSettingsDraft"
+            >{{ SHARE_COPY.settingsResetDraft }}</button>
+            <button
+              type="button"
+              class="share-primary"
+              data-share-mutation="true"
+              :disabled="mutationBlocked()"
+              @click="saveGeneral"
+            >{{ SHARE_COPY.settingsSave }}</button>
+          </div>
+          <p v-if="settingsStatus" class="share-settings-status" role="alert">{{ settingsStatus }}</p>
+        </fieldset>
+      </details>
+
+      <!-- Ask AI settings (:557-645) -->
+      <component :is="folderMode ? 'details' : 'section'" class="share-ai-settings">
+        <summary v-if="folderMode">{{ SHARE_COPY.aiTitle }}</summary>
+        <h5 v-else>{{ SHARE_COPY.aiTitle }}</h5>
+        <p v-if="!aiEditable" class="share-manager-help">{{ SHARE_COPY.aiInvalidNotice }}</p>
+        <template v-else>
+          <label class="share-ai-toggle">
+            <input v-model="aiAllow" type="checkbox" :disabled="mutationBlocked()">
+            {{ folderMode ? SHARE_COPY.folderAiAllowLabel : SHARE_COPY.aiAllowLabel }}
           </label>
-          <label v-show="settingsDraft.passwordMode === 'change'" class="share-settings-password">
-            {{ SHARE_COPY.passwordNewField }}
+          <label class="share-ai-limit">
+            {{ SHARE_COPY.aiLimitField }}
             <input
-              ref="settingsPassword"
-              v-model="settingsDraft.password"
-              type="password"
-              minlength="8"
-              maxlength="128"
-              autocomplete="new-password"
-              data-share-secret="true"
-              :disabled="settingsDraft.passwordMode !== 'change'"
-            >
-          </label>
-          <label class="share-settings-expires">
-            {{ SHARE_COPY.expiresField }}
-            <input v-model="settingsDraft.expiresInput" type="datetime-local" step="1">
-            <small>{{ timezoneHelp }}</small>
-          </label>
-          <label class="share-settings-max-views">
-            {{ SHARE_COPY.maxViewsSettingsField }}
-            <input
-              v-model="settingsDraft.maxViewsInput"
+              ref="aiLimitField"
+              v-model="aiLimitInput"
               type="number"
-              min="1"
+              min="0"
               max="1000000"
               step="1"
               inputmode="numeric"
+              :placeholder="SHARE_COPY.aiLimitPlaceholder"
+              :disabled="mutationBlocked()"
             >
           </label>
-        </div>
-        <label class="share-settings-emails">
-          {{ SHARE_COPY.emailsSettingsField }}
-          <textarea
-            v-model="settingsDraft.allowedEmailsInput"
-            rows="2"
-            :placeholder="SHARE_COPY.emailsPlaceholder"
-          ></textarea>
-        </label>
-        <p class="share-manager-help">{{ SHARE_COPY.emailsSettingsHelp }}</p>
-        <p class="share-manager-help">{{ SHARE_COPY.settingsKeepHelp }}</p>
-        <p class="share-manager-help">{{ SHARE_COPY.settingsRightsHelp }}</p>
-        <p v-if="settingsComparison" class="share-manager-help share-settings-comparison">{{ settingsComparison }}</p>
-        <div class="share-settings-actions">
-          <button
-            type="button"
-            data-share-mutation="true"
-            :disabled="mutationBlocked()"
-            @click="collapseSettings"
-          >{{ SHARE_COPY.settingsClose }}</button>
-          <button
-            v-if="settingsDirty || remoteSettingsChanges.length > 0"
-            type="button"
-            data-share-mutation="true"
-            :disabled="mutationBlocked()"
-            @click="resetSettingsDraft"
-          >{{ SHARE_COPY.settingsResetDraft }}</button>
-          <button
-            type="button"
-            class="share-primary"
-            data-share-mutation="true"
-            :disabled="mutationBlocked()"
-            @click="saveGeneral"
-          >{{ SHARE_COPY.settingsSave }}</button>
-        </div>
-        <p v-if="settingsStatus" class="share-settings-status" role="alert">{{ settingsStatus }}</p>
-      </fieldset>
-    </details>
+          <p class="share-manager-help">{{ aiUsageText }}</p>
+          <p class="share-manager-help">{{ SHARE_COPY.aiHelp }}</p>
+          <p v-if="aiComparison" class="share-manager-help share-settings-comparison">{{ aiComparison }}</p>
+          <div class="share-ai-actions">
+            <button
+              v-if="aiDirty || remoteAiChanges.length > 0"
+              :class="{ 'outline-button': folderMode }"
+              type="button"
+              data-share-mutation="true"
+              :disabled="mutationBlocked()"
+              @click="resetAiDraft"
+            >{{ SHARE_COPY.settingsResetDraft }}</button>
+            <button
+              type="button"
+              class="share-ai-save"
+              :class="{ 'share-primary': folderMode }"
+              data-share-mutation="true"
+              :disabled="mutationBlocked()"
+              @click="saveAi"
+            >{{ SHARE_COPY.aiSave }}</button>
+          </div>
+          <p v-if="aiStatus" class="share-manager-help share-ai-status" role="status" aria-live="polite">{{ aiStatus }}</p>
+        </template>
+      </component>
 
-    <!-- Ask AI settings (:557-645) -->
-    <section class="share-ai-settings">
-      <h5>{{ SHARE_COPY.aiTitle }}</h5>
-      <p v-if="!aiEditable" class="share-manager-help">{{ SHARE_COPY.aiInvalidNotice }}</p>
-      <template v-else>
-        <label class="share-ai-toggle">
-          <input v-model="aiAllow" type="checkbox" :disabled="mutationBlocked()">
-          {{ SHARE_COPY.aiAllowLabel }}
-        </label>
-        <label class="share-ai-limit">
-          {{ SHARE_COPY.aiLimitField }}
+      <!-- link facts and viewing statistics (:275-316) -->
+      <component :is="folderMode ? 'details' : 'div'" class="share-statistics">
+        <summary v-if="folderMode">{{ SHARE_COPY.folderStatsSummary }}</summary>
+        <dl class="share-link-facts">
+          <dt>{{ SHARE_COPY.factViews }}</dt><dd>{{ viewsText }}</dd>
+          <template v-if="folderMode">
+            <dt>{{ SHARE_COPY.factShareId }}</dt><dd>{{ share.id }}</dd>
+          </template>
+          <dt>{{ SHARE_COPY.factCreated }}</dt><dd>{{ formatDate(share.createdAt) }}</dd>
+          <dt>{{ SHARE_COPY.factExpires }}</dt><dd>{{ share.expiresAt ? formatDate(share.expiresAt) : SHARE_COPY.noLimit }}</dd>
+          <dt>{{ SHARE_COPY.factLastView }}</dt><dd>{{ share.lastViewAt ? formatDate(share.lastViewAt) : SHARE_COPY.noViewsYet }}</dd>
+          <dt>{{ SHARE_COPY.factPassword }}</dt><dd>{{ share.passwordProtected ? SHARE_COPY.passwordSet : SHARE_COPY.passwordUnset }}</dd>
+          <dt>{{ SHARE_COPY.factEmails }}</dt><dd>{{ emailsFact }}</dd>
+          <dt>{{ SHARE_COPY.factAi }}</dt><dd>{{ aiFact }}</dd>
+          <template v-if="share.revokedAt">
+            <dt>{{ SHARE_COPY.factRevoked }}</dt><dd>{{ formatDate(share.revokedAt) }}</dd>
+          </template>
+        </dl>
+        <component :is="folderMode ? 'div' : 'details'" class="share-view-stats">
+          <summary v-if="!folderMode">{{ SHARE_COPY.statsSummary }}</summary>
+          <p class="share-manager-help">{{ SHARE_COPY.statsHelp }}</p>
+          <h5>{{ SHARE_COPY.dailyTitle }}</h5>
+          <ul v-if="dailyRows.length" class="share-daily-views">
+            <li v-for="row in dailyRows" :key="row">{{ row }}</li>
+          </ul>
+          <p v-else class="share-manager-help">{{ SHARE_COPY.dailyEmpty }}</p>
+          <h5>{{ SHARE_COPY.recentTitle }}</h5>
+          <ul v-if="recentRows.length" class="share-recent-views">
+            <li v-for="(row, index) in recentRows" :key="index">{{ row }}</li>
+          </ul>
+          <p v-else class="share-manager-help">{{ SHARE_COPY.recentEmpty }}</p>
+        </component>
+      </component>
+
+      <!-- change history + notifications (:797-851) -->
+      <details v-if="folderMode" class="folder-share-changes">
+        <summary>{{ SHARE_COPY.changesSummary }}</summary>
+        <p>{{ changesCountsText }}</p>
+        <p>{{ SHARE_COPY.changesHelp }}</p>
+        <template v-if="share.changeHistory.length">
+          <div v-for="change in share.changeHistory" :key="change.id" class="folder-share-change">
+            <label class="folder-share-choice">
+              <input
+                type="checkbox"
+                data-share-mutation="true"
+                :checked="notifyChecked.has(change.id)"
+                :disabled="mutationBlocked()"
+                @change="onChangeToggle(change.id, $event)"
+              >
+              <span>{{ changeRowText(change) }}</span>
+            </label>
+            <p
+              v-for="(delivery, index) in change.deliveries"
+              :key="index"
+              class="share-manager-help"
+            >{{ delivery.recipient }}：{{ shareDeliveryLabel(delivery.status) }}</p>
+          </div>
+        </template>
+        <p v-else>{{ SHARE_COPY.changesEmpty }}</p>
+        <label class="share-notify-recipients">
+          {{ SHARE_COPY.notifyRecipientsField }}
           <input
-            ref="aiLimitField"
-            v-model="aiLimitInput"
-            type="number"
-            min="0"
-            max="1000000"
-            step="1"
-            inputmode="numeric"
-            :placeholder="SHARE_COPY.aiLimitPlaceholder"
-            :disabled="mutationBlocked()"
+            v-model="recipientsInput"
+            type="text"
+            :placeholder="SHARE_COPY.notifyRecipientsPlaceholder"
+            :disabled="!emailAvailable || mutationBlocked()"
           >
         </label>
-        <p class="share-manager-help">{{ aiUsageText }}</p>
-        <p class="share-manager-help">{{ SHARE_COPY.aiHelp }}</p>
-        <p v-if="aiComparison" class="share-manager-help share-settings-comparison">{{ aiComparison }}</p>
-        <div class="share-ai-actions">
-          <button
-            v-if="aiDirty || remoteAiChanges.length > 0"
-            type="button"
-            data-share-mutation="true"
-            :disabled="mutationBlocked()"
-            @click="resetAiDraft"
-          >{{ SHARE_COPY.settingsResetDraft }}</button>
-          <button
-            type="button"
-            class="share-ai-save"
-            data-share-mutation="true"
-            :disabled="mutationBlocked()"
-            @click="saveAi"
-          >{{ SHARE_COPY.aiSave }}</button>
-        </div>
-        <p v-if="aiStatus" class="share-manager-help share-ai-status" role="status" aria-live="polite">{{ aiStatus }}</p>
-      </template>
-    </section>
-
-    <!-- facts (:275-302) -->
-    <dl class="share-link-facts">
-      <dt>{{ SHARE_COPY.factViews }}</dt><dd>{{ viewsText }}</dd>
-      <template v-if="folderMode">
-        <dt>{{ SHARE_COPY.factShareId }}</dt><dd>{{ share.id }}</dd>
-      </template>
-      <dt>{{ SHARE_COPY.factCreated }}</dt><dd>{{ formatDate(share.createdAt) }}</dd>
-      <dt>{{ SHARE_COPY.factExpires }}</dt><dd>{{ share.expiresAt ? formatDate(share.expiresAt) : SHARE_COPY.noLimit }}</dd>
-      <dt>{{ SHARE_COPY.factLastView }}</dt><dd>{{ share.lastViewAt ? formatDate(share.lastViewAt) : SHARE_COPY.noViewsYet }}</dd>
-      <dt>{{ SHARE_COPY.factPassword }}</dt><dd>{{ share.passwordProtected ? SHARE_COPY.passwordSet : SHARE_COPY.passwordUnset }}</dd>
-      <dt>{{ SHARE_COPY.factEmails }}</dt><dd>{{ emailsFact }}</dd>
-      <dt>{{ SHARE_COPY.factAi }}</dt><dd>{{ aiFact }}</dd>
-      <template v-if="share.revokedAt">
-        <dt>{{ SHARE_COPY.factRevoked }}</dt><dd>{{ formatDate(share.revokedAt) }}</dd>
-      </template>
-    </dl>
-
-    <!-- view statistics (:303-316) -->
-    <details class="share-view-stats">
-      <summary>{{ SHARE_COPY.statsSummary }}</summary>
-      <p class="share-manager-help">{{ SHARE_COPY.statsHelp }}</p>
-      <h5>{{ SHARE_COPY.dailyTitle }}</h5>
-      <ul v-if="dailyRows.length" class="share-daily-views">
-        <li v-for="row in dailyRows" :key="row">{{ row }}</li>
-      </ul>
-      <p v-else class="share-manager-help">{{ SHARE_COPY.dailyEmpty }}</p>
-      <h5>{{ SHARE_COPY.recentTitle }}</h5>
-      <ul v-if="recentRows.length" class="share-recent-views">
-        <li v-for="(row, index) in recentRows" :key="index">{{ row }}</li>
-      </ul>
-      <p v-else class="share-manager-help">{{ SHARE_COPY.recentEmpty }}</p>
-    </details>
-
-    <!-- folder selection editor (:763-795) -->
-    <fieldset
-      v-if="folderMode"
-      class="folder-share-editor"
-      :disabled="!activeLink || mutationBlocked() || !folderVideosLoaded"
-    >
-      <legend>{{ SHARE_COPY.selectionLegend }}</legend>
-      <FolderVideoPicker
-        v-model="selectionDraft"
-        :videos="videos"
-        :disabled="!activeLink || mutationBlocked() || !folderVideosLoaded"
-        :group-label="SHARE_COPY.pickerListLabel"
-      />
-      <p v-if="selectionRemoteChanged" class="share-manager-help share-settings-comparison">
-        {{ SHARE_COPY.settingsChangedElsewhere(SHARE_COPY.selectionLegend) }}
-      </p>
-      <div class="share-selection-actions">
+        <p v-if="!emailAvailable" class="share-manager-help">{{ SHARE_COPY.emailUnavailable }}</p>
         <button
-          v-if="selectionDirty || selectionRemoteChanged"
+          class="outline-button"
           type="button"
           data-share-mutation="true"
-          :disabled="mutationBlocked()"
-          @click="resetSelectionDraft"
-        >{{ SHARE_COPY.settingsResetDraft }}</button>
-        <button
-          v-if="activeLink"
-          type="button"
-          data-share-mutation="true"
-          :disabled="mutationBlocked() || !folderVideosLoaded"
-          @click="saveSelection"
-        >{{ SHARE_COPY.selectionSave }}</button>
-      </div>
-    </fieldset>
+          data-share-email-required="true"
+          :disabled="mutationBlocked() || !emailAvailable"
+          @click="sendNotification"
+        >{{ SHARE_COPY.notifySend }}</button>
+      </details>
 
-    <!-- change history + notifications (:797-851) -->
-    <details v-if="folderMode" class="folder-share-changes">
-      <summary>{{ SHARE_COPY.changesSummary }}</summary>
-      <p>{{ changesCountsText }}</p>
-      <p>{{ SHARE_COPY.changesHelp }}</p>
-      <template v-if="share.changeHistory.length">
-        <div v-for="change in share.changeHistory" :key="change.id" class="folder-share-change">
-          <label class="folder-share-choice">
-            <input
-              type="checkbox"
+      <!-- actions (:318-355) -->
+      <component :is="folderMode ? 'details' : 'div'" ref="dangerSection" class="share-danger-zone">
+        <summary v-if="folderMode">{{ SHARE_COPY.folderDangerSummary }}</summary>
+        <div class="share-link-actions">
+          <template v-if="confirmAction === ''">
+            <button
+              v-if="activeLink"
+              type="button"
+              class="share-danger"
               data-share-mutation="true"
-              :checked="notifyChecked.has(change.id)"
               :disabled="mutationBlocked()"
-              @change="onChangeToggle(change.id, $event)"
-            >
-            <span>{{ changeRowText(change) }}</span>
-          </label>
-          <p
-            v-for="(delivery, index) in change.deliveries"
-            :key="index"
-            class="share-manager-help"
-          >{{ delivery.recipient }}：{{ shareDeliveryLabel(delivery.status) }}</p>
+              @click="requestConfirmation('revoke')"
+            >{{ SHARE_COPY.revokeButton }}</button>
+            <button
+              type="button"
+              class="share-danger"
+              data-share-mutation="true"
+              :disabled="mutationBlocked()"
+              @click="requestConfirmation('delete')"
+            >{{ SHARE_COPY.deleteButton }}</button>
+          </template>
+          <template v-else-if="confirmAction === 'revoke'">
+            <p>{{ SHARE_COPY.revokeConfirm }}</p>
+            <button
+              class="share-keep-link"
+              :class="{ 'outline-button': folderMode }"
+              type="button"
+              data-share-mutation="true"
+              :disabled="mutationBlocked()"
+              @click="clearConfirmation"
+            >{{ SHARE_COPY.keepLink }}</button>
+            <button
+              type="button"
+              class="share-danger"
+              data-share-mutation="true"
+              :disabled="mutationBlocked()"
+              @click="confirmRevoke"
+            >{{ SHARE_COPY.revokeConfirmButton }}</button>
+          </template>
+          <template v-else>
+            <p>{{ deleteWarning }}</p>
+            <button
+              class="share-keep-link"
+              :class="{ 'outline-button': folderMode }"
+              type="button"
+              data-share-mutation="true"
+              :disabled="mutationBlocked()"
+              @click="clearConfirmation"
+            >{{ SHARE_COPY.keepLink }}</button>
+            <button
+              type="button"
+              class="share-danger"
+              data-share-mutation="true"
+              :disabled="mutationBlocked()"
+              @click="confirmDelete"
+            >{{ SHARE_COPY.deleteConfirmButton }}</button>
+          </template>
         </div>
-      </template>
-      <p v-else>{{ SHARE_COPY.changesEmpty }}</p>
-      <label class="share-notify-recipients">
-        {{ SHARE_COPY.notifyRecipientsField }}
-        <input
-          v-model="recipientsInput"
-          type="text"
-          :placeholder="SHARE_COPY.notifyRecipientsPlaceholder"
-          :disabled="!emailAvailable || mutationBlocked()"
-        >
-      </label>
-      <button
-        type="button"
-        data-share-mutation="true"
-        data-share-email-required="true"
-        :disabled="mutationBlocked() || !emailAvailable"
-        @click="sendNotification"
-      >{{ SHARE_COPY.notifySend }}</button>
-    </details>
-
-    <!-- actions (:318-355) -->
-    <div class="share-link-actions">
-      <template v-if="confirmAction === ''">
-        <button
-          v-if="activeLink"
-          type="button"
-          class="share-danger"
-          data-share-mutation="true"
-          :disabled="mutationBlocked()"
-          @click="confirmAction = 'revoke'"
-        >{{ SHARE_COPY.revokeButton }}</button>
-        <button
-          type="button"
-          class="share-danger"
-          data-share-mutation="true"
-          :disabled="mutationBlocked()"
-          @click="confirmAction = 'delete'"
-        >{{ SHARE_COPY.deleteButton }}</button>
-      </template>
-      <template v-else-if="confirmAction === 'revoke'">
-        <p>{{ SHARE_COPY.revokeConfirm }}</p>
-        <button
-          type="button"
-          data-share-mutation="true"
-          :disabled="mutationBlocked()"
-          @click="confirmAction = ''"
-        >{{ SHARE_COPY.keepLink }}</button>
-        <button
-          type="button"
-          class="share-danger"
-          data-share-mutation="true"
-          :disabled="mutationBlocked()"
-          @click="confirmRevoke"
-        >{{ SHARE_COPY.revokeConfirmButton }}</button>
-      </template>
-      <template v-else>
-        <p>{{ deleteWarning }}</p>
-        <button
-          type="button"
-          data-share-mutation="true"
-          :disabled="mutationBlocked()"
-          @click="confirmAction = ''"
-        >{{ SHARE_COPY.keepLink }}</button>
-        <button
-          type="button"
-          class="share-danger"
-          data-share-mutation="true"
-          :disabled="mutationBlocked()"
-          @click="confirmDelete"
-        >{{ SHARE_COPY.deleteConfirmButton }}</button>
-      </template>
-    </div>
+      </component>
+    </template>
   </article>
 </template>

@@ -420,7 +420,7 @@ func (s *Store) ListJobs(ctx context.Context, activeOnly bool, owner *string) ([
 		clauses = append(clauses, "j.owner = ?")
 		args = append(args, *owner)
 	}
-	statement := "SELECT j.*, v.title AS video_title FROM processing_jobs j " +
+	statement := "SELECT j.*, v.title AS video_title, v.translated_title AS video_translated_title FROM processing_jobs j " +
 		"JOIN videos v ON v.id = j.video_id"
 	if len(clauses) > 0 {
 		statement += " WHERE " + strings.Join(clauses, " AND ")
