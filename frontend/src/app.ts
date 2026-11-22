@@ -103,6 +103,7 @@ interface AppTranslationCue {
   start_ms: number;
   end_ms: number;
   text: string;
+  source_text?: string;
   source_segment_ids?: Array<string | number>;
   source_word_ranges?: AppWordRange[];
 }
@@ -305,6 +306,7 @@ interface AppTranslationCueMutation {
 }
 
 interface AppTranslationCueResponse {
+  segments?: AppSegment[];
   translation_cues?: AppTranslationCue[];
   revision?: number;
 }
@@ -315,6 +317,7 @@ interface AppTranscriptImportResult {
 
 interface AppTranscriptSaveResponse {
   segment: AppSegment;
+  segments?: AppSegment[];
   translation_cues?: AppTranslationCue[];
   revision?: number;
 }
@@ -337,6 +340,7 @@ interface AppTranslationPreview {
 
 interface AppTranslationPreviewResponse {
   preview: AppTranslationPreview;
+  comparison_items?: AppTranslationPreviewItem[];
 }
 
 interface AppChatSource {
@@ -1039,10 +1043,11 @@ function activeTranslationCues() {
   return Array.isArray(state.video?.translation_cues) ? state.video.translation_cues : [];
 }
 
-function setTranslationCues(cues: AppTranslationCue[] | null | undefined, revision: number | null | undefined = null) {
+function setTranslationCues(cues: AppTranslationCue[] | null | undefined, revision: number | null | undefined = null, segments?: AppSegment[]) {
   if (!state.video || !Array.isArray(cues)) return;
   state.video = {
     ...state.video,
+    segments: segments ?? state.video.segments,
     translation_cues: cues,
     ...(typeof revision === "number" ? { current_subtitle_revision: revision } : {}),
   };
@@ -2883,7 +2888,7 @@ function subtitleCueMutation(path: string, body: AppTranslationCueMutation, mess
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   }).then((result) => {
     if (state.video?.id !== videoId) return;
-    setTranslationCues(result.translation_cues || [], result.revision);
+    setTranslationCues(result.translation_cues || [], result.revision, result.segments);
     notify(message);
   }).catch((error: unknown) => notify((error as Error).message));
 }
@@ -3036,7 +3041,7 @@ function renderTranslationCues(query = "") {
           });
           if (state.video?.id !== videoId) return;
           state.editingTranslationCueId = null;
-          setTranslationCues(result.translation_cues || [], result.revision);
+          setTranslationCues(result.translation_cues || [], result.revision, result.segments);
           notify("譯文字幕已儲存");
         } catch (error: unknown) { notify((error as Error).message); save.disabled = false; }
       });
@@ -3226,8 +3231,12 @@ function renderTranscript() {
             body: JSON.stringify(body),
           });
           if (state.video?.id !== videoId) return;
-          const position = state.video!.segments.findIndex((item: AppSegment) => item.id === segment.id);
-          if (position >= 0) state.video.segments[position] = result.segment;
+          if (Array.isArray(result.segments)) {
+            state.video.segments = result.segments;
+          } else {
+            const position = state.video.segments.findIndex((item) => item.id === segment.id);
+            if (position >= 0) state.video.segments[position] = result.segment;
+          }
           if (Array.isArray(result.translation_cues)) state.video.translation_cues = result.translation_cues;
           if (typeof result.revision === "number") state.video.current_subtitle_revision = result.revision;
           state.editingSegmentId = null;
@@ -3455,11 +3464,12 @@ async function runTranslation(opener: Event | EventTarget | null = $<HTMLButtonE
   }
 }
 
-function renderTranslationPreview(preview: AppTranslationPreview) {
+function renderTranslationPreview(preview: AppTranslationPreview, comparisonItems?: AppTranslationPreviewItem[]) {
+  const items = comparisonItems ?? preview.items ?? [];
   state.translationPreview = preview;
   const list = $<HTMLDivElement>("#translationPreviewList");
   list.replaceChildren();
-  (preview.items || []).forEach((item: AppTranslationPreviewItem) => {
+  items.forEach((item) => {
     const row = document.createElement("div");
     row.className = "translation-preview-row";
     row.setAttribute("role", "listitem");
@@ -3489,8 +3499,8 @@ function renderTranslationPreview(preview: AppTranslationPreview) {
   const status = $<HTMLParagraphElement>("#translationPreviewStatus");
   status.textContent = preview.stale
     ? `這份候選是根據字幕修訂 r${preview.base_revision} 產生；目前字幕已更新，為保護新修改，不能套用。`
-    : `候選根據字幕修訂 r${preview.base_revision} 產生，共 ${preview.items?.length || 0} 段。檢視完成後可套用，套用會保留目前字幕版本。`;
-  $<HTMLButtonElement>("#applyTranslationPreviewButton").disabled = Boolean(preview.stale) || !(preview.items || []).length;
+    : `候選根據字幕修訂 r${preview.base_revision} 產生，共 ${items.length} 段。檢視完成後可套用，套用會保留目前字幕版本。`;
+  $<HTMLButtonElement>("#applyTranslationPreviewButton").disabled = Boolean(preview.stale) || !items.length;
   openDialogById("#translationPreviewDialog", state.translationPreviewOpener || $<HTMLButtonElement>("#translateButton"));
 }
 
@@ -3501,7 +3511,7 @@ async function openTranslationPreview(videoId: string, previewId: string, force 
   try {
     const result = await request<AppTranslationPreviewResponse>(`/api/videos/${videoId}/translation-previews/${previewId}`);
     if (state.video?.id !== videoId) return;
-    renderTranslationPreview(result.preview);
+    renderTranslationPreview(result.preview, result.comparison_items);
   } catch (error: unknown) {
     state.openedTranslationPreviewIds.delete(key);
     notify(`候選翻譯無法載入：${(error as Error).message}`);
@@ -3524,7 +3534,7 @@ async function applyTranslationPreview() {
     $<HTMLParagraphElement>("#translationPreviewStatus").textContent = (error as Error).message;
     try {
       const result = await request<AppTranslationPreviewResponse>(`/api/videos/${preview.video_id}/translation-previews/${preview.id}`);
-      renderTranslationPreview(result.preview);
+      renderTranslationPreview(result.preview, result.comparison_items);
     } catch { /* Keep the actionable apply error in the open dialog. */ }
   } finally {
     if (state.translationPreview && !state.translationPreview.stale) button.disabled = false;

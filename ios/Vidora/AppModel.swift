@@ -172,7 +172,7 @@ final class AppModel {
         client = APIClient(baseURL: serverURL, sessionToken: nil)
     }
 
-    /// A 401 anywhere means the 8-hour session ended or was revoked.
+    /// A 401 ends the app's current sign-in session.
     func expireSession() {
         guard authEnabled, phase != .signedOut else { return }
         dropSession()

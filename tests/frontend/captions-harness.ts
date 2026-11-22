@@ -60,6 +60,7 @@ interface CaptionsHarnessTranslationCue {
   start_ms: number;
   end_ms: number;
   text: string;
+  source_text?: string;
   source_segment_ids?: Array<string | number>;
 }
 interface CaptionsHarnessLayoutEntry {
@@ -923,6 +924,37 @@ await check("native long tokens wrap and page without dropping text", async () =
   const spaced = [...view.engine.nativePayload().matchAll(/<c.source>([\s\S]*?)<\/c>/g)].map((match) => match[1]);
   assert.ok(spaced.length > parts.length, "letter spacing is included in the native width budget");
   assert.equal(spaced.join("").replace(/\n/g, ""), text);
+  view.engine.destroy();
+});
+
+await check("grouped subtitles share one playback interval in both languages", () => {
+  const env = environment();
+  const data = captionData();
+  data.mode = "bilingual";
+  data.duration_ms = 2000;
+  data.segments = [
+    { id: 1, start_ms: 0, end_ms: 400, source_text: "Windows" },
+    { id: 2, start_ms: 500, end_ms: 2000, source_text: "versus Mac." },
+  ];
+  data.translation_cues = [{
+    id: 4, start_ms: 0, end_ms: 2000, text: "Windows 和 Mac 對決",
+    source_text: "Windows versus Mac.",
+  }];
+  const view = env.create(data);
+  view.engine.apply();
+  for (const time of [100, 450, 1000]) {
+    const snapshot = view.engine.snapshot(time);
+    assert.deepEqual(plain(snapshot.sourceLines), ["Windows versus Mac."]);
+    assert.deepEqual(plain(snapshot.translatedLines), ["Windows 和 Mac 對決"]);
+  }
+  const bilingual = view.engine.nativePayload();
+  assert.equal([...bilingual.matchAll(/<c.translation>/g)].length, 1);
+  assert.equal([...bilingual.matchAll(/<c.source>/g)].length, 1);
+  data.mode = "original";
+  assert.deepEqual(plain(view.engine.snapshot(100).sourceLines), ["Windows"]);
+  assert.deepEqual(plain(view.engine.snapshot(450).sourceLines), []);
+  assert.deepEqual(plain(view.engine.snapshot(1000).sourceLines), ["versus Mac."]);
+  assert.match(view.engine.nativePayload(), /00:00:00.500 --> 00:00:02.000/);
   view.engine.destroy();
 });
 

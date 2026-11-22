@@ -48,6 +48,10 @@ func FormatTimestamp(ms int64, srt bool) string {
 // Export renders one subtitle document as "vtt", "srt" or "ass"; the caption
 // style settings feed the ASS style line only.
 func Export(segments []map[string]any, format, language string, translationCues []map[string]any, style map[string]any) string {
+	if language != "original" {
+		budget := BudgetFromSettings(style)
+		segments, translationCues = mergeTranslationGroups(segments, translationCues, &budget)
+	}
 	if strings.ToLower(format) == "ass" {
 		return exportAss(segments, language, style, translationCues)
 	}

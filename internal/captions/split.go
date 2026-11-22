@@ -43,6 +43,14 @@ const syntheticCutSpanMS = 3_600_000
 // can reach the output without inventing alignment that was never there.
 func SentenceSplit(segments, translationCues []map[string]any, budget SplitBudget) ([]map[string]any, []map[string]any) {
 	translationWidth := budget.translation()
+	groupSources := make(map[int]bool)
+	groupCues := make(map[int]bool)
+	for _, group := range TranslationGroups(segments, translationCues) {
+		groupCues[group.CueIndex] = true
+		for index := group.SourceStart; index < group.SourceEnd; index++ {
+			groupSources[index] = true
+		}
+	}
 	working := make([]map[string]any, len(segments))
 	for index, segment := range segments {
 		working[index] = cloneMap(segment)
@@ -56,6 +64,10 @@ func SentenceSplit(segments, translationCues []map[string]any, budget SplitBudge
 	changed := false
 	needsRebuild := make([]bool, len(working))
 	for index, segment := range working {
+		if groupSources[index] {
+			runs[index] = []map[string]any{segment}
+			continue
+		}
 		start, end := boundsOf(segment)
 		healthy := end > start && start >= 0
 		candidate := segment
@@ -94,6 +106,11 @@ func SentenceSplit(segments, translationCues []map[string]any, budget SplitBudge
 	orphans := make(map[int]bool, len(translationCues))
 	cueHealthy := make([]bool, len(translationCues))
 	for index, cue := range translationCues {
+		if groupCues[index] {
+			cueCuts[index] = []map[string]any{cue}
+			cueHealthy[index] = true
+			continue
+		}
 		cueCuts[index] = splitLoneCue(cue, translationWidth)
 		if len(cueCuts[index]) > 1 {
 			changed = true
@@ -120,6 +137,9 @@ func SentenceSplit(segments, translationCues []map[string]any, budget SplitBudge
 	// reaches the output.
 	cueTableExpected := len(translationCues) > 0
 	for original, run := range runs {
+		if groupSources[original] {
+			continue
+		}
 		if len(run) > 1 {
 			needsRebuild[original] = true
 		}

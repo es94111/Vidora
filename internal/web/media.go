@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/es94111/vidora/internal/captions"
 	"github.com/es94111/vidora/internal/media"
 )
 
@@ -379,7 +380,7 @@ func (s *Server) apiVideoItem(w http.ResponseWriter, r *http.Request, videoID st
 	}
 	payload["segments"] = segments
 	if len(cues) > 0 {
-		payload["translation_cues"] = cues
+		payload["translation_cues"] = captions.WithGroupedSourceText(segments, cues)
 	}
 	payload["exports"] = []any{}
 	if textOf(video["media_key"]) != "" {

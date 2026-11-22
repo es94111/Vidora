@@ -181,6 +181,15 @@ func (s *SignIn) ExchangeIdentity(ctx context.Context, code string, device store
 // ExchangeCode completes a sign-in: the account must already be admitted, so a
 // new Google account cannot register through the callback.
 func (s *SignIn) ExchangeCode(ctx context.Context, code string, device store.DeviceSignals, ipAddress string) (string, error) {
+	return s.exchangeCode(ctx, code, device, ipAddress, SessionTTL)
+}
+
+// ExchangeCodeForMobile signs in through the app's validated Google callback.
+func (s *SignIn) ExchangeCodeForMobile(ctx context.Context, code string, device store.DeviceSignals, ipAddress string) (string, error) {
+	return s.exchangeCode(ctx, code, device, ipAddress, MobileSessionTTL)
+}
+
+func (s *SignIn) exchangeCode(ctx context.Context, code string, device store.DeviceSignals, ipAddress string, lifetime time.Duration) (string, error) {
 	identity, err := s.ExchangeIdentity(ctx, code, device, ipAddress)
 	if err != nil {
 		return "", err
@@ -198,7 +207,7 @@ func (s *SignIn) ExchangeCode(ctx context.Context, code string, device store.Dev
 	// Record the event before the cookie exists so the brand-new session does not
 	// make this browser look like a device the account already knows.
 	s.recordActivity(ctx, account.StatusSuccess, identity.Email, "", ipAddress, device)
-	return s.manager.CreateSession(ctx, identity.Email, identity.Subject, device.UserAgent, ipAddress), nil
+	return s.manager.createSession(ctx, identity.Email, identity.Subject, device.UserAgent, ipAddress, lifetime), nil
 }
 
 // SignInMember starts a session for an identity proven on a share page. A share

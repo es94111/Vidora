@@ -853,6 +853,45 @@ func TestShareCaptionsSplitParagraphCues(t *testing.T) {
 	}
 }
 
+func TestSharedGroupedCaptionsKeepTheBilingualSentenceTogether(t *testing.T) {
+	fixture := newShareServer(t)
+	videoID := fixture.seedVideo()
+	owner := shareTestOwner
+	start, end := int64(280), int64(2040)
+	const translated = "Windows 和 Mac 對決"
+	if _, err := fixture.store.ReplaceSegments(context.Background(), videoID, []map[string]any{
+		{"id": "first", "start_ms": start, "end_ms": 640, "source_text": "Windows", "translated_text": translated},
+		{"id": "second", "start_ms": 640, "end_ms": end, "source_text": "versus Mac."},
+	}, &owner, []store.TranslationCueInput{{
+		StartMs: &start, EndMs: &end, Text: translated, SourceSegmentIDs: []string{"first", "second"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	token := fixture.shareLink(share.VideoScope(videoID), map[string]any{})
+	opened := fixture.do(http.MethodPost, "/s/"+token+"/open", "{}", nil)
+	cookies := map[string]string{}
+	for _, cookie := range opened.Result().Cookies() {
+		cookies[cookie.Name] = cookie.Value
+	}
+	if opened.Code != http.StatusOK || cookies[share.ViewCookie] == "" {
+		t.Fatalf("open returned %d: %s", opened.Code, opened.Body)
+	}
+	view := fixture.do(http.MethodGet, "/s/"+token+"/view", "", cookies)
+	if view.Code != http.StatusOK {
+		t.Fatalf("view returned %d: %s", view.Code, view.Body)
+	}
+	payload := decodeJSON(t, view)["view"].(map[string]any)["captions"].(map[string]any)
+	cues := mapsOf(payload["translation_cues"].([]any))
+	if len(cues) != 1 || cues[0]["source_text"] != "Windows versus Mac." || cues[0]["source_segment_ids"] != nil {
+		t.Fatalf("shared grouped cue = %+v", cues)
+	}
+	track := fixture.do(http.MethodGet, "/s/"+token+"/captions/bilingual.vtt", "", cookies)
+	if track.Code != http.StatusOK ||
+		!strings.Contains(track.Body.String(), "00:00:00.280 --> 00:00:02.040\nWindows versus Mac.\n"+translated) {
+		t.Fatalf("bilingual share track returned %d: %s", track.Code, track.Body)
+	}
+}
+
 // TestShareCaptionsFollowCaptionBudget pins that the guest caption track is
 // cut to the owner's caption budget — one 16-character line by default — like
 // every owner download.

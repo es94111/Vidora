@@ -28,6 +28,8 @@ const (
 	MobileLoginTTL = 10 * time.Minute
 	// MobileCodeTTL bounds how long a minted exchange code can be traded.
 	MobileCodeTTL = 2 * time.Minute
+	// MobileSessionTTL is the fixed lifetime of the signed-in app session.
+	MobileSessionTTL = 30 * 24 * time.Hour
 )
 
 // ErrMobileCode is the single answer for every failed exchange, so a caller

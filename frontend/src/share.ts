@@ -232,6 +232,7 @@ interface ShareCaptionCue {
   start_ms: number;
   end_ms: number;
   text?: string | null;
+  source_text?: string | null;
 }
 interface ShareCaptionSettings {
   [key: string]: ShareCaptionValue | null | undefined;

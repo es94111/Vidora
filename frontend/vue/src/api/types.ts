@@ -248,13 +248,14 @@ function decodeTranslationPreviewItem(value: unknown): TranslationPreviewItemInf
 
 /** Legacy AppTranslationPreviewResponse `{ preview }` (app.ts:338-340). */
 export function decodeTranslationPreview(value: unknown): TranslationPreviewInfo | null {
-  const raw = isRecord(value) && isRecord(value.preview) ? value.preview : null;
-  if (!raw) return null;
+  if (!isRecord(value) || !isRecord(value.preview)) return null;
+  const raw = value.preview;
   const id = readNonEmptyString(raw.id);
   const videoId = readNonEmptyString(raw.video_id);
   if (!id || !videoId) return null;
-  const items = Array.isArray(raw.items)
-    ? raw.items.map(decodeTranslationPreviewItem).filter((item): item is TranslationPreviewItemInfo => item !== null)
+  const rows = Array.isArray(value.comparison_items) ? value.comparison_items : raw.items;
+  const items = Array.isArray(rows)
+    ? rows.map(decodeTranslationPreviewItem).filter((item): item is TranslationPreviewItemInfo => item !== null)
     : [];
   return {
     id,
@@ -432,6 +433,7 @@ export interface TranslationCueInfo {
   startMs: number;
   endMs: number;
   text: string;
+  sourceText?: string;
   sourceSegmentIds: string[];
   sourceWordRanges: WordRangeInfo[];
 }
@@ -527,6 +529,7 @@ export interface TranscriptImportResultInfo {
 /** AppTranscriptSaveResponse (app.ts:316-320). */
 export interface TranscriptSaveResultInfo {
   segment: SubtitleSegmentInfo;
+  segments?: SubtitleSegmentInfo[];
   translationCues: TranslationCueInfo[] | null;
   revision: number | null;
 }
@@ -541,6 +544,7 @@ export interface TranslationCueMutation {
 
 /** AppTranslationCueResponse (app.ts:307-310). */
 export interface TranslationCueResultInfo {
+  segments?: SubtitleSegmentInfo[];
   translationCues: TranslationCueInfo[] | null;
   revision: number | null;
 }
@@ -902,11 +906,13 @@ export function decodeTranslationCue(value: unknown): TranslationCueInfo | null 
       });
     }
   }
+  const sourceText = readOptionalString(value.source_text);
   return {
     id,
     startMs: readMillis(value.start_ms),
     endMs: readMillis(value.end_ms),
     text: readString(value.text),
+    ...(sourceText ? { sourceText } : {}),
     sourceSegmentIds,
     sourceWordRanges,
   };
@@ -1046,6 +1052,7 @@ export function decodeTranscriptSaveResult(value: unknown): TranscriptSaveResult
   if (!segment) return null;
   return {
     segment,
+    ...(Array.isArray(value.segments) ? { segments: decodeSubtitleSegments(value.segments) } : {}),
     translationCues: Array.isArray(value.translation_cues) ? decodeTranslationCues(value.translation_cues) : null,
     revision: readFiniteNumber(value.revision),
   };
@@ -1054,6 +1061,7 @@ export function decodeTranscriptSaveResult(value: unknown): TranscriptSaveResult
 export function decodeTranslationCueResult(value: unknown): TranslationCueResultInfo | null {
   if (!isRecord(value)) return null;
   return {
+    ...(Array.isArray(value.segments) ? { segments: decodeSubtitleSegments(value.segments) } : {}),
     translationCues: Array.isArray(value.translation_cues) ? decodeTranslationCues(value.translation_cues) : null,
     revision: readFiniteNumber(value.revision),
   };

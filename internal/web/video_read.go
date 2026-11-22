@@ -263,11 +263,20 @@ func (s *Server) readingDocuments(r *http.Request, videoID string, owner *string
 	if err != nil {
 		return nil, err
 	}
+	cues, err := s.store.ListTranslationCues(r.Context(), videoID, owner)
+	if err != nil {
+		return nil, err
+	}
+	grouped := captions.GroupedTranscript(segments, cues)
 	documents := make([]map[string]any, 0, len(readingTypes))
 	for _, reading := range readingTypes {
 		if language, ok := strings.CutPrefix(reading.Kind, "transcript_"); ok {
-			lines := make([]string, 0, len(segments))
-			for _, segment := range segments {
+			rows := grouped
+			if language == "original" {
+				rows = segments
+			}
+			lines := make([]string, 0, len(rows))
+			for _, segment := range rows {
 				source := strings.TrimSpace(textOf(segment["source_text"]))
 				translated := strings.TrimSpace(textOf(segment["translated_text"]))
 				var text string
@@ -395,7 +404,11 @@ func (s *Server) apiVideoTranslationPreview(w http.ResponseWriter, r *http.Reque
 		s.writeError(w, http.StatusNotFound, messagePreviewNotFound)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"preview": preview})
+	payload := map[string]any{"preview": preview}
+	if items := translationComparisonItems(preview); len(items) > 0 {
+		payload["comparison_items"] = items
+	}
+	writeJSON(w, http.StatusOK, payload)
 }
 
 // videoOwner resolves the caller's owner key after confirming the video exists,

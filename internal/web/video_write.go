@@ -330,7 +330,7 @@ func (s *Server) subtitleState(w http.ResponseWriter, r *http.Request, videoID s
 		s.storeFailure(w, err)
 		return nil, nil, false
 	}
-	return segments, cues, true
+	return segments, captions.WithGroupedSourceText(segments, cues), true
 }
 
 // apiSaveTranscript is POST /api/videos/{id}/transcript: a whole new subtitle
@@ -398,7 +398,7 @@ func (s *Server) apiApplyTranslationPreview(w http.ResponseWriter, r *http.Reque
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"segments":           saved,
-		"translation_cues":   cues,
+		"translation_cues":   captions.WithGroupedSourceText(saved, cues),
 		"revision":           revision,
 		"count":              len(saved),
 		"applied_preview_id": previewID,
@@ -467,7 +467,7 @@ func (s *Server) apiSaveTranscript(w http.ResponseWriter, r *http.Request, video
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"segments": saved, "translation_cues": cueList, "count": len(saved),
+		"segments": saved, "translation_cues": captions.WithGroupedSourceText(saved, cueList), "count": len(saved),
 	})
 }
 
@@ -534,9 +534,8 @@ func (s *Server) apiUpdateTranscriptSegment(w http.ResponseWriter, r *http.Reque
 		s.writeError(w, http.StatusNotFound, "找不到字幕片段。")
 		return
 	}
-	cues, err := s.store.ListTranslationCues(r.Context(), videoID, &owner)
-	if err != nil {
-		s.storeFailure(w, err)
+	segments, cues, ok := s.subtitleState(w, r, videoID, &owner)
+	if !ok {
 		return
 	}
 	revision, err := s.store.SubtitleRevision(r.Context(), videoID, &owner)
@@ -545,7 +544,7 @@ func (s *Server) apiUpdateTranscriptSegment(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"segment": segment, "translation_cues": cues, "revision": revision,
+		"segment": segment, "segments": segments, "translation_cues": cues, "revision": revision,
 	})
 }
 
@@ -622,9 +621,8 @@ func (s *Server) apiSplitTranslationCue(w http.ResponseWriter, r *http.Request, 
 
 // writeCueList finishes a cue edit by reloading the cues and the revision.
 func (s *Server) writeCueList(w http.ResponseWriter, r *http.Request, videoID string, owner *string, extra map[string]any) {
-	cues, err := s.store.ListTranslationCues(r.Context(), videoID, owner)
-	if err != nil {
-		s.storeFailure(w, err)
+	segments, cues, ok := s.subtitleState(w, r, videoID, owner)
+	if !ok {
 		return
 	}
 	revision, err := s.store.SubtitleRevision(r.Context(), videoID, owner)
@@ -632,7 +630,7 @@ func (s *Server) writeCueList(w http.ResponseWriter, r *http.Request, videoID st
 		s.storeFailure(w, err)
 		return
 	}
-	payload := map[string]any{"translation_cues": cues, "revision": revision}
+	payload := map[string]any{"segments": segments, "translation_cues": cues, "revision": revision}
 	for key, value := range extra {
 		payload[key] = value
 	}

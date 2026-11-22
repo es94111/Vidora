@@ -676,14 +676,18 @@ func (s *Server) shareCaptionPayload(ctx context.Context, current *share.Share) 
 		})
 	}
 	translations := make([]any, 0, len(cues))
-	for _, cue := range cues {
-		translations = append(translations, map[string]any{
+	for _, cue := range captions.WithGroupedSourceText(segments, cues) {
+		translation := map[string]any{
 			"id":       cue["id"],
 			"ordinal":  cue["ordinal"],
 			"start_ms": cue["start_ms"],
 			"end_ms":   cue["end_ms"],
 			"text":     cue["text"],
-		})
+		}
+		if source, ok := cue["source_text"]; ok {
+			translation["source_text"] = source
+		}
+		translations = append(translations, translation)
 	}
 	videoKey := textOf(video["id"])
 	return map[string]any{
