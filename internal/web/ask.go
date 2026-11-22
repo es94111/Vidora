@@ -8,6 +8,7 @@ import (
 	"math"
 	"net/http"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -41,8 +42,6 @@ const (
 	askHistoryTurns = 10
 	// askFrameBytes is the largest frame accepted, as a data URL.
 	askFrameBytes = 3_000_000
-	// askPersistChars bounds one stored message.
-	askPersistChars = store.MaxChatMessageChars
 )
 
 // askSummaryKinds are the reading assets that describe the live subtitles.
@@ -163,7 +162,7 @@ func (p askPromptSources) render(total *int) askPrompt {
 		})
 	}
 	messages := make([]ai.Message, 0, len(history)+2)
-	messages = append(messages, ai.Message{Role: "system", Content: p.system})
+	messages = append(messages, ai.Message{Role: "system", Content: p.system + ai.ResponseInstructions})
 	for _, item := range history {
 		messages = append(messages, ai.Message{Role: textOf(item["role"]), Content: textOf(item["content"])})
 	}
@@ -171,28 +170,64 @@ func (p askPromptSources) render(total *int) askPrompt {
 	return askPrompt{budget: budget, messages: messages, transcript: transcript}
 }
 
-// askCompleteWithShorterRetry answers one prompt and, when the provider
-// refuses the request for exceeding its model's window, rebuilds it once inside
-// the fallback budget before giving up. The bool reports that the rebuilt
-// shorter request is the one that answered.
-func (s *Server) askCompleteWithShorterRetry(ctx context.Context, attribution *usage.Context,
-	provider ai.Provider, sources askPromptSources, prompt askPrompt) (string, askPrompt, bool, error) {
-	raw, failure := s.complete(ctx, attribution, provider, prompt.messages, true)
-	if failure == nil || !ai.IsContextOverflow(failure) {
-		return raw, prompt, false, failure
+type askModelReply struct {
+	answer      string
+	suggestions ai.SuggestionGroups
+	prompt      askPrompt
+	shortened   bool
+}
+
+// completeAskAnswer shares input-window and output recovery between both Ask
+// AI endpoints. Each follow-up belongs to the original charged question.
+func (s *Server) completeAskAnswer(ctx context.Context, attribution *usage.Context, provider ai.Provider,
+	sources askPromptSources, prompt askPrompt, isCancelled func() (bool, error)) (askModelReply, error) {
+	result := askModelReply{prompt: prompt}
+	response, failure := s.completeResponse(ctx, attribution, provider, prompt.messages, true, false)
+	canShorten := prompt.budget.Unlimited || prompt.budget.Total > ai.FallbackBudgetTokens
+	if ai.IsContextOverflow(failure) && canShorten && canRetryAsk(ctx, isCancelled) {
+		fallback := ai.FallbackBudgetTokens
+		result.prompt = sources.render(&fallback)
+		response, failure = s.completeResponse(ctx, attribution, provider, result.prompt.messages, true, true)
+		result.shortened = failure == nil
 	}
-	if !prompt.budget.Unlimited && prompt.budget.Total <= ai.FallbackBudgetTokens {
-		return raw, prompt, false, failure
+	if failure != nil {
+		return result, failure
 	}
-	fallback := ai.FallbackBudgetTokens
-	shorter := sources.render(&fallback)
-	// The rebuild answers the same logical question: it shares the first
-	// attempt's charge instead of re-claiming the share dedup or the quota.
-	rawShort, failureShort := s.completeAttempt(ctx, attribution, provider, shorter.messages, true, true)
-	if failureShort != nil {
-		return "", shorter, false, failureShort
+	result.answer, result.suggestions, failure = ai.ParseAskReply(response, sources.question, true)
+	if !errors.Is(failure, ai.ErrIncompleteAskReply) || !canRetryAsk(ctx, isCancelled) {
+		return result, failure
 	}
-	return rawShort, shorter, true, nil
+	// Reuse the exact context sent on the last attempt and change the output
+	// instructions. Asking for only the Markdown body leaves room for the answer.
+	messages := slices.Clone(result.prompt.messages)
+	messages[0].Content = sources.system + "只回傳 Markdown 格式的回答正文。"
+	response, failure = s.completeResponse(ctx, attribution, provider, messages, false, true)
+	if failure == nil {
+		result.answer, result.suggestions, failure = ai.ParseAskReply(response, sources.question, false)
+	}
+	if failure != nil && !errors.Is(failure, ai.ErrIncompleteAskReply) {
+		// Keep any policy refusal available to the endpoint's error mapping.
+		failure = errors.Join(ai.ErrIncompleteAskReply, failure)
+	}
+	return result, failure
+}
+
+func canRetryAsk(ctx context.Context, isCancelled func() (bool, error)) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	cancelled, err := isCancelled()
+	return err == nil && !cancelled
+}
+
+func askFallbackNotice(failure error, hasSubtitles bool) string {
+	if errors.Is(failure, ai.ErrIncompleteAskReply) {
+		if hasSubtitles {
+			return "AI 未能產生完整回答，以下為相關字幕片段。"
+		}
+		return "AI 未能產生完整回答。"
+	}
+	return "AI 回答暫時不可用，已改用字幕檢索結果：" + usage.SafeError(failure)
 }
 
 // askHistoryWithin keeps the newest turns that still fit the budget. A turn
@@ -590,13 +625,15 @@ func (s *Server) answerQuestion(ctx context.Context, w http.ResponseWriter, requ
 	modelName := ai.ChatModelDefault(request.provider.BaseURL, request.provider.Protocol)
 	answer := ai.AnswerFromContext(request.question, request.matches, nil)
 	suggestions := ai.NormalizeSuggestions(nil, request.question)
+	isCancelled := func() (bool, error) {
+		return s.store.ChatGenerationCancelled(ctx, request.generationID, &request.videoID)
+	}
 	if ai.HasAPIKey(request.provider) &&
 		(prompt.budget.Kept("transcript") != "" || len(request.matches) > 0 || len(request.webResults) > 0 || request.frameSent) {
 		request.activity.Kind, request.activity.Status = "chat", "success"
-		rawAnswer, attempted, degraded, failure := s.askCompleteWithShorterRetry(
-			ctx, request.attribution, request.provider, promptSources, prompt)
-		prompt = attempted
-		if degraded {
+		reply, failure := s.completeAskAnswer(ctx, request.attribution, request.provider, promptSources, prompt, isCancelled)
+		prompt = reply.prompt
+		if reply.shortened {
 			request.notices = append(request.notices,
 				"模型無法一次讀完全部內容，已自動縮短後重試。"+prompt.budget.Report())
 		}
@@ -622,10 +659,9 @@ func (s *Server) answerQuestion(ctx context.Context, w http.ResponseWriter, requ
 			if request.frameSent {
 				request.frameStatus = "failed"
 			}
-			request.notices = append(request.notices,
-				"AI 回答暫時不可用，已改用字幕檢索結果："+usage.SafeError(failure))
+			request.notices = append(request.notices, askFallbackNotice(failure, len(request.matches) > 0))
 		} else {
-			answer, suggestions = ai.ParseReply(rawAnswer, request.question, answer)
+			answer, suggestions = reply.answer, reply.suggestions
 			if request.frameSent {
 				request.frameStatus = "sent"
 			}
@@ -670,18 +706,22 @@ func (s *Server) answerQuestion(ctx context.Context, w http.ResponseWriter, requ
 		"used_tokens":       prompt.budget.UsedTokens(),
 	}
 
-	cancelled, err := s.store.ChatGenerationCancelled(ctx, request.generationID, &request.videoID)
-	if err != nil {
-		s.finishAskGeneration(ctx, request.generationID, request.videoID, "failed", usage.SafeError(err))
-		s.storeFailure(w, err)
-		return
+	metadata["suggestions"] = suggestions
+	var turn *store.ChatTurn
+	if persist, ok := request.body["persist"].(bool); !ok || persist {
+		turn = &store.ChatTurn{
+			Question: request.question, Answer: answer,
+			QuestionContext: mergeMaps(turnContext, map[string]any{"frame_thumbnail": askFrameThumbnail(request.frameDataURL)}),
+			AnswerContext:   turnContext,
+			Sources:         sources, WebSources: mapsToAny(request.webResults), Metadata: metadata,
+		}
 	}
-	if cancelled {
+	saved, err := s.store.CompleteChatGeneration(ctx, request.generationID, request.videoID, request.owner, turn)
+	if errors.Is(err, store.ErrChatGenerationCancelled) {
 		// The viewer stopped this answer: keep the record, write nothing back.
-		s.finishAskGeneration(ctx, request.generationID, request.videoID, "cancelled", "使用者停止生成。")
 		request.activity.Finish(ctx, "cancelled")
 		writeJSON(w, http.StatusOK, map[string]any{
-			"answer":      answer,
+			"answer":      "",
 			"sources":     []any{},
 			"web_sources": request.webResults,
 			"citations":   citations,
@@ -695,39 +735,10 @@ func (s *Server) answerQuestion(ctx context.Context, w http.ResponseWriter, requ
 		})
 		return
 	}
-	metadata["suggestions"] = suggestions
-	saved := []map[string]any{}
-	if persist, ok := request.body["persist"].(bool); !ok || persist {
-		questionMessage, err := s.store.AppendChatMessage(ctx, request.videoID, "user", request.question,
-			&request.owner, nil, nil,
-			mergeMaps(turnContext, map[string]any{"frame_thumbnail": askFrameThumbnail(request.frameDataURL)}), nil)
-		if err != nil {
-			s.finishAskGeneration(ctx, request.generationID, request.videoID, "failed", usage.SafeError(err))
-			s.storeFailure(w, err)
-			return
-		}
-		if questionMessage != nil {
-			saved = append(saved, questionMessage)
-		}
-		answerMessage, err := s.store.AppendChatMessage(ctx, request.videoID, "assistant", answer,
-			&request.owner, sources, mapsToAny(request.webResults), turnContext, metadata)
-		if err != nil {
-			s.finishAskGeneration(ctx, request.generationID, request.videoID, "failed", usage.SafeError(err))
-			s.storeFailure(w, err)
-			return
-		}
-		if answerMessage != nil {
-			saved = append(saved, answerMessage)
-		}
-	}
-	var answerMessageID *string
-	if len(saved) > 0 {
-		value := textOf(saved[len(saved)-1]["id"])
-		answerMessageID = &value
-	}
-	if _, err := s.store.FinishChatGeneration(ctx, request.generationID, "completed", "",
-		answerMessageID, &request.videoID); err != nil {
-		s.logger.Debug("ask generation finish failed", "error", err)
+	if err != nil {
+		s.finishAskGeneration(ctx, request.generationID, request.videoID, "failed", usage.SafeError(err))
+		s.storeFailure(w, err)
+		return
 	}
 	// Record before writing: the client may read activity at once.
 	request.activity.Finish(ctx, "")
@@ -767,7 +778,7 @@ const askSystemPrompt = "你是 Vidora 的影片學習助理。優先依據影�
 	"完整整理的每個要點都要標時間戳：跨一段標 [hh:mm:ss–hh:mm:ss]，只對應一刻標 [hh:mm:ss]，" +
 	"只能引用逐字稿標註的時間，逐字稿沒有的時間不要編造。" +
 	"公式、數值與比較整理成條列並保留單位與實際數值，限制或易誤解之處以「注意：」或 ⚠️ 開頭標示。" +
-	"回答可以使用 Markdown：標題、粗體、斜體、清單、引用區塊、分隔線與行內程式碼。" + ai.ResponseInstructions
+	"回答可以使用 Markdown：標題、粗體、斜體、清單、引用區塊、分隔線與行內程式碼。"
 
 func askSnapshotWithinVideo(timeMS int64, video map[string]any) bool {
 	if durationMS := numberOf(video["duration_ms"]); durationMS > 0 {

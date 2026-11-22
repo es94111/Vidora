@@ -172,8 +172,18 @@ func (s *Server) complete(ctx context.Context, attribution *usage.Context, provi
 }
 
 // completeAttempt is complete with follow-up semantics: a retry of the same
-// logical call (the shortened-prompt retry) shares the first attempt's charge.
+// logical call shares the first attempt's charge.
 func (s *Server) completeAttempt(ctx context.Context, attribution *usage.Context, provider ai.Provider, messages []ai.Message, jsonMode bool, followUp bool) (string, error) {
+	response, failure := s.completeResponse(ctx, attribution, provider, messages, jsonMode, followUp)
+	if failure != nil {
+		return "", failure
+	}
+	return ai.ChatReply(response)
+}
+
+// completeResponse also makes the provider's completion status available to
+// Ask AI, inside the same accounting and failover path as other callers.
+func (s *Server) completeResponse(ctx context.Context, attribution *usage.Context, provider ai.Provider, messages []ai.Message, jsonMode bool, followUp bool) (map[string]any, error) {
 	client := ai.ChatClient{Client: &http.Client{Timeout: providerTimeout}}
 	chargedQuestion := false
 	response, failure := withFailover(ctx, provider, fmt.Errorf("尚未設定 %s。", ai.ChatKeyHint),
@@ -217,13 +227,13 @@ func (s *Server) completeAttempt(ctx context.Context, attribution *usage.Context
 			return result, err
 		})
 	if failure != nil {
-		return "", failure
+		return nil, failure
 	}
 	decoded, ok := response.(map[string]any)
 	if !ok {
-		return "", &ai.PlainError{Message: "AI 服務沒有回傳任何回答。"}
+		return nil, &ai.PlainError{Message: "AI 服務沒有回傳任何回答。"}
 	}
-	return ai.ChatReply(decoded)
+	return decoded, nil
 }
 
 // transcribeAudio transcribes one clip against the provider's chain, so speech

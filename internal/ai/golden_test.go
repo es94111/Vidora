@@ -205,7 +205,15 @@ func checkSuggestions(t *testing.T, want any) {
 		got := make([]map[string]any, 0, len(cases))
 		for _, entry := range cases {
 			fields := mustMap(t, entry)
-			answer, groups := ai.ParseReply(fields["reply"], question, "預設回答")
+			response := map[string]any{"choices": []any{map[string]any{
+				"message": map[string]any{"content": fields["reply"]},
+			}}}
+			answer, groups, err := ai.ParseAskReply(response, question, true)
+			if err == ai.ErrIncompleteAskReply {
+				answer, groups = "預設回答", ai.NormalizeSuggestions(nil, question)
+			} else if err != nil {
+				t.Fatal(err)
+			}
 			got = append(got, map[string]any{
 				"reply":  fields["reply"],
 				"result": []any{answer, groupsMap(groups)},

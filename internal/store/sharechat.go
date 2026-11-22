@@ -86,8 +86,8 @@ func (s *Store) ListShareChatMessages(ctx context.Context, shareID, videoID, vie
 // is a no-op that saves nothing.
 func (s *Store) AppendShareChatTurn(ctx context.Context, shareID, videoID, viewerKey, question, answer, requestHash string,
 	sources, webSources []any, turnContext, metadata map[string]any) ([]map[string]any, error) {
-	question = shareChatText(question)
-	answer = shareChatText(answer)
+	question = chatMessageText(question)
+	answer = chatMessageText(answer)
 	if shareID == "" || videoID == "" || viewerKey == "" || question == "" || answer == "" {
 		return nil, validationText("分享對話內容不完整。")
 	}
@@ -107,6 +107,14 @@ func (s *Store) AppendShareChatTurn(ctx context.Context, shareID, videoID, viewe
 	now := s.timestamp()
 	rows := []map[string]any{}
 	err := s.tx(ctx, func(tx *sql.Tx) error {
+		var cancelled bool
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM share_ai_requests "+
+			"WHERE share_id = ? AND request_hash = ? AND cancelled = 1)", shareID, requestHash).Scan(&cancelled); err != nil {
+			return err
+		}
+		if cancelled {
+			return ErrChatGenerationCancelled
+		}
 		rows = rows[:0]
 		turns := []struct {
 			role                  string
@@ -166,13 +174,4 @@ func (s *Store) ClearShareChatMessages(ctx context.Context, shareID, videoID, vi
 		return 0, err
 	}
 	return result.RowsAffected()
-}
-
-// shareChatText keeps one stored message inside the shared bound.
-func shareChatText(value string) string {
-	text := strings.TrimSpace(value)
-	if len([]rune(text)) > MaxChatMessageChars {
-		text = string([]rune(text)[:MaxChatMessageChars])
-	}
-	return text
 }

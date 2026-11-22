@@ -79,3 +79,38 @@ func TestFinishChatGenerationSurvivesCancellation(t *testing.T) {
 		t.Fatalf("status = %v, want failed (finish did not land)", row["status"])
 	}
 }
+
+func TestCompleteChatGenerationRollsBackAnIncompleteTurn(t *testing.T) {
+	handle, reads := openStore(t)
+	ctx := context.Background()
+	if _, err := store.Apply(ctx, handle); err != nil {
+		t.Fatalf("apply migrations: %v", err)
+	}
+	owner := "owner"
+	video, err := reads.CreateVideo(ctx, "影片", nil, nil, owner, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	videoID := requireText(t, video["id"])
+	generation, err := reads.StartChatGeneration(ctx, "", videoID, "問題？", &owner, nil, false)
+	if err != nil || generation == nil {
+		t.Fatalf("start generation: %v %+v", err, generation)
+	}
+	id := requireText(t, generation["id"])
+	turn := &store.ChatTurn{Question: "問題？", Answer: " "}
+	if _, err := reads.CompleteChatGeneration(ctx, id, videoID, owner, turn); err == nil {
+		t.Fatal("expected the blank answer to be refused")
+	}
+	if messages, err := reads.ListChatMessages(ctx, videoID, &owner, 0); err != nil || len(messages) != 0 {
+		t.Fatalf("failed turn left messages: %v %+v", err, messages)
+	}
+	turn.Answer = "完整回答。"
+	saved, err := reads.CompleteChatGeneration(ctx, id, videoID, owner, turn)
+	if err != nil || len(saved) != 2 {
+		t.Fatalf("save complete turn: %v %+v", err, saved)
+	}
+	completed, err := reads.GetChatGeneration(ctx, id, &owner, &videoID)
+	if err != nil || completed["status"] != "completed" || completed["answer_message_id"] != saved[1]["id"] {
+		t.Fatalf("complete generation: %v %+v", err, completed)
+	}
+}

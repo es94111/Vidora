@@ -52,7 +52,7 @@ const shareAskSystemPrompt = "你是 Vidora 的影片學習助理。優先依據
 	"完整整理的每個要點都要標時間戳：跨一段標 [hh:mm:ss–hh:mm:ss]，只對應一刻標 [hh:mm:ss]，" +
 	"只能引用逐字稿標註的時間，逐字稿沒有的時間不要編造。" +
 	"公式、數值與比較整理成條列並保留單位與實際數值，限制或易誤解之處以「注意：」或 ⚠️ 開頭標示。" +
-	"回答可以使用 Markdown：標題、粗體、斜體、清單、引用區塊、分隔線與行內程式碼。" + ai.ResponseInstructions
+	"回答可以使用 Markdown：標題、粗體、斜體、清單、引用區塊、分隔線與行內程式碼。"
 
 // signedInViewer is the Vidora account signed in on this request, lowercased
 // like _owner(). Anonymous visitors and the local no-login mode answer "".
@@ -479,13 +479,15 @@ func (s *Server) shareAsk(w http.ResponseWriter, r *http.Request, token, videoID
 	modelName := ai.ChatModelDefault(provider.BaseURL, provider.Protocol)
 	answer := ai.AnswerFromContext(question, matches, nil)
 	suggestions := ai.NormalizeSuggestions(nil, question)
+	isCancelled := func() (bool, error) {
+		return share.Cancelled(ctx, s.store.DB(), current.ID, requestHash)
+	}
 	if ai.HasAPIKey(provider) &&
 		(prompt.budget.Kept("transcript") != "" || len(matches) > 0 || len(webResults) > 0 || frameSent) {
 		askRecord.Kind, askRecord.Status = "chat", "success"
-		rawAnswer, attempted, degraded, failure := s.askCompleteWithShorterRetry(
-			ctx, attribution, provider, promptSources, prompt)
-		prompt = attempted
-		if degraded {
+		reply, failure := s.completeAskAnswer(ctx, attribution, provider, promptSources, prompt, isCancelled)
+		prompt = reply.prompt
+		if reply.shortened {
 			notices = append(notices,
 				"模型無法一次讀完全部內容，已自動縮短後重試。"+prompt.budget.Report())
 		}
@@ -512,9 +514,9 @@ func (s *Server) shareAsk(w http.ResponseWriter, r *http.Request, token, videoID
 				return nil
 			}
 			askRecord.Status = "error"
-			notices = append(notices, "AI 回答暫時不可用，已改用字幕檢索結果："+usage.SafeError(failure))
+			notices = append(notices, askFallbackNotice(failure, len(matches) > 0))
 		} else {
-			answer, suggestions = ai.ParseReply(rawAnswer, question, answer)
+			answer, suggestions = reply.answer, reply.suggestions
 		}
 	} else if !ai.HasAPIKey(provider) {
 		notices = append(notices, "未設定 AI 金鑰，目前顯示字幕檢索結果。")
@@ -551,9 +553,22 @@ func (s *Server) shareAsk(w http.ResponseWriter, r *http.Request, token, videoID
 		"used_tokens":       prompt.budget.UsedTokens(),
 	}
 	memory := memoryID.payload()
-	stopped := false
-	if cancelled, err := share.Cancelled(ctx, s.store.DB(), current.ID, requestHash); err == nil {
-		stopped = cancelled
+	metadata["suggestions"] = suggestions
+	saved := []map[string]any{}
+	var stopped bool
+	if memoryID.Key != "" && strings.TrimSpace(answer) != "" {
+		rows, err := s.store.AppendShareChatTurn(ctx, current.ID, selected, memoryID.Key,
+			question, answer, requestHash, sources, mapsToAny(webResults), turnContext, metadata)
+		switch {
+		case errors.Is(err, store.ErrChatGenerationCancelled):
+			stopped = true
+		case err != nil:
+			notices = append(notices, "這次回答暫時無法保存到對話紀錄。")
+		default:
+			saved = rows
+		}
+	} else {
+		stopped, _ = isCancelled()
 	}
 	if stopped {
 		// The viewer stopped this answer: keep the record, write nothing back.
@@ -568,17 +583,6 @@ func (s *Server) shareAsk(w http.ResponseWriter, r *http.Request, token, videoID
 			"ai": s.shareAskAIPayload(r, current, memoryID),
 		})
 		return nil
-	}
-	metadata["suggestions"] = suggestions
-	saved := []map[string]any{}
-	if memoryID.Key != "" && strings.TrimSpace(answer) != "" {
-		rows, err := s.store.AppendShareChatTurn(ctx, current.ID, selected, memoryID.Key,
-			question, answer, requestHash, sources, mapsToAny(webResults), turnContext, metadata)
-		if err != nil {
-			notices = append(notices, "這次回答暫時無法保存到對話紀錄。")
-		} else {
-			saved = rows
-		}
 	}
 	askRecord.Finish(ctx, "")
 	writeJSON(w, http.StatusOK, map[string]any{
