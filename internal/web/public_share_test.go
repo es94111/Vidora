@@ -867,9 +867,6 @@ func TestSharedGroupedCaptionsKeepTheBilingualSentenceTogether(t *testing.T) {
 	}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := fixture.store.UpdateSettings(context.Background(), videoID, map[string]any{"max_line_chars": 40}, &owner); err != nil {
-		t.Fatal(err)
-	}
 	token := fixture.shareLink(share.VideoScope(videoID), map[string]any{})
 	opened := fixture.do(http.MethodPost, "/s/"+token+"/open", "{}", nil)
 	cookies := map[string]string{}
@@ -888,7 +885,17 @@ func TestSharedGroupedCaptionsKeepTheBilingualSentenceTogether(t *testing.T) {
 	if len(cues) != 1 || cues[0]["source_text"] != "Windows versus Mac." || cues[0]["source_segment_ids"] != nil {
 		t.Fatalf("shared grouped cue = %+v", cues)
 	}
-	track := fixture.do(http.MethodGet, "/s/"+token+"/captions/bilingual.vtt", "", cookies)
+	trackPath := "/s/" + token + "/captions/bilingual.vtt"
+	paged := fixture.do(http.MethodGet, trackPath, "", cookies)
+	if pages := strings.Count(paged.Body.String(), " --> "); paged.Code != http.StatusOK || pages < 2 ||
+		strings.Count(paged.Body.String(), "Windows versus Mac.\n") != pages {
+		t.Errorf("every bilingual page should keep its source, got %d: %s", paged.Code, paged.Body)
+	}
+
+	if _, err := fixture.store.UpdateSettings(context.Background(), videoID, map[string]any{"max_line_chars": 40}, &owner); err != nil {
+		t.Fatal(err)
+	}
+	track := fixture.do(http.MethodGet, trackPath, "", cookies)
 	if track.Code != http.StatusOK || strings.Count(track.Body.String(), " --> ") != 1 ||
 		!strings.Contains(track.Body.String(), "00:00:00.280 --> 00:00:04.280\nWindows versus Mac.\n"+translated) {
 		t.Fatalf("bilingual share track returned %d: %s", track.Code, track.Body)

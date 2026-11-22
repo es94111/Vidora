@@ -132,6 +132,14 @@ func mergeTranslationGroups(segments, cues []map[string]any, budget *SplitBudget
 		if budget != nil {
 			source["start_ms"], source["end_ms"] = cue["start_ms"], cue["end_ms"]
 			parts, translations = SentenceSplit(parts, translations, *budget)
+			positions := segmentIndex(parts)
+			for _, page := range translations {
+				var sourceLines []string
+				for _, position := range mappedSegments(parts, positions, page) {
+					sourceLines = append(sourceLines, stringOf(parts[position]["source_text"]))
+				}
+				page["source_text"] = strings.Join(sourceLines, "\n")
+			}
 		}
 		outSegments = append(outSegments, parts...)
 		outCues = append(outCues, translations...)

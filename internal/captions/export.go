@@ -235,10 +235,14 @@ func independentTranslationRecords(segments []map[string]any, translationCues []
 	records := make([]Cue, 0, len(pending))
 	for _, entry := range pending {
 		translated := strings.TrimSpace(stringOf(entry.cue["text"]))
+		groupSource := strings.TrimSpace(stringOf(entry.cue["source_text"]))
 		var text string
-		if language == "translated" {
+		switch {
+		case language == "translated":
 			text = translated
-		} else {
+		case groupSource != "":
+			text = joinNonEmpty(groupSource, translated)
+		default:
 			parts := make([]string, 0, len(entry.sources)+1)
 			for _, source := range entry.sources {
 				if fallbackKeys[source.key] {
