@@ -222,10 +222,9 @@ func limitText(value *int64) string {
 	return itoa(*value)
 }
 
-// RequireOpen re-reads the live policy inside the charging transaction. It fails
-// before anything is charged when the owner closed AI, revoked the link, or the
-// cumulative anonymous allowance is already spent.
-func (s *Service) RequireOpen(ctx context.Context, tx *sql.Tx, shareID string, now int64, anonymous bool) error {
+// RequireOpen re-reads the live policy inside the charging transaction. An
+// admitted question can finish even when it used the last anonymous slot.
+func (s *Service) RequireOpen(ctx context.Context, tx *sql.Tx, shareID string, now int64, anonymous, alreadyCharged bool) error {
 	entry, found, err := queryOne(ctx, tx,
 		"SELECT owner, allow_ai, ai_anonymous_limit, ai_anonymous_used, revoked_at, expires_at "+
 			"FROM video_shares WHERE id = ?", shareID)
@@ -251,7 +250,7 @@ func (s *Service) RequireOpen(ctx context.Context, tx *sql.Tx, shareID string, n
 	if limit == nil || *limit <= 0 {
 		return newError(StatusForbidden, "這個分享連結只開放給已登入的觀看者使用 AI。")
 	}
-	if intOf(entry["ai_anonymous_used"]) >= *limit {
+	if !alreadyCharged && intOf(entry["ai_anonymous_used"]) >= *limit {
 		return newError(StatusTooMany, "這個分享連結的匿名 AI 次數已用完。")
 	}
 	return nil

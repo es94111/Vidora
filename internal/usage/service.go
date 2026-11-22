@@ -67,7 +67,7 @@ func (s *Service) reserve(ctx context.Context, c *Context, provider Provider, ki
 
 	billed := c.Owner
 	if c.ShareID != "" {
-		owner, err := s.shareOwner(ctx, tx, c)
+		owner, err := s.shareOwner(ctx, tx, c, !chargeQuestion && c.anonymousCharged)
 		if err != nil {
 			return "", err
 		}
@@ -145,16 +145,19 @@ func (s *Service) reserve(ctx context.Context, c *Context, provider Provider, ki
 	if blocked != nil {
 		return "", blocked
 	}
+	if chargeQuestion && c.Anonymous && c.ShareID != "" {
+		c.anonymousCharged = true
+	}
 	return usageID, nil
 }
 
 // shareOwner re-reads the live share policy inside the charging transaction and
 // returns the account to bill.
-func (s *Service) shareOwner(ctx context.Context, tx *sql.Tx, c *Context) (string, error) {
+func (s *Service) shareOwner(ctx context.Context, tx *sql.Tx, c *Context, alreadyCharged bool) (string, error) {
 	if s.Share == nil {
 		return "", errors.New("usage: 已設定分享連結，但沒有可用的分享服務")
 	}
-	if err := s.Share.RequireOpen(ctx, tx, c.ShareID, s.Epoch(), c.Anonymous); err != nil {
+	if err := s.Share.RequireOpen(ctx, tx, c.ShareID, s.Epoch(), c.Anonymous, alreadyCharged); err != nil {
 		return "", err
 	}
 	var owner string

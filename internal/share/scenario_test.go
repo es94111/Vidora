@@ -163,7 +163,7 @@ func (h *harness) spendAnonymous(shareID string) {
 
 func (h *harness) requireOpen(shareID string, anonymous bool) error {
 	return h.share.transaction(h.ctx, func(tx *sql.Tx) error {
-		return h.share.RequireOpen(h.ctx, tx, shareID, h.now(), anonymous)
+		return h.share.RequireOpen(h.ctx, tx, shareID, h.now(), anonymous, false)
 	})
 }
 

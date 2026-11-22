@@ -44,8 +44,11 @@ type Context struct {
 	// ActivityRecorded reports whether this request already wrote activity.
 	ActivityRecorded bool
 
-	lastUsage    map[string]int64
-	lastMetadata map[string]any
+	// anonymousCharged belongs to this request context and is set only after
+	// the share claim and the anonymous charge commit together.
+	anonymousCharged bool
+	lastUsage        map[string]int64
+	lastMetadata     map[string]any
 }
 
 // NewContext validates one request's attribution, replacing usage.context().

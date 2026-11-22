@@ -73,15 +73,19 @@ func (c ChatClient) Complete(ctx context.Context, provider Provider, messages []
 
 // ChatReply reads choices[0].message.content out of a completion response.
 func ChatReply(response map[string]any) (string, error) {
-	choices, _ := response["choices"].([]any)
-	if len(choices) == 0 {
-		return "", runtimeErrorf("AI 服務沒有回傳任何回答。")
-	}
-	choice, _ := choices[0].(map[string]any)
-	message, _ := choice["message"].(map[string]any)
+	_, message := firstChatChoice(response)
 	content, ok := message["content"].(string)
 	if !ok {
 		return "", runtimeErrorf("AI 服務沒有回傳任何回答。")
 	}
 	return content, nil
+}
+
+func firstChatChoice(response map[string]any) (choice, message map[string]any) {
+	choices, _ := response["choices"].([]any)
+	if len(choices) > 0 {
+		choice, _ = choices[0].(map[string]any)
+		message, _ = choice["message"].(map[string]any)
+	}
+	return choice, message
 }

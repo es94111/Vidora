@@ -569,6 +569,39 @@ func TestScenarioFollowUpChargesOnce(t *testing.T) {
 	}
 }
 
+func TestScenarioAnonymousFollowUpUsesItsOwnCharge(t *testing.T) {
+	h := newHarness(t)
+	shareID := h.sharedVideo(scenarioOwner, intp(1))
+	first, err := NewContext("", "ask", "", "", shareID, "first-question", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.ask(first, h.provider(), map[string]any{}); err != nil {
+		t.Fatalf("first call: %v", err)
+	}
+	if _, err := h.usage.CallFollowUp(h.ctx, first, h.provider(), "chat", func() (any, error) {
+		return map[string]any{}, nil
+	}); err != nil {
+		t.Fatalf("follow-up at the limit: %v", err)
+	}
+	if got := h.anonymousUsed(shareID); got != 1 {
+		t.Fatalf("anonymous allowance charged %d times, want 1", got)
+	}
+
+	second, err := NewContext("", "ask", "", "", shareID, "second-question", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ran := false
+	_, err = h.usage.CallFollowUp(h.ctx, second, h.provider(), "chat", func() (any, error) {
+		ran = true
+		return map[string]any{}, nil
+	})
+	if code, message := statusOf(err); code != 429 || ran {
+		t.Fatalf("auxiliary call without a charge = %d %q, ran %v", code, message, ran)
+	}
+}
+
 // TestScenarioMissingKeyIsRefused reports the unconfigured service instead of
 // sending a request that cannot be authenticated.
 func TestScenarioMissingKeyIsRefused(t *testing.T) {
