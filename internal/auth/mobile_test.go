@@ -69,7 +69,7 @@ func TestMobileCodeExpires(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new code: %v", err)
 	}
-	clock = clock.Add(MobileCodeTTL + time.Second)
+	clock = clock.Add(2 * time.Minute)
 	if _, err := states.ExchangeMobileCode(code, rfcVerifier); !errors.Is(err, ErrMobileCode) {
 		t.Fatalf("expired exchange err = %v, want ErrMobileCode", err)
 	}

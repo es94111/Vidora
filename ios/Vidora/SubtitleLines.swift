@@ -16,8 +16,7 @@ enum CaptionMode: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-/// One row of the subtitle list: a transcript segment, or (in the translation
-/// view of a translated video) a translation cue.
+/// One row of the subtitle list, backed by a source segment or translation cue.
 struct SubtitleLine: Identifiable, Hashable, Sendable {
     enum Target: Hashable, Sendable {
         case segment(String)
@@ -57,21 +56,23 @@ enum SubtitleLines {
                 return SubtitleLine(target: .segment(segment.id), startMs: segment.startMs, endMs: segment.endMs, primary: text, secondary: nil)
             }
         case .bilingual:
-            // A cue may span several segments; its text is shown once, under
-            // the first segment it translates.
             var cueByFirstSegment: [String: TranslationCue] = [:]
+            var continuations: Set<String> = []
             for cue in cues {
-                if let first = cue.sourceSegmentIds.first, cueByFirstSegment[first] == nil {
-                    cueByFirstSegment[first] = cue
+                guard let first = cue.sourceSegmentIds.first, cueByFirstSegment[first] == nil else { continue }
+                cueByFirstSegment[first] = cue
+                if cue.sourceText != nil {
+                    continuations.formUnion(cue.sourceSegmentIds.dropFirst())
                 }
             }
-            return segments.map { segment in
-                let translation: String?
-                if cues.isEmpty {
-                    translation = segment.translatedText
-                } else {
-                    translation = cueByFirstSegment[segment.id]?.text
+            return segments.compactMap { segment in
+                guard !continuations.contains(segment.id) else { return nil }
+                let cue = cueByFirstSegment[segment.id]
+                if let cue, let source = cue.sourceText {
+                    return SubtitleLine(target: .cue(cue.id), startMs: cue.startMs, endMs: cue.endMs,
+                                        primary: source, secondary: cue.text)
                 }
+                let translation = cues.isEmpty ? segment.translatedText : cue?.text
                 let trimmed = translation?.trimmingCharacters(in: .whitespacesAndNewlines)
                 return SubtitleLine(target: .segment(segment.id), startMs: segment.startMs, endMs: segment.endMs,
                                     primary: segment.sourceText, secondary: (trimmed?.isEmpty ?? true) ? nil : trimmed)

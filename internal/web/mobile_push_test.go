@@ -84,7 +84,7 @@ type mobileFixture struct {
 	jobs    *jobs.Service
 }
 
-func newMobileFixture(t *testing.T, withPush bool) *mobileFixture {
+func newMobileFixture(t *testing.T, withPush bool, managerOptions ...auth.ManagerOption) *mobileFixture {
 	t.Helper()
 	t.Setenv("VIDORA_FRONTEND_PAGES", "")
 	t.Setenv("VIDORA_SESSION_SECRET", strings.Repeat("s", 40))
@@ -127,7 +127,7 @@ func newMobileFixture(t *testing.T, withPush bool) *mobileFixture {
 			AllowedEmails: map[string]bool{mobileOwner: true},
 		}
 	}
-	manager := auth.NewManager(database, auth.WithConfig(config))
+	manager := auth.NewManager(database, append([]auth.ManagerOption{auth.WithConfig(config)}, managerOptions...)...)
 	google := &googleSignInStub{email: mobileOwner}
 	signIn := auth.NewSignIn(manager, database,
 		auth.WithSignInConfig(config),
@@ -276,7 +276,9 @@ func TestMobileJobListIncludesTranslatedVideoTitle(t *testing.T) {
 }
 
 func TestMobileLoginHandsTheAppItsOwnSession(t *testing.T) {
-	f := newMobileFixture(t, false)
+	issued := time.Now().UTC().Truncate(time.Second)
+	now := issued
+	f := newMobileFixture(t, false, auth.WithClock(func() time.Time { return now }, time.Now))
 	callback := f.googleRoundTrip("&code=google-code")
 	query := locationQuery(t, callback, auth.MobileRedirectURI+"?code=")
 	if cookie := responseCookie(callback, auth.CookieName); cookie != nil && cookie.Value != "" {
@@ -293,18 +295,84 @@ func TestMobileLoginHandsTheAppItsOwnSession(t *testing.T) {
 	payload := decodeBody(t, exchanged)
 	token, _ := payload["session_token"].(string)
 	expires, _ := payload["expires_at"].(float64)
-	if token == "" || payload["email"] != mobileOwner || int64(expires) <= time.Now().Unix() ||
-		int64(expires) > time.Now().Add(auth.SessionTTL+time.Minute).Unix() {
-		t.Fatalf("exchange payload = %v", payload)
+	deadline := issued.Add(30 * 24 * time.Hour)
+	if token == "" || payload["email"] != mobileOwner || int64(expires) != deadline.Unix() {
+		t.Fatalf("exchange expiry = %v, want %d (email = %v, token present = %t)",
+			expires, deadline.Unix(), payload["email"], token != "")
 	}
-	session := decodeBody(t, f.do(http.MethodGet, "/api/session", "", []*http.Cookie{{Name: auth.CookieName, Value: token}}, nil))
-	if session["authenticated"] != true || session["email"] != mobileOwner {
-		t.Fatalf("the exchanged token must sign the app in: %v", session)
+	ctx := context.Background()
+	session, err := f.manager.ReadSession(ctx, token)
+	if err != nil || session == nil || session.IssuedAt != issued.Unix() || session.ExpiresAt != deadline.Unix() {
+		t.Fatalf("signed session = %+v (%v), want expiry %v", session, err, deadline)
+	}
+	device, err := f.store.GetDevice(ctx, mobileOwner, session.JTI)
+	deviceExpiry, parseErr := time.Parse(time.RFC3339Nano, device.ExpiresAt)
+	if err != nil || parseErr != nil || !deviceExpiry.Equal(deadline) {
+		t.Fatalf("device expiry = %q (%v, %v), want %v", device.ExpiresAt, err, parseErr, deadline)
 	}
 
 	again := f.exchange(query.Get("code"), mobileVerifier)
 	if again.Code != http.StatusBadRequest || decodeBody(t, again)["error"] != auth.ErrMobileCode.Error() {
 		t.Fatalf("reused code status %d body %q", again.Code, again.Body.String())
+	}
+
+	cookies := []*http.Cookie{{Name: auth.CookieName, Value: token}}
+	// Tokens minted before the change have the same signed shape as this
+	// ordinary 8-hour session, so their original expiry still applies.
+	previous := f.session(mobileOwner)
+	now = issued.Add(8*time.Hour + time.Second)
+	if response := f.do(http.MethodGet, "/api/user/sessions", "", []*http.Cookie{previous}, nil); response.Code != http.StatusUnauthorized {
+		t.Fatalf("8-hour token after its expiry = %d, want 401", response.Code)
+	}
+	if response := f.do(http.MethodGet, "/api/user/sessions", "", cookies, nil); response.Code != http.StatusOK {
+		t.Fatalf("mobile token after 8 hours = %d, want 200", response.Code)
+	}
+	now = deadline.Add(-time.Second)
+	if response := f.do(http.MethodGet, "/api/user/sessions", "", cookies, nil); response.Code != http.StatusOK {
+		t.Fatalf("mobile token just before expiry = %d, want 200", response.Code)
+	}
+	now = deadline
+	if response := f.do(http.MethodGet, "/api/user/sessions", "", cookies, nil); response.Code != http.StatusUnauthorized {
+		t.Fatalf("mobile token at expiry = %d, want 401", response.Code)
+	}
+}
+
+func TestMobileSessionCanBeRevokedBeforeExpiry(t *testing.T) {
+	for _, action := range []string{"logout", "device revocation", "account disabled"} {
+		t.Run(action, func(t *testing.T) {
+			now := time.Now().UTC().Truncate(time.Second)
+			f := newMobileFixture(t, false, auth.WithClock(func() time.Time { return now }, time.Now))
+			query := locationQuery(t, f.googleRoundTrip("&code=google-code"), auth.MobileRedirectURI+"?code=")
+			exchanged := f.exchange(query.Get("code"), mobileVerifier)
+			if exchanged.Code != http.StatusOK {
+				t.Fatalf("token exchange = %d", exchanged.Code)
+			}
+			token, _ := decodeBody(t, exchanged)["session_token"].(string)
+			cookies := []*http.Cookie{{Name: auth.CookieName, Value: token}}
+			now = now.Add(24 * time.Hour)
+			session, err := f.manager.ReadSession(context.Background(), token)
+			if err != nil || session == nil {
+				t.Fatalf("mobile session after one day = %+v (%v)", session, err)
+			}
+			switch action {
+			case "logout":
+				if response := f.do(http.MethodPost, "/auth/logout", "", cookies, nil); response.Code != http.StatusOK {
+					t.Fatalf("logout = %d, body %q", response.Code, response.Body.String())
+				}
+			case "device revocation":
+				browser := []*http.Cookie{f.session(mobileOwner)}
+				if response := f.do(http.MethodDelete, "/api/user/sessions/"+session.JTI, "", browser, nil); response.Code != http.StatusOK {
+					t.Fatalf("revocation = %d, body %q", response.Code, response.Body.String())
+				}
+			case "account disabled":
+				if _, err := f.store.DB().Exec("UPDATE admin_users SET enabled = 0 WHERE email = ?", mobileOwner); err != nil {
+					t.Fatalf("disable account: %v", err)
+				}
+			}
+			if response := f.do(http.MethodGet, "/api/user/sessions", "", cookies, nil); response.Code != http.StatusUnauthorized {
+				t.Fatalf("revoked mobile token = %d, want 401", response.Code)
+			}
+		})
 	}
 }
 
@@ -386,8 +454,13 @@ func TestWebLoginIsUnchangedByMobileLogin(t *testing.T) {
 	if callback.Code != http.StatusFound || callback.Header().Get("Location") != "/workspace" {
 		t.Fatalf("web callback status %d Location %q", callback.Code, callback.Header().Get("Location"))
 	}
-	if cookie := responseCookie(callback, auth.CookieName); cookie == nil || cookie.Value == "" {
-		t.Fatal("the web login must still set the session cookie")
+	cookie := responseCookie(callback, auth.CookieName)
+	if cookie == nil || cookie.Value == "" || cookie.MaxAge != 8*60*60 {
+		t.Fatal("the web login must set an 8-hour session cookie")
+	}
+	session, err := f.manager.ReadSession(context.Background(), cookie.Value)
+	if err != nil || session == nil || session.ExpiresAt-session.IssuedAt != 8*60*60 {
+		t.Fatalf("web session = %+v (%v), want an 8-hour token", session, err)
 	}
 }
 

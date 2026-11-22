@@ -102,7 +102,10 @@ function engineSegment(segment: SubtitleSegmentInfo): CaptionsSegment {
 }
 
 function engineCue(cue: TranslationCueInfo): CaptionsTranslationCue {
-  return { start_ms: cue.startMs, end_ms: cue.endMs, text: cue.text, source_segment_ids: cue.sourceSegmentIds };
+  return {
+    start_ms: cue.startMs, end_ms: cue.endMs, text: cue.text, source_segment_ids: cue.sourceSegmentIds,
+    ...(cue.sourceText ? { source_text: cue.sourceText } : {}),
+  };
 }
 
 export const useCaptionsStore = defineStore("captions", () => {
@@ -483,8 +486,9 @@ export const useCaptionsStore = defineStore("captions", () => {
   /* ── subtitle mutations (app.ts:2879-3095, :4598-4638) ─────────────── */
 
   /** app.ts:1042-1052 `setTranslationCues`. */
-  function setTranslationCues(cues: readonly TranslationCueInfo[] | null, revision: number | null): void {
+  function setTranslationCues(cues: readonly TranslationCueInfo[] | null, revision: number | null, updatedSegments?: SubtitleSegmentInfo[]): void {
     if (!Array.isArray(cues)) return;
+    if (updatedSegments) segments.value = updatedSegments;
     translationCues.value = cues;
     if (typeof revision === "number") baseRevision.value = revision;
     clearLayoutPreview();
@@ -530,11 +534,15 @@ export const useCaptionsStore = defineStore("captions", () => {
       || translationCues.value.some((cue) => cue.sourceSegmentIds.some((id) => id === segmentId));
     const result = await api().saveTranscriptSegment(forVideoId, segmentId, input);
     if (!isCurrent(token, forVideoId)) return { translationCleared: false };
-    const position = segments.value.findIndex((item) => item.id === segmentId);
-    if (position >= 0) {
-      const next = [...segments.value];
-      next[position] = result.segment;
-      segments.value = next;
+    if (result.segments) {
+      segments.value = result.segments;
+    } else {
+      const position = segments.value.findIndex((item) => item.id === segmentId);
+      if (position >= 0) {
+        const next = [...segments.value];
+        next[position] = result.segment;
+        segments.value = next;
+      }
     }
     if (Array.isArray(result.translationCues)) translationCues.value = result.translationCues;
     if (typeof result.revision === "number") baseRevision.value = result.revision;
@@ -548,7 +556,7 @@ export const useCaptionsStore = defineStore("captions", () => {
     const token = generation;
     const result = await api().mergeTranslationCues(forVideoId, cueIds);
     if (!isCurrent(token, forVideoId)) return;
-    setTranslationCues(result.translationCues ?? [], result.revision);
+    setTranslationCues(result.translationCues ?? [], result.revision, result.segments);
   }
 
   async function updateTranslationCue(
@@ -559,7 +567,7 @@ export const useCaptionsStore = defineStore("captions", () => {
     const token = generation;
     const result = await api().updateTranslationCue(forVideoId, cueId, input);
     if (!isCurrent(token, forVideoId)) return;
-    setTranslationCues(result.translationCues ?? [], result.revision);
+    setTranslationCues(result.translationCues ?? [], result.revision, result.segments);
   }
 
   async function splitTranslationCue(
@@ -570,7 +578,7 @@ export const useCaptionsStore = defineStore("captions", () => {
     const token = generation;
     const result = await api().splitTranslationCue(forVideoId, cueId, input);
     if (!isCurrent(token, forVideoId)) return;
-    setTranslationCues(result.translationCues ?? [], result.revision);
+    setTranslationCues(result.translationCues ?? [], result.revision, result.segments);
   }
 
   /** app.ts:2838-2855 `importTranscript` (C10: errors never break subtitles). */

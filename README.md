@@ -336,7 +336,7 @@ App 以系統瀏覽器（`ASWebAuthenticationSession`）走既有的 Google 登�
 2. `/auth/callback` 完成 Google 身分與允許名單驗證後**不設定網頁 cookie**，而是把新工作階段暫存在 `auth_ephemeral`（只存登入碼指紋、單次使用、2 分鐘有效），導回 `vidora://auth/callback?code=…`；取消或失敗時改帶 `error=cancelled|missing_code|not_allowed|failed`。
 3. `POST /auth/mobile/token` `{code, code_verifier}`：經獨立的 `exchange` 登入限流，先消耗登入碼再驗證 PKCE，回傳 `{session_token, expires_at, email}`（`Cache-Control: no-store`）。任何失敗都回同一則 `400`。
 
-App 之後以 `Cookie: vidora_session=<token>` 呼叫既有 API。工作階段與網頁相同為 8 小時，會出現在「已登入裝置」並可撤銷；網頁登入、分享頁 Google 驗證與 Turnstile 行為不變。
+App 之後以 `Cookie: vidora_session=<token>` 呼叫既有 API。App 的工作階段自 Google 登入成功起固定有效 30 天，會出現在「已登入裝置」並可撤銷。伺服器升級後，已安裝的 App 在下一次 Google 登入時會取得新的到期時間。已簽發的工作階段依原到期時間判定，網頁工作階段有效期為 8 小時。
 
 ### 推播通知（APNs）
 

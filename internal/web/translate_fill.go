@@ -110,48 +110,23 @@ func clockText(milliseconds int64) string {
 // false when the store refused the batch because the subtitles changed while
 // it was translated; those segments are left to the fill pass instead of
 // failing the job.
-func (s *Server) saveTranslatedBatch(ctx context.Context, job *jobs.Context, batch, translated []map[string]any) (bool, error) {
-	byID := make(map[int64]map[string]any, len(translated))
-	for _, result := range translated {
-		byID[numberOf(result["id"])] = result
-	}
-	translations := make([]store.TranslationText, 0, len(batch))
-	expected := map[int64]string{}
-	cues := []any{}
-	for _, item := range batch {
-		id := numberOf(item["id"])
-		result, ok := byID[id]
-		if !ok {
-			continue
-		}
-		translations = append(translations, store.TranslationText{ID: id, Text: textValue(result["text"])})
-		expected[id] = textValue(item["source_text"])
-		if list, ok := result["cues"].([]any); ok {
-			cues = append(cues, list...)
-		}
-	}
+func (s *Server) saveTranslatedBatch(ctx context.Context, job *jobs.Context, batch []translationUnit, translated []map[string]any, revision *int64) (bool, error) {
+	translations, cues, expected := translationWrites(batch, translated)
 	if len(translations) == 0 {
 		return true, nil
 	}
-	if _, err := s.store.UpdateTranslations(ctx, job.VideoID, translations, jobOwner(job), expected, cues, nil); err != nil {
+	saved, err := s.store.UpdateTranslations(ctx, job.VideoID, translations, jobOwner(job), expected, cues, revision)
+	if err != nil {
 		var invalid *store.ValidationError
 		if errors.As(err, &invalid) {
 			return false, nil
 		}
 		return false, err
 	}
-	written, err := s.jobVideo(ctx, job, false)
-	if err != nil {
-		return false, err
-	}
-	if written == nil {
+	if saved == nil {
 		return false, errors.New("影片已不存在。")
 	}
-	if _, err := job.SaveCheckpoint(ctx, map[string]any{
-		"subtitle_revision": numberOf(written["current_subtitle_revision"]),
-	}); err != nil {
-		return false, err
-	}
+	*revision = *revision + 1
 	return true, nil
 }
 
@@ -170,11 +145,18 @@ func translateBatchProblems(ctx context.Context, job *jobs.Context, label string
 }
 
 // fillMissingTranslations translates the segments that still have no
-// translation, in batches of transcriptBatchSize with the four preceding
-// segments of the whole transcript as context, in one pass. Segments still
+// translation, in one pass using the surrounding source as context. Segments still
 // missing afterwards are reported, not fatal. A sweep (the end of a full
 // translation) stays quiet when nothing is missing.
 func (s *Server) fillMissingTranslations(ctx context.Context, job *jobs.Context, provider ai.Provider, low, high int, sweep bool) error {
+	video, err := s.jobVideo(ctx, job, false)
+	if err != nil {
+		return err
+	}
+	if video == nil {
+		return errors.New("影片已不存在。")
+	}
+	revision := numberOf(video["current_subtitle_revision"])
 	segments, err := s.store.ListSegments(ctx, job.VideoID, jobOwner(job))
 	if err != nil {
 		return err
@@ -196,11 +178,12 @@ func (s *Server) fillMissingTranslations(ctx context.Context, job *jobs.Context,
 		}
 		return report(ctx, job, translateFillStep, progressOf(high), "所有字幕都已有譯文，不需補翻。")
 	}
-	positions := make(map[int64]int, len(segments))
-	for index, segment := range segments {
-		positions[numberOf(segment["id"])] = index
+	wanted := make(map[int64]bool, len(missing))
+	for _, segment := range missing {
+		wanted[numberOf(segment["id"])] = true
 	}
-	total := (len(missing) + transcriptBatchSize - 1) / transcriptBatchSize
+	units := subtitleTranslationUnits(segments, translationLanguage(video, job), wanted)
+	total := (len(units) + transcriptBatchSize - 1) / transcriptBatchSize
 	if err := report(ctx, job, translateFillStep, progressOf(low),
 		fmt.Sprintf("共有 %d 段字幕尚未翻譯，開始補翻。", len(missing))); err != nil {
 		return err
@@ -212,21 +195,10 @@ func (s *Server) fillMissingTranslations(ctx context.Context, job *jobs.Context,
 			return err
 		}
 		offset := index * transcriptBatchSize
-		end := offset + transcriptBatchSize
-		if end > len(missing) {
-			end = len(missing)
-		}
-		batch := missing[offset:end]
-		first := positions[numberOf(batch[0]["id"])]
-		contextStart := first - translateContextSegments
-		if contextStart < 0 {
-			contextStart = 0
-		}
-		parts := []string{}
-		for _, item := range segments[contextStart:first] {
-			parts = append(parts, textValue(item["source_text"]))
-		}
-		translated, unresolved, err := translateCueBatchTolerant(ctx, complete, batch, terms, strings.Join(parts, " "),
+		end := min(len(units), offset+transcriptBatchSize)
+		batch := units[offset:end]
+		input, preceding := translationInputs(batch, segments)
+		translated, unresolved, err := translateCueBatchTolerant(ctx, complete, input, terms, preceding,
 			func(attempt, replyRunes int, retryErr error) {
 				warn(ctx, job, translateRetryMessage(index+1, total, attempt, replyRunes, retryErr))
 			}, func(leftSize, rightSize int) {
@@ -235,11 +207,17 @@ func (s *Server) fillMissingTranslations(ctx context.Context, job *jobs.Context,
 		if err != nil {
 			return err
 		}
-		saved, err := s.saveTranslatedBatch(ctx, job, batch, translated)
+		saved, err := s.saveTranslatedBatch(ctx, job, batch, translated, &revision)
 		if err != nil {
 			return err
 		}
 		translateBatchProblems(ctx, job, "補翻", index+1, total, unresolved, saved)
+		if !saved {
+			break
+		}
+		if _, err := job.SaveCheckpoint(ctx, map[string]any{"subtitle_revision": revision}); err != nil {
+			return err
+		}
 		if err := report(ctx, job, translateFillStep, progressOf(low+(high-low)*(index+1)/total),
 			fmt.Sprintf("已完成第 %d／%d 批補翻。", index+1, total)); err != nil {
 			return err

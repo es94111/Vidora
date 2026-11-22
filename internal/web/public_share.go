@@ -676,14 +676,18 @@ func (s *Server) shareCaptionPayload(ctx context.Context, current *share.Share) 
 		})
 	}
 	translations := make([]any, 0, len(cues))
-	for _, cue := range cues {
-		translations = append(translations, map[string]any{
+	for _, cue := range captions.WithGroupedSourceText(segments, cues) {
+		translation := map[string]any{
 			"id":       cue["id"],
 			"ordinal":  cue["ordinal"],
 			"start_ms": cue["start_ms"],
 			"end_ms":   cue["end_ms"],
 			"text":     cue["text"],
-		})
+		}
+		if source, ok := cue["source_text"]; ok {
+			translation["source_text"] = source
+		}
+		translations = append(translations, translation)
 	}
 	videoKey := textOf(video["id"])
 	return map[string]any{
@@ -732,8 +736,7 @@ func (s *Server) shareCaptions(w http.ResponseWriter, r *http.Request, token, vi
 	}
 	// Guest caption tracks show one sentence per cue (一句一段) just like the
 	// owner's downloads, so a shared video never floods the viewer's picture.
-	segments, cues = captions.SentenceSplit(segments, cues, captions.BudgetFromSettings(settingsOf(video)))
-	body := captions.Export(segments, "vtt", mode, cues, nil)
+	body := captions.ExportTrack(segments, "vtt", mode, cues, settingsOf(video))
 	// A revocation that lands mid-render must still stop the download.
 	if _, err := s.sharedAccess(r, token, videoID); err != nil {
 		return err

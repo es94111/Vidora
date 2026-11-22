@@ -260,8 +260,9 @@ struct TranslationCue: Decodable, Sendable, Identifiable, Hashable {
     var endMs: Int
     var text: String
     let sourceSegmentIds: [String]
+    let sourceText: String?
 
-    private enum CodingKeys: String, CodingKey { case id, startMs, endMs, text, sourceSegmentIds }
+    private enum CodingKeys: String, CodingKey { case id, startMs, endMs, text, sourceSegmentIds, sourceText }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -270,6 +271,7 @@ struct TranslationCue: Decodable, Sendable, Identifiable, Hashable {
         endMs = container.flexibleInt(.endMs) ?? 0
         text = (try? container.decodeIfPresent(String.self, forKey: .text)) ?? ""
         sourceSegmentIds = container.flexibleStrings(.sourceSegmentIds)
+        sourceText = try? container.decodeIfPresent(String.self, forKey: .sourceText)
     }
 
     init(id: String, startMs: Int, endMs: Int, text: String, sourceSegmentIds: [String]) {
@@ -278,6 +280,7 @@ struct TranslationCue: Decodable, Sendable, Identifiable, Hashable {
         self.endMs = endMs
         self.text = text
         self.sourceSegmentIds = sourceSegmentIds
+        sourceText = nil
     }
 }
 
@@ -621,19 +624,20 @@ struct ChapterInfo: Decodable, Sendable {
 }
 
 struct TranslationPreviewItem: Decodable, Sendable, Identifiable, Hashable {
-    var id: Int { startMs }
+    let id: String
     let startMs: Int
     let endMs: Int
     let sourceText: String
     let currentText: String?
     let candidateText: String
 
-    private enum CodingKeys: String, CodingKey { case startMs, endMs, sourceText, currentText, candidateText }
+    private enum CodingKeys: String, CodingKey { case id, startMs, endMs, sourceText, currentText, candidateText }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         startMs = container.flexibleInt(.startMs) ?? 0
         endMs = container.flexibleInt(.endMs) ?? 0
+        id = container.flexibleString(.id) ?? "\(startMs)-\(endMs)"
         sourceText = (try? container.decodeIfPresent(String.self, forKey: .sourceText)) ?? ""
         currentText = try? container.decodeIfPresent(String.self, forKey: .currentText)
         candidateText = (try? container.decodeIfPresent(String.self, forKey: .candidateText)) ?? ""
@@ -644,7 +648,7 @@ struct TranslationPreview: Decodable, Sendable, Identifiable {
     let id: String
     let videoId: String
     let stale: Bool
-    let items: [TranslationPreviewItem]
+    var items: [TranslationPreviewItem]
 
     private enum CodingKeys: String, CodingKey { case id, videoId, stale, items }
 
@@ -659,4 +663,15 @@ struct TranslationPreview: Decodable, Sendable, Identifiable {
 
 struct TranslationPreviewResponse: Decodable, Sendable {
     let preview: TranslationPreview
+
+    private enum CodingKeys: String, CodingKey { case preview, comparisonItems }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        var decoded = try container.decode(TranslationPreview.self, forKey: .preview)
+        if let comparison = try? container.decodeIfPresent([TranslationPreviewItem].self, forKey: .comparisonItems) {
+            decoded.items = comparison
+        }
+        preview = decoded
+    }
 }

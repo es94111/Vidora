@@ -7,6 +7,7 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/es94111/vidora/internal/captions"
 	"github.com/es94111/vidora/internal/segmentation"
 	"github.com/es94111/vidora/internal/subtitles"
 )
@@ -54,16 +55,24 @@ func (s *Store) UpdateSubtitles(ctx context.Context, videoID string, operations 
 		if err != nil {
 			return err
 		}
+		translations, err := translationCuesTx(tx, videoID)
+		if err != nil {
+			return err
+		}
 		if hasSplitLong(operations) {
 			err := backfillSplitTranslations(tx, videoID, currentCues)
 			if err != nil {
 				return err
+			}
+			for _, group := range captions.TranslationGroups(currentCues, translations) {
+				currentCues[group.SourceStart][subtitles.GroupedTranslationAnchor] = true
 			}
 		}
 		cues, changes, err := subtitles.ApplyOperations(currentCues, operations)
 		if err != nil {
 			return operationFailure(err)
 		}
+		kept := reconcileTranslationGroups(currentCues, cues, translations)
 		result.Segments = cues
 		result.Changes = changes
 		result.Summary = subtitles.Summarise(changes)
@@ -123,18 +132,10 @@ func (s *Store) UpdateSubtitles(ctx context.Context, videoID string, operations 
 		}
 		for index, cue := range cues {
 			cue["id"] = assigned[index]
-			if textOf(cue["translated_text"]) == "" {
-				continue
-			}
-			start, end := int64(toInt(cue["start_ms"])), int64(toInt(cue["end_ms"]))
-			err := insertPreparedCue(cueInsert, videoID, index, TranslationCueInput{
-				StartMs:          &start,
-				EndMs:            &end,
-				Text:             textOf(cue["translated_text"]),
-				SourceSegmentIDs: []string{textOf(assigned[index])},
-			})
-			if err != nil {
-				return err
+			if input, ok := translationCueForSegment(cue, assigned[index], kept); ok {
+				if err := insertPreparedCue(cueInsert, videoID, index, input); err != nil {
+					return err
+				}
 			}
 		}
 		if err := bumpSubtitleRevision(tx, videoID); err != nil {

@@ -56,7 +56,7 @@ const cases: RunAllCase[] = [
     name: "shared caption engine against the server schema",
     file: "captions-harness.ts",
     stdin: captionPayload,
-    expect: "CAPTIONS_HARNESS_OK 21",
+    expect: "CAPTIONS_HARNESS_OK 22",
     timeout: 60_000,
   },
   {

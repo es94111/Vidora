@@ -243,6 +243,16 @@ func boundaryRanks(runes []rune) map[int]int {
 	return ranks
 }
 
+// HasSentenceBoundary uses the same sentence marks and abbreviations as SplitCue.
+func HasSentenceBoundary(text string) bool {
+	for _, rank := range boundaryRanks([]rune(strings.TrimSpace(text))) {
+		if rank == 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // textLayout is the _TextLayout helper: grapheme bounds, cumulative widths and
 // split candidates for one text field.
 type textLayout struct {

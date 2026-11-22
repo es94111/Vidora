@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"strings"
+
+	"github.com/es94111/vidora/internal/captions"
 )
 
 // Transcript and translated-cue edits, mirrored from vidora/store.py.
@@ -56,34 +58,18 @@ const cueColumns = "id, ordinal, start_ms, end_ms, text, source_segment_ids_json
 // refreshSegmentTranslationText rebuilds a segment's translated text from the
 // cues that cover it, because a cue may span several segments.
 func refreshSegmentTranslationText(tx *sql.Tx, videoID string, sourceIDs []int64) error {
-	type cueText struct {
-		Text string
-		IDs  []int64
-	}
-	cues := make([]cueText, 0, 32)
-	rows, err := tx.Query(
-		"SELECT text, source_segment_ids_json FROM translation_cues WHERE video_id = ? ORDER BY ordinal, id",
-		videoID)
+	cues, err := translationCuesTx(tx, videoID)
 	if err != nil {
 		return err
 	}
-	for rows.Next() {
-		var item cueText
-		var encoded string
-		if err := rows.Scan(&item.Text, &encoded); err != nil {
-			rows.Close()
-			return err
-		}
-		for _, raw := range jsonLoads(encoded, []any{}).([]any) {
-			item.IDs = append(item.IDs, toInt(raw))
-		}
-		cues = append(cues, item)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
+	segments, err := readBatchCues(tx, videoID)
+	if err != nil {
 		return err
 	}
-	rows.Close()
+	grouped := map[int]bool{}
+	for _, group := range captions.TranslationGroups(segments, cues) {
+		grouped[group.CueIndex] = true
+	}
 	// One pass over the cues builds each segment's text in cue order; the
 	// previous nested scan walked every cue for every segment.
 	wanted := make(map[int64]bool, len(sourceIDs))
@@ -91,14 +77,18 @@ func refreshSegmentTranslationText(tx *sql.Tx, videoID string, sourceIDs []int64
 		wanted[segmentID] = true
 	}
 	parts := make(map[int64][]string, len(sourceIDs))
-	for _, cue := range cues {
-		covered := make(map[int64]bool, len(cue.IDs))
-		for _, id := range cue.IDs {
+	for index, cue := range cues {
+		ids := cueIDsOf(cue)
+		if grouped[index] {
+			ids = ids[:1]
+		}
+		covered := make(map[int64]bool, len(ids))
+		for _, id := range ids {
 			if covered[id] || !wanted[id] {
 				continue
 			}
 			covered[id] = true
-			parts[id] = append(parts[id], cue.Text)
+			parts[id] = append(parts[id], textOf(cue["text"]))
 		}
 	}
 	update, err := tx.Prepare(
@@ -195,6 +185,16 @@ func (s *Store) UpdateSegment(ctx context.Context, videoID string, segmentID int
 		if err := bumpSubtitleRevision(tx, videoID); err != nil {
 			return err
 		}
+		if sourceChanged || timeChanged || translationChanged {
+			grouped, err := dropCuesCovering(tx, videoID, segmentID)
+			if err != nil {
+				return err
+			}
+			if grouped && !translationChanged {
+				empty := ""
+				translated = &empty
+			}
+		}
 		var sourceArg, translatedArg any
 		if source != nil {
 			sourceArg = *source
@@ -212,9 +212,6 @@ func (s *Store) UpdateSegment(ctx context.Context, videoID string, segmentID int
 			return err
 		}
 		if sourceChanged || timeChanged || translationChanged {
-			if err := dropCuesCovering(tx, videoID, segmentID); err != nil {
-				return err
-			}
 			newText := currentTranslated
 			if translated != nil {
 				newText = *translated
@@ -244,38 +241,45 @@ func (s *Store) UpdateSegment(ctx context.Context, videoID string, segmentID int
 
 // dropCuesCovering removes the cues that translated a segment whose text or
 // timing just changed.
-func dropCuesCovering(tx *sql.Tx, videoID string, segmentID int64) error {
-	rows, err := tx.Query(
-		"SELECT id, source_segment_ids_json FROM translation_cues WHERE video_id = ?", videoID)
+func dropCuesCovering(tx *sql.Tx, videoID string, segmentID int64) (bool, error) {
+	cues, err := translationCuesTx(tx, videoID)
 	if err != nil {
-		return err
+		return false, err
 	}
-	cueIDs := make([]int64, 0, 8)
-	for rows.Next() {
-		var id int64
-		var encoded string
-		if err := rows.Scan(&id, &encoded); err != nil {
-			rows.Close()
-			return err
-		}
-		for _, raw := range jsonLoads(encoded, []any{}).([]any) {
-			if toInt(raw) == segmentID {
-				cueIDs = append(cueIDs, id)
+	dropped := map[int]bool{}
+	hasMultiSource := false
+	for index, cue := range cues {
+		ids := cueIDsOf(cue)
+		for _, id := range ids {
+			if id == segmentID {
+				dropped[index] = true
+				hasMultiSource = hasMultiSource || len(ids) > 1
 				break
 			}
 		}
 	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return err
-	}
-	rows.Close()
-	for _, id := range cueIDs {
-		if _, err := tx.Exec("DELETE FROM translation_cues WHERE id = ?", id); err != nil {
-			return err
+	inGroup := false
+	if hasMultiSource {
+		segments, err := readBatchCues(tx, videoID)
+		if err != nil {
+			return false, err
+		}
+		for _, group := range captions.TranslationGroups(segments, cues) {
+			if dropped[group.CueIndex] {
+				anchor := toInt(segments[group.SourceStart]["id"])
+				if _, err := tx.Exec("UPDATE transcript_segments SET translated_text = '' WHERE id = ?", anchor); err != nil {
+					return false, err
+				}
+				inGroup = true
+			}
 		}
 	}
-	return nil
+	for index := range dropped {
+		if _, err := tx.Exec("DELETE FROM translation_cues WHERE id = ?", toInt(cues[index]["id"])); err != nil {
+			return false, err
+		}
+	}
+	return inGroup, nil
 }
 
 // segmentRow reads one segment with its word timings decoded.

@@ -2,10 +2,42 @@ package ai_test
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/es94111/vidora/internal/ai"
 )
+
+func TestTranslateCueBatchKeepsWholeSentence(t *testing.T) {
+	const translation = "如果用得順手，你就會多買幾樣"
+	segments := []map[string]any{{
+		"id": 7, "start_ms": 20520, "end_ms": 23400,
+		"source_text": "and if you have a good experience, well, you buy more.",
+		"word_timings": []any{
+			map[string]any{"text": "and if you", "start_ms": 20520, "end_ms": 20960},
+			map[string]any{"text": "have a good experience, well, you buy more.", "start_ms": 20960, "end_ms": 23400},
+		},
+		"translation_context": map[string]string{"before": "Apple has a lot to sell you.", "after": "You buy their phone."},
+	}}
+	var prompt string
+	result, err := ai.TranslateCueBatch(func(messages []ai.Message, _ bool) (string, error) {
+		prompt, _ = messages[len(messages)-1].Content.(string)
+		return fmt.Sprintf(`{"translations":[{"id":7,"text":%q,"fragments":[{"text":"如果你","word_start":0,"word_end":0},{"text":"有好的體驗","word_start":1,"word_end":1}]}]}`, translation), nil
+	}, segments, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := result[0]["text"]; got != translation {
+		t.Fatalf("text = %q, want %q", got, translation)
+	}
+	if got := cueTimes(t, result); len(got) != 1 || got[0] != [2]int{20520, 23400} {
+		t.Fatalf("cue times = %v, want one cue spanning the whole sentence", got)
+	}
+	if !strings.Contains(prompt, "Apple has a lot to sell you.") || !strings.Contains(prompt, "You buy their phone.") ||
+		strings.Contains(prompt, `"word_start"`) || strings.Contains(prompt, `"words"`) {
+		t.Fatalf("whole-sentence prompt must include both neighbours and omit word alignment: %s", prompt)
+	}
+}
 
 // fragmentReply answers one cue with the given fragments over its words.
 func fragmentReply(id int, fragments ...string) ai.CompleteFunc {

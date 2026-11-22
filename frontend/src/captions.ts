@@ -108,6 +108,7 @@ interface CaptionsSegment extends CaptionsTiming {
 
 interface CaptionsTranslationCue extends CaptionsTiming {
   text?: string | null;
+  source_text?: string | null;
   source_segment_ids?: ReadonlyArray<string | number> | null;
 }
 
@@ -560,7 +561,7 @@ interface CaptionsGlobalApi {
     if (mapped) return mapped;
     mapped = new Map();
     for (const cue of cues) {
-      if (!cue || !String(cue.text || "").trim() || !Array.isArray(cue.source_segment_ids)) continue;
+      if (!cue || cue.source_text || !String(cue.text || "").trim() || !Array.isArray(cue.source_segment_ids)) continue;
       const ids = new Set(cue.source_segment_ids.map((value) => String(value ?? "").trim()).filter(Boolean));
       for (const id of ids) {
         const own = mapped.get(id);
@@ -611,17 +612,19 @@ interface CaptionsGlobalApi {
     const translationCue = activeCue || held?.cue || null;
     const row = segment ? layoutCueFor(segment, index, data?.layout) : null;
     const mode = dataMode(data);
+    const groupedSource = mode === "bilingual" ? String(activeCue?.source_text || "").trim() : "";
     const sourceText = String(segment?.source_text || "");
     const translatedText = String(translationCue?.text || (!cues.length ? segment?.translated_text : "")
       || (sourceText ? MISSING_TRANSLATION : ""));
     return {
       mode, segment, translationCue,
-      sourceLines: mode === "translated" || mode === "none" ? [] : layoutLines(row, "source", sourceText),
+      sourceLines: mode === "translated" || mode === "none" ? []
+        : groupedSource ? [groupedSource] : layoutLines(row, "source", sourceText),
       translatedLines: mode === "original" || mode === "none" ? [] : (cues.length
         ? [translatedText].filter(Boolean) : layoutLines(row, "translated", translatedText)),
-      sourceApproved: Boolean(row),
+      sourceApproved: !groupedSource && Boolean(row),
       translatedApproved: !cues.length && Boolean(row),
-      sourceTiming: segment,
+      sourceTiming: groupedSource ? activeCue : segment,
       translationTiming: held?.timing || translationCue || segment,
     };
   }
@@ -698,13 +701,25 @@ interface CaptionsGlobalApi {
     const mode = dataMode(data);
     const boundaries = new Set<number>();
     const segments = Array.isArray(data.segments) ? data.segments : [];
-    const translations = Array.isArray(data.translation_cues) ? data.translation_cues : [];
-    for (const cue of [...segments, ...(mode === "original" ? [] : translations)]) {
-      if (Number(cue.end_ms) <= Number(cue.start_ms)) continue;
-      boundaries.add(Number(cue.start_ms));
-      boundaries.add(Number(cue.end_ms));
-    }
-    const times: number[] = [...boundaries].filter((time) => Number.isFinite(time) && time >= 0).sort((a, b) => a - b);
+    const translations = mode !== "original" && Array.isArray(data.translation_cues) ? data.translation_cues : [];
+    const groups = translations.filter((cue) => Boolean(cue.source_text))
+      .sort((left, right) => left.start_ms - right.start_ms);
+    const translationBoundaries = new Set<number>();
+    const addBoundaries = (cue: CaptionsTiming, target: Set<number>) => {
+      if (Number(cue.end_ms) <= Number(cue.start_ms)) return;
+      target.add(Number(cue.start_ms));
+      target.add(Number(cue.end_ms));
+    };
+    for (const source of segments) addBoundaries(source, boundaries);
+    for (const cue of translations) addBoundaries(cue, translationBoundaries);
+    for (const time of translationBoundaries) boundaries.add(time);
+    let groupIndex = 0;
+    const times = [...boundaries].filter((time) => Number.isFinite(time) && time >= 0).sort((a, b) => a - b)
+      .filter((time) => {
+        while (groups[groupIndex] && groups[groupIndex].end_ms <= time) groupIndex += 1;
+        const group = groups[groupIndex];
+        return !group || time <= group.start_ms || translationBoundaries.has(time);
+      });
     const cues: CaptionsNativeCue[] = [];
     const plan = (lines: string[], timing: CaptionsTiming | null | undefined,
       currentStyle: CaptionsStyle, currentLayout: CaptionsNativeLayout) => {

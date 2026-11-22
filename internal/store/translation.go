@@ -133,9 +133,14 @@ func (s *Store) SaveTranslationPreview(ctx context.Context, videoID string, tran
 	if len(updates) == 0 {
 		return nil, validationf("候選譯文不完整，沒有儲存。")
 	}
-	for _, text := range updates {
-		if text == "" {
-			return nil, validationf("候選譯文不完整，沒有儲存。")
+	covered := map[int64]bool{}
+	for _, raw := range translationCues {
+		cue, _ := raw.(map[string]any)
+		ids, _ := cue["source_segment_ids"].([]any)
+		if len(ids) > 1 && strings.TrimSpace(textOf(cue["text"])) != "" && updates[toInt(ids[0])] != "" {
+			for _, id := range ids {
+				covered[toInt(id)] = true
+			}
 		}
 	}
 	missing := true
@@ -171,6 +176,9 @@ func (s *Store) SaveTranslationPreview(ctx context.Context, videoID string, tran
 		items := make([]any, 0, len(rows))
 		for _, row := range rows {
 			id := toInt(row["id"])
+			if updates[id] == "" && !covered[id] && strings.TrimSpace(textOf(row["source_text"])) != "" {
+				return validationf("候選譯文不完整，沒有儲存。")
+			}
 			items = append(items, map[string]any{
 				"id":             id,
 				"start_ms":       toInt(row["start_ms"]),
@@ -253,7 +261,7 @@ func (s *Store) UpdateTranslations(ctx context.Context, videoID string, translat
 		}
 		missing = false
 		if expectedRevision != nil && toInt(state["current_subtitle_revision"]) != *expectedRevision {
-			return validationf("字幕修訂已變更，請重新檢視候選譯文後再套用。")
+			return validationf("字幕修訂已變更，請重新翻譯。")
 		}
 		normalized := make([]TranslationText, 0, len(translations))
 		translationIDs := make(map[int64]bool, len(translations))
@@ -329,7 +337,7 @@ func (s *Store) UpdateTranslations(ctx context.Context, videoID string, translat
 			}
 		}
 		pending := cueRows
-		if pending == nil {
+		if len(pending) == 0 {
 			pending = autoTranslationCues(normalized, actual)
 		}
 		if err := insertTranslationCues(tx, videoID, pending, translationIDs, actual); err != nil {
@@ -398,7 +406,7 @@ func liveCueRows(tx *sql.Tx, videoID string) ([]liveCue, error) {
 		if err := rows.Scan(&id, &encoded); err != nil {
 			return nil, err
 		}
-		all = append(all, liveCue{ID: id, Sources: sourceIDs(textOf(encoded))})
+		all = append(all, liveCue{ID: id, Sources: sourceIDs(encoded.String)})
 	}
 	return all, rows.Err()
 }

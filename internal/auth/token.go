@@ -213,6 +213,10 @@ func strongSecret(secret string) bool { return len(secret) >= minimumSecretLengt
 // blocks signing in, mirroring Python's broad except. A weak secret mints
 // nothing: the caller sees an empty token and the user stays signed out.
 func (m *Manager) CreateSession(ctx context.Context, email, subject, userAgent, ipAddress string) string {
+	return m.createSession(ctx, email, subject, userAgent, ipAddress, SessionTTL)
+}
+
+func (m *Manager) createSession(ctx context.Context, email, subject, userAgent, ipAddress string, lifetime time.Duration) string {
 	config := m.config()
 	if !strongSecret(config.SessionSecret) {
 		return ""
@@ -224,7 +228,7 @@ func (m *Manager) CreateSession(ctx context.Context, email, subject, userAgent, 
 		Iat   int64  `json:"iat"`
 		Exp   int64  `json:"exp"`
 		JTI   string `json:"jti"`
-	}{strings.ToLower(email), subject, issued, issued + int64(SessionTTL/time.Second), newJTI()}
+	}{strings.ToLower(email), subject, issued, issued + int64(lifetime/time.Second), newJTI()}
 	encoded := encodeSegment(marshalCompact(body))
 	token := encoded + "." + encodeSegment(sign(config.SessionSecret, encoded))
 	_, _ = m.store.RegisterDevice(ctx, store.DeviceSession{

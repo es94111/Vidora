@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/es94111/vidora/internal/corrections"
@@ -125,6 +124,11 @@ func (s *Store) ApplyCorrectionRules(ctx context.Context, videoID string, rules 
 		if err := s.archiveReadingAssets(tx, videoID, nil); err != nil {
 			return err
 		}
+		translations, err := translationCuesTx(tx, videoID)
+		if err != nil {
+			return err
+		}
+		kept := reconcileTranslationGroups(rows, cues, translations)
 		// Corrections can shift word boundaries, so the text is kept but stale
 		// word timings are cleared and any existing translation is re-anchored as
 		// one conservative cue per source segment.
@@ -138,16 +142,10 @@ func (s *Store) ApplyCorrectionRules(ctx context.Context, videoID string, rules 
 				textOf(cue["source_text"]), translated, toInt(cue["id"])); err != nil {
 				return err
 			}
-			if translated == "" {
-				continue
-			}
-			if err := insertTranslationCue(tx, videoID, index, TranslationCueInput{
-				StartMs:          pointerTo(toInt(cue["start_ms"])),
-				EndMs:            pointerTo(toInt(cue["end_ms"])),
-				Text:             translated,
-				SourceSegmentIDs: []string{strconv.FormatInt(toInt(cue["id"]), 10)},
-			}); err != nil {
-				return err
+			if input, ok := translationCueForSegment(cue, toInt(cue["id"]), kept); ok {
+				if err := insertTranslationCue(tx, videoID, index, input); err != nil {
+					return err
+				}
 			}
 		}
 		if err := bumpSubtitleRevision(tx, videoID); err != nil {
@@ -209,11 +207,9 @@ func (s *Store) ApplyAITranscriptCorrection(ctx context.Context, videoID string,
 			return err
 		}
 		actual := make(map[int64]map[string]any, len(rows))
-		order := make([]int64, 0, len(rows))
 		for _, row := range rows {
 			id := toInt(row["id"])
 			actual[id] = row
-			order = append(order, id)
 		}
 		if len(expectedSources) > 0 {
 			stale := make([]int64, 0, len(expectedSources))
@@ -245,6 +241,23 @@ func (s *Store) ApplyAITranscriptCorrection(ctx context.Context, videoID string,
 		if err := s.archiveReadingAssets(tx, videoID, nil); err != nil {
 			return err
 		}
+		translations, err := translationCuesTx(tx, videoID)
+		if err != nil {
+			return err
+		}
+		replacements := make(map[int64]string, len(changed))
+		for _, item := range changed {
+			replacements[item.SegmentID] = item.Text
+		}
+		cues := make([]map[string]any, 0, len(rows))
+		for _, row := range rows {
+			cue := copyMapping(row)
+			if source, ok := replacements[toInt(cue["id"])]; ok {
+				cue["source_text"] = source
+			}
+			cues = append(cues, cue)
+		}
+		kept := reconcileTranslationGroups(rows, cues, translations)
 		if _, err := tx.ExecContext(ctx, "DELETE FROM translation_cues WHERE video_id = ?", videoID); err != nil {
 			return err
 		}
@@ -255,19 +268,17 @@ func (s *Store) ApplyAITranscriptCorrection(ctx context.Context, videoID string,
 				return err
 			}
 		}
-		for index, id := range order {
-			row := actual[id]
-			translated := textOf(row["translated_text"])
-			if translated == "" {
-				continue
+		for index, cue := range cues {
+			id := toInt(cue["id"])
+			if translated := textOf(cue["translated_text"]); translated != textOf(rows[index]["translated_text"]) {
+				if _, err := tx.ExecContext(ctx, "UPDATE transcript_segments SET translated_text = ? WHERE id = ?", translated, id); err != nil {
+					return err
+				}
 			}
-			if err := insertTranslationCue(tx, videoID, index, TranslationCueInput{
-				StartMs:          pointerTo(toInt(row["start_ms"])),
-				EndMs:            pointerTo(toInt(row["end_ms"])),
-				Text:             translated,
-				SourceSegmentIDs: []string{strconv.FormatInt(id, 10)},
-			}); err != nil {
-				return err
+			if input, ok := translationCueForSegment(cue, id, kept); ok {
+				if err := insertTranslationCue(tx, videoID, index, input); err != nil {
+					return err
+				}
 			}
 		}
 		if err := bumpSubtitleRevision(tx, videoID); err != nil {

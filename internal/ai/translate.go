@@ -251,6 +251,17 @@ const cuePromptPrefix = "將影片字幕翻譯成台灣繁體中文。保留當�
 	"不得使用 start_ms、end_ms、字元位置或其他時間值作為 word_start/word_end。" +
 	"輸入沒有 words 時，省略 fragments，不得自行估計詞級時間或拆段。\n"
 
+// TranslationContextKey marks an input that needs one complete translation.
+// Its before and after values are the adjacent source sentences.
+const TranslationContextKey = "translation_context"
+
+const wholeCueContextRules = "before 和 after 只用來理解語境、語氣和指涉。每個 id 只翻譯自己的 text，" +
+	"保留品牌和型號的原文拼法。習慣用語按整體意思翻譯，例如 a game for the ages 是「一場經典比賽」。" +
+	"用中文順暢的語序表達重點，省略英語冗長的開場句型。" +
+	"用台灣人說話時會用的短句和詞彙，如筆電、螢幕、軟體。原文沒指定的數量、單位或品項不得補寫。" +
+	"保留比較、程度、頻率和主觀語氣，即使整句因此較長也交給字幕排版處理。避免把前後的意思提前帶入或翻兩次。" +
+	"有 before 或 after 的項目只回傳完整 text。\n"
+
 // translatePromptContext is the glossary、context and payload tail both
 // translation prompts share.
 func translatePromptContext(dictionary, precedingContext, payload string) string {
@@ -292,6 +303,12 @@ func translateReply(raw string, items []orderedObject) ([]translationPair, error
 		return nil, translationReplyError(items, raw, "AttributeError",
 			fmt.Sprintf("'%s' object has no attribute 'get'", pythonTypeName(parsed)))
 	}
+	whole := map[int]bool{}
+	for _, item := range items {
+		if isWholeCueItem(item) {
+			whole[intOf(item[0].value)] = true
+		}
+	}
 	returned := []translationPair{}
 	for _, entry := range listOf(fields["translations"]) {
 		item, ok := entry.(map[string]any)
@@ -308,13 +325,21 @@ func translateReply(raw string, items []orderedObject) ([]translationPair, error
 			return nil, translationReplyError(items, raw, "ValueError",
 				pythonIntErrorMessage(pyTextOrEmpty(rawID)))
 		}
-		returned = append(returned, translationPair{id: id, text: pyStrip(textOf(rawText))})
+		text := pyStrip(textOf(rawText))
+		if whole[id] {
+			text = wholeCueText(rawText)
+		}
+		returned = append(returned, translationPair{id: id, text: text})
 	}
 	return returned, nil
 }
 
 func requestTranslations(complete CompleteFunc, items []orderedObject, dictionary, precedingContext string) (string, []translationPair, error) {
-	prompt := translatePromptPrefix + translatePromptContext(dictionary, precedingContext, pyJSONValue(items))
+	prefix := translatePromptPrefix
+	if countWholeCueItems(items) > 0 {
+		prefix += wholeCueContextRules
+	}
+	prompt := prefix + translatePromptContext(dictionary, precedingContext, pyJSONValue(items))
 	raw, err := complete([]Message{
 		{Role: "system", Content: translateSystemPrompt},
 		{Role: "user", Content: prompt},
@@ -496,7 +521,14 @@ type cueReply struct {
 // raw reply with the entries keyed by id.
 func requestCueTranslations(complete CompleteFunc, items []orderedObject, dictionary, precedingContext string) (string, cueReply, error) {
 	reply := cueReply{byID: map[int]map[string]any{}}
-	prompt := cuePromptPrefix + translatePromptContext(dictionary, precedingContext, pyJSONValue(items))
+	prefix := cuePromptPrefix
+	if whole := countWholeCueItems(items); whole > 0 {
+		if whole == len(items) {
+			prefix = translatePromptPrefix
+		}
+		prefix += wholeCueContextRules
+	}
+	prompt := prefix + translatePromptContext(dictionary, precedingContext, pyJSONValue(items))
 	raw, err := complete([]Message{
 		{Role: "system", Content: translateSystemPrompt},
 		{Role: "user", Content: prompt},
@@ -563,6 +595,9 @@ func requestCueTranslations(complete CompleteFunc, items []orderedObject, dictio
 // without its translation. Times that do not strictly increase fall back to
 // the whole-cue mapping as well.
 func cueTranslation(segment, entry map[string]any) (string, []map[string]any) {
+	if _, whole := segment[TranslationContextKey].(map[string]string); whole {
+		return wholeCueText(entry["text"]), nil
+	}
 	segmentID := intOf(segment["id"])
 	text := pyStrip(textOf(entry["text"]))
 	words := mapList(segment["word_timings"])
@@ -718,7 +753,11 @@ func recoverCueReply(complete CompleteFunc, sourceByID map[int]map[string]any, r
 	for _, item := range items {
 		id := intOf(item[0].value)
 		if needed[id] {
-			fallbackItems = append(fallbackItems, translationItem(id, textOf(item[1].value)))
+			if isWholeCueItem(item) {
+				fallbackItems = append(fallbackItems, item)
+			} else {
+				fallbackItems = append(fallbackItems, translationItem(id, textOf(item[1].value)))
+			}
 		}
 	}
 	fallbackRaw, fallback, err := requestTranslations(complete, fallbackItems, dictionary, precedingContext)
@@ -758,6 +797,12 @@ func TranslateCueBatch(complete CompleteFunc, segments []map[string]any, glossar
 			// Nothing to translate. Asking anyway invites exactly the blank
 			// reply that used to fail the whole batch.
 			untranslated[segmentID] = true
+			continue
+		}
+		if context, whole := segment[TranslationContextKey].(map[string]string); whole {
+			item := translationItem(segmentID, textOf(segment["source_text"]))
+			items = append(items, append(item, orderedField{"before", tailRunes(context["before"], 1200)},
+				orderedField{"after", headRunes(context["after"], 1200)}))
 			continue
 		}
 		words := []orderedObject{}
@@ -842,6 +887,25 @@ func TranslateCueBatch(complete CompleteFunc, segments []map[string]any, glossar
 		}
 	}
 	return results, nil
+}
+
+func isWholeCueItem(item orderedObject) bool {
+	return len(item) > 2 && item[2].key == "before"
+}
+
+func wholeCueText(raw any) string {
+	text, _ := raw.(string)
+	return pyStrip(strings.TrimRight(pyStrip(text), "。．，、；："))
+}
+
+func countWholeCueItems(items []orderedObject) int {
+	count := 0
+	for _, item := range items {
+		if isWholeCueItem(item) {
+			count++
+		}
+	}
+	return count
 }
 
 // numberOrNull keeps a decoded JSON number as it arrived so a re-serialised

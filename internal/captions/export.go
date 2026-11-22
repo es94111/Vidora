@@ -45,9 +45,28 @@ func FormatTimestamp(ms int64, srt bool) string {
 	return fmt.Sprintf("%02d:%02d:%02d%s%03d", hours, minutes, seconds, separator, millis)
 }
 
-// Export renders one subtitle document as "vtt", "srt" or "ass"; the caption
-// style settings feed the ASS style line only.
+// ExportTrack prepares stored captions for export using the video's caption budget.
+// In an original-only track, the source text alone determines the cue boundaries.
+func ExportTrack(segments []map[string]any, format, language string, translationCues []map[string]any, style map[string]any) string {
+	if language == "original" {
+		source := make([]map[string]any, len(segments))
+		for i, segment := range segments {
+			source[i] = cloneMap(segment)
+			delete(source[i], "translated_text")
+		}
+		segments, translationCues = source, nil
+	}
+	segments, translationCues = SentenceSplit(segments, translationCues, BudgetFromSettings(style))
+	return Export(segments, format, language, translationCues, style)
+}
+
+// Export renders prepared captions as VTT, SRT or ASS. The video style controls
+// how grouped translations are paged and supplies the ASS styles.
 func Export(segments []map[string]any, format, language string, translationCues []map[string]any, style map[string]any) string {
+	if language != "original" {
+		budget := BudgetFromSettings(style)
+		segments, translationCues = mergeTranslationGroups(segments, translationCues, &budget)
+	}
 	if strings.ToLower(format) == "ass" {
 		return exportAss(segments, language, style, translationCues)
 	}
@@ -216,10 +235,14 @@ func independentTranslationRecords(segments []map[string]any, translationCues []
 	records := make([]Cue, 0, len(pending))
 	for _, entry := range pending {
 		translated := strings.TrimSpace(stringOf(entry.cue["text"]))
+		groupSource := strings.TrimSpace(stringOf(entry.cue["source_text"]))
 		var text string
-		if language == "translated" {
+		switch {
+		case language == "translated":
 			text = translated
-		} else {
+		case groupSource != "":
+			text = joinNonEmpty(groupSource, translated)
+		default:
 			parts := make([]string, 0, len(entry.sources)+1)
 			for _, source := range entry.sources {
 				if fallbackKeys[source.key] {

@@ -537,11 +537,11 @@ func (s *Server) jobStepTranscribe(ctx context.Context, job *jobs.Context) error
 	if len(segments) == 0 {
 		return errors.New("沒有偵測到可轉錄的語音。")
 	}
-	if request.Verify {
+	if request.Code == "" {
 		if _, err := s.store.RecordDetectedLanguage(ctx, job.VideoID, detected); err != nil {
 			return err
 		}
-		if detected != "" && !containsString(request.CandidateCodes, detected) {
+		if request.Verify && detected != "" && !containsString(request.CandidateCodes, detected) {
 			warn(ctx, job, fmt.Sprintf(
 				"偵測到的語言（%s）不在候選清單內，字幕仍以實際偵測結果產生。", detected))
 		}
@@ -563,14 +563,15 @@ func (s *Server) jobStepTranscribe(ctx context.Context, job *jobs.Context) error
 	if err != nil {
 		return err
 	}
-	if _, err := job.DropCheckpoint(ctx, "translate", "translated_batches", "assets",
+	if _, err := job.DropCheckpoint(ctx, "translate", "translated_batches", "translated_through_id", "assets",
 		"automatic_chapters", "automatic_chapters_source", "automatic_chapters_skipped",
 		"chapters_revision"); err != nil {
 		return err
 	}
 	if _, err := job.SaveCheckpoint(ctx, map[string]any{
-		"transcribe":        true,
-		"subtitle_revision": numberOf(refreshed["current_subtitle_revision"]),
+		"transcribe":             true,
+		"transcription_language": detected,
+		"subtitle_revision":      numberOf(refreshed["current_subtitle_revision"]),
 	}); err != nil {
 		return err
 	}
@@ -1017,9 +1018,8 @@ func (s *Server) jobStepTranslate(ctx context.Context, job *jobs.Context) error 
 	return err
 }
 
-// translateAllBatches is the resumable full pass: every batch is translated
-// and written on its own, keyed by segment id, so a crash resumes at the next
-// batch and a skipped segment never shifts its neighbours.
+// translateAllBatches checkpoints the last source of each completed write.
+// Live multi-source cues can change the write sizes without moving that cursor.
 func (s *Server) translateAllBatches(ctx context.Context, job *jobs.Context, provider ai.Provider, low, high int) error {
 	video, err := s.jobVideo(ctx, job, false)
 	if err != nil {
@@ -1036,80 +1036,94 @@ func (s *Server) translateAllBatches(ctx context.Context, job *jobs.Context, pro
 	if len(segments) == 0 {
 		return errors.New("沒有可翻譯的字幕。")
 	}
-	total := (len(segments) + transcriptBatchSize - 1) / transcriptBatchSize
+	existing, err := s.store.ListTranslationCues(ctx, job.VideoID, jobOwner(job))
+	if err != nil {
+		return err
+	}
+	language := translationLanguage(video, job)
+	units := subtitleTranslationUnits(segments, language, nil)
 	digest := segmentsDigest(segments)
-	resumeFrom := checkpointInt(job, "translated_batches", 0)
-	if textOf(job.Checkpoint["segments_digest"]) != digest ||
-		int64(numberOf(job.Checkpoint["subtitle_revision"])) != revision {
-		if resumeFrom != 0 {
+	cursor := numberOf(job.Checkpoint["translated_through_id"])
+	resumeFrom := 0
+	if cursor != 0 && textOf(job.Checkpoint["segments_digest"]) == digest &&
+		numberOf(job.Checkpoint["subtitle_revision"]) == revision &&
+		textValue(job.Checkpoint["translation_language"]) == language {
+		for i, unit := range units {
+			if last := unit.sources[len(unit.sources)-1]; numberOf(last["id"]) == cursor {
+				resumeFrom = i + 1
+				break
+			}
+		}
+	}
+	if resumeFrom == 0 {
+		if cursor != 0 || checkpointInt(job, "translated_batches", 0) != 0 {
 			warn(ctx, job, "字幕已在其他流程改寫，翻譯從第一個批次重新開始。")
 		}
-		if _, err := job.DropCheckpoint(ctx, "translate", "translated_batches", "assets",
+		if _, err := job.DropCheckpoint(ctx, "translate", "translated_batches", "translated_through_id", "assets",
 			"automatic_chapters", "automatic_chapters_source", "automatic_chapters_skipped",
 			"chapters_revision"); err != nil {
 			return err
 		}
-		resumeFrom = 0
 	}
 	if _, err := job.SaveCheckpoint(ctx, map[string]any{
-		"segments_digest": digest, "subtitle_revision": revision,
+		"segments_digest": digest, "subtitle_revision": revision, "translation_language": language,
 	}); err != nil {
 		return err
 	}
-	done := resumeFrom
-	if done > total {
-		done = total
-	}
-	if done < 0 {
-		done = 0
-	}
-	if done != 0 {
-		if err := report(ctx, job, "翻譯字幕", progressOf(low+(high-low)*done/total),
-			fmt.Sprintf("接續第 %d 批翻譯。", done+1)); err != nil {
+	if resumeFrom != 0 {
+		if err := report(ctx, job, "翻譯字幕", progressOf(low+(high-low)*resumeFrom/len(units)),
+			"從上次完成的字幕接續翻譯。"); err != nil {
 			return err
 		}
 	}
+	remaining := units[resumeFrom:]
+	boundaries := translationBatchBoundaries(remaining, existing)
 	complete := s.jobCompleteForJob(ctx, provider, job, "translate")
 	terms := ai.GlossaryTerms(job.Glossary)
-	for index := done; index < total; index++ {
+	start := 0
+	for index, end := range boundaries {
+		batch := remaining[start:end]
+		var translated, unresolved []map[string]any
+		for offset := 0; offset < len(batch); offset += transcriptBatchSize {
+			if err := job.Check(ctx); err != nil {
+				return err
+			}
+			input, preceding := translationInputs(batch[offset:min(len(batch), offset+transcriptBatchSize)], segments)
+			replies, skipped, err := translateCueBatchTolerant(ctx, complete, input, terms, preceding,
+				func(attempt, replyRunes int, retryErr error) {
+					warn(ctx, job, translateRetryMessage(index+1, len(boundaries), attempt, replyRunes, retryErr))
+				}, func(leftSize, rightSize int) {
+					warn(ctx, job, translateSplitMessage(index+1, len(boundaries), leftSize, rightSize))
+				})
+			if err != nil {
+				return err
+			}
+			translated = append(translated, replies...)
+			unresolved = append(unresolved, skipped...)
+		}
 		if err := job.Check(ctx); err != nil {
 			return err
 		}
-		offset := index * transcriptBatchSize
-		end := offset + transcriptBatchSize
-		if end > len(segments) {
-			end = len(segments)
-		}
-		batch := segments[offset:end]
-		precedentStart := offset - translateContextSegments
-		if precedentStart < 0 {
-			precedentStart = 0
-		}
-		parts := []string{}
-		for _, item := range segments[precedentStart:offset] {
-			parts = append(parts, textValue(item["source_text"]))
-		}
-		translated, unresolved, err := translateCueBatchTolerant(ctx, complete, batch, terms, strings.Join(parts, " "),
-			func(attempt, replyRunes int, retryErr error) {
-				warn(ctx, job, translateRetryMessage(index+1, total, attempt, replyRunes, retryErr))
-			}, func(leftSize, rightSize int) {
-				warn(ctx, job, translateSplitMessage(index+1, total, leftSize, rightSize))
-			})
+		translated, unresolved = protectIncompleteTranslations(batch, existing, translated, unresolved)
+		saved, err := s.saveTranslatedBatch(ctx, job, batch, translated, &revision)
 		if err != nil {
 			return err
 		}
-		saved, err := s.saveTranslatedBatch(ctx, job, batch, translated)
-		if err != nil {
+		translateBatchProblems(ctx, job, "翻譯", index+1, len(boundaries), unresolved, saved)
+		if !saved {
+			break
+		}
+		last := batch[len(batch)-1].sources
+		if _, err := job.SaveCheckpoint(ctx, map[string]any{
+			"translated_through_id": numberOf(last[len(last)-1]["id"]), "subtitle_revision": revision,
+		}); err != nil {
 			return err
 		}
-		translateBatchProblems(ctx, job, "翻譯", index+1, total, unresolved, saved)
-		if _, err := job.SaveCheckpoint(ctx, map[string]any{"translated_batches": index + 1}); err != nil {
+		if err := report(ctx, job, "翻譯字幕", progressOf(low+(high-low)*(resumeFrom+end)/len(units)),
+			fmt.Sprintf("已完成第 %d／%d 批翻譯。", index+1, len(boundaries))); err != nil {
 			return err
 		}
-		if err := report(ctx, job, "翻譯字幕", progressOf(low+(high-low)*(index+1)/total),
-			fmt.Sprintf("已完成第 %d／%d 批翻譯。", index+1, total)); err != nil {
-			return err
-		}
+		start = end
 	}
 	return nil
 }
@@ -1152,7 +1166,8 @@ func (s *Server) jobStepTranslatePreview(ctx context.Context, job *jobs.Context)
 		return errors.New("沒有可翻譯的字幕。")
 	}
 	digest := segmentsDigest(segments)
-	total := (len(segments) + transcriptBatchSize - 1) / transcriptBatchSize
+	units := subtitleTranslationUnits(segments, translationLanguage(video, job), nil)
+	total := (len(units) + transcriptBatchSize - 1) / transcriptBatchSize
 	complete := s.jobCompleteForJob(ctx, provider, job, "translate_preview")
 	terms := ai.GlossaryTerms(job.Glossary)
 	translations := []store.TranslationText{}
@@ -1165,20 +1180,9 @@ func (s *Server) jobStepTranslatePreview(ctx context.Context, job *jobs.Context)
 			return err
 		}
 		offset := index * transcriptBatchSize
-		end := offset + transcriptBatchSize
-		if end > len(segments) {
-			end = len(segments)
-		}
-		batch := segments[offset:end]
-		precedentStart := offset - 4
-		if precedentStart < 0 {
-			precedentStart = 0
-		}
-		parts := []string{}
-		for _, item := range segments[precedentStart:offset] {
-			parts = append(parts, textValue(item["source_text"]))
-		}
-		translated, err := translateCueBatch(ctx, complete, batch, terms, strings.Join(parts, " "), func(attempt, replyRunes int, retryErr error) {
+		batch := units[offset:min(len(units), offset+transcriptBatchSize)]
+		input, preceding := translationInputs(batch, segments)
+		translated, err := translateCueBatch(ctx, complete, input, terms, preceding, func(attempt, replyRunes int, retryErr error) {
 			warn(ctx, job, translateRetryMessage(index+1, total, attempt, replyRunes, retryErr))
 		}, func(leftSize, rightSize int) {
 			warn(ctx, job, translateSplitMessage(index+1, total, leftSize, rightSize))
@@ -1189,14 +1193,9 @@ func (s *Server) jobStepTranslatePreview(ctx context.Context, job *jobs.Context)
 		if len(translated) != len(batch) {
 			return errors.New("翻譯結果不完整，候選譯文未套用。")
 		}
-		for position, item := range batch {
-			translations = append(translations, store.TranslationText{
-				ID: int64(numberOf(item["id"])), Text: textValue(translated[position]["text"]),
-			})
-			if list, ok := translated[position]["cues"].([]any); ok {
-				cues = append(cues, list...)
-			}
-		}
+		batchTranslations, batchCues, _ := translationWrites(batch, translated)
+		translations = append(translations, batchTranslations...)
+		cues = append(cues, batchCues...)
 		if err := report(ctx, job, "產生候選翻譯", progressOf(85*(index+1)/total),
 			fmt.Sprintf("已完成第 %d／%d 批；目前字幕仍保持不變。", index+1, total)); err != nil {
 			return err
@@ -1351,9 +1350,7 @@ func (s *Server) jobStepRender(ctx context.Context, job *jobs.Context) error {
 	translationCues := translationCuesOf(video)
 	// Every rendered subtitle is one sentence per cue, even for subtitles that
 	// were stored before sentence segmentation existed.
-	segments, translationCues = captions.SentenceSplit(segments, translationCues,
-		captions.BudgetFromSettings(settingsOf(video)))
-	rendered := captions.Export(segments, subtitleFormat, language, translationCues, settingsOf(video))
+	rendered := captions.ExportTrack(segments, subtitleFormat, language, translationCues, settingsOf(video))
 	if err := os.WriteFile(subtitle, []byte(rendered), 0o644); err != nil {
 		return err
 	}
@@ -1487,8 +1484,8 @@ func (s *Server) jobStepEmbed(ctx context.Context, job *jobs.Context) error {
 	}
 	// The copy carries the same one-sentence-per-cue subtitles (一句一段) as
 	// every download, so the burned-in track never stacks sentences on screen.
-	splitSegments, splitCues := captions.SentenceSplit(segments, translationCuesOf(video),
-		captions.BudgetFromSettings(settingsOf(video)))
+	cues, settings := translationCuesOf(video), settingsOf(video)
+	splitSegments, splitCues := captions.SentenceSplit(segments, cues, captions.BudgetFromSettings(settings))
 	owner := textOf(job.Job["owner"])
 	if _, err := s.pinnedJobLayout(ctx, job.VideoID, owner, job.Params); err != nil {
 		return err
@@ -1542,8 +1539,13 @@ func (s *Server) jobStepEmbed(ctx context.Context, job *jobs.Context) error {
 		cleanupCopy()
 		return err
 	}
-	if err := os.WriteFile(subtitle,
-		[]byte(captions.Export(splitSegments, subtitleFormat, language, splitCues, settingsOf(video))), 0o644); err != nil {
+	var rendered string
+	if language == "original" {
+		rendered = captions.ExportTrack(segments, subtitleFormat, language, cues, settings)
+	} else {
+		rendered = captions.Export(splitSegments, subtitleFormat, language, splitCues, settings)
+	}
+	if err := os.WriteFile(subtitle, []byte(rendered), 0o644); err != nil {
 		cleanupCopy()
 		return err
 	}
@@ -1565,7 +1567,7 @@ func (s *Server) jobStepEmbed(ctx context.Context, job *jobs.Context) error {
 		cleanupCopy()
 		return err
 	}
-	if _, err := s.store.ReplaceSegments(ctx, copyID, splitSegments, jobOwner(job), nil); err != nil {
+	if _, err := s.store.ReplaceSegments(ctx, copyID, splitSegments, jobOwner(job), translationCueInputs(splitCues)); err != nil {
 		cleanupCopy()
 		return err
 	}

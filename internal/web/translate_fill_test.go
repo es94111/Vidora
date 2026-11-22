@@ -25,6 +25,7 @@ type translationStub struct {
 	calls     int
 	requested []string
 	onCall    func(call int)
+	answers   map[string]string
 }
 
 func newTranslationStub(t *testing.T) (*translationStub, *httptest.Server) {
@@ -55,6 +56,9 @@ func newTranslationStub(t *testing.T) (*translationStub, *httptest.Server) {
 			source := textValue(item["text"])
 			stub.requested = append(stub.requested, source)
 			text := "譯文：" + source
+			if answer, ok := stub.answers[source]; ok {
+				text = answer
+			}
 			if strings.Contains(source, "stubborn") {
 				text = ""
 			}
@@ -172,7 +176,7 @@ func plainSegments(sources ...string) []map[string]any {
 	segments := make([]map[string]any, 0, len(sources))
 	for index, source := range sources {
 		segments = append(segments, map[string]any{
-			"start_ms": index * 1000, "end_ms": (index + 1) * 1000, "source_text": source,
+			"start_ms": index * 1750, "end_ms": index*1750 + 1000, "source_text": source,
 		})
 	}
 	return segments

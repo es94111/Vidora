@@ -28,22 +28,20 @@ import (
 // background job step, so they share the same store primitives and providers.
 
 const (
-	messageTranscribeNoMedia     = "請先上傳影片檔案。"
-	messageTranscribeNoSpeech    = "沒有偵測到可轉錄的語音；現有字幕保持不變。"
-	messageTranscribeBusy        = "影片正在背景處理，請稍後再轉錄。"
-	messageTranslateNoSubtitles  = "請先匯入或轉錄字幕。"
-	messageTranslateBusy         = "影片正在背景處理，請稍後再翻譯。"
-	messageRefetchBusy           = "影片正在背景處理，請完成後再重新取得。"
-	messageRefetchNoSource       = "這部影片沒有可重新取得的原始網址。"
-	messageRefetchNoFFprobe      = "讀取重新取得的影片片長需要 ffprobe。"
-	messageEmbedBusy             = "影片正在背景處理，請完成後再建立內嵌字幕副本。"
-	messageEmbedNoFFmpeg         = "寫入字幕需要安裝 FFmpeg。"
-	messageCaptionsBadFormat     = "支援的字幕格式為 ASS、VTT、SRT 或 JSON。"
-	messageBundleBadKind         = "下載內容只支援 all、text 或 captions。"
-	messageBundleReadFailure     = "無法建立下載內容。"
-	messageRefetchFailure        = "無法重新取得這部影片：%v"
-	translationBatchSize         = 20
-	translationPrecedentSegments = 4
+	messageTranscribeNoMedia    = "請先上傳影片檔案。"
+	messageTranscribeNoSpeech   = "沒有偵測到可轉錄的語音；現有字幕保持不變。"
+	messageTranscribeBusy       = "影片正在背景處理，請稍後再轉錄。"
+	messageTranslateNoSubtitles = "請先匯入或轉錄字幕。"
+	messageTranslateBusy        = "影片正在背景處理，請稍後再翻譯。"
+	messageRefetchBusy          = "影片正在背景處理，請完成後再重新取得。"
+	messageRefetchNoSource      = "這部影片沒有可重新取得的原始網址。"
+	messageRefetchNoFFprobe     = "讀取重新取得的影片片長需要 ffprobe。"
+	messageEmbedBusy            = "影片正在背景處理，請完成後再建立內嵌字幕副本。"
+	messageEmbedNoFFmpeg        = "寫入字幕需要安裝 FFmpeg。"
+	messageCaptionsBadFormat    = "支援的字幕格式為 ASS、VTT、SRT 或 JSON。"
+	messageBundleBadKind        = "下載內容只支援 all、text 或 captions。"
+	messageBundleReadFailure    = "無法建立下載內容。"
+	messageRefetchFailure       = "無法重新取得這部影片：%v"
 )
 
 // activeVideoJob reports whether the video has a queued or running job, which is
@@ -63,7 +61,8 @@ func (s *Server) activeVideoJob(ctx context.Context, videoID string, owner *stri
 // apiTranslateVideo is POST /api/videos/{id}/translate: one synchronous
 // translation pass over the current subtitles.
 func (s *Server) apiTranslateVideo(w http.ResponseWriter, r *http.Request, videoID string) {
-	if _, ok := s.requireOwnedVideo(w, r, videoID); !ok {
+	video, ok := s.requireOwnedVideo(w, r, videoID)
+	if !ok {
 		return
 	}
 	owner, err := s.owner(r)
@@ -96,56 +95,31 @@ func (s *Server) apiTranslateVideo(w http.ResponseWriter, r *http.Request, video
 		return
 	}
 	complete := s.jobComplete(ctx, provider, &owner, "translate")
-	video, err := s.store.GetVideo(ctx, videoID, &owner)
-	if err != nil {
-		s.storeFailure(w, err)
-		return
-	}
 	glossary, err := s.store.EffectiveGlossary(ctx, owner, glossaryOf(video))
 	if err != nil {
 		s.storeFailure(w, err)
 		return
 	}
 	terms := ai.GlossaryTerms(glossary)
-	updates := make([]store.TranslationText, 0, len(segments))
-	cues := make([]any, 0, len(segments))
-	for offset := 0; offset < len(segments); offset += translationBatchSize {
-		end := offset + translationBatchSize
-		if end > len(segments) {
-			end = len(segments)
-		}
-		preceding := ""
-		start := offset - translationPrecedentSegments
-		if start < 0 {
-			start = 0
-		}
-		context := make([]string, 0, offset-start)
-		for _, segment := range segments[start:offset] {
-			context = append(context, textValue(segment["source_text"]))
-		}
-		preceding = strings.Join(context, " ")
-		translated, err := translateCueBatch(ctx, complete, segments[offset:end], terms, preceding, nil, nil)
+	units := subtitleTranslationUnits(segments, translationLanguage(video, nil), nil)
+	var results []map[string]any
+	for offset := 0; offset < len(units); offset += transcriptBatchSize {
+		batch := units[offset:min(len(units), offset+transcriptBatchSize)]
+		input, preceding := translationInputs(batch, segments)
+		translated, err := translateCueBatch(ctx, complete, input, terms, preceding, nil, nil)
 		if err != nil {
 			s.writeError(w, http.StatusBadGateway, err.Error())
 			return
 		}
-		for _, result := range translated {
-			updates = append(updates, store.TranslationText{
-				ID: numberOf(result["id"]), Text: textValue(result["text"]),
-			})
-			if produced, ok := result["cues"].([]any); ok {
-				cues = append(cues, produced...)
-			}
-		}
+		results = append(results, translated...)
 	}
-	expected := map[int64]string{}
-	for _, segment := range segments {
-		expected[numberOf(segment["id"])] = textValue(segment["source_text"])
-	}
-	saved, err := s.store.UpdateTranslations(ctx, videoID, updates, &owner, expected, cues, nil)
+	updates, cues, expected := translationWrites(units, results)
+	baseRevision := numberOf(video["current_subtitle_revision"])
+	saved, err := s.store.UpdateTranslations(ctx, videoID, updates, &owner, expected, cues, &baseRevision)
 	if err != nil {
-		if errors.Is(err, store.ErrStaleCorrection) {
-			s.writeError(w, http.StatusConflict, messageTranslateBusy)
+		var invalid *store.ValidationError
+		if errors.As(err, &invalid) {
+			s.writeError(w, http.StatusConflict, invalid.Reason)
 			return
 		}
 		s.writeError(w, http.StatusBadGateway, err.Error())
@@ -166,7 +140,7 @@ func (s *Server) apiTranslateVideo(w http.ResponseWriter, r *http.Request, video
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"segments": saved, "translation_cues": listed,
+		"segments": saved, "translation_cues": captions.WithGroupedSourceText(saved, listed),
 		"revision": revision, "count": len(saved),
 	})
 }
@@ -253,7 +227,7 @@ func (s *Server) apiTranscribeVideo(w http.ResponseWriter, r *http.Request, vide
 	// New subtitles are stored one sentence per cue (一句一段); every cut in
 	// the product goes through captions.SentenceSplit.
 	split, _ := captions.SentenceSplit(segments, nil, captions.BudgetFromSettings(settingsOf(video)))
-	if request.Verify {
+	if request.Code == "" {
 		if _, err := s.store.RecordDetectedLanguage(ctx, videoID, detected); err != nil {
 			s.storeFailure(w, err)
 			return
@@ -528,8 +502,7 @@ func (s *Server) apiEmbedCaptions(w http.ResponseWriter, r *http.Request, videoI
 	cues := translationCuesOf(video)
 	// Burned-in subtitles obey one sentence per cue (一句一段) like every
 	// download, even for subtitles stored before segmentation existed.
-	segments, cues = captions.SentenceSplit(segments, cues, captions.BudgetFromSettings(settingsOf(video)))
-	rendered := captions.Export(segments, subtitleFormat, language, cues, settingsOf(video))
+	rendered := captions.ExportTrack(segments, subtitleFormat, language, cues, settingsOf(video))
 	subtitle := filepath.Join(dir, "captions."+subtitleFormat)
 	if err := os.WriteFile(subtitle, []byte(rendered), 0o644); err != nil {
 		s.logger.Warn("字幕內嵌暫存寫入失敗", "error", store.Redact(err.Error()))
@@ -695,9 +668,7 @@ func (s *Server) apiVideoCaptions(w http.ResponseWriter, r *http.Request, videoI
 		s.storeFailure(w, err)
 		return
 	}
-	// Downloads and the JSON data export always carry one sentence per cue
-	// (一句一段), even for subtitles stored before segmentation existed.
-	segments, cues = captions.SentenceSplit(segments, cues, captions.BudgetFromSettings(settingsOf(video)))
+	settings := settingsOf(video)
 	language := "bilingual"
 	if format != "json" {
 		layout, err := s.resolveActiveLayout(ctx, videoID, owner, query.Get("layout"))
@@ -714,6 +685,7 @@ func (s *Server) apiVideoCaptions(w http.ResponseWriter, r *http.Request, videoI
 	var body []byte
 	var contentType string
 	if format == "json" {
+		segments, cues = captions.SentenceSplit(segments, cues, captions.BudgetFromSettings(settings))
 		body, err = json.MarshalIndent(map[string]any{
 			"schema_version": 2, "segments": segments, "translation_cues": cues,
 		}, "", "  ")
@@ -723,7 +695,7 @@ func (s *Server) apiVideoCaptions(w http.ResponseWriter, r *http.Request, videoI
 		}
 		contentType = "application/json; charset=utf-8"
 	} else {
-		body = []byte(captions.Export(segments, format, language, cues, settingsOf(video)))
+		body = []byte(captions.ExportTrack(segments, format, language, cues, settings))
 		contentType = map[string]string{
 			"vtt": "text/vtt; charset=utf-8",
 			"srt": "application/x-subrip; charset=utf-8",
@@ -788,7 +760,8 @@ func (s *Server) apiVideoBundle(w http.ResponseWriter, r *http.Request, videoID 
 	// Every artefact in the bundle carries one sentence per cue (一句一段),
 	// including transcript.json, so a re-import cannot resurrect paragraph
 	// cues even for subtitles stored before segmentation existed.
-	segments, cues = captions.SentenceSplit(segments, cues, captions.BudgetFromSettings(settingsOf(video)))
+	settings := settingsOf(video)
+	splitSegments, splitCues := captions.SentenceSplit(segments, cues, captions.BudgetFromSettings(settings))
 	buffer := &bytes.Buffer{}
 	archive := zip.NewWriter(buffer)
 	fail := func(err error) {
@@ -797,27 +770,32 @@ func (s *Server) apiVideoBundle(w http.ResponseWriter, r *http.Request, videoID 
 		s.writeError(w, http.StatusInternalServerError, messageBundleReadFailure)
 	}
 	if kind == "all" || kind == "captions" {
+		if err := writeZipEntry(archive, "captions/transcript-original.vtt",
+			captions.ExportTrack(segments, "vtt", "original", cues, settings)); err != nil {
+			fail(err)
+			return
+		}
 		for _, variant := range []struct{ name, language string }{
-			{"original", "original"}, {"zh", "translated"}, {"bilingual", "bilingual"},
+			{"zh", "translated"}, {"bilingual", "bilingual"},
 		} {
 			if err := writeZipEntry(archive, "captions/transcript-"+variant.name+".vtt",
-				captions.Export(segments, "vtt", variant.language, cues, settingsOf(video))); err != nil {
+				captions.Export(splitSegments, "vtt", variant.language, splitCues, settings)); err != nil {
 				fail(err)
 				return
 			}
 		}
 		if err := writeZipEntry(archive, "captions/transcript.srt",
-			captions.Export(segments, "srt", "bilingual", cues, settingsOf(video))); err != nil {
+			captions.Export(splitSegments, "srt", "bilingual", splitCues, settings)); err != nil {
 			fail(err)
 			return
 		}
 		if err := writeZipEntry(archive, "captions/transcript.ass",
-			captions.Export(segments, "ass", "bilingual", cues, settingsOf(video))); err != nil {
+			captions.Export(splitSegments, "ass", "bilingual", splitCues, settings)); err != nil {
 			fail(err)
 			return
 		}
 		encoded, err := json.MarshalIndent(map[string]any{
-			"schema_version": 2, "segments": segments, "translation_cues": cues,
+			"schema_version": 2, "segments": splitSegments, "translation_cues": splitCues,
 		}, "", "  ")
 		if err != nil {
 			fail(err)
@@ -834,7 +812,7 @@ func (s *Server) apiVideoBundle(w http.ResponseWriter, r *http.Request, videoID 
 			fail(err)
 			return
 		}
-		documents, err := s.readingDocuments(r, videoID, &owner, segments)
+		documents, err := s.readingDocuments(r, videoID, &owner, splitSegments)
 		if err != nil {
 			fail(err)
 			return

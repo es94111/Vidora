@@ -90,7 +90,7 @@ func (s *Server) completeMobileLogin(w http.ResponseWriter, r *http.Request, cha
 		return
 	}
 	_, _, activityIP, _ := RequestInfo(r)
-	token, err := s.signIn.ExchangeCode(r.Context(), code, s.deviceSignals(r), activityIP)
+	token, err := s.signIn.ExchangeCodeForMobile(r.Context(), code, s.deviceSignals(r), activityIP)
 	if err != nil {
 		if errors.Is(err, auth.ErrNotAllowed) {
 			mobileAppRedirect(w, "error", "not_allowed")
