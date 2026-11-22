@@ -137,7 +137,7 @@ export const useAdminStore = defineStore("admin", () => {
   const gate: Ref<AdminGate | null> = ref(null);
   const authorized = ref(false);
   const booting = ref(false);
-  const activeSection: Ref<AdminSectionId> = ref("overview");
+  const activeSection: Ref<AdminSectionId> = ref("users");
   const pages: Ref<Record<string, AdminPageState>> = ref(initialPageState());
   const loadStatus: Ref<AdminLoadStatus> = ref("idle");
   /** Incremented per load start; sub-list fetches drop writes from older epochs (M06). */
@@ -174,7 +174,7 @@ export const useAdminStore = defineStore("admin", () => {
   });
 
   const canWrite = computed(() => (capability: string) => can(session.value, capability));
-  /** Sidebar visibility follows the capability matrix exactly (admin.ts:3440). */
+  /** Navigation visibility follows the capability matrix. */
   const visibleSections: ComputedRef<AdminSectionId[]> = computed(() =>
     (Object.keys(SECTIONS) as AdminSectionId[]).filter((section) => canView(session.value, section)),
   );
@@ -256,13 +256,14 @@ export const useAdminStore = defineStore("admin", () => {
     try {
       const info = await deps().readSession();
       session.value = info;
-      if (!info.authenticated || !info.adminRole || info.adminCapabilities.length === 0) {
+      const section = resolveSectionId(window.location.hash, info);
+      if (!info.authenticated || !info.adminRole || !section) {
         setGate(info.authenticated ? gateAuthenticatedWithoutRole() : GATE_UNAUTHENTICATED);
         return false;
       }
       authorized.value = true;
       gate.value = null;
-      activeSection.value = resolveSectionId(window.location.hash, info);
+      activeSection.value = section;
       return true;
     } catch (cause) {
       if (isApiError(cause) && cause.kind === "http" && (cause.status === 401 || cause.status === 403)) {

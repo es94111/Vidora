@@ -190,7 +190,11 @@ describe("features/workspace/WorkspaceShell — player node stability (P03/X09)"
     await flushPromises();
 
     // 3) theme change
-    await wrapper.get(".theme-toggle").trigger("click");
+    await wrapper.get("#moreMenuButton").trigger("click");
+    await wrapper.get("#workspaceAppearanceButton").trigger("click");
+    await wrapper.get('.workspace-choice-button[aria-pressed="false"]').trigger("click");
+    await wrapper.get(".timezone-toggle select").setValue("UTC");
+    await wrapper.get(".vidora-dialog-close").trigger("click");
     await flushPromises();
 
     const after = wrapper.get("video[data-testid='player-video']").element as HTMLVideoElement;
@@ -299,7 +303,7 @@ describe("features/workspace/WorkspaceShell — entries and copy", () => {
     expect(wrapper.find("#videoUrlInput").exists()).toBe(true);
   });
 
-  it("puts every tool in More and keeps tools plus account actions available without a selected video", async () => {
+  it("keeps global tools and account actions available without a selected video", async () => {
     const store = useLibraryStore();
     store.setClient(clientDouble());
     const wrapper = mountShell();
@@ -317,14 +321,31 @@ describe("features/workspace/WorkspaceShell — entries and copy", () => {
     await wrapper.get("#workspaceEmptyMoreButton").trigger("click");
     const menu = wrapper.get("#workspaceEmptyMoreMenu");
     expect(menu.attributes("hidden")).toBeUndefined();
-    for (const id of toolIds) {
-      expect(menu.findAll(`[data-panel-id="${id}"]`)).toHaveLength(1);
-    }
+    expect(menu.findAll("button[data-panel-id]").map((item) => item.attributes("data-panel-id"))).toEqual(["jobs"]);
+    expect(menu.get('[aria-label="顯示與支援"]').text()).toContain("外觀設定鍵盤快捷鍵回報問題");
 
     await menu.get('[data-panel-id="jobs"]').trigger("click");
     await flushPromises();
     expect(wrapper.find('[data-testid="job-center-panel"]').exists()).toBe(true);
     expect(wrapper.get("#workspaceEmptyMoreButton").attributes("aria-expanded")).toBe("false");
+  });
+
+  it("groups selected-video actions and opens subtitle styling from the caption row", async () => {
+    const store = useLibraryStore();
+    store.setClient(clientDouble());
+    store.currentVideo = detail(ID_A);
+    const wrapper = mountShell();
+    await flushPromises();
+    await wrapper.get("#moreMenuButton").trigger("click");
+    const menu = wrapper.get("#workspaceMoreMenu");
+    expect(menu.findAll("h2").map((heading) => heading.text())).toEqual([
+      "影片管理", "字幕工具", "學習與處理", "匯出與下載", "顯示與支援",
+    ]);
+    expect(menu.find('[data-panel-id="caption-settings"]').exists()).toBe(false);
+    const captionBar = wrapper.get('[data-testid="workspace-caption-bar"]');
+    expect(captionBar.findAll("[data-caption-mode]").map((button) => button.text())).toEqual(["無", "中文", "雙語"]);
+    await captionBar.get(".caption-style-button").trigger("click");
+    await vi.waitFor(() => expect(wrapper.find('[data-testid="caption-settings"]').exists()).toBe(true));
   });
 
   it("opens the 處理工作 entry and keeps progress off the player (§1.4.10)", async () => {

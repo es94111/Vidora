@@ -20,6 +20,9 @@
  */
 import { computed, onBeforeUnmount, ref, watch, type PropType } from "vue";
 import PlayerShell from "../player/PlayerShell.vue";
+import CaptionDisplayBar from "../captions/CaptionDisplayBar.vue";
+import { loadCaptionsApi } from "../captions/captionsApi";
+import type { CaptionModeOption } from "../captions/captionSettings";
 import type { UnavailableNoticer } from "../player/playback";
 import type { PlayerMedia } from "../player/playback";
 import type { WatchTarget } from "../watch/useWatchReporter";
@@ -46,7 +49,7 @@ const props = defineProps({
  * `#placeholderUploadButton` → `showUrlImportDialog("file", …)`, app.ts:6071).
  * It never downloads or re-plays anything itself (X21).
  */
-const emit = defineEmits<{ uploadMedia: [] }>();
+const emit = defineEmits<{ uploadMedia: []; openCaptionStyle: [] }>();
 
 const store = useLibraryStore();
 const session = useSessionStore();
@@ -168,8 +171,25 @@ const watchTarget = computed<WatchTarget | null>(() => {
 
 /** Placeholder copy is the legacy #playerPlaceholder verbatim (index.html:232-236). */
 const showPlaceholder = computed<boolean>(() => Boolean(store.currentVideo && !store.currentVideo.hasMedia));
+const captionMode = computed(() => {
+  try {
+    return captions.selection();
+  } catch {
+    return "bilingual";
+  }
+});
 
 const noticeText = ref("");
+
+async function setCaptionMode(mode: CaptionModeOption): Promise<void> {
+  const videoId = captions.videoId;
+  try {
+    await loadCaptionsApi();
+    if (videoId && captions.videoId === videoId) captions.selectCaptionMode(mode);
+  } catch {
+    if (captions.videoId === videoId) noticeText.value = "目前無法調整字幕，請稍後重試。";
+  }
+}
 
 /**
  * L09 cleanup: release the current media source. Re-armed automatically when
@@ -227,6 +247,16 @@ defineExpose({ releaseMedia });
         </div>
       </template>
     </PlayerShell>
+    <CaptionDisplayBar
+      v-if="store.currentVideo"
+      :mode="captionMode"
+      :format="captions.settings.captionFormat || 'vtt'"
+      data-testid="workspace-caption-bar"
+      @mode-change="setCaptionMode"
+      @format-change="captions.toggleCaptionFormat()"
+      @open-style="emit('openCaptionStyle')"
+    />
     <p class="video-meta" role="status" aria-live="polite" :hidden="!noticeText">{{ noticeText }}</p>
+    <p class="video-meta" role="status" :hidden="!captions.presentationNote">{{ captions.presentationNote }}</p>
   </section>
 </template>

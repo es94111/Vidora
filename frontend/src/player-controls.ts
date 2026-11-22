@@ -28,6 +28,7 @@ interface PlayerControlOptions {
   container: HTMLElement;
   enabled?: () => boolean;
   canInteract?: () => boolean;
+  groupedControls?: boolean;
   onFullscreen?: () => Promise<void> | void;
   canFullscreen?: () => unknown;
   onError?: (message: string) => void;
@@ -84,8 +85,10 @@ interface Window {
     svg.append(path);
     return svg;
   }
+  let audioGroupCount = 0;
+
   function create({ player, container, enabled = () => true, canInteract = () => true,
-    onFullscreen, canFullscreen, onError = () => {}, storyboards, fetchStoryboard }: PlayerControlOptions): PlayerControlsHandle {
+    groupedControls = false, onFullscreen, canFullscreen, onError = () => {}, storyboards, fetchStoryboard }: PlayerControlOptions): PlayerControlsHandle {
     const controls = element("div", "player-controls");
     controls.setAttribute("role", "group");
     controls.setAttribute("aria-label", "影片播放控制");
@@ -116,7 +119,7 @@ interface Window {
     const play = button("播放", togglePlayback);
     const mute = button("靜音", () => { player.muted = !player.muted; sync(); });
     const volume = element("input", "player-volume");
-    volume.type = "range"; volume.min = "0"; volume.max = "1"; volume.step = "0.05";
+    volume.type = "range"; volume.min = "0"; volume.max = "1"; volume.step = groupedControls ? "0.01" : "0.05";
     volume.setAttribute("aria-label", "播放音量");
     const clock = element("span", "player-clock");
     const chapter = element("span", "player-current-chapter");
@@ -127,7 +130,13 @@ interface Window {
     }
     const fullscreen = button("全螢幕", toggleFullscreen);
     fullscreen.append(icon("fullscreen"));
-    row.append(play, mute, volume, clock, chapter, speed, fullscreen);
+    const audio = groupedControls ? buildAudioGroup() : null;
+    if (audio) {
+      row.classList.add("player-control-row-grouped");
+      row.append(play, clock, chapter, audio.group, speed, fullscreen);
+    } else {
+      row.append(play, mute, volume, clock, chapter, speed, fullscreen);
+    }
     controls.append(timeline, row);
     container.append(controls);
     let chapters: PlayerControlChapter[] = [];
@@ -150,6 +159,40 @@ interface Window {
     let boardTimer: ReturnType<typeof setTimeout> | undefined = undefined;
     let boardAttempts = 0;
     let boardHosted: PlayerStoryboard | null | undefined;
+
+    function buildAudioGroup() {
+      const group = element("div", "player-audio");
+      const panel = element("div", "player-audio-panel");
+      panel.id = `player-audio-${++audioGroupCount}`;
+      const toggle = button("音量設定", () => setOpen(!group.classList.contains("open")));
+      toggle.classList.add("player-audio-toggle");
+      toggle.setAttribute("aria-controls", panel.id);
+      toggle.setAttribute("aria-expanded", "false");
+      panel.append(mute, volume);
+      group.append(toggle, panel);
+
+      function setOpen(open: boolean) {
+        group.classList.toggle("open", open);
+        toggle.setAttribute("aria-expanded", String(open));
+      }
+
+      group.addEventListener("keydown", (event) => {
+        if (event.key !== "Escape" || !group.classList.contains("open")) return;
+        event.preventDefault();
+        event.stopPropagation();
+        setOpen(false);
+        toggle.focus();
+      });
+      group.addEventListener("focusout", (event) => {
+        if (!(event.relatedTarget instanceof Node) || !group.contains(event.relatedTarget)) setOpen(false);
+      });
+      document.addEventListener("click", (event) => {
+        if (event.target instanceof Node && !group.contains(event.target)) setOpen(false);
+      });
+
+      return { group, toggle, close: () => setOpen(false) };
+    }
+
     function adoptStoryboard(next: PlayerStoryboard | null) {
       board = next || null;
       boardSprite = null;
@@ -269,6 +312,7 @@ interface Window {
       if (!scrubbing) slider.value = String(position);
       updateProgress(scrubbing ? Number(slider.value) : position);
       play.disabled = mute.disabled = volume.disabled = speed.disabled = !usable;
+      if (audio) audio.toggle.disabled = !usable;
       fullscreen.disabled = !usable || !(canFullscreen ? canFullscreen()
         : onFullscreen || container.requestFullscreen || container.webkitRequestFullscreen);
       const playing = !player.paused && !player.ended;
@@ -277,7 +321,11 @@ interface Window {
       play.setAttribute("aria-label", playing ? "暫停" : "播放"); play.title = playing ? "暫停（空白鍵）" : "播放（空白鍵）";
       const silent = player.muted || player.volume === 0;
       const nextMute = silent ? "muted" : "volume";
-      if (nextMute !== muteIcon) { mute.replaceChildren(icon(nextMute)); muteIcon = nextMute; }
+      if (nextMute !== muteIcon) {
+        mute.replaceChildren(icon(nextMute));
+        audio?.toggle.replaceChildren(icon(nextMute));
+        muteIcon = nextMute;
+      }
       mute.setAttribute("aria-label", silent ? "取消靜音" : "靜音"); mute.title = silent ? "取消靜音（M）" : "靜音（M）";
       mute.setAttribute("aria-pressed", String(silent));
       volume.value = String(player.muted ? 0 : player.volume);
@@ -285,7 +333,7 @@ interface Window {
       const full = document.fullscreenElement === container || document.webkitFullscreenElement === container;
       fullscreen.setAttribute("aria-label", full ? "離開全螢幕" : "全螢幕");
       fullscreen.title = full ? "離開全螢幕（F）" : "全螢幕（F）";
-      if (!usable) { preview.hidden = true; scrubbing = false; }
+      if (!usable) { preview.hidden = true; scrubbing = false; audio?.close(); }
       updateChrome();
     }
     async function togglePlayback() {
@@ -404,7 +452,7 @@ interface Window {
     ["loadedmetadata", "durationchange", "timeupdate", "play", "pause", "ended", "seeking", "seeked", "volumechange", "ratechange"]
       .forEach((event) => player.addEventListener(event, sync));
     ["loadstart", "emptied", "error"].forEach((event) => player.addEventListener(event, () => {
-      scrubbing = false; preview.hidden = true; sync();
+      scrubbing = false; preview.hidden = true; audio?.close(); sync();
     }));
     ["fullscreenchange", "webkitfullscreenchange"].forEach((event) => document.addEventListener(event, sync));
     sync();

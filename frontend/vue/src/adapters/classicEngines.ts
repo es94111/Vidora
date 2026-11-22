@@ -291,6 +291,7 @@ export interface PlayerControlsOptions {
   container: HTMLElement;
   enabled?: () => boolean;
   canInteract?: () => boolean;
+  groupedControls?: boolean;
   onFullscreen?: () => Promise<void> | void;
   canFullscreen?: () => unknown;
   onError?: (message: string) => void;

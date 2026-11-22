@@ -100,8 +100,8 @@ async function settle(): Promise<void> {
   await flushPromises();
 }
 
-async function mountShare(view: Record<string, unknown>): Promise<VueWrapper> {
-  stubShareFetch(view);
+async function mountShare(view: Record<string, unknown>, info?: Record<string, unknown>): Promise<VueWrapper> {
+  stubShareFetch(view, info);
   const wrapper = mount(SharePage, {
     attachTo: document.body,
     global: { stubs: { teleport: true } },
@@ -120,6 +120,7 @@ afterEach(() => {
   for (const wrapper of wrappers) wrapper.unmount();
   wrappers = [];
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   document.body.innerHTML = "";
 });
 
@@ -147,8 +148,10 @@ describe("S08 capability matrix — only published capabilities render", () => {
         web_search: { available: false, label: null },
       },
     }));
-    expect(wrapper.find('[data-testid="share-tool-style"]').exists()).toBe(true);
-    expect(wrapper.find('[data-testid="share-tool-chapters"]').exists()).toBe(true);
+    expect(wrapper.get('[data-testid="share-caption-bar"] .caption-style-button').isVisible()).toBe(true);
+    const menu = wrapper.get('[data-testid="share-actions-menu"]');
+    expect(menu.find('[data-testid="share-tool-chapters"]').exists()).toBe(true);
+    expect(menu.find('input[type="range"]').exists()).toBe(false);
     expect(wrapper.find('[data-testid="share-tool-ask"]').exists()).toBe(true);
     // Reading stays closed: the share API publishes no reading capability.
     expect(wrapper.find('[data-testid="share-tool-reading"]').exists()).toBe(false);
@@ -164,7 +167,7 @@ describe("S08 capability matrix — only published capabilities render", () => {
 
   it("renders no un-authorized panel when every capability is closed", async () => {
     const wrapper = await mountShare(wireView());
-    expect(wrapper.find('[data-testid="share-tool-style"]').exists()).toBe(false);
+    expect(wrapper.find(".caption-style-button").exists()).toBe(false);
     expect(wrapper.find('[data-testid="share-tool-chapters"]').exists()).toBe(false);
     expect(wrapper.find('[data-testid="share-tool-ask"]').exists()).toBe(false);
     expect(wrapper.find('[data-testid="share-tool-reading"]').exists()).toBe(false);
@@ -174,7 +177,7 @@ describe("S08 capability matrix — only published capabilities render", () => {
     expect(wrapper.find('[data-testid="share-ask-panel"]').isVisible()).toBe(false);
     expect(wrapper.find('[data-testid="share-chapters-panel"]').isVisible()).toBe(false);
     expect(wrapper.find('[data-testid="share-caption-settings"]').isVisible()).toBe(false);
-    expect(wrapper.find('[data-testid="share-caption-bar"]').isVisible()).toBe(false);
+    expect(wrapper.find('[data-testid="share-caption-bar"]').exists()).toBe(false);
     expect(wrapper.find('[data-testid="share-reading-panel"]').exists()).toBe(false);
   });
 
@@ -191,6 +194,7 @@ describe("S08 capability matrix — only published capabilities render", () => {
       },
     }));
     expect(wrapper.find('[data-testid="share-tool-reading"]').exists()).toBe(true);
+    await wrapper.get('[data-testid="share-more-actions"]').trigger("click");
     await wrapper.get('[data-testid="share-tool-reading"]').trigger("click");
     await flushPromises();
     expect(wrapper.find('[data-testid="share-reading-panel"]').isVisible()).toBe(true);
@@ -198,6 +202,77 @@ describe("S08 capability matrix — only published capabilities render", () => {
     // Read-only: no generate/edit control exists in the viewer panel.
     expect(wrapper.text()).not.toContain("生成摘要");
     expect(wrapper.text()).not.toContain("下載／匯出字幕");
+  });
+
+  it("opens page preferences while the share is locked and restores focus on Escape", async () => {
+    const wrapper = await mountShare(wireView(), { password_required: true });
+    const more = wrapper.get('[data-testid="share-more-actions"]');
+    await more.trigger("click");
+    const menu = wrapper.get('[data-testid="share-actions-menu"]');
+    expect(menu.findAll("h2").map((heading) => heading.text())).toEqual(["頁面顯示"]);
+    expect(menu.get(".timezone-toggle").isVisible()).toBe(true);
+    await menu.get(".theme-toggle").trigger("keydown", { key: "Escape" });
+    expect(menu.isVisible()).toBe(false);
+    expect(document.activeElement).toBe(more.element);
+  });
+
+  it("shows the snapshot preview after capturing from More and hides it when cleared", async () => {
+    const drawImage = vi.fn();
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ drawImage } as unknown as CanvasRenderingContext2D);
+    const wrapper = await mountShare(wireView());
+    const player = wrapper.get<HTMLVideoElement>('[data-testid="player-video"]');
+    vi.spyOn(player.element, "readyState", "get").mockReturnValue(2);
+    vi.spyOn(player.element, "videoWidth", "get").mockReturnValue(320);
+    vi.spyOn(player.element, "videoHeight", "get").mockReturnValue(180);
+    await player.trigger("loadeddata");
+
+    const more = wrapper.get('[data-testid="share-more-actions"]');
+    await more.trigger("click");
+    await wrapper.get('[data-testid="share-snapshot-button"]').trigger("click");
+
+    const snapshot = wrapper.get('[data-testid="share-snapshot"]');
+    expect(drawImage).toHaveBeenCalledWith(player.element, 0, 0, 320, 180);
+    expect(snapshot.isVisible()).toBe(true);
+    expect(snapshot.text()).toContain("保留目前字幕");
+    expect(wrapper.get('[data-testid="share-actions-menu"]').isVisible()).toBe(false);
+    expect(document.activeElement).toBe(more.element);
+    await snapshot.get('[data-testid="share-snapshot-clear"]').trigger("click");
+    expect(snapshot.isVisible()).toBe(false);
+  });
+
+  it("keeps the mobile list collapsed at playback start and the desktop list independently collapsible", async () => {
+    const viewport = new EventTarget();
+    let narrow = true;
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      get matches() { return narrow && query === "(max-width: 860px)"; },
+      addEventListener: viewport.addEventListener.bind(viewport),
+      removeEventListener: viewport.removeEventListener.bind(viewport),
+    }));
+    const wrapper = await mountShare(wireView());
+    const toggle = wrapper.get('[data-testid="share-list-toggle"]');
+    const sidebarToggle = wrapper.get<HTMLButtonElement>('[data-testid="share-sidebar-toggle"]');
+    expect(toggle.attributes("aria-expanded")).toBe("false");
+    expect(document.body.classList.contains("library-open")).toBe(false);
+    await toggle.trigger("click");
+    expect(toggle.attributes("aria-expanded")).toBe("true");
+    await sidebarToggle.trigger("keydown", { key: "Escape" });
+    expect(toggle.attributes("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(toggle.element);
+
+    await toggle.trigger("click");
+    sidebarToggle.element.focus();
+    await sidebarToggle.trigger("click");
+    expect(toggle.attributes("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(toggle.element);
+
+    await toggle.trigger("click");
+    narrow = false;
+    viewport.dispatchEvent(new Event("change"));
+    await flushPromises();
+    expect(document.body.classList.contains("library-open")).toBe(false);
+    await sidebarToggle.trigger("click");
+    expect(sidebarToggle.attributes("aria-expanded")).toBe("false");
+    expect(document.body.classList.contains("sidebar-collapsed")).toBe(true);
   });
 
   it("keeps the viewer identity entry member-only (S11) and never creates a session", async () => {

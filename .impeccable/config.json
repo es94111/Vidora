@@ -56,6 +56,15 @@
         ],
         "createdAt": "2026-10-01T12:06:32.206Z",
         "reason": "Agent: the scan sees the legacy illustration shadow even though the illustration is hidden in the dark workspace and its frame shadow is explicitly removed."
+      },
+      {
+        "rule": "side-tab",
+        "value": "*",
+        "files": [
+          "frontend/vue/src/components/page-base.css"
+        ],
+        "createdAt": "2026-11-22T07:54:47.442Z",
+        "reason": "Codex: both matches are semantic blockquote rules for quoted passages in Ask AI and Reading, confirmed by the Vue renderers and a scan of this stylesheet."
       }
     ]
   }

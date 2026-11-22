@@ -9,9 +9,10 @@
 import { computed, type ComputedRef } from "vue";
 import AdminTable from "../AdminTable.vue";
 import { usePanelContext, payloadOf } from "../../panel";
-import { kindLabel, number, protocolLabel, serviceCallLimits, sourceLabel } from "../../format";
-import { badge, cellLines, type AdminCellModel, type AdminTableModel } from "../../rowModel";
-import type { AdminOverviewData, AdminServiceRow } from "../../types";
+import { number } from "../../format";
+import type { AdminTableModel } from "../../rowModel";
+import { canView } from "../../sections";
+import type { AdminOverviewData } from "../../types";
 
 const { store, navigate } = usePanelContext();
 
@@ -21,30 +22,6 @@ const period: ComputedRef<string> = computed(() => `${number(data.value?.periodD
 
 function metricValue(value: number | null, suffix = ""): string {
   return value === null ? "—" : `${number(value)}${suffix}`;
-}
-
-const serviceTable: ComputedRef<AdminTableModel> = computed(() => ({
-  caption: "AI 服務配置",
-  headers: ["服務", "類型 / 模型", "設定來源", "目前狀態"],
-  rows: (data.value?.services ?? []).map((service: AdminServiceRow) => ({
-    key: service.id,
-    cells: [
-      cellLines(service.name, service.baseUrl),
-      cellLines(kindLabel(service.kind), `${service.model} · ${protocolLabel(service.protocol)}`),
-      { kind: "text", text: sourceLabel(service.source) },
-      serviceStateCell(service),
-    ],
-  })),
-}));
-
-function serviceStateCell(service: AdminServiceRow): AdminCellModel {
-  const badges: ReturnType<typeof badge>[] = [];
-  if (service.effective) badges.push(badge("目前生效", "ok"));
-  else if (!service.enabled) badges.push(badge("已停用"));
-  else if (!service.keyAvailable) badges.push(badge("金鑰不可用", "warning"));
-  else badges.push(badge("待命"));
-  if (service.isDefault) badges.push(badge("預設", "teal"));
-  return { kind: "badges", badges, note: serviceCallLimits(service, undefined) };
 }
 
 interface TrendDay {
@@ -172,28 +149,14 @@ const trendPeak: ComputedRef<number> = computed(() => Math.max(...trend.value.ma
           </dl>
           <p class="inline-note">Token 僅計入供應商有回報的數據；未提供以「—」表示。不換算或推估實際帳單金額。</p>
           <div class="quick-links">
-            <a class="button text small" href="#usage" @click.prevent="navigate('usage')">查看使用紀錄 →</a>
-            <a class="button text small" href="#errors" @click.prevent="navigate('errors')">檢查錯誤 →</a>
+            <a v-if="canView(store.session, 'usage')" class="button text small" href="#usage" @click.prevent="navigate('usage')">查看使用紀錄 →</a>
+            <a v-if="canView(store.session, 'errors')" class="button text small" href="#errors" @click.prevent="navigate('errors')">檢查錯誤 →</a>
+            <a v-if="canView(store.session, 'services')" class="button text small" href="#services" @click.prevent="navigate('services')">查看 AI 服務 →</a>
           </div>
         </div>
       </section>
     </div>
 
-    <section class="panel">
-      <div class="panel-heading">
-        <div>
-          <h2>AI 服務配置</h2>
-          <p>有效的預設服務決定目前可使用的能力</p>
-        </div>
-        <a class="button text small" href="#services" @click.prevent="navigate('services')">管理服務 →</a>
-      </div>
-      <div v-if="!data.services.length" class="empty-state">
-        <span class="empty-symbol" aria-hidden="true">◫</span>
-        <h2>尚未設定 AI 服務</h2>
-        <p>請前往 AI 服務管理新增服務，或檢查部署環境設定。</p>
-      </div>
-      <AdminTable v-else :model="serviceTable" :heading-for="(label) => label" :display-value="(value) => value" />
-    </section>
   </div>
   <p v-else class="inline-note">正在載入資料…</p>
 </template>

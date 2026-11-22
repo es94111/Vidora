@@ -1372,6 +1372,7 @@ try {
   assert.match(await text(".model-limits-catalog"), /models.dev\/ 沒有 RPM／TPM／RPD 資料/, "the panel records why the figures come from vendor docs");
   await cdp.evaluate(`(() => { const input = document.querySelector('.model-limits-catalog input[data-model="gpt-5.5"][data-tier="build"][data-field="rpd"]'); input.value = "1200"; })()`);
   const catalogSaveStart = requests.length;
+  const catalogLoadGeneration = await cdp.evaluate<number>("adminState.generation");
   await clickText("儲存限額目錄");
   await waitRequest((row, index) => index >= catalogSaveStart && row.path === "/api/admin/model-limits" && row.method === "PUT");
   const catalogPut = lastMutation("/api/admin/model-limits");
@@ -1379,6 +1380,7 @@ try {
   const savedCatalog = JSON.stringify(catalogPut.body!.document);
   assert.match(savedCatalog, /"rpd":\s*1200/, "the edited figure reaches the structured document");
   assert.match(savedCatalog, /"rpm":\s*5000/, "unedited figures ride along untouched");
+  await waitFor(`adminState.generation > ${catalogLoadGeneration} && document.querySelector("#pageContent").getAttribute("aria-busy") === "false"`, "services reload after the catalog is saved");
   keyPaging = true;
   const keyRequestStart = requests.length;
   await clickText("建立自訂設定");

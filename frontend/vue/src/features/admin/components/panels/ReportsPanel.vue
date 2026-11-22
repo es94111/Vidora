@@ -8,14 +8,14 @@
  * no precise figure is fabricated from partial data. Decimal amounts stay
  * the server's strings (no float round-trip).
  */
-import { computed, ref, type ComputedRef, type Ref } from "vue";
+import { computed, onBeforeUnmount, ref, shallowRef, type ComputedRef, type Ref } from "vue";
 import AdminFilters from "../AdminFilters.vue";
 import AdminTable from "../AdminTable.vue";
 import AdminEditorDialog from "../AdminEditorDialog.vue";
 import { payloadOf, usePanelContext } from "../../panel";
 import { costsOwnerRowCells, COSTS_OWNER_HEADERS, QUALITY_HEADERS, qualityRowCells } from "../../rows";
 import { number, opsUsd } from "../../format";
-import { FILTERS, SECTIONS, can } from "../../sections";
+import { FILTERS, SECTIONS, can, canView } from "../../sections";
 import { opsDecimal, opsOwnerBudgets } from "../../validate";
 import type { AdminTableModel } from "../../rowModel";
 import type { AdminBudgetsData, AdminCostsData, AdminQualityData } from "../../types";
@@ -24,7 +24,7 @@ const props = defineProps<{
   kind: "costs" | "quality" | "budgets";
 }>();
 
-const { store, ui, clock } = usePanelContext();
+const { store, ui, clock, navigate } = usePanelContext();
 
 const costs: ComputedRef<AdminCostsData | null> = computed(() => payloadOf(store.sectionResult, "costs"));
 const quality: ComputedRef<AdminQualityData | null> = computed(() => payloadOf(store.sectionResult, "quality"));
@@ -92,6 +92,7 @@ interface BudgetEditorState {
 
 const editorOpen = ref(false);
 const editorBusy = ref(false);
+const editorLoad = shallowRef<AbortController | null>(null);
 const editorError: Ref<string> = ref("");
 const editor: Ref<BudgetEditorState | null> = ref(null);
 
@@ -100,17 +101,21 @@ function snapshot(state: BudgetEditorState): string {
 }
 
 async function openEditor(): Promise<void> {
-  if (!canEditBudgets.value || editorOpen.value) return;
+  if (!budgets.value || !canEditBudgets.value || editorOpen.value || editorLoad.value || store.loadStatus === "loading") return;
+  const controller = new AbortController();
+  editorLoad.value = controller;
   try {
-    const data = await ui.api.readSection("budgets", {});
-    if (data.kind !== "budgets") return;
-    const owners = Object.entries(data.data.perOwnerUsd ?? {})
+    // The save replaces the entire owner list, so start with a fresh copy.
+    const result = await ui.api.readSection("budgets", {}, controller.signal);
+    if (controller.signal.aborted || !store.authorized || !canEditBudgets.value || result.kind !== "budgets") return;
+    const data = result.data;
+    const owners = Object.entries(data.perOwnerUsd ?? {})
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([owner, amount]) => `${owner}=${amount}`)
       .join("\n");
     const state: BudgetEditorState = {
-      globalUsd: data.data.globalUsd ?? "",
-      warnPercent: data.data.warnPercent === null ? "80" : String(data.data.warnPercent),
+      globalUsd: data.globalUsd ?? "",
+      warnPercent: data.warnPercent === null ? "80" : String(data.warnPercent),
       perOwner: owners,
       baseline: "",
     };
@@ -120,7 +125,11 @@ async function openEditor(): Promise<void> {
     editorOpen.value = true;
     store.guards.editorOpen = true;
   } catch (cause) {
-    store.showNotice(cause instanceof Error ? cause.message : "操作失敗（未知錯誤），請重新整理後重試。", true);
+    if (!controller.signal.aborted && store.authorized) {
+      store.showNotice(cause instanceof Error ? cause.message : "無法載入月預算，請稍後重試。", true);
+    }
+  } finally {
+    editorLoad.value = null;
   }
 }
 
@@ -129,7 +138,7 @@ async function requestClose(): Promise<void> {
   if (editor.value && snapshot(editor.value) !== editor.value.baseline) {
     const accepted = await ui.confirm.confirm(
       "放棄尚未儲存的變更？",
-      "這些變更尚未送出，離開後需要重新輸入。新輸入的金鑰也會被清除。",
+      "離開後將捨棄尚未儲存的月預算設定。",
       "放棄變更",
     );
     if (!accepted) return;
@@ -171,11 +180,17 @@ async function save(): Promise<void> {
 
 /** AdminShell leave gate (panel.ts): resolves true only when actually closed. */
 async function discardGuard(): Promise<boolean> {
+  editorLoad.value?.abort();
   await requestClose();
   return !editorOpen.value;
 }
 
-defineExpose({ create: props.kind === "budgets" ? openEditor : undefined, discardGuard });
+onBeforeUnmount(() => {
+  editorLoad.value?.abort();
+  if (editorOpen.value) closeEditor();
+});
+
+defineExpose({ discardGuard });
 </script>
 
 <template>
@@ -187,7 +202,7 @@ defineExpose({ create: props.kind === "budgets" ? openEditor : undefined, discar
           <h2>AI 成本估算 · {{ costs.month || '—' }}</h2>
           <p>依請求當下單價與供應商回報 Token 估算 USD。這是估算，不是供應商帳單。</p>
         </div>
-        <button v-if="canEditBudgets" type="button" class="button secondary small" @click="openEditor">編輯月預算</button>
+        <a v-if="canView(store.session, 'budgets')" class="button secondary small" href="#budgets" @click.prevent="navigate('budgets')">查看月預算</a>
       </div>
       <AdminFilters
         section="costs"
@@ -355,7 +370,7 @@ defineExpose({ create: props.kind === "budgets" ? openEditor : undefined, discar
           <h2>月預算設定</h2>
           <p>依 UTC 月份計算；只告警，永遠不會阻擋 AI 推論。</p>
         </div>
-        <button v-if="canEditBudgets" type="button" class="button secondary small" @click="openEditor">編輯預算</button>
+        <button v-if="canEditBudgets" type="button" class="button secondary small" :disabled="editorLoad !== null || store.loadStatus === 'loading'" @click="openEditor">編輯預算</button>
       </div>
       <div class="metrics-grid">
         <div class="metric">

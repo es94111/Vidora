@@ -65,14 +65,16 @@ describe("boot + capability gating (M01/X24)", () => {
   it("admin boot loads only the active section", async () => {
     const h = harness({
       "/api/session": () => ({ status: 200, body: sessionPayload("admin", ["users.read", "keys.read", "overview.read"]) }),
-      "/api/admin/overview": () => ({ status: 200, body: { stats: {}, trend: [], services: [], period_days: 30 } }),
+      "/api/admin/users": () => ({ status: 200, body: { items: [USER_ROW], total: 1, limit: 25, offset: 0 } }),
+      "/api/admin/membership/settings": () => ({ status: 200, body: { registration_open: true } }),
     });
     await h.store.boot();
     await h.store.loadSection();
     const paths = h.calls.map((call) => call.path);
     expect(paths).toContain("/api/session");
-    expect(paths).toContain("/api/admin/overview");
-    expect(paths.some((path) => path.includes("/api/admin/users"))).toBe(false);
+    expect(paths.some((path) => path.startsWith("/api/admin/users?"))).toBe(true);
+    expect(paths).not.toContain("/api/admin/overview");
+    expect(paths.some((path) => path.startsWith("/api/admin/keys"))).toBe(false);
   });
 
   it("loadSection refuses to fetch a section the role cannot view (X24)", async () => {

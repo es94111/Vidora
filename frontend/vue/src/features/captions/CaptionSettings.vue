@@ -8,13 +8,8 @@
  * value is clamped by the classic engine's `normaliseValues` — this component
  * hard-codes no style limit (計畫 5.1「不另造一份伺服器樣式限制」, X19).
  *
- * Legacy behaviour kept verbatim:
- * - mode segments 無／中文／雙語 + the sr-only `captionModeSelect`
- *   (index.html:246-252, app.ts:1117-1124/:5720-5732) — presentation only;
- *   switching never downloads anything and never touches playback (C01/X21).
- * - the VTT/ASS format chip with title「切換畫面字幕呈現（不影響下載格式）」
- *   (index.html:253, app.ts:6132-6141) and the ASS approximation note
- *   (`captionFormatNote`, app.ts:3341-3342).
+ * The player caption bar owns the mode and VTT/ASS presentation controls.
+ * This panel owns style edits and reset:
  * - 「重設為預設樣式」 writes *schema defaults only* (caption text and the
  *   mode/format/glossary keys are untouched — app.ts:3356-3361, C07).
  * - style edits save with the legacy 350 ms debounce (app.ts:3363-3381).
@@ -29,14 +24,10 @@ import { settingsForEngine, type VideoSettingsInfo } from "../../api/types";
 import type { CaptionsStyleField, CaptionsStyleSchema, CaptionsValues } from "../../adapters/classicEngines";
 import { captionsApi, loadCaptionsApi } from "./captionsApi";
 import {
-  CAPTION_FORMAT_BUTTON_TITLE,
-  CAPTION_MODE_LABELS,
-  CAPTION_MODE_OPTIONS,
   formStateFromValues,
   normaliseForm,
   styleGroups,
   styleReadout,
-  type CaptionModeOption,
   type StyleFormState,
   type StyleGroupView,
 } from "./captionSettings";
@@ -83,38 +74,6 @@ function onFieldInput(): void {
   captions.applyStyleValues(values);
 }
 
-const selection = computed<CaptionModeOption>(() => {
-  try {
-    return captions.selection();
-  } catch {
-    return "bilingual";
-  }
-});
-
-function selectMode(mode: CaptionModeOption): void {
-  captions.selectCaptionMode(mode);
-}
-
-function onModeSelect(event: Event): void {
-  const target = event.target;
-  if (!(target instanceof HTMLSelectElement)) return;
-  const mode = target.value;
-  if (mode === "none" || mode === "translated" || mode === "bilingual") captions.selectCaptionMode(mode);
-}
-
-const formatLabel = computed(() => (captions.settings.captionFormat || "vtt").toUpperCase());
-const note = computed(() => captions.presentationNote);
-
-/** app.ts:6132-6141 — presentation only: no download, no playhead change (X21). */
-function toggleFormat(): void {
-  try {
-    captions.toggleCaptionFormat();
-    toast.show("success", captions.presentationNote);
-  } catch (cause) {
-    toast.show("error", cause instanceof Error ? cause.message : String(cause));
-  }
-}
-
 async function resetStyle(): Promise<void> {
   try {
     await captions.resetCaptionStyle();
@@ -150,39 +109,6 @@ watch(
 
 <template>
   <section class="settings-card" data-testid="caption-settings">
-    <div class="settings-head">
-      <strong>字幕樣式</strong>
-    </div>
-    <div class="caption-bar">
-      <span class="caption-bar-label" id="captionBarLabel">字幕</span>
-      <div class="caption-mode-segments" role="group" aria-labelledby="captionBarLabel">
-        <button
-          v-for="mode in CAPTION_MODE_OPTIONS"
-          :key="mode"
-          type="button"
-          class="caption-mode-button"
-          :data-caption-mode="mode"
-          :aria-pressed="selection === mode ? 'true' : 'false'"
-          @click="selectMode(mode)"
-        >{{ CAPTION_MODE_LABELS[mode] }}</button>
-        <select
-          id="captionModeSelect"
-          class="sr-only"
-          aria-label="字幕模式"
-          :value="selection"
-          @change="onModeSelect"
-        >
-          <option v-for="mode in CAPTION_MODE_OPTIONS" :key="mode" :value="mode">{{ CAPTION_MODE_LABELS[mode] }}</option>
-        </select>
-      </div>
-      <button
-        class="chip-button format-button"
-        id="captionFormatButton"
-        type="button"
-        :title="CAPTION_FORMAT_BUTTON_TITLE"
-        @click="toggleFormat"
-      >{{ formatLabel }}</button>
-    </div>
     <div class="settings-body">
       <!-- Server-schema-driven form (X19): every range/default comes from the schema. -->
       <div class="caption-style-groups" data-testid="caption-style-groups">
@@ -243,7 +169,6 @@ watch(
           </div>
         </div>
       </div>
-      <p class="settings-note" :hidden="!note" data-testid="caption-format-note">{{ note }}</p>
       <div class="caption-style-actions">
         <button class="text-button" type="button" data-testid="reset-caption-style" @click="resetStyle">重設為預設樣式</button>
       </div>

@@ -71,6 +71,7 @@ const props = defineProps({
   showChaptersHost: { type: Boolean, default: true },
   /** Dialog guard for the keyboard subset (legacy `anyDialogOpen`). */
   isDialogOpen: { type: Function as PropType<(() => boolean) | null>, default: null },
+  canInteract: { type: Function as PropType<(() => boolean) | null>, default: null },
   /** Engine loader / global seams for tests. */
   loadEngine: { type: Function as PropType<(() => Promise<void>) | null>, default: null },
   globalScope: { type: Object as PropType<object | null>, default: null },
@@ -216,6 +217,7 @@ watch(
 usePlayerShortcuts({
   player: () => playerEl.value,
   controls: () => ({ toggleFullscreen }),
+  canInteract: () => props.canInteract?.() ?? true,
   ...(props.isDialogOpen ? { isDialogOpen: props.isDialogOpen } : {}),
   onNotice: (message: string) => emit("notice", message),
 });
@@ -307,6 +309,7 @@ defineExpose({
       :container="wrapEl"
       :load-engine="loadEngine"
       :global-scope="globalScope"
+      :can-interact="canInteract"
       :on-fullscreen="toggleFullscreen"
       @error="emit('notice', $event)"
     />

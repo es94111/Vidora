@@ -96,9 +96,7 @@ export function usePanelContext(): PanelContext {
     runAction,
     notify,
     errorMessage,
-    navigate(section: AdminSectionId) {
-      window.location.hash = `#${section}`;
-    },
+    navigate: ui.navigate ?? ((section) => { window.location.hash = `#${section}`; }),
   };
 }
 

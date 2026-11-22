@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import BaseDialog from "../../components/BaseDialog.vue";
+import TimezoneToggle from "../../components/TimezoneToggle.vue";
 import { THEME_MODE_LABEL, useTheme, type ThemeMode } from "../../composables/useTheme";
 
 withDefaults(defineProps<{ open: boolean }>(), { open: false });
@@ -24,5 +25,11 @@ const modes: ThemeMode[] = ["auto", "light", "dark"];
         >{{ THEME_MODE_LABEL[mode] }}</button>
       </div>
     </section>
+    <section class="workspace-settings-section" aria-labelledby="workspaceTimezoneHeading">
+      <h3 id="workspaceTimezoneHeading">顯示時區</h3>
+      <TimezoneToggle />
+    </section>
   </BaseDialog>
 </template>
+
+<style src="../../components/theme.css"></style>

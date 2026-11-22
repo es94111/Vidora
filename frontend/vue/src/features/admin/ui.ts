@@ -13,6 +13,7 @@ import type { Component } from "vue";
 import type { AdminApi } from "./api";
 import type { AdminClock } from "./format";
 import type { AdminDetailField } from "./detail";
+import type { AdminSectionId } from "./sections";
 
 export interface AdminConfirmRequest {
   title: string;
@@ -92,6 +93,7 @@ export interface AdminUiBundle {
   clock: AdminClock;
   confirm: AdminConfirmController;
   detail: AdminDetailController;
+  navigate?: (section: AdminSectionId) => void;
 }
 
 export const ADMIN_UI_KEY: InjectionKey<AdminUiBundle> = Symbol("vidora-admin-ui");

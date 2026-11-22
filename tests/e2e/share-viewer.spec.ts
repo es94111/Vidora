@@ -32,7 +32,7 @@ test.describe("S：分享觀看頁（實機）", () => {
   test("分享頁不顯示視覺浮水印，仍可使用全螢幕 @needs-real-browser", async ({ page }) => {
     await openShare(page);
     await expect(page.getByTestId("share-watermark")).toHaveCount(0);
-    await page.getByTestId("share-fullscreen").click();
+    await page.getByRole("button", { name: "全螢幕", exact: true }).click();
     await expect(page.getByTestId("player-video")).toBeVisible();
     await page.keyboard.press("Escape");
   });
@@ -55,7 +55,9 @@ test.describe("S：分享觀看頁（實機）", () => {
 
   test("截圖保留字幕但不合成浮水印（canvas 實測） @needs-real-browser", async ({ page }) => {
     await openShare(page);
+    await page.getByTestId("share-more-actions").click();
     await page.getByTestId("share-snapshot-button").click();
+    await expect(page.getByTestId("share-actions-menu")).toBeHidden();
     await expect(page.getByTestId("share-snapshot")).toBeVisible();
     const nonEmpty = await page.getByTestId("share-snapshot-canvas").evaluate(
       (el) => (el as HTMLCanvasElement).width > 0 && (el as HTMLCanvasElement).height > 0,
