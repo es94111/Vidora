@@ -419,11 +419,14 @@ export function createShareManagerController(
     try {
       const result = await client.updateSelection(mode.value, targetId.value, shareId, payload);
       if (!isCurrent(scope)) return { kind: "stale" };
-      const added = (result.share?.changes?.added ?? 0) - (before?.changes?.added ?? 0);
-      const removed = (result.share?.changes?.removed ?? 0) - (before?.changes?.removed ?? 0);
+      const updated = mergedShareFrom(result);
+      if (!updated) throw new Error(SHARE_COPY.selectionMissingShare);
+      replaceShare(shareId, updated);
+      const added = (updated.changes?.added ?? 0) - (before?.changes?.added ?? 0);
+      const removed = (updated.changes?.removed ?? 0) - (before?.changes?.removed ?? 0);
       setMessage("status", SHARE_COPY.selectionSaved(added, removed));
       await refreshWithScope(scope);
-      return { kind: "saved", added, removed };
+      return isCurrent(scope) ? { kind: "saved", added, removed } : { kind: "stale" };
     } catch (cause) {
       if (!isCurrent(scope)) return { kind: "stale" };
       const message = SHARE_COPY.selectionFailed(shareErrorMessage(cause));

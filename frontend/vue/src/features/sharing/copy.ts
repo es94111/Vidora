@@ -203,6 +203,7 @@ export const SHARE_COPY = {
   selectionSave: "儲存影片選取（不寄送通知）",
   selectionSaved: (added: number, removed: number): string =>
     `已儲存，未寄信。最近變更：新增 ${added} 部、移除 ${removed} 部；可在變更紀錄明確選取通知與收件者。新影片不會自動分享。`, // :778
+  selectionMissingShare: "伺服器未回傳已更新的影片選取。",
   selectionFailed: (message: string): string =>
     `無法確認分享更新結果：${message}。請重新整理確認已儲存內容再操作；尚未寄送通知。`, // :791
 
