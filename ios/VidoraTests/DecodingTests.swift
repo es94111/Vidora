@@ -72,6 +72,22 @@ struct DecodingTests {
         #expect(job.kindLabel == "候選翻譯")
     }
 
+    @Test func translationPreviewUsesGroupedComparisonWhenAvailable() throws {
+        let preview = """
+        "preview":{"id":"p-9","items":[{"id":12,"source_text":"One","candidate_text":"一二"},{"id":13,"source_text":"two"}]}
+        """
+        let older = try decode(TranslationPreviewResponse.self, "{\(preview)}")
+        #expect(older.preview.items.map(\.sourceText) == ["One", "two"])
+        #expect(older.preview.items.map(\.id) == ["12", "13"])
+
+        let grouped = try decode(TranslationPreviewResponse.self, """
+        {\(preview),"comparison_items":[{"id":12,"start_ms":0,"end_ms":2000,"source_text":"One two","candidate_text":"一二"}]}
+        """)
+        #expect(grouped.preview.items.map(\.sourceText) == ["One two"])
+        #expect(grouped.preview.items.first?.endMs == 2000)
+        #expect(grouped.preview.items.first?.candidateText == "一二")
+    }
+
     @Test func jobListTitlesPreferTranslationsAndSupportOlderServers() throws {
         let result = try decode(JobList.self, """
         {"jobs":[

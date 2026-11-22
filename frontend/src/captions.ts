@@ -561,7 +561,7 @@ interface CaptionsGlobalApi {
     if (mapped) return mapped;
     mapped = new Map();
     for (const cue of cues) {
-      if (!cue || !String(cue.text || "").trim() || !Array.isArray(cue.source_segment_ids)) continue;
+      if (!cue || cue.source_text || !String(cue.text || "").trim() || !Array.isArray(cue.source_segment_ids)) continue;
       const ids = new Set(cue.source_segment_ids.map((value) => String(value ?? "").trim()).filter(Boolean));
       for (const id of ids) {
         const own = mapped.get(id);
@@ -704,21 +704,22 @@ interface CaptionsGlobalApi {
     const translations = mode !== "original" && Array.isArray(data.translation_cues) ? data.translation_cues : [];
     const groups = translations.filter((cue) => Boolean(cue.source_text))
       .sort((left, right) => left.start_ms - right.start_ms);
-    const addBoundaries = (cue: CaptionsTiming) => {
+    const translationBoundaries = new Set<number>();
+    const addBoundaries = (cue: CaptionsTiming, target: Set<number>) => {
       if (Number(cue.end_ms) <= Number(cue.start_ms)) return;
-      boundaries.add(Number(cue.start_ms));
-      boundaries.add(Number(cue.end_ms));
+      target.add(Number(cue.start_ms));
+      target.add(Number(cue.end_ms));
     };
-    const sources = groups.length ? [...segments].sort((left, right) => left.start_ms - right.start_ms) : segments;
+    for (const source of segments) addBoundaries(source, boundaries);
+    for (const cue of translations) addBoundaries(cue, translationBoundaries);
+    for (const time of translationBoundaries) boundaries.add(time);
     let groupIndex = 0;
-    for (const source of sources) {
-      while (groups[groupIndex] && groups[groupIndex].end_ms <= source.start_ms) groupIndex += 1;
-      const group = groups[groupIndex];
-      if (group && group.start_ms <= source.start_ms && source.end_ms <= group.end_ms) continue;
-      addBoundaries(source);
-    }
-    for (const cue of translations) addBoundaries(cue);
-    const times: number[] = [...boundaries].filter((time) => Number.isFinite(time) && time >= 0).sort((a, b) => a - b);
+    const times = [...boundaries].filter((time) => Number.isFinite(time) && time >= 0).sort((a, b) => a - b)
+      .filter((time) => {
+        while (groups[groupIndex] && groups[groupIndex].end_ms <= time) groupIndex += 1;
+        const group = groups[groupIndex];
+        return !group || time <= group.start_ms || translationBoundaries.has(time);
+      });
     const cues: CaptionsNativeCue[] = [];
     const plan = (lines: string[], timing: CaptionsTiming | null | undefined,
       currentStyle: CaptionsStyle, currentLayout: CaptionsNativeLayout) => {

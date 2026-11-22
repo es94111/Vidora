@@ -172,6 +172,24 @@ func TestGroupedTranslationCandidatePlaysReadsAndExportsOnce(t *testing.T) {
 		}
 	}
 
+	retimed := adminRequest(t, fixture.server, http.MethodPut, fmt.Sprintf("%s/translation-cues/%d", base, numberOf(cues[2]["id"])),
+		cookie, "application/json", map[string]any{"start_ms": 638000, "end_ms": 641000})
+	if retimed.Code != http.StatusOK {
+		t.Fatalf("retime returned %d: %s", retimed.Code, retimed.Body)
+	}
+	retimedData := decodeJSON(t, retimed)
+	if got := mapsOf(retimedData["translation_cues"].([]any))[2]["source_text"]; got != "I think the Neo, it's a weak spot in Apple's lineup." {
+		t.Errorf("retiming lost the grouped source: %v", got)
+	}
+	if got := mapsOf(retimedData["segments"].([]any))[7]["translated_text"]; got != "" {
+		t.Errorf("retiming copied translation to a continuation: %q", got)
+	}
+	retimedTrack := adminRequest(t, fixture.server, http.MethodGet, base+"/captions?format=vtt&language=bilingual", cookie, "", nil)
+	retimedText := strings.ReplaceAll(retimedTrack.Body.String(), "\n", " ")
+	if retimedTrack.Code != http.StatusOK || !strings.Contains(retimedText, "00:10:38.000 --> 00:10:41.000 I think the Neo, it's a weak spot in Apple's lineup.") {
+		t.Errorf("retimed bilingual track returned %d: %s", retimedTrack.Code, retimedTrack.Body)
+	}
+
 	if _, err := fixture.server.store.UpdateSubtitles(context.Background(), fixture.videoID, []any{
 		map[string]any{"type": "set_text", "id": segments[1]["id"], "source_text": "against"},
 	}, nil, &fixture.owner, false); err != nil {
@@ -189,6 +207,25 @@ func TestGroupedTranslationCandidatePlaysReadsAndExportsOnce(t *testing.T) {
 	reloaded := mapsOf(decodeJSON(t, edited)["segments"].([]any))
 	if got := reloaded[6]["translated_text"]; got != "" {
 		t.Fatalf("inline edit did not clear the anchor in the client response: %q", got)
+	}
+}
+
+func TestOriginalCaptionTrackDoesNotSplitAtTranslationBoundaries(t *testing.T) {
+	rows := []map[string]any{englishSource(1, 0, 4000, "I use this laptop nearly every day.")}
+	fixture := newTranslateJobFixture(t, rows)
+	cookie := signedIn(t, fixture.server.sessions, fixture.owner)
+	target := "/api/videos/" + fixture.videoID + "/captions?format=vtt&language=original"
+	before := adminRequest(t, fixture.server, http.MethodGet, target, cookie, "", nil)
+	if before.Code != http.StatusOK || !strings.Contains(before.Body.String(), "00:00:00.000 --> 00:00:04.000\nI use this laptop nearly every day.") {
+		t.Fatalf("initial source track returned %d: %s", before.Code, before.Body)
+	}
+	rows[0]["translated_text"] = "我幾乎每天都用這台筆電工作，無論是回覆電子郵件、瀏覽網頁，還是整理手邊還沒做完的專案資料。"
+	if _, err := fixture.server.store.ReplaceSegments(context.Background(), fixture.videoID, rows, &fixture.owner, nil); err != nil {
+		t.Fatal(err)
+	}
+	after := adminRequest(t, fixture.server, http.MethodGet, target, cookie, "", nil)
+	if after.Code != http.StatusOK || after.Body.String() != before.Body.String() {
+		t.Fatalf("translation changed the source track: %d: %s", after.Code, after.Body)
 	}
 }
 

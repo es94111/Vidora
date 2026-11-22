@@ -41,11 +41,11 @@ func TranslationGroups(segments, cues []map[string]any) []TranslationGroup {
 		start, end := boundsOf(cue)
 		sourceStart, _ := boundsOf(segments[first])
 		_, sourceEnd := boundsOf(segments[last])
-		if start < 0 || end <= start || start != sourceStart || end != sourceEnd {
+		if start < 0 || end <= start || start < sourceStart || end > sourceEnd {
 			continue
 		}
 		parts := make([]string, 0, len(ids))
-		previousEnd := start
+		previousEnd := sourceStart
 		for offset, rawID := range ids {
 			id := stringOf(rawID)
 			segment := segments[first+offset]
@@ -123,13 +123,14 @@ func mergeTranslationGroups(segments, cues []map[string]any, budget *SplitBudget
 			timings, _ := member["word_timings"].([]any)
 			words = append(words, timings...)
 		}
-		source["end_ms"] = cue["end_ms"]
+		source["end_ms"] = segments[group.SourceEnd-1]["end_ms"]
 		source["source_text"] = group.SourceText
 		source["translated_text"] = cue["text"]
 		source["word_timings"] = words
 		cue["source_segment_ids"] = []any{source["id"]}
 		parts, translations := []map[string]any{source}, []map[string]any{cue}
 		if budget != nil {
+			source["start_ms"], source["end_ms"] = cue["start_ms"], cue["end_ms"]
 			parts, translations = SentenceSplit(parts, translations, *budget)
 		}
 		outSegments = append(outSegments, parts...)

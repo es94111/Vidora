@@ -90,6 +90,22 @@ struct SubtitleLineTests {
         #expect(lines.allSatisfy { if case .segment = $0.target { true } else { false } })
     }
 
+    @Test func groupedBilingualCueSpansTheWholeSentence() throws {
+        let grouped = try APIClient.decoder.decode(TranslationCue.self, from: Data("""
+        {"id":"a","start_ms":150,"end_ms":1900,"text":"一二","source_text":"One two","source_segment_ids":[1,2]}
+        """.utf8))
+        let combined = [grouped, cues[1]]
+        let lines = SubtitleLines.build(segments: segments, cues: combined, mode: .bilingual)
+        #expect(lines.map(\.target) == [.cue("a"), .segment("3")])
+        #expect(CaptionTrack.cues(lines: lines) == [
+            CaptionCue(startMs: 150, endMs: 1900, text: "One two\n一二"),
+            CaptionCue(startMs: 2500, endMs: 3000, text: "Three\n三"),
+        ])
+        let original = SubtitleLines.build(segments: segments, cues: combined, mode: .source)
+        #expect(original.map(\.id) == ["s-1", "s-2", "s-3"])
+        #expect(original.map(\.startMs) == [0, 1000, 2500])
+    }
+
     @Test func translationListsCuesWhenTheVideoHasThem() {
         let lines = SubtitleLines.build(segments: segments, cues: cues, mode: .translation)
         #expect(lines.map(\.primary) == ["一二", "三"])

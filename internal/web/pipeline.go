@@ -1350,9 +1350,7 @@ func (s *Server) jobStepRender(ctx context.Context, job *jobs.Context) error {
 	translationCues := translationCuesOf(video)
 	// Every rendered subtitle is one sentence per cue, even for subtitles that
 	// were stored before sentence segmentation existed.
-	segments, translationCues = captions.SentenceSplit(segments, translationCues,
-		captions.BudgetFromSettings(settingsOf(video)))
-	rendered := captions.Export(segments, subtitleFormat, language, translationCues, settingsOf(video))
+	rendered := captions.ExportTrack(segments, subtitleFormat, language, translationCues, settingsOf(video))
 	if err := os.WriteFile(subtitle, []byte(rendered), 0o644); err != nil {
 		return err
 	}
@@ -1486,8 +1484,8 @@ func (s *Server) jobStepEmbed(ctx context.Context, job *jobs.Context) error {
 	}
 	// The copy carries the same one-sentence-per-cue subtitles (一句一段) as
 	// every download, so the burned-in track never stacks sentences on screen.
-	splitSegments, splitCues := captions.SentenceSplit(segments, translationCuesOf(video),
-		captions.BudgetFromSettings(settingsOf(video)))
+	cues, settings := translationCuesOf(video), settingsOf(video)
+	splitSegments, splitCues := captions.SentenceSplit(segments, cues, captions.BudgetFromSettings(settings))
 	owner := textOf(job.Job["owner"])
 	if _, err := s.pinnedJobLayout(ctx, job.VideoID, owner, job.Params); err != nil {
 		return err
@@ -1541,8 +1539,13 @@ func (s *Server) jobStepEmbed(ctx context.Context, job *jobs.Context) error {
 		cleanupCopy()
 		return err
 	}
-	if err := os.WriteFile(subtitle,
-		[]byte(captions.Export(splitSegments, subtitleFormat, language, splitCues, settingsOf(video))), 0o644); err != nil {
+	var rendered string
+	if language == "original" {
+		rendered = captions.ExportTrack(segments, subtitleFormat, language, cues, settings)
+	} else {
+		rendered = captions.Export(splitSegments, subtitleFormat, language, splitCues, settings)
+	}
+	if err := os.WriteFile(subtitle, []byte(rendered), 0o644); err != nil {
 		cleanupCopy()
 		return err
 	}
@@ -1564,7 +1567,7 @@ func (s *Server) jobStepEmbed(ctx context.Context, job *jobs.Context) error {
 		cleanupCopy()
 		return err
 	}
-	if _, err := s.store.ReplaceSegments(ctx, copyID, splitSegments, jobOwner(job), nil); err != nil {
+	if _, err := s.store.ReplaceSegments(ctx, copyID, splitSegments, jobOwner(job), translationCueInputs(splitCues)); err != nil {
 		cleanupCopy()
 		return err
 	}

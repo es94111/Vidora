@@ -502,8 +502,7 @@ func (s *Server) apiEmbedCaptions(w http.ResponseWriter, r *http.Request, videoI
 	cues := translationCuesOf(video)
 	// Burned-in subtitles obey one sentence per cue (一句一段) like every
 	// download, even for subtitles stored before segmentation existed.
-	segments, cues = captions.SentenceSplit(segments, cues, captions.BudgetFromSettings(settingsOf(video)))
-	rendered := captions.Export(segments, subtitleFormat, language, cues, settingsOf(video))
+	rendered := captions.ExportTrack(segments, subtitleFormat, language, cues, settingsOf(video))
 	subtitle := filepath.Join(dir, "captions."+subtitleFormat)
 	if err := os.WriteFile(subtitle, []byte(rendered), 0o644); err != nil {
 		s.logger.Warn("字幕內嵌暫存寫入失敗", "error", store.Redact(err.Error()))
@@ -669,9 +668,7 @@ func (s *Server) apiVideoCaptions(w http.ResponseWriter, r *http.Request, videoI
 		s.storeFailure(w, err)
 		return
 	}
-	// Downloads and the JSON data export always carry one sentence per cue
-	// (一句一段), even for subtitles stored before segmentation existed.
-	segments, cues = captions.SentenceSplit(segments, cues, captions.BudgetFromSettings(settingsOf(video)))
+	settings := settingsOf(video)
 	language := "bilingual"
 	if format != "json" {
 		layout, err := s.resolveActiveLayout(ctx, videoID, owner, query.Get("layout"))
@@ -688,6 +685,7 @@ func (s *Server) apiVideoCaptions(w http.ResponseWriter, r *http.Request, videoI
 	var body []byte
 	var contentType string
 	if format == "json" {
+		segments, cues = captions.SentenceSplit(segments, cues, captions.BudgetFromSettings(settings))
 		body, err = json.MarshalIndent(map[string]any{
 			"schema_version": 2, "segments": segments, "translation_cues": cues,
 		}, "", "  ")
@@ -697,7 +695,7 @@ func (s *Server) apiVideoCaptions(w http.ResponseWriter, r *http.Request, videoI
 		}
 		contentType = "application/json; charset=utf-8"
 	} else {
-		body = []byte(captions.Export(segments, format, language, cues, settingsOf(video)))
+		body = []byte(captions.ExportTrack(segments, format, language, cues, settings))
 		contentType = map[string]string{
 			"vtt": "text/vtt; charset=utf-8",
 			"srt": "application/x-subrip; charset=utf-8",
@@ -762,7 +760,8 @@ func (s *Server) apiVideoBundle(w http.ResponseWriter, r *http.Request, videoID 
 	// Every artefact in the bundle carries one sentence per cue (一句一段),
 	// including transcript.json, so a re-import cannot resurrect paragraph
 	// cues even for subtitles stored before segmentation existed.
-	segments, cues = captions.SentenceSplit(segments, cues, captions.BudgetFromSettings(settingsOf(video)))
+	settings := settingsOf(video)
+	splitSegments, splitCues := captions.SentenceSplit(segments, cues, captions.BudgetFromSettings(settings))
 	buffer := &bytes.Buffer{}
 	archive := zip.NewWriter(buffer)
 	fail := func(err error) {
@@ -771,27 +770,32 @@ func (s *Server) apiVideoBundle(w http.ResponseWriter, r *http.Request, videoID 
 		s.writeError(w, http.StatusInternalServerError, messageBundleReadFailure)
 	}
 	if kind == "all" || kind == "captions" {
+		if err := writeZipEntry(archive, "captions/transcript-original.vtt",
+			captions.ExportTrack(segments, "vtt", "original", cues, settings)); err != nil {
+			fail(err)
+			return
+		}
 		for _, variant := range []struct{ name, language string }{
-			{"original", "original"}, {"zh", "translated"}, {"bilingual", "bilingual"},
+			{"zh", "translated"}, {"bilingual", "bilingual"},
 		} {
 			if err := writeZipEntry(archive, "captions/transcript-"+variant.name+".vtt",
-				captions.Export(segments, "vtt", variant.language, cues, settingsOf(video))); err != nil {
+				captions.Export(splitSegments, "vtt", variant.language, splitCues, settings)); err != nil {
 				fail(err)
 				return
 			}
 		}
 		if err := writeZipEntry(archive, "captions/transcript.srt",
-			captions.Export(segments, "srt", "bilingual", cues, settingsOf(video))); err != nil {
+			captions.Export(splitSegments, "srt", "bilingual", splitCues, settings)); err != nil {
 			fail(err)
 			return
 		}
 		if err := writeZipEntry(archive, "captions/transcript.ass",
-			captions.Export(segments, "ass", "bilingual", cues, settingsOf(video))); err != nil {
+			captions.Export(splitSegments, "ass", "bilingual", splitCues, settings)); err != nil {
 			fail(err)
 			return
 		}
 		encoded, err := json.MarshalIndent(map[string]any{
-			"schema_version": 2, "segments": segments, "translation_cues": cues,
+			"schema_version": 2, "segments": splitSegments, "translation_cues": splitCues,
 		}, "", "  ")
 		if err != nil {
 			fail(err)
@@ -808,7 +812,7 @@ func (s *Server) apiVideoBundle(w http.ResponseWriter, r *http.Request, videoID 
 			fail(err)
 			return
 		}
-		documents, err := s.readingDocuments(r, videoID, &owner, segments)
+		documents, err := s.readingDocuments(r, videoID, &owner, splitSegments)
 		if err != nil {
 			fail(err)
 			return

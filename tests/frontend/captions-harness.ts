@@ -955,6 +955,13 @@ await check("grouped subtitles share one playback interval in both languages", (
   assert.deepEqual(plain(view.engine.snapshot(450).sourceLines), []);
   assert.deepEqual(plain(view.engine.snapshot(1000).sourceLines), ["versus Mac."]);
   assert.match(view.engine.nativePayload(), /00:00:00.500 --> 00:00:02.000/);
+
+  data.mode = "bilingual";
+  data.translation_cues = [{ ...data.translation_cues[0], start_ms: 150, end_ms: 1850, source_segment_ids: [1, 2] }];
+  const retimed = view.engine.nativePayload();
+  assert.match(retimed, /00:00:00.150 --> 00:00:01.850[^\n]*\n<c.translation>Windows 和 Mac 對決<\/c>/);
+  assert.equal([...retimed.matchAll(/Windows 和 Mac 對決/g)].length, 1);
+  assert.equal([...retimed.matchAll(/Windows versus Mac\./g)].length, 1);
   view.engine.destroy();
 });
 
