@@ -14,6 +14,7 @@
  * - without a pin, each question auto-captures the live frame (or skips the
  *   frame with the legacy notice when capture is impossible — never a crash).
  */
+import { ref, type Ref } from "vue";
 import type { CaptionsSnapshot, CaptionsStyle } from "../../../adapters/classicEngines";
 import type { ShareAskFrameControl } from "./shareAskState";
 import { askTimeLabel, SHARE_VIEWER_COPY } from "./viewerCopy";
@@ -60,9 +61,9 @@ export interface ShareSnapshotDeps {
 
 export interface ShareSnapshotModel extends ShareAskFrameControl {
   /** Whether the screenshot figure is on screen (share.ts:967 `hidden`). */
-  visible: { value: boolean };
+  visible: Ref<boolean>;
   /** The figure's caption text (share.ts:966). */
-  captionText: { value: string };
+  captionText: Ref<string>;
   pinnedTime: { value: number | null };
   /** share.ts:957-974 `captureSnapshot` (the visible figure). */
   capture(): boolean;
@@ -185,8 +186,8 @@ function drawSnapshotCaptions(
 }
 
 export function createShareSnapshotState(deps: ShareSnapshotDeps): ShareSnapshotModel {
-  const visible = { value: false };
-  const captionText = { value: "" };
+  const visible = ref(false);
+  const captionText = ref("");
   const pinnedTime = { value: null as number | null };
   let revision = 0;
   let downloadUrl: string | null = null;

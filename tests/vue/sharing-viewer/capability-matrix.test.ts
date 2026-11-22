@@ -120,6 +120,7 @@ afterEach(() => {
   for (const wrapper of wrappers) wrapper.unmount();
   wrappers = [];
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   document.body.innerHTML = "";
 });
 
@@ -215,6 +216,30 @@ describe("S08 capability matrix — only published capabilities render", () => {
     expect(document.activeElement).toBe(more.element);
   });
 
+  it("shows the snapshot preview after capturing from More and hides it when cleared", async () => {
+    const drawImage = vi.fn();
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ drawImage } as unknown as CanvasRenderingContext2D);
+    const wrapper = await mountShare(wireView());
+    const player = wrapper.get<HTMLVideoElement>('[data-testid="player-video"]');
+    vi.spyOn(player.element, "readyState", "get").mockReturnValue(2);
+    vi.spyOn(player.element, "videoWidth", "get").mockReturnValue(320);
+    vi.spyOn(player.element, "videoHeight", "get").mockReturnValue(180);
+    await player.trigger("loadeddata");
+
+    const more = wrapper.get('[data-testid="share-more-actions"]');
+    await more.trigger("click");
+    await wrapper.get('[data-testid="share-snapshot-button"]').trigger("click");
+
+    const snapshot = wrapper.get('[data-testid="share-snapshot"]');
+    expect(drawImage).toHaveBeenCalledWith(player.element, 0, 0, 320, 180);
+    expect(snapshot.isVisible()).toBe(true);
+    expect(snapshot.text()).toContain("保留目前字幕");
+    expect(wrapper.get('[data-testid="share-actions-menu"]').isVisible()).toBe(false);
+    expect(document.activeElement).toBe(more.element);
+    await snapshot.get('[data-testid="share-snapshot-clear"]').trigger("click");
+    expect(snapshot.isVisible()).toBe(false);
+  });
+
   it("keeps the mobile list collapsed at playback start and the desktop list independently collapsible", async () => {
     const viewport = new EventTarget();
     let narrow = true;
@@ -225,7 +250,7 @@ describe("S08 capability matrix — only published capabilities render", () => {
     }));
     const wrapper = await mountShare(wireView());
     const toggle = wrapper.get('[data-testid="share-list-toggle"]');
-    const sidebarToggle = wrapper.get('[data-testid="share-sidebar-toggle"]');
+    const sidebarToggle = wrapper.get<HTMLButtonElement>('[data-testid="share-sidebar-toggle"]');
     expect(toggle.attributes("aria-expanded")).toBe("false");
     expect(document.body.classList.contains("library-open")).toBe(false);
     await toggle.trigger("click");

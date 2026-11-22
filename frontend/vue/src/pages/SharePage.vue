@@ -324,6 +324,10 @@ function closeActions(restoreFocus = false): void {
   if (restoreFocus) actionsButton.value?.focus();
 }
 
+function captureSnapshot(): void {
+  if (snapshot.capture()) closeActions(true);
+}
+
 /** share.ts:1029-1041 `viewingAction` — expiry guard + error copy + resync. */
 function viewingAction(action: () => void): void {
   if (!state.ensureActive()) return;
@@ -727,7 +731,7 @@ const viewLabel = computed(() => state.viewTitle.value || SHARE_PAGE_TITLE);
                       <h2 class="menu-heading">{{ SHARE_VIEWER_COPY.watchGroup }}</h2>
                       <div class="share-action-row">
                         <button type="button" :aria-pressed="theater" title="劇院模式（T）" data-testid="share-theater" @click="viewingAction(toggleTheater)">{{ SHARE_VIEWER_COPY.theater }}</button>
-                        <button type="button" :disabled="snapshotDisabled" data-testid="share-snapshot-button" @click="snapshot.capture()">{{ SHARE_VIEWER_COPY.snapshot }}</button>
+                        <button type="button" :disabled="snapshotDisabled" data-testid="share-snapshot-button" @click="captureSnapshot">{{ SHARE_VIEWER_COPY.snapshot }}</button>
                       </div>
                     </section>
                     <section v-if="learningTools.length" class="menu-group" :aria-label="SHARE_VIEWER_COPY.learningGroup">
