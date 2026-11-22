@@ -69,6 +69,13 @@ describe("controls engine adapter (P06/P07/P10/P13)", () => {
     instance.sync();
     expect(container.querySelector(".player-controls")).not.toBeNull();
     expect(container.classList.contains("has-player-controls")).toBe(true);
+    const volume = container.querySelector<HTMLInputElement>(".player-volume");
+    expect(volume?.step).toBe("0.01");
+    if (volume) {
+      volume.value = "0.43";
+      volume.dispatchEvent(new Event("input"));
+      expect(player.volume).toBe(0.43);
+    }
 
     instance.dispose();
     expect(container.querySelector(".player-controls")).toBeNull();

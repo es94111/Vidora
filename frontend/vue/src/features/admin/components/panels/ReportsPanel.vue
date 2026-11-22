@@ -8,7 +8,7 @@
  * no precise figure is fabricated from partial data. Decimal amounts stay
  * the server's strings (no float round-trip).
  */
-import { computed, ref, type ComputedRef, type Ref } from "vue";
+import { computed, onBeforeUnmount, ref, shallowRef, type ComputedRef, type Ref } from "vue";
 import AdminFilters from "../AdminFilters.vue";
 import AdminTable from "../AdminTable.vue";
 import AdminEditorDialog from "../AdminEditorDialog.vue";
@@ -92,6 +92,7 @@ interface BudgetEditorState {
 
 const editorOpen = ref(false);
 const editorBusy = ref(false);
+const editorLoad = shallowRef<AbortController | null>(null);
 const editorError: Ref<string> = ref("");
 const editor: Ref<BudgetEditorState | null> = ref(null);
 
@@ -99,24 +100,37 @@ function snapshot(state: BudgetEditorState): string {
   return JSON.stringify([state.globalUsd, state.warnPercent, state.perOwner]);
 }
 
-function openEditor(): void {
-  const data = budgets.value;
-  if (!data || !canEditBudgets.value || editorOpen.value || store.loadStatus === "loading") return;
-  const owners = Object.entries(data.perOwnerUsd ?? {})
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([owner, amount]) => `${owner}=${amount}`)
-    .join("\n");
-  const state: BudgetEditorState = {
-    globalUsd: data.globalUsd ?? "",
-    warnPercent: data.warnPercent === null ? "80" : String(data.warnPercent),
-    perOwner: owners,
-    baseline: "",
-  };
-  state.baseline = snapshot(state);
-  editor.value = state;
-  editorError.value = "";
-  editorOpen.value = true;
-  store.guards.editorOpen = true;
+async function openEditor(): Promise<void> {
+  if (!budgets.value || !canEditBudgets.value || editorOpen.value || editorLoad.value || store.loadStatus === "loading") return;
+  const controller = new AbortController();
+  editorLoad.value = controller;
+  try {
+    // The save replaces the entire owner list, so start with a fresh copy.
+    const result = await ui.api.readSection("budgets", {}, controller.signal);
+    if (controller.signal.aborted || !store.authorized || !canEditBudgets.value || result.kind !== "budgets") return;
+    const data = result.data;
+    const owners = Object.entries(data.perOwnerUsd ?? {})
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([owner, amount]) => `${owner}=${amount}`)
+      .join("\n");
+    const state: BudgetEditorState = {
+      globalUsd: data.globalUsd ?? "",
+      warnPercent: data.warnPercent === null ? "80" : String(data.warnPercent),
+      perOwner: owners,
+      baseline: "",
+    };
+    state.baseline = snapshot(state);
+    editor.value = state;
+    editorError.value = "";
+    editorOpen.value = true;
+    store.guards.editorOpen = true;
+  } catch (cause) {
+    if (!controller.signal.aborted && store.authorized) {
+      store.showNotice(cause instanceof Error ? cause.message : "無法載入月預算，請稍後重試。", true);
+    }
+  } finally {
+    editorLoad.value = null;
+  }
 }
 
 async function requestClose(): Promise<void> {
@@ -124,7 +138,7 @@ async function requestClose(): Promise<void> {
   if (editor.value && snapshot(editor.value) !== editor.value.baseline) {
     const accepted = await ui.confirm.confirm(
       "放棄尚未儲存的變更？",
-      "這些變更尚未送出，離開後需要重新輸入。新輸入的金鑰也會被清除。",
+      "離開後將捨棄尚未儲存的月預算設定。",
       "放棄變更",
     );
     if (!accepted) return;
@@ -166,9 +180,15 @@ async function save(): Promise<void> {
 
 /** AdminShell leave gate (panel.ts): resolves true only when actually closed. */
 async function discardGuard(): Promise<boolean> {
+  editorLoad.value?.abort();
   await requestClose();
   return !editorOpen.value;
 }
+
+onBeforeUnmount(() => {
+  editorLoad.value?.abort();
+  if (editorOpen.value) closeEditor();
+});
 
 defineExpose({ discardGuard });
 </script>
@@ -350,7 +370,7 @@ defineExpose({ discardGuard });
           <h2>月預算設定</h2>
           <p>依 UTC 月份計算；只告警，永遠不會阻擋 AI 推論。</p>
         </div>
-        <button v-if="canEditBudgets" type="button" class="button secondary small" :disabled="store.loadStatus === 'loading'" @click="openEditor">編輯預算</button>
+        <button v-if="canEditBudgets" type="button" class="button secondary small" :disabled="editorLoad !== null || store.loadStatus === 'loading'" @click="openEditor">編輯預算</button>
       </div>
       <div class="metrics-grid">
         <div class="metric">

@@ -253,14 +253,16 @@ function rememberHistoryPosition(): void {
 async function navigate(section: AdminSectionId, fromHistory = false): Promise<void> {
   if (!store.authorized || !canView(store.session, section)) return;
   const position = fromHistory ? readHistoryPosition() : null;
-  const request = ++navigationRequest;
   if (section === store.activeSection) {
     if (fromHistory) {
+      navigationRequest += 1;
       historyPosition = position ?? historyPosition + 1;
       if (position === null) rememberHistoryPosition();
+      if (leaveRequest) confirmController.settle(false);
     }
     return;
   }
+  const request = ++navigationRequest;
   const guard = leaveRequest ??= allowedToLeave();
   const allowed = await guard;
   if (leaveRequest === guard) leaveRequest = null;

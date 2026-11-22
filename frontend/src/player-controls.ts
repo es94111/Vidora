@@ -119,7 +119,7 @@ interface Window {
     const play = button("播放", togglePlayback);
     const mute = button("靜音", () => { player.muted = !player.muted; sync(); });
     const volume = element("input", "player-volume");
-    volume.type = "range"; volume.min = "0"; volume.max = "1"; volume.step = "0.05";
+    volume.type = "range"; volume.min = "0"; volume.max = "1"; volume.step = groupedControls ? "0.01" : "0.05";
     volume.setAttribute("aria-label", "播放音量");
     const clock = element("span", "player-clock");
     const chapter = element("span", "player-current-chapter");

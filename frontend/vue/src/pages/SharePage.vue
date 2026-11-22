@@ -597,7 +597,7 @@ watch(
   () => {
     const body = document.body;
     body.classList.toggle("library-open", state.listVisible.value && narrow.value && listExpanded.value);
-    body.classList.toggle("sidebar-collapsed", state.listVisible.value && !narrow.value && !listExpanded.value && sidebarCollapsed.value);
+    body.classList.toggle("sidebar-collapsed", state.listVisible.value && !narrow.value && sidebarCollapsed.value);
     body.classList.toggle("ask-ai-open", dockVisible.value);
     body.classList.toggle("share-viewer", true);
   },
@@ -607,8 +607,12 @@ watch(
 const expanded = computed(() => state.listVisible.value && (narrow.value ? listExpanded.value : !sidebarCollapsed.value));
 
 function toggleList(): void {
-  if (narrow.value) listExpanded.value = !listExpanded.value;
-  else sidebarCollapsed.value = !sidebarCollapsed.value;
+  if (!narrow.value) {
+    sidebarCollapsed.value = !sidebarCollapsed.value;
+    return;
+  }
+  listExpanded.value = !listExpanded.value;
+  if (!listExpanded.value) listButton.value?.focus({ preventScroll: true });
 }
 
 async function selectListVideo(id: string): Promise<void> {

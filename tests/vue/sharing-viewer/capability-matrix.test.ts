@@ -215,21 +215,39 @@ describe("S08 capability matrix — only published capabilities render", () => {
     expect(document.activeElement).toBe(more.element);
   });
 
-  it("keeps the mobile video list collapsed when a share is ready to play", async () => {
+  it("keeps the mobile list collapsed at playback start and the desktop list independently collapsible", async () => {
+    const viewport = new EventTarget();
+    let narrow = true;
     vi.stubGlobal("matchMedia", (query: string) => ({
-      matches: query === "(max-width: 860px)",
-      addEventListener: () => undefined,
-      removeEventListener: () => undefined,
+      get matches() { return narrow && query === "(max-width: 860px)"; },
+      addEventListener: viewport.addEventListener.bind(viewport),
+      removeEventListener: viewport.removeEventListener.bind(viewport),
     }));
     const wrapper = await mountShare(wireView());
     const toggle = wrapper.get('[data-testid="share-list-toggle"]');
+    const sidebarToggle = wrapper.get('[data-testid="share-sidebar-toggle"]');
     expect(toggle.attributes("aria-expanded")).toBe("false");
     expect(document.body.classList.contains("library-open")).toBe(false);
     await toggle.trigger("click");
     expect(toggle.attributes("aria-expanded")).toBe("true");
-    await wrapper.get('[data-testid="share-sidebar-toggle"]').trigger("keydown", { key: "Escape" });
+    await sidebarToggle.trigger("keydown", { key: "Escape" });
     expect(toggle.attributes("aria-expanded")).toBe("false");
     expect(document.activeElement).toBe(toggle.element);
+
+    await toggle.trigger("click");
+    sidebarToggle.element.focus();
+    await sidebarToggle.trigger("click");
+    expect(toggle.attributes("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(toggle.element);
+
+    await toggle.trigger("click");
+    narrow = false;
+    viewport.dispatchEvent(new Event("change"));
+    await flushPromises();
+    expect(document.body.classList.contains("library-open")).toBe(false);
+    await sidebarToggle.trigger("click");
+    expect(sidebarToggle.attributes("aria-expanded")).toBe("false");
+    expect(document.body.classList.contains("sidebar-collapsed")).toBe(true);
   });
 
   it("keeps the viewer identity entry member-only (S11) and never creates a session", async () => {
