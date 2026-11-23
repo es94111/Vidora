@@ -394,18 +394,22 @@ func (s *Store) UpdateVideo(ctx context.Context, videoID string, values map[stri
 		}
 		updates["favorite"] = boolInt(flag)
 	}
+	expectedMediaKey, guardedProgress := values["playback_media_key"].(string)
 	err := s.tx(ctx, func(tx *sql.Tx) error {
 		var currentOwner, currentTitle string
-		var currentFolder sql.NullString
+		var currentFolder, currentMediaKey sql.NullString
 		err := tx.QueryRow(
-			"SELECT owner, folder_id, title FROM videos WHERE id = ?"+ownerClause(owner),
+			"SELECT owner, folder_id, title, media_key FROM videos WHERE id = ?"+ownerClause(owner),
 			append([]any{videoID}, ownerArgs(owner)...)...).Scan(
-			&currentOwner, &currentFolder, &currentTitle)
+			&currentOwner, &currentFolder, &currentTitle, &currentMediaKey)
 		if err == sql.ErrNoRows {
 			return ErrNotFound
 		}
 		if err != nil {
 			return err
+		}
+		if guardedProgress && (!currentMediaKey.Valid || currentMediaKey.String != expectedMediaKey) {
+			return &ConflictError{Reason: "影片檔案已變更，請重新開啟影片。"}
 		}
 		if title, present := updates["title"]; present {
 			if _, explicit := values["translated_title"]; !explicit {
@@ -451,6 +455,9 @@ func (s *Store) UpdateVideo(ctx context.Context, videoID string, values map[stri
 		if _, err := tx.Exec(
 			"UPDATE videos SET "+strings.Join(assignments, ", ")+" WHERE id = ?", args...); err != nil {
 			return err
+		}
+		if guardedProgress {
+			return nil
 		}
 		if raw, present := updates["folder_id"]; present {
 			newFolder := textOf(raw)

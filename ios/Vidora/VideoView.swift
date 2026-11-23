@@ -18,6 +18,7 @@ struct VideoView: View {
     }
 
     @Environment(AppModel.self) private var app
+    @Environment(\.scenePhase) private var scenePhase
     @State private var model: VideoModel
     @State private var panel: Panel = .subtitles
     @State private var showTranscribe = false
@@ -120,6 +121,9 @@ struct VideoView: View {
         }
         .task { await model.load(app: app) }
         .onDisappear { model.stop() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background { model.savePlaybackInBackground() }
+        }
         .onChange(of: model.player.state) { _, state in
             if state == .unplayable { model.handleUnplayable(app: app) }
         }

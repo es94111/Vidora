@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import UIKit
 
 /// Everything one open video needs: its subtitles, the latest job, chapters
 /// and the Ask AI conversation, plus the player.
@@ -34,7 +35,11 @@ final class VideoModel {
 
     @ObservationIgnored private var pollTask: Task<Void, Never>?
     @ObservationIgnored private var copyTask: Task<Void, Never>?
+    @ObservationIgnored private var playerLoadTask: Task<Void, Never>?
     @ObservationIgnored private var playerLoaded = false
+    @ObservationIgnored private var playerMediaKey: String?
+    @ObservationIgnored private var playbackProgress: PlaybackProgressSession?
+    @ObservationIgnored private var backgroundSave: UIBackgroundTaskIdentifier = .invalid
     @ObservationIgnored private var lastReportedJobID: String?
     @ObservationIgnored private var stopRequested = false
 
@@ -48,10 +53,15 @@ final class VideoModel {
     // MARK: Loading
 
     func load(app: AppModel) async {
+        playbackProgress?.isVisible = true
         isLoading = detail == nil
         defer { isLoading = false }
+        let client = app.client
+        await app.playbackProgress.waitFor(videoID: videoID, client: client)
+        guard !Task.isCancelled, client === app.client else { return }
         do {
-            let loaded = try await app.client.video(videoID)
+            let loaded = try await client.video(videoID)
+            guard !Task.isCancelled, client === app.client else { return }
             apply(loaded, app: app)
             error = nil
         } catch {
@@ -68,11 +78,15 @@ final class VideoModel {
         detail = loaded
         title = loaded.displayTitle
         syncCaptions()
-        if loaded.hasMedia && !playerLoaded {
-            playerLoaded = true
-            Task {
-                await player.load(client: app.client, token: app.session?.token)
-                startPlayback(app: app)
+        if loaded.hasMedia && !playerLoaded && playerLoadTask == nil {
+            let client = app.client
+            playerLoadTask = Task {
+                await player.load(client: client, token: client.sessionToken)
+                guard !Task.isCancelled else { return }
+                playerLoadTask = nil
+                guard client === app.client else { return }
+                playerLoaded = true
+                startPlayback(client: client, writer: app.playbackProgress)
             }
         }
     }
@@ -89,13 +103,25 @@ final class VideoModel {
 
     // MARK: Playback
 
-    private func startPlayback(app: AppModel) {
+    private func startPlayback(client: APIClient, writer: PlaybackProgressWriter) {
         guard let detail else { return }
-        player.play(sources: PlaybackPlan.sources(client: app.client, video: detail, canPlayWebM: player.canPlayWebM))
+        playerMediaKey = detail.mediaKey
+        if let mediaKey = detail.mediaKey, !mediaKey.isEmpty {
+            let videoID = self.videoID
+            let progress = PlaybackProgressSession { position in
+                writer.save(client: client, videoID: videoID, mediaKey: mediaKey, positionMs: position)
+            }
+            playbackProgress = progress
+            player.onProgress = { [weak progress] position, checkpoint in
+                progress?.update(position: position, checkpoint: checkpoint)
+            }
+        }
+        player.play(sources: PlaybackPlan.sources(client: client, video: detail, canPlayWebM: player.canPlayWebM),
+                    startMs: detail.lastPlayedMs)
         // The original may still play, but an MP4 copy that is not ready yet
         // is started now, so it is further along if the original fails.
         if let playback = detail.playback, !playback.isDirect, !playback.isReady, playback.isMP4Copy {
-            Task { _ = try? await app.client.preparePlayback(videoID: videoID) }
+            Task { _ = try? await client.preparePlayback(videoID: videoID) }
         }
     }
 
@@ -103,11 +129,14 @@ final class VideoModel {
     /// server for its playback copy and keep polling every three seconds until
     /// it is ready, it failed, or the video is closed.
     func handleUnplayable(app: AppModel) {
-        guard copyTask == nil, let playback = detail?.playback, !playback.isDirect, !playback.isReady,
+        guard copyTask == nil, playerMediaKey == detail?.mediaKey,
+              let playback = detail?.playback, !playback.isDirect, !playback.isReady,
               playback.copyPlayable(canPlayWebM: player.canPlayWebM)
         else { return }
         preparingCopy = true
         copyProgress = nil
+        let client = app.client
+        let sourceID = playback.sourceId
         copyTask = Task {
             defer {
                 preparingCopy = false
@@ -117,10 +146,12 @@ final class VideoModel {
             var failures = 0
             while !Task.isCancelled {
                 do {
-                    let playback = try await app.client.preparePlayback(videoID: videoID)
+                    let playback = try await client.preparePlayback(videoID: videoID)
+                    guard !Task.isCancelled, client === app.client, playerMediaKey == detail?.mediaKey else { return }
+                    if let sourceID, playback.sourceId != sourceID { return }
                     failures = 0
-                    if playback.isReady, let copy = playback.webmUrl.flatMap(app.client.resolve) {
-                        player.play(sources: [copy], startMs: player.currentMs)
+                    if playback.isReady, let copy = playback.webmUrl.flatMap(client.resolve) {
+                        player.play(sources: [copy], startMs: nil)
                         return
                     }
                     if playback.state == "failed" { return }
@@ -165,11 +196,34 @@ final class VideoModel {
     }
 
     func stop() {
+        playerLoadTask?.cancel()
+        playerLoadTask = nil
         pollTask?.cancel()
         pollTask = nil
         copyTask?.cancel()
         copyTask = nil
+        playbackProgress?.isVisible = false
+        playbackProgress?.flush()
         player.pause()
+    }
+
+    func savePlaybackInBackground() {
+        guard let progress = playbackProgress, progress.isVisible, let pending = progress.flush(),
+              backgroundSave == .invalid else { return }
+        backgroundSave = UIApplication.shared.beginBackgroundTask(withName: "Save playback position") { [weak self] in
+            Task { @MainActor in self?.endBackgroundSave() }
+        }
+        let identifier = backgroundSave
+        Task {
+            await pending.value
+            if backgroundSave == identifier { endBackgroundSave() }
+        }
+    }
+
+    private func endBackgroundSave() {
+        guard backgroundSave != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(backgroundSave)
+        backgroundSave = .invalid
     }
 
     private func jobFinished(_ finished: Job, app: AppModel) async {

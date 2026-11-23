@@ -18,8 +18,10 @@
     window.webkit.messageHandlers.vidora.postMessage(message);
   };
   var queue = [];
-  var pendingSeekMs = null;
+  var pendingSeek = null;
   var lastReportedMs = -1;
+  var observedProgressMs = null;
+  var hasPlayed = false;
   // One script-owned text track carries the subtitles chosen in the app. It
   // stays hidden inline, where the app draws its own caption strip, and is
   // shown in native fullscreen and Picture in Picture.
@@ -99,7 +101,27 @@
     return { dataUrl: dataUrl, ms: ms };
   }
 
+  function currentPositionMs() {
+    return Math.max(0, Math.round(video.currentTime * 1000));
+  }
+
+  function reportPosition(force, record, checkpoint, positionMs) {
+    if (observedProgressMs === null || !Number.isSafeInteger(positionMs)) return;
+    if (!force && Math.abs(positionMs - lastReportedMs) < 200) return;
+    var changed = record && positionMs !== observedProgressMs;
+    if (changed) observedProgressMs = positionMs;
+    lastReportedMs = positionMs;
+    post({ type: "time", ms: positionMs, progress: changed, checkpoint: checkpoint });
+  }
+
   function playNext() {
+    if (observedProgressMs !== null) {
+      reportPosition(true, hasPlayed && !video.seeking, true, currentPositionMs());
+      if (pendingSeek === null) pendingSeek = { ms: observedProgressMs, kind: "preserve" };
+    }
+    observedProgressMs = null;
+    hasPlayed = false;
+    lastReportedMs = -1;
     if (!queue.length) {
       post({ type: "unplayable" });
       return;
@@ -110,27 +132,43 @@
 
   video.addEventListener("error", playNext);
   video.addEventListener("loadedmetadata", function () {
-    post({ type: "duration", ms: Math.round((video.duration || 0) * 1000) });
-    if (pendingSeekMs !== null) {
-      video.currentTime = pendingSeekMs / 1000;
-      pendingSeekMs = null;
+    var durationMs = Number.isFinite(video.duration) ? Math.round(video.duration * 1000) : 0;
+    post({ type: "duration", ms: durationMs });
+    var seek = pendingSeek;
+    pendingSeek = null;
+    if (seek && seek.kind === "resume" && seek.ms > 0 && seek.ms < durationMs - 1000) {
+      video.currentTime = seek.ms / 1000;
+    } else if (seek && seek.kind === "preserve") {
+      var end = durationMs > 0 ? Math.max(0, durationMs - 100) : seek.ms;
+      video.currentTime = Math.min(seek.ms, end) / 1000;
     }
+    observedProgressMs = currentPositionMs();
+    if (seek && seek.kind === "user") video.currentTime = seek.ms / 1000;
+    reportPosition(true, false, false, currentPositionMs());
     syncCaptionVisibility();
     post({ type: "loaded" });
   });
   video.addEventListener("timeupdate", function () {
-    var ms = Math.round(video.currentTime * 1000);
-    if (Math.abs(ms - lastReportedMs) >= 200) {
-      lastReportedMs = ms;
-      post({ type: "time", ms: ms });
-    }
+    if (!video.paused && !video.seeking) hasPlayed = true;
+    reportPosition(false, !video.paused && !video.seeking, false, currentPositionMs());
   });
   video.addEventListener("seeked", function () {
-    lastReportedMs = Math.round(video.currentTime * 1000);
-    post({ type: "time", ms: lastReportedMs });
+    reportPosition(true, true, true, currentPositionMs());
   });
-  video.addEventListener("playing", function () { post({ type: "state", playing: true }); });
-  video.addEventListener("pause", function () { post({ type: "state", playing: false }); });
+  video.addEventListener("playing", function () {
+    hasPlayed = true;
+    post({ type: "state", playing: true });
+  });
+  video.addEventListener("pause", function () {
+    reportPosition(true, hasPlayed && !video.seeking, true, currentPositionMs());
+    hasPlayed = false;
+    post({ type: "state", playing: false });
+  });
+  video.addEventListener("ended", function () {
+    var position = Number.isFinite(video.duration) ? Math.round(video.duration * 1000) : currentPositionMs();
+    reportPosition(true, true, true, position);
+    post({ type: "state", playing: false });
+  });
   video.addEventListener("webkitbeginfullscreen", function () { showCaptions(true); });
   video.addEventListener("webkitendfullscreen", function () {
     showCaptions(video.webkitPresentationMode === "picture-in-picture");
@@ -140,14 +178,14 @@
   window.vidoraPlayer = {
     load: function (sources, startMs) {
       queue = sources.slice();
-      pendingSeekMs = startMs > 0 ? startMs : null;
+      if (startMs !== null) pendingSeek = { ms: startMs, kind: "resume" };
       playNext();
     },
     seek: function (ms, play) {
       if (video.readyState >= 1) {
         video.currentTime = ms / 1000;
       } else {
-        pendingSeekMs = ms;
+        pendingSeek = { ms: ms, kind: "user" };
       }
       if (play) { video.play().catch(function () {}); }
     },

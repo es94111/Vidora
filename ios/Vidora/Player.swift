@@ -61,8 +61,9 @@ final class PlayerController {
     private(set) var isPlaying = false
     private(set) var canPlayWebM = false
     @ObservationIgnored let webView: WKWebView
+    @ObservationIgnored var onProgress: ((Int?, Bool) -> Void)?
     @ObservationIgnored private var pageReady = false
-    @ObservationIgnored private var pendingSources: [URL]?
+    @ObservationIgnored private var pendingPlayback: (sources: [URL], startMs: Int?)?
     @ObservationIgnored private var captions: [CaptionCue]?
     @ObservationIgnored private var sentCaptions: [CaptionCue]?
     @ObservationIgnored private var handler: MessageProxy?
@@ -98,6 +99,7 @@ final class PlayerController {
                 await webView.configuration.websiteDataStore.httpCookieStore.setCookie(cookie)
             }
         }
+        guard !Task.isCancelled else { return }
         guard let page = Bundle.main.url(forResource: "player", withExtension: "html"),
               let html = try? String(contentsOf: page, encoding: .utf8)
         else {
@@ -107,13 +109,14 @@ final class PlayerController {
         webView.loadHTMLString(html, baseURL: client.baseURL)
     }
 
-    func play(sources: [URL], startMs: Int = 0) {
+    /// A nil start keeps the playhead when a compatible copy replaces a source.
+    func play(sources: [URL], startMs: Int? = 0) {
         guard !sources.isEmpty else {
             state = .unplayable
             return
         }
         guard pageReady else {
-            pendingSources = sources
+            pendingPlayback = (sources, startMs)
             return
         }
         state = .loading
@@ -121,7 +124,8 @@ final class PlayerController {
         guard let data = try? JSONSerialization.data(withJSONObject: list),
               let json = String(data: data, encoding: .utf8)
         else { return }
-        webView.evaluateJavaScript("window.vidoraPlayer.load(\(json), \(max(0, startMs)))")
+        let start = startMs.map { String(max(0, $0)) } ?? "null"
+        webView.evaluateJavaScript("window.vidoraPlayer.load(\(json), \(start))")
     }
 
     func seek(to milliseconds: Int, play: Bool = true) {
@@ -172,12 +176,17 @@ final class PlayerController {
             canPlayWebM = message["webm"] as? Bool ?? false
             pageReady = true
             sendCaptions()
-            if let pending = pendingSources {
-                pendingSources = nil
-                play(sources: pending)
+            if let pending = pendingPlayback {
+                pendingPlayback = nil
+                play(sources: pending.sources, startMs: pending.startMs)
             }
         case "time":
-            if let ms = (message["ms"] as? NSNumber)?.intValue { currentMs = ms }
+            if let ms = (message["ms"] as? NSNumber)?.intValue {
+                currentMs = ms
+                let changed = message["progress"] as? Bool == true
+                let checkpoint = message["checkpoint"] as? Bool == true
+                if changed || checkpoint { onProgress?(changed ? ms : nil, checkpoint) }
+            }
         case "duration":
             if let ms = (message["ms"] as? NSNumber)?.intValue { durationMs = ms }
         case "loaded":

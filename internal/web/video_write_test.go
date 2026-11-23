@@ -74,6 +74,59 @@ func cueIDs(t *testing.T, server *Server, videoID string) []int64 {
 	return ids
 }
 
+func TestPrivatePlaybackProgressIsSharedAcrossSessionsAndBoundToTheFile(t *testing.T) {
+	server, manager := videoTestServer(t)
+	videoID, _ := seedVideo(t, server)
+	path := "/api/videos/" + videoID
+	writer := signedIn(t, manager, adminTestStaff)
+	reader := signedIn(t, manager, adminTestStaff)
+	other := signedIn(t, manager, adminTestViewer)
+	ctx := context.Background()
+	key := "admin/first.mp4"
+	if _, _, err := server.store.ReplaceMedia(ctx, videoID, "first.mp4", key, "video/mp4"); err != nil {
+		t.Fatal(err)
+	}
+
+	put := func(cookie *http.Cookie, position any, mediaKey string, want int) {
+		t.Helper()
+		response := adminRequest(t, server, http.MethodPut, path, cookie, "application/json", map[string]any{
+			"last_played_ms": position, "playback_media_key": mediaKey,
+		})
+		if response.Code != want {
+			t.Fatalf("PUT position %v = %d, want %d: %s", position, response.Code, want, response.Body)
+		}
+	}
+	read := func(cookie *http.Cookie, position int) {
+		t.Helper()
+		response := adminRequest(t, server, http.MethodGet, path, cookie, "", nil)
+		if response.Code != http.StatusOK {
+			t.Fatalf("GET = %d: %s", response.Code, response.Body)
+		}
+		video, ok := decodeJSON(t, response)["video"].(map[string]any)
+		if !ok || video["last_played_ms"] != float64(position) {
+			t.Fatalf("video = %v, want position %d", video, position)
+		}
+	}
+
+	put(writer, 18500, key, http.StatusOK)
+	read(reader, 18500)
+	put(reader, 4300, key, http.StatusOK)
+	read(writer, 4300)
+	put(other, 20000, key, http.StatusNotFound)
+	put(writer, -1000, key, http.StatusBadRequest)
+	read(reader, 4300)
+
+	replacementKey := "admin/second.mp4"
+	if _, _, err := server.store.ReplaceMedia(ctx, videoID, "second.mp4", replacementKey, "video/mp4"); err != nil {
+		t.Fatal(err)
+	}
+	put(writer, 22500, key, http.StatusConflict)
+	read(reader, 0)
+	put(reader, 4100, replacementKey, http.StatusOK)
+	put(writer, 0, replacementKey, http.StatusOK)
+	read(reader, 0)
+}
+
 func TestUpdateLanguageStoresThePreference(t *testing.T) {
 	server, manager := videoTestServer(t)
 	videoID, _ := seedVideo(t, server)

@@ -208,6 +208,7 @@ function fixture(kind: StreamingTestKind, supported = true): StreamingTestFixtur
     $: (id: string) => id === "#videoPlayer" ? player : nodes.get(id.replace(/^#/, "")),
     state, video: player, base: "/s/token/", active: true, generation: 1, selectedVideo: null, folderMode: true,
     watchActivity: { setSource(...args: StreamingTestWatchArgs) { watchSources.push(args); } },
+    playbackProgress: { setTarget() {}, loading() {}, ready() {} },
     progressReady: true, progressSaveTimer: null, progressRestore: null,
     setTimeout: (fn: StreamingTestTimerCallback, delay: number | undefined) => { const id = ++timerId; timers.set(id, { fn, delay }); return id; },
     clearTimeout: (id: number) => timers.delete(id),

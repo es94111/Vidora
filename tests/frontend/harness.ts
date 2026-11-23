@@ -1138,6 +1138,7 @@ runInContext(captionSource, context, { filename: "captions.js" });
 runInContext(readFileSync(new URL("../../static/chapters.js", import.meta.url), "utf8"), context, { filename: "chapters.js" });
 runInContext(readFileSync(new URL("../../static/player-controls.js", import.meta.url), "utf8"), context, { filename: "player-controls.js" });
 runInContext(readFileSync(new URL("../../static/watch-activity.js", import.meta.url), "utf8"), context, { filename: "watch-activity.js" });
+runInContext(readFileSync(new URL("../../static/playback-progress.js", import.meta.url), "utf8"), context, { filename: "playback-progress.js" });
 runInContext(source, context, { filename: "app.js" });
 
 // `const state` lives in the global lexical scope, so it is read back by evaluation.

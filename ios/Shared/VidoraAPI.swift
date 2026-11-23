@@ -7,6 +7,11 @@ private struct MobileTokenRequest: Encodable, Sendable {
     let codeVerifier: String
 }
 
+struct PlaybackPositionRequest: Encodable, Sendable {
+    let lastPlayedMs: Int
+    let playbackMediaKey: String
+}
+
 private struct ImportRequest: Encodable, Sendable {
     let url: String
     let folderId: String?
@@ -178,6 +183,11 @@ extension APIClient {
     func video(_ id: String) async throws -> VideoDetail {
         let response: VideoDetailResponse = try await get("/api/videos/\(id)")
         return response.video
+    }
+
+    func savePlaybackPosition(videoID: String, mediaKey: String, positionMs: Int) async throws {
+        let _: EmptyResponse = try await send("PUT", "/api/videos/\(videoID)",
+            body: PlaybackPositionRequest(lastPlayedMs: positionMs, playbackMediaKey: mediaKey), timeout: 5)
     }
 
     /// Asks the server for the playback copy (an MP4 from server 1.91.0),
