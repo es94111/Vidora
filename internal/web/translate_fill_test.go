@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/es94111/vidora/internal/jobs"
@@ -239,6 +240,197 @@ func TestTranslateJobMissingScopeKeepsExistingTranslations(t *testing.T) {
 	again, messages := f.run("translate", map[string]any{"scope": translateScopeMissing}, f.server.runVideoJob)
 	if textValue(again["status"]) != "completed" || !containsMessage(messages, "所有字幕都已有譯文") {
 		t.Fatalf("second fill = %v, log:\n%s", again["status"], strings.Join(messages, "\n"))
+	}
+}
+
+func TestTranslateJobKeepsFirstBatchWithSeveralBlankReplies(t *testing.T) {
+	stub, chat := newTranslationStub(t)
+	sources := []string{"stubborn a", "stubborn b", "stubborn c", "stubborn d"}
+	for i := len(sources); i <= transcriptBatchSize; i++ {
+		sources = append(sources, fmt.Sprintf("caption %d", i))
+	}
+	f := newTranslateJobFixture(t, plainSegments(sources...))
+	f.useChat(chat)
+	if _, err := f.server.store.DB().ExecContext(context.Background(),
+		"UPDATE transcript_segments SET id = 16834 + ordinal WHERE video_id = ?", f.videoID); err != nil {
+		t.Fatal(err)
+	}
+	finished, messages := f.run("translate", map[string]any{"scope": translateScopeMissing}, f.server.runVideoJob)
+	if finished["status"] != "completed" {
+		t.Fatalf("job = %v (%v), want completed", finished["status"], finished["error"])
+	}
+	translations := f.translations()
+	for _, source := range sources[4:] {
+		if got := translations[source]; got != "譯文："+source {
+			t.Errorf("translation for %q = %q", source, got)
+		}
+	}
+	stub.mu.Lock()
+	defer stub.mu.Unlock()
+	wantRequests := append([]string{}, sources[:transcriptBatchSize]...)
+	wantRequests = append(wantRequests, sources[:4]...)
+	wantRequests = append(wantRequests, sources[:4]...)
+	wantRequests = append(wantRequests, sources[transcriptBatchSize:]...)
+	if !reflect.DeepEqual(stub.requested, wantRequests) {
+		t.Errorf("requested = %v, want %v", stub.requested, wantRequests)
+	}
+	if !containsMessage(messages, "16834, 16835, 16836, 16837") || !containsMessage(messages, "仍有 4 段字幕未取得譯文") {
+		t.Errorf("missing cue evidence: %v", messages)
+	}
+}
+
+func TestTranslateJobEmptyBatchPolicy(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		batches  []bool
+		status   string
+		saved    int
+		lastSeen int
+	}{
+		{"recovers and resets", []bool{false, true, false, true}, "completed", 40, 3},
+		{"stops after two", []bool{true, false, false, true}, "failed", 20, 2},
+		{"single with no results", []bool{false}, "failed", 0, 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			stub, chat := newTranslationStub(t)
+			var sources []string
+			for index, works := range tt.batches {
+				prefix := "stubborn"
+				if works {
+					prefix = "caption"
+				}
+				for offset := range transcriptBatchSize {
+					sources = append(sources, fmt.Sprintf("%s %d %d", prefix, index, offset))
+				}
+			}
+			f := newTranslateJobFixture(t, plainSegments(sources...))
+			f.useChat(chat)
+			finished, messages := f.run("translate", map[string]any{"scope": translateScopeMissing}, f.server.runVideoJob)
+			if finished["status"] != tt.status {
+				t.Fatalf("job = %v (%v), want %s", finished["status"], finished["error"], tt.status)
+			}
+			saved := 0
+			for _, translation := range f.translations() {
+				if translation != "" {
+					saved++
+				}
+			}
+			if saved != tt.saved || len(stub.sources()) != (tt.lastSeen+1)*transcriptBatchSize {
+				t.Fatalf("saved = %d, requested %d, log = %v", saved, len(stub.sources()), messages)
+			}
+		})
+	}
+}
+
+func TestTranslateJobCancellationDuringRepairProtectsSubtitles(t *testing.T) {
+	stub, chat := newTranslationStub(t)
+	f := newTranslateJobFixture(t, plainSegments("first", "stubborn second"))
+	f.useChat(chat)
+	finished, _ := f.run("translate", map[string]any{"scope": translateScopeMissing}, func(ctx context.Context, job *jobs.Context) error {
+		stub.mu.Lock()
+		stub.onCall = func(call int) {
+			if call == 2 {
+				if _, err := f.server.store.RequestJobCancel(ctx, job.JobID, &f.owner); err != nil {
+					t.Errorf("cancel job: %v", err)
+				}
+			}
+		}
+		stub.mu.Unlock()
+		return f.server.runVideoJob(ctx, job)
+	})
+	if finished["status"] != "cancelled" || f.translations()["first"] != "" {
+		t.Fatalf("job = %v, subtitles = %v", finished["status"], f.translations())
+	}
+}
+
+func TestTranslateJobLostLeaseDuringRequestProtectsSubtitles(t *testing.T) {
+	stub, chat := newTranslationStub(t)
+	f := newTranslateJobFixture(t, plainSegments("first"))
+	f.useChat(chat)
+	finished, _ := f.run("translate", map[string]any{"scope": translateScopeMissing}, func(ctx context.Context, job *jobs.Context) error {
+		stub.mu.Lock()
+		stub.onCall = func(int) {
+			if _, err := f.server.store.DB().ExecContext(ctx, "UPDATE processing_jobs SET lease_owner = ? WHERE id = ?", "next-worker", job.JobID); err != nil {
+				t.Errorf("change worker: %v", err)
+			}
+		}
+		stub.mu.Unlock()
+		return f.server.runVideoJob(ctx, job)
+	})
+	if finished["status"] != "running" || f.translations()["first"] != "" {
+		t.Fatalf("job = %v, subtitles = %v", finished["status"], f.translations())
+	}
+}
+
+func TestTranslateJobFullSweepStopsWithWarnings(t *testing.T) {
+	_, chat := newTranslationStub(t)
+	var sources []string
+	for index := range 3 {
+		sources = append(sources, fmt.Sprintf("translated %d", index))
+		for offset := range transcriptBatchSize - 1 {
+			sources = append(sources, fmt.Sprintf("stubborn %d %d", index, offset))
+		}
+	}
+	f := newTranslateJobFixture(t, plainSegments(sources...))
+	f.useChat(chat)
+	finished, messages := f.run("translate", nil, f.server.runVideoJob)
+	if finished["status"] != "completed" || !containsMessage(messages, "連續兩批字幕未取得任何可用譯文") {
+		t.Fatalf("job = %v (%v), log = %v", finished["status"], finished["error"], messages)
+	}
+	translated := f.translations()
+	for index := range 3 {
+		source := fmt.Sprintf("translated %d", index)
+		if translated[source] != "譯文："+source {
+			t.Errorf("%s = %q", source, translated[source])
+		}
+	}
+}
+
+func TestTranslateAutomaticStageDoesNotResumeAfterNoResults(t *testing.T) {
+	fastJobRetries(t)
+	for _, count := range []int{1, 2*transcriptBatchSize + 1} {
+		t.Run(fmt.Sprint(count), func(t *testing.T) {
+			stub, chat := newTranslationStub(t)
+			sources := make([]string, count)
+			for i := range sources {
+				sources[i] = fmt.Sprintf("stubborn %d", i)
+			}
+			f := newTranslateJobFixture(t, plainSegments(sources...))
+			f.useChat(chat)
+			resumes := 0
+			finished, _ := f.run("pipeline", nil, func(ctx context.Context, job *jobs.Context) error {
+				err := f.server.runStageWithResume(ctx, job, "translate", f.server.jobStepTranslate, &resumes)
+				if numberOf(job.Checkpoint["translated_through_id"]) != 0 {
+					t.Error("cursor advanced without a translation write")
+				}
+				return err
+			})
+			if finished["status"] != "failed" || resumes != 0 || len(stub.sources()) != min(count, 2*transcriptBatchSize) {
+				t.Fatalf("job = %v (%v), resumes = %d, requests = %d", finished["status"], finished["error"], resumes, len(stub.sources()))
+			}
+		})
+	}
+}
+
+func TestTranslateJobFullSweepProviderErrorRetainsMainResult(t *testing.T) {
+	_, chat := newTranslationStub(t)
+	var calls atomic.Int64
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) > 3 {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, `{"error":{"message":"provider declined follow-up"}}`)
+			return
+		}
+		chat.Config.Handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(provider.Close)
+	f := newTranslateJobFixture(t, plainSegments("first", "stubborn second"))
+	f.useChat(provider)
+	finished, messages := f.run("translate", nil, f.server.runVideoJob)
+	if finished["status"] != "completed" || f.translations()["first"] != "譯文：first" ||
+		!containsMessage(messages, "provider declined follow-up") || !containsMessage(messages, "仍有 1 段字幕未取得譯文") {
+		t.Fatalf("job = %v (%v), translations = %v, log = %v", finished["status"], finished["error"], f.translations(), messages)
 	}
 }
 

@@ -165,6 +165,10 @@ func resumableStageError(ctx context.Context, err error) bool {
 	if err == nil || jobStopError(ctx, err) || isReservationRefusal(err) {
 		return false
 	}
+	var exhausted *translationExhaustedError
+	if errors.As(err, &exhausted) {
+		return false
+	}
 	var clip *speech.TranscriptionClipError
 	if errors.As(err, &clip) {
 		var plain *ai.PlainError

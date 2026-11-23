@@ -2,6 +2,7 @@ package web
 
 import (
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -87,22 +88,69 @@ func (s *Server) apiJobLogs(w http.ResponseWriter, r *http.Request, jobID string
 		s.writeError(w, http.StatusInternalServerError, MessageInternal)
 		return
 	}
+	download := queryFlag(r, "download")
+	rawLimit := strings.TrimSpace(r.URL.Query().Get("limit"))
+	if download && rawLimit == "" {
+		s.downloadFullJobLog(w, r, job, jobID, owner)
+		return
+	}
 	limit := 200
-	if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
-		if parsed, err := strconv.Atoi(raw); err == nil {
-			limit = parsed
-		}
+	if parsed, err := strconv.Atoi(rawLimit); err == nil {
+		limit = parsed
 	}
 	events, err := s.store.ListJobEvents(r.Context(), jobID, &owner, limit)
 	if err != nil {
 		s.storeFailure(w, err)
 		return
 	}
-	if !queryFlag(r, "download") {
+	if !download {
 		writeJSON(w, http.StatusOK, map[string]any{"job": job, "events": events})
 		return
 	}
 	var builder strings.Builder
+	builder.WriteString(jobLogHeader(job))
+	for _, event := range events {
+		_, _ = writeJobLogEvent(&builder, event)
+	}
+	body := builder.String()
+	setJobLogDownloadHeaders(w, jobID)
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+	_, _ = io.WriteString(w, body)
+}
+
+func (s *Server) downloadFullJobLog(w http.ResponseWriter, r *http.Request, job map[string]any, jobID, owner string) {
+	started := false
+	start := func() error {
+		started = true
+		setJobLogDownloadHeaders(w, jobID)
+		_, err := io.WriteString(w, jobLogHeader(job))
+		return err
+	}
+	err := s.store.VisitOwnedJobEvents(r.Context(), jobID, owner, func(event map[string]any) error {
+		if !started {
+			if err := start(); err != nil {
+				return err
+			}
+		}
+		_, err := writeJobLogEvent(w, event)
+		return err
+	})
+	if err != nil {
+		if !started {
+			s.storeFailure(w, err)
+		} else {
+			// Once the file starts, a second HTTP response would look like
+			// a successful but incomplete download.
+			panic(http.ErrAbortHandler)
+		}
+		return
+	}
+	if !started {
+		_ = start()
+	}
+}
+
+func jobLogHeader(job map[string]any) string {
 	lines := []string{
 		fmt.Sprintf("# Vidora job %s", textOf(job["id"])),
 		fmt.Sprintf("kind: %s", textOf(job["kind"])),
@@ -114,27 +162,23 @@ func (s *Server) apiJobLogs(w http.ResponseWriter, r *http.Request, jobID string
 		fmt.Sprintf("error: %s", textOf(job["error"])),
 		"",
 	}
-	for _, line := range lines {
-		builder.WriteString(line)
-		builder.WriteByte('\n')
-	}
-	for _, event := range events {
-		line := fmt.Sprintf("%s [%s] %s %s",
-			textOf(event["created_at"]), textOf(event["level"]), textOf(event["stage"]), textOf(event["message"]))
-		builder.WriteString(strings.TrimRight(line, " "))
-		builder.WriteByte('\n')
-	}
-	body := builder.String()
+	return strings.Join(lines, "\n") + "\n"
+}
+
+func writeJobLogEvent(w io.Writer, event map[string]any) (int, error) {
+	line := fmt.Sprintf("%s [%s] %s %s",
+		textOf(event["created_at"]), textOf(event["level"]), textOf(event["stage"]), textOf(event["message"]))
+	return io.WriteString(w, strings.TrimRight(line, " ")+"\n")
+}
+
+func setJobLogDownloadHeaders(w http.ResponseWriter, jobID string) {
 	shortID := jobID
 	if len(shortID) > 8 {
 		shortID = shortID[:8]
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="vidora-job-%s.log"`, shortID))
-	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
 	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write([]byte(body))
 }
 
 // ownedJob loads one job, answering 404 when it is missing or foreign.

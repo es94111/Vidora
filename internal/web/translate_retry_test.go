@@ -462,48 +462,87 @@ func TestTranslateCueBatchTolerantSkipsStubbornSegment(t *testing.T) {
 		t.Fatal("strict translateCueBatch() succeeded, want the blank segment to fail the batch")
 	}
 	complete, _ := stubbornResponder(3)
-	got, unresolved, err := translateCueBatchTolerant(context.Background(), complete, segments, nil, "", nil, nil)
+	batch, err := translateCueBatchTolerant(context.Background(), complete, segments, nil, "", nil, nil)
 	if err != nil {
 		t.Fatalf("translateCueBatchTolerant() error = %v", err)
 	}
-	if !reflect.DeepEqual(resultIDs(got), []int{1, 2, 4, 5}) {
-		t.Errorf("translated ids = %v, want 1, 2, 4, 5", resultIDs(got))
+	if !reflect.DeepEqual(resultIDs(batch.translated), []int{1, 2, 4, 5}) {
+		t.Errorf("translated ids = %v, want 1, 2, 4, 5", resultIDs(batch.translated))
 	}
-	for _, result := range got {
+	for _, result := range batch.translated {
 		if result["text"] != fmt.Sprintf("譯文 %d", numberOf(result["id"])) {
 			t.Errorf("result = %#v, want its own translation", result)
 		}
 	}
-	if !reflect.DeepEqual(resultIDs(unresolved), []int{3}) {
-		t.Errorf("unresolved ids = %v, want 3", resultIDs(unresolved))
+	if !reflect.DeepEqual(resultIDs(batch.unresolved), []int{3}) {
+		t.Errorf("unresolved ids = %v, want 3", resultIDs(batch.unresolved))
 	}
 }
 
-// More stubborn segments than the limit look like a systemic failure, which
-// still fails the batch with the format error.
-func TestTranslateCueBatchTolerantStopsAfterTheLimit(t *testing.T) {
-	complete, _ := stubbornResponder(2, 3, 5, 7)
-	_, _, err := translateCueBatchTolerant(context.Background(), complete,
-		numberedSegments(1, 2, 3, 4, 5, 6, 7, 8), nil, "", nil, nil)
-	var format *ai.TranslationFormatError
-	if !errors.As(err, &format) {
-		t.Fatalf("error = %v, want a translation format error after %d skipped segments", err, unresolvedSegmentLimit)
+func TestTranslateCueBatchTolerantBoundsUnreadableReplies(t *testing.T) {
+	replies := &batchScript{t: t, replies: []string{"not json"}, repeatLast: true}
+	ids := make([]int, transcriptBatchSize)
+	for i := range ids {
+		ids[i] = i + 1
+	}
+	batch, err := translateCueBatchTolerant(context.Background(), replies.complete, numberedSegments(ids...), nil, "", nil, nil)
+	if err != nil || replies.calls != 8 || len(batch.unresolved) != len(ids) {
+		t.Fatalf("error = %v, calls = %d, unresolved = %v", err, replies.calls, resultIDs(batch.unresolved))
 	}
 }
 
-// A batch of translatable segments that produced no translation at all fails
-// even though each segment alone would fit within the limit.
-func TestTranslateCueBatchTolerantFailsWhenNothingTranslates(t *testing.T) {
+func TestTranslateCueBatchTolerantKeepsValidIDsAndUsesCompactRepair(t *testing.T) {
+	segments := numberedSegments(1, 2, 3)
+	segments[1]["word_timings"] = []map[string]any{{"text": "word", "start_ms": 1000, "end_ms": 2000}}
+	replies := newBatchScript(t,
+		`{"translations":[{"id":1,"text":"保留"},{"id":2,"text":"甲"},{"id":2,"text":"乙"},{"id":3.5,"text":"錯的 ID"}]}`,
+		`{"translations":[{"id":2,"text":"補回"},{"id":3,"text":"完成"}]}`,
+	)
+	complete := func(messages []ai.Message, mode bool) (string, error) {
+		prompt, _ := messages[len(messages)-1].Content.(string)
+		if replies.calls == 1 {
+			parts := strings.SplitN(prompt, "待翻譯片段：\n", 2)
+			if len(parts) != 2 || strings.Contains(parts[1], `"id": 1`) || strings.Contains(parts[1], `"words"`) ||
+				!strings.Contains(prompt, "若整段只有語助詞或停頓") {
+				t.Errorf("unexpected repair prompt: %s", prompt)
+			}
+		}
+		return replies.complete(messages, mode)
+	}
+	batch, err := translateCueBatchTolerant(context.Background(), complete, segments, nil, "", nil, func(int, int) {
+		t.Error("a readable partial reply should not be split")
+	})
+	if err != nil || len(batch.unresolved) != 0 || replies.calls != 2 ||
+		!reflect.DeepEqual(resultIDs(batch.translated), []int{1, 2, 3}) {
+		t.Fatalf("batch = %+v, error = %v, calls = %d", batch, err, replies.calls)
+	}
+}
+
+func TestTranslateCueBatchTolerantSplitsOnContextOverflow(t *testing.T) {
+	script := newBatchScript(t, "",
+		`{"translations":[{"id":1,"text":"左"}]}`,
+		`{"translations":[{"id":2,"text":"右"}]}`,
+	)
+	script.failures = map[int]error{0: &ai.PlainError{Message: "context window", Overflow: true}}
+	splits := 0
+	batch, err := translateCueBatchTolerant(context.Background(), script.complete, numberedSegments(1, 2), nil, "", nil, func(left, right int) {
+		if left != 1 || right != 1 {
+			t.Errorf("unexpected split %d / %d", left, right)
+		}
+		splits++
+	})
+	if err != nil || splits != 1 || len(batch.unresolved) != 0 || !reflect.DeepEqual(resultIDs(batch.translated), []int{1, 2}) {
+		t.Fatalf("batch = %+v, error = %v, splits = %d", batch, err, splits)
+	}
+}
+
+func TestTranslateCueBatchTolerantReportsEmptyBatchToCaller(t *testing.T) {
 	complete, _ := stubbornResponder(1, 2)
-	_, _, err := translateCueBatchTolerant(context.Background(), complete, numberedSegments(1, 2), nil, "", nil, nil)
+	batch, err := translateCueBatchTolerant(context.Background(), complete, numberedSegments(1, 2), nil, "", nil, nil)
 	var format *ai.TranslationFormatError
-	if !errors.As(err, &format) {
-		t.Fatalf("error = %v, want a translation format error", err)
-	}
-	single, _ := stubbornResponder(1)
-	got, unresolved, err := translateCueBatchTolerant(context.Background(), single, numberedSegments(1), nil, "", nil, nil)
-	if err != nil || len(got) != 0 || !reflect.DeepEqual(resultIDs(unresolved), []int{1}) {
-		t.Fatalf("single stubborn segment = %v, %v, %v; want it skipped", got, unresolved, err)
+	if err != nil || !errors.As(batch.lastErr, &format) || len(batch.translated) != 0 ||
+		!reflect.DeepEqual(resultIDs(batch.unresolved), []int{1, 2}) {
+		t.Fatalf("batch = %+v, error = %v", batch, err)
 	}
 }
 
@@ -511,8 +550,22 @@ func TestTranslateCueBatchTolerantFailsWhenNothingTranslates(t *testing.T) {
 func TestTranslateCueBatchTolerantStopsOnTransportError(t *testing.T) {
 	boom := errors.New("無法連線至 AI 服務")
 	script := &batchScript{t: t, failures: map[int]error{0: boom}}
-	_, unresolved, err := translateCueBatchTolerant(context.Background(), script.complete, batchSegments(), nil, "", nil, nil)
-	if !errors.Is(err, boom) || len(unresolved) != 0 || script.calls != 1 {
-		t.Fatalf("error = %v, unresolved = %v, calls = %d; want the transport error after one call", err, unresolved, script.calls)
+	batch, err := translateCueBatchTolerant(context.Background(), script.complete, batchSegments(), nil, "", nil, nil)
+	if !errors.Is(err, boom) || len(batch.translated) != 0 || script.calls != 1 {
+		t.Fatalf("error = %v, translated = %v, calls = %d; want the transport error after one call", err, batch.translated, script.calls)
+	}
+}
+
+func TestTranslateCueBatchTolerantCannotRestartItsRequestBudget(t *testing.T) {
+	boom := &ai.PlainError{Message: "upstream unavailable", Status: 503}
+	script := &batchScript{t: t, replies: []string{"not json"}, repeatLast: true, failures: map[int]error{7: boom}}
+	ids := make([]int, transcriptBatchSize)
+	for i := range ids {
+		ids[i] = i + 1
+	}
+	ctx := context.Background()
+	_, err := translateCueBatchTolerant(ctx, script.complete, numberedSegments(ids...), nil, "", nil, nil)
+	if !errors.Is(err, boom) || script.calls != 8 || resumableStageError(ctx, err) {
+		t.Fatalf("error = %v, calls = %d, resumable = %v", err, script.calls, resumableStageError(ctx, err))
 	}
 }

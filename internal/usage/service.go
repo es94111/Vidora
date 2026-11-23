@@ -297,7 +297,9 @@ func (s *Service) call(ctx context.Context, c *Context, provider Provider, kind 
 		s.settle(ctx, c, provider, kind, usageID, tracker, time.Since(started), failure)
 	}()
 	result, failure = callback()
-	if failure == nil {
+	// Some providers charge for a decoded response even if they refuse to
+	// return an answer. Keep the usage alongside the failed outcome.
+	if result != nil {
 		tracker.Capture(result)
 	}
 	return result, failure

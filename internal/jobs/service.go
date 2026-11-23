@@ -206,6 +206,11 @@ func (c *Context) Note(ctx context.Context, message string) map[string]any {
 	return c.noteLevel(ctx, message, "info")
 }
 
+// Warn appends an owner-visible warning without changing job progress.
+func (c *Context) Warn(ctx context.Context, message string) {
+	c.noteLevel(ctx, message, "warn")
+}
+
 // Diagnostic appends a larger admin-only event that owner-scoped job logs hide.
 func (c *Context) Diagnostic(ctx context.Context, message string) map[string]any {
 	event, err := c.Service.store().AddJobEvent(ctx, c.JobID, store.Redact(message),

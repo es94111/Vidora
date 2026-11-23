@@ -1101,49 +1101,68 @@ func (s *Server) translateAllBatches(ctx context.Context, job *jobs.Context, pro
 	complete := s.jobCompleteForJob(ctx, provider, job, "translate")
 	terms := ai.GlossaryTerms(job.Glossary)
 	start := 0
+	var progress translationBatchProgress
 	for index, end := range boundaries {
 		batch := remaining[start:end]
 		var translated, unresolved []map[string]any
+		var batchErr error
 		for offset := 0; offset < len(batch); offset += transcriptBatchSize {
 			if err := job.Check(ctx); err != nil {
 				return err
 			}
-			input, preceding := translationInputs(batch[offset:min(len(batch), offset+transcriptBatchSize)], segments)
-			replies, skipped, err := translateCueBatchTolerant(ctx, complete, input, terms, preceding,
-				func(attempt, replyRunes int, retryErr error) {
-					warn(ctx, job, translateRetryMessage(index+1, len(boundaries), attempt, replyRunes, retryErr))
-				}, func(leftSize, rightSize int) {
-					warn(ctx, job, translateSplitMessage(index+1, len(boundaries), leftSize, rightSize))
-				})
-			if err != nil {
+			chunkEnd := min(len(batch), offset+transcriptBatchSize)
+			input, preceding := translationInputs(batch[offset:chunkEnd], segments)
+			outcome, err := translateBackgroundBatch(ctx, job, complete, input, terms, preceding, index+1, len(boundaries))
+			if err != nil && jobStopError(ctx, err) {
 				return err
 			}
-			translated = append(translated, replies...)
-			unresolved = append(unresolved, skipped...)
-		}
-		if err := job.Check(ctx); err != nil {
-			return err
+			translated = append(translated, outcome.translated...)
+			unresolved = append(unresolved, outcome.unresolved...)
+			batchErr = err
+			if batchErr == nil {
+				batchErr = progress.observe(outcome)
+			}
+			if batchErr != nil {
+				// A live cue may link an answered source to a pending one.
+				for _, unit := range batch[chunkEnd:] {
+					unresolved = append(unresolved, unit.input)
+				}
+				break
+			}
 		}
 		translated, unresolved = protectIncompleteTranslations(batch, existing, translated, unresolved)
 		saved, err := s.saveTranslatedBatch(ctx, job, batch, translated, &revision)
 		if err != nil {
 			return err
 		}
-		translateBatchProblems(ctx, job, "翻譯", index+1, len(boundaries), unresolved, saved)
-		if !saved {
-			break
+		translateBatchProblems(ctx, job, "翻譯", index+1, len(boundaries), batch, unresolved, saved, batchErr == nil)
+		if batchErr != nil {
+			if saved && len(translated) > 0 {
+				if _, err := job.SaveCheckpoint(ctx, map[string]any{"subtitle_revision": revision}); err != nil {
+					return err
+				}
+			}
+			return batchErr
 		}
-		last := batch[len(batch)-1].sources
-		if _, err := job.SaveCheckpoint(ctx, map[string]any{
-			"translated_through_id": numberOf(last[len(last)-1]["id"]), "subtitle_revision": revision,
-		}); err != nil {
-			return err
+		if !saved {
+			return nil
+		}
+		if len(translated) > 0 {
+			last := batch[len(batch)-1].sources
+			if _, err := job.SaveCheckpoint(ctx, map[string]any{
+				"translated_through_id": numberOf(last[len(last)-1]["id"]), "subtitle_revision": revision,
+			}); err != nil {
+				return err
+			}
 		}
 		if err := report(ctx, job, "翻譯字幕", progressOf(low+(high-low)*(resumeFrom+end)/len(units)),
 			fmt.Sprintf("已完成第 %d／%d 批翻譯。", index+1, len(boundaries))); err != nil {
 			return err
 		}
 		start = end
+	}
+	if resumeFrom == 0 {
+		return progress.noTranslationsError()
 	}
 	return nil
 }

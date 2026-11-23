@@ -1,7 +1,7 @@
 openapi: "3.2.1"
 info:
   title: Vidora API
-  version: 1.98.0
+  version: 1.98.1
   description: |
     Vidora 影片媒體平台的 HTTP API 描述文件（OpenAPI Specification v3.2.1）。
     本文件是 API 形狀的單一事實來源，隨部署於 `GET /openapi.yaml` 公開提供，
@@ -3949,11 +3949,13 @@ paths:
     get:
       operationId: getJobLogs
       summary: 工作紀錄
-      description: 讀取工作事件紀錄。
+      description: 讀取擁有者可見的工作事件。JSON 預設回傳最近 200 筆。文字下載預設回傳完整事件。
       tags: [jobs]
       x-vidora-auth-level: session
       parameters:
         - { name: jobId, in: path, required: true, schema: { type: string }, description: 工作 ID。 }
+        - { name: download, in: query, schema: { type: string }, example: "1", description: 設為 1 時下載工作日誌。 }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 1000 }, description: 最多回傳最近幾筆事件。 }
       responses:
         "200":
           description: 工作與事件
@@ -3965,6 +3967,8 @@ paths:
                 properties:
                   job: { type: object, description: 工作資料。 }
                   events: { type: array, items: { type: object }, description: 事件列。 }
+            text/plain:
+              schema: { type: string, description: 依事件順序匯出的工作日誌。 }
         "4XX":
           $ref: "#/components/responses/Error"
         default:

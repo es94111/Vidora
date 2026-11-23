@@ -508,6 +508,38 @@ func (s *Store) ListJobEvents(ctx context.Context, jobID string, owner *string, 
 	return rows, nil
 }
 
+// VisitOwnedJobEvents exports the owner-visible events in append order. The
+// upper ID fixes the export boundary without holding a read transaction while
+// the client receives the file.
+func (s *Store) VisitOwnedJobEvents(ctx context.Context, jobID, owner string, visit func(map[string]any) error) error {
+	const fromOwnedJob = " FROM job_events e JOIN processing_jobs j ON j.id = e.job_id" +
+		" WHERE e.job_id = ? AND j.owner = ? AND e.level != ?"
+	args := []any{jobID, owner, JobEventLevelDiagnostic}
+	var through int64
+	if err := s.db.QueryRowContext(ctx, "SELECT COALESCE(MAX(e.id), 0)"+fromOwnedJob, args...).Scan(&through); err != nil {
+		return err
+	}
+	statement := "SELECT e.id, e.level, e.stage, e.message, e.created_at" + fromOwnedJob +
+		" AND e.id > ? AND e.id <= ? ORDER BY e.id LIMIT 200"
+	var after int64
+	for after < through {
+		page, err := s.getRows(ctx, statement, jobID, owner, JobEventLevelDiagnostic, after, through)
+		if err != nil {
+			return err
+		}
+		if len(page) == 0 {
+			break
+		}
+		for _, event := range page {
+			if err := visit(event); err != nil {
+				return err
+			}
+		}
+		after = toInt(page[len(page)-1]["id"])
+	}
+	return nil
+}
+
 // ClaimJob takes the execution lease on a queued job. Only one worker can win,
 // and a membership downgrade cancels the job instead of starting it.
 func (s *Store) ClaimJob(ctx context.Context, jobID, leaseOwner string, leaseSeconds float64) (map[string]any, error) {
