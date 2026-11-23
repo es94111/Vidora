@@ -86,19 +86,15 @@ func (fetcher *Fetcher) download(ctx context.Context, raw, outputDir string, max
 	}
 
 	options := downloadFormatOptions(resolution)
-	if shortEdge > 0 {
-		before, err := fetcher.inspectMetadata(ctx, target, options)
-		if err != nil {
-			if formatUnavailable(err) {
-				return nil, &ValidationError{Message: ExactResolutionUnavailableMessage}
-			}
-			return nil, err
-		}
-		return fetcher.downloadExactResolution(ctx, target, directory, maxBytes, maxDurationMS, shortEdge, before, options)
-	}
 	before, err := fetcher.inspect(ctx, target, options)
 	if err != nil {
+		if shortEdge > 0 && formatUnavailable(err) {
+			return nil, &ValidationError{Message: ExactResolutionUnavailableMessage}
+		}
 		return nil, err
+	}
+	if shortEdge > 0 {
+		return fetcher.downloadExactResolution(ctx, target, directory, maxBytes, maxDurationMS, shortEdge, before, options)
 	}
 	if resolution != "" {
 		if result, handled, err := fetcher.downloadQualityVariants(ctx, target, directory, maxBytes, maxDurationMS, resolution, before, options); handled {
@@ -151,11 +147,12 @@ func (fetcher *Fetcher) downloadFormat(ctx context.Context, target, directory st
 // is preferred and merged into an MP4, which browsers and iPhone play as it is
 // without a WebM copy. A site without such streams still yields its best
 // format, merged into MKV when MP4 cannot hold it, and keeps the WebM path.
+// The last selector permits a video-only source with no audio fallback.
 //
 // The metadata pass uses the same options, so the size it reports and the
 // limits applied to it describe the file the download will actually fetch.
 var formatOptions = []string{
-	"--format", "bv*+ba/b",
+	"--format", "bv*+ba/b/bv*",
 	"--format-sort", "vcodec:h264,res:1080,acodec:aac",
 	"--merge-output-format", "mp4/mkv",
 }
@@ -177,16 +174,8 @@ func downloadFormatOptions(resolution DownloadResolution) []string {
 
 // inspect reads the metadata without media so the limits can be applied first.
 func (fetcher *Fetcher) inspect(ctx context.Context, target string, formats []string) (map[string]any, error) {
-	info, err := fetcher.inspectMetadata(ctx, target, formats)
-	if err != nil && !errors.Is(err, ErrMissingYtDlp) {
-		return nil, ErrNothingDownloaded
-	}
-	return info, err
-}
-
-func (fetcher *Fetcher) inspectMetadata(ctx context.Context, target string, formats []string) (map[string]any, error) {
 	options := append([]string{"--no-playlist", "--skip-download", "--dump-single-json"}, formats...)
-	output, err := fetcher.run(ctx, target, options...)
+	output, err := fetcher.run(ctx, target, "查詢影片格式", options...)
 	if err != nil {
 		return nil, fetcher.describe(err)
 	}
@@ -204,7 +193,7 @@ func (fetcher *Fetcher) fetch(ctx context.Context, target, directory string, max
 	if maxBytes > 0 {
 		options = append(options, "--max-filesize", strconv.FormatInt(maxBytes, 10))
 	}
-	_, err := fetcher.run(ctx, target, options...)
+	_, err := fetcher.run(ctx, target, "下載影片", options...)
 	return err
 }
 

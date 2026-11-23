@@ -8,6 +8,8 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -76,7 +78,7 @@ func (fetcher *Fetcher) binary() string {
 }
 
 // run starts yt-dlp behind a fresh proxy and returns its stdout.
-func (fetcher *Fetcher) run(ctx context.Context, target string, options ...string) ([]byte, error) {
+func (fetcher *Fetcher) run(ctx context.Context, target, operation string, options ...string) ([]byte, error) {
 	guard := fetcher.guard()
 	proxy, err := NewProxy(guard)
 	if err != nil {
@@ -108,29 +110,70 @@ func (fetcher *Fetcher) run(ctx context.Context, target string, options ...strin
 		if errors.Is(err, exec.ErrNotFound) || errors.Is(err, fs.ErrNotExist) {
 			return nil, ErrMissingYtDlp
 		}
-		return nil, &extractorError{Reason: stderr.String(), Err: err}
+		if contextErr := ctx.Err(); contextErr != nil {
+			err = errors.Join(contextErr, err)
+		}
+		return nil, &extractorError{operation: operation, stderr: stderr.String(), cause: err}
 	}
 	return stdout.Bytes(), nil
 }
 
-// extractorError carries the extractor's own diagnosis so Download can tell a
-// size refusal apart from a generic failure.
+// extractorError keeps raw stderr available for classification. Its public
+// message and job detail contain only fixed text and numeric status codes.
 type extractorError struct {
-	Reason string
-	Err    error
+	operation string
+	stderr    string
+	cause     error
 }
 
+var extractorHTTPStatus = regexp.MustCompile(`(?i)\b(?:HTTP(?:\s+(?:error|status(?:\s+code)?))?|tunnel connection failed)[\s:]+([345][0-9]{2})\b`)
+
 func (err *extractorError) Error() string {
-	return err.Err.Error()
+	message := err.operation + "失敗"
+	switch {
+	case errors.Is(err.cause, context.DeadlineExceeded):
+		return message + "：來源連線逾時。"
+	case err.formatUnavailable():
+		return message + "：來源沒有可用的影片格式。"
+	case err.mentions("ffmpeg is not installed", "ffmpeg not found"):
+		return message + "：部署環境缺少 FFmpeg。"
+	}
+	if status := extractorHTTPStatus.FindStringSubmatch(err.stderr); status != nil {
+		return message + "：HTTP " + status[1] + "。"
+	}
+	if err.mentions("timed out", "connection timeout", "read timeout") {
+		return message + "：來源連線逾時。"
+	}
+	if err.mentions("postprocessing:", "ffmpeg exited", "error merging") {
+		return message + "：FFmpeg 合併或轉檔失敗。"
+	}
+	return message + "。"
+}
+
+func (err *extractorError) Detail() string {
+	var exit *exec.ExitError
+	if errors.As(err.cause, &exit) && exit.ExitCode() >= 0 {
+		return "yt-dlp 結束碼：" + strconv.Itoa(exit.ExitCode())
+	}
+	return ""
 }
 
 func (err *extractorError) Unwrap() error {
-	return err.Err
+	return err.cause
+}
+
+func (err *extractorError) formatUnavailable() bool {
+	return err.mentions("requested format is not available", "no video formats found")
+}
+
+func formatUnavailable(err error) bool {
+	var extractor *extractorError
+	return errors.As(err, &extractor) && extractor.formatUnavailable()
 }
 
 // mentions reports whether the extractor explained the failure with phrase.
 func (err *extractorError) mentions(phrases ...string) bool {
-	lowered := strings.ToLower(err.Reason)
+	lowered := strings.ToLower(err.stderr)
 	for _, phrase := range phrases {
 		if strings.Contains(lowered, strings.ToLower(phrase)) {
 			return true
@@ -219,7 +262,7 @@ func (fetcher *Fetcher) Playlist(ctx context.Context, raw string) (*Playlist, er
 	if err != nil {
 		return nil, err
 	}
-	output, err := fetcher.run(ctx, target,
+	output, err := fetcher.run(ctx, target, "查詢播放清單",
 		"--flat-playlist", "--dump-single-json", "--skip-download",
 	)
 	if err != nil {
