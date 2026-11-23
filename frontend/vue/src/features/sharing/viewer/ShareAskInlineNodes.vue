@@ -5,9 +5,10 @@
  * Renders the shared W10 parse model (features/ask/askAnswer.ts) without the
  * workspace ask store (X07): a moment inside the shared video becomes a seek
  * button through an emit, code/emphasis keep their text as text, and only an
- * absolute http(s) link is a link. Model text is never markup (no `v-html`).
+ * absolute http(s) link is a link. Formula nodes are rendered as MathML.
  */
 import type { AskInlineNode } from "../../ask/askAnswer";
+import AskMath from "../../ask/AskMath.vue";
 
 const props = defineProps<{ nodes: readonly AskInlineNode[]; durationMs: number }>();
 const emit = defineEmits<{ seek: [milliseconds: number] }>();
@@ -18,9 +19,10 @@ const emit = defineEmits<{ seek: [milliseconds: number] }>();
     <template v-if="node.kind === 'text'">
       <template v-for="(piece, pieceIndex) in node.text.split('\n')" :key="`${index}-${pieceIndex}`">
         <br v-if="pieceIndex > 0">
-        <template v-else>{{ piece }}</template>
+        {{ piece }}
       </template>
     </template>
+    <AskMath v-else-if="node.kind === 'math'" :tex="node.tex" :source="node.text" />
     <button
       v-else-if="node.kind === 'timestamp'"
       type="button"

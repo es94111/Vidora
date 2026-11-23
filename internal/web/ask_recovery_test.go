@@ -75,7 +75,8 @@ func mockAskReplies(t *testing.T, fixture *shareServer, replies []askProviderRep
 func TestAskReplyRecovery(t *testing.T) {
 	const question = "請簡介這部影片的核心內容與重點"
 	const cue = "數值孔徑影響解析度。"
-	const detailed = "# 解析度\n\n- [00:00:00] 數值孔徑影響解析度。\n- 保留引號 \"NA\" 與反斜線 `\\`。"
+	const detailed = "# 解析度\n\n- [00:00:00] 數值孔徑影響解析度。\n- 保留引號 \"NA\" 與反斜線 `\\`。\n\n" +
+		`波長為 \(\lambda\)，解析度為` + "\n\n" + `\[\frac{\lambda}{2\mathrm{NA}}\]`
 	const codeExample = "# 參數範例\n\n```json\n{\"aperture\":1.4}\n```"
 	const fallback = "根據影片字幕，相關片段如下：\n• [00:00:00] " + cue
 	encoded, err := json.Marshal(detailed)
@@ -99,12 +100,13 @@ func TestAskReplyRecovery(t *testing.T) {
 				stopBeforeSave bool
 				stopAfterSave  bool
 				suggested      string
+				frame          string
 			}{
 				{name: "structured", replies: []askProviderReply{{answerField + `,"suggestions":{"similar":["能解釋數值孔徑嗎？"]}}`, "stop"}}, want: detailed, stopAfterSave: true, suggested: "能解釋數值孔徑嗎？"},
 				{name: "suggestions truncated", replies: []askProviderReply{{answerField + `,"suggestions":{"similar":["下一題`, "length"}}, want: detailed},
 				{name: "prefaced answer without suggestions", replies: []askProviderReply{{"整理結果如下：\n```json\n" + answerField + "}\n```", "stop"}}, want: detailed},
 				{name: "prefaced JSON truncated", replies: []askProviderReply{{"整理結果如下：\n```json\n" + answerField + `,"suggestions":{"similar":["下一題`, "length"}}, want: detailed},
-				{name: "answer truncated", replies: []askProviderReply{truncated, markdown}, want: detailed},
+				{name: "answer truncated", replies: []askProviderReply{truncated, markdown}, want: detailed, frame: askTestFrame},
 				{name: "plain text truncated", replies: []askProviderReply{{"# 解析度\n\n範例 `{\"answer\":\"範例文字\"}`\n\n- 數值孔徑", "length"}, markdown}, want: detailed},
 				{name: "markdown with JSON example", replies: []askProviderReply{truncated, {codeExample, "stop"}}, want: codeExample},
 				{name: "empty answer", replies: []askProviderReply{{" \n", "stop"}, markdown}, want: detailed},
@@ -172,7 +174,7 @@ func TestAskReplyRecovery(t *testing.T) {
 							stopOnNextWrite.Store(true)
 						}
 					})
-					body := fmt.Sprintf(`{"question":%q,"generation_id":%q,"request_id":%q,"snapshot_time_ms":5000}`, question, generation, requestID)
+					body := fmt.Sprintf(`{"question":%q,"generation_id":%q,"request_id":%q,"snapshot_time_ms":5000,"frame_data_url":%q}`, question, generation, requestID, test.frame)
 					response := decodeAskTestResponse(t, fixture.do(http.MethodPost, path, body, cookies))
 					if test.stopAfterSave {
 						stop(false)
@@ -181,6 +183,22 @@ func TestAskReplyRecovery(t *testing.T) {
 					seen := calls()
 					if len(seen) != len(test.replies) {
 						t.Errorf("model calls = %d, want %d", len(seen), len(test.replies))
+					}
+					if len(seen) > 0 {
+						parts := askPromptParts(t, seen[0].Messages)
+						elements := decodeAskPromptXML(t, parts)
+						if len(elements) == 0 || elements[0].XMLName.Local != "question" || elements[0].Text != question {
+							t.Error("model must receive the question in the XML context")
+						}
+						if test.frame != "" {
+							assertAskPromptImage(t, parts)
+						}
+					}
+					for _, call := range seen {
+						instruction, _ := call.Messages[0].Content.(string)
+						if !strings.Contains(instruction, `\(...\)`) || !strings.Contains(instruction, `\[...\]`) {
+							t.Error("model must receive the math format instructions on every answer attempt")
+						}
 					}
 					if len(seen) == 2 {
 						if seen[0].ResponseFormat["type"] != "json_object" || seen[1].ResponseFormat != nil {

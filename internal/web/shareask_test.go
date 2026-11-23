@@ -367,6 +367,7 @@ func TestShareFolderAskNeedsASelectedVideo(t *testing.T) {
 // The shared question degrades the same way: one shorter rebuilt request after
 // a length refusal, with an operational notice and no policy error.
 func TestShareAskDegradesWhenTheModelRefusesLongRequest(t *testing.T) {
+	t.Setenv(ai.BudgetEnv, "")
 	provider, calls := refuseOnceProvider(t)
 	fixture := newShareServer(t)
 	videoID := fixture.seedVideo()
@@ -396,13 +397,7 @@ func TestShareAskDegradesWhenTheModelRefusesLongRequest(t *testing.T) {
 	if !strings.Contains(notice, "已自動縮短後重試") {
 		t.Fatalf("notice = %q", notice)
 	}
-	count, sizes := calls()
-	if count != 2 {
-		t.Fatalf("provider calls = %d, want 2", count)
-	}
-	if len(sizes) != 2 || sizes[1] >= sizes[0] {
-		t.Fatalf("payload sizes = %v, the rebuilt request must send less", sizes)
-	}
+	assertShortenedAskPromptXML(t, calls())
 	turn, _ := payload["context"].(map[string]any)
 	if turn["budget_tokens"] != float64(ai.FallbackBudgetTokens) {
 		t.Fatalf("budget_tokens = %v", turn["budget_tokens"])

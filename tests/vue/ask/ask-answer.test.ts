@@ -15,6 +15,47 @@ function inlineOf(text: string, durationMs = 600_000): AskInlineNode[] {
   return block && (block.kind === "paragraph" || block.kind === "heading") ? block.inline : [];
 }
 
+describe("Ask AI formulas", () => {
+  it("recognizes inline math ahead of emphasis and timestamps", () => {
+    const formula = String.raw`\(x_{i}+x_{j}=\frac{1}{2}\)`;
+    const nodes = inlineOf("**公式 " + formula + "**、$x^2$ 與 " + String.raw`\(\text{01:14}\)` + "，影片 01:14。");
+    expect(nodes.filter((node) => node.kind === "math")).toEqual([
+      { kind: "math", text: formula, tex: String.raw`x_{i}+x_{j}=\frac{1}{2}` },
+      { kind: "math", text: "$x^2$", tex: "x^2" },
+      { kind: "math", text: String.raw`\(\text{01:14}\)`, tex: String.raw`\text{01:14}` },
+    ]);
+    expect(nodes).toContainEqual({ kind: "strong", text: "公式 " });
+    expect(nodes.filter((node) => node.kind === "timestamp")).toEqual([
+      { kind: "timestamp", text: "01:14", ms: 74_000 },
+    ]);
+  });
+
+  it("separates single-line and multiline display math from surrounding prose", () => {
+    const single = String.raw`\[\sqrt{x}\]`;
+    const matrix = String.raw`\begin{pmatrix}1 & 2 \\ 3 & 4\end{pmatrix}`;
+    const multi = ["$$", matrix, "$$"].join("\n");
+    const blocks = parseAnswerBlocks(["上文", single, multi, "下文"].join("\n"), 0);
+    expect(blocks.map((block) => block.kind)).toEqual(["paragraph", "math", "math", "paragraph"]);
+    expect(blocks[1]).toEqual({ kind: "math", text: single, tex: String.raw`\sqrt{x}` });
+    expect(blocks[2]).toEqual({ kind: "math", text: multi, tex: matrix });
+    expect(answerRichHtml(blocks)).toContain(matrix.replaceAll("&", "&amp;"));
+  });
+
+  it("preserves prices, escaped marks, code, links and unclosed formulas", () => {
+    const source = "價格 $100 或 NT$200，" + String.raw`\$x\$、\\(z\\)` +
+      "；`$x$`、[公式 $x$](https://example.test/$x$)，末尾 " + String.raw`\(y`;
+    const nodes = inlineOf(source);
+    expect(nodes.filter((node) => node.kind === "math")).toEqual([]);
+    expect(nodes).toContainEqual({ kind: "code", text: "$x$" });
+    expect(nodes).toContainEqual({ kind: "link", text: "公式 $x$", href: "https://example.test/$x$" });
+    expect(nodes.map((node) => node.text).join("")).toContain("$100 或 NT$200");
+    expect(inlineOf("價格 $100，公式$x$").filter((node) => node.kind === "math"))
+      .toEqual([{ kind: "math", text: "$x$", tex: "x" }]);
+    expect(parseAnswerBlocks("```tex\n$$x$$\n```\n\\[\n\n# 後文", 0).map((block) => block.kind))
+      .toEqual(["code", "paragraph", "heading"]);
+  });
+});
+
 describe("Q02 — a moment in the answer becomes a moment node", () => {
   it("parses 01:14 / 1:02:03 and refuses numbers inside larger ones", () => {
     expect(parseTimestamp("01:14")).toBe(74_000);

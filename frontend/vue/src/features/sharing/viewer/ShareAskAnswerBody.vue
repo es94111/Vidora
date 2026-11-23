@@ -4,12 +4,13 @@
  * `renderAnswerBlocks`, Q02/Q11).
  *
  * Same controlled block model as the W10 panel (askAnswer.ts): fenced code,
- * h3+ headings, rules, quotes, lists, paragraphs — model text rendered as
- * text nodes only (never `v-html`, Q11). Moment buttons inside the answer
+ * h3+ headings, rules, quotes, lists, paragraphs, and MathML formulas.
+ * Moment buttons inside the answer
  * jump through the shared player seam.
  */
 import { computed } from "vue";
 import { parseAnswerBlocks } from "../../ask/askAnswer";
+import AskMath from "../../ask/AskMath.vue";
 import ShareAskInlineNodes from "./ShareAskInlineNodes.vue";
 
 const props = defineProps<{ content: string; durationMs: number }>();
@@ -22,6 +23,7 @@ const blocks = computed(() => parseAnswerBlocks(props.content, props.durationMs)
   <div class="chat-answer share-ask-rich" data-testid="share-ask-answer">
     <template v-for="(block, index) in blocks" :key="index">
       <pre v-if="block.kind === 'code'"><code :class="block.language ? `language-${block.language}` : undefined">{{ block.body }}</code></pre>
+      <AskMath v-else-if="block.kind === 'math'" :tex="block.tex" :source="block.text" display />
       <hr v-else-if="block.kind === 'rule'">
       <component :is="`h${block.level}`" v-else-if="block.kind === 'heading'">
         <ShareAskInlineNodes :nodes="block.inline" :duration-ms="props.durationMs" @seek="emit('seek', $event)" />
