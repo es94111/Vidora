@@ -44,12 +44,26 @@ enum SharedLink {
     /// A YouTube link to one video inside a playlist (`watch?v=…&list=…`).
     /// Sharing it means "this video", so the import asks for single mode.
     static func isVideoInPlaylist(_ url: URL) -> Bool {
-        guard let host = url.host()?.lowercased(), host.contains("youtube.com") || host.contains("youtu.be"),
-              let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
-        else { return false }
-        let hasList = items.contains { $0.name == "list" && !($0.value ?? "").isEmpty }
-        let hasVideo = host.contains("youtu.be") || items.contains { $0.name == "v" && !($0.value ?? "").isEmpty }
-        return hasList && hasVideo
+        guard let playlist = youtubePlaylist(url) else { return false }
+        let videoID = playlist.host == "youtu.be"
+            ? url.path.split(separator: "/").first.map(String.init)
+            : playlist.items.first(where: { $0.name == "v" })?.value
+        return videoID?.range(of: "^[A-Za-z0-9_-]{11}$", options: .regularExpression) != nil
+    }
+
+    static func isYouTubePlaylist(_ url: URL) -> Bool {
+        youtubePlaylist(url) != nil
+    }
+
+    private static func youtubePlaylist(_ url: URL) -> (host: String, items: [URLQueryItem])? {
+        guard var host = url.host()?.lowercased() else { return nil }
+        if host.hasSuffix(".") { host.removeLast() }
+        guard host == "youtu.be" || host == "youtube.com" || host.hasSuffix(".youtube.com")
+            || host == "youtube-nocookie.com" || host.hasSuffix(".youtube-nocookie.com"),
+              let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
+              items.contains(where: { $0.name == "list" && !($0.value ?? "").isEmpty })
+        else { return nil }
+        return (host, items)
     }
 }
 

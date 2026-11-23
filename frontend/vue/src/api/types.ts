@@ -307,6 +307,8 @@ export interface UrlImportResultInfo extends PlaylistPreviewInfo {
   video: VideoListItem | null;
 }
 
+export type DownloadResolution = "highest" | "2160p" | "1440p" | "1080p" | "720p" | "480p" | "360p";
+
 /** Legacy AppPlaylistConfirmResult (app.ts:568-571). */
 export interface ImportConfirmResultInfo {
   videos: VideoListItem[];

@@ -21,12 +21,15 @@
  * dialog is open), so its request tokens and preview state reset exactly like
  * `showUrlImportDialog` (app.ts:2708-2737).
  */
-import { computed, onBeforeUnmount, ref, type PropType } from "vue";
+import { computed, onBeforeUnmount, ref, watch, type PropType } from "vue";
 import {
   createWorkspaceClient,
+  type PlaylistImportInput,
+  type UrlImportInput,
   type WorkspaceImportApi,
 } from "../../api/clients/workspace";
 import type {
+  DownloadResolution,
   LanguageCatalogueInfo,
   LanguageChoice,
   PlaylistPreviewInfo,
@@ -42,6 +45,7 @@ import {
 } from "../upload/language";
 import { folderSelectOptions, resolveActiveFolderId } from "../upload/folderTarget";
 import ImportPlaylistDialog from "./ImportPlaylistDialog.vue";
+import ImportResolutionDialog from "./ImportResolutionDialog.vue";
 import {
   buildPlaylistRows,
   confirmationOptionsText,
@@ -50,6 +54,7 @@ import {
 } from "./playlistPreview";
 
 const props = defineProps({
+  active: { type: Boolean, default: true },
   /** Shared 語音語言設定 lives in the dialog frame (legacy picker). */
   languageMode: { type: String, default: "auto" },
   languageIds: { type: Array as PropType<readonly string[]>, default: () => [] },
@@ -88,6 +93,17 @@ const pending = ref(false);
 const preview = ref<PlaylistPreviewInfo | null>(null);
 const selectedIds = ref<string[]>([]);
 const searchQuery = ref("");
+const resolutionRequest = ref<
+  { kind: "video"; input: UrlImportInput } | { kind: "playlist"; input: PlaylistImportInput } | null
+>(null);
+
+function dismissResolution(): void {
+  resolutionRequest.value = null;
+}
+
+watch(() => props.active, (active) => {
+  if (!active) dismissResolution();
+});
 
 const choices = computed(() => youtubeImportChoices(urlInput.value.trim()));
 const modeChoiceVisible = computed(() => choices.value.single);
@@ -146,6 +162,7 @@ function resetPlaylistImportPanel(): void {
 
 /** app.ts:2590-2607 discardPlaylistImportPreview. */
 function discardPreview(message = ""): void {
+  dismissResolution();
   const current = preview.value;
   previewRequestToken += 1;
   previewRequestUrl = "";
@@ -174,6 +191,7 @@ function renderPlaylistImportPreview(result: UrlImportResultInfo): void {
 /* ── event handlers (app.ts:6034-6066) ──────────────────────────────────── */
 
 function onUrlInput(): void {
+  dismissResolution();
   const value = urlInput.value.trim();
   if (previewRequestUrl && value !== previewRequestUrl) {
     discardPreview("播放清單網址已變更，舊預覽已取消；請重新預覽。");
@@ -182,6 +200,7 @@ function onUrlInput(): void {
 }
 
 function onModeChange(): void {
+  dismissResolution();
   if (preview.value || previewRequestUrl) discardPreview();
   updateUrlImportModeChoice();
 }
@@ -209,13 +228,9 @@ function onDeselectAll(): void {
 
 /* ── flows (app.ts:2739-2830) ───────────────────────────────────────────── */
 
-async function importVideoFromUrl(url: string): Promise<void> {
-  if (pending.value || preview.value) return;
-  const selection = checkedSelection();
-  if (!selection) return;
-  const currentChoices = youtubeImportChoices(url);
-  const importMode = currentChoices.single && modeSelect.value === "single" ? "single" : "playlist";
-  const potentialPlaylist = currentChoices.playlist && importMode === "playlist";
+async function importVideoFromUrl(input: UrlImportInput): Promise<void> {
+  const { url, importMode } = input;
+  const potentialPlaylist = importMode === "playlist";
   const requestToken = ++previewRequestToken;
   previewRequestUrl = potentialPlaylist ? url : "";
   submitDisabled.value = true;
@@ -224,12 +239,7 @@ async function importVideoFromUrl(url: string): Promise<void> {
     ? "正在讀取播放清單項目；此步驟不會建立影片或背景工作。"
     : "正在加入影片；下載與後續處理會在背景執行。";
   try {
-    const result = await api.importUrl({
-      url,
-      folderId: resolveActiveFolderId(library.activeFolders, urlFolderId.value),
-      languageSelection: selection,
-      ...(currentChoices.playlist ? { importMode } : {}),
-    });
+    const result = await api.importUrl(input);
     if (result.previewId) {
       // A superseded preview is cancelled server-side, never rendered late.
       if (requestToken !== previewRequestToken
@@ -241,35 +251,27 @@ async function importVideoFromUrl(url: string): Promise<void> {
       renderPlaylistImportPreview(result);
       return;
     }
+    if (requestToken !== previewRequestToken) return;
     emit("close-request");
     if (result.video) await library.refresh(result.video.id, { saveProgress: false });
     toast.show("success", "影片已加入清單，背景下載與處理已開始");
   } catch (cause) {
-    if (potentialPlaylist && requestToken !== previewRequestToken) return;
+    if (requestToken !== previewRequestToken) return;
     statusText.value = errorMessage(cause);
     submitDisabled.value = false;
     submitLabel.value = "重試匯入";
   }
 }
 
-async function confirmSelection(): Promise<void> {
-  const current = preview.value;
-  if (!current?.previewId || selectedIds.value.length === 0 || pending.value) return;
-  const selection = checkedSelection();
-  if (!selection) return;
+async function confirmSelection(input: PlaylistImportInput): Promise<void> {
+  const { previewId, selectedIds: ids } = input;
+  if (preview.value?.previewId !== previewId) return;
   const requestToken = previewRequestToken;
-  const ids = [...selectedIds.value];
-  const folderId = resolveActiveFolderId(library.activeFolders, urlFolderId.value);
   setPending(true);
   statusText.value = `正在建立 ${ids.length} 部所選影片的背景工作…`;
   try {
-    const result = await api.confirmImportPreview({
-      previewId: current.previewId,
-      selectedIds: ids,
-      folderId,
-      languageSelection: selection,
-    });
-    if (requestToken !== previewRequestToken || preview.value?.previewId !== current.previewId) return;
+    const result = await api.confirmImportPreview(input);
+    if (requestToken !== previewRequestToken || preview.value?.previewId !== previewId) return;
     const videos = result.videos;
     previewRequestToken += 1;
     previewRequestUrl = "";
@@ -282,14 +284,57 @@ async function confirmSelection(): Promise<void> {
     if (skipped) message.push(`${skipped} 個無法提供的播放清單項目已略過`);
     toast.show("success", message.join("；"));
   } catch (cause) {
-    if (requestToken !== previewRequestToken || preview.value?.previewId !== current.previewId) return;
+    if (requestToken !== previewRequestToken || preview.value?.previewId !== previewId) return;
     statusText.value = errorMessage(cause);
     setPending(false);
   }
 }
 
 function onSubmit(): void {
-  void importVideoFromUrl(urlInput.value.trim());
+  const url = urlInput.value.trim();
+  if (!props.active || !url || submitDisabled.value || pending.value || preview.value || resolutionRequest.value) return;
+  const selection = checkedSelection();
+  if (!selection) return;
+  const currentChoices = youtubeImportChoices(url);
+  const importMode = currentChoices.single && modeSelect.value === "single" ? "single" : "playlist";
+  const input: UrlImportInput = {
+    url,
+    folderId: resolveActiveFolderId(library.activeFolders, urlFolderId.value),
+    languageSelection: selection,
+    ...(currentChoices.playlist ? { importMode } : {}),
+  };
+  if (input.importMode === "playlist") {
+    void importVideoFromUrl(input);
+  } else {
+    resolutionRequest.value = { kind: "video", input };
+  }
+}
+
+function selectPlaylistResolution(): void {
+  const previewId = preview.value?.previewId;
+  if (!props.active || !previewId || selectedIds.value.length === 0 || pending.value || resolutionRequest.value) return;
+  const selection = checkedSelection();
+  if (!selection) return;
+  resolutionRequest.value = {
+    kind: "playlist",
+    input: {
+      previewId,
+      selectedIds: [...selectedIds.value],
+      folderId: resolveActiveFolderId(library.activeFolders, urlFolderId.value),
+      languageSelection: selection,
+    },
+  };
+}
+
+function chooseResolution(downloadResolution: DownloadResolution): void {
+  const request = resolutionRequest.value;
+  if (!request || !props.active) return;
+  dismissResolution();
+  if (request.kind === "video") {
+    void importVideoFromUrl({ ...request.input, downloadResolution });
+  } else {
+    void confirmSelection({ ...request.input, downloadResolution });
+  }
 }
 
 // Legacy `#videoUrlDialog` close handler (app.ts:6029-6032): leaving with a
@@ -347,8 +392,13 @@ onBeforeUnmount(() => {
       @select-all-visible="onSelectAllVisible"
       @deselect-all="onDeselectAll"
       @update:search-query="searchQuery = $event"
-      @confirm="confirmSelection"
+      @confirm="selectPlaylistResolution"
       @cancel-preview="discardPreview('已取消播放清單匯入；尚未建立影片或背景工作。')"
+    />
+    <ImportResolutionDialog
+      v-if="resolutionRequest && props.active"
+      @choose="chooseResolution"
+      @cancel="dismissResolution"
     />
   </section>
 </template>

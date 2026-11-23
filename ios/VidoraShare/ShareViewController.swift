@@ -3,9 +3,8 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-/// "Share → Vidora" from YouTube, Safari or any app that shares a link: one
-/// video is imported straight away; a playlist is handed to the app so the
-/// person can choose which videos to import.
+/// "Share → Vidora" lets the person choose a single video's resolution.
+/// The app handles playlist selection.
 final class ShareViewController: UIViewController {
     private let model = ShareModel()
 
@@ -56,6 +55,8 @@ final class ShareModel {
     enum State: Equatable {
         case loading
         case ready(URL)
+        case checking
+        case choosing(URL)
         case importing
         case done(String)
         case failed(String)
@@ -79,35 +80,77 @@ final class ShareModel {
         state = .ready(url)
     }
 
-    func importLink(_ url: URL) async {
-        guard let session = SessionStore.load() else {
-            state = .failed("請先開啟 Vidora App 登入。")
-            return
+    func beginImport(_ url: URL) async {
+        guard case .ready(let readyURL) = state, readyURL == url, let client = sessionClient() else { return }
+        let isWholePlaylist = SharedLink.isYouTubePlaylist(url) && !SharedLink.isVideoInPlaylist(url)
+        if !isWholePlaylist {
+            state = .checking
+            do {
+                let config = try await client.config()
+                guard state == .checking else { return }
+                if config.urlImportResolutionAvailable == true {
+                    state = .choosing(url)
+                    return
+                }
+            } catch {
+                if state == .checking { showError(error) }
+                return
+            }
         }
         state = .importing
-        let client = APIClient(baseURL: SharedDefaults.serverURL, sessionToken: session.token)
+        await importLink(url, client: client, resolution: nil)
+    }
+
+    func chooseResolution(_ resolution: ImportResolution) async {
+        guard case .choosing(let url) = state, let client = sessionClient() else { return }
+        state = .importing
+        await importLink(url, client: client, resolution: resolution)
+    }
+
+    func backFromResolution() {
+        if case .choosing(let url) = state { state = .ready(url) }
+    }
+
+    func cancel() {
+        state = .loading
+    }
+
+    private func sessionClient() -> APIClient? {
+        let server = SharedDefaults.serverURL
+        guard let session = SessionStore.load(), session.server == server.absoluteString, !session.isExpired else {
+            state = .failed("請先開啟 Vidora App 重新登入。")
+            return nil
+        }
+        return APIClient(baseURL: server, sessionToken: session.token)
+    }
+
+    private func importLink(_ url: URL, client: APIClient, resolution: ImportResolution?) async {
         do {
             let result = try await client.importURL(
-                url.absoluteString, folderID: nil, language: .automatic, singleVideo: SharedLink.isVideoInPlaylist(url))
+                url.absoluteString, folderID: nil, language: .automatic,
+                singleVideo: SharedLink.isVideoInPlaylist(url), resolution: resolution)
             if result.isPlaylistPreview {
                 if let previewID = result.previewId {
                     try? await client.cancelPlaylist(previewID: previewID)
                 }
+                guard state == .importing else { return }
                 SharedDefaults.pendingImportURL = url.absoluteString
                 state = .done("這是播放清單。請開啟 Vidora App，選擇要匯入的影片。")
-            } else {
+            } else if state == .importing {
                 state = .done("已加入 Vidora，正在背景下載與轉錄；完成後會通知你。")
             }
-        } catch let error as APIError {
-            switch error.kind {
-            case .unauthorized:
-                state = .failed("登入已過期，請開啟 Vidora App 重新登入。")
-            case .forbidden:
-                state = .failed("此帳號沒有工作區權限。")
-            default:
-                state = .failed(error.message)
-            }
         } catch {
+            if state == .importing { showError(error) }
+        }
+    }
+
+    private func showError(_ error: Error) {
+        switch (error as? APIError)?.kind {
+        case .unauthorized:
+            state = .failed("登入已過期，請開啟 Vidora App 重新登入。")
+        case .forbidden:
+            state = .failed("此帳號沒有工作區權限。")
+        default:
             state = .failed(error.localizedDescription)
         }
     }
@@ -119,48 +162,70 @@ struct ShareView: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 16) {
-                switch model.state {
-                case .loading:
-                    ProgressView()
-                case .ready(let url):
-                    Image(systemName: "film.stack").font(.largeTitle).foregroundStyle(.tint)
-                    Text("匯入到 Vidora").font(.headline)
-                    Text(url.absoluteString)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(3)
-                        .multilineTextAlignment(.center)
-                    Text("伺服器：\(ServerAddress.display(SharedDefaults.serverURL))")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Button {
-                        Task { await model.importLink(url) }
-                    } label: {
-                        Text("匯入").frame(maxWidth: .infinity).padding(.vertical, 4)
+            Group {
+                if case .choosing = model.state {
+                    ImportResolutionPicker(waitsForActiveScene: false) { resolution in
+                        Task { await model.chooseResolution(resolution) }
                     }
-                    .buttonStyle(.borderedProminent)
-                case .importing:
-                    ProgressView("匯入中…")
-                case .done(let message):
-                    Image(systemName: "checkmark.circle.fill").font(.largeTitle).foregroundStyle(.green)
-                    Text(message).multilineTextAlignment(.center)
-                    Button("完成", action: close).buttonStyle(.borderedProminent)
-                case .failed(let message):
-                    Image(systemName: "exclamationmark.triangle.fill").font(.largeTitle).foregroundStyle(.orange)
-                    Text(message).multilineTextAlignment(.center)
-                    Button("關閉", action: close).buttonStyle(.bordered)
+                } else {
+                    summary
+                        .navigationTitle("Vidora")
+                        .navigationBarTitleDisplayMode(.inline)
                 }
             }
-            .padding(24)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .navigationTitle("Vidora")
-            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消", action: close)
+                    Button("取消") {
+                        model.cancel()
+                        close()
+                    }
+                }
+                if case .choosing = model.state {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("返回", action: model.backFromResolution)
+                    }
                 }
             }
         }
+    }
+
+    private var summary: some View {
+        VStack(spacing: 16) {
+            switch model.state {
+            case .loading, .choosing:
+                ProgressView()
+            case .ready(let url):
+                Image(systemName: "film.stack").font(.largeTitle).foregroundStyle(.tint)
+                Text("匯入到 Vidora").font(.headline)
+                Text(url.absoluteString)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(3)
+                    .multilineTextAlignment(.center)
+                Text("伺服器：\(ServerAddress.display(SharedDefaults.serverURL))")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Button {
+                    Task { await model.beginImport(url) }
+                } label: {
+                    Text("匯入").frame(maxWidth: .infinity).padding(.vertical, 4)
+                }
+                .buttonStyle(.borderedProminent)
+            case .checking:
+                ProgressView("正在確認伺服器功能…")
+            case .importing:
+                ProgressView("匯入中…")
+            case .done(let message):
+                Image(systemName: "checkmark.circle.fill").font(.largeTitle).foregroundStyle(.green)
+                Text(message).multilineTextAlignment(.center)
+                Button("完成", action: close).buttonStyle(.borderedProminent)
+            case .failed(let message):
+                Image(systemName: "exclamationmark.triangle.fill").font(.largeTitle).foregroundStyle(.orange)
+                Text(message).multilineTextAlignment(.center)
+                Button("關閉", action: close).buttonStyle(.bordered)
+            }
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

@@ -63,6 +63,16 @@ func TestImportURLRefusesBadInput(t *testing.T) {
 	}
 }
 
+func TestImportURLRejectsUnsupportedResolution(t *testing.T) {
+	server, manager := importTestServer(t)
+	cookie := signedIn(t, manager, adminTestStaff)
+	recorder := adminRequest(t, server, http.MethodPost, "/api/videos/import-url", cookie,
+		"application/json", map[string]any{"url": "https://example.com/v.mp4", "download_resolution": "640p"})
+	if recorder.Code != http.StatusBadRequest || decodeJSON(t, recorder)["error"] != messageImportResolution {
+		t.Fatalf("unsupported resolution response = %d %s", recorder.Code, recorder.Body)
+	}
+}
+
 func TestImportURLRefusesUnsupportedLanguage(t *testing.T) {
 	server, manager := importTestServer(t)
 	cookie := signedIn(t, manager, adminTestStaff)
@@ -153,11 +163,13 @@ func TestConfirmPlaylistImportCreatesVideos(t *testing.T) {
 	}
 	previewID := textValue(preview["preview_id"])
 
+	body := map[string]any{
+		"preview_id":          previewID,
+		"selected_ids":        []any{"bbbbbbbbbbb"},
+		"download_resolution": "720p",
+	}
 	recorder := adminRequest(t, server, http.MethodPost, "/api/videos/import-url/confirm", cookie,
-		"application/json", map[string]any{
-			"preview_id":   previewID,
-			"selected_ids": []any{"bbbbbbbbbbb"},
-		})
+		"application/json", body)
 	if recorder.Code != http.StatusAccepted {
 		t.Fatalf("status = %d, want 202 (%s)", recorder.Code, recorder.Body)
 	}
@@ -183,8 +195,23 @@ func TestConfirmPlaylistImportCreatesVideos(t *testing.T) {
 	if len(jobs) != 1 {
 		t.Fatalf("jobs = %d, want 1", len(jobs))
 	}
-	if job, _ := jobs[0].(map[string]any); job["kind"] != "pipeline" {
+	job, _ := jobs[0].(map[string]any)
+	if job["kind"] != "pipeline" {
 		t.Errorf("job kind = %v", job["kind"])
+	}
+	params, _ := job["params"].(map[string]any)
+	if params["download_resolution"] != "720p" {
+		t.Errorf("job params = %v", params)
+	}
+
+	replayed := adminRequest(t, server, http.MethodPost, "/api/videos/import-url/confirm", cookie, "application/json", body)
+	if replayed.Code != http.StatusAccepted || decodeJSON(t, replayed)["replayed"] != true {
+		t.Fatalf("same resolution did not replay: %d %s", replayed.Code, replayed.Body)
+	}
+	body["download_resolution"] = "highest"
+	conflict := adminRequest(t, server, http.MethodPost, "/api/videos/import-url/confirm", cookie, "application/json", body)
+	if conflict.Code != http.StatusConflict {
+		t.Fatalf("changed resolution did not conflict: %d %s", conflict.Code, conflict.Body)
 	}
 }
 

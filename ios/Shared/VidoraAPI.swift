@@ -12,6 +12,7 @@ private struct ImportRequest: Encodable, Sendable {
     let folderId: String?
     let languageSelection: LanguageSelection
     let importMode: String?
+    let downloadResolution: ImportResolution?
 }
 
 private struct PlaylistConfirmRequest: Encodable, Sendable {
@@ -19,6 +20,7 @@ private struct PlaylistConfirmRequest: Encodable, Sendable {
     let selectedIds: [String]
     let folderId: String?
     let languageSelection: LanguageSelection
+    let downloadResolution: ImportResolution?
 }
 
 private struct PreviewRequest: Encodable, Sendable {
@@ -192,14 +194,16 @@ extension APIClient {
 
     // MARK: Import
 
-    func importURL(_ url: String, folderID: String?, language: LanguageSelection, singleVideo: Bool) async throws -> URLImportResult {
+    func importURL(_ url: String, folderID: String?, language: LanguageSelection, singleVideo: Bool, resolution: ImportResolution? = nil) async throws -> URLImportResult {
         try await send("POST", "/api/videos/import-url", body: ImportRequest(
-            url: url, folderId: folderID, languageSelection: language, importMode: singleVideo ? "single" : nil))
+            url: url, folderId: folderID, languageSelection: language, importMode: singleVideo ? "single" : nil,
+            downloadResolution: resolution))
     }
 
-    func confirmPlaylist(previewID: String, selectedIDs: [String], folderID: String?, language: LanguageSelection) async throws -> ImportConfirmResult {
+    func confirmPlaylist(previewID: String, selectedIDs: [String], folderID: String?, language: LanguageSelection, resolution: ImportResolution? = nil) async throws -> ImportConfirmResult {
         try await send("POST", "/api/videos/import-url/confirm", body: PlaylistConfirmRequest(
-            previewId: previewID, selectedIds: selectedIDs, folderId: folderID, languageSelection: language))
+            previewId: previewID, selectedIds: selectedIDs, folderId: folderID, languageSelection: language,
+            downloadResolution: resolution))
     }
 
     func cancelPlaylist(previewID: String) async throws {

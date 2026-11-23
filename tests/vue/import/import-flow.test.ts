@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import ImportDialog from "@/features/import/ImportDialog.vue";
@@ -14,6 +14,7 @@ import { validateLanguageSelection } from "@/features/upload/language";
 import type { WorkspaceImportApi, WorkspaceLibraryClient } from "@/api/clients/workspace";
 import type {
   ImportConfirmResultInfo,
+  DownloadResolution,
   PlaylistPreviewInfo,
   UrlImportResultInfo,
   VideoDetailInfo,
@@ -33,7 +34,12 @@ const VIDEO_ID = "aaaaaaaa-1111-4222-8333-aaaaaaaaaaaa";
 let pinia = createPinia();
 let wrappers: VueWrapper[] = [];
 let cancelledPreviews: string[] = [];
-let confirmCalls: Array<{ previewId: string; selectedIds: string[]; folderId: string | null }> = [];
+let confirmCalls: Array<{
+  previewId: string;
+  selectedIds: string[];
+  folderId: string | null;
+  downloadResolution?: DownloadResolution;
+}> = [];
 let refreshedWith: string[] = [];
 
 function listItem(id: string): VideoListItem {
@@ -95,7 +101,10 @@ function clientDouble(overrides: Partial<WorkspaceImportApi> = {}): WorkspaceImp
   return {
     importUrl: async () => importResult(),
     confirmImportPreview: async (input) => {
-      confirmCalls.push({ previewId: input.previewId, selectedIds: [...input.selectedIds], folderId: input.folderId });
+      confirmCalls.push({
+        previewId: input.previewId, selectedIds: [...input.selectedIds], folderId: input.folderId,
+        downloadResolution: input.downloadResolution,
+      });
       return { videos: [listItem(VIDEO_ID)], importedCount: 1, skippedCount: 0 };
     },
     cancelImportPreview: async (previewId) => {
@@ -168,6 +177,7 @@ afterEach(() => {
   for (const wrapper of wrappers) wrapper.unmount();
   wrappers = [];
   document.body.innerHTML = "";
+  vi.useRealTimers();
 });
 
 describe("features/import/playlistPreview — legacy selection rules", () => {
@@ -216,7 +226,7 @@ describe("features/import/playlistPreview — legacy selection rules", () => {
 });
 
 describe("features/import/ImportDialog — F07 單網址與播放清單匯入", () => {
-  it("imports a single URL with the legacy body and closes on success", async () => {
+  it("imports a single URL with the chosen resolution and closes on success", async () => {
     const bodies: unknown[] = [];
     const wrapper = mountImport(clientDouble({
       importUrl: async (input) => {
@@ -225,6 +235,7 @@ describe("features/import/ImportDialog — F07 單網址與播放清單匯入", 
           folder_id: input.folderId,
           language_selection: input.languageSelection,
           import_mode: input.importMode ?? null,
+          download_resolution: input.downloadResolution,
         });
         return importResult({ previewId: null, video: listItem(VIDEO_ID) });
       },
@@ -236,6 +247,9 @@ describe("features/import/ImportDialog — F07 單網址與播放清單匯入", 
     expect(wrapper.get("#submitUrlImportButton").text()).toBe("匯入此影片");
 
     await wrapper.get("#videoUrlForm").trigger("submit");
+    expect(bodies).toEqual([]);
+    expect(wrapper.get('[role="timer"]').text()).toBe("剩餘 300 秒");
+    await wrapper.get('[data-resolution="720p"]').trigger("click");
     await flushPromises();
 
     expect(bodies).toEqual([{
@@ -243,6 +257,7 @@ describe("features/import/ImportDialog — F07 單網址與播放清單匯入", 
       folder_id: "f-1",
       language_selection: { mode: "auto", ids: [] },
       import_mode: null, // not sent for non-playlist URLs (app.ts:2763)
+      download_resolution: "720p",
     }]);
     expect(refreshedWith).toEqual([VIDEO_ID]);
     expect(useToast().toasts.value.map((item) => item.message)).toContain("影片已加入清單，背景下載與處理已開始");
@@ -295,9 +310,11 @@ describe("features/import/ImportDialog — F07 單網址與播放清單匯入", 
     expect(wrapper.get("#playlistSelectionCount").text()).toBe("已選 1 部影片（共 2 部可匯入影片）");
 
     await wrapper.get("#importSelectedPlaylistButton").trigger("click");
+    expect(confirmCalls).toEqual([]);
+    await wrapper.get('[data-resolution="1080p"]').trigger("click");
     await flushPromises();
 
-    expect(confirmCalls).toEqual([{ previewId: "pv-1", selectedIds: ["v2"], folderId: "f-1" }]);
+    expect(confirmCalls).toEqual([{ previewId: "pv-1", selectedIds: ["v2"], folderId: "f-1", downloadResolution: "1080p" }]);
     expect(wrapper.emitted("pending-change")?.map((entry) => entry[0])).toEqual([true, false]);
     expect(refreshedWith).toEqual([VIDEO_ID]);
     expect(useToast().toasts.value.map((item) => item.message)).toContain(
@@ -424,6 +441,7 @@ describe("features/import/ImportDialog — F07 單網址與播放清單匯入", 
     const confirm = wrapper.get("#importSelectedPlaylistButton");
     await confirm.trigger("click");
     await confirm.trigger("click");
+    await wrapper.get('[data-resolution="highest"]').trigger("click");
     await flushPromises();
     expect(confirmCalls).toHaveLength(1);
     expect(confirm.text()).toBe("正在匯入所選影片…");
@@ -431,6 +449,38 @@ describe("features/import/ImportDialog — F07 單網址與播放清單匯入", 
     releaseConfirm?.({ videos: [listItem(VIDEO_ID)], importedCount: 1, skippedCount: 0 });
     await flushPromises();
     expect(refreshedWith).toEqual([VIDEO_ID]);
+  });
+});
+
+describe("download resolution countdown", () => {
+  it("submits highest once at 300 seconds, even if a manual click is also delivered", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+    const importUrl = vi.fn(async () => importResult({ previewId: null, video: listItem(VIDEO_ID) }));
+    const wrapper = mountImport(clientDouble({ importUrl }));
+    await wrapper.get("#videoUrlInput").setValue("https://example.test/video");
+    await wrapper.get("#videoUrlForm").trigger("submit");
+    const manualChoice = wrapper.get('[data-resolution="720p"]');
+
+    await vi.advanceTimersByTimeAsync(299_000);
+    expect(wrapper.get('[role="timer"]').text()).toBe("剩餘 1 秒");
+    expect(importUrl).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1000);
+    await manualChoice.trigger("click");
+    expect(importUrl).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ downloadResolution: "highest" }));
+  });
+
+  it("closing the picker cancels the countdown and retains the import form", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+    const importUrl = vi.fn(async () => importResult());
+    const wrapper = mountImport(clientDouble({ importUrl }));
+    const input = wrapper.get<HTMLInputElement>("#videoUrlInput");
+    await input.setValue("https://example.test/video");
+    await wrapper.get("#videoUrlForm").trigger("submit");
+    await wrapper.get('[role="dialog"]').trigger("keydown", { key: "Escape" });
+    await vi.advanceTimersByTimeAsync(305_000);
+    expect(importUrl).not.toHaveBeenCalled();
+    expect(input.element.value).toBe("https://example.test/video");
+    expect(wrapper.find('[role="timer"]').exists()).toBe(false);
   });
 });
 
@@ -447,6 +497,7 @@ describe("features/import/ImportDialog — F08 失效與失敗的可理解結果
     await flushPromises();
     await wrapper.get("#videoUrlInput").setValue("https://example.test/broken");
     await wrapper.get("#videoUrlForm").trigger("submit");
+    await wrapper.get('[data-resolution="highest"]').trigger("click");
     await flushPromises();
 
     expect(wrapper.get("#urlImportStatus").text()).toBe("這個網址無法下載影片。");
@@ -456,6 +507,7 @@ describe("features/import/ImportDialog — F08 失效與失敗的可理解結果
 
     // Retrying goes through the same endpoint and can succeed.
     await wrapper.get("#videoUrlForm").trigger("submit");
+    await wrapper.get('[data-resolution="highest"]').trigger("click");
     await flushPromises();
     expect(attempt).toBe(2);
     expect(wrapper.emitted("close-request")).toBeTruthy();
@@ -470,6 +522,7 @@ describe("features/import/ImportDialog — F08 失效與失敗的可理解結果
     await flushPromises();
     await wrapper.get("#videoUrlInput").setValue("https://example.test/x");
     await wrapper.get("#videoUrlForm").trigger("submit");
+    await wrapper.get('[data-resolution="highest"]').trigger("click");
     await flushPromises();
     expect(wrapper.get("#urlImportStatus").text()).toBe("不支援的網址格式。");
     expect(wrapper.get("#submitUrlImportButton").attributes("disabled")).toBeUndefined();

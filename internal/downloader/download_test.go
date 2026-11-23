@@ -281,6 +281,45 @@ func TestDownloadPrefersAnMP4BothPasses(t *testing.T) {
 	}
 }
 
+func TestDownloadAtResolutionAppliesQualityToBothPasses(t *testing.T) {
+	for _, tc := range []struct {
+		resolution downloader.DownloadResolution
+		metadata   string
+		sort       string
+	}{
+		{downloader.HighestResolution, `{"width":3840,"height":2160}`, "res"},
+		{"720p", `{"width":720,"height":1280}`, "res:720"},
+		{"480p", `{"title":"影片"}`, "res:480"},
+	} {
+		t.Run(string(tc.resolution), func(t *testing.T) {
+			fake := fakeScript(t, tc.metadata, map[string]int{"video.mp4": 16})
+			fetcher := &downloader.Fetcher{Guard: allowLoopback(), Binary: fake.script}
+			if _, err := fetcher.DownloadAtResolution(context.Background(), origin(t), t.TempDir(), 1000, 0, tc.resolution); err != nil {
+				t.Fatal(err)
+			}
+			for pass := 1; pass <= 2; pass++ {
+				args := fake.args(t, pass)
+				if got := valueOf(args, "--format-sort"); got != tc.sort+",vcodec:h264,acodec:aac" ||
+					!contains(args, "--format-sort-force") {
+					t.Fatalf("pass %d did not prioritize the chosen resolution: %v", pass, args)
+				}
+			}
+		})
+	}
+}
+
+func TestDownloadAtResolutionRejectsAboveCapWithoutDownloading(t *testing.T) {
+	fake := fakeScript(t, `{"width":1080,"height":1920}`, map[string]int{"video.mp4": 16})
+	fetcher := &downloader.Fetcher{Guard: allowLoopback(), Binary: fake.script}
+	_, err := fetcher.DownloadAtResolution(context.Background(), origin(t), t.TempDir(), 1000, 0, "720p")
+	if err == nil || err.Error() != downloader.ResolutionUnavailableMessage {
+		t.Fatalf("expected unavailable resolution error, got %v", err)
+	}
+	if fake.count(t) != 1 {
+		t.Fatal("a known version above the cap must be rejected before transferring media")
+	}
+}
+
 // TestDownloadFallsBackToGenericTitle matches the Python default title.
 func TestDownloadFallsBackToGenericTitle(t *testing.T) {
 	fake := fakeScript(t, `{"duration":1}`, map[string]int{"video.mp4": 8})

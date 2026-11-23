@@ -302,13 +302,23 @@ func (s *Server) jobStepDownload(ctx context.Context, job *jobs.Context) error {
 		return err
 	}
 	defer cleanup()
-	fetched, err := (&downloader.Fetcher{}).Download(ctx, sourceURL, dir, maxBytes, 0)
+	resolution := downloader.DownloadResolution(textOf(job.Params["download_resolution"]))
+	fetched, err := (&downloader.Fetcher{}).DownloadAtResolution(ctx, sourceURL, dir, maxBytes, 0, resolution)
 	if err != nil {
 		return err
 	}
 	title, durationMS, mediaPath := fetched.Title, fetched.DurationMS, fetched.Path
 	if err := job.Check(ctx); err != nil {
 		return err
+	}
+	if resolution.MaxShortEdge() > 0 {
+		info, err := media.ProbeSource(ctx, mediaPath)
+		if err != nil || info.Width <= 0 || info.Height <= 0 {
+			return errors.New("無法確認下載影片的解析度，請再試一次或選擇最高解析度。")
+		}
+		if resolution.Exceeds(info.Width, info.Height) {
+			return errors.New(downloader.ResolutionUnavailableMessage)
+		}
 	}
 	if durationMS == 0 {
 		durationMS = int64(speech.DurationSeconds(ctx, mediaPath, 0) * 1000)
