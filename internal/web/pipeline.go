@@ -303,7 +303,14 @@ func (s *Server) jobStepDownload(ctx context.Context, job *jobs.Context) error {
 	}
 	defer cleanup()
 	resolution := downloader.DownloadResolution(textOf(job.Params["download_resolution"]))
-	fetched, err := (&downloader.Fetcher{}).DownloadAtResolution(ctx, sourceURL, dir, maxBytes, 0, resolution)
+	fetcher := &downloader.Fetcher{
+		Check: job.Check,
+		ProbeDimensions: func(ctx context.Context, path string) (int, int, error) {
+			info, err := media.ProbeSource(ctx, path)
+			return info.Width, info.Height, err
+		},
+	}
+	fetched, err := fetcher.DownloadAtResolution(ctx, sourceURL, dir, maxBytes, 0, resolution)
 	if err != nil {
 		return err
 	}
@@ -330,6 +337,9 @@ func (s *Server) jobStepDownload(ctx context.Context, job *jobs.Context) error {
 	}
 	extension := strings.ToLower(filepath.Ext(mediaPath))
 	filename := safeFilename(title) + extension
+	if err := job.Check(ctx); err != nil {
+		return err
+	}
 	if _, err := s.mediaSwitcher().Switch(ctx, job.VideoID, mediaPath, filename,
 		contentTypeForName(filename), map[string]any{
 			"title": title, "duration_ms": durationMS, "source_url": sourceURL,

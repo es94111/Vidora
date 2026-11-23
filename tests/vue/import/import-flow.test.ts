@@ -22,6 +22,7 @@ import type {
 } from "@/api/types";
 import { useLibraryStore } from "@/stores/library";
 import { useToast } from "@/composables/useToast";
+import { createNetworkError } from "@/api/errors";
 
 // F07/F08: single-URL + playlist import against the legacy endpoints
 // (app.ts:2739-2830). Selection is explicit — unselected entries never reach
@@ -481,6 +482,48 @@ describe("download resolution countdown", () => {
     expect(importUrl).not.toHaveBeenCalled();
     expect(input.element.value).toBe("https://example.test/video");
     expect(wrapper.find('[role="timer"]').exists()).toBe(false);
+  });
+});
+
+describe("import response recovery", () => {
+  it("refreshes the library after an already submitted import succeeds with the dialog closed", async () => {
+    const refresh = vi.spyOn(useLibraryStore(), "refresh");
+    let complete!: (result: UrlImportResultInfo) => void;
+    const wrapper = mountImport(clientDouble({
+      importUrl: () => new Promise((resolve) => { complete = resolve; }),
+    }));
+    await wrapper.get("#videoUrlInput").setValue("https://example.test/video");
+    await wrapper.get("#videoUrlForm").trigger("submit");
+    await wrapper.get('[data-resolution="720p"]').trigger("click");
+    wrapper.unmount();
+    complete(importResult({ previewId: null, video: listItem(VIDEO_ID) }));
+    await flushPromises();
+    expect(refresh).toHaveBeenCalledExactlyOnceWith(undefined, { saveProgress: false });
+    expect(useToast().toasts.value.some((item) => item.kind === "success")).toBe(true);
+  });
+
+  it("retries an uncertain playlist confirmation with the original resolution", async () => {
+    const confirm = vi.fn<WorkspaceImportApi["confirmImportPreview"]>()
+      .mockRejectedValueOnce(createNetworkError())
+      .mockResolvedValue({ videos: [], importedCount: 1, skippedCount: 0 });
+    const wrapper = mountImport(clientDouble({
+      importUrl: async () => importResult({ entries: [
+        { id: "v1", title: "A", thumbnailUrl: null, durationMs: null, position: 1, reason: null },
+      ] }),
+      confirmImportPreview: confirm,
+    }));
+    await wrapper.get("#videoUrlInput").setValue("https://www.youtube.com/playlist?list=PL1");
+    await wrapper.get("#videoUrlForm").trigger("submit");
+    await flushPromises();
+    await wrapper.get("#playlistEntryList input").setValue(true);
+    const submit = wrapper.get("#importSelectedPlaylistButton");
+    await submit.trigger("click");
+    await wrapper.get('[data-resolution="720p"]').trigger("click");
+    await flushPromises();
+    await submit.trigger("click");
+    expect(wrapper.find('[role="timer"]').exists()).toBe(false);
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(confirm.mock.calls[1]).toEqual(confirm.mock.calls[0]);
   });
 });
 

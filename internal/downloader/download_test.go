@@ -320,6 +320,94 @@ func TestDownloadAtResolutionRejectsAboveCapWithoutDownloading(t *testing.T) {
 	}
 }
 
+func TestDownloadProbesAnIncompleteFormatThatCanBeatKnownResolution(t *testing.T) {
+	fake := fakeScript(t, `{
+		"title":"影片","width":854,"height":480,"format_id":"known",
+		"formats":[
+			{"format_id":"known","width":854,"height":480,"vcodec":"avc1","acodec":"mp4a"},
+			{"format_id":"unknown","width":1280,"vcodec":"avc1","acodec":"mp4a"}
+		]}`, map[string]int{"video.mp4": 16})
+	fetcher := &downloader.Fetcher{
+		Guard: allowLoopback(), Binary: fake.script,
+		ProbeDimensions: func(_ context.Context, _ string) (int, int, error) {
+			if selection := valueOf(fake.args(t, fake.count(t)), "--format"); selection == "bv*[format_id=unknown]" {
+				return 1280, 720, nil
+			}
+			return 854, 480, nil
+		},
+	}
+	result, err := fetcher.DownloadAtResolution(context.Background(), origin(t), t.TempDir(), 1000, 0, "720p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := valueOf(fake.args(t, fake.count(t)), "--format"); got != "bv*[format_id=unknown]" || result == nil {
+		t.Fatalf("the probed 720p variant should win over the known 480p variant: %s", got)
+	}
+}
+
+func TestDownloadUsesMuxedAudioWhenHighestVideoHasNoAudio(t *testing.T) {
+	fake := fakeScript(t, `{
+		"title":"影片","format_id":"silent","width":1920,"height":1080,"acodec":"none",
+		"formats":[
+			{"format_id":"muxed","width":1280,"height":720,"vcodec":"avc1","acodec":"mp4a"},
+			{"format_id":"silent","width":1920,"height":1080,"vcodec":"avc1","acodec":"none"}
+		]}`, map[string]int{"video.mkv": 16})
+	fetcher := &downloader.Fetcher{Guard: allowLoopback(), Binary: fake.script}
+	if _, err := fetcher.DownloadAtResolution(context.Background(), origin(t), t.TempDir(), 1000, 0, downloader.HighestResolution); err != nil {
+		t.Fatal(err)
+	}
+	for pass := 2; pass <= 3; pass++ {
+		args := fake.args(t, pass)
+		if valueOf(args, "--format") != "bv*[format_id=silent]+b" ||
+			!contains(args, "--video-multistreams") ||
+			valueOf(args, "--compat-options") != "no-direct-merge" ||
+			valueOf(args, "--postprocessor-args") != "Merger+ffmpeg_o:-map -1:v:0" {
+			t.Fatalf("pass %d does not combine highest video with source audio: %v", pass, args)
+		}
+	}
+}
+
+func TestDownloadPrefersKnownResolutionOverIncompleteTie(t *testing.T) {
+	fake := fakeScript(t, `{
+		"title":"影片","format_id":"partial","width":720,
+		"formats":[
+			{"format_id":"known","width":1280,"height":720,"vcodec":"vp9","acodec":"opus"},
+			{"format_id":"partial","width":720,"vcodec":"avc1","acodec":"mp4a"}
+		]}`, map[string]int{"video.mp4": 16})
+	fetcher := &downloader.Fetcher{Guard: allowLoopback(), Binary: fake.script}
+	if _, err := fetcher.DownloadAtResolution(context.Background(), origin(t), t.TempDir(), 1000, 0, "720p"); err != nil {
+		t.Fatal(err)
+	}
+	if got := valueOf(fake.args(t, fake.count(t)), "--format"); got != "bv*[format_id=known]" {
+		t.Fatalf("known 720p should beat a short edge of at most 720p, got %q", got)
+	}
+}
+
+func TestDownloadStopsProbingWhenBackgroundJobIsCancelled(t *testing.T) {
+	fake := fakeScript(t, `{"title":"影片","formats":[
+		{"format_id":"known","width":640,"height":360,"vcodec":"avc1","acodec":"mp4a"},
+		{"format_id":"partial","width":1280,"vcodec":"avc1","acodec":"mp4a"}
+	]}`, map[string]int{"video.mp4": 16})
+	cancelled := errors.New("cancelled by job")
+	fetcher := &downloader.Fetcher{
+		Guard: allowLoopback(), Binary: fake.script,
+		Check: func(context.Context) error {
+			if fake.count(t) >= 3 {
+				return cancelled
+			}
+			return nil
+		},
+		ProbeDimensions: func(context.Context, string) (int, int, error) {
+			t.Fatal("cancelled job must stop before probing or downloading another format")
+			return 0, 0, nil
+		},
+	}
+	_, err := fetcher.DownloadAtResolution(context.Background(), origin(t), t.TempDir(), 1000, 0, "720p")
+	if !errors.Is(err, cancelled) || fake.count(t) != 3 {
+		t.Fatalf("download continued after cancellation: %v, calls=%d", err, fake.count(t))
+	}
+}
+
 // TestDownloadFallsBackToGenericTitle matches the Python default title.
 func TestDownloadFallsBackToGenericTitle(t *testing.T) {
 	fake := fakeScript(t, `{"duration":1}`, map[string]int{"video.mp4": 8})

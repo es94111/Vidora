@@ -36,6 +36,7 @@ import type {
   UrlImportResultInfo,
 } from "../../api/types";
 import { useToast } from "../../composables/useToast";
+import { isApiError } from "../../api/errors";
 import { useLibraryStore } from "../../stores/library";
 import {
   DEFAULT_MAX_CANDIDATES,
@@ -96,6 +97,7 @@ const searchQuery = ref("");
 const resolutionRequest = ref<
   { kind: "video"; input: UrlImportInput } | { kind: "playlist"; input: PlaylistImportInput } | null
 >(null);
+let failedPlaylistConfirmation: PlaylistImportInput | null = null;
 
 function dismissResolution(): void {
   resolutionRequest.value = null;
@@ -121,6 +123,7 @@ const confirmationNote = computed(() => {
 });
 
 function errorMessage(cause: unknown): string {
+  if (isApiError(cause)) return cause.message;
   return cause instanceof Error ? cause.message : String(cause);
 }
 
@@ -151,6 +154,7 @@ function updateUrlImportModeChoice(): void {
 }
 
 function resetPlaylistImportPanel(): void {
+  failedPlaylistConfirmation = null;
   preview.value = null;
   selectedIds.value = [];
   searchQuery.value = "";
@@ -251,9 +255,11 @@ async function importVideoFromUrl(input: UrlImportInput): Promise<void> {
       renderPlaylistImportPreview(result);
       return;
     }
-    if (requestToken !== previewRequestToken) return;
-    emit("close-request");
-    if (result.video) await library.refresh(result.video.id, { saveProgress: false });
+    if (!result.video) throw new Error("伺服器沒有確認影片匯入，請先重新整理影片庫。");
+    const isCurrent = props.active && requestToken === previewRequestToken;
+    if (isCurrent) emit("close-request");
+    const preferredId = isCurrent ? result.video.id : library.currentVideo?.id;
+    await library.refresh(preferredId, { saveProgress: false });
     toast.show("success", "影片已加入清單，背景下載與處理已開始");
   } catch (cause) {
     if (requestToken !== previewRequestToken) return;
@@ -267,6 +273,7 @@ async function confirmSelection(input: PlaylistImportInput): Promise<void> {
   const { previewId, selectedIds: ids } = input;
   if (preview.value?.previewId !== previewId) return;
   const requestToken = previewRequestToken;
+  failedPlaylistConfirmation = null;
   setPending(true);
   statusText.value = `正在建立 ${ids.length} 部所選影片的背景工作…`;
   try {
@@ -286,6 +293,10 @@ async function confirmSelection(input: PlaylistImportInput): Promise<void> {
   } catch (cause) {
     if (requestToken !== previewRequestToken || preview.value?.previewId !== previewId) return;
     statusText.value = errorMessage(cause);
+    if (isApiError(cause) && (cause.kind !== "http" || cause.status >= 500) && cause.kind !== "cancelled") {
+      failedPlaylistConfirmation = input;
+      statusText.value += " 重試時會保留這次選擇的解析度。";
+    }
     setPending(false);
   }
 }
@@ -315,15 +326,22 @@ function selectPlaylistResolution(): void {
   if (!props.active || !previewId || selectedIds.value.length === 0 || pending.value || resolutionRequest.value) return;
   const selection = checkedSelection();
   if (!selection) return;
-  resolutionRequest.value = {
-    kind: "playlist",
-    input: {
-      previewId,
-      selectedIds: [...selectedIds.value],
-      folderId: resolveActiveFolderId(library.activeFolders, urlFolderId.value),
-      languageSelection: selection,
-    },
+  const input: PlaylistImportInput = {
+    previewId,
+    selectedIds: [...selectedIds.value],
+    folderId: resolveActiveFolderId(library.activeFolders, urlFolderId.value),
+    languageSelection: selection,
   };
+  const retry = failedPlaylistConfirmation;
+  if (retry && retry.previewId === previewId && retry.folderId === input.folderId
+      && retry.selectedIds.length === input.selectedIds.length
+      && retry.selectedIds.every((id) => input.selectedIds.includes(id))
+      && retry.languageSelection.mode === selection.mode
+      && retry.languageSelection.ids.join(",") === selection.ids.join(",")) {
+    void confirmSelection(retry);
+    return;
+  }
+  resolutionRequest.value = { kind: "playlist", input };
 }
 
 function chooseResolution(downloadResolution: DownloadResolution): void {

@@ -78,10 +78,21 @@ func (fetcher *Fetcher) DownloadAtResolution(ctx context.Context, raw, outputDir
 	if err != nil {
 		return nil, err
 	}
-	width, _ := intValue(before["width"])
-	height, _ := intValue(before["height"])
-	if resolution.Exceeds(width, height) {
-		return nil, &ValidationError{Message: ResolutionUnavailableMessage}
+	if resolution != "" {
+		if result, handled, err := fetcher.downloadQualityVariants(ctx, target, directory, maxBytes, maxDurationMS, resolution, before, options); handled {
+			return result, err
+		}
+		width, height := formatDimensions(selectedVideo(before))
+		if resolution.Exceeds(width, height) {
+			return nil, &ValidationError{Message: ResolutionUnavailableMessage}
+		}
+	}
+	return fetcher.downloadFormat(ctx, target, directory, maxBytes, maxDurationMS, before, options)
+}
+
+func (fetcher *Fetcher) downloadFormat(ctx context.Context, target, directory string, maxBytes, maxDurationMS int64, before map[string]any, options []string) (*Result, error) {
+	if err := fetcher.check(ctx); err != nil {
+		return nil, err
 	}
 	if reason := LimitFilter(maxBytes, maxDurationMS)(before); reason != "" {
 		return nil, limitError(reason)

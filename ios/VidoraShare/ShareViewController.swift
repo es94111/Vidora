@@ -63,6 +63,7 @@ final class ShareModel {
     }
 
     private(set) var state: State = .loading
+    private var resolutionClient: APIClient?
 
     func received(_ text: String?) {
         guard let text, let url = SharedLink.firstWebURL(in: text) else {
@@ -82,36 +83,43 @@ final class ShareModel {
 
     func beginImport(_ url: URL) async {
         guard case .ready(let readyURL) = state, readyURL == url, let client = sessionClient() else { return }
-        let isWholePlaylist = SharedLink.isYouTubePlaylist(url) && !SharedLink.isVideoInPlaylist(url)
-        if !isWholePlaylist {
-            state = .checking
-            do {
-                let config = try await client.config()
-                guard state == .checking else { return }
-                if config.urlImportResolutionAvailable == true {
-                    state = .choosing(url)
-                    return
-                }
-            } catch {
-                if state == .checking { showError(error) }
+        if SharedLink.isYouTubePlaylist(url) && !SharedLink.isVideoInPlaylist(url) {
+            handOffPlaylist(url)
+            return
+        }
+        state = .checking
+        do {
+            let config = try await client.config()
+            guard state == .checking else { return }
+            if config.urlImportResolutionAvailable == true {
+                resolutionClient = client
+                state = .choosing(url)
                 return
             }
+        } catch {
+            if state == .checking { showError(error) }
+            return
         }
+        guard sessionMatches(client) else { return }
         state = .importing
         await importLink(url, client: client, resolution: nil)
     }
 
     func chooseResolution(_ resolution: ImportResolution) async {
-        guard case .choosing(let url) = state, let client = sessionClient() else { return }
+        guard case .choosing(let url) = state, let client = resolutionClient else { return }
+        resolutionClient = nil
+        guard sessionMatches(client) else { return }
         state = .importing
         await importLink(url, client: client, resolution: resolution)
     }
 
     func backFromResolution() {
+        resolutionClient = nil
         if case .choosing(let url) = state { state = .ready(url) }
     }
 
     func cancel() {
+        resolutionClient = nil
         state = .loading
     }
 
@@ -124,6 +132,16 @@ final class ShareModel {
         return APIClient(baseURL: server, sessionToken: session.token)
     }
 
+    private func sessionMatches(_ client: APIClient) -> Bool {
+        guard let session = SessionStore.load(), !session.isExpired,
+              SharedDefaults.serverURL == client.baseURL, session.server == client.baseURL.absoluteString,
+              session.token == client.sessionToken else {
+            state = .failed("伺服器或登入已變更，請重新分享。")
+            return false
+        }
+        return true
+    }
+
     private func importLink(_ url: URL, client: APIClient, resolution: ImportResolution?) async {
         do {
             let result = try await client.importURL(
@@ -134,14 +152,19 @@ final class ShareModel {
                     try? await client.cancelPlaylist(previewID: previewID)
                 }
                 guard state == .importing else { return }
-                SharedDefaults.pendingImportURL = url.absoluteString
-                state = .done("這是播放清單。請開啟 Vidora App，選擇要匯入的影片。")
+                handOffPlaylist(url)
             } else if state == .importing {
+                guard result.video != nil else { throw APIError.decoding }
                 state = .done("已加入 Vidora，正在背景下載與轉錄；完成後會通知你。")
             }
         } catch {
             if state == .importing { showError(error) }
         }
+    }
+
+    private func handOffPlaylist(_ url: URL) {
+        SharedDefaults.pendingImportURL = url.absoluteString
+        state = .done("這是播放清單。請開啟 Vidora App，選擇要匯入的影片。")
     }
 
     private func showError(_ error: Error) {

@@ -467,6 +467,7 @@ interface HarnessPlaylistRowStub {
 
 /** One import request body as the playlist tests inspect it. */
 interface HarnessImportRequestBodyStub {
+  download_resolution?: string;
   import_mode?: string;
   preview_id?: string;
 }
@@ -693,6 +694,7 @@ function queryWithin(root: HarnessElement, selector: string) {
     (node?.children || []).forEach((child: HarnessElement) => {
       const classes = [...String(child.className || "").split(/\s+/), ...(child.classList?.values() || [])];
       const matches = selector === "[data-question]" ? typeof child.dataset?.question === "string"
+        : selector === "[data-resolution]" ? typeof child.dataset?.resolution === "string"
         : isClass ? wanted.split(".").every((name) => classes.includes(name))
         : child.id === wanted || child.id === `<${wanted}>`;
       if (matches) found.push(child);
@@ -2390,6 +2392,11 @@ assert.equal(
 byId("batchStripLineBreaks").checked = false;
 
 // --- one language contract for import, upload and re-transcription (G03) ----
+const legacyResolutionDialog = byId("importResolutionDialog");
+const legacyResolution720 = byId("resolution-720p");
+legacyResolution720.dataset.resolution = "720p";
+legacyResolutionDialog.append(legacyResolution720);
+context.showUrlImportDialog();
 evaluate("state.importLanguage = { mode: 'auto', ids: [] }");
 byId("importLanguageMode").value = "candidates";
 context.renderLanguagePicker("import", { mode: "candidates", ids: [] });
@@ -2423,9 +2430,14 @@ sandbox.fetch = async (url, options = {}) => {
   if (options.body) bodies.push({ url: String(url), body: String(options.body) });
   return fakeResponse(jsonPayloadFor(String(url), options.method || "GET"));
 };
-await context.importVideoFromUrl("https://example.test/v.mp4");
+const firstURLImport = context.importVideoFromUrl("https://example.test/v.mp4");
+assert.equal(legacyResolutionDialog.open, true);
+assert.ok(!bodies.some((item) => item.url.endsWith("/api/videos/import-url")));
+legacyResolution720.dispatch("click", {});
+await firstURLImport;
 const importBody = bodies.find((item) => item.url.endsWith("/api/videos/import-url"));
 assert.ok(importBody, `importing must reach the API: ${JSON.stringify(requests)}`);
+assert.equal(JSON.parse(importBody.body).download_resolution, "720p");
 assert.ok(
   importBody.body.includes('"language_selection":{"mode":"candidates","ids":["ja","ko"]}'),
   `the import must send the shared selection: ${importBody.body}`,
@@ -2469,7 +2481,9 @@ byId("urlImportModeSelect").value = "single";
 byId("urlImportModeSelect").dispatch("change", {});
 assert.equal(byId("submitUrlImportButton").textContent, "匯入此影片");
 previewReply = async () => fakeResponse({ video: VIDEOS[0], job: { id: "single" } });
-await context.importVideoFromUrl(mixedPlaylistUrl);
+const mixedURLImport = context.importVideoFromUrl(mixedPlaylistUrl);
+legacyResolution720.dispatch("click", {});
+await mixedURLImport;
 await flush(20);
 assert.equal(playlistRequests.find((item) => item.path.endsWith("/api/videos/import-url"))!.body!.import_mode,
   "single", "the current-video choice must be explicit in the request");
@@ -2524,12 +2538,15 @@ let failConfirmation: HarnessRejectStub | undefined;
 confirmReply = () => new Promise((_resolve, reject) => { failConfirmation = reject; });
 const firstConfirmation = context.importSelectedPlaylistVideos();
 await context.importSelectedPlaylistVideos();
+assert.equal(playlistRequests.filter((item) => item.path.endsWith("/confirm")).length, 0);
+legacyResolution720.dispatch("click", {});
+await flush(20);
 assert.equal(playlistRequests.filter((item) => item.path.endsWith("/confirm")).length, 1,
   "double confirmation clicks share a single pending request");
 const confirmationBody = playlistRequests.find((item) => item.path.endsWith("/confirm"))!.body;
 assert.deepEqual(confirmationBody, {
   preview_id: "preview-1", selected_ids: ["lmnopqrstuv"], folder_id: "f2",
-  language_selection: { mode: "fixed", ids: ["ja"] },
+  language_selection: { mode: "fixed", ids: ["ja"] }, download_resolution: "720p",
 }, "confirmation sends snapshot IDs and explicit options, never source URLs");
 for (const id of ["videoUrlInput", "urlImportModeSelect", "urlImportFolderSelect", "importLanguageMode",
   "transcriptionLanguageSelect", "playlistSearchInput", "selectAllPlaylistEntriesButton",
@@ -2546,8 +2563,13 @@ await firstConfirmation;
 assert.equal(evaluate("state.playlistImportSubmitting"), false);
 assert.equal(byId("importSelectedPlaylistButton").disabled, false);
 assert.ok(byId("urlImportStatus").textContent.includes("連線中斷"));
+confirmReply = async () => fakeResponse({ videos: [null] });
+await context.importSelectedPlaylistVideos();
+assert.equal(byId("videoUrlDialog").open, true, "an invalid confirmation response keeps the original attempt available");
+assert.ok(byId("urlImportStatus").textContent.includes("保留這次選擇的解析度"));
 confirmReply = async () => fakeResponse({ videos: [VIDEOS[0]], jobs: [], imported_count: 1 });
 await context.importSelectedPlaylistVideos();
+assert.deepEqual(playlistRequests.filter((item) => item.path.endsWith("/confirm")).at(-1)?.body, confirmationBody);
 assert.equal(byId("videoUrlDialog").open, false);
 assert.equal(evaluate("state.playlistImportPreview"), null);
 

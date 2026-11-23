@@ -58,4 +58,5 @@ xcodebuild -exportArchive \
   -exportPath "${work}/export-${build_number}" \
   -allowProvisioningUpdates
 
-echo "==> 已上傳建置 1.0.0 (${build_number})。Apple 處理完成後會出現在 TestFlight。"
+app_version="$(/usr/libexec/PlistBuddy -c 'Print :ApplicationProperties:CFBundleShortVersionString' "${archive}/Info.plist")"
+echo "==> 已上傳建置 ${app_version} (${build_number})。Apple 處理完成後會出現在 TestFlight。"

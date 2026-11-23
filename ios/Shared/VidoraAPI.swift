@@ -201,9 +201,13 @@ extension APIClient {
     }
 
     func confirmPlaylist(previewID: String, selectedIDs: [String], folderID: String?, language: LanguageSelection, resolution: ImportResolution? = nil) async throws -> ImportConfirmResult {
-        try await send("POST", "/api/videos/import-url/confirm", body: PlaylistConfirmRequest(
+        let result: ImportConfirmResult = try await send("POST", "/api/videos/import-url/confirm", body: PlaylistConfirmRequest(
             previewId: previewID, selectedIds: selectedIDs, folderId: folderID, languageSelection: language,
             downloadResolution: resolution))
+        guard (result.importedCount ?? 0) > 0 || !(result.videos?.isEmpty ?? true) else {
+            throw APIError.decoding
+        }
+        return result
     }
 
     func cancelPlaylist(previewID: String) async throws {

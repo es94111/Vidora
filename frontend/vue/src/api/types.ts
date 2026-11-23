@@ -383,11 +383,14 @@ export function decodeUrlImportResult(value: unknown): UrlImportResultInfo | nul
 
 export function decodeImportConfirmResult(value: unknown): ImportConfirmResultInfo | null {
   if (!isRecord(value)) return null;
+  const videos = Array.isArray(value.videos)
+    ? value.videos.map(decodeVideoListItem).filter((item): item is VideoListItem => item !== null)
+    : [];
+  const importedCount = readFiniteNumber(value.imported_count);
+  if (videos.length === 0 && !(importedCount && importedCount > 0)) return null;
   return {
-    videos: Array.isArray(value.videos)
-      ? value.videos.map(decodeVideoListItem).filter((item): item is VideoListItem => item !== null)
-      : [],
-    importedCount: readFiniteNumber(value.imported_count),
+    videos,
+    importedCount,
     skippedCount: readFiniteNumber(value.skipped_count),
   };
 }

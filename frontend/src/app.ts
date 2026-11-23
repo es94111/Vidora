@@ -2740,6 +2740,51 @@ function showUrlImportDialog(initialTab: string = "url", targetVideoId: string |
   switchAddVideoTab(initialTab);
 }
 
+const importResolutions = ["highest", "2160p", "1440p", "1080p", "720p", "480p", "360p"] as const;
+type AppImportResolution = (typeof importResolutions)[number];
+let failedPlaylistConfirmation: { key: string; resolution: AppImportResolution } | null = null;
+
+function askImportResolution(): Promise<AppImportResolution | null> {
+  const dialog = $<HTMLDialogElement>("#importResolutionDialog");
+  const parent = $<HTMLDialogElement>("#videoUrlDialog");
+  if (!parent.open || dialog.open) return Promise.resolve(null);
+  dialog.showModal();
+  return new Promise((resolve) => {
+    const deadline = Date.now() + 300_000;
+    const countdown = $("#importResolutionCountdown");
+    const stop = new AbortController();
+    const timer = setInterval(tick, 1000);
+    function finish(resolution: AppImportResolution | null) {
+      if (stop.signal.aborted) return;
+      clearInterval(timer);
+      stop.abort();
+      if (dialog.open) dialog.close();
+      resolve(resolution);
+    }
+    function tick() {
+      if (!parent.open || !dialog.open) {
+        finish(null);
+        return;
+      }
+      const remaining = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+      countdown.textContent = `剩餘 ${remaining} 秒`;
+      if (remaining === 0) finish("highest");
+    }
+    const options = { signal: stop.signal };
+    parent.addEventListener("close", () => finish(null), options);
+    dialog.addEventListener("close", () => finish(null), options);
+    document.addEventListener("visibilitychange", tick, options);
+    $("#cancelImportResolution").addEventListener("click", () => finish(null), options);
+    for (const button of dialog.querySelectorAll<HTMLButtonElement>("[data-resolution]")) {
+      const resolution = importResolutions.find((value) => value === button.dataset.resolution);
+      if (resolution) {
+        button.addEventListener("click", () => finish(Date.now() >= deadline ? "highest" : resolution), options);
+      }
+    }
+    tick();
+  });
+}
+
 async function importVideoFromUrl(url: string) {
   if (state.playlistImportSubmitting || state.playlistImportPreview) return;
   const submit = $<HTMLButtonElement>("#submitUrlImportButton");
@@ -2750,6 +2795,9 @@ async function importVideoFromUrl(url: string) {
   const choices = youtubeImportChoices(url);
   const importMode = choices.single && $<HTMLSelectElement>("#urlImportModeSelect").value === "single" ? "single" : "playlist";
   const potentialPlaylist = choices.playlist && importMode === "playlist";
+  const folderId = activeFolderId($<HTMLSelectElement>("#urlImportFolderSelect").value);
+  const resolution = potentialPlaylist ? null : await askImportResolution();
+  if (!potentialPlaylist && !resolution) return;
   const requestToken = ++state.playlistPreviewRequestToken;
   state.playlistPreviewRequestUrl = potentialPlaylist ? url : "";
   submit.disabled = true;
@@ -2764,8 +2812,9 @@ async function importVideoFromUrl(url: string) {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        url, folder_id: activeFolderId($<HTMLSelectElement>("#urlImportFolderSelect").value),
+        url, folder_id: folderId,
         language_selection: selection, ...(choices.playlist ? { import_mode: importMode } : {}),
+        ...(resolution ? { download_resolution: resolution } : {}),
       }),
     });
     if (result.preview_id) {
@@ -2779,12 +2828,14 @@ async function importVideoFromUrl(url: string) {
       renderPlaylistImportPreview(result);
       return;
     }
-    $<HTMLDialogElement>("#videoUrlDialog").close();
-    const importedVideos = [result.video].filter(Boolean) as AppVideo[];
-    if (importedVideos.length) await refreshVideos(importedVideos[0].id);
+    if (!result.video?.id) throw new Error("伺服器沒有確認影片匯入，請先重新整理影片庫。");
+    const dialog = $<HTMLDialogElement>("#videoUrlDialog");
+    const isCurrent = dialog.open && state.playlistPreviewRequestToken === requestToken;
+    if (isCurrent) dialog.close();
+    await refreshVideos(isCurrent ? result.video.id : state.video?.id);
     notify("影片已加入清單，背景下載與處理已開始");
   } catch (error: unknown) {
-    if (potentialPlaylist && requestToken !== state.playlistPreviewRequestToken) return;
+    if (requestToken !== state.playlistPreviewRequestToken) return;
     status.textContent = (error as Error).message;
     status.hidden = false;
     submit.disabled = false;
@@ -2801,6 +2852,11 @@ async function importSelectedPlaylistVideos() {
   const requestToken = state.playlistPreviewRequestToken;
   const selectedIds = [...state.playlistSelectedIds];
   const folderId = activeFolderId($<HTMLSelectElement>("#urlImportFolderSelect").value);
+  const attemptKey = JSON.stringify([preview.preview_id, [...selectedIds].sort(), folderId, selection]);
+  const retry = failedPlaylistConfirmation;
+  const resolution = retry?.key === attemptKey ? retry.resolution : await askImportResolution();
+  if (!resolution || requestToken !== state.playlistPreviewRequestToken) return;
+  failedPlaylistConfirmation = null;
   setPlaylistConfirmationPending(true);
   const status = $<HTMLDivElement>("#urlImportStatus");
   const confirm = $<HTMLButtonElement>("#importSelectedPlaylistButton");
@@ -2815,11 +2871,14 @@ async function importSelectedPlaylistVideos() {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         preview_id: preview.preview_id, selected_ids: selectedIds,
-        folder_id: folderId, language_selection: selection,
+        folder_id: folderId, language_selection: selection, download_resolution: resolution,
       }),
     });
     if (requestToken !== state.playlistPreviewRequestToken || state.playlistImportPreview?.preview_id !== preview.preview_id) return;
-    const importedVideos = Array.isArray(result.videos) ? result.videos : [] as AppVideo[];
+    const importedVideos = Array.isArray(result.videos)
+      ? result.videos.filter((video) => typeof video?.id === "string" && video.id !== "")
+      : [];
+    if (importedVideos.length === 0) throw new Error("伺服器回應格式不正確，請稍後再試。");
     state.playlistImportPreview = null;
     state.playlistPreviewRequestUrl = "";
     state.playlistPreviewRequestToken += 1;
@@ -2834,6 +2893,11 @@ async function importSelectedPlaylistVideos() {
   } catch (error: unknown) {
     if (requestToken !== state.playlistPreviewRequestToken || state.playlistImportPreview?.preview_id !== preview.preview_id) return;
     status.textContent = (error as Error).message;
+    const httpStatus = (error as AppRequestError).status;
+    if (!httpStatus || httpStatus >= 500) {
+      failedPlaylistConfirmation = { key: attemptKey, resolution };
+      status.textContent += "。重試時會保留這次選擇的解析度。";
+    }
     status.hidden = false;
     confirm.textContent = "匯入所選影片";
     setPlaylistConfirmationPending(false);
