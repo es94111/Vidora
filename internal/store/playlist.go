@@ -32,6 +32,7 @@ type PlaylistImportOptions struct {
 	FolderID          *string
 	SelectionProvided bool
 	Selection         any
+	Resolution        downloader.DownloadResolution
 }
 
 // CreatePlaylistImportPreview persists an immutable owner-scoped playlist
@@ -301,14 +302,18 @@ func (s *Store) ConsumePlaylistImportPreview(ctx context.Context, previewID stri
 		outcome := decodeAnyObject(row["outcome_json"])
 		jobs := anySlice(outcome["jobs"])
 		confirmedAuto := false
+		confirmedResolution := downloader.DownloadResolution("")
 		if len(jobs) > 0 {
 			if first, ok := jobs[0].(map[string]any); ok {
 				confirmedAuto = truthyBool(first["auto_process"])
+				if params, ok := first["params"].(map[string]any); ok {
+					confirmedResolution = downloader.DownloadResolution(textOf(params["download_resolution"]))
+				}
 			}
 		}
 		stored := textList(decodeAnyList(row["selected_ids_json"]))
 		if !equalStrings(stored, canonical) || !equalPointers(confirmationFolder, textPointer(row["folder_id"])) ||
-			!equalSelections(selection, storedSelection) || autoProcess != confirmedAuto {
+			!equalSelections(selection, storedSelection) || autoProcess != confirmedAuto || opts.Resolution != confirmedResolution {
 			return nil, false, &PlaylistPreviewConflict{Message: "這份播放清單已用不同選取內容或匯入設定匯入，不能再次變更。"}
 		}
 		return outcome, true, nil
@@ -360,7 +365,7 @@ func (s *Store) ConsumePlaylistImportPreview(ctx context.Context, previewID stri
 				video = replaced
 			}
 		}
-		params := map[string]any{"source_url": sourceURL}
+		params := urlImportParams(sourceURL, opts.Resolution)
 		if len(selection) > 0 {
 			params["language"] = selection
 		}
@@ -455,7 +460,7 @@ func (s *Store) previewWindow() (string, string) {
 }
 
 // CreateURLImportJob creates the video and the pipeline job for a single URL.
-func (s *Store) CreateURLImportJob(ctx context.Context, owner, sourceURL, title string, folderID *string, selection map[string]any, autoProcess bool, corrections map[string]any) (map[string]any, map[string]any, error) {
+func (s *Store) CreateURLImportJob(ctx context.Context, owner, sourceURL, title string, folderID *string, selection map[string]any, autoProcess bool, corrections map[string]any, resolution downloader.DownloadResolution) (map[string]any, map[string]any, error) {
 	video, err := s.CreateVideo(ctx, title, folderID, &sourceURL, owner, "")
 	if err != nil {
 		return nil, nil, err
@@ -470,7 +475,7 @@ func (s *Store) CreateURLImportJob(ctx context.Context, owner, sourceURL, title 
 		}
 	}
 	summary := ""
-	params := map[string]any{"source_url": sourceURL}
+	params := urlImportParams(sourceURL, resolution)
 	if len(selection) > 0 {
 		if replaced, err := s.UpdateLanguage(ctx, videoID, selection, &owner); err == nil && replaced != nil {
 			video = replaced
@@ -495,6 +500,14 @@ func (s *Store) CreateURLImportJob(ctx context.Context, owner, sourceURL, title 
 		return nil, nil, validationf("找不到這部影片。")
 	}
 	return video, job, nil
+}
+
+func urlImportParams(sourceURL string, resolution downloader.DownloadResolution) map[string]any {
+	params := map[string]any{"source_url": sourceURL}
+	if resolution != "" {
+		params["download_resolution"] = string(resolution)
+	}
+	return params
 }
 
 // playlistIDPattern is the YouTube video id shape the preview keeps.

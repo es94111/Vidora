@@ -307,6 +307,8 @@ export interface UrlImportResultInfo extends PlaylistPreviewInfo {
   video: VideoListItem | null;
 }
 
+export type DownloadResolution = "highest" | "2160p" | "1440p" | "1080p" | "720p" | "480p" | "360p";
+
 /** Legacy AppPlaylistConfirmResult (app.ts:568-571). */
 export interface ImportConfirmResultInfo {
   videos: VideoListItem[];
@@ -381,11 +383,14 @@ export function decodeUrlImportResult(value: unknown): UrlImportResultInfo | nul
 
 export function decodeImportConfirmResult(value: unknown): ImportConfirmResultInfo | null {
   if (!isRecord(value)) return null;
+  const videos = Array.isArray(value.videos)
+    ? value.videos.map(decodeVideoListItem).filter((item): item is VideoListItem => item !== null)
+    : [];
+  const importedCount = readFiniteNumber(value.imported_count);
+  if (videos.length === 0 && !(importedCount && importedCount > 0)) return null;
   return {
-    videos: Array.isArray(value.videos)
-      ? value.videos.map(decodeVideoListItem).filter((item): item is VideoListItem => item !== null)
-      : [],
-    importedCount: readFiniteNumber(value.imported_count),
+    videos,
+    importedCount,
     skippedCount: readFiniteNumber(value.skipped_count),
   };
 }

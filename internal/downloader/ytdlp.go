@@ -44,6 +44,21 @@ type Fetcher struct {
 	Guard *Guard
 	// Binary is the yt-dlp executable. Empty means "yt-dlp" on PATH.
 	Binary string
+	// ProbeDimensions reads a local file when competing source variants did
+	// not all report their dimensions.
+	ProbeDimensions func(context.Context, string) (width, height int, err error)
+	// Check stops work when a background caller cancels between transfers.
+	Check func(context.Context) error
+}
+
+func (fetcher *Fetcher) check(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if fetcher != nil && fetcher.Check != nil {
+		return fetcher.Check(ctx)
+	}
+	return nil
 }
 
 func (fetcher *Fetcher) guard() *Guard {

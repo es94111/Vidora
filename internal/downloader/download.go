@@ -16,6 +16,34 @@ type Result struct {
 	Path       string
 }
 
+// DownloadResolution is the requested source quality. An empty value preserves
+// the format preference of older clients and background jobs.
+type DownloadResolution string
+
+const (
+	HighestResolution            DownloadResolution = "highest"
+	ResolutionUnavailableMessage                    = "來源沒有符合所選解析度上限的影片版本，請提高上限或選擇最高解析度。"
+)
+
+func (r DownloadResolution) Valid() bool {
+	switch r {
+	case HighestResolution, "2160p", "1440p", "1080p", "720p", "480p", "360p":
+		return true
+	}
+	return false
+}
+
+// MaxShortEdge is zero for an uncapped resolution.
+func (r DownloadResolution) MaxShortEdge() int {
+	pixels, _ := strconv.Atoi(strings.TrimSuffix(string(r), "p"))
+	return pixels
+}
+
+func (r DownloadResolution) Exceeds(width, height int) bool {
+	limit := r.MaxShortEdge()
+	return limit > 0 && width > limit && height > limit
+}
+
 // Download fetches one video into outputDir and returns what it stored.
 //
 // The limits are applied twice on purpose: the metadata pass refuses a video
@@ -24,6 +52,15 @@ type Result struct {
 // fill the disk. The same two passes are what the Python hook and max_filesize
 // option did.
 func (fetcher *Fetcher) Download(ctx context.Context, raw, outputDir string, maxBytes, maxDurationMS int64) (*Result, error) {
+	return fetcher.DownloadAtResolution(ctx, raw, outputDir, maxBytes, maxDurationMS, "")
+}
+
+// DownloadAtResolution applies the same format preference to the metadata
+// and transfer passes so the size limit refers to the chosen format.
+func (fetcher *Fetcher) DownloadAtResolution(ctx context.Context, raw, outputDir string, maxBytes, maxDurationMS int64, resolution DownloadResolution) (*Result, error) {
+	if resolution != "" && !resolution.Valid() {
+		return nil, &ValidationError{Message: "下載解析度不正確。"}
+	}
 	target, err := fetcher.guard().Follow(ctx, raw)
 	if err != nil {
 		return nil, err
@@ -36,15 +73,32 @@ func (fetcher *Fetcher) Download(ctx context.Context, raw, outputDir string, max
 		return nil, &ValidationError{Message: unreachableMessage}
 	}
 
-	before, err := fetcher.inspect(ctx, target)
+	options := downloadFormatOptions(resolution)
+	before, err := fetcher.inspect(ctx, target, options)
 	if err != nil {
+		return nil, err
+	}
+	if resolution != "" {
+		if result, handled, err := fetcher.downloadQualityVariants(ctx, target, directory, maxBytes, maxDurationMS, resolution, before, options); handled {
+			return result, err
+		}
+		width, height := formatDimensions(selectedVideo(before))
+		if resolution.Exceeds(width, height) {
+			return nil, &ValidationError{Message: ResolutionUnavailableMessage}
+		}
+	}
+	return fetcher.downloadFormat(ctx, target, directory, maxBytes, maxDurationMS, before, options)
+}
+
+func (fetcher *Fetcher) downloadFormat(ctx context.Context, target, directory string, maxBytes, maxDurationMS int64, before map[string]any, options []string) (*Result, error) {
+	if err := fetcher.check(ctx); err != nil {
 		return nil, err
 	}
 	if reason := LimitFilter(maxBytes, maxDurationMS)(before); reason != "" {
 		return nil, limitError(reason)
 	}
 
-	if err := fetcher.fetch(ctx, target, directory, maxBytes); err != nil {
+	if err := fetcher.fetch(ctx, target, directory, maxBytes, options); err != nil {
 		return nil, fetcher.describe(err)
 	}
 
@@ -84,9 +138,24 @@ var formatOptions = []string{
 	"--merge-output-format", "mp4/mkv",
 }
 
+func downloadFormatOptions(resolution DownloadResolution) []string {
+	if resolution == "" {
+		return formatOptions
+	}
+	sort := "res"
+	if limit := resolution.MaxShortEdge(); limit > 0 {
+		sort += ":" + strconv.Itoa(limit)
+	}
+	return []string{
+		"--format", "bv*+ba/bv*",
+		"--format-sort-force", "--format-sort", sort + ",vcodec:h264,acodec:aac",
+		"--merge-output-format", "mp4/mkv",
+	}
+}
+
 // inspect reads the metadata without media so the limits can be applied first.
-func (fetcher *Fetcher) inspect(ctx context.Context, target string) (map[string]any, error) {
-	options := append([]string{"--no-playlist", "--skip-download", "--dump-single-json"}, formatOptions...)
+func (fetcher *Fetcher) inspect(ctx context.Context, target string, formats []string) (map[string]any, error) {
+	options := append([]string{"--no-playlist", "--skip-download", "--dump-single-json"}, formats...)
 	output, err := fetcher.run(ctx, target, options...)
 	if err != nil {
 		if errors.Is(err, ErrMissingYtDlp) {
@@ -102,8 +171,8 @@ func (fetcher *Fetcher) inspect(ctx context.Context, target string) (map[string]
 }
 
 // fetch performs the download itself, capped at maxBytes.
-func (fetcher *Fetcher) fetch(ctx context.Context, target, directory string, maxBytes int64) error {
-	options := append([]string{"--no-playlist"}, formatOptions...)
+func (fetcher *Fetcher) fetch(ctx context.Context, target, directory string, maxBytes int64, formats []string) error {
+	options := append([]string{"--no-playlist"}, formats...)
 	options = append(options, "--output", filepath.Join(directory, "%(id)s.%(ext)s"))
 	if maxBytes > 0 {
 		options = append(options, "--max-filesize", strconv.FormatInt(maxBytes, 10))

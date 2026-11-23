@@ -330,6 +330,7 @@ function onRequestClose(): void {
 
     <ImportDialog
       :hidden="activeTab !== 'url'"
+      :active="props.open && activeTab === 'url'"
       :language-mode="languageMode"
       :language-ids="languageIds"
       :catalogue="catalogue"

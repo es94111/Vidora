@@ -812,18 +812,19 @@ func (s *Server) apiConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	webSearchAvailable, _ := searchStatus["available"].(bool)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"version":                 s.version,
-		"build_commit":            s.build.BuildCommit,
-		"ai_available":            s.aiReady(r.Context()),
-		"vision_available":        s.visionAvailable,
-		"transcription_available": s.transcriptionReady(r.Context()),
-		"google_search_available": webSearchAvailable,
-		"web_search_available":    webSearchAvailable,
-		"search":                  searchStatus,
-		"max_upload_bytes":        limit,
-		"upload_chunk_bytes":      configuredChunkSize(),
-		"max_duration_seconds":    0, // Kept for older clients; zero means no duration limit.
-		"caption_style":           captions.StyleSchemaPayload(),
-		"push_available":          s.push != nil,
+		"version":                         s.version,
+		"build_commit":                    s.build.BuildCommit,
+		"ai_available":                    s.aiReady(r.Context()),
+		"vision_available":                s.visionAvailable,
+		"transcription_available":         s.transcriptionReady(r.Context()),
+		"google_search_available":         webSearchAvailable,
+		"web_search_available":            webSearchAvailable,
+		"search":                          searchStatus,
+		"max_upload_bytes":                limit,
+		"upload_chunk_bytes":              configuredChunkSize(),
+		"max_duration_seconds":            0, // Kept for older clients; zero means no duration limit.
+		"caption_style":                   captions.StyleSchemaPayload(),
+		"push_available":                  s.push != nil,
+		"url_import_resolution_available": true,
 	})
 }

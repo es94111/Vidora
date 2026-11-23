@@ -43,6 +43,7 @@ struct AppConfig: Decodable, Sendable, Equatable {
     var visionAvailable: Bool?
     var transcriptionAvailable: Bool?
     var pushAvailable: Bool?
+    var urlImportResolutionAvailable: Bool?
 
     var canUseAI: Bool { aiAvailable ?? false }
     /// Ask AI can carry a video frame only when the model reads pictures.

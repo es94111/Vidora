@@ -49,6 +49,7 @@ import {
   type AskResponseInfo,
   type ChapterInfo,
   type CorrectionLexiconInfo,
+  type DownloadResolution,
   type FolderDeleteResultInfo,
   type FolderListItem,
   type FolderListResult,
@@ -188,27 +189,32 @@ export interface WorkspaceUploadApi {
   completeUpload(videoId: string, uploadId: string, query: string, signal?: AbortSignal): Promise<UploadCompleteInfo>;
 }
 
+export interface UrlImportInput {
+  url: string;
+  folderId: string | null;
+  languageSelection: LanguageChoice;
+  importMode?: "playlist" | "single";
+  downloadResolution?: DownloadResolution;
+}
+
+export interface PlaylistImportInput {
+  previewId: string;
+  selectedIds: readonly string[];
+  folderId: string | null;
+  languageSelection: LanguageChoice;
+  downloadResolution?: DownloadResolution;
+}
+
 /** W08 URL / playlist import surface (app.ts:2596-2606, 2757-2765, 2808-2815). */
 export interface WorkspaceImportApi {
   /** POST /api/videos/import-url (app.ts:2758 importVideoFromUrl). */
   importUrl(
-    input: {
-      url: string;
-      folderId: string | null;
-      languageSelection: LanguageChoice;
-      /** Only sent when the legacy `choices.playlist` rule matched (app.ts:2763). */
-      importMode?: "playlist" | "single";
-    },
+    input: UrlImportInput,
     signal?: AbortSignal,
   ): Promise<UrlImportResultInfo>;
   /** POST /api/videos/import-url/confirm (app.ts:2809 importSelectedPlaylistVideos). */
   confirmImportPreview(
-    input: {
-      previewId: string;
-      selectedIds: readonly string[];
-      folderId: string | null;
-      languageSelection: LanguageChoice;
-    },
+    input: PlaylistImportInput,
     signal?: AbortSignal,
   ): Promise<ImportConfirmResultInfo>;
   /** POST /api/videos/import-url/cancel `{ preview_id }` (app.ts:2597, :2701, :2698). */
@@ -838,6 +844,7 @@ export function createWorkspaceClient(options: WorkspaceClientOptions = {}): Wor
       };
       // app.ts:2763: `import_mode` rides along only for YouTube playlist URLs.
       if (input.importMode) body.import_mode = input.importMode;
+      if (input.downloadResolution) body.download_resolution = input.downloadResolution;
       const result = await write(`/api/videos/import-url`, {
         method: "POST",
         body,
@@ -856,6 +863,7 @@ export function createWorkspaceClient(options: WorkspaceClientOptions = {}): Wor
           selected_ids: [...input.selectedIds],
           folder_id: input.folderId,
           language_selection: input.languageSelection,
+          ...(input.downloadResolution ? { download_resolution: input.downloadResolution } : {}),
         },
         decode: decodeImportConfirmResult,
         signal,

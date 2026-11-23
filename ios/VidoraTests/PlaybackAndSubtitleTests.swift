@@ -164,9 +164,21 @@ struct TextHelperTests {
     }
 
     @Test func recognisesAVideoInsideAPlaylist() {
-        #expect(SharedLink.isVideoInPlaylist(URL(string: "https://www.youtube.com/watch?v=a&list=PL1")!))
+        #expect(SharedLink.isVideoInPlaylist(URL(string: "https://www.youtube.com/watch?v=aaaaaaaaaaa&list=PL1")!))
         #expect(!SharedLink.isVideoInPlaylist(URL(string: "https://www.youtube.com/playlist?list=PL1")!))
         #expect(!SharedLink.isVideoInPlaylist(URL(string: "https://www.youtube.com/watch?v=a")!))
+        #expect(SharedLink.isYouTubePlaylist(URL(string: "https://www.youtube.com/playlist?list=PL1")!))
+        #expect(!SharedLink.isYouTubePlaylist(URL(string: "https://fake-youtube.com/playlist?list=PL1")!))
+    }
+
+    @Test func importResolutionCountdownUsesTheOriginalDeadline() {
+        let start = ContinuousClock.now
+        let countdown = ImportResolutionCountdown(start: start)
+        #expect(countdown.remaining(at: start) == 300)
+        #expect(countdown.remaining(at: start.advanced(by: .seconds(299))) == 1)
+        #expect(countdown.remaining(at: start.advanced(by: .milliseconds(299_999))) == 1)
+        #expect(countdown.remaining(at: start.advanced(by: .seconds(300))) == 0)
+        #expect(countdown.remaining(at: start.advanced(by: .seconds(340))) == 0)
     }
 
     @Test func parsesAnswerMarkdownIntoBlocks() {

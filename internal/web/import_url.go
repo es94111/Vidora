@@ -20,6 +20,7 @@ const (
 	messagePlaylistNoCurrent = "這個播放清單網址沒有目前影片；請預覽播放清單。"
 	messageMissingPreview    = "缺少播放清單預覽識別碼。"
 	messageSelectionShape    = "語音語言設定不正確。"
+	messageImportResolution  = "下載解析度不正確，請選擇最高解析度或清單中的解析度上限。"
 )
 
 // apiImportURL is POST /api/import-url: one URL becomes a library entry plus a
@@ -41,6 +42,10 @@ func (s *Server) apiImportURL(w http.ResponseWriter, r *http.Request) {
 	}
 	if len([]rune(raw)) > 2048 {
 		s.writeError(w, http.StatusBadRequest, messageURITooLong)
+		return
+	}
+	resolution, ok := s.importResolution(w, body)
+	if !ok {
 		return
 	}
 	ctx := r.Context()
@@ -109,7 +114,7 @@ func (s *Server) apiImportURL(w http.ResponseWriter, r *http.Request) {
 		fallback = parsed.Hostname()
 	}
 	video, job, err := s.store.CreateURLImportJob(ctx, owner, safe, fallback,
-		optionalFolderID(body["folder_id"]), selection, autoProcess, corrections)
+		optionalFolderID(body["folder_id"]), selection, autoProcess, corrections, resolution)
 	if err != nil {
 		s.writeImportStoreFailure(w, err, "無法下載這部影片：")
 		return
@@ -140,7 +145,11 @@ func (s *Server) apiConfirmPlaylistImport(w http.ResponseWriter, r *http.Request
 		s.writeError(w, http.StatusInternalServerError, MessageInternal)
 		return
 	}
-	options := store.PlaylistImportOptions{}
+	resolution, ok := s.importResolution(w, body)
+	if !ok {
+		return
+	}
+	options := store.PlaylistImportOptions{Resolution: resolution}
 	if raw, present := body["folder_id"]; present {
 		options.FolderProvided = true
 		if text := textOf(raw); text != "" {
@@ -182,6 +191,20 @@ func (s *Server) apiConfirmPlaylistImport(w http.ResponseWriter, r *http.Request
 	}
 	payload["replayed"] = replayed
 	writeJSON(w, http.StatusAccepted, payload)
+}
+
+func (s *Server) importResolution(w http.ResponseWriter, body map[string]any) (downloader.DownloadResolution, bool) {
+	raw, present := body["download_resolution"]
+	if !present {
+		return "", true
+	}
+	value, isString := raw.(string)
+	resolution := downloader.DownloadResolution(value)
+	if !isString || !resolution.Valid() {
+		s.writeError(w, http.StatusBadRequest, messageImportResolution)
+		return "", false
+	}
+	return resolution, true
 }
 
 // apiCancelPlaylistImport is POST /api/import-url/cancel.

@@ -5061,6 +5061,7 @@ paths:
                   max_duration_seconds: { type: integer, description: 相容欄位；0 表示不限長度。 }
                   caption_style: { type: object, description: 字幕樣式結構。 }
                   push_available: { type: boolean, description: 伺服器是否已設定 iPhone 推播（APNs）。 }
+                  url_import_resolution_available: { type: boolean, description: 伺服器是否支援指定網址匯入的下載解析度。 }
         "4XX":
           $ref: "#/components/responses/Error"
         default:
@@ -5651,16 +5652,20 @@ paths:
       summary: 以網址匯入
       description: |
         以來源網址匯入影片；播放清單回預覽（200），單一影片建立
-        影片與下載工作（202）。下載優先選擇最高 1080p 的 H.264 視訊與 AAC
-        音訊並合併為 MP4（可直接播放，不需播放副本）；來源沒有相容格式時
-        改存 MKV，並在背景產生 MP4 播放副本。
+        影片與下載工作（202）。省略 download_resolution 時沿用原有的
+        1080p H.264／AAC 格式偏好。播放清單的解析度在確認匯入時指定。
       tags: [uploads]
       x-vidora-auth-level: session
       requestBody:
         required: true
         content:
           application/json:
-            schema: { type: object, description: 匯入需求（url 等）。 }
+            schema:
+              type: object
+              description: 匯入需求（url 等）。
+              properties:
+                download_resolution:
+                  $ref: "#/components/schemas/ImportDownloadResolution"
       responses:
         "200":
           description: 播放清單預覽
@@ -5685,14 +5690,19 @@ paths:
     post:
       operationId: confirmPlaylistImport
       summary: 確認播放清單匯入
-      description: 確認播放清單預覽的選取項目並建立匯入。
+      description: 確認播放清單預覽的選取項目並建立匯入。指定的解析度套用到每部所選影片。
       tags: [uploads]
       x-vidora-auth-level: session
       requestBody:
         required: true
         content:
           application/json:
-            schema: { type: object, description: 選取項目與選項。 }
+            schema:
+              type: object
+              description: 選取項目與選項。
+              properties:
+                download_resolution:
+                  $ref: "#/components/schemas/ImportDownloadResolution"
       responses:
         "202":
           description: 已建立
@@ -5727,6 +5737,10 @@ paths:
           $ref: "#/components/responses/Error"
 components:
   schemas:
+    ImportDownloadResolution:
+      type: string
+      enum: [highest, 2160p, 1440p, 1080p, 720p, 480p, 360p]
+      description: highest 選來源的最高解析度；其餘值為影片短邊的解析度上限。
     ErrorEnvelope:
       type: object
       required:

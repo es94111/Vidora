@@ -285,7 +285,7 @@ func TestCreateURLImportJobCreatesPipelineJob(t *testing.T) {
 	ctx := context.Background()
 
 	video, job, err := reads.CreateURLImportJob(ctx, "owner-a",
-		"https://www.youtube.com/watch?v=aaaaaaaaaaa", "匯入影片", nil, nil, false, nil)
+		"https://www.youtube.com/watch?v=aaaaaaaaaaa", "匯入影片", nil, nil, false, nil, "720p")
 	if err != nil {
 		t.Fatalf("create url import job: %v", err)
 	}
@@ -302,8 +302,25 @@ func TestCreateURLImportJobCreatesPipelineJob(t *testing.T) {
 	if requireText(t, params["source_url"]) != "https://www.youtube.com/watch?v=aaaaaaaaaaa" {
 		t.Errorf("params = %v", params)
 	}
+	if params["download_resolution"] != "720p" {
+		t.Errorf("resolution = %v, want 720p", params["download_resolution"])
+	}
 	if _, ok := params["language"]; ok {
 		t.Errorf("params should omit language without a selection: %v", params)
+	}
+
+	jobID := requireText(t, job["id"])
+	owner := "owner-a"
+	if _, err := reads.RequestJobCancel(ctx, jobID, &owner); err != nil {
+		t.Fatalf("cancel import: %v", err)
+	}
+	retry, err := reads.RetryJob(ctx, jobID, &owner)
+	if err != nil {
+		t.Fatalf("retry import: %v", err)
+	}
+	retryParams, _ := retry["params"].(map[string]any)
+	if retryParams["download_resolution"] != "720p" {
+		t.Errorf("retry did not preserve resolution: %v", retryParams)
 	}
 }
 
