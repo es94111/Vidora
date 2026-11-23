@@ -4,12 +4,13 @@
  *
  * Structural port of app.ts `renderReadingInto(body, content, true,
  * { timestamps: true })` (app.ts:3597-3612, :4094-4188): the same Markdown
- * subset (fenced code, h3+ headings, rules, quotes, lists, paragraphs), and
- * model text rendered only as text — no `v-html` anywhere (Q11).
+ * subset (fenced code, h3+ headings, rules, quotes, lists, paragraphs).
+ * Formula nodes are rendered separately as MathML.
  */
 import { computed } from "vue";
 import { parseAnswerBlocks } from "./askAnswer";
 import AskInlineNodes from "./AskInlineNodes.vue";
+import AskMath from "./AskMath.vue";
 
 const props = defineProps<{
   content: string;
@@ -24,6 +25,7 @@ const blocks = computed(() => parseAnswerBlocks(props.content, props.durationMs)
   <div class="chat-answer" data-testid="ask-answer">
     <template v-for="(block, index) in blocks" :key="index">
       <pre v-if="block.kind === 'code'"><code :class="block.language ? `language-${block.language}` : undefined">{{ block.body }}</code></pre>
+      <AskMath v-else-if="block.kind === 'math'" :tex="block.tex" :source="block.text" display />
       <hr v-else-if="block.kind === 'rule'">
       <component :is="`h${block.level}`" v-else-if="block.kind === 'heading'">
         <AskInlineNodes :nodes="block.inline" />

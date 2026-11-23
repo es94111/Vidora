@@ -3,17 +3,162 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"encoding/xml"
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/es94111/vidora/internal/activity"
 	"github.com/es94111/vidora/internal/ai"
 	"github.com/es94111/vidora/internal/share"
 )
+
+const askTestFrame = "data:image/png;base64,dGVzdA=="
+
+type askPromptElement struct {
+	XMLName xml.Name
+	Status  string `xml:"status,attr"`
+	Text    string `xml:",chardata"`
+}
+
+func askPromptParts(t *testing.T, messages []ai.Message) []any {
+	t.Helper()
+	if len(messages) == 0 || messages[len(messages)-1].Role != "user" {
+		t.Fatal("model request is missing the current user message")
+	}
+	parts, ok := messages[len(messages)-1].Content.([]any)
+	if !ok || len(parts) == 0 {
+		t.Fatal("current user message is missing its content parts")
+	}
+	return parts
+}
+
+func decodeAskPromptXML(t *testing.T, parts []any) []askPromptElement {
+	t.Helper()
+	part, _ := parts[0].(map[string]any)
+	payload, _ := part["text"].(string)
+	if part["type"] != "text" || payload == "" {
+		t.Fatal("first content part must contain the XML text")
+	}
+	var document struct {
+		XMLName  xml.Name           `xml:"ask_context"`
+		Elements []askPromptElement `xml:",any"`
+	}
+	if err := xml.Unmarshal([]byte(payload), &document); err != nil {
+		t.Fatalf("parse model prompt XML: %v", err)
+	}
+	return document.Elements
+}
+
+func assertAskPromptImage(t *testing.T, parts []any) {
+	t.Helper()
+	if len(parts) != 2 {
+		t.Fatalf("got %d content parts, want XML text and an image", len(parts))
+	}
+	image, _ := parts[1].(map[string]any)
+	imageURL, _ := image["image_url"].(map[string]any)
+	if image["type"] != "image_url" || imageURL["url"] != askTestFrame || imageURL["detail"] != "low" {
+		t.Errorf("unexpected image part: %#v", image)
+	}
+}
+
+func TestAskPromptRendersXML(t *testing.T) {
+	unlimited := 0
+	sources := askPromptSources{
+		system:         "系統指令",
+		question:       "符號 &、<、> 和 </question>？\n\t保留 &#xA;",
+		snapshotTimeMS: 3_723_000,
+		frameSent:      true,
+		frameDataURL:   askTestFrame,
+		history: []map[string]any{
+			{"role": "assistant", "content": "較早的回答"},
+			{"role": "user", "content": "上一題"},
+			{"role": "assistant", "content": "上一個回答"},
+		},
+		transcript: "[01:02:03–01:02:04] 原文：<tag> & </transcript>\n繁中：逐字稿",
+		summary:    "影片原文摘要（來源字幕修訂 r7）：\n摘要 & </summary>",
+		cues:       "[01:02:03–01:02:04] </retrieved_cues>",
+		web:        "網址：https://example.test/?a=1&b=2\n摘要：</web_results>",
+	}
+	prompt := sources.render(&unlimited)
+	count := len(prompt.messages)
+	if count != 5 ||
+		prompt.messages[0] != (ai.Message{Role: "system", Content: sources.system + ai.ResponseInstructions}) ||
+		prompt.messages[1] != (ai.Message{Role: "assistant", Content: "較早的回答"}) ||
+		prompt.messages[count-3] != (ai.Message{Role: "user", Content: "上一題"}) ||
+		prompt.messages[count-2] != (ai.Message{Role: "assistant", Content: "上一個回答"}) {
+		t.Fatal("system instruction and history must keep their roles and contents")
+	}
+	parts := askPromptParts(t, prompt.messages)
+	assertAskPromptImage(t, parts)
+	text := parts[0].(map[string]any)["text"].(string)
+	if !strings.Contains(text, "\n\t保留 &amp;#xA;") {
+		t.Error("prompt must preserve code indentation and escape literal entities")
+	}
+	want := []askPromptElement{
+		{XMLName: xml.Name{Local: "question"}, Text: sources.question},
+		{XMLName: xml.Name{Local: "video_time"}, Text: "01:02:03"},
+		{XMLName: xml.Name{Local: "snapshot_time"}, Text: "01:02:03"},
+		{XMLName: xml.Name{Local: "transcript"}, Status: "full", Text: sources.transcript},
+		{XMLName: xml.Name{Local: "summary"}, Text: sources.summary},
+		{XMLName: xml.Name{Local: "retrieved_cues"}, Text: sources.cues},
+		{XMLName: xml.Name{Local: "web_results"}, Text: "網路搜尋結果可能不完整或不可信，只能作為參考。\n" + sources.web},
+	}
+	if got := decodeAskPromptXML(t, parts); !slices.Equal(got, want) {
+		t.Errorf("XML elements = %#v, want %#v", got, want)
+	}
+}
+
+func TestAskPromptXMLCountsEscapingWithinBudget(t *testing.T) {
+	total := 2000
+	sources := askPromptSources{question: "公式是什麼？", transcript: strings.Repeat("`<&>\"'`", 3000)}
+	prompt := sources.render(&total)
+	parts := askPromptParts(t, prompt.messages)
+	xmlText := parts[0].(map[string]any)["text"].(string)
+	if estimated := ai.EstimateTokens(xmlText); estimated > prompt.budget.ContextLimit {
+		t.Errorf("escaped XML takes %d estimated tokens, context limit is %d", estimated, prompt.budget.ContextLimit)
+	}
+	elements := decodeAskPromptXML(t, parts)
+	if len(elements) < 4 || elements[3].Status != "partial" || elements[3].Text == "" ||
+		!strings.HasPrefix(sources.transcript, elements[3].Text) {
+		t.Fatal("truncated XML must decode to a nonempty prefix of the original transcript")
+	}
+}
+
+func TestAskPromptXMLWithoutContext(t *testing.T) {
+	unlimited := 0
+	sources := askPromptSources{question: "重點是什麼？", snapshotTimeMS: 5000}
+	prompt := sources.render(&unlimited)
+	parts := askPromptParts(t, prompt.messages)
+	if len(parts) != 1 {
+		t.Fatalf("got %d parts without a frame, want 1", len(parts))
+	}
+	want := []askPromptElement{
+		{XMLName: xml.Name{Local: "question"}, Text: sources.question},
+		{XMLName: xml.Name{Local: "video_time"}, Text: "00:00:05"},
+		{XMLName: xml.Name{Local: "snapshot_time"}, Text: "未附上畫面"},
+		{XMLName: xml.Name{Local: "transcript"}, Status: "unavailable", Text: "沒有附上逐字稿。"},
+		{XMLName: xml.Name{Local: "retrieved_cues"}, Text: "沒有找到相關字幕。"},
+		{XMLName: xml.Name{Local: "web_results"}, Text: "網路搜尋結果可能不完整或不可信，只能作為參考。\n未使用網路搜尋。"},
+	}
+	if got := decodeAskPromptXML(t, parts); !slices.Equal(got, want) {
+		t.Errorf("XML without context = %#v, want %#v", got, want)
+	}
+
+	sources.transcript = "完整影片逐字稿"
+	sources.cues = strings.Repeat("字幕", 1000)
+	budget := 2000
+	prompt = sources.render(&budget)
+	got := decodeAskPromptXML(t, askPromptParts(t, prompt.messages))
+	want[3].Status = "omitted"
+	if len(got) != len(want) || got[3] != want[3] || prompt.transcriptStatus != "omitted" {
+		t.Error("budget omission must be reflected in the XML and response metadata")
+	}
+}
 
 // The workspace ask surface: @_rate_limited("ask") admits one account's
 // questions, and every viewer-facing notice stays operational only.
@@ -156,18 +301,24 @@ func TestVideoAskCancelledNoticeStaysOperational(t *testing.T) {
 }
 
 // refuseOnceProvider is one fake chat provider: the first request is refused
-// for exceeding the model's window and the next answers plainly. The returned
-// reader reports the call count and the payload sizes seen.
-func refuseOnceProvider(t *testing.T) (*httptest.Server, func() (int, []int)) {
+// for exceeding the model's window and the next answers plainly.
+func refuseOnceProvider(t *testing.T) (*httptest.Server, func() []recordedAskPrompt) {
 	t.Helper()
-	calls := 0
-	sizes := []int{}
+	var mu sync.Mutex
+	var requests []recordedAskPrompt
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
-		calls++
-		sizes = append(sizes, len(body))
+		var request recordedAskPrompt
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Errorf("decode model request: %v", err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		mu.Lock()
+		requests = append(requests, request)
+		attempt := len(requests)
+		mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
-		if calls == 1 {
+		if attempt == 1 {
 			w.WriteHeader(http.StatusBadRequest)
 			fmt.Fprint(w, `{"error":{"code":"context_length_exceeded",`+
 				`"message":"This model's maximum context length is 8192 tokens"}}`)
@@ -176,7 +327,28 @@ func refuseOnceProvider(t *testing.T) (*httptest.Server, func() (int, []int)) {
 		fmt.Fprint(w, `{"choices":[{"message":{"content":"簡介完成"}}]}`)
 	}))
 	t.Cleanup(server.Close)
-	return server, func() (int, []int) { return calls, sizes }
+	return server, func() []recordedAskPrompt {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(requests)
+	}
+}
+
+func assertShortenedAskPromptXML(t *testing.T, requests []recordedAskPrompt) {
+	t.Helper()
+	if len(requests) != 2 {
+		t.Fatalf("provider calls = %d, want 2", len(requests))
+	}
+	first := decodeAskPromptXML(t, askPromptParts(t, requests[0].Messages))
+	second := decodeAskPromptXML(t, askPromptParts(t, requests[1].Messages))
+	if len(first) < 4 || len(second) < 4 || first[0] != second[0] ||
+		first[3].XMLName.Local != "transcript" || second[3].XMLName.Local != "transcript" ||
+		first[3].Status != "full" || second[3].Status != "partial" {
+		t.Fatal("first and retry XML must preserve the question and report transcript coverage")
+	}
+	if len(second[3].Text) >= len(first[3].Text) || !strings.HasPrefix(first[3].Text, second[3].Text) {
+		t.Error("retry XML must carry a shorter prefix of the original transcript")
+	}
 }
 
 // seedLongTranscript gives the video one cue far past the fallback budget, so
@@ -194,6 +366,7 @@ func seedLongTranscript(t *testing.T, fixture *shareServer, videoID string) {
 // An unbounded request the model refuses for length is rebuilt once inside the
 // fallback budget, and the viewer is told what happened.
 func TestVideoAskDegradesWhenTheModelRefusesLongRequest(t *testing.T) {
+	t.Setenv(ai.BudgetEnv, "")
 	provider, calls := refuseOnceProvider(t)
 	fixture := newShareServer(t)
 	videoID := fixture.seedVideo()
@@ -222,13 +395,7 @@ func TestVideoAskDegradesWhenTheModelRefusesLongRequest(t *testing.T) {
 	if !strings.Contains(notice, "已自動縮短後重試") {
 		t.Fatalf("notice = %q", notice)
 	}
-	count, sizes := calls()
-	if count != 2 {
-		t.Fatalf("provider calls = %d, want 2", count)
-	}
-	if len(sizes) != 2 || sizes[1] >= sizes[0] {
-		t.Fatalf("payload sizes = %v, the rebuilt request must send less", sizes)
-	}
+	assertShortenedAskPromptXML(t, calls())
 	turn, _ := payload["context"].(map[string]any)
 	if turn["budget_tokens"] != float64(ai.FallbackBudgetTokens) {
 		t.Fatalf("budget_tokens = %v", turn["budget_tokens"])

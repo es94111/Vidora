@@ -4,27 +4,23 @@
  * / `htmlOf` (app.ts:3591-3690, :3944-4030).
  *
  * The blocks come from the W09 reading parser (readingMarkdown.ts), so an
- * answer keeps the exact legacy Markdown subset — and is XSS-safe by
- * construction: model text is rendered as text nodes (never `v-html`), a
+ * answer keeps the legacy Markdown subset alongside explicitly marked math.
+ * Model text is rendered as text nodes outside formulas, a
  * `javascript:`/`data:` link stays literal text, and the clipboard's rich
  * variant is re-serialised from this model with escaping (never read back as
  * markup). Inline moments become seek buttons — but only inside plain text:
  * a moment in code is not a moment (app.ts:4072-4075).
  */
-import { parseReadingBlocks, type BlockNode, type InlineNode } from "../reading/readingMarkdown";
+import { parseMarkdownBlocks, type BlockNode, type InlineNode } from "../reading/readingMarkdown";
+import { parseAskInlineMath, readAskDisplayMath, type AskMathNode } from "./askMathSyntax";
 import { parseTimestamp, timestampWithinVideo } from "./askTime";
 
 export type AskInlineNode =
   | InlineNode
+  | AskMathNode
   | { kind: "timestamp"; text: string; ms: number };
 
-export type AskBlockNode =
-  | { kind: "heading"; level: number; inline: AskInlineNode[] }
-  | { kind: "code"; language: string; body: string }
-  | { kind: "rule" }
-  | { kind: "quote"; inline: AskInlineNode[] }
-  | { kind: "list"; ordered: boolean; indent: number; items: AskInlineNode[][] }
-  | { kind: "paragraph"; inline: AskInlineNode[] };
+export type AskBlockNode = BlockNode<AskInlineNode> | AskMathNode;
 
 /**
  * app.ts:3945-3948 — refuses a number that is part of a larger one, so "1.20"
@@ -54,45 +50,14 @@ function splitTextWithTimestamps(text: string, durationMs: number): AskInlineNod
   return nodes;
 }
 
-function mapInline(nodes: readonly InlineNode[], durationMs: number): AskInlineNode[] {
-  const out: AskInlineNode[] = [];
-  for (const node of nodes) {
-    // Timestamps live only in plain text: strong/em/code/link text stays as
-    // written (app.ts:4068-4077).
-    if (node.kind !== "text") {
-      out.push(node);
-      continue;
-    }
-    out.push(...splitTextWithTimestamps(node.text, durationMs));
-  }
-  return out;
-}
-
-function mapBlock(block: BlockNode, durationMs: number): AskBlockNode {
-  switch (block.kind) {
-    case "heading":
-      return { kind: "heading", level: block.level, inline: mapInline(block.inline, durationMs) };
-    case "code":
-      return { kind: "code", language: block.language, body: block.body };
-    case "rule":
-      return { kind: "rule" };
-    case "quote":
-      return { kind: "quote", inline: mapInline(block.inline, durationMs) };
-    case "list":
-      return {
-        kind: "list",
-        ordered: block.ordered,
-        indent: block.indent,
-        items: block.items.map((item) => mapInline(item, durationMs)),
-      };
-    case "paragraph":
-      return { kind: "paragraph", inline: mapInline(block.inline, durationMs) };
-  }
+function parseAnswerInline(text: string, durationMs: number): AskInlineNode[] {
+  return parseAskInlineMath(text).flatMap<AskInlineNode>((node) =>
+    node.kind === "text" ? splitTextWithTimestamps(node.text, durationMs) : [node]);
 }
 
 /** app.ts:3611 `renderReadingInto(body, content, true, { timestamps: true })`. */
 export function parseAnswerBlocks(text: string | null | undefined, durationMs: number): AskBlockNode[] {
-  return parseReadingBlocks(text, true).map((block) => mapBlock(block, durationMs));
+  return parseMarkdownBlocks(text, true, (line) => parseAnswerInline(line, durationMs), readAskDisplayMath);
 }
 
 /* ── rich-text copy (app.ts:3591-4028 `htmlOf`) ──────────────────────────── */
@@ -111,6 +76,7 @@ function inlineHtml(nodes: readonly AskInlineNode[]): string {
   return nodes.map((node) => {
     switch (node.kind) {
       case "text":
+      case "math":
         return escapeHtml(node.text).replace(/\n/g, "<br>");
       case "timestamp":
         // A seek button becomes plain text in the target (app.ts:4008-4012).
@@ -142,6 +108,8 @@ export function answerRichHtml(blocks: readonly AskBlockNode[]): string {
         return `<h${block.level}>${inlineHtml(block.inline)}</h${block.level}>`;
       case "code":
         return `<pre><code>${escapeHtml(block.body)}</code></pre>`;
+      case "math":
+        return `<p>${escapeHtml(block.text).replace(/\n/g, "<br>")}</p>`;
       case "rule":
         return "<hr>";
       case "quote":

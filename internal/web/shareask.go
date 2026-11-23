@@ -51,7 +51,8 @@ const shareAskSystemPrompt = "你是 Vidora 的影片學習助理。優先依據
 	"結尾以引用區塊「**一句話總結**：」寫核心啟發。" +
 	"完整整理的每個要點都要標時間戳：跨一段標 [hh:mm:ss–hh:mm:ss]，只對應一刻標 [hh:mm:ss]，" +
 	"只能引用逐字稿標註的時間，逐字稿沒有的時間不要編造。" +
-	"公式、數值與比較整理成條列並保留單位與實際數值，限制或易誤解之處以「注意：」或 ⚠️ 開頭標示。" +
+	"數值與比較整理成條列並保留單位與實際數值，限制或易誤解之處以「注意：」或 ⚠️ 開頭標示。" +
+	askMathInstructions +
 	"回答可以使用 Markdown：標題、粗體、斜體、清單、引用區塊、分隔線與行內程式碼。"
 
 // signedInViewer is the Vidora account signed in on this request, lowercased
@@ -542,7 +543,7 @@ func (s *Server) shareAsk(w http.ResponseWriter, r *http.Request, token, videoID
 	turnContext := map[string]any{
 		"video_id":          selected,
 		"subtitle_revision": subtitleRevision,
-		"transcript_status": prompt.transcript["status"],
+		"transcript_status": prompt.transcriptStatus,
 		"summary_revision":  summaryContext["revision"],
 		"snapshot_time_ms":  snapshotTimeMS,
 		"frame_attachment":  frameSent,
