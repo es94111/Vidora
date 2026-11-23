@@ -357,6 +357,114 @@ describe("VideoPlayer resume restore verification (P04, X27)", () => {
   });
 });
 
+describe("private playback checkpoints", () => {
+  it("keeps the playhead when refreshed playback details arrive during a fallback load", async () => {
+    const stub = mediaStub as MediaStubEnv;
+    const save = vi.fn<SavePlaybackPosition>().mockResolvedValue("saved");
+    const { player, element } = await mountPlayer({
+      media: media("v1", "k1"), lastPlayedMs: 25_000, savePlaybackPosition: save,
+    });
+    stub.configure(element, { duration: 60, readyState: 1 });
+    fire(element, "loadedmetadata");
+    await flushPromises();
+    expect(element.currentTime).toBe(25);
+
+    stub.configure(element, { error: { code: 4 } });
+    fire(element, "error");
+    expect(element.getAttribute("src")).toBe("/media/v1?v=k1");
+    stub.configure(element, { currentTime: 0, readyState: 0, error: null });
+    await player.setProps({ media: media("v1", "k1", { state: "failed" }) });
+
+    stub.configure(element, { readyState: 1 });
+    fire(element, "loadedmetadata");
+    await flushPromises();
+    fire(element, "seeked");
+    expect(element.currentTime).toBe(25);
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it("restores paused, saves during playback and flushes the previous file on a switch", async () => {
+    vi.useFakeTimers();
+    const stub = mediaStub as MediaStubEnv;
+    const save = vi.fn<SavePlaybackPosition>().mockResolvedValue("saved");
+    const { player, element } = await mountPlayer({
+      media: media("v1", "k1"), lastPlayedMs: 10_000, savePlaybackPosition: save,
+    });
+    stub.configure(element, { duration: 60, readyState: 1 });
+    fire(element, "loadedmetadata");
+    await flushPromises();
+    fire(element, "seeked");
+    fire(element, "pause");
+    expect(element.currentTime).toBe(10);
+    expect(element.paused).toBe(true);
+    expect(save).not.toHaveBeenCalled();
+
+    stub.configure(element, { paused: false, currentTime: 11 });
+    fire(element, "playing");
+    fire(element, "timeupdate");
+    await vi.advanceTimersByTimeAsync(4500);
+    stub.configure(element, { currentTime: 14 });
+    fire(element, "timeupdate");
+    expect(save).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(save).toHaveBeenNthCalledWith(1, expect.objectContaining({ videoId: "v1", mediaKey: "k1" }), 14_000);
+
+    stub.configure(element, { currentTime: 15.4 });
+    await player.setProps({ media: media("v2", "k2"), lastPlayedMs: 0 });
+    expect(save).toHaveBeenNthCalledWith(2, expect.objectContaining({ videoId: "v1", mediaKey: "k1" }), 15_400);
+    stub.configure(element, { paused: true, currentTime: 0 });
+    fire(element, "loadedmetadata");
+    await flushPromises();
+    window.dispatchEvent(new Event("pagehide"));
+    expect(save).toHaveBeenCalledTimes(2);
+  });
+
+  it("persists a backward seek to zero, the final position and the playhead on page exit", async () => {
+    const stub = mediaStub as MediaStubEnv;
+    const save = vi.fn<SavePlaybackPosition>().mockResolvedValue("saved");
+    const { element } = await mountPlayer({ media: media("v1", "k1"), lastPlayedMs: 9000, savePlaybackPosition: save });
+    stub.configure(element, { duration: 60, readyState: 1 });
+    fire(element, "loadedmetadata");
+    await flushPromises();
+
+    stub.configure(element, { currentTime: 0 });
+    fire(element, "seeked");
+    stub.configure(element, { paused: false, currentTime: 5.75 });
+    fire(element, "playing");
+    window.dispatchEvent(new Event("pagehide"));
+    stub.configure(element, { currentTime: 59.999, paused: true });
+    fire(element, "ended");
+    expect(save.mock.calls.map(([, position]) => position)).toEqual([0, 5750, 60_000]);
+  });
+
+  it("serializes keepalive writes before a fast reopen and keeps the latest backward seek", async () => {
+    const first = deferred<ResponseLike>();
+    const fetchImpl = vi.fn()
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValue(jsonResponse({}));
+    vi.stubGlobal("fetch", fetchImpl);
+    try {
+      const saved = vi.fn();
+      const writer = window.VidoraPlaybackProgress.createWriter(saved);
+      const target = { videoId: "v1", mediaKey: "k1" };
+      void writer.save(target, 18_000);
+      void writer.save(target, 19_000);
+      void writer.save(target, 3500);
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+      const reopened = writer.waitFor(target.videoId);
+      first.resolve(jsonResponse({}));
+      await reopened;
+      expect(fetchImpl).toHaveBeenCalledTimes(2);
+      expect(fetchImpl).toHaveBeenLastCalledWith("/api/videos/v1", expect.objectContaining({
+        method: "PUT", keepalive: true, body: JSON.stringify({ last_played_ms: 3500, playback_media_key: "k1" }),
+      }));
+      expect(saved).toHaveBeenLastCalledWith(target, 3500);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
 describe("VideoPlayer event stream + unmount symmetry (P13)", () => {
   it("maps media events to the playback readback", async () => {
     const stub = mediaStub as MediaStubEnv;

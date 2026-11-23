@@ -44,6 +44,7 @@ const props = defineProps({
   playerId: { type: String, default: "videoPlayer" },
   media: { type: Object as PropType<PlayerMedia | null>, default: null },
   lastPlayedMs: { type: Number, default: 0 },
+  savePlaybackPosition: { type: Function as PropType<SavePlaybackPosition | null>, default: null },
   resolveResume: { type: Function as PropType<ResumeLookup | null>, default: null },
   onResumeApplied: { type: Function as PropType<((playerId: string, sourceHash: string) => void) | null>, default: null },
   updateNotice: { type: Object as PropType<UnavailableNoticer | null>, default: null },
@@ -269,6 +270,7 @@ defineExpose({
         :player-id="playerId"
         :media="media"
         :last-played-ms="lastPlayedMs"
+        :save-playback-position="savePlaybackPosition"
         :resolve-resume="resolveResume"
         :on-resume-applied="onResumeApplied"
         :update-notice="updateNotice"

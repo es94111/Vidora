@@ -42,6 +42,7 @@ import { formatDuration, formatFileSize } from "../core/format";
 import { playbackCompleted } from "../core/state";
 import { parseJsonValue, safeGet, safeSet, windowStorage, type KeyValueStore } from "../core/storage";
 import { isRecord, readBoolean } from "../core/validate";
+import "../../../src/playback-progress";
 
 /** Legacy key + payload shape (app.ts:4410-4433). Whitelisted preference only. */
 export const LIBRARY_SELECTION_KEY = "vidora:library-selection";
@@ -164,6 +165,12 @@ export const useLibraryStore = defineStore("library", () => {
   let client: WorkspaceLibraryClient | null = null;
   let confirmFn: (message: string) => boolean = (message) => window.confirm(message);
   let storage: KeyValueStore | null | undefined;
+  const playbackProgress = window.VidoraPlaybackProgress.createWriter(({ videoId, mediaKey }, position) => {
+    const video = currentVideo.value;
+    if (video?.id === videoId && video.mediaKey === mediaKey) video.lastPlayedMs = position;
+    const listed = videos.value.find((item) => item.id === videoId && item.mediaKey === mediaKey);
+    if (listed) listed.lastPlayedMs = position;
+  });
 
   function api(): WorkspaceLibraryClient {
     return (client ??= createWorkspaceClient());
@@ -288,7 +295,7 @@ export const useLibraryStore = defineStore("library", () => {
     preferredId: string | null | undefined = currentVideo.value?.id,
     options: { saveProgress?: boolean } = {},
   ): Promise<void> {
-    void options.saveProgress; // legacy persistPlaybackProgress() is player-owned (P4 resume envelope)
+    void options.saveProgress; // The player checkpoints when its media actually changes.
     const generation = ++refreshGeneration;
     const openSnapshot = openGeneration;
     refreshAbort?.abort();
@@ -378,6 +385,11 @@ export const useLibraryStore = defineStore("library", () => {
     showVideoInAddressBar(videoId); // immediate feedback (app.ts:2019-2021)
     let video: VideoDetailInfo;
     try {
+      const saving = playbackProgress.waitFor(videoId);
+      if (saving) {
+        await saving;
+        if (generation !== openGeneration) return;
+      }
       video = await api().getVideo(videoId, controller.signal);
     } catch (cause) {
       if (generation === openGeneration && !isCancelled(cause)) {
@@ -800,6 +812,7 @@ export const useLibraryStore = defineStore("library", () => {
     // actions
     refresh: runRefresh,
     openVideo,
+    savePlaybackPosition: playbackProgress.save,
     clearCurrentVideo,
     openFromHash,
     handleHashChange,

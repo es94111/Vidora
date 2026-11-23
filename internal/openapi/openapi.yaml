@@ -5378,7 +5378,7 @@ paths:
     put:
       operationId: updateVideo
       summary: 更新影片
-      description: 更新影片屬性（標題、資料夾、語言偏好等）。
+      description: 更新影片屬性（標題、資料夾、語言偏好、播放進度等）。單獨儲存播放進度時，可同時附上目前的 playback_media_key，檔案已替換時回傳 409。
       tags: [library]
       x-vidora-auth-level: session
       parameters:
@@ -5387,7 +5387,12 @@ paths:
         required: true
         content:
           application/json:
-            schema: { type: object, description: 欲更新的欄位。 }
+            schema:
+              type: object
+              description: 欲更新的欄位。使用 playback_media_key 時，請求僅包含它與 last_played_ms。
+              properties:
+                last_played_ms: { type: integer, minimum: 0, description: 播放位置（毫秒）。 }
+                playback_media_key: { type: string, minLength: 1, description: 記錄進度時使用的影片檔案識別碼。 }
       responses:
         "200":
           description: 已更新
@@ -5398,6 +5403,7 @@ paths:
                 required: [video]
                 properties:
                   video: { type: object, description: 影片資料。 }
+        "409": { $ref: "#/components/responses/Error" }
         "4XX":
           $ref: "#/components/responses/Error"
         default:

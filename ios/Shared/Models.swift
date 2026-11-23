@@ -287,6 +287,7 @@ struct TranslationCue: Decodable, Sendable, Identifiable, Hashable {
 
 struct Playback: Decodable, Sendable, Equatable {
     let state: String?
+    let sourceId: String?
     /// The playback copy's URL. The name is historical: from server 1.91.0 it
     /// points at an H.264/AAC MP4 copy, which every iPhone plays.
     let webmUrl: String?
@@ -317,6 +318,7 @@ struct VideoDetail: Decodable, Sendable {
     let hasMedia: Bool
     let mediaKey: String?
     let durationMs: Int?
+    let lastPlayedMs: Int
     let sourceUrl: String?
     let folderId: String?
     let segments: [Segment]
@@ -324,7 +326,7 @@ struct VideoDetail: Decodable, Sendable {
     let playback: Playback?
 
     private enum CodingKeys: String, CodingKey {
-        case id, title, translatedTitle, hasMedia, mediaKey, durationMs, sourceUrl, folderId, segments, translationCues, playback
+        case id, title, translatedTitle, hasMedia, mediaKey, durationMs, lastPlayedMs, sourceUrl, folderId, segments, translationCues, playback
     }
 
     init(from decoder: Decoder) throws {
@@ -335,6 +337,7 @@ struct VideoDetail: Decodable, Sendable {
         hasMedia = (try? container.decodeIfPresent(Bool.self, forKey: .hasMedia)) ?? false
         mediaKey = try? container.decodeIfPresent(String.self, forKey: .mediaKey)
         durationMs = container.flexibleInt(.durationMs)
+        lastPlayedMs = max(0, container.flexibleInt(.lastPlayedMs) ?? 0)
         sourceUrl = try? container.decodeIfPresent(String.self, forKey: .sourceUrl)
         folderId = container.flexibleString(.folderId)
         segments = ((try? container.decodeIfPresent([Segment].self, forKey: .segments)) ?? nil) ?? []

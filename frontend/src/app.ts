@@ -685,7 +685,6 @@ interface AppState {
   session: AppSession;
   toastTimer: number | null;
   saveTimer: number | null;
-  progressTimer: number | null;
   currentJob: AppJob | null;
   jobPolling: boolean;
   refreshedJobIds: Set<string>;
@@ -749,7 +748,7 @@ const state: AppState = {
   tags: [], libraryTotal: 0, refreshToken: 0, videoOpenToken: 0, searchTimer: null,
   selectedVideoIds: new Set(), folderOrder: [], folderOrderRevision: null, folderOrderFolderId: null,
   moveUndos: [], libraryMutating: false, draggedVideoId: null,
-  config: {}, session: {}, toastTimer: null, saveTimer: null, progressTimer: null,
+  config: {}, session: {}, toastTimer: null, saveTimer: null,
   currentJob: null, jobPolling: false, refreshedJobIds: new Set(), openedTranslationPreviewIds: new Set(),
   translationPreview: null, translationPreviewOpener: null,
   jobs: [], jobCenterTimer: null, jobBadgeTimer: null, elapsedTimer: null, folderDialogId: null,
@@ -773,6 +772,17 @@ const state: AppState = {
 };
 const libraryVideoButtons = new Map<string, HTMLButtonElement>();
 const watchActivity = window.VidoraWatch.create({ player: $<HTMLVideoElement>("#videoPlayer") });
+const progressWriter = window.VidoraPlaybackProgress.createWriter(({ videoId, mediaKey }, position) => {
+  const video = state.video;
+  if (video?.id === videoId && video.media_key === mediaKey) video.last_played_ms = position;
+  const listed = state.videos.find((item) => item.id === videoId && item.media_key === mediaKey);
+  if (listed) {
+    listed.last_played_ms = position;
+    const details = libraryVideoButtons.get(videoId)?.querySelector<HTMLSpanElement>(".nav-video-details");
+    if (details) renderVideoNavDetails(listed, details);
+  }
+});
+const playbackProgress = window.VidoraPlaybackProgress.track($<HTMLVideoElement>("#videoPlayer"), progressWriter.save);
 
 const AI_KEY_HINT = "請先設定 AI 服務金鑰（VIDORA_CHAT_API_KEY 或 OPENAI_API_KEY）";
 const TRANSCRIPTION_KEY_HINT = "請先設定轉錄服務金鑰（VIDORA_TRANSCRIPTION_API_KEY 或 OPENAI_API_KEY）";
@@ -1252,7 +1262,7 @@ async function fetchLibraryVideos(params: URLSearchParams) {
 }
 
 async function refreshVideos(preferredId: string | null | undefined = state.video?.id, options: { saveProgress?: boolean } = {}) {
-  if (options.saveProgress !== false) persistPlaybackProgress();
+  if (options.saveProgress !== false) playbackProgress.flush();
   const token = ++state.refreshToken;
   const openToken = state.videoOpenToken;
   const [activeFolderPayload, archivedFolderPayload, videoPayload, undoPayload] = await Promise.all([
@@ -1294,6 +1304,7 @@ async function refreshVideos(preferredId: string | null | undefined = state.vide
   if (nextId) {
     await openVideo(nextId);
   } else {
+    playbackProgress.setTarget(null);
     watchActivity.setSource(null);
     if (state.activeGenerationId) void stopGeneration();
     state.videoOpenToken += 1;
@@ -1726,6 +1737,24 @@ function playbackCompleted(positionMs: number | null | undefined, durationMs: nu
     position >= duration - 1500;
 }
 
+function renderVideoNavDetails(video: AppVideo, details: HTMLSpanElement) {
+  const extension = video.filename?.includes(".") ? video.filename.split(".").pop()!.toUpperCase() : "";
+  const completed = playbackCompleted(video.last_played_ms, video.duration_ms);
+  const lastPlayed = completed ? "✓ 已看完"
+    : video.last_played_ms > 0 ? `上次 ${formatTime(video.last_played_ms)}` : formatFileSize(video.media_size_bytes);
+  const tags = videoTags(video);
+  const tagHint = tags.length ? `#${tags.slice(0, 2).join(" #")}${tags.length > 2 ? ` +${tags.length - 2}` : ""}` : "";
+  details.textContent = `${video.favorite ? "★ · " : ""}${lastPlayed}${extension ? ` · ${extension}` : ""}${tagHint ? ` · ${tagHint}` : ""}`;
+  details.title = [
+    formatDuration(video.duration_ms),
+    formatFileSize(video.media_size_bytes),
+    video.last_played_ms > 0
+      ? (completed ? `已看完（上次播放 ${formatTime(video.last_played_ms)}）` : `上次播放 ${formatTime(video.last_played_ms)}`)
+      : "",
+    tags.length ? `標籤：${tags.join("、")}` : "",
+  ].filter(Boolean).join(" · ");
+}
+
 function renderVideoNav() {
   const nav = $("#videoList");
   nav.replaceChildren();
@@ -1751,21 +1780,7 @@ function renderVideoNav() {
       : video.title;
     const details = document.createElement("span");
     details.className = "nav-video-details";
-    const extension = video.filename?.includes(".") ? video.filename.split(".").pop()!.toUpperCase() : "";
-    const completed = playbackCompleted(video.last_played_ms, video.duration_ms);
-    const lastPlayed = completed ? "✓ 已看完"
-      : video.last_played_ms > 0 ? `上次 ${formatTime(video.last_played_ms)}` : formatFileSize(video.media_size_bytes);
-    const tags = videoTags(video);
-    const tagHint = tags.length ? `#${tags.slice(0, 2).join(" #")}${tags.length > 2 ? ` +${tags.length - 2}` : ""}` : "";
-    details.textContent = `${video.favorite ? "★ · " : ""}${lastPlayed}${extension ? ` · ${extension}` : ""}${tagHint ? ` · ${tagHint}` : ""}`;
-    details.title = [
-      formatDuration(video.duration_ms),
-      formatFileSize(video.media_size_bytes),
-      video.last_played_ms > 0
-        ? (completed ? `已看完（上次播放 ${formatTime(video.last_played_ms)}）` : `上次播放 ${formatTime(video.last_played_ms)}`)
-        : "",
-      tags.length ? `標籤：${tags.join("、")}` : "",
-    ].filter(Boolean).join(" · ");
+    renderVideoNavDetails(video, details);
     button.append(thumb, title, details);
     button.addEventListener("click", () => openVideo(video.id).catch((error: unknown) => notify((error as Error).message)));
     const row = document.createElement("div");
@@ -1873,6 +1888,7 @@ interface AppVideoPlaybackContext {
   scope: number;
   timer: number | null;
   restore: (() => void) | null;
+  pendingPosition: { time: number; rate: number; paused: boolean } | null;
   webm: boolean;
   disabled: boolean;
   onCanPlay?: () => void;
@@ -1914,9 +1930,12 @@ function playbackNotice(text: string) {
 
 function configureVideoPlayback(video: AppVideo) {
   const player = $<HTMLVideoElement>("#videoPlayer");
+  playbackProgress.setTarget(video.media_key ? { videoId: video.id, mediaKey: video.media_key } : null);
   videoStoryboard = video.playback?.storyboard || null;
   watchActivity.setSource(state.session?.authenticated ? video.id : null, `/api/videos/${encodeURIComponent(video.id)}/watch`);
   const info = video.playback;
+  const previous = videoPlayback;
+  const sameMedia = previous?.videoId === video.id && previous.mediaKey === video.media_key;
   clearVideoPlayback();
   playbackNotice("");
   const original = info?.original_url || `/media/${video.id}?v=${encodeURIComponent(video.media_key)}`;
@@ -1924,30 +1943,38 @@ function configureVideoPlayback(video: AppVideo) {
   if (info) player.dataset.playbackSource = new URL(info.webm_url, window.location.href).href;
   const context: AppVideoPlaybackContext = {
     videoId: video.id, mediaKey: video.media_key, sourceId: info?.source_id,
-    scope: state.videoOpenToken, timer: null, restore: null, webm: false, disabled: false,
+    scope: state.videoOpenToken, timer: null, restore: null, pendingPosition: sameMedia ? previous.pendingPosition : null,
+    webm: false, disabled: false,
   };
   videoPlayback = context;
   const current = () => videoPlayback === context && context.scope === state.videoOpenToken &&
     state.video?.id === video.id && state.video?.media_key === video.media_key;
   context.onCanPlay = () => { if (current()) playbackNotice(""); };
+  const restoreOnMetadata = (url: string, saved: NonNullable<AppVideoPlaybackContext["pendingPosition"]>) => {
+    player.dataset.resumeApplied = video.id;
+    context.pendingPosition = saved;
+    context.restore = () => {
+      if (!current() || player.src !== new URL(url, window.location.href).href) return;
+      player.currentTime = Number.isFinite(player.duration) ? Math.min(saved.time, Math.max(0, player.duration - 0.1)) : saved.time;
+      playbackProgress.ready();
+      player.playbackRate = saved.rate;
+      if (!saved.paused) player.play().catch(() => {});
+      context.restore = null;
+      context.pendingPosition = null;
+    };
+    player.addEventListener("loadedmetadata", context.restore, { once: true });
+  };
   const switchSource = (url: string, webm: boolean, preserve = false) => {
     if (!current()) return;
+    playbackProgress.loading();
     if (context.restore) player.removeEventListener("loadedmetadata", context.restore);
-    const position = Number(player.currentTime) || 0;
-    const rate = player.playbackRate;
-    const paused = player.paused;
-    const restorePosition = preserve && (player.readyState >= 1 || position > 0);
+    const time = Number(player.currentTime) || 0;
+    const pending = preserve ? context.pendingPosition : null;
+    context.restore = null;
+    context.pendingPosition = null;
     context.webm = webm;
-    if (restorePosition) {
-      player.dataset.resumeApplied = video.id;
-      context.restore = () => {
-        if (!current() || player.src !== new URL(url, window.location.href).href) return;
-        player.currentTime = Number.isFinite(player.duration) ? Math.min(position, Math.max(0, player.duration - 0.1)) : position;
-        player.playbackRate = rate;
-        if (!paused) player.play().catch(() => {});
-        context.restore = null;
-      };
-      player.addEventListener("loadedmetadata", context.restore, { once: true });
+    if (pending || (preserve && (player.readyState >= 1 || time > 0))) {
+      restoreOnMetadata(url, pending ?? { time, rate: player.playbackRate, paused: player.paused });
     }
     player.src = url;
     player.load();
@@ -1972,13 +1999,15 @@ function configureVideoPlayback(video: AppVideo) {
   };
   player.addEventListener("error", context.onError);
   player.addEventListener("canplay", context.onCanPlay);
-  if (player.dataset.mediaKey !== video.media_key) player.dataset.resumeApplied = "";
+  if (!sameMedia) player.dataset.resumeApplied = "";
   const ready = supported && info!.state === "ready";
   const url = ready ? info!.webm_url : original;
-  if (player.dataset.mediaKey !== video.media_key || player.getAttribute("src") !== url) {
-    switchSource(url, ready, player.dataset.mediaKey === video.media_key);
+  if (!sameMedia || player.getAttribute("src") !== url) {
+    switchSource(url, ready, sameMedia);
+  } else {
+    context.webm = ready;
+    if (context.pendingPosition) restoreOnMetadata(url, context.pendingPosition);
   }
-  else context.webm = ready;
   player.dataset.mediaKey = video.media_key;
   if (!supported || ready) return;
   const poll = async () => {
@@ -2019,7 +2048,7 @@ async function openVideo(videoId: string) {
   // page back to a video the viewer already left.
   const token = ++state.videoOpenToken;
   const previousVideoId = state.video?.id || "";
-  if (previousVideoId && previousVideoId !== videoId) persistPlaybackProgress();
+  if (previousVideoId && previousVideoId !== videoId) playbackProgress.flush();
   // Stopping generation clears the panel first; the cancel call must not delay
   // the switch itself.
   if (state.activeGenerationId && previousVideoId !== videoId) void stopGeneration();
@@ -2031,6 +2060,11 @@ async function openVideo(videoId: string) {
   highlightLibraryVideo(videoId);
   let payload: AppVideoResponse;
   try {
+    const saving = progressWriter.waitFor(videoId);
+    if (saving) {
+      await saving;
+      if (token !== state.videoOpenToken) return;
+    }
     payload = await request<AppVideoResponse>(`/api/videos/${videoId}`);
   } catch (error: unknown) {
     if (token === state.videoOpenToken) {
@@ -2133,6 +2167,7 @@ async function openVideo(videoId: string) {
     player.hidden = false;
     $<HTMLDivElement>("#playerPlaceholder").hidden = true;
   } else {
+    playbackProgress.setTarget(null);
     watchActivity.setSource(null);
     clearVideoPlayback();
     playbackNotice("");
@@ -5769,28 +5804,6 @@ async function toggleFavorite() {
   } catch { /* The shared updater reports the error. */ }
 }
 
-function schedulePlaybackProgress() {
-  if (!state.video || $<HTMLVideoElement>("#videoPlayer").hidden) return;
-  clearTimeout(state.progressTimer!);
-  state.progressTimer = setTimeout(() => {
-    persistPlaybackProgress();
-  }, 1400);
-}
-
-function persistPlaybackProgress() {
-  clearTimeout(state.progressTimer!);
-  const videoId = state.video?.id;
-  const player = $<HTMLVideoElement>("#videoPlayer");
-  if (!videoId || player.hidden) return;
-  const milliseconds = Math.max(0, Math.floor(player.currentTime * 1000));
-  if (Math.abs(milliseconds - Number(state.video!.last_played_ms || 0)) < 1000) return;
-  state.video!.last_played_ms = milliseconds;
-  request(`/api/videos/${videoId}`, {
-      method: "PUT", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ last_played_ms: milliseconds }),
-    }).then(() => renderVideoNav()).catch(() => {});
-}
-
 function cycleCaptionMode() {
   const modes = ["none", "translated", "bilingual"];
   const select = $<HTMLSelectElement>("#captionModeSelect");
@@ -6150,23 +6163,22 @@ function wireEvents() {
   $<HTMLButtonElement>("#processVideoButton").addEventListener("click", startVideoProcessing);
   $<HTMLButtonElement>("#translateButton").addEventListener("click", runTranslation);
   $<HTMLInputElement>("#transcriptSearch").addEventListener("input", debounced(renderTranscript, 200));
-  $<HTMLVideoElement>("#videoPlayer").addEventListener("timeupdate", () => {
-    updateAskTimeBadge();
-    schedulePlaybackProgress();
-  });
-  $<HTMLVideoElement>("#videoPlayer").addEventListener("pause", schedulePlaybackProgress);
+  $<HTMLVideoElement>("#videoPlayer").addEventListener("timeupdate", updateAskTimeBadge);
   $<HTMLVideoElement>("#videoPlayer").addEventListener("loadedmetadata", async (event) => {
-    if (!state.video || !Number.isFinite((event.target as HTMLVideoElement).duration)) return;
-    const durationMs = Math.round((event.target as HTMLVideoElement).duration * 1000);
-    const videoId = state.video.id;
+    const player = event.target as HTMLVideoElement;
+    if (!state.video || !Number.isFinite(player.duration)) return;
+    const durationMs = Math.round(player.duration * 1000);
+    const { id: videoId, media_key: mediaKey } = state.video;
+    const source = player.src;
     applySettings();
-    const updateResume = window.VidoraUpdates ? await window.VidoraUpdates.restorePlayer(event.target as HTMLVideoElement) : false;
-    if (state.video?.id !== videoId) return;
-    if ((event.target as HTMLVideoElement).dataset.resumeApplied !== videoId) {
-      (event.target as HTMLVideoElement).dataset.resumeApplied = videoId;
+    const updateResume = window.VidoraUpdates ? await window.VidoraUpdates.restorePlayer(player) : false;
+    if (state.video?.id !== videoId || state.video.media_key !== mediaKey || player.src !== source) return;
+    if (player.dataset.resumeApplied !== videoId) {
+      player.dataset.resumeApplied = videoId;
       const resumeMs = Number(state.video.last_played_ms || 0);
-      if (!updateResume && resumeMs > 0 && resumeMs < durationMs - 1000) (event.target as HTMLVideoElement).currentTime = resumeMs / 1000;
+      if (!updateResume && resumeMs > 0 && resumeMs < durationMs - 1000) player.currentTime = resumeMs / 1000;
     }
+    if (!videoPlayback?.restore) playbackProgress.ready();
     updateAskTimeBadge();
     if (Math.abs(durationMs - (state.video.duration_ms || 0)) < 100) return;
     state.video.duration_ms = durationMs;

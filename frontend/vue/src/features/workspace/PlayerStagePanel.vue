@@ -221,6 +221,7 @@ defineExpose({ releaseMedia });
       player-id="videoPlayer"
       :media="media"
       :last-played-ms="lastPlayedMs"
+      :save-playback-position="store.savePlaybackPosition"
       :watch-target="watchTarget"
       :captions-data="captionsProvider"
       :captions-schema="schemaProvider"

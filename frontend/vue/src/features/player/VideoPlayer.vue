@@ -26,6 +26,7 @@
  *   never renders background-processing or retention copy of any kind.
  */
 import { onBeforeUnmount, onMounted, ref, watch, type PropType } from "vue";
+import "../../../../src/playback-progress";
 import {
   advanceSourceGeneration,
   classifyMediaErrorCode,
@@ -71,6 +72,7 @@ const props = defineProps({
   media: { type: Object as PropType<PlayerMedia | null>, default: null },
   /** Server `last_played_ms` fallback for the resume sequence (app.ts:6093). */
   lastPlayedMs: { type: Number, default: 0 },
+  savePlaybackPosition: { type: Function as PropType<SavePlaybackPosition | null>, default: null },
   resolveResume: { type: Function as PropType<ResumeLookup | null>, default: null },
   /** Called only after a resume was actually applied — the consume-after-apply
    * counterpart of the non-destructive lookup (legacy update-notice.ts:145-151). */
@@ -113,6 +115,7 @@ let pollTimer: ReturnType<typeof setTimeout> | undefined;
 let pollAbort: AbortController | null = null;
 let disposed = false;
 let reconnectTimer: ReturnType<typeof setInterval> | undefined;
+let progress: PlaybackProgressTracker | null = null;
 
 function setNotice(text: string): void {
   noticeText.value = text;
@@ -169,10 +172,12 @@ function switchSource(url: string, active: ActiveFormat, preserve: boolean): voi
   stopReconnectRetry();
   const player = videoEl.value;
   if (!player) return;
-  const position = Number(player.currentTime) || 0;
-  const rate = player.playbackRate;
-  const paused = player.paused;
-  const doRestore = preservesPositionOnSwitch(preserve, player.readyState >= 1, position);
+  const pending = preserve ? restoreOnce : null;
+  const position = pending?.position ?? (Number(player.currentTime) || 0);
+  const rate = pending?.rate ?? player.playbackRate;
+  const paused = pending?.paused ?? player.paused;
+  const doRestore = pending !== null || preservesPositionOnSwitch(preserve, player.readyState >= 1, position);
+  progress?.loading();
   activeFormat.value = active;
   if (doRestore) {
     // app.ts:1936-1937: a preserved switch counts as "resume handled" so the
@@ -190,10 +195,12 @@ function switchSource(url: string, active: ActiveFormat, preserve: boolean): voi
 function applyMedia(media: PlayerMedia | null, previous: PlayerMedia | null): void {
   const player = videoEl.value;
   if (!player) return;
+  const sameMedia = sameMediaIdentity(previous, media);
+  progress?.setTarget(media);
   generation.value = advanceSourceGeneration(generation.value);
   stopPoll();
   stopReconnectRetry();
-  restoreOnce = null;
+  restoreOnce = sameMedia && restoreOnce ? { ...restoreOnce, generation: generation.value } : null;
   currentMedia = media;
   if (!media) {
     delete player.dataset.playbackSource;
@@ -209,7 +216,6 @@ function applyMedia(media: PlayerMedia | null, previous: PlayerMedia | null): vo
     return;
   }
   const descriptor = toDescriptor(media);
-  const sameMedia = sameMediaIdentity(previous, media);
   if (!sameMedia) resumeHandled = false;
   if (descriptor) {
     // Identity anchor (update-notice.ts:108-115): the WebM URL identifies the
@@ -316,7 +322,7 @@ function startReconnectRetry(): void {
       return;
     }
     const url = target.getAttribute("src");
-    if (url) {
+    if (url && restoreOnce?.url !== url) {
       resumeHandled = true;
       restoreOnce = {
         url,
@@ -326,6 +332,7 @@ function startReconnectRetry(): void {
         paused: target.paused,
       };
     }
+    progress?.loading();
     target.load();
   }, RECONNECT_RETRY_MS);
 }
@@ -338,6 +345,7 @@ async function onLoadedMetadata(): Promise<void> {
   const player = videoEl.value;
   if (!player) return;
   const captured = generation.value;
+  const source = player.getAttribute("src");
   const duration = Number(player.duration);
   if (Number.isFinite(duration)) emit("duration", Math.round(duration * 1000));
   const pending = restoreOnce;
@@ -346,14 +354,21 @@ async function onLoadedMetadata(): Promise<void> {
     // the paused flag; play() may be policy-rejected and must stay caught (G23).
     restoreOnce = null;
     player.currentTime = clampSourceSwitchPosition(pending.position, duration);
+    progress?.ready();
     player.playbackRate = pending.rate;
     if (!pending.paused) player.play().catch(() => undefined);
     return;
   }
   restoreOnce = null;
-  if (resumeHandled) return;
+  if (resumeHandled) {
+    progress?.ready();
+    return;
+  }
   resumeHandled = true;
   await applyResume(player, captured, duration);
+  if (!disposed && isLiveGeneration(generation.value, captured) && player.getAttribute("src") === source) {
+    progress?.ready();
+  }
 }
 
 async function applyResume(player: HTMLVideoElement, captured: SourceGeneration, durationSeconds: number): Promise<void> {
@@ -469,10 +484,14 @@ watch(
 );
 
 onMounted(() => {
+  if (videoEl.value && props.savePlaybackPosition) {
+    progress = window.VidoraPlaybackProgress.track(videoEl.value, props.savePlaybackPosition);
+  }
   applyMedia(props.media, null);
 });
 
 onBeforeUnmount(() => {
+  progress?.destroy();
   disposed = true;
   stopPoll();
   stopReconnectRetry();

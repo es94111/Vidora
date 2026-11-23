@@ -1,6 +1,116 @@
+import AVFoundation
 import Foundation
 import Testing
+import UIKit
 @testable import Vidora
+
+@MainActor
+struct PlaybackProgressTests {
+    @Test func savesChangedPositionsAndSupportsSeekingBackToZero() async {
+        var saved: [Int] = []
+        let progress = PlaybackProgressSession { position in
+            saved.append(position)
+            return Task { .saved }
+        }
+
+        progress.update(position: nil, checkpoint: true)
+        #expect(saved.isEmpty)
+        progress.update(position: 12000, checkpoint: false)
+        #expect(saved.isEmpty)
+        await progress.flush()?.value
+        progress.update(position: 0, checkpoint: true)
+        await progress.flush()?.value
+        progress.update(position: nil, checkpoint: true)
+        #expect(saved == [12000, 0])
+    }
+
+    @Test func webKitResumesPausedAndReportsAUserSeekButNotARestore() async throws {
+        let source = try await sampleVideo()
+        let client = APIClient(baseURL: URL(string: "http://127.0.0.1")!, sessionToken: nil)
+        let player = PlayerController()
+        let scene = try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let host = UIViewController()
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = host
+        player.webView.frame = host.view.bounds
+        player.webView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        host.view.addSubview(player.webView)
+        window.isHidden = false
+        defer { window.isHidden = true }
+        var positions: [Int] = []
+        player.onProgress = { position, _ in
+            if let position { positions.append(position) }
+        }
+
+        // Open before the page is ready, as VideoModel does after loading HTML.
+        player.play(sources: [source], startMs: 1200)
+        await player.load(client: client, token: nil)
+        do {
+            try await waitFor("Resume state \(player.state), position \(player.currentMs), duration \(player.durationMs)") {
+                player.state == .ready && abs(player.currentMs - 1200) < 100
+            }
+        } catch {
+            let mediaState = try? await player.webView.callAsyncJavaScript("""
+                const video = document.querySelector('video');
+                return JSON.stringify({ srcLength: video?.src.length, ready: video?.readyState,
+                network: video?.networkState, error: video?.error?.message, page: !!window.vidoraPlayer });
+                """, arguments: [:], in: nil, contentWorld: .page)
+            Issue.record("WebKit media: \(mediaState ?? "unavailable")")
+            throw error
+        }
+        #expect(!player.isPlaying)
+        #expect(positions.isEmpty)
+
+        player.seek(to: 0, play: false)
+        try await waitFor("User seek reported \(positions)") { positions.last == 0 }
+        player.play(sources: [source], startMs: player.durationMs)
+        try await waitFor("Replay state \(player.state), position \(player.currentMs)") {
+            player.state == .ready && player.currentMs == 0
+        }
+        #expect(!player.isPlaying)
+        #expect(positions == [0])
+    }
+
+    private func waitFor(_ reason: @autoclosure () -> String, _ ready: () -> Bool) async throws {
+        for _ in 0..<100 {
+            if ready() { return }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        try #require(ready(), Comment(rawValue: reason()))
+    }
+
+    private func sampleVideo() async throws -> URL {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".mp4")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let writer = try AVAssetWriter(outputURL: file, fileType: .mp4)
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 64, AVVideoHeightKey: 64,
+        ])
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferWidthKey as String: 64, kCVPixelBufferHeightKey as String: 64,
+        ])
+        writer.add(input)
+        try #require(writer.startWriting())
+        writer.startSession(atSourceTime: .zero)
+        let pool = try #require(adaptor.pixelBufferPool)
+        var buffer: CVPixelBuffer?
+        CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer)
+        let frame = try #require(buffer)
+        CVPixelBufferLockBaseAddress(frame, [])
+        if let address = CVPixelBufferGetBaseAddress(frame) { memset(address, 0, CVPixelBufferGetDataSize(frame)) }
+        CVPixelBufferUnlockBaseAddress(frame, [])
+        for index in 0..<24 {
+            try await waitFor("Sample video writer ready for frame \(index)") { input.isReadyForMoreMediaData }
+            try #require(adaptor.append(frame, withPresentationTime: CMTime(value: Int64(index), timescale: 6)))
+        }
+        input.markAsFinished()
+        await writer.finishWriting()
+        try #require(writer.status == .completed)
+        let video = try Data(contentsOf: file).base64EncodedString()
+        return try #require(URL(string: "data:video/mp4;base64," + video))
+    }
+}
 
 struct PlaybackPlanTests {
     private let client = APIClient(baseURL: URL(string: "https://tt.shao.one")!, sessionToken: nil)

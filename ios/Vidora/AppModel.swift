@@ -22,6 +22,7 @@ final class AppModel {
     private(set) var serverVersion: String?
     private(set) var languages: [Language] = []
     private(set) var client: APIClient
+    let playbackProgress = PlaybackProgressWriter()
     private(set) var isSigningIn = false
     var signInError: String?
 

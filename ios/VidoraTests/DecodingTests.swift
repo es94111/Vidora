@@ -25,7 +25,7 @@ struct DecodingTests {
     @Test func decodesAVideoWithIntegerIdsAndPlayback() throws {
         let response = try decode(VideoDetailResponse.self, """
         {"video":{"id":"3f9b1c2e-0000-4000-8000-000000000001","title":"Final Presentation","translated_title":"期末簡報","has_media":true,
-         "media_key":"owner/a.mp4","duration_ms":61000,
+         "media_key":"owner/a.mp4","duration_ms":61000,"last_played_ms":23010,
          "segments":[{"id":12,"start_ms":0,"end_ms":1500,"source_text":"Hello","translated_text":"你好","speaker":null}],
          "translation_cues":[{"id":3,"start_ms":0,"end_ms":1500,"text":"你好","source_segment_ids":[12]}],
          "playback":{"state":"ready","webm_url":"/media/x/playback/abc.webm","original_url":"/media/x?v=k","retry_after":0},
@@ -34,6 +34,7 @@ struct DecodingTests {
         let video = response.video
         #expect(video.displayTitle == "期末簡報")
         #expect(video.title == "Final Presentation")
+        #expect(video.lastPlayedMs == 23010)
         #expect(video.segments.first?.id == "12")
         #expect(video.segments.first?.translatedText == "你好")
         #expect(video.translationCues.first?.sourceSegmentIds == ["12"])
@@ -57,7 +58,16 @@ struct DecodingTests {
         let response = try decode(VideoDetailResponse.self, #"{"video":{"id":"abc","title":"","has_media":false,"playback":null}}"#)
         #expect(response.video.segments.isEmpty)
         #expect(response.video.playback == nil)
+        #expect(response.video.lastPlayedMs == 0)
         #expect(response.video.displayTitle == "未命名影片")
+    }
+
+    @Test func encodesThePositionWithItsFileKey() throws {
+        let payload = PlaybackPositionRequest(lastPlayedMs: 0, playbackMediaKey: "owner/a.mp4")
+        let data = try APIClient.encoder.encode(payload)
+        let body = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(body["last_played_ms"] as? Int == 0)
+        #expect(body["playback_media_key"] as? String == "owner/a.mp4")
     }
 
     @Test func readsTheTranslationPreviewIdFromTheJobCheckpoint() throws {

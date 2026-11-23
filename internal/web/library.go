@@ -435,6 +435,23 @@ func (s *Server) apiUpdateVideo(w http.ResponseWriter, r *http.Request, videoID 
 	if !ok {
 		return
 	}
+	if rawKey, guarded := body["playback_media_key"]; guarded {
+		key, validKey := rawKey.(string)
+		position, validPosition := integerValue(body["last_played_ms"])
+		if !validKey || key == "" || !validPosition || position < 0 || len(body) != 2 {
+			s.writeError(w, http.StatusBadRequest, "播放進度需要目前的影片檔案與有效的播放時間。")
+			return
+		}
+		updated, err := s.store.UpdateVideo(r.Context(), videoID, map[string]any{
+			"last_played_ms": position, "playback_media_key": key,
+		}, &owner)
+		if err != nil {
+			s.storeFailure(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"video": updated})
+		return
+	}
 	if settings, ok := body["settings"].(map[string]any); ok {
 		video, err = s.store.UpdateSettings(r.Context(), videoID, settings, &owner)
 		if err != nil {

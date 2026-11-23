@@ -208,6 +208,7 @@ function fixture(kind: StreamingTestKind, supported = true): StreamingTestFixtur
     $: (id: string) => id === "#videoPlayer" ? player : nodes.get(id.replace(/^#/, "")),
     state, video: player, base: "/s/token/", active: true, generation: 1, selectedVideo: null, folderMode: true,
     watchActivity: { setSource(...args: StreamingTestWatchArgs) { watchSources.push(args); } },
+    playbackProgress: { setTarget() {}, loading() {}, ready() {} },
     progressReady: true, progressSaveTimer: null, progressRestore: null,
     setTimeout: (fn: StreamingTestTimerCallback, delay: number | undefined) => { const id = ++timerId; timers.set(id, { fn, delay }); return id; },
     clearTimeout: (id: number) => timers.delete(id),
@@ -310,6 +311,20 @@ let cases = 0;
   f.context.folderMode = false;
   f.configure(f.data());
   assert.deepEqual(f.watchSources.at(-1), ["first", "/s/token/watch"], "single shares report to the current grant, never the video's owner endpoint");
+  f.cleanup(); cases += 1;
+}
+{
+  const f = fixture("private");
+  f.configure(f.data("first", "ready"));
+  f.player.readyState = 1;
+  f.player.currentTime = 27;
+  await f.player.emit("error");
+  f.player.readyState = 0;
+  f.player.currentTime = 0;
+  f.configure(f.data("first", "failed"));
+  f.player.readyState = 1;
+  await f.player.emit("loadedmetadata");
+  assert.equal(f.player.currentTime, 27, "Refreshing the same file during fallback should keep its pending playhead");
   f.cleanup(); cases += 1;
 }
 for (const kind of ["private", "share"] as const) {
