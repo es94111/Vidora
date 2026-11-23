@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 )
 
@@ -42,27 +43,16 @@ const jobStageReady = `NOT EXISTS (
 	SELECT 1 FROM job_stage_queue AS ticket WHERE ticket.job_id = processing_jobs.id
 	AND EXISTS (` + earlierStageTicket + `))`
 
-// The first stage is already ready for standalone jobs, uploads and jobs
-// resuming after a checkpoint. URL imports first require a completed download.
-// Keep this selection in one place for job creation and v58 queue adoption.
+// Transcription tickets can be seeded from persisted job state. A correction
+// joins its queue after the worker confirms the model and source are ready.
 const seedQueuedStages = `INSERT INTO job_stage_queue(stage, job_id)
-	SELECT next_stage, id FROM (
-		SELECT id, created_at, rowid, CASE
-			WHEN kind = 'ai_correct' THEN 'ai_correct'
-			WHEN NOT COALESCE(json_extract(checkpoint_json, '$.transcribe'), 0) THEN 'transcribe'
-			WHEN NOT COALESCE(json_extract(checkpoint_json, '$.ai_correction_done'), 0) THEN 'ai_correct'
-			ELSE '' END AS next_stage
-		FROM processing_jobs
-		WHERE status = 'queued' AND NOT EXISTS (
-			SELECT 1 FROM job_stage_queue WHERE job_id = processing_jobs.id)
-		AND (
-			(kind = 'ai_correct' AND NOT COALESCE(json_extract(checkpoint_json, '$.ai_correction_done'), 0))
-			OR kind = 'transcribe'
-			OR (kind = 'pipeline' AND auto_process = 1 AND (
-				TRIM(COALESCE(json_extract(params_json, '$.source_url'), '')) = ''
-				OR COALESCE(json_extract(checkpoint_json, '$.download'), 0))))
-		%s
-	) WHERE next_stage <> '' ORDER BY created_at, rowid`
+	SELECT 'transcribe', id FROM processing_jobs
+	WHERE status = 'queued' AND NOT COALESCE(json_extract(checkpoint_json, '$.transcribe'), 0)
+	AND NOT EXISTS (SELECT 1 FROM job_stage_queue WHERE job_id = processing_jobs.id)
+	AND (kind = 'transcribe' OR (kind = 'pipeline' AND auto_process = 1 AND (
+		TRIM(COALESCE(json_extract(params_json, '$.source_url'), '')) = ''
+		OR COALESCE(json_extract(checkpoint_json, '$.download'), 0))))
+	%s ORDER BY created_at, rowid`
 
 func stageSeedSQL(filter string) string { return fmt.Sprintf(seedQueuedStages, filter) }
 
@@ -198,4 +188,56 @@ func (s *Store) RenewSyncTranscription(ctx context.Context, position int64) (ali
 func (s *Store) ReleaseSyncTranscription(ctx context.Context, position int64) error {
 	_, err := s.db.ExecContext(ctx, "DELETE FROM job_stage_queue WHERE position = ? AND job_id IS NULL", position)
 	return err
+}
+
+// SubtitleWriteLease ties a write to the current background claim or
+// synchronous transcription ticket.
+type SubtitleWriteLease struct {
+	JobID, Owner string
+	SyncPosition int64
+}
+
+var (
+	ErrSubtitleWriteCancelled = errors.New("字幕處理工作已取消。")
+	ErrSubtitleWriteLeaseLost = errors.New("字幕處理執行權已失效。")
+)
+
+func (s *Store) checkSubtitleWriteLease(ctx context.Context, tx *sql.Tx, videoID string, leases []SubtitleWriteLease) error {
+	if len(leases) == 0 {
+		return nil
+	}
+	lease := leases[0]
+	if lease.JobID == "" {
+		if _, err := tx.ExecContext(ctx, "UPDATE job_stage_queue SET sync_expires_at = sync_expires_at WHERE position = ? AND sync_video_id = ?",
+			lease.SyncPosition, videoID); err != nil {
+			return err
+		}
+		var live bool
+		err := tx.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM job_stage_queue WHERE position = ? AND sync_video_id = ? AND sync_expires_at >= ?)",
+			lease.SyncPosition, videoID, s.timestamp()).Scan(&live)
+		if err != nil {
+			return err
+		}
+		if !live {
+			return ErrSubtitleWriteLeaseLost
+		}
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, "UPDATE processing_jobs SET lease_owner = lease_owner WHERE id = ? AND video_id = ?",
+		lease.JobID, videoID); err != nil {
+		return err
+	}
+	var cancelled bool
+	err := tx.QueryRowContext(ctx, `SELECT cancel_requested FROM processing_jobs
+		WHERE id = ? AND video_id = ? AND status = 'running' AND lease_owner = ? AND lease_expires_at >= ?`,
+		lease.JobID, videoID, lease.Owner, s.timestamp()).Scan(&cancelled)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return ErrSubtitleWriteLeaseLost
+	case err != nil:
+		return err
+	case cancelled:
+		return ErrSubtitleWriteCancelled
+	}
+	return nil
 }

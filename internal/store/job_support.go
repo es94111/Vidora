@@ -25,7 +25,7 @@ var ErrStaleCorrection = errors.New("subtitle source changed during correction")
 //
 // The interface shows the detected language next to the requested one so a
 // mismatch is visible rather than hidden behind "auto".
-func (s *Store) RecordDetectedLanguage(ctx context.Context, videoID, code string) (string, error) {
+func (s *Store) RecordDetectedLanguage(ctx context.Context, videoID, code string, leases ...SubtitleWriteLease) (string, error) {
 	detected := strings.ToLower(strings.TrimSpace(code))
 	if detected == "" {
 		return "", nil
@@ -34,6 +34,9 @@ func (s *Store) RecordDetectedLanguage(ctx context.Context, videoID, code string
 		detected = detected[:20]
 	}
 	return detected, s.tx(ctx, func(tx *sql.Tx) error {
+		if err := s.checkSubtitleWriteLease(ctx, tx, videoID, leases); err != nil {
+			return err
+		}
 		_, err := tx.ExecContext(ctx,
 			"UPDATE videos SET detected_language = ? WHERE id = ?", detected, videoID)
 		return err
@@ -83,13 +86,16 @@ func (s *Store) EffectiveGlossary(ctx context.Context, owner string, videoGlossa
 // When nothing matches, no revision is created, so an unrelated rule book
 // cannot churn the history. A nil result means the video is missing or belongs
 // to someone else.
-func (s *Store) ApplyCorrectionRules(ctx context.Context, videoID string, rules []any, owner *string) (map[string]any, error) {
+func (s *Store) ApplyCorrectionRules(ctx context.Context, videoID string, rules []any, owner *string, leases ...SubtitleWriteLease) (map[string]any, error) {
 	cleaned, err := corrections.Clean(rules)
 	if err != nil {
 		return nil, err
 	}
 	var result map[string]any
 	err = s.tx(ctx, func(tx *sql.Tx) error {
+		if err := s.checkSubtitleWriteLease(ctx, tx, videoID, leases); err != nil {
+			return err
+		}
 		state, err := ownedContextTx(tx, videoID, owner)
 		if err != nil || state == nil {
 			return err
@@ -170,7 +176,7 @@ func (s *Store) ApplyCorrectionRules(ctx context.Context, videoID string, rules 
 // Every update must still sit on the source text it was produced from;
 // ErrStaleCorrection is returned otherwise instead of guessing.
 func (s *Store) ApplyAITranscriptCorrection(ctx context.Context, videoID string, updates []any, owner *string,
-	expectedSources map[string]string, reason string) (map[string]any, error) {
+	expectedSources map[string]string, reason string, leases ...SubtitleWriteLease) (map[string]any, error) {
 	type correction struct {
 		SegmentID int64
 		Text      string
@@ -193,6 +199,9 @@ func (s *Store) ApplyAITranscriptCorrection(ctx context.Context, videoID string,
 	}
 	var result map[string]any
 	err := s.tx(ctx, func(tx *sql.Tx) error {
+		if err := s.checkSubtitleWriteLease(ctx, tx, videoID, leases); err != nil {
+			return err
+		}
 		state, err := ownedContextTx(tx, videoID, owner)
 		if err != nil || state == nil {
 			return err

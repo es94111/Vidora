@@ -97,12 +97,12 @@ func (s *Server) runJobSteps(ctx context.Context, job *jobs.Context, steps []str
 			}
 			continue
 		}
-		if name == string(store.StageTranscribe) || name == string(store.StageAICorrect) {
-			var next store.JobStage
-			if index+1 < len(steps) {
-				next = pendingMediaStage(job, steps[index+1])
-			}
-			if err := job.UseStage(ctx, next); err != nil {
+		// The next correction transfers the transcription ticket only if
+		// its preflight confirms that it has model work to run.
+		transcribeHandoff := name == string(store.StageTranscribe) &&
+			index+1 < len(steps) && steps[index+1] == string(store.StageAICorrect)
+		if name == string(store.StageAICorrect) || (name == string(store.StageTranscribe) && !transcribeHandoff) {
+			if err := job.UseStage(ctx, ""); err != nil {
 				return err
 			}
 		}
@@ -126,15 +126,8 @@ func (s *Server) runJobSteps(ctx context.Context, job *jobs.Context, steps []str
 }
 
 func pendingMediaStage(job *jobs.Context, step string) store.JobStage {
-	switch store.JobStage(step) {
-	case store.StageTranscribe:
-		if !checkpointBool(job, "transcribe") {
-			return store.StageTranscribe
-		}
-	case store.StageAICorrect:
-		if !checkpointBool(job, "ai_correction_done") {
-			return store.StageAICorrect
-		}
+	if store.JobStage(step) == store.StageTranscribe && !checkpointBool(job, "transcribe") {
+		return store.StageTranscribe
 	}
 	return ""
 }
@@ -602,7 +595,7 @@ func (s *Server) jobStepTranscribe(ctx context.Context, job *jobs.Context) error
 		return err
 	}
 	if request.Code == "" {
-		if _, err := s.store.RecordDetectedLanguage(ctx, job.VideoID, detected); err != nil {
+		if _, err := s.store.RecordDetectedLanguage(ctx, job.VideoID, detected, jobSubtitleLease(job)); err != nil {
 			return err
 		}
 		if request.Verify && detected != "" && !containsString(request.CandidateCodes, detected) {
@@ -613,7 +606,7 @@ func (s *Server) jobStepTranscribe(ctx context.Context, job *jobs.Context) error
 	// New subtitles are stored one sentence per cue (一句一段); every cut in
 	// the product goes through captions.SentenceSplit.
 	split, _ := captions.SentenceSplit(mapsOf(segments), nil, captions.BudgetFromSettings(settingsOf(video)))
-	saved, err := s.store.ReplaceSegments(ctx, job.VideoID, split, jobOwner(job), nil)
+	saved, err := s.store.ReplaceSegments(ctx, job.VideoID, split, jobOwner(job), nil, jobSubtitleLease(job))
 	if err != nil {
 		return err
 	}
@@ -697,6 +690,10 @@ func (s *Server) transcriptionRetrySettings() (int, time.Duration) {
 	return count, delay
 }
 
+func jobSubtitleLease(job *jobs.Context) store.SubtitleWriteLease {
+	return store.SubtitleWriteLease{JobID: job.JobID, Owner: job.LeaseOwner}
+}
+
 // applyJobCorrections is _apply_corrections.
 func (s *Server) applyJobCorrections(ctx context.Context, job *jobs.Context) error {
 	rules, err := s.store.ResolveCorrections(ctx, textOf(job.Job["owner"]), job.Params["corrections"])
@@ -710,7 +707,7 @@ func (s *Server) applyJobCorrections(ctx context.Context, job *jobs.Context) err
 	for _, rule := range rules {
 		converted = append(converted, rule)
 	}
-	result, err := s.store.ApplyCorrectionRules(ctx, job.VideoID, converted, jobOwner(job))
+	result, err := s.store.ApplyCorrectionRules(ctx, job.VideoID, converted, jobOwner(job), jobSubtitleLease(job))
 	if err != nil {
 		return err
 	}
@@ -835,6 +832,9 @@ func (s *Server) jobStepAICorrect(ctx context.Context, job *jobs.Context) error 
 			return err
 		}
 		return report(ctx, job, "AI 轉錄校正", progressOf(high), "本工作未啟用 AI 轉錄校正，直接沿用目前字幕。")
+	}
+	if err := job.UseStage(ctx, store.StageAICorrect); err != nil {
+		return err
 	}
 	theme := correctionTheme(job, video)
 	rules, err := s.store.ResolveCorrections(ctx, textOf(job.Job["owner"]), job.Params["corrections"])
@@ -1007,7 +1007,7 @@ func (s *Server) jobStepAICorrect(ctx context.Context, job *jobs.Context) error 
 		return err
 	}
 	result, err := s.store.ApplyAITranscriptCorrection(ctx, job.VideoID, updates, jobOwner(job),
-		converted, "ai_correct")
+		converted, "ai_correct", jobSubtitleLease(job))
 	if err != nil {
 		return err
 	}

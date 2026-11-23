@@ -315,8 +315,14 @@ async function readSourceResolutions(input: UrlImportInput): Promise<void> {
   try {
     const shortEdges = await api.getSourceResolutions(input.url, input.importMode === "single", lookup.signal);
     if (resolutionLookup !== lookup || !props.active) return;
+    const selection = checkedSelection();
+    if (!selection) return;
     statusText.value = "";
-    resolutionRequest.value = { kind: "video", input, shortEdges };
+    resolutionRequest.value = {
+      kind: "video",
+      input: { ...input, folderId: resolveActiveFolderId(library.activeFolders, urlFolderId.value), languageSelection: selection },
+      shortEdges,
+    };
   } catch (cause) {
     if (resolutionLookup !== lookup || !props.active) return;
     statusText.value = errorMessage(cause);

@@ -248,13 +248,14 @@ func (s *Server) apiTranscribeVideo(w http.ResponseWriter, r *http.Request, vide
 	// New subtitles are stored one sentence per cue (一句一段); every cut in
 	// the product goes through captions.SentenceSplit.
 	split, _ := captions.SentenceSplit(segments, nil, captions.BudgetFromSettings(settingsOf(video)))
+	lease := store.SubtitleWriteLease{SyncPosition: position}
 	if request.Code == "" {
-		if _, err := s.store.RecordDetectedLanguage(ctx, videoID, detected); err != nil {
+		if _, err := s.store.RecordDetectedLanguage(ctx, videoID, detected, lease); err != nil {
 			s.storeFailure(w, err)
 			return
 		}
 	}
-	saved, err := s.store.ReplaceSegments(ctx, videoID, split, &owner, nil)
+	saved, err := s.store.ReplaceSegments(ctx, videoID, split, &owner, nil, lease)
 	if err != nil {
 		s.writeError(w, http.StatusBadGateway, err.Error())
 		return
@@ -273,7 +274,7 @@ func (s *Server) apiTranscribeVideo(w http.ResponseWriter, r *http.Request, vide
 		s.storeFailure(w, err)
 		return
 	}
-	corrected, err := s.store.ApplyCorrectionRules(ctx, videoID, correctionRuleValues(rules), &owner)
+	corrected, err := s.store.ApplyCorrectionRules(ctx, videoID, correctionRuleValues(rules), &owner, lease)
 	if err != nil {
 		s.storeFailure(w, err)
 		return

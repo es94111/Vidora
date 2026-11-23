@@ -56,7 +56,7 @@ final class ShareModel {
         case loading
         case ready(URL)
         case checking
-        case choosing(URL, [Int])
+        case choosing(URL, [Int]?)
         case resolutionFailed(URL, String)
         case importing
         case done(String)
@@ -99,7 +99,6 @@ final class ShareModel {
     }
 
     private func readResolutions(_ url: URL, client: APIClient) async {
-        var fallback: ImportResolutionChoice?
         do {
             let config = try await client.config()
             try Task.checkCancellation()
@@ -112,7 +111,13 @@ final class ShareModel {
                 state = .choosing(url, edges)
                 return
             }
-            if config.urlImportResolutionAvailable == true { fallback = .preset(.highest) }
+            if config.urlImportResolutionAvailable == true {
+                resolutionLookup = nil
+                guard sessionMatches(client), state == .checking else { return }
+                resolutionClient = client
+                state = .choosing(url, nil)
+                return
+            }
         } catch {
             guard !Task.isCancelled, state == .checking else { return }
             resolutionLookup = nil
@@ -126,7 +131,7 @@ final class ShareModel {
         resolutionLookup = nil
         guard sessionMatches(client) else { return }
         state = .importing
-        await importLink(url, client: client, quality: fallback)
+        await importLink(url, client: client, quality: nil)
     }
 
     func chooseResolution(_ quality: ImportResolutionChoice) async {

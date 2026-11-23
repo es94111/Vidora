@@ -189,6 +189,7 @@ struct ImportView: View {
                 }
                 LanguagePicker(languageID: $languageID)
             }
+            .disabled(submitting)
             if resolutionLookup != nil {
                 Section { ProgressView("正在讀取可下載的解析度…") }
             } else if let error {
@@ -233,6 +234,7 @@ struct ImportView: View {
                     Text("另有 \(skipped) 部影片無法匯入（私人、已移除或無法存取）。")
                 }
             }
+            .disabled(submitting)
             if let error {
                 Section { Text(error).foregroundStyle(.red) }
             }
@@ -283,14 +285,13 @@ struct ImportView: View {
                 let config = try await intent.client.config()
                 try Task.checkCancellation()
                 var prompt: ResolutionPrompt?
-                var quality: ImportResolutionChoice?
                 switch intent.source {
                 case .url(let url, let single):
                     if config.urlImportResolutionPreviewAvailable == true {
                         let edges = try await intent.client.importSourceResolutions(url.absoluteString, singleVideo: single)
                         prompt = ResolutionPrompt(intent: intent, shortEdges: edges)
                     } else if config.urlImportResolutionAvailable == true {
-                        quality = .preset(.highest)
+                        prompt = ResolutionPrompt(intent: intent, shortEdges: nil)
                     }
                 case .playlist:
                     if config.urlImportResolutionAvailable == true {
@@ -307,7 +308,7 @@ struct ImportView: View {
                 if let prompt {
                     resolutionPrompt = prompt
                 } else {
-                    submit(intent, quality: quality)
+                    submit(intent)
                 }
             } catch {
                 guard !Task.isCancelled else { return }

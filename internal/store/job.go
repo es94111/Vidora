@@ -746,16 +746,16 @@ func releaseJobTx(ctx context.Context, tx *sql.Tx, jobID, leaseOwner, step, now 
 func (s *Store) ReclaimExpiredJobs(ctx context.Context) ([]string, error) {
 	now := s.timestamp()
 	rows, err := s.getRows(ctx,
-		"SELECT id FROM processing_jobs WHERE status = 'running' "+
+		"SELECT id, lease_owner FROM processing_jobs WHERE status = 'running' "+
 			"AND (lease_owner = '' OR lease_expires_at IS NULL OR lease_expires_at < ?)", now)
 	if err != nil {
 		return nil, err
 	}
-	ids := make([]string, 0, len(rows))
+	leases := make([][2]string, 0, len(rows))
 	for _, row := range rows {
-		ids = append(ids, textOf(row["id"]))
+		leases = append(leases, [2]string{textOf(row["id"]), textOf(row["lease_owner"])})
 	}
-	return s.RequeueJobs(ctx, ids, "執行權已失效，工作重新排入佇列。")
+	return s.requeueJobLeases(ctx, leases, "執行權已失效，工作重新排入佇列。", now)
 }
 
 // RunningJobLeases lists the leases currently held, as (job id, owner).
@@ -774,6 +774,25 @@ func (s *Store) RunningJobLeases(ctx context.Context) ([][2]string, error) {
 // RequeueJobs returns running jobs to the queue, skipping membership-cancelled
 // ones. It reports the ids that were actually requeued.
 func (s *Store) RequeueJobs(ctx context.Context, jobIDs []string, reason string) ([]string, error) {
+	return s.requeueJobs(ctx, jobIDs, reason, nil, "")
+}
+
+// RequeueJobLeases only releases claims that still have the observed owner.
+func (s *Store) RequeueJobLeases(ctx context.Context, leases [][2]string, reason string) ([]string, error) {
+	return s.requeueJobLeases(ctx, leases, reason, "")
+}
+
+func (s *Store) requeueJobLeases(ctx context.Context, leases [][2]string, reason, expiredBefore string) ([]string, error) {
+	ids := make([]string, 0, len(leases))
+	owners := make(map[string]string, len(leases))
+	for _, lease := range leases {
+		ids = append(ids, lease[0])
+		owners[lease[0]] = lease[1]
+	}
+	return s.requeueJobs(ctx, ids, reason, owners, expiredBefore)
+}
+
+func (s *Store) requeueJobs(ctx context.Context, jobIDs []string, reason string, owners map[string]string, expiredBefore string) ([]string, error) {
 	seen := map[string]bool{}
 	ids := make([]string, 0, len(jobIDs))
 	for _, id := range jobIDs {
@@ -794,9 +813,13 @@ func (s *Store) RequeueJobs(ctx context.Context, jobIDs []string, reason string)
 		for _, id := range ids {
 			args = append(args, id)
 		}
+		predicate := " WHERE status = 'running' AND id IN (" + placeholders + ")"
+		// Serialize the snapshot check with other connections claiming work.
+		if _, err := tx.ExecContext(ctx, "UPDATE processing_jobs SET lease_owner = lease_owner"+predicate, args...); err != nil {
+			return err
+		}
 		rows, err := txRows(ctx, tx,
-			"SELECT id, membership_cancel_on_requeue FROM processing_jobs "+
-				"WHERE status = 'running' AND id IN ("+placeholders+")", args...)
+			"SELECT id, lease_owner, lease_expires_at, membership_cancel_on_requeue FROM processing_jobs"+predicate, args...)
 		if err != nil {
 			return err
 		}
@@ -809,6 +832,13 @@ func (s *Store) RequeueJobs(ctx context.Context, jobIDs []string, reason string)
 		})
 		for _, row := range rows {
 			jobID := textOf(row["id"])
+			owner, expiry := textOf(row["lease_owner"]), textOf(row["lease_expires_at"])
+			if owners != nil && owner != owners[jobID] {
+				continue
+			}
+			if expiredBefore != "" && owner != "" && expiry != "" && expiry >= expiredBefore {
+				continue
+			}
 			if toInt(row["membership_cancel_on_requeue"]) != 0 {
 				if _, err := tx.ExecContext(ctx,
 					"UPDATE processing_jobs SET status = 'cancelled', cancel_requested = 1, "+

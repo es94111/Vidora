@@ -80,6 +80,9 @@ func TestStageQueueCoordinatesIndependentDatabaseConnections(t *testing.T) {
 
 	manual := create("ai_correct", nil)
 	claim(second, manual, "manual-worker", true)
+	if status, err := second.SetJobStage(ctx, manual, "manual-worker", store.StageAICorrect); err != nil || status != store.StageAdmitted {
+		t.Fatalf("admit standalone correction: %v (%v)", status, err)
+	}
 	if status, err := active.records.SetJobStage(ctx, active.id, active.owner, store.StageAICorrect); err != nil || status != store.StageParked {
 		t.Fatalf("automatic correction must queue behind manual correction: %v (%v)", status, err)
 	}
@@ -133,5 +136,38 @@ func TestExpiredSyncTicketCannotOvertakeBackgroundTranscription(t *testing.T) {
 	alive, ready, err := records.RenewSyncTranscription(ctx, position)
 	if err != nil || alive || ready {
 		t.Fatalf("expired ticket renewed: alive %t, ready %t (%v)", alive, ready, err)
+	}
+}
+
+func TestStaleLeaseCannotRequeueOrWriteTheNextWorkersJob(t *testing.T) {
+	ctx := t.Context()
+	handle, records := openStore(t)
+	if _, err := store.Apply(ctx, handle); err != nil {
+		t.Fatal(err)
+	}
+	video, err := records.CreateVideo(ctx, "影片", nil, nil, "owner@example.com", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	videoID := textValue(video["id"])
+	job, err := records.CreateJob(ctx, store.JobOptions{VideoID: videoID, Kind: "transcribe"})
+	if err != nil || job == nil {
+		t.Fatalf("create: %v (%v)", job, err)
+	}
+	jobID := textValue(job["id"])
+	if claim, err := records.ClaimJob(ctx, jobID, "next-worker", 30); err != nil || claim == nil {
+		t.Fatalf("claim: %v (%v)", claim, err)
+	}
+	if ids, err := records.RequeueJobLeases(ctx, [][2]string{{jobID, "last-worker"}}, "stale snapshot"); err != nil || len(ids) != 0 {
+		t.Fatalf("stale lease requeued a live job: %v (%v)", ids, err)
+	}
+	segments := []map[string]any{{"start_ms": 0, "end_ms": 1000, "source_text": "字幕"}}
+	if _, err := records.ReplaceSegments(ctx, videoID, segments, nil, nil,
+		store.SubtitleWriteLease{JobID: jobID, Owner: "last-worker"}); err != store.ErrSubtitleWriteLeaseLost {
+		t.Fatalf("stale worker can still replace subtitles: %v", err)
+	}
+	if _, err := records.ReplaceSegments(ctx, videoID, segments, nil, nil,
+		store.SubtitleWriteLease{JobID: jobID, Owner: "next-worker"}); err != nil {
+		t.Fatal(err)
 	}
 }

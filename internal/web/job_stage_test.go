@@ -72,6 +72,11 @@ func TestVideoJobsOverlapOnlyAcrossMediaStages(t *testing.T) {
 			if checkpointBool(job, checkpoint) {
 				return nil
 			}
+			if stage == string(store.StageAICorrect) {
+				if err := job.UseStage(ctx, store.StageAICorrect); err != nil {
+					return err
+				}
+			}
 			event := stageEvent{stage, job.JobID}
 			entered <- event
 			select {
@@ -149,6 +154,9 @@ func TestMediaStageRecoveryResumesSavedTranscription(t *testing.T) {
 	if job, err := server.store.ClaimJob(t.Context(), correction, "stale-worker", 30); err != nil || job == nil {
 		t.Fatalf("claim standalone correction: %v (%v)", job, err)
 	}
+	if admission, err := server.store.SetJobStage(t.Context(), correction, "stale-worker", store.StageAICorrect); err != nil || admission != store.StageAdmitted {
+		t.Fatalf("admit standalone correction: %v (%v)", admission, err)
+	}
 
 	oldPool := jobs.NewService(server.store, 1, 30, 0.01, nil)
 	oldPool.Register("transcribe", func(ctx context.Context, job *jobs.Context) error {
@@ -162,7 +170,10 @@ func TestMediaStageRecoveryResumesSavedTranscription(t *testing.T) {
 					_, err = job.SaveCheckpoint(ctx, map[string]any{"transcribe": true})
 					return err
 				},
-				"ai_correct": func(context.Context, *jobs.Context) error {
+				"ai_correct": func(ctx context.Context, job *jobs.Context) error {
+					if err := job.UseStage(ctx, store.StageAICorrect); err != nil {
+						return err
+					}
 					return errors.New("correction must wait for the standalone job")
 				},
 			})
@@ -343,5 +354,34 @@ func TestLegacyTranscriptionSharesFIFOAndRemovesCancelledWaiter(t *testing.T) {
 	}
 	if job, err := server.store.ClaimJob(ctx, last, "last-worker", 30); err != nil || job == nil {
 		t.Fatalf("legacy transcription did not release its stage: %v (%v)", job, err)
+	}
+}
+
+func TestDisabledCorrectionDoesNotWaitForAnActiveCorrection(t *testing.T) {
+	server, _ := videoTestServer(t)
+	server.environment = map[string]string{"VIDORA_CHAT_API_KEY": "test-key", "VIDORA_AI_CORRECTION_PASSES": "0"}
+	videoA, _ := seedVideo(t, server)
+	videoB, _ := seedVideo(t, server)
+	first := createStageTestJob(t, server, videoA, "ai_correct")
+	if job, err := server.store.ClaimJob(t.Context(), first, "active-worker", 30); err != nil || job == nil {
+		t.Fatalf("claim active correction: %v (%v)", job, err)
+	}
+	if admission, err := server.store.SetJobStage(t.Context(), first, "active-worker", store.StageAICorrect); err != nil || admission != store.StageAdmitted {
+		t.Fatalf("admit active correction: %v (%v)", admission, err)
+	}
+	second := createStageTestJob(t, server, videoB, "transcribe")
+	pool := jobs.NewService(server.store, 1, 30, 0.01, nil)
+	pool.Register("transcribe", func(ctx context.Context, job *jobs.Context) error {
+		return server.runJobSteps(ctx, job, []string{"transcribe", "ai_correct"}, map[string]func(context.Context, *jobs.Context) error{
+			"transcribe": func(ctx context.Context, job *jobs.Context) error {
+				_, err := job.SaveCheckpoint(ctx, map[string]any{"transcribe": true})
+				return err
+			},
+			"ai_correct": server.jobStepAICorrect,
+		})
+	})
+	finished, err := pool.RunJob(t.Context(), second)
+	if err != nil || finished == nil || finished["status"] != "completed" {
+		t.Fatalf("disabled correction waited in queue: %v (%v)", finished, err)
 	}
 }

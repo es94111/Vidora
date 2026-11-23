@@ -653,14 +653,14 @@ func (s *Service) Reclaim(ctx context.Context) []string {
 		s.logf("Vidora job reclaim failed: %s", store.Redact(err.Error()))
 		return ids
 	}
-	stale := []string{}
+	stale := [][2]string{}
 	for _, lease := range leases {
 		if !LeaseOwnerAlive(lease[1]) {
-			stale = append(stale, lease[0])
+			stale = append(stale, lease)
 		}
 	}
 	if len(stale) > 0 {
-		requeued, err := s.Store.RequeueJobs(ctx, stale, "原 worker 已結束，工作由新的 worker 接續。")
+		requeued, err := s.Store.RequeueJobLeases(ctx, stale, "原 worker 已結束，工作由新的 worker 接續。")
 		if err != nil {
 			s.logf("Vidora job reclaim failed: %s", store.Redact(err.Error()))
 			return ids
@@ -847,10 +847,10 @@ func (s *Service) runJob(ctx context.Context, jobID string) (map[string]any, err
 	}
 
 	switch {
-	case errors.Is(err, ErrCancelled):
+	case errors.Is(err, ErrCancelled), errors.Is(err, store.ErrSubtitleWriteCancelled):
 		finished, _ = s.Store.FinishJob(ctx, jobID, leaseOwner, "cancelled", "已取消", "使用者取消工作。")
 		s.Store.AddJobEvent(ctx, jobID, "工作已取消。", "warn", jobContext.Step, store.MaxJobEventBytes)
-	case errors.Is(err, ErrLeaseLost), errors.Is(err, ErrLeaseLostCheckpoint):
+	case errors.Is(err, ErrLeaseLost), errors.Is(err, ErrLeaseLostCheckpoint), errors.Is(err, store.ErrSubtitleWriteLeaseLost):
 		finished = nil
 		s.Store.AddJobEvent(ctx, jobID, "執行權已失效，停止寫回結果。", "warn", jobContext.Step, store.MaxJobEventBytes)
 	case err != nil:

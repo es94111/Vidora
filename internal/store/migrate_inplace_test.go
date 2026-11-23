@@ -227,9 +227,13 @@ func TestMediaStageQueuesUpgradeFromV58(t *testing.T) {
 	if err != nil || !slices.Equal(runnable, []string{"first", "resuming"}) {
 		t.Fatalf("runnable after adoption = %v (%v)", runnable, err)
 	}
-	resuming, err := records.GetJob(ctx, "resuming", nil)
-	if err != nil || textOf(resuming["step"]) != "等待 AI 校正" {
-		t.Fatalf("resuming = %v (%v)", resuming, err)
+	resuming, err := records.ClaimJob(ctx, "resuming", "ready-worker", 30)
+	if err != nil || textOf(resuming["step"]) != "等待接續處理" {
+		t.Fatalf("resuming remains eligible for correction preflight: %v (%v)", resuming, err)
+	}
+	admission, err := records.SetJobStage(ctx, "resuming", "ready-worker", StageAICorrect)
+	if err != nil || admission != StageAdmitted {
+		t.Fatalf("resumed correction cannot enter its lane: %v (%v)", admission, err)
 	}
 	again, err := Apply(ctx, handle)
 	if err != nil || len(again) != 0 {

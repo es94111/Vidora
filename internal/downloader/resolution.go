@@ -116,35 +116,44 @@ func (fetcher *Fetcher) SourceResolutions(ctx context.Context, raw string) ([]in
 }
 
 func (fetcher *Fetcher) downloadExactResolution(ctx context.Context, target, directory string, maxBytes, maxDurationMS int64,
-	shortEdge int, info map[string]any, options []string) (*Result, error) {
+	shortEdge int, info map[string]any, base []string) (*Result, error) {
 	variants, audioOnly, muxed := sourceResolutionVariants(info)
 	for _, variant := range variants {
 		if variant.edge != shortEdge {
 			continue
 		}
+		options, metadata := base, info
 		if variant.id != "" {
-			options = qualityFormatOptions(options, variant, audioOnly, muxed)
+			options = qualityFormatOptions(base, variant, audioOnly, muxed)
 			var err error
-			info, err = fetcher.inspect(ctx, target, options)
+			metadata, err = fetcher.inspectMetadata(ctx, target, options)
+			if formatUnavailable(err) {
+				continue
+			}
 			if err != nil {
-				if errors.Is(err, ErrNothingDownloaded) && ctx.Err() == nil {
-					return nil, &ValidationError{Message: ExactResolutionUnavailableMessage}
-				}
 				return nil, err
 			}
 		}
-		width, height := formatDimensions(selectedVideo(info))
+		width, height := formatDimensions(selectedVideo(metadata))
 		if min(width, height) != shortEdge {
-			break
+			continue
 		}
-		result, err := fetcher.downloadFormat(ctx, target, directory, maxBytes, maxDurationMS, info, options)
-		var extractor *extractorError
-		if errors.As(err, &extractor) && extractor.mentions("requested format is not available", "no video formats found") {
-			return nil, &ValidationError{Message: ExactResolutionUnavailableMessage}
+		candidateDir, err := os.MkdirTemp(directory, "exact-")
+		if err != nil {
+			return nil, err
+		}
+		result, err := fetcher.downloadFormat(ctx, target, candidateDir, maxBytes, maxDurationMS, metadata, options)
+		if formatUnavailable(err) {
+			continue
 		}
 		return result, err
 	}
 	return nil, &ValidationError{Message: ExactResolutionUnavailableMessage}
+}
+
+func formatUnavailable(err error) bool {
+	var extractor *extractorError
+	return errors.As(err, &extractor) && extractor.mentions("requested format is not available", "no video formats found")
 }
 
 func qualityFormatOptions(base []string, candidate resolutionVariant, audioOnly, muxed bool) []string {

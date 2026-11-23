@@ -86,15 +86,19 @@ func (fetcher *Fetcher) download(ctx context.Context, raw, outputDir string, max
 	}
 
 	options := downloadFormatOptions(resolution)
+	if shortEdge > 0 {
+		before, err := fetcher.inspectMetadata(ctx, target, options)
+		if err != nil {
+			if formatUnavailable(err) {
+				return nil, &ValidationError{Message: ExactResolutionUnavailableMessage}
+			}
+			return nil, err
+		}
+		return fetcher.downloadExactResolution(ctx, target, directory, maxBytes, maxDurationMS, shortEdge, before, options)
+	}
 	before, err := fetcher.inspect(ctx, target, options)
 	if err != nil {
-		if shortEdge > 0 && errors.Is(err, ErrNothingDownloaded) && ctx.Err() == nil {
-			return nil, &ValidationError{Message: ExactResolutionUnavailableMessage}
-		}
 		return nil, err
-	}
-	if shortEdge > 0 {
-		return fetcher.downloadExactResolution(ctx, target, directory, maxBytes, maxDurationMS, shortEdge, before, options)
 	}
 	if resolution != "" {
 		if result, handled, err := fetcher.downloadQualityVariants(ctx, target, directory, maxBytes, maxDurationMS, resolution, before, options); handled {
@@ -173,13 +177,18 @@ func downloadFormatOptions(resolution DownloadResolution) []string {
 
 // inspect reads the metadata without media so the limits can be applied first.
 func (fetcher *Fetcher) inspect(ctx context.Context, target string, formats []string) (map[string]any, error) {
+	info, err := fetcher.inspectMetadata(ctx, target, formats)
+	if err != nil && !errors.Is(err, ErrMissingYtDlp) {
+		return nil, ErrNothingDownloaded
+	}
+	return info, err
+}
+
+func (fetcher *Fetcher) inspectMetadata(ctx context.Context, target string, formats []string) (map[string]any, error) {
 	options := append([]string{"--no-playlist", "--skip-download", "--dump-single-json"}, formats...)
 	output, err := fetcher.run(ctx, target, options...)
 	if err != nil {
-		if errors.Is(err, ErrMissingYtDlp) {
-			return nil, err
-		}
-		return nil, ErrNothingDownloaded
+		return nil, fetcher.describe(err)
 	}
 	info, decodeErr := metadata(output)
 	if decodeErr != nil || len(info) == 0 {

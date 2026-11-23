@@ -2886,12 +2886,10 @@ async function importVideoFromUrl(url: string) {
   const submit = $<HTMLButtonElement>("#submitUrlImportButton");
   const cancel = $<HTMLButtonElement>("#cancelUrlImportButton");
   const status = $<HTMLDivElement>("#urlImportStatus");
-  const selection = checkedLanguageSelection("import");
-  if (!selection) return;
+  if (!checkedLanguageSelection("import")) return;
   const choices = youtubeImportChoices(url);
   const importMode = choices.single && $<HTMLSelectElement>("#urlImportModeSelect").value === "single" ? "single" : "playlist";
   const potentialPlaylist = choices.playlist && importMode === "playlist";
-  const folderId = activeFolderId($<HTMLSelectElement>("#urlImportFolderSelect").value);
   let resolution: AppResolutionChoice | null = null;
   if (!potentialPlaylist) {
     const shortEdges = await readImportSourceResolutions(url, choices.playlist && importMode === "single");
@@ -2899,6 +2897,9 @@ async function importVideoFromUrl(url: string) {
     resolution = await askImportResolution(shortEdges);
     if (resolution === null || !$<HTMLDialogElement>("#videoUrlDialog").open) return;
   }
+  const selection = checkedLanguageSelection("import");
+  if (!selection) return;
+  const folderId = activeFolderId($<HTMLSelectElement>("#urlImportFolderSelect").value);
   const requestToken = ++state.playlistPreviewRequestToken;
   state.playlistPreviewRequestUrl = potentialPlaylist ? url : "";
   submit.disabled = true;
