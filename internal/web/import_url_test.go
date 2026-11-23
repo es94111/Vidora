@@ -183,7 +183,7 @@ func TestImportURLDownloadFailuresExposeSafeReasons(t *testing.T) {
 		{"lookup", "lookup", "ERROR: unable to download webpage: HTTP Error 429: Too Many Requests", "查詢影片格式失敗：HTTP 429", nil},
 		{"exact lookup", "lookup", "ERROR: The read operation timed out", "查詢影片格式失敗：來源連線逾時",
 			map[string]any{"download_short_edge": 720}},
-		{"exact transfer", "transfer", "ERROR: unable to download video data: HTTP Error 403: Forbidden", "下載影片失敗：HTTP 403",
+		{"exact transfer", "transfer", "ERROR: unable to download video data: HTTP Error 403: Forbidden; no video formats found", "下載影片失敗：HTTP 403",
 			map[string]any{"download_short_edge": 720}},
 		{"capped merge", "transfer", "ERROR: Postprocessing: ffmpeg exited with code 1", "下載影片失敗：FFmpeg 合併或轉檔失敗",
 			map[string]any{"download_resolution": "720p"}},

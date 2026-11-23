@@ -130,21 +130,19 @@ var extractorHTTPStatus = regexp.MustCompile(`(?i)\b(?:HTTP(?:\s+(?:error|status
 
 func (err *extractorError) Error() string {
 	message := err.operation + "失敗"
+	status := err.httpStatus()
 	switch {
 	case errors.Is(err.cause, context.DeadlineExceeded):
 		return message + "：來源連線逾時。"
+	case status != "":
+		return message + "：HTTP " + status + "。"
 	case err.formatUnavailable():
 		return message + "：來源沒有可用的影片格式。"
 	case err.mentions("ffmpeg is not installed", "ffmpeg not found"):
 		return message + "：部署環境缺少 FFmpeg。"
-	}
-	if status := extractorHTTPStatus.FindStringSubmatch(err.stderr); status != nil {
-		return message + "：HTTP " + status[1] + "。"
-	}
-	if err.mentions("timed out", "connection timeout", "read timeout") {
+	case err.mentions("timed out", "connection timeout", "read timeout"):
 		return message + "：來源連線逾時。"
-	}
-	if err.mentions("postprocessing:", "ffmpeg exited", "error merging") {
+	case err.mentions("postprocessing:", "ffmpeg exited", "error merging"):
 		return message + "：FFmpeg 合併或轉檔失敗。"
 	}
 	return message + "。"
@@ -162,13 +160,21 @@ func (err *extractorError) Unwrap() error {
 	return err.cause
 }
 
+func (err *extractorError) httpStatus() string {
+	if status := extractorHTTPStatus.FindStringSubmatch(err.stderr); status != nil {
+		return status[1]
+	}
+	return ""
+}
+
 func (err *extractorError) formatUnavailable() bool {
 	return err.mentions("requested format is not available", "no video formats found")
 }
 
 func formatUnavailable(err error) bool {
 	var extractor *extractorError
-	return errors.As(err, &extractor) && extractor.formatUnavailable()
+	return errors.As(err, &extractor) && !errors.Is(err, context.Canceled) &&
+		!errors.Is(err, context.DeadlineExceeded) && extractor.httpStatus() == "" && extractor.formatUnavailable()
 }
 
 // mentions reports whether the extractor explained the failure with phrase.

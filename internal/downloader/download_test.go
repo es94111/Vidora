@@ -413,6 +413,7 @@ func TestDownloadAtShortEdgeTriesAnotherFormatAtTheSameResolution(t *testing.T) 
 		{"format lookup", "Requested format is not available", 2, 4},
 		{"format transfer", "Requested format is not available", 3, 5},
 		{"network failure", "HTTP Error 403: Forbidden", 3, 3},
+		{"blocked format lookup", "HTTP Error 403: Forbidden; no video formats found", 2, 2},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			fake := fakeScript(t, metadata, map[string]int{"video.mp4": 16})
