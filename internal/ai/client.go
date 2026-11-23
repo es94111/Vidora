@@ -22,6 +22,8 @@ type ChatClient struct {
 	Client Doer
 	// Timeout is the read timeout in seconds; zero uses ChatTimeoutSeconds.
 	Timeout float64
+	// BeforeSend runs after pacing and request construction, before dispatch.
+	BeforeSend func() error
 }
 
 // Complete sends the messages and returns the provider's decoded response. The
@@ -58,6 +60,14 @@ func (c ChatClient) Complete(ctx context.Context, provider Provider, messages []
 	timeout := c.Timeout
 	if timeout <= 0 {
 		timeout = ChatTimeoutSeconds
+	}
+	if c.BeforeSend != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if err := c.BeforeSend(); err != nil {
+			return nil, err
+		}
 	}
 	response, err := openWithRetry(c.Client, request, timeout, provider.Retry)
 	if err != nil {

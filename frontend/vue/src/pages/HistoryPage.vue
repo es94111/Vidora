@@ -10,6 +10,7 @@
  */
 import { onBeforeUnmount, onMounted } from "vue";
 import ThemeToggle from "../components/ThemeToggle.vue";
+import AskPromptReviewEntry from "../features/ask/AskPromptReviewEntry.vue";
 import TimezoneToggle from "../components/TimezoneToggle.vue";
 import UpdateNoticeBanner from "../components/UpdateNoticeBanner.vue";
 import { useTimezone } from "../composables/useTimezone";
@@ -44,6 +45,7 @@ onBeforeUnmount(() => {
       <p>只列出仍有效的分享連結。開啟後仍須通過分享密碼或電子郵件驗證。</p>
       <div class="history-account" id="historyAccount" :hidden="!flow.accountVisible.value">
         <span>目前帳號：<strong id="historyEmail">{{ flow.accountLabel.value }}</strong></span>
+        <AskPromptReviewEntry />
         <a href="/">返回官網</a>
         <button id="historyLogout" type="button" :disabled="flow.loggingOut.value" @click="flow.logout()">登出</button>
       </div>

@@ -282,7 +282,11 @@ func deriveRoutes(t *testing.T) []derivedRoute {
 			}
 			for _, m := range muxPatternRe.FindAllStringSubmatch(body, -1) {
 				lit := strings.TrimSuffix(m[len(m)-1], "/")
-				add(methods, lit+"/{mount}") // mux 註冊皆為掛載點
+				if m[1] != "" {
+					add([]string{strings.TrimSpace(m[1])}, lit)
+				} else {
+					add(methods, lit+"/{mount}")
+				}
 			}
 			// CutPrefix 基底 × CutSuffix 尾段組合 + 單段項路由 + action !=。
 			base := ""

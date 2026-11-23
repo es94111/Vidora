@@ -161,6 +161,21 @@ func (b *Budget) AddEncoded(name, text string, required bool, runeWidth func(run
 // ReserveContext accounts for fixed framing around the variable parts.
 func (b *Budget) ReserveContext(tokens int) { b.fixedTokens += tokens }
 
+// FitsAfterRequired reports whether optional framing fits without trimming
+// any required part. It is checked after adding the parts and before allocation.
+func (b *Budget) FitsAfterRequired(tokens int) bool {
+	if b.Unlimited {
+		return true
+	}
+	room := b.ContextLimit - b.fixedTokens - tokens
+	for _, part := range b.parts {
+		if part.required {
+			room -= part.tokens
+		}
+	}
+	return room >= 0
+}
+
 // Allocate fits the parts into the budget and reports what was left out.
 //
 // An unbounded budget keeps every part whole. Otherwise required parts are

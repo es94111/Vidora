@@ -87,10 +87,14 @@ func (s *Service) OpenSecret(ciphertext, label string) (string, error) {
 
 // KeyValue resolves the secret bound to a key id, including environment keys.
 func (s *Service) KeyValue(ctx context.Context, keyID string) (string, error) {
+	return s.keyValueAt(ctx, s.Store.DB(), keyID)
+}
+
+func (s *Service) keyValueAt(ctx context.Context, queryer Queryer, keyID string) (string, error) {
 	if kind, ok := strings.CutPrefix(keyID, "environment:"); ok {
 		return s.providers()[kind].APIKey, nil
 	}
-	rows, err := queryMaps(ctx, s.Store.DB(), "SELECT * FROM ai_keys WHERE id = ?", keyID)
+	rows, err := queryMaps(ctx, queryer, "SELECT * FROM ai_keys WHERE id = ?", keyID)
 	if err != nil || len(rows) == 0 {
 		return "", err
 	}

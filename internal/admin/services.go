@@ -390,7 +390,14 @@ func (s *Service) ManagedProviders(ctx context.Context, kind string) ([]ai.Provi
 	if !s.available(ctx) {
 		return nil, nil
 	}
-	rows, err := queryMaps(ctx, s.Store.DB(),
+	return s.ManagedProvidersAt(ctx, s.Store.DB(), kind)
+}
+
+// ManagedProvidersAt resolves services and keys using the supplied database
+// view. An activation uses its write transaction so it checks the same
+// configuration snapshot it publishes against.
+func (s *Service) ManagedProvidersAt(ctx context.Context, queryer Queryer, kind string) ([]ai.Provider, error) {
+	rows, err := queryMaps(ctx, queryer,
 		"SELECT * FROM ai_services WHERE kind = ? ORDER BY is_default DESC, created_at DESC", kind)
 	if err != nil || len(rows) == 0 {
 		return nil, err
@@ -402,7 +409,7 @@ func (s *Service) ManagedProviders(ctx context.Context, kind string) ([]ai.Provi
 	primary := rows[0]
 	key := ""
 	if numberValue(primary["enabled"]) != 0 && numberValue(primary["is_default"]) != 0 {
-		key, err = s.KeyValue(ctx, stringValue(primary["key_id"]))
+		key, err = s.keyValueAt(ctx, queryer, stringValue(primary["key_id"]))
 		if err != nil {
 			return nil, err
 		}
@@ -424,7 +431,7 @@ func (s *Service) ManagedProviders(ctx context.Context, kind string) ([]ai.Provi
 		if numberValue(row["enabled"]) == 0 {
 			continue
 		}
-		backupKey, err := s.KeyValue(ctx, stringValue(row["key_id"]))
+		backupKey, err := s.keyValueAt(ctx, queryer, stringValue(row["key_id"]))
 		if err != nil || backupKey == "" {
 			continue
 		}

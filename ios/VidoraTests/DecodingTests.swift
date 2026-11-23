@@ -7,6 +7,35 @@ struct DecodingTests {
         try APIClient.decoder.decode(T.self, from: Data(json.utf8))
     }
 
+    @Test func decodesAskPromptReviewsAndLegacySessions() throws {
+        let older = try decode(SessionInfo.self, """
+        {"auth_enabled":true,"authenticated":true,"membership_role":"guest"}
+        """)
+        #expect(older.askPromptReviewsAvailable == nil)
+        let current = try decode(SessionInfo.self, """
+        {"auth_enabled":true,"authenticated":true,"ask_prompt_reviews_available":true}
+        """)
+        #expect(current.askPromptReviewsAvailable == true)
+
+        let round = try decode(AskPromptReview.self, """
+        {"id":"r1","cases":[
+          {"id":"d01","question":"影片說了什麼？","transcript":"上課內容","a":"甲","b":"乙",
+           "history":[{"role":"user","content":"上一題"}],"choice":"b","reason":"較有依據"},
+          {"id":"d02","question":"影片有公式嗎？","transcript":"影片內容","a":"有","b":"沒有"}
+        ]}
+        """)
+        #expect(round.cases.first?.a == "甲")
+        #expect(round.cases.first?.history?.first?.content == "上一題")
+        #expect(round.cases.first?.choice == .b)
+        #expect(round.cases.first?.reason == "較有依據")
+        #expect(round.cases.last?.choice == nil)
+        let vote = try decode(AskPromptReviewVote.self, """
+        {"case_id":"d02","choice":"tie","reason":""}
+        """)
+        #expect(vote.caseId == "d02")
+        #expect(vote.choice == .tie)
+    }
+
     @Test func videoListTitlesPreferNonblankTranslations() throws {
         let page = try decode(VideoPage.self, """
         {"videos":[

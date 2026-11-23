@@ -35,6 +35,7 @@ import AudioExportDialog from "../audio/AudioExportDialog.vue";
 import { createAudioExportClient } from "../audio/audioExport";
 import StudyNotesShelf from "../notes/StudyNotesShelf.vue";
 import ReportProblemDialog from "../feedback/ReportProblemDialog.vue";
+import AskPromptReviewEntry from "../ask/AskPromptReviewEntry.vue";
 import AccountSecurityPanel from "../account/components/AccountSecurityPanel.vue";
 import TranslationPreviewDialog from "../captions/TranslationPreviewDialog.vue";
 import VideoDownloadOptions from "../jobs/VideoDownloadOptions.vue";
@@ -922,6 +923,7 @@ async function logout(): Promise<void> {
           </span>
           <nav class="session-actions" aria-label="帳號選項">
             <AccountSecurityPanel />
+            <AskPromptReviewEntry />
             <a class="session-action" href="/history" title="查看觀看紀錄">
               <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-clock"/></svg><span>觀看紀錄</span>
             </a>

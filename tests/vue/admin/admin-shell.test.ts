@@ -172,3 +172,96 @@ describe("admin app version", () => {
     expect(wrapper.find(".app-version").text()).toBe("版本 2.4.1");
   });
 });
+
+it("invites selected accounts and requires confirmation before applying an evaluated prompt", async () => {
+  window.history.replaceState(null, "", "/admin#ask-prompts");
+  const base = "/api/admin/ask-prompts";
+  const id = "learning-round";
+  const roundPath = `${base}/rounds/${id}`;
+  const reviewer = "guest@example.test";
+  const revisions: unknown[] = [];
+  const invitations: unknown[] = [];
+  let invited = false;
+  let phase = "development";
+  let guidance = "";
+  let revision = 0;
+  const fetch = vi.fn((input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(String(input), window.location.href);
+    const method = init?.method ?? "GET";
+    const round = { id, model: "mock", phase, status: "ready", created_at: "2026-01-02T03:00:00Z" };
+    let status = 200;
+    let data: unknown;
+    switch (url.pathname) {
+      case "/api/session":
+        data = { authenticated: true, is_admin: true, admin_role: "admin", admin_capabilities: ["settings.read", "settings.write"] };
+        break;
+      case "/api/app-version":
+        data = { version: "1.97.0", revision: "a".repeat(64) };
+        break;
+      case base:
+        data = { active: { id: guidance ? id : "", guidance, revision }, versions: [], rounds: [round] };
+        break;
+      case roundPath:
+        data = {
+          round: { ...round, baseline_revision: 0, baseline_guidance: "", candidate: "引用有根據的字幕", report_revision: "a".repeat(64), requests: 28 },
+          can_apply: phase === "holdout" && revision === 0, reviewers: invited ? [{ email: reviewer }] : [], votes: [], cases: [],
+        };
+        break;
+      case "/api/admin/users":
+        data = { items: [{ email: reviewer, display_name: "評選者" }] };
+        expect(url.searchParams.get("enabled")).toBe("1");
+        break;
+      case `${roundPath}/reviewers`:
+        expect(method).toBe("PUT");
+        invitations.push(JSON.parse(String(init?.body)));
+        invited = true;
+        data = { ok: true };
+        break;
+      case `${roundPath}/validate`:
+        expect(method).toBe("POST");
+        phase = "holdout";
+        status = 202;
+        data = { id };
+        break;
+      case `${base}/active`:
+        expect(method).toBe("PUT");
+        revisions.push(JSON.parse(String(init?.body)));
+        revision += 1;
+        guidance = "引用有根據的字幕";
+        data = { ok: true };
+        break;
+      default:
+        status = 404;
+        data = { error: "找不到測試路由" };
+    }
+    return Promise.resolve(jsonResponse(status, data));
+  });
+  vi.stubGlobal("fetch", fetch);
+  const shell = mount(AdminShell, {
+    attachTo: document.body, global: { plugins: [createPinia()], stubs: { teleport: true } },
+  });
+  wrapper = shell;
+  const button = (label: string) => shell.findAll("button").find((node) => node.text() === label);
+  const click = async (label: string) => {
+    const target = button(label);
+    expect(target, label).toBeDefined();
+    await target?.trigger("click");
+    await flushPromises();
+  };
+  await flushPromises();
+  expect(shell.get("h1").text()).toBe("Ask AI Learning Loop");
+  expect(button("套用為正式提示詞")).toBeUndefined();
+  await shell.get("input[type='search']").setValue(reviewer);
+  await click("搜尋");
+  await shell.get("input[type='checkbox']").setValue(true);
+  await click("儲存參與者名單");
+  expect(invitations).toEqual([{ emails: [reviewer] }]);
+
+  await click("驗證候選版本");
+  expect(shell.get("[role='dialog']").text()).toContain("18 次 AI 請求");
+  await click("開始驗證");
+  await click("套用為正式提示詞");
+  expect(revisions).toEqual([]);
+  await click("確認套用");
+  expect(revisions).toEqual([{ expected_revision: 0, version_id: id, action: "apply", report_revision: "a".repeat(64) }]);
+});

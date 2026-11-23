@@ -13,6 +13,7 @@ struct SettingsView: View {
         Form {
             Section("帳號") {
                 LabeledContent("登入帳號", value: app.accountLabel)
+                AskPromptReviewEntry()
                 if let session = app.session {
                     LabeledContent("工作階段到期", value: session.expiresAt.formatted(date: .abbreviated, time: .shortened))
                 }

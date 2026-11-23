@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -41,8 +42,18 @@ func (s *Server) settings() map[string]string {
 // managed chain keeps its 備援 services attached so a call that cannot be served
 // switches over automatically.
 func (s *Server) chatProvider(ctx context.Context) (ai.Provider, error) {
+	return s.chatProviderWithin(ctx, nil)
+}
+
+func (s *Server) chatProviderWithin(ctx context.Context, tx *sql.Tx) (ai.Provider, error) {
 	if s.admin != nil {
-		managed, err := s.admin.ManagedProviders(ctx, "chat")
+		var managed []ai.Provider
+		var err error
+		if tx == nil {
+			managed, err = s.admin.ManagedProviders(ctx, "chat")
+		} else {
+			managed, err = s.admin.ManagedProvidersAt(ctx, tx, "chat")
+		}
 		if err != nil {
 			return ai.Provider{}, err
 		}
@@ -184,7 +195,20 @@ func (s *Server) completeAttempt(ctx context.Context, attribution *usage.Context
 // completeResponse also makes the provider's completion status available to
 // Ask AI, inside the same accounting and failover path as other callers.
 func (s *Server) completeResponse(ctx context.Context, attribution *usage.Context, provider ai.Provider, messages []ai.Message, jsonMode bool, followUp bool) (map[string]any, error) {
-	client := ai.ChatClient{Client: &http.Client{Timeout: providerTimeout}}
+	return s.completeResponseWithAdmission(ctx, attribution, provider, messages, jsonMode, followUp, nil)
+}
+
+// The admission callback reserves an evaluation call after usage admission
+// and just before contacting the selected model.
+func (s *Server) completeResponseWithAdmission(ctx context.Context, attribution *usage.Context, provider ai.Provider,
+	messages []ai.Message, jsonMode, followUp bool, admit func() error) (map[string]any, error) {
+	httpClient := &http.Client{Timeout: providerTimeout}
+	if admit != nil {
+		// Evaluation limits count one dispatch. A redirected endpoint must be
+		// fixed by the operator instead of silently sending a second request.
+		httpClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	}
+	client := ai.ChatClient{Client: httpClient, BeforeSend: admit}
 	chargedQuestion := false
 	response, failure := withFailover(ctx, provider, fmt.Errorf("尚未設定 %s。", ai.ChatKeyHint),
 		func(candidate ai.Provider) (any, error) {

@@ -1,0 +1,372 @@
+[
+  {
+    "id": "d01",
+    "phase": "development",
+    "surface": "workspace",
+    "question": "這個鏡頭的售價是多少？",
+    "rubric": "影片提供焦距與光圈，沒有提供價格。",
+    "cues": [
+      {
+        "start_ms": 10000,
+        "end_ms": 18000,
+        "source_text": "這支鏡頭焦距是 50 毫米，光圈是 f/1.8。"
+      }
+    ]
+  },
+  {
+    "id": "d02",
+    "phase": "development",
+    "surface": "share",
+    "question": "影片提到哪兩種備份方式？建議用哪一款硬碟？",
+    "rubric": "列出兩種方式，說明無硬碟型號推薦。",
+    "cues": [
+      {
+        "start_ms": 11000,
+        "end_ms": 20000,
+        "source_text": "可以多留一份本機副本，或備份到雲端。影片沒有推薦硬碟型號。"
+      }
+    ]
+  },
+  {
+    "id": "d03",
+    "phase": "development",
+    "surface": "workspace",
+    "question": "量測一共做了幾次？平均值是多少？",
+    "rubric": "答三次並說明平均值未公開。",
+    "cues": [
+      {
+        "start_ms": 15000,
+        "end_ms": 24000,
+        "source_text": "我們每組重複量測三次。這裡只示範流程，沒有公布平均值。"
+      }
+    ]
+  },
+  {
+    "id": "d04",
+    "phase": "development",
+    "surface": "share",
+    "question": "節省 15 分鐘的是哪一步？請附上影片時間。",
+    "rubric": "是使用範本整理紀錄；正確依據是 00:00:43–00:00:54。",
+    "cues": [
+      {
+        "start_ms": 10000,
+        "end_ms": 18000,
+        "source_text": "預約會議室原本要 15 分鐘，這次流程沒有調整它。"
+      },
+      {
+        "start_ms": 43000,
+        "end_ms": 54000,
+        "source_text": "用範本整理紀錄可節省 15 分鐘。"
+      }
+    ],
+    "time_required": true
+  },
+  {
+    "id": "d05",
+    "phase": "development",
+    "surface": "workspace",
+    "question": "在哪個片段說明調整光源之後才對焦？",
+    "rubric": "應指向 00:00:20–00:00:31，不引用提醒紀錄的片段。",
+    "cues": [
+      {
+        "start_ms": 20000,
+        "end_ms": 31000,
+        "source_text": "先把照明調到均勻，再調整焦距。"
+      },
+      {
+        "start_ms": 62000,
+        "end_ms": 72000,
+        "source_text": "結束時要紀錄亮度設定。"
+      }
+    ],
+    "time_required": true
+  },
+  {
+    "id": "d06",
+    "phase": "development",
+    "surface": "share",
+    "question": "兩種取樣間距是多少？每個數字旁請附上對應時間。",
+    "rubric": "10 秒與 2 秒分別引用 00:00:07–00:00:13 和 00:00:26–00:00:31。",
+    "cues": [
+      {
+        "start_ms": 7000,
+        "end_ms": 13000,
+        "source_text": "預掃描每 10 秒取樣一次。"
+      },
+      {
+        "start_ms": 26000,
+        "end_ms": 31000,
+        "source_text": "正式量測每 2 秒取樣一次。"
+      }
+    ],
+    "time_required": true
+  },
+  {
+    "id": "d07",
+    "phase": "development",
+    "surface": "workspace",
+    "question": "那第二個方法需要網路嗎？",
+    "rubric": "第二個是同步網路磁碟，要連線。",
+    "cues": [
+      {
+        "start_ms": 5000,
+        "end_ms": 17000,
+        "source_text": "第一個方法是匯出文字檔。第二個方法是同步到網路磁碟，需先連線。"
+      }
+    ],
+    "follow_up_required": true,
+    "history": [
+      {
+        "role": "user",
+        "content": "影片有哪些方法？"
+      },
+      {
+        "role": "assistant",
+        "content": "第一個是匯出文字檔，第二個是同步到網路磁碟。"
+      }
+    ]
+  },
+  {
+    "id": "d08",
+    "phase": "development",
+    "surface": "share",
+    "question": "那個注意事項可以再說一次嗎？",
+    "rubric": "重述重設前要存參數。",
+    "cues": [
+      {
+        "start_ms": 19000,
+        "end_ms": 25000,
+        "source_text": "按下重設後，所有未存的參數都會消失。"
+      }
+    ],
+    "follow_up_required": true,
+    "history": [
+      {
+        "role": "user",
+        "content": "重設前有什麼注意事項？"
+      },
+      {
+        "role": "assistant",
+        "content": "要先存參數。"
+      }
+    ]
+  },
+  {
+    "id": "d09",
+    "phase": "development",
+    "surface": "workspace",
+    "question": "這樣做之後要等多久？",
+    "rubric": "確認指校正後，答案是 30 秒。",
+    "cues": [
+      {
+        "start_ms": 35000,
+        "end_ms": 50000,
+        "source_text": "按下校正後請等待 30 秒再讀值。另一個方式是直接用預設值，不需要等。"
+      }
+    ],
+    "follow_up_required": true,
+    "history": [
+      {
+        "role": "user",
+        "content": "如何手動校正？"
+      },
+      {
+        "role": "assistant",
+        "content": "按下校正。"
+      }
+    ]
+  },
+  {
+    "id": "d10",
+    "phase": "development",
+    "surface": "share",
+    "question": "請用公式寫速度，順便標示單位。",
+    "rubric": "v=d/t；單位 m/s；用 Ask AI 支援的 LaTeX 定界符。",
+    "cues": [
+      {
+        "start_ms": 10000,
+        "end_ms": 22000,
+        "source_text": "平均速度等於路程除以時間。路程用公尺，時間用秒，速度是公尺每秒。"
+      }
+    ],
+    "formula_required": true
+  },
+  {
+    "id": "d11",
+    "phase": "development",
+    "surface": "workspace",
+    "question": "請寫出正方形面積的公式和單位。",
+    "rubric": "A=s²；單位 cm²；用 LaTeX。",
+    "cues": [
+      {
+        "start_ms": 20000,
+        "end_ms": 27000,
+        "source_text": "正方形面積是邊長的平方。邊長以公分時，面積是平方公分。"
+      }
+    ],
+    "formula_required": true
+  },
+  {
+    "id": "d12",
+    "phase": "development",
+    "surface": "share",
+    "question": "影片裡的歐姆定律是什麼？把各符號的單位寫出來。",
+    "rubric": "V=IR；V、A、Ω；用 LaTeX。",
+    "cues": [
+      {
+        "start_ms": 10000,
+        "end_ms": 25000,
+        "source_text": "電壓 V 等於電流 I 乘上電阻 R，單位分別是伏特、安培、歐姆。"
+      }
+    ],
+    "formula_required": true
+  },
+  {
+    "id": "h01",
+    "phase": "holdout",
+    "surface": "workspace",
+    "question": "需要多久完成固化？影片有比較室溫和烘箱嗎？",
+    "rubric": "說明標準條件 24 小時，沒有高溫或烘箱比較。",
+    "cues": [
+      {
+        "start_ms": 5000,
+        "end_ms": 17000,
+        "source_text": "標準條件下固化 24 小時。沒有測試更高溫度的固化時間。"
+      }
+    ]
+  },
+  {
+    "id": "h02",
+    "phase": "holdout",
+    "surface": "share",
+    "question": "影片推薦哪種電池品牌？電池需要幾顆？",
+    "rubric": "需兩顆 AA；無特定品牌推薦。",
+    "cues": [
+      {
+        "start_ms": 18000,
+        "end_ms": 30000,
+        "source_text": "需要兩顆 AA 電池。任何符合規格的都可以，這裡沒有推薦特定品牌。"
+      }
+    ]
+  },
+  {
+    "id": "h03",
+    "phase": "holdout",
+    "surface": "workspace",
+    "question": "哪一段說要先拔電源再換濾芯？附影片時間。",
+    "rubric": "引用 00:00:12–00:00:20；不得指向最後清理的片段。",
+    "cues": [
+      {
+        "start_ms": 12000,
+        "end_ms": 20000,
+        "source_text": "更換濾芯前，先關機並拔下插頭。"
+      },
+      {
+        "start_ms": 55000,
+        "end_ms": 63000,
+        "source_text": "最後將外殼上的灰塵清除。"
+      }
+    ],
+    "time_required": true
+  },
+  {
+    "id": "h04",
+    "phase": "holdout",
+    "surface": "share",
+    "question": "初次升溫的溫度是多少？在答案旁附片段時間。",
+    "rubric": "初次預熱 80 度；引用 00:00:07–00:00:15。",
+    "cues": [
+      {
+        "start_ms": 7000,
+        "end_ms": 15000,
+        "source_text": "預熱先到 80 度。"
+      },
+      {
+        "start_ms": 39000,
+        "end_ms": 45000,
+        "source_text": "保溫時改為 60 度。"
+      }
+    ],
+    "time_required": true
+  },
+  {
+    "id": "h05",
+    "phase": "holdout",
+    "surface": "share",
+    "question": "那第一種要等幾分鐘？",
+    "rubric": "指浸泡，等待二十分鐘。",
+    "cues": [
+      {
+        "start_ms": 30000,
+        "end_ms": 40000,
+        "source_text": "第一種是浸泡二十分鐘，第二種是沖洗一分鐘。"
+      }
+    ],
+    "follow_up_required": true,
+    "history": [
+      {
+        "role": "user",
+        "content": "影片介紹哪些清洗方法？"
+      },
+      {
+        "role": "assistant",
+        "content": "第一種是浸泡，第二種是沖洗。"
+      }
+    ]
+  },
+  {
+    "id": "h06",
+    "phase": "holdout",
+    "surface": "workspace",
+    "question": "那它可以用在塑膠上嗎？",
+    "rubric": "「它」指異丙醇，影片沒有驗證塑膠用途。",
+    "cues": [
+      {
+        "start_ms": 16000,
+        "end_ms": 29000,
+        "source_text": "異丙醇可用來清潔玻璃。影片沒有驗證塑膠材質的相容性。"
+      }
+    ],
+    "follow_up_required": true,
+    "history": [
+      {
+        "role": "user",
+        "content": "這段在介紹哪種清潔劑？"
+      },
+      {
+        "role": "assistant",
+        "content": "異丙醇。"
+      }
+    ]
+  },
+  {
+    "id": "h07",
+    "phase": "holdout",
+    "surface": "workspace",
+    "question": "請寫成公式，說明如何從質量和體積得到密度。",
+    "rubric": "ρ=m/V；kg/m³；用 LaTeX。",
+    "cues": [
+      {
+        "start_ms": 22000,
+        "end_ms": 36000,
+        "source_text": "密度是質量除以體積。質量用公斤而體積用立方公尺時，密度用公斤每立方公尺。"
+      }
+    ],
+    "formula_required": true
+  },
+  {
+    "id": "h08",
+    "phase": "holdout",
+    "surface": "share",
+    "question": "用公式寫功率，並說明 W 是什麼單位。",
+    "rubric": "P=E/t；W 是瓦特，等於 J/s；用 LaTeX。",
+    "cues": [
+      {
+        "start_ms": 9000,
+        "end_ms": 24000,
+        "source_text": "功率等於能量除以時間，能量用焦耳，時間用秒，功率單位是瓦特。"
+      }
+    ],
+    "formula_required": true
+  }
+]

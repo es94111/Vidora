@@ -97,6 +97,9 @@ func (s *Server) adminAPI(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, http.StatusUnauthorized, adminAuthMessage)
 		return
 	}
+	if askPromptAdminSuffix(suffix) {
+		w.Header().Set("Cache-Control", "no-store")
+	}
 	activityEndpoint := r.Method == http.MethodGet && (suffix == "activity" || suffix == "export/activity" ||
 		adminWatchEventsPattern.MatchString(suffix))
 	capability := access.EndpointCapability(r.Method, suffix)
@@ -169,6 +172,12 @@ func (s *Server) adminAPI(w http.ResponseWriter, r *http.Request) {
 		service, _ := strings.CutPrefix(suffix, "services/")
 		service = strings.TrimSuffix(service, "/test-transcription")
 		status, result, err = s.adminTestTranscription(r, actor, service)
+	case askPromptAdminSuffix(suffix):
+		payload, ok := readJSONObject(w, r, adminJSONLimit, true)
+		if !ok {
+			return
+		}
+		status, result, err = s.dispatchAdmin(r, r.Method, suffix, query, payload, actor)
 	default:
 		payload, readErr := readAdminPayload(r, adminPayloadLimit(suffix))
 		if readErr != nil {
@@ -263,6 +272,9 @@ func (s *Server) dispatchAdmin(r *http.Request, method, suffix string,
 	query map[string]string, payload map[string]any, actor string) (int, any, error) {
 	if s.admin == nil {
 		return 0, nil, admin.New(http.StatusServiceUnavailable, "管理資料庫尚未就緒。")
+	}
+	if askPromptAdminSuffix(suffix) {
+		return s.adminAskPrompt(r.Context(), method, suffix, payload, actor)
 	}
 	if method == http.MethodGet {
 		return s.adminGet(r, suffix, query, actor)
