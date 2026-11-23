@@ -61,6 +61,18 @@ func (fetcher *Fetcher) DownloadAtResolution(ctx context.Context, raw, outputDir
 	if resolution != "" && !resolution.Valid() {
 		return nil, &ValidationError{Message: "下載解析度不正確。"}
 	}
+	return fetcher.download(ctx, raw, outputDir, maxBytes, maxDurationMS, resolution, 0)
+}
+
+// DownloadAtShortEdge downloads a source format with the requested short edge.
+func (fetcher *Fetcher) DownloadAtShortEdge(ctx context.Context, raw, outputDir string, maxBytes, maxDurationMS int64, shortEdge int) (*Result, error) {
+	if shortEdge <= 0 {
+		return nil, &ValidationError{Message: "下載解析度不正確。"}
+	}
+	return fetcher.download(ctx, raw, outputDir, maxBytes, maxDurationMS, HighestResolution, shortEdge)
+}
+
+func (fetcher *Fetcher) download(ctx context.Context, raw, outputDir string, maxBytes, maxDurationMS int64, resolution DownloadResolution, shortEdge int) (*Result, error) {
 	target, err := fetcher.guard().Follow(ctx, raw)
 	if err != nil {
 		return nil, err
@@ -76,7 +88,13 @@ func (fetcher *Fetcher) DownloadAtResolution(ctx context.Context, raw, outputDir
 	options := downloadFormatOptions(resolution)
 	before, err := fetcher.inspect(ctx, target, options)
 	if err != nil {
+		if shortEdge > 0 && errors.Is(err, ErrNothingDownloaded) && ctx.Err() == nil {
+			return nil, &ValidationError{Message: ExactResolutionUnavailableMessage}
+		}
 		return nil, err
+	}
+	if shortEdge > 0 {
+		return fetcher.downloadExactResolution(ctx, target, directory, maxBytes, maxDurationMS, shortEdge, before, options)
 	}
 	if resolution != "" {
 		if result, handled, err := fetcher.downloadQualityVariants(ctx, target, directory, maxBytes, maxDurationMS, resolution, before, options); handled {

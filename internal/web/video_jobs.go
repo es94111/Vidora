@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/es94111/vidora/internal/ai"
 	"github.com/es94111/vidora/internal/captions"
@@ -199,6 +200,26 @@ func (s *Server) apiTranscribeVideo(w http.ResponseWriter, r *http.Request, vide
 		s.writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	position, err := s.store.EnqueueSyncTranscription(ctx, videoID)
+	if err != nil {
+		s.storeFailure(w, err)
+		return
+	}
+	if position == 0 {
+		s.writeError(w, http.StatusConflict, messageTranscribeBusy)
+		return
+	}
+	defer s.releaseSyncTranscription(position)
+	if err := s.waitForSyncTranscription(ctx, position); err != nil {
+		if ctx.Err() == nil {
+			s.storeFailure(w, err)
+		}
+		return
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go s.renewSyncTranscription(ctx, position, cancel)
+
 	dir, cleanup, err := s.jobTempDir("vidora-transcribe-")
 	if err != nil {
 		s.writeError(w, http.StatusInternalServerError, MessageInternal)
@@ -270,6 +291,56 @@ func (s *Server) apiTranscribeVideo(w http.ResponseWriter, r *http.Request, vide
 	writeJSON(w, http.StatusOK, map[string]any{
 		"count": len(saved), "segments": saved, "corrections": corrected,
 	})
+}
+
+func (s *Server) waitForSyncTranscription(ctx context.Context, position int64) error {
+	ticker := time.NewTicker(500 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		alive, ready, err := s.store.RenewSyncTranscription(ctx, position)
+		if err != nil {
+			return err
+		}
+		if !alive {
+			return errors.New("轉錄排隊已失效。")
+		}
+		if ready {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+		}
+	}
+}
+
+func (s *Server) renewSyncTranscription(ctx context.Context, position int64, cancel context.CancelFunc) {
+	ticker := time.NewTicker(store.LeaseSeconds * time.Second / 3)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			alive, ready, err := s.store.RenewSyncTranscription(ctx, position)
+			if err != nil || !alive || !ready {
+				cancel()
+				return
+			}
+		}
+	}
+}
+
+func (s *Server) releaseSyncTranscription(position int64) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := s.store.ReleaseSyncTranscription(ctx, position); err != nil {
+		s.logger.Warn("無法釋出同步轉錄名額", "error", store.Redact(err.Error()))
+	}
+	if s.jobs != nil {
+		s.jobs.WakeQueued(ctx)
+	}
 }
 
 // transcribeMedia runs the clip pipeline over one downloaded file. The progress

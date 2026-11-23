@@ -2537,6 +2537,7 @@ async function uploadVideo(file: File | null | undefined) {
 
 function switchAddVideoTab(tab: string) {
   const onUrl = tab === "url";
+  if (!onUrl) cancelImportResolution();
   $<HTMLButtonElement>("#urlImportTab").setAttribute("aria-selected", String(onUrl));
   $<HTMLButtonElement>("#fileUploadTab").setAttribute("aria-selected", String(!onUrl));
   $("#urlImportPanel").hidden = !onUrl;
@@ -2777,22 +2778,40 @@ function showUrlImportDialog(initialTab: string = "url", targetVideoId: string |
 
 const importResolutions = ["highest", "2160p", "1440p", "1080p", "720p", "480p", "360p"] as const;
 type AppImportResolution = (typeof importResolutions)[number];
+type AppResolutionChoice = AppImportResolution | number;
 let failedPlaylistConfirmation: { key: string; resolution: AppImportResolution } | null = null;
+let importResolutionLookup: AbortController | null = null;
+let dismissImportResolutionPicker: (() => void) | null = null;
 
-function askImportResolution(): Promise<AppImportResolution | null> {
+function cancelImportResolution() {
+  dismissImportResolutionPicker?.();
+  if (!importResolutionLookup) return;
+  importResolutionLookup.abort();
+  importResolutionLookup = null;
+  $<HTMLButtonElement>("#submitUrlImportButton").disabled = false;
+  $("#urlImportStatus").hidden = true;
+}
+
+function askImportResolution(shortEdges: number[] | null = null): Promise<AppResolutionChoice | null> {
   const dialog = $<HTMLDialogElement>("#importResolutionDialog");
   const parent = $<HTMLDialogElement>("#videoUrlDialog");
   if (!parent.open || dialog.open) return Promise.resolve(null);
-  dialog.showModal();
+  const resolutions: readonly AppResolutionChoice[] = shortEdges === null
+    ? importResolutions : (shortEdges.length ? shortEdges : ["highest"]);
+  $("#importResolutionNote").textContent = shortEdges?.length === 0
+    ? "來源未提供可確認的解析度。倒數結束時會自動開始匯入。" : "倒數結束時會自動以最高解析度開始匯入。";
+  const group = $("#importResolutionOptions");
+  group.replaceChildren();
   return new Promise((resolve) => {
     const deadline = Date.now() + 300_000;
     const countdown = $("#importResolutionCountdown");
     const stop = new AbortController();
     const timer = setInterval(tick, 1000);
-    function finish(resolution: AppImportResolution | null) {
+    function finish(resolution: AppResolutionChoice | null) {
       if (stop.signal.aborted) return;
       clearInterval(timer);
       stop.abort();
+      dismissImportResolutionPicker = null;
       if (dialog.open) dialog.close();
       resolve(resolution);
     }
@@ -2803,25 +2822,67 @@ function askImportResolution(): Promise<AppImportResolution | null> {
       }
       const remaining = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
       countdown.textContent = `剩餘 ${remaining} 秒`;
-      if (remaining === 0) finish("highest");
+      if (remaining === 0) finish(resolutions[0]);
     }
     const options = { signal: stop.signal };
     parent.addEventListener("close", () => finish(null), options);
     dialog.addEventListener("close", () => finish(null), options);
     document.addEventListener("visibilitychange", tick, options);
-    $("#cancelImportResolution").addEventListener("click", () => finish(null), options);
-    for (const button of dialog.querySelectorAll<HTMLButtonElement>("[data-resolution]")) {
-      const resolution = importResolutions.find((value) => value === button.dataset.resolution);
-      if (resolution) {
-        button.addEventListener("click", () => finish(Date.now() >= deadline ? "highest" : resolution), options);
-      }
+    dismissImportResolutionPicker = () => finish(null);
+    $("#cancelImportResolution").addEventListener("click", dismissImportResolutionPicker, options);
+    for (const [index, resolution] of resolutions.entries()) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = index === 0 ? "small-primary" : "outline-button";
+      if (index === 0) button.setAttribute("autofocus", "");
+      button.dataset.resolution = typeof resolution === "number" ? `${resolution}p` : resolution;
+      button.textContent = typeof resolution === "number" ? `${resolution}p`
+        : (resolution === "highest" ? (shortEdges === null ? "最高解析度" : "自動選擇解析度") : `最高 ${resolution}`);
+      button.addEventListener("click", () => finish(Date.now() >= deadline ? resolutions[0] : resolution), options);
+      group.append(button);
     }
+    dialog.showModal();
     tick();
   });
 }
 
+async function readImportSourceResolutions(url: string, single: boolean): Promise<number[] | null> {
+  const lookup = new AbortController();
+  importResolutionLookup = lookup;
+  const submit = $<HTMLButtonElement>("#submitUrlImportButton");
+  const status = $("#urlImportStatus");
+  submit.disabled = true;
+  status.textContent = "正在讀取可下載的解析度…";
+  status.hidden = false;
+  try {
+    const result = await request<{ resolutions?: unknown }>("/api/videos/import-url/resolutions", {
+      method: "POST", headers: { "Content-Type": "application/json" }, signal: lookup.signal,
+      body: JSON.stringify({ url, ...(single ? { import_mode: "single" } : {}) }),
+    });
+    if (importResolutionLookup !== lookup) return null;
+    const edges: unknown = result.resolutions;
+    if (!Array.isArray(edges) || !edges.every((edge: unknown): edge is number =>
+      typeof edge === "number" && Number.isSafeInteger(edge) && edge > 0)) {
+      throw new Error("伺服器回應格式不正確，請重試。");
+    }
+    status.hidden = true;
+    return [...new Set(edges)].sort((a, b) => b - a);
+  } catch (error: unknown) {
+    if (importResolutionLookup === lookup) {
+      status.textContent = (error as Error).message;
+      submit.textContent = "重試讀取解析度";
+    }
+    return null;
+  } finally {
+    if (importResolutionLookup === lookup) {
+      importResolutionLookup = null;
+      submit.disabled = false;
+    }
+  }
+}
+
 async function importVideoFromUrl(url: string) {
-  if (state.playlistImportSubmitting || state.playlistImportPreview) return;
+  if (state.playlistImportSubmitting || state.playlistImportPreview || importResolutionLookup || dismissImportResolutionPicker) return;
   const submit = $<HTMLButtonElement>("#submitUrlImportButton");
   const cancel = $<HTMLButtonElement>("#cancelUrlImportButton");
   const status = $<HTMLDivElement>("#urlImportStatus");
@@ -2831,8 +2892,13 @@ async function importVideoFromUrl(url: string) {
   const importMode = choices.single && $<HTMLSelectElement>("#urlImportModeSelect").value === "single" ? "single" : "playlist";
   const potentialPlaylist = choices.playlist && importMode === "playlist";
   const folderId = activeFolderId($<HTMLSelectElement>("#urlImportFolderSelect").value);
-  const resolution = potentialPlaylist ? null : await askImportResolution();
-  if (!potentialPlaylist && !resolution) return;
+  let resolution: AppResolutionChoice | null = null;
+  if (!potentialPlaylist) {
+    const shortEdges = await readImportSourceResolutions(url, choices.playlist && importMode === "single");
+    if (shortEdges === null) return;
+    resolution = await askImportResolution(shortEdges);
+    if (resolution === null || !$<HTMLDialogElement>("#videoUrlDialog").open) return;
+  }
   const requestToken = ++state.playlistPreviewRequestToken;
   state.playlistPreviewRequestUrl = potentialPlaylist ? url : "";
   submit.disabled = true;
@@ -2849,7 +2915,8 @@ async function importVideoFromUrl(url: string) {
       body: JSON.stringify({
         url, folder_id: folderId,
         language_selection: selection, ...(choices.playlist ? { import_mode: importMode } : {}),
-        ...(resolution ? { download_resolution: resolution } : {}),
+        ...(typeof resolution === "number" ? { download_short_edge: resolution }
+          : (resolution ? { download_resolution: resolution } : {})),
       }),
     });
     if (result.preview_id) {
@@ -2890,7 +2957,7 @@ async function importSelectedPlaylistVideos() {
   const attemptKey = JSON.stringify([preview.preview_id, [...selectedIds].sort(), folderId, selection]);
   const retry = failedPlaylistConfirmation;
   const resolution = retry?.key === attemptKey ? retry.resolution : await askImportResolution();
-  if (!resolution || requestToken !== state.playlistPreviewRequestToken) return;
+  if (typeof resolution !== "string" || requestToken !== state.playlistPreviewRequestToken) return;
   failedPlaylistConfirmation = null;
   setPlaylistConfirmationPending(true);
   const status = $<HTMLDivElement>("#urlImportStatus");
@@ -3544,8 +3611,8 @@ async function runTranscription(button: Event | EventTarget | null = $<HTMLButto
   try {
     await startVideoJob("transcribe", { language_selection: selection });
     notify(state.config.ai_available
-      ? "已在背景開始轉錄與 AI 小節生成；完成後自動更新，保留人工小節編修"
-      : "已在背景開始轉錄；完成後字幕會自動更新，可關閉頁面稍後回來");
+      ? "已排入背景轉錄；轉錄、AI 校正與後續處理的進度可在「處理工作」查看"
+      : "已排入背景轉錄；完成後字幕會自動更新，可關閉頁面稍後回來");
   } catch (error: unknown) {
     notify((error as Error).message);
   }
@@ -6114,10 +6181,12 @@ function wireEvents() {
     if ($<HTMLButtonElement>("#cancelUrlImportButton").disabled) event.preventDefault();
   });
   $<HTMLDialogElement>("#videoUrlDialog").addEventListener("close", () => {
+    cancelImportResolution();
     if (state.playlistImportPreview || state.playlistPreviewRequestUrl) discardPlaylistImportPreview();
     else state.playlistPreviewRequestToken += 1;
   });
   $<HTMLInputElement>("#videoUrlInput").addEventListener("input", () => {
+    cancelImportResolution();
     const value = $<HTMLInputElement>("#videoUrlInput").value.trim();
     if (state.playlistPreviewRequestUrl && value !== state.playlistPreviewRequestUrl) {
       discardPlaylistImportPreview("播放清單網址已變更，舊預覽已取消；請重新預覽。");
@@ -6125,6 +6194,7 @@ function wireEvents() {
     updateUrlImportModeChoice();
   });
   $<HTMLSelectElement>("#urlImportModeSelect").addEventListener("change", () => {
+    cancelImportResolution();
     if (state.playlistImportPreview || state.playlistPreviewRequestUrl) discardPlaylistImportPreview();
     updateUrlImportModeChoice();
   });

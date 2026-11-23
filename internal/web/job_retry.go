@@ -11,6 +11,7 @@ import (
 	"github.com/es94111/vidora/internal/chapters"
 	"github.com/es94111/vidora/internal/jobs"
 	"github.com/es94111/vidora/internal/speech"
+	"github.com/es94111/vidora/internal/store"
 )
 
 // Background jobs retry at two levels, so one dropped answer from a model
@@ -213,6 +214,9 @@ func (s *Server) runStageWithResume(ctx context.Context, job *jobs.Context, name
 		}
 		delay := jobResumeDelays[*resumes]
 		*resumes++
+		if _, err := job.SaveCheckpoint(ctx, map[string]any{store.AutomaticStageResumesKey: *resumes}); err != nil {
+			return err
+		}
 		label := stageLabels[name]
 		if label == "" {
 			label = name

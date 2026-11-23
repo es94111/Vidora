@@ -74,14 +74,19 @@ func (s *Server) runVideoJob(ctx context.Context, job *jobs.Context) error {
 // transcription, translation and chapters are the results it must deliver.
 func (s *Server) runJobSteps(ctx context.Context, job *jobs.Context, steps []string,
 	handlers map[string]func(context.Context, *jobs.Context) error) error {
-	resumes := 0
-	for _, name := range steps {
+	resumes := max(0, checkpointInt(job, store.AutomaticStageResumesKey, 0))
+	for index, name := range steps {
 		if err := job.Check(ctx); err != nil {
 			return err
 		}
 		step, ok := handlers[name]
 		if !ok {
 			return fmt.Errorf("不支援的工作類型：%s", job.Kind)
+		}
+		if stage := pendingMediaStage(job, name); stage != "" {
+			if err := job.UseStage(ctx, stage); err != nil {
+				return err
+			}
 		}
 		if err := s.runStageWithResume(ctx, job, name, step, &resumes); err != nil {
 			if name != "assets" || job.Kind != "pipeline" || jobStopError(ctx, err) {
@@ -91,6 +96,15 @@ func (s *Server) runJobSteps(ctx context.Context, job *jobs.Context, steps []str
 				return err
 			}
 			continue
+		}
+		if name == string(store.StageTranscribe) || name == string(store.StageAICorrect) {
+			var next store.JobStage
+			if index+1 < len(steps) {
+				next = pendingMediaStage(job, steps[index+1])
+			}
+			if err := job.UseStage(ctx, next); err != nil {
+				return err
+			}
 		}
 		if name == "download" && job.Kind == "pipeline" && !job.AutoProcess {
 			// Only the fetch was asked for, so stop before the model work.
@@ -109,6 +123,20 @@ func (s *Server) runJobSteps(ctx context.Context, job *jobs.Context, steps []str
 		}
 	}
 	return nil
+}
+
+func pendingMediaStage(job *jobs.Context, step string) store.JobStage {
+	switch store.JobStage(step) {
+	case store.StageTranscribe:
+		if !checkpointBool(job, "transcribe") {
+			return store.StageTranscribe
+		}
+	case store.StageAICorrect:
+		if !checkpointBool(job, "ai_correction_done") {
+			return store.StageAICorrect
+		}
+	}
+	return ""
 }
 
 // skipFailedSummary closes a pipeline whose summary could not be produced:
@@ -303,14 +331,21 @@ func (s *Server) jobStepDownload(ctx context.Context, job *jobs.Context) error {
 	}
 	defer cleanup()
 	resolution := downloader.DownloadResolution(textOf(job.Params["download_resolution"]))
+	shortEdge, _ := strictInteger(job.Params["download_short_edge"])
 	fetcher := &downloader.Fetcher{
+		Guard: s.importGuard(),
 		Check: job.Check,
 		ProbeDimensions: func(ctx context.Context, path string) (int, int, error) {
 			info, err := media.ProbeSource(ctx, path)
 			return info.Width, info.Height, err
 		},
 	}
-	fetched, err := fetcher.DownloadAtResolution(ctx, sourceURL, dir, maxBytes, 0, resolution)
+	var fetched *downloader.Result
+	if shortEdge > 0 {
+		fetched, err = fetcher.DownloadAtShortEdge(ctx, sourceURL, dir, maxBytes, 0, int(shortEdge))
+	} else {
+		fetched, err = fetcher.DownloadAtResolution(ctx, sourceURL, dir, maxBytes, 0, resolution)
+	}
 	if err != nil {
 		return err
 	}
@@ -318,10 +353,16 @@ func (s *Server) jobStepDownload(ctx context.Context, job *jobs.Context) error {
 	if err := job.Check(ctx); err != nil {
 		return err
 	}
-	if resolution.MaxShortEdge() > 0 {
+	if shortEdge > 0 || resolution.MaxShortEdge() > 0 {
 		info, err := media.ProbeSource(ctx, mediaPath)
 		if err != nil || info.Width <= 0 || info.Height <= 0 {
+			if shortEdge > 0 {
+				return errors.New("無法確認下載影片的解析度，請重新查詢可下載的解析度。")
+			}
 			return errors.New("無法確認下載影片的解析度，請再試一次或選擇最高解析度。")
+		}
+		if shortEdge > 0 && int64(min(info.Width, info.Height)) != shortEdge {
+			return errors.New(downloader.ExactResolutionUnavailableMessage)
 		}
 		if resolution.Exceeds(info.Width, info.Height) {
 			return errors.New(downloader.ResolutionUnavailableMessage)
@@ -556,6 +597,9 @@ func (s *Server) jobStepTranscribe(ctx context.Context, job *jobs.Context) error
 	}
 	if len(segments) == 0 {
 		return errors.New("沒有偵測到可轉錄的語音。")
+	}
+	if err := job.Check(ctx); err != nil {
+		return err
 	}
 	if request.Code == "" {
 		if _, err := s.store.RecordDetectedLanguage(ctx, job.VideoID, detected); err != nil {
@@ -958,6 +1002,9 @@ func (s *Server) jobStepAICorrect(ctx context.Context, job *jobs.Context) error 
 	converted := map[string]string{}
 	for id, text := range originals {
 		converted[strconv.FormatInt(id, 10)] = text
+	}
+	if err := job.Check(ctx); err != nil {
+		return err
 	}
 	result, err := s.store.ApplyAITranscriptCorrection(ctx, job.VideoID, updates, jobOwner(job),
 		converted, "ai_correct")

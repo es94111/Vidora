@@ -14,6 +14,34 @@ enum ImportResolution: String, CaseIterable, Encodable, Sendable {
     }
 }
 
+enum ImportResolutionChoice: Hashable, Sendable {
+    case preset(ImportResolution)
+    case shortEdge(Int)
+
+    var preset: ImportResolution? {
+        if case .preset(let value) = self { return value }
+        return nil
+    }
+
+    var shortEdge: Int? {
+        if case .shortEdge(let value) = self { return value }
+        return nil
+    }
+
+    static func options(shortEdges: [Int]?) -> [Self] {
+        guard let shortEdges else { return ImportResolution.allCases.map(Self.preset) }
+        return shortEdges.isEmpty ? [.preset(.highest)] : shortEdges.map(Self.shortEdge)
+    }
+
+    func label(usesSourceResolutions: Bool) -> String {
+        switch self {
+        case .shortEdge(let pixels): "\(pixels)p"
+        case .preset(.highest) where usesSourceResolutions: "自動選擇解析度"
+        case .preset(let resolution): resolution.label
+        }
+    }
+}
+
 struct ImportResolutionCountdown {
     static let seconds = 300
     private let deadline: ContinuousClock.Instant
@@ -32,21 +60,24 @@ struct ImportResolutionCountdown {
 struct ImportResolutionPicker: View {
     // The share extension hosts this view in UIKit, outside a SwiftUI scene.
     var waitsForActiveScene = true
-    let onChoose: (ImportResolution) -> Void
+    var shortEdges: [Int]? = nil
+    let onChoose: (ImportResolutionChoice) -> Void
 
     @Environment(\.scenePhase) private var scenePhase
     @State private var countdown = ImportResolutionCountdown()
     @State private var remaining = ImportResolutionCountdown.seconds
     @State private var settled = false
 
+    private var options: [ImportResolutionChoice] { ImportResolutionChoice.options(shortEdges: shortEdges) }
+
     var body: some View {
         List {
             Section {
-                ForEach(ImportResolution.allCases, id: \.self) { resolution in
+                ForEach(options, id: \.self) { resolution in
                     Button {
                         choose(resolution)
                     } label: {
-                        Text(resolution.label)
+                        Text(resolution.label(usesSourceResolutions: shortEdges != nil))
                             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                             .contentShape(Rectangle())
                     }
@@ -55,7 +86,9 @@ struct ImportResolutionPicker: View {
                 Text("剩餘 \(remaining) 秒")
                     .monospacedDigit()
             } footer: {
-                Text("選擇後立即開始匯入。倒數結束時會自動以最高解析度開始匯入。")
+                Text(shortEdges?.isEmpty == true
+                    ? "來源未提供可確認的解析度。倒數結束時會自動開始匯入。"
+                    : "倒數結束時會自動以最高解析度開始匯入。")
             }
         }
         .navigationTitle("選擇下載解析度")
@@ -78,12 +111,14 @@ struct ImportResolutionPicker: View {
 
     private func tick() {
         remaining = countdown.remaining()
-        if remaining == 0 && (!waitsForActiveScene || scenePhase == .active) { choose(.highest) }
+        if remaining == 0 && (!waitsForActiveScene || scenePhase == .active), let highest = options.first {
+            choose(highest)
+        }
     }
 
-    private func choose(_ resolution: ImportResolution) {
+    private func choose(_ resolution: ImportResolutionChoice) {
         guard !settled else { return }
         settled = true
-        onChoose(countdown.remaining() == 0 ? .highest : resolution)
+        onChoose(countdown.remaining() == 0 ? (options.first ?? resolution) : resolution)
     }
 }

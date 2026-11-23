@@ -308,6 +308,17 @@ export interface UrlImportResultInfo extends PlaylistPreviewInfo {
 }
 
 export type DownloadResolution = "highest" | "2160p" | "1440p" | "1080p" | "720p" | "480p" | "360p";
+export type ImportResolutionChoice = DownloadResolution | number;
+
+export function decodeSourceResolutions(value: unknown): number[] | null {
+  if (!isRecord(value) || !Array.isArray(value.resolutions)) return null;
+  const resolutions: number[] = [];
+  for (const edge of value.resolutions as unknown[]) {
+    if (typeof edge !== "number" || !Number.isSafeInteger(edge) || edge <= 0) return null;
+    resolutions.push(edge);
+  }
+  return [...new Set(resolutions)].sort((a, b) => b - a);
+}
 
 /** Legacy AppPlaylistConfirmResult (app.ts:568-571). */
 export interface ImportConfirmResultInfo {

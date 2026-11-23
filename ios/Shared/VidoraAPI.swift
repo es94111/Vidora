@@ -18,6 +18,21 @@ private struct ImportRequest: Encodable, Sendable {
     let languageSelection: LanguageSelection
     let importMode: String?
     let downloadResolution: ImportResolution?
+    let downloadShortEdge: Int?
+}
+
+private struct ImportSourceResolutionsRequest: Encodable, Sendable {
+    let url: String
+    let importMode: String?
+}
+
+struct ImportSourceResolutionsResponse: Decodable, Sendable {
+    let resolutions: [Int]
+
+    func confirmedResolutions() throws -> [Int] {
+        guard resolutions.allSatisfy({ $0 > 0 }) else { throw APIError.decoding }
+        return Set(resolutions).sorted(by: >)
+    }
 }
 
 private struct PlaylistConfirmRequest: Encodable, Sendable {
@@ -204,10 +219,16 @@ extension APIClient {
 
     // MARK: Import
 
-    func importURL(_ url: String, folderID: String?, language: LanguageSelection, singleVideo: Bool, resolution: ImportResolution? = nil) async throws -> URLImportResult {
+    func importSourceResolutions(_ url: String, singleVideo: Bool) async throws -> [Int] {
+        let response: ImportSourceResolutionsResponse = try await send("POST", "/api/videos/import-url/resolutions",
+            body: ImportSourceResolutionsRequest(url: url, importMode: singleVideo ? "single" : nil))
+        return try response.confirmedResolutions()
+    }
+
+    func importURL(_ url: String, folderID: String?, language: LanguageSelection, singleVideo: Bool, quality: ImportResolutionChoice? = nil) async throws -> URLImportResult {
         try await send("POST", "/api/videos/import-url", body: ImportRequest(
             url: url, folderId: folderID, languageSelection: language, importMode: singleVideo ? "single" : nil,
-            downloadResolution: resolution))
+            downloadResolution: quality?.preset, downloadShortEdge: quality?.shortEdge))
     }
 
     func confirmPlaylist(previewID: String, selectedIDs: [String], folderID: String?, language: LanguageSelection, resolution: ImportResolution? = nil) async throws -> ImportConfirmResult {

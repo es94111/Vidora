@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -305,6 +306,62 @@ func TestDownloadAtResolutionAppliesQualityToBothPasses(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestSourceResolutionsUsesConfirmedVideoDimensions(t *testing.T) {
+	for _, test := range []struct {
+		name, metadata string
+		want           []int
+	}{
+		{"formats", `{"formats":[
+			{"format_id":"small","width":1138,"height":640,"vcodec":"vp9"},
+			{"format_id":"high","width":1920,"height":1080,"vcodec":"avc1"},
+			{"format_id":"vertical","width":720,"height":1280,"vcodec":"avc1"},
+			{"format_id":"alternative","width":1280,"height":720,"vcodec":"vp9"},
+			{"format_id":"audio","width":200,"height":200,"vcodec":"none","acodec":"mp4a"},
+			{"format_id":"storyboard","ext":"mhtml","width":160,"height":90},
+			{"format_id":"drm","width":3840,"height":2160,"has_drm":true},
+			{"format_id":"unknown","width":1920,"vcodec":"avc1"}
+		]}`, []int{1080, 720, 640}},
+		{"single file", `{"width":640,"height":1138}`, []int{640}},
+		{"unknown", `{"title":"影片","width":1920}`, []int{}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			fake := fakeScript(t, test.metadata, nil)
+			fetcher := &downloader.Fetcher{Guard: allowLoopback(), Binary: fake.script}
+			got, err := fetcher.SourceResolutions(context.Background(), origin(t))
+			if err != nil || got == nil || !slices.Equal(got, test.want) {
+				t.Fatalf("SourceResolutions: %v, %v; want %v", got, err, test.want)
+			}
+			if fake.count(t) != 1 || !contains(fake.args(t, 1), "--skip-download") ||
+				!contains(fake.args(t, 1), "--no-playlist") || !contains(fake.args(t, 1), "--proxy") {
+				t.Fatal("preview should run only a guarded metadata lookup")
+			}
+		})
+	}
+}
+
+func TestDownloadAtShortEdgeUsesTheExactFormat(t *testing.T) {
+	metadata := `{"width":720,"height":1280,"format_id":"vertical","formats":[
+		{"format_id":"small","width":1138,"height":640,"vcodec":"vp9","acodec":"opus"},
+		{"format_id":"vertical","width":720,"height":1280,"vcodec":"avc1","acodec":"none"},
+		{"format_id":"audio","vcodec":"none","acodec":"mp4a"}
+	]}`
+	fake := fakeScript(t, metadata, map[string]int{"video.mp4": 16})
+	fetcher := &downloader.Fetcher{Guard: allowLoopback(), Binary: fake.script}
+	target := origin(t)
+	if _, err := fetcher.DownloadAtShortEdge(context.Background(), target, t.TempDir(), 1000, 0, 720); err != nil {
+		t.Fatal(err)
+	}
+	for _, pass := range []int{2, 3} {
+		if got := valueOf(fake.args(t, pass), "--format"); got != `bv*[format_id="vertical"]+ba` {
+			t.Fatalf("pass %d selected %q instead of the exact format and its audio", pass, got)
+		}
+	}
+	_, err := fetcher.DownloadAtShortEdge(context.Background(), target, t.TempDir(), 1000, 0, 700)
+	if err == nil || err.Error() != downloader.ExactResolutionUnavailableMessage || fake.count(t) != 4 {
+		t.Fatalf("missing 700p should stop after reading metadata, got %v after %d invocations", err, fake.count(t))
 	}
 }
 

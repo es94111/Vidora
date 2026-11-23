@@ -34,7 +34,7 @@ struct AskView: View {
                                 }
                             }
                             ForEach(model.chat) { message in
-                                ChatBubble(message: message) { model.seek(to: $0) }
+                                ChatBubble(message: message, durationMs: durationMs, seek: seek)
                                     .id(message.id)
                             }
                             if let pending = model.pendingQuestion {
@@ -71,6 +71,21 @@ struct AskView: View {
         .confirmationDialog("清除這部影片的 AI 對話？", isPresented: $confirmClear, titleVisibility: .visible) {
             Button("清除對話", role: .destructive) { Task { await model.clearChat(app: app) } }
         }
+    }
+
+    private var durationMs: Int? {
+        if model.player.state == .ready, model.player.durationMs > 0 {
+            return model.player.durationMs
+        }
+        return model.detail?.durationMs
+    }
+
+    private func seek(_ milliseconds: Int) {
+        guard model.player.state == .ready else {
+            model.notice = "請先載入可播放的影片，再點擊時間跳轉。"
+            return
+        }
+        model.seek(to: milliseconds)
     }
 
     /// The frame toggle works only for a model that reads pictures and a
@@ -121,6 +136,7 @@ struct AskView: View {
 
 struct ChatBubble: View {
     let message: ChatMessage
+    var durationMs: Int? = nil
     let seek: (Int) -> Void
 
     var body: some View {
@@ -138,7 +154,7 @@ struct ChatBubble: View {
             }
         } else {
             VStack(alignment: .leading, spacing: 10) {
-                MarkdownText(markdown: message.content)
+                MarkdownText(markdown: message.content, durationMs: durationMs, seek: seek)
                 if !message.sources.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("字幕來源").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
@@ -243,8 +259,23 @@ struct FrameViewer: View {
 /// rules and code — with inline Markdown inside each block.
 struct MarkdownText: View {
     let markdown: String
+    var durationMs: Int? = nil
+    var seek: ((Int) -> Void)? = nil
 
     var body: some View {
+        if let seek {
+            blocks.environment(\.openURL, OpenURLAction { url in
+                guard AskTimestampLinks.isTimestampURL(url) else { return .systemAction }
+                guard let milliseconds = AskTimestampLinks.milliseconds(from: url) else { return .discarded }
+                seek(milliseconds)
+                return .handled
+            })
+        } else {
+            blocks
+        }
+    }
+
+    private var blocks: some View {
         VStack(alignment: .leading, spacing: 8) {
             ForEach(Array(MarkdownBlocks.parse(markdown).enumerated()), id: \.offset) { _, block in
                 view(for: block)
@@ -282,10 +313,52 @@ struct MarkdownText: View {
 
     private func inline(_ text: String) -> Text {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        if let attributed = try? AttributedString(markdown: text, options: options) {
-            return Text(attributed)
+        guard let attributed = try? AttributedString(markdown: text, options: options) else { return Text(text) }
+        guard seek != nil else { return Text(attributed) }
+        return Text(AskTimestampLinks.decorate(attributed, durationMs: durationMs))
+    }
+}
+
+enum AskTimestampLinks {
+    private static let scheme = "vidora-ask-timestamp"
+    // Match the web renderer's clock formats and number boundaries.
+    private static let pattern = try! NSRegularExpression(pattern: #"(?<![0-9:.])(?:[0-9]{1,2}:)?[0-9]{1,2}:[0-9]{2}(?![0-9:])"#)
+
+    static func decorate(_ markdown: AttributedString, durationMs: Int?) -> AttributedString {
+        var rendered = markdown
+        for run in markdown.runs {
+            if let link = run.link, isTimestampURL(link) {
+                rendered[run.range].link = nil
+            }
         }
-        return Text(text)
+
+        let text = String(markdown.characters)
+        for match in pattern.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+            guard let range = Range<AttributedString.Index>(match.range, in: markdown) else { continue }
+            let timestamp = markdown[range]
+            guard timestamp.runs.allSatisfy({ $0.link == nil && $0.inlinePresentationIntent?.contains(.code) != true })
+            else { continue }
+            let seconds = String(timestamp.characters).split(separator: ":").compactMap { Int($0) }
+                .reduce(0) { $0 * 60 + $1 }
+            let milliseconds = seconds * 1000
+            if let durationMs, durationMs > 0, milliseconds > durationMs { continue }
+            rendered[range].link = url(for: milliseconds)
+        }
+        return rendered
+    }
+
+    static func isTimestampURL(_ url: URL) -> Bool {
+        url.scheme?.lowercased() == scheme
+    }
+
+    static func milliseconds(from url: URL) -> Int? {
+        guard let milliseconds = Int(url.lastPathComponent), milliseconds >= 0,
+              url.absoluteString == Self.url(for: milliseconds)?.absoluteString else { return nil }
+        return milliseconds
+    }
+
+    private static func url(for milliseconds: Int) -> URL? {
+        URL(string: "\(scheme)://seek/\(milliseconds)")
     }
 }
 

@@ -27,6 +27,7 @@ import {
   decodeMoveUndoList,
   decodeReadingInfo,
   decodeSessionInfo,
+  decodeSourceResolutions,
   decodeSubtitleBatchPreview,
   decodeSubtitleBatchResult,
   decodeSubtitleLayoutPair,
@@ -195,6 +196,7 @@ export interface UrlImportInput {
   languageSelection: LanguageChoice;
   importMode?: "playlist" | "single";
   downloadResolution?: DownloadResolution;
+  downloadShortEdge?: number;
 }
 
 export interface PlaylistImportInput {
@@ -207,6 +209,7 @@ export interface PlaylistImportInput {
 
 /** W08 URL / playlist import surface (app.ts:2596-2606, 2757-2765, 2808-2815). */
 export interface WorkspaceImportApi {
+  getSourceResolutions(url: string, single: boolean, signal?: AbortSignal): Promise<number[]>;
   /** POST /api/videos/import-url (app.ts:2758 importVideoFromUrl). */
   importUrl(
     input: UrlImportInput,
@@ -836,6 +839,17 @@ export function createWorkspaceClient(options: WorkspaceClientOptions = {}): Wor
 
     /* ── W08 匯入（app.ts:2596-2606, 2757-2765, 2808-2815） ───────────── */
 
+    getSourceResolutions: async (url, single, signal) => {
+      const result = await write(`/api/videos/import-url/resolutions`, {
+        method: "POST",
+        body: { url, ...(single ? { import_mode: "single" } : {}) },
+        decode: decodeSourceResolutions,
+        signal,
+      });
+      if (!result) throw createInvalidResponseError("empty", "", 200);
+      return result;
+    },
+
     importUrl: async (input, signal) => {
       const body: Record<string, unknown> = {
         url: input.url,
@@ -845,6 +859,7 @@ export function createWorkspaceClient(options: WorkspaceClientOptions = {}): Wor
       // app.ts:2763: `import_mode` rides along only for YouTube playlist URLs.
       if (input.importMode) body.import_mode = input.importMode;
       if (input.downloadResolution) body.download_resolution = input.downloadResolution;
+      if (input.downloadShortEdge !== undefined) body.download_short_edge = input.downloadShortEdge;
       const result = await write(`/api/videos/import-url`, {
         method: "POST",
         body,

@@ -422,17 +422,9 @@
   </dialog>
   <dialog class="app-dialog url-import-dialog" id="importResolutionDialog" aria-labelledby="importResolutionTitle">
     <div class="add-video-header"><h2 id="importResolutionTitle">選擇下載解析度</h2></div>
-    <p>選擇後立即開始匯入。倒數結束時會自動以最高解析度開始匯入。</p>
+    <p id="importResolutionNote"></p>
     <p id="importResolutionCountdown" role="timer">剩餘 300 秒</p>
-    <div class="playlist-preview-actions" role="group" aria-label="下載解析度">
-      <button class="small-primary" type="button" data-resolution="highest" autofocus>最高解析度</button>
-      <button class="outline-button" type="button" data-resolution="2160p">最高 2160p</button>
-      <button class="outline-button" type="button" data-resolution="1440p">最高 1440p</button>
-      <button class="outline-button" type="button" data-resolution="1080p">最高 1080p</button>
-      <button class="outline-button" type="button" data-resolution="720p">最高 720p</button>
-      <button class="outline-button" type="button" data-resolution="480p">最高 480p</button>
-      <button class="outline-button" type="button" data-resolution="360p">最高 360p</button>
-    </div>
+    <div class="playlist-preview-actions" id="importResolutionOptions" role="group" aria-label="下載解析度"></div>
     <div class="add-video-footer"><button class="outline-button" id="cancelImportResolution" type="button">返回</button></div>
   </dialog>
   <dialog class="app-dialog reading-dialog" id="readingDialog" aria-labelledby="readingTitle">

@@ -69,6 +69,12 @@ struct ImportView: View {
         let client: APIClient
     }
 
+    private struct ResolutionPrompt: Identifiable {
+        let intent: ImportIntent
+        let shortEdges: [Int]?
+        var id: UUID { intent.id }
+    }
+
     let initialURL: String
     /// The folders a video may be imported into (only folders in use).
     let folders: [Folder]
@@ -85,9 +91,9 @@ struct ImportView: View {
     @State private var preview: URLImportResult?
     @State private var selected: Set<String> = []
     @State private var showPrimer = false
-    @State private var resolutionIntent: ImportIntent?
-    @State private var capabilityCheck: Task<Void, Never>?
-    @State private var failedPlaylistConfirmation: (intent: ImportIntent, resolution: ImportResolution?)?
+    @State private var resolutionPrompt: ResolutionPrompt?
+    @State private var resolutionLookup: Task<Void, Never>?
+    @State private var failedPlaylistConfirmation: (intent: ImportIntent, quality: ImportResolutionChoice?)?
 
     /// Opening the sheet inside a folder picks that folder; anywhere else the
     /// server's default folder is used.
@@ -127,16 +133,16 @@ struct ImportView: View {
                 }
             }
             .pushPrimer(isPresented: $showPrimer) { prepareURL() }
-            .sheet(item: $resolutionIntent) { intent in
+            .sheet(item: $resolutionPrompt) { prompt in
                 NavigationStack {
-                    ImportResolutionPicker { resolution in
-                        guard resolutionIntent?.id == intent.id else { return }
-                        resolutionIntent = nil
-                        submit(intent, resolution: resolution)
+                    ImportResolutionPicker(shortEdges: prompt.shortEdges) { quality in
+                        guard resolutionPrompt?.id == prompt.id else { return }
+                        resolutionPrompt = nil
+                        submit(prompt.intent, quality: quality)
                     }
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
-                            Button("返回") { resolutionIntent = nil }
+                            Button("返回") { resolutionPrompt = nil }
                         }
                     }
                 }
@@ -144,7 +150,9 @@ struct ImportView: View {
             .interactiveDismissDisabled(submitting)
         }
         .onAppear { if address.isEmpty { address = initialURL } }
-        .onDisappear { capabilityCheck?.cancel() }
+        .onDisappear { cancelResolutionLookup() }
+        .onChange(of: address) { _, _ in resetSourceResolution() }
+        .onChange(of: singleVideo) { _, _ in resetSourceResolution() }
     }
 
     private var form: some View {
@@ -181,7 +189,9 @@ struct ImportView: View {
                 }
                 LanguagePicker(languageID: $languageID)
             }
-            if let error {
+            if resolutionLookup != nil {
+                Section { ProgressView("正在讀取可下載的解析度…") }
+            } else if let error {
                 Section { Text(error).foregroundStyle(.red) }
             }
         }
@@ -239,7 +249,7 @@ struct ImportView: View {
     }
 
     private func prepareURL() {
-        guard !submitting, resolutionIntent == nil, let url = parsedURL else { return }
+        guard !submitting, resolutionPrompt == nil, let url = parsedURL else { return }
         let single = SharedLink.isVideoInPlaylist(url) && singleVideo
         let intent = ImportIntent(source: .url(url, singleVideo: single),
                                   folderID: folderID, language: languageID.languageSelection, client: app.client)
@@ -251,7 +261,7 @@ struct ImportView: View {
     }
 
     private func preparePlaylist(_ preview: URLImportResult) {
-        guard !submitting, resolutionIntent == nil, let previewID = preview.previewId else { return }
+        guard !submitting, resolutionPrompt == nil, let previewID = preview.previewId else { return }
         let ordered = (preview.entries ?? []).map(\.id).filter { selected.contains($0) }
         guard !ordered.isEmpty else { return }
         let intent = ImportIntent(source: .playlist(previewID: previewID, selectedIDs: ordered),
@@ -259,7 +269,7 @@ struct ImportView: View {
         if let failed = failedPlaylistConfirmation,
            case .playlist(let pastPreview, let pastIDs) = failed.intent.source,
            pastPreview == previewID, pastIDs == ordered, failed.intent.client === intent.client {
-            submit(failed.intent, resolution: failed.resolution)
+            submit(failed.intent, quality: failed.quality)
             return
         }
         chooseResolution(for: intent)
@@ -268,27 +278,49 @@ struct ImportView: View {
     private func chooseResolution(for intent: ImportIntent) {
         submitting = true
         error = nil
-        capabilityCheck = Task {
-            defer { capabilityCheck = nil }
+        resolutionLookup = Task {
             do {
                 let config = try await intent.client.config()
+                try Task.checkCancellation()
+                var prompt: ResolutionPrompt?
+                var quality: ImportResolutionChoice?
+                switch intent.source {
+                case .url(let url, let single):
+                    if config.urlImportResolutionPreviewAvailable == true {
+                        let edges = try await intent.client.importSourceResolutions(url.absoluteString, singleVideo: single)
+                        prompt = ResolutionPrompt(intent: intent, shortEdges: edges)
+                    } else if config.urlImportResolutionAvailable == true {
+                        quality = .preset(.highest)
+                    }
+                case .playlist:
+                    if config.urlImportResolutionAvailable == true {
+                        prompt = ResolutionPrompt(intent: intent, shortEdges: nil)
+                    }
+                }
+                guard !Task.isCancelled else { return }
+                resolutionLookup = nil
                 submitting = false
-                guard !Task.isCancelled, app.client === intent.client else { return }
-                if config.urlImportResolutionAvailable == true {
-                    resolutionIntent = intent
+                guard app.client === intent.client else { return }
+                if case .url(let url, let single) = intent.source {
+                    guard parsedURL == url, (SharedLink.isVideoInPlaylist(url) && singleVideo) == single else { return }
+                }
+                if let prompt {
+                    resolutionPrompt = prompt
                 } else {
-                    submit(intent)
+                    submit(intent, quality: quality)
                 }
             } catch {
+                guard !Task.isCancelled else { return }
+                resolutionLookup = nil
                 submitting = false
-                if !Task.isCancelled, app.client === intent.client {
+                if app.client === intent.client {
                     self.error = app.message(for: error)
                 }
             }
         }
     }
 
-    private func submit(_ intent: ImportIntent, resolution: ImportResolution? = nil) {
+    private func submit(_ intent: ImportIntent, quality: ImportResolutionChoice? = nil) {
         guard !submitting else { return }
         guard app.client === intent.client else {
             error = "伺服器連線已變更，請重新匯入。"
@@ -304,7 +336,7 @@ struct ImportView: View {
                 case .url(let url, let single):
                     let result = try await intent.client.importURL(
                         url.absoluteString, folderID: intent.folderID, language: intent.language,
-                        singleVideo: single, resolution: resolution)
+                        singleVideo: single, quality: quality)
                     if result.isPlaylistPreview {
                         selected = Set((result.entries ?? []).map(\.id))
                         preview = result
@@ -317,7 +349,7 @@ struct ImportView: View {
                 case .playlist(let previewID, let ordered):
                     let result = try await intent.client.confirmPlaylist(
                         previewID: previewID, selectedIDs: ordered, folderID: intent.folderID,
-                        language: intent.language, resolution: resolution)
+                        language: intent.language, resolution: quality?.preset)
                     dismiss()
                     onFinished(.playlist(result.importedCount ?? ordered.count))
                 }
@@ -326,16 +358,28 @@ struct ImportView: View {
                 if case .playlist = intent.source,
                    let apiError = error as? APIError,
                    [.network, .decoding, .server, .unavailable].contains(apiError.kind) {
-                    failedPlaylistConfirmation = (intent, resolution)
+                    failedPlaylistConfirmation = (intent, quality)
                     self.error = apiError.message + " 重試時會保留這次的匯入設定。"
                 }
             }
         }
     }
 
+    private func cancelResolutionLookup() {
+        guard let resolutionLookup else { return }
+        resolutionLookup.cancel()
+        self.resolutionLookup = nil
+        submitting = false
+    }
+
+    private func resetSourceResolution() {
+        cancelResolutionLookup()
+        resolutionPrompt = nil
+        error = nil
+    }
+
     private func cancel() {
-        capabilityCheck?.cancel()
-        resolutionIntent = nil
+        resetSourceResolution()
         if let previewID = preview?.previewId {
             let client = app.client
             Task { try? await client.cancelPlaylist(previewID: previewID) }

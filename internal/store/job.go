@@ -239,8 +239,9 @@ func (s *Store) CreateJob(ctx context.Context, opts JobOptions) (map[string]any,
 			}
 		}
 		active, err := txRow(ctx, tx,
-			"SELECT id FROM processing_jobs WHERE video_id = ? AND status IN ('queued', 'running')",
-			opts.VideoID)
+			"SELECT 1 WHERE EXISTS (SELECT 1 FROM processing_jobs WHERE video_id = ? AND status IN ('queued', 'running')) "+
+				"OR EXISTS (SELECT 1 FROM job_stage_queue WHERE sync_video_id = ? AND sync_expires_at >= ?)",
+			opts.VideoID, opts.VideoID, now)
 		if err != nil {
 			return err
 		}
@@ -285,6 +286,9 @@ func (s *Store) CreateJob(ctx context.Context, opts JobOptions) (map[string]any,
 			if strings.Contains(err.Error(), "UNIQUE") || strings.Contains(err.Error(), "constraint") {
 				return jobRule("這部影片已在處理中。")
 			}
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, stageSeedSQL("AND id = ?"), jobID); err != nil {
 			return err
 		}
 		created = true
@@ -549,9 +553,10 @@ func (s *Store) ClaimJob(ctx context.Context, jobID, leaseOwner string, leaseSec
 	err := s.tx(ctx, func(tx *sql.Tx) error {
 		result, err := tx.ExecContext(ctx,
 			"UPDATE processing_jobs SET status = 'running', lease_owner = ?, lease_expires_at = ?, "+
-				"attempt = attempt + 1, started_at = COALESCE(started_at, ?), updated_at = ?, error = '' "+
-				"WHERE id = ? AND status = 'queued' AND membership_cancel_on_requeue = 0",
-			leaseOwner, expires, now, now, jobID)
+				"attempt = attempt + 1 - COALESCE((SELECT resume_attempt FROM job_stage_queue WHERE job_id = processing_jobs.id), 0), "+
+				"started_at = COALESCE(started_at, ?), updated_at = ?, error = '' "+
+				"WHERE id = ? AND status = 'queued' AND membership_cancel_on_requeue = 0 AND "+jobStageReady,
+			leaseOwner, expires, now, now, jobID, now)
 		if err != nil {
 			return err
 		}
@@ -581,6 +586,9 @@ func (s *Store) ClaimJob(ctx context.Context, jobID, leaseOwner string, leaseSec
 				}
 			}
 			return nil
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE job_stage_queue SET resume_attempt = 0 WHERE job_id = ? AND resume_attempt = 1", jobID); err != nil {
+			return err
 		}
 		row, err := txRow(ctx, tx, "SELECT "+jobColumns+" FROM processing_jobs WHERE id = ?", jobID)
 		if err != nil {
@@ -699,41 +707,39 @@ func (s *Store) ReleaseJob(ctx context.Context, jobID, leaseOwner, step string) 
 	now := s.timestamp()
 	released := false
 	err := s.tx(ctx, func(tx *sql.Tx) error {
-		row, err := txRow(ctx, tx,
-			"SELECT membership_cancel_on_requeue FROM processing_jobs "+
-				"WHERE id = ? AND status = 'running' AND lease_owner = ?", jobID, leaseOwner)
-		if err != nil || row == nil {
-			return err
-		}
-		if toInt(row["membership_cancel_on_requeue"]) != 0 {
-			if _, err := tx.ExecContext(ctx,
-				"UPDATE processing_jobs SET status = 'cancelled', cancel_requested = 1, "+
-					"step = '會員權限已變更', lease_owner = '', lease_expires_at = NULL, "+
-					"updated_at = ?, finished_at = ? WHERE id = ? AND status = 'running' AND lease_owner = ?",
-				now, now, jobID, leaseOwner); err != nil {
-				return err
-			}
-			if _, err := tx.ExecContext(ctx,
-				"INSERT INTO job_events(job_id, level, stage, message, created_at) "+
-					"VALUES (?, 'warn', '會員權限', '工作未完成且尚未完成執行，因會員權限變更而取消。', ?)",
-				jobID, now); err != nil {
-				return err
-			}
-			released = true
-			return nil
-		}
-		result, err := tx.ExecContext(ctx,
-			"UPDATE processing_jobs SET status = 'queued', lease_owner = '', lease_expires_at = NULL, "+
-				"step = ?, updated_at = ? WHERE id = ? AND status = 'running' AND lease_owner = ?",
-			truncateRunes(step, 200), now, jobID, leaseOwner)
-		if err != nil {
-			return err
-		}
-		affected, err := result.RowsAffected()
-		released = affected > 0
+		var err error
+		released, err = releaseJobTx(ctx, tx, jobID, leaseOwner, step, now)
 		return err
 	})
 	return released, err
+}
+
+func releaseJobTx(ctx context.Context, tx *sql.Tx, jobID, leaseOwner, step, now string) (bool, error) {
+	row, err := txRow(ctx, tx, "SELECT membership_cancel_on_requeue FROM processing_jobs "+
+		"WHERE id = ? AND status = 'running' AND lease_owner = ?", jobID, leaseOwner)
+	if err != nil || row == nil {
+		return false, err
+	}
+	if toInt(row["membership_cancel_on_requeue"]) != 0 {
+		if _, err := tx.ExecContext(ctx,
+			"UPDATE processing_jobs SET status = 'cancelled', cancel_requested = 1, "+
+				"step = '會員權限已變更', lease_owner = '', lease_expires_at = NULL, "+
+				"updated_at = ?, finished_at = ? WHERE id = ? AND status = 'running' AND lease_owner = ?",
+			now, now, jobID, leaseOwner); err != nil {
+			return false, err
+		}
+		_, err := tx.ExecContext(ctx, "INSERT INTO job_events(job_id, level, stage, message, created_at) "+
+			"VALUES (?, 'warn', '會員權限', '工作未完成且尚未完成執行，因會員權限變更而取消。', ?)", jobID, now)
+		return err == nil, err
+	}
+	result, err := tx.ExecContext(ctx, "UPDATE processing_jobs SET status = 'queued', lease_owner = '', "+
+		"lease_expires_at = NULL, step = ?, updated_at = ? WHERE id = ? AND status = 'running' AND lease_owner = ?",
+		truncateRunes(step, 200), now, jobID, leaseOwner)
+	if err != nil {
+		return false, err
+	}
+	affected, err := result.RowsAffected()
+	return affected > 0, err
 }
 
 // ReclaimExpiredJobs returns abandoned jobs to the queue and reports their ids.
@@ -821,7 +827,9 @@ func (s *Store) RequeueJobs(ctx context.Context, jobIDs []string, reason string)
 			}
 			if _, err := tx.ExecContext(ctx,
 				"UPDATE processing_jobs SET status = 'queued', lease_owner = '', lease_expires_at = NULL, "+
-					"step = '等待接續處理', updated_at = ? WHERE id = ? AND status = 'running'",
+					"step = COALESCE((SELECT CASE stage WHEN 'transcribe' THEN '等待轉錄' ELSE '等待 AI 校正' END "+
+					"FROM job_stage_queue WHERE job_id = processing_jobs.id), '等待接續處理'), "+
+					"updated_at = ? WHERE id = ? AND status = 'running'",
 				now, jobID); err != nil {
 				return err
 			}
@@ -842,7 +850,11 @@ func (s *Store) RequeueJobs(ctx context.Context, jobIDs []string, reason string)
 
 // QueuedJobIDs lists queued jobs in creation order.
 func (s *Store) QueuedJobIDs(ctx context.Context) ([]string, error) {
-	rows, err := s.getRows(ctx, "SELECT id FROM processing_jobs WHERE status = 'queued' ORDER BY created_at, rowid")
+	return s.queuedJobIDs(ctx, "")
+}
+
+func (s *Store) queuedJobIDs(ctx context.Context, predicate string, args ...any) ([]string, error) {
+	rows, err := s.getRows(ctx, "SELECT id FROM processing_jobs WHERE status = 'queued'"+predicate+" ORDER BY created_at, rowid", args...)
 	if err != nil {
 		return nil, err
 	}
@@ -948,6 +960,8 @@ func (s *Store) RetryJob(ctx context.Context, jobID string, owner *string) (map[
 		return nil, jobRule("這部影片已在處理中。")
 	}
 	params := decodeJSONObject(row["params_json"])
+	checkpoint := decodeJSONObject(row["checkpoint_json"])
+	delete(checkpoint, AutomaticStageResumesKey)
 	job, err := s.CreateJob(ctx, JobOptions{
 		VideoID:       textOf(row["video_id"]),
 		Language:      textOf(row["language"]),
@@ -958,7 +972,7 @@ func (s *Store) RetryJob(ctx context.Context, jobID string, owner *string) (map[
 		Glossary:      decodeJSONArray(row["glossary_json"]),
 		InputRevision: ptrInt(toInt(row["input_revision"])),
 		Attempt:       0,
-		Checkpoint:    decodeJSONObject(row["checkpoint_json"]),
+		Checkpoint:    checkpoint,
 	})
 	if err != nil || job == nil {
 		return nil, err

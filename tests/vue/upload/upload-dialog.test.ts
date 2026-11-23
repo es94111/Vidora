@@ -70,6 +70,7 @@ function detail(id: string, overrides: Partial<VideoDetailInfo> = {}): VideoDeta
 
 function importDouble(overrides: Partial<WorkspaceImportApi> = {}): WorkspaceImportApi {
   return {
+    getSourceResolutions: async () => [],
     importUrl: async () => ({
       previewId: null,
       playlistTitle: null,

@@ -15,6 +15,7 @@ import (
 	"runtime/debug"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/es94111/vidora/internal/store"
@@ -38,6 +39,9 @@ var ErrLeaseLost = errors.New("執行權已失效。")
 
 // ErrLeaseLostCheckpoint is the message used while saving progress.
 var ErrLeaseLostCheckpoint = errors.New("執行權已失效，停止保存進度。")
+
+// ErrStageQueued yields the worker while the job waits for its next stage.
+var ErrStageQueued = errors.New("等待處理階段。")
 
 // Handler performs one kind of job. Returning an error fails the job.
 type Handler func(ctx context.Context, job *Context) error
@@ -168,9 +172,11 @@ type Context struct {
 
 	Logger func(string)
 
-	mu        sync.Mutex
-	cancelled bool
-	leaseLost bool
+	stageKnown bool
+	stage      store.JobStage
+	mu         sync.Mutex
+	cancelled  bool
+	leaseLost  bool
 }
 
 // Video reloads the job's video through the pool. Call it outside transactions.
@@ -187,16 +193,45 @@ func (c *Context) Check(ctx context.Context) error {
 	if leaseLost {
 		return ErrLeaseLost
 	}
+	if cancelled {
+		return ErrCancelled
+	}
 	requested, err := c.Service.store().JobCancelRequested(ctx, c.JobID)
 	if err != nil {
 		return err
 	}
-	if cancelled || requested {
+	if requested {
 		c.mu.Lock()
 		c.cancelled = true
 		c.mu.Unlock()
 		return ErrCancelled
 	}
+	return nil
+}
+
+// UseStage holds the appropriate ticket through all attempts at the stage.
+// Passing an empty stage returns the ticket before unrestricted work begins.
+func (c *Context) UseStage(ctx context.Context, stage store.JobStage) error {
+	if c.stageKnown && c.stage == stage {
+		return nil
+	}
+	admission, err := c.Service.Store.SetJobStage(ctx, c.JobID, c.LeaseOwner, stage)
+	if err != nil {
+		return err
+	}
+	switch admission {
+	case store.StageLeaseLost:
+		if err := c.Check(ctx); err != nil {
+			return err
+		}
+		c.setLeaseLost()
+		return ErrLeaseLost
+	case store.StageParked:
+		c.Service.WakeQueued(ctx)
+		return ErrStageQueued
+	}
+	c.stage, c.stageKnown = stage, true
+	c.Service.WakeQueued(ctx)
 	return nil
 }
 
@@ -402,6 +437,7 @@ type Service struct {
 	// Activate. Running jobs keep their lease and finish normally.
 	drained bool
 	stopMu  sync.Mutex
+	claims  atomic.Uint64
 }
 
 // NewService builds a service with the documented defaults.
@@ -631,23 +667,32 @@ func (s *Service) Reclaim(ctx context.Context) []string {
 		}
 		ids = append(ids, requeued...)
 	}
-	for _, id := range ids {
-		s.Submit(id)
+	if err := s.Store.AdoptQueuedJobStages(ctx); err != nil {
+		s.logf("Vidora stage queue adoption failed: %s", store.Redact(err.Error()))
 	}
 	// A queued row must not depend on the one-shot in-memory handoff alone:
-	// adopt every queued id on each sweep too (Submit dedupes), so a handoff
+	// adopt runnable ids on each sweep too (Submit dedupes), so a handoff
 	// lost to a restart window, a request served by a drained peer instance or
 	// a transient claim failure heals within one sweep instead of leaving the
 	// job queued forever.
-	queued, err := s.Store.QueuedJobIDs(ctx)
+	s.WakeQueued(ctx)
+	return ids
+}
+
+// WakeQueued hands runnable jobs to local workers after a stage is released.
+// Other instances also pick up the same queue through their recovery sweep.
+func (s *Service) WakeQueued(ctx context.Context) {
+	if s.isDrained() || ctx.Err() != nil {
+		return
+	}
+	queued, err := s.Store.RunnableJobIDs(ctx)
 	if err != nil {
 		s.logf("Vidora job reclaim failed: %s", store.Redact(err.Error()))
-		return ids
+		return
 	}
 	for _, id := range queued {
 		s.Submit(id)
 	}
-	return ids
 }
 
 func (s *Service) reclaimer(ctx context.Context) {
@@ -733,17 +778,21 @@ func (s *Service) runJob(ctx context.Context, jobID string) (map[string]any, err
 		// queued so it survives the swap instead of racing the database swap.
 		return nil, nil
 	}
-	job, err := s.Store.ClaimJob(ctx, jobID, s.LeaseOwner, s.LeaseSeconds)
+	leaseOwner := fmt.Sprintf("%s-%d", s.LeaseOwner, s.claims.Add(1))
+	job, err := s.Store.ClaimJob(ctx, jobID, leaseOwner, s.LeaseSeconds)
 	if err != nil {
 		return nil, err
 	}
 	if job == nil {
 		return nil, nil
 	}
-	jobContext := newContext(s, job, s.LeaseOwner)
+	defer s.WakeQueued(ctx)
+	jobContext := newContext(s, job, leaseOwner)
+	handlerCtx, cancelHandler := context.WithCancel(ctx)
+	defer cancelHandler()
 	heartbeatDone := make(chan struct{})
 	heartbeatStop := make(chan struct{})
-	go s.heartbeat(jobContext, heartbeatDone, heartbeatStop)
+	go s.heartbeat(jobContext, heartbeatDone, heartbeatStop, cancelHandler)
 	// The heartbeat must stop whenever runJob returns — including the early
 	// FinishJob failure below — or it renews the lease forever and the job is
 	// stuck "running" with no worker attached (review 高風險 #1).
@@ -760,8 +809,16 @@ func (s *Service) runJob(ctx context.Context, jobID string) (map[string]any, err
 		if s.AttributeUsage != nil {
 			release = s.AttributeUsage(textOf(job["owner"]), jobContext.Kind, jobContext.VideoID, jobID)
 		}
-		err = runGuarded(func() error { return handler(ctx, jobContext) })
+		err = runGuarded(func() error { return handler(handlerCtx, jobContext) })
 		release()
+	}
+	if errors.Is(err, ErrStageQueued) {
+		return nil, nil
+	}
+	if handlerCtx.Err() != nil && ctx.Err() == nil {
+		if stopped := jobContext.Check(ctx); stopped != nil {
+			err = stopped
+		}
 	}
 
 	var finished map[string]any
@@ -775,7 +832,7 @@ func (s *Service) runJob(ctx context.Context, jobID string) (map[string]any, err
 			if step == "" {
 				step = "處理完成"
 			}
-			finished, err = s.Store.FinishJob(ctx, jobID, s.LeaseOwner, "completed", step, "")
+			finished, err = s.Store.FinishJob(ctx, jobID, leaseOwner, "completed", step, "")
 			if err != nil {
 				return nil, err
 			}
@@ -791,7 +848,7 @@ func (s *Service) runJob(ctx context.Context, jobID string) (map[string]any, err
 
 	switch {
 	case errors.Is(err, ErrCancelled):
-		finished, _ = s.Store.FinishJob(ctx, jobID, s.LeaseOwner, "cancelled", "已取消", "使用者取消工作。")
+		finished, _ = s.Store.FinishJob(ctx, jobID, leaseOwner, "cancelled", "已取消", "使用者取消工作。")
 		s.Store.AddJobEvent(ctx, jobID, "工作已取消。", "warn", jobContext.Step, store.MaxJobEventBytes)
 	case errors.Is(err, ErrLeaseLost), errors.Is(err, ErrLeaseLostCheckpoint):
 		finished = nil
@@ -801,10 +858,10 @@ func (s *Service) runJob(ctx context.Context, jobID string) (map[string]any, err
 		message := truncateRunes(firstNonEmpty(redactFailure(trimSpace(err.Error())), "背景工作失敗。"), 2000)
 		requested, cancelErr := s.Store.JobCancelRequested(ctx, jobID)
 		if cancelErr == nil && requested {
-			finished, _ = s.Store.FinishJob(ctx, jobID, s.LeaseOwner, "cancelled", "已取消", "使用者取消工作。")
+			finished, _ = s.Store.FinishJob(ctx, jobID, leaseOwner, "cancelled", "已取消", "使用者取消工作。")
 			s.Store.AddJobEvent(ctx, jobID, "已取消；停止前的訊息："+message, "warn", jobContext.Step, store.MaxJobEventBytes)
 		} else {
-			finished, _ = s.Store.FinishJob(ctx, jobID, s.LeaseOwner, "failed", "處理失敗", message)
+			finished, _ = s.Store.FinishJob(ctx, jobID, leaseOwner, "failed", "處理失敗", message)
 			s.Store.AddJobEvent(ctx, jobID, message, "error", jobContext.Step, store.MaxJobEventBytes)
 			s.Store.AddJobEvent(ctx, jobID, redactFailure(ErrorDetail(err)), ErrorDetailLevel, ErrorDetailStage, store.MaxJobDetailBytes)
 			if s.RecordError != nil {
@@ -847,7 +904,7 @@ func (s *Service) reportFinished(finished map[string]any) {
 	}
 }
 
-func (s *Service) heartbeat(jobContext *Context, done chan<- struct{}, stop <-chan struct{}) {
+func (s *Service) heartbeat(jobContext *Context, done chan<- struct{}, stop <-chan struct{}, cancelHandler context.CancelFunc) {
 	defer close(done)
 	// A panic here would take the process down; the lease then simply expires
 	// and the reclaimer requeues the job.
@@ -881,13 +938,15 @@ func (s *Service) heartbeat(jobContext *Context, done chan<- struct{}, stop <-ch
 		}
 		if !alive {
 			jobContext.setLeaseLost()
+			cancelHandler()
 			return
 		}
 		if requested, err := s.Store.JobCancelRequested(ctx, jobContext.JobID); err == nil && requested {
 			jobContext.mu.Lock()
 			jobContext.cancelled = true
 			jobContext.mu.Unlock()
-			return
+			// The stage ticket remains live until the cancelled handler exits.
+			cancelHandler()
 		}
 	}
 }
