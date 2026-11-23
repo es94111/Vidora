@@ -87,7 +87,7 @@ struct ImportView: View {
     @State private var showPrimer = false
     @State private var resolutionIntent: ImportIntent?
     @State private var capabilityCheck: Task<Void, Never>?
-    @State private var failedPlaylistConfirmation: (intent: ImportIntent, resolution: ImportResolution)?
+    @State private var failedPlaylistConfirmation: (intent: ImportIntent, resolution: ImportResolution?)?
 
     /// Opening the sheet inside a folder picks that folder; anywhere else the
     /// server's default folder is used.
@@ -323,11 +323,11 @@ struct ImportView: View {
                 }
             } catch {
                 self.error = app.message(for: error)
-                if case .playlist = intent.source, let resolution,
+                if case .playlist = intent.source,
                    let apiError = error as? APIError,
                    [.network, .decoding, .server, .unavailable].contains(apiError.kind) {
                     failedPlaylistConfirmation = (intent, resolution)
-                    self.error = apiError.message + " 重試時會保留這次選擇的解析度。"
+                    self.error = apiError.message + " 重試時會保留這次的匯入設定。"
                 }
             }
         }
