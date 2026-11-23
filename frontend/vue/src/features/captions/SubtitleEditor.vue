@@ -441,8 +441,8 @@ function transcribe(): void {
     try {
       await captions.startVideoJob("transcribe", { language_selection: selection }, "");
       toast.show("success", session.capabilities?.aiAvailable
-        ? "已在背景開始轉錄、翻譯與 AI 小節生成；完成後自動更新，保留人工小節編修"
-        : "已在背景開始轉錄；完成後字幕會自動更新，可關閉頁面稍後回來");
+        ? "已排入背景轉錄；轉錄、AI 校正與後續處理的進度可在「處理工作」查看"
+        : "已排入背景轉錄；完成後字幕會自動更新，可關閉頁面稍後回來");
     } catch (cause) {
       toast.show("error", failureMessage(cause));
     }

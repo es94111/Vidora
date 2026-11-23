@@ -291,6 +291,16 @@ struct TextHelperTests {
         #expect(countdown.remaining(at: start.advanced(by: .seconds(340))) == 0)
     }
 
+    @Test func importResolutionPickerUsesOnlyConfirmedSourceOptions() throws {
+        let data = Data(#"{"resolutions":[640,720,1080,720]}"#.utf8)
+        let response = try APIClient.decoder.decode(ImportSourceResolutionsResponse.self, from: data)
+        let choices = try ImportResolutionChoice.options(shortEdges: response.confirmedResolutions())
+        #expect(choices == [.shortEdge(1080), .shortEdge(720), .shortEdge(640)])
+        #expect(choices.first?.label(usesSourceResolutions: true) == "1080p")
+        #expect(ImportResolutionChoice.options(shortEdges: []) == [.preset(.highest)])
+        #expect(ImportResolutionChoice.options(shortEdges: nil).contains(.preset(.p2160)))
+    }
+
     @Test func parsesAnswerMarkdownIntoBlocks() {
         let blocks = MarkdownBlocks.parse("# 標題\n\n## 📌 核心問題\n> 引言\n- 一\n2. 二\n---\n段落 **粗體**\n```\ncode\n```")
         #expect(blocks == [

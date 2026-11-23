@@ -1,7 +1,7 @@
 openapi: "3.2.1"
 info:
   title: Vidora API
-  version: 1.98.0
+  version: 1.99.0
   description: |
     Vidora 影片媒體平台的 HTTP API 描述文件（OpenAPI Specification v3.2.1）。
     本文件是 API 形狀的單一事實來源，隨部署於 `GET /openapi.yaml` 公開提供，
@@ -3949,11 +3949,13 @@ paths:
     get:
       operationId: getJobLogs
       summary: 工作紀錄
-      description: 讀取工作事件紀錄。
+      description: 讀取擁有者可見的工作事件。JSON 預設回傳最近 200 筆。文字下載預設回傳完整事件。
       tags: [jobs]
       x-vidora-auth-level: session
       parameters:
         - { name: jobId, in: path, required: true, schema: { type: string }, description: 工作 ID。 }
+        - { name: download, in: query, schema: { type: string }, example: "1", description: 設為 1 時下載工作日誌。 }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 1000 }, description: 最多回傳最近幾筆事件。 }
       responses:
         "200":
           description: 工作與事件
@@ -3965,6 +3967,8 @@ paths:
                 properties:
                   job: { type: object, description: 工作資料。 }
                   events: { type: array, items: { type: object }, description: 事件列。 }
+            text/plain:
+              schema: { type: string, description: 依事件順序匯出的工作日誌。 }
         "4XX":
           $ref: "#/components/responses/Error"
         default:
@@ -4216,26 +4220,25 @@ paths:
     post:
       operationId: transcribeVideo
       summary: 轉錄
-      description: 排入轉錄工作（202）。
+      description: 在共用的轉錄佇列等候，完成後同步回傳字幕。背景工作使用 POST /api/videos/{videoId}/jobs?kind=transcribe。
       tags: [ai]
       x-vidora-auth-level: session
       parameters:
         - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
-      requestBody:
-        required: false
-        content:
-          application/json:
-            schema: { type: object, description: 轉錄選項。 }
+        - { name: language, in: query, required: false, schema: { type: string }, description: 固定轉錄語言。 }
+        - { name: language_selection, in: query, required: false, schema: { type: string }, description: JSON 編碼的轉錄語言選擇。 }
       responses:
-        "202":
-          description: 已排入
+        "200":
+          description: 轉錄完成
           content:
             application/json:
               schema:
                 type: object
-                required: [job]
+                required: [count, segments, corrections]
                 properties:
-                  job: { type: object, description: 工作資料。 }
+                  count: { type: integer, description: 字幕片段數。 }
+                  segments: { type: array, items: { type: object }, description: 已儲存的字幕片段。 }
+                  corrections: { type: object, description: 校正詞庫套用結果。 }
         "4XX":
           $ref: "#/components/responses/Error"
         default:
@@ -5318,6 +5321,7 @@ paths:
                   caption_style: { type: object, description: 字幕樣式結構。 }
                   push_available: { type: boolean, description: 伺服器是否已設定 iPhone 推播（APNs）。 }
                   url_import_resolution_available: { type: boolean, description: 伺服器是否支援指定網址匯入的下載解析度。 }
+                  url_import_resolution_preview_available: { type: boolean, description: 伺服器是否支援查詢單支影片的來源解析度。 }
         "4XX":
           $ref: "#/components/responses/Error"
         default:
@@ -5914,7 +5918,8 @@ paths:
       summary: 以網址匯入
       description: |
         以來源網址匯入影片；播放清單回預覽（200），單一影片建立
-        影片與下載工作（202）。省略 download_resolution 時沿用原有的
+        影片與下載工作（202）。單支影片可指定 download_short_edge 或
+        download_resolution，兩欄擇一。兩欄都省略時沿用原有的
         1080p H.264／AAC 格式偏好。播放清單的解析度在確認匯入時指定。
       tags: [uploads]
       x-vidora-auth-level: session
@@ -5925,9 +5930,14 @@ paths:
             schema:
               type: object
               description: 匯入需求（url 等）。
+              not: { required: [download_resolution, download_short_edge] }
               properties:
                 download_resolution:
                   $ref: "#/components/schemas/ImportDownloadResolution"
+                download_short_edge:
+                  type: integer
+                  minimum: 1
+                  description: 單支影片所選來源格式的短邊像素。
       responses:
         "200":
           description: 播放清單預覽
@@ -5944,6 +5954,40 @@ paths:
                 properties:
                   video: { type: object, description: 影片資料。 }
                   job: { type: object, description: 下載工作。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/videos/import-url/resolutions:
+    post:
+      operationId: previewURLImportResolutions
+      summary: 查詢單支影片可下載的解析度
+      description: 讀取來源的格式中繼資料。回傳已確認的影片短邊像素，由高到低排列。
+      tags: [uploads]
+      x-vidora-auth-level: session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [url]
+              properties:
+                url: { type: string, maxLength: 2048, description: 公開影片網址。 }
+                import_mode: { type: string, enum: [single], description: 只匯入播放清單網址中的目前影片。 }
+      responses:
+        "200":
+          description: 影片已確認的來源解析度。空清單表示來源可讀取，但缺少可確認的尺寸。
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [resolutions]
+                properties:
+                  resolutions:
+                    type: array
+                    uniqueItems: true
+                    items: { type: integer, minimum: 1 }
         "4XX":
           $ref: "#/components/responses/Error"
         default:

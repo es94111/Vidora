@@ -56,7 +56,8 @@ final class ShareModel {
         case loading
         case ready(URL)
         case checking
-        case choosing(URL)
+        case choosing(URL, [Int]?)
+        case resolutionFailed(URL, String)
         case importing
         case done(String)
         case failed(String)
@@ -64,6 +65,7 @@ final class ShareModel {
 
     private(set) var state: State = .loading
     private var resolutionClient: APIClient?
+    private var resolutionLookup: Task<Void, Never>?
 
     func received(_ text: String?) {
         guard let text, let url = SharedLink.firstWebURL(in: text) else {
@@ -81,44 +83,73 @@ final class ShareModel {
         state = .ready(url)
     }
 
-    func beginImport(_ url: URL) async {
-        guard case .ready(let readyURL) = state, readyURL == url, let client = sessionClient() else { return }
+    func beginImport(_ url: URL) {
+        switch state {
+        case .ready(let readyURL) where readyURL == url: break
+        case .resolutionFailed(let readyURL, _) where readyURL == url: break
+        default: return
+        }
+        guard let client = sessionClient() else { return }
         if SharedLink.isYouTubePlaylist(url) && !SharedLink.isVideoInPlaylist(url) {
             handOffPlaylist(url)
             return
         }
         state = .checking
+        resolutionLookup = Task { await readResolutions(url, client: client) }
+    }
+
+    private func readResolutions(_ url: URL, client: APIClient) async {
         do {
             let config = try await client.config()
-            guard state == .checking else { return }
-            if config.urlImportResolutionAvailable == true {
+            try Task.checkCancellation()
+            if config.urlImportResolutionPreviewAvailable == true {
+                let edges = try await client.importSourceResolutions(url.absoluteString, singleVideo: SharedLink.isVideoInPlaylist(url))
+                guard !Task.isCancelled, state == .checking else { return }
+                resolutionLookup = nil
+                guard sessionMatches(client) else { return }
                 resolutionClient = client
-                state = .choosing(url)
+                state = .choosing(url, edges)
+                return
+            }
+            if config.urlImportResolutionAvailable == true {
+                resolutionLookup = nil
+                guard sessionMatches(client), state == .checking else { return }
+                resolutionClient = client
+                state = .choosing(url, nil)
                 return
             }
         } catch {
-            if state == .checking { showError(error) }
+            guard !Task.isCancelled, state == .checking else { return }
+            resolutionLookup = nil
+            switch (error as? APIError)?.kind {
+            case .unauthorized, .forbidden: showError(error)
+            default: state = .resolutionFailed(url, error.localizedDescription)
+            }
             return
         }
+        guard !Task.isCancelled, state == .checking else { return }
+        resolutionLookup = nil
         guard sessionMatches(client) else { return }
         state = .importing
-        await importLink(url, client: client, resolution: nil)
+        await importLink(url, client: client, quality: nil)
     }
 
-    func chooseResolution(_ resolution: ImportResolution) async {
-        guard case .choosing(let url) = state, let client = resolutionClient else { return }
+    func chooseResolution(_ quality: ImportResolutionChoice) async {
+        guard case .choosing(let url, _) = state, let client = resolutionClient else { return }
         resolutionClient = nil
         guard sessionMatches(client) else { return }
         state = .importing
-        await importLink(url, client: client, resolution: resolution)
+        await importLink(url, client: client, quality: quality)
     }
 
     func backFromResolution() {
         resolutionClient = nil
-        if case .choosing(let url) = state { state = .ready(url) }
+        if case .choosing(let url, _) = state { state = .ready(url) }
     }
 
     func cancel() {
+        resolutionLookup?.cancel()
+        resolutionLookup = nil
         resolutionClient = nil
         state = .loading
     }
@@ -142,11 +173,11 @@ final class ShareModel {
         return true
     }
 
-    private func importLink(_ url: URL, client: APIClient, resolution: ImportResolution?) async {
+    private func importLink(_ url: URL, client: APIClient, quality: ImportResolutionChoice?) async {
         do {
             let result = try await client.importURL(
                 url.absoluteString, folderID: nil, language: .automatic,
-                singleVideo: SharedLink.isVideoInPlaylist(url), resolution: resolution)
+                singleVideo: SharedLink.isVideoInPlaylist(url), quality: quality)
             if result.isPlaylistPreview {
                 if let previewID = result.previewId {
                     try? await client.cancelPlaylist(previewID: previewID)
@@ -186,9 +217,9 @@ struct ShareView: View {
     var body: some View {
         NavigationStack {
             Group {
-                if case .choosing = model.state {
-                    ImportResolutionPicker(waitsForActiveScene: false) { resolution in
-                        Task { await model.chooseResolution(resolution) }
+                if case .choosing(_, let edges) = model.state {
+                    ImportResolutionPicker(waitsForActiveScene: false, shortEdges: edges) { quality in
+                        Task { await model.chooseResolution(quality) }
                     }
                 } else {
                     summary
@@ -229,13 +260,17 @@ struct ShareView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Button {
-                    Task { await model.beginImport(url) }
+                    model.beginImport(url)
                 } label: {
                     Text("匯入").frame(maxWidth: .infinity).padding(.vertical, 4)
                 }
                 .buttonStyle(.borderedProminent)
             case .checking:
-                ProgressView("正在確認伺服器功能…")
+                ProgressView("正在讀取可下載的解析度…")
+            case .resolutionFailed(let url, let message):
+                Text(message).multilineTextAlignment(.center)
+                Button("重試讀取解析度") { model.beginImport(url) }
+                    .buttonStyle(.borderedProminent)
             case .importing:
                 ProgressView("匯入中…")
             case .done(let message):

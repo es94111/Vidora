@@ -228,6 +228,20 @@ const translateStyleRules = "參考前文理解語境，譯成通順自然、符
 const translationJSONRules = JSONReplyRules +
 	"所有 id 必須是整數，text 必須是字串。"
 
+const backgroundCueRule = "每個非空白原文都必須回傳非空白的 text。若整段只有語助詞或停頓，保留最短的自然譯法（例如 uh → 呃）。\n"
+
+const compactCuePrompt = "把每個 id 的 text 翻成自然的台灣繁體中文字幕。每個 id 回傳一次，保留原 id。" +
+	"before、after 與前文僅供參考。只回傳 JSON：{\"translations\":[{\"id\":1,\"text\":\"譯文\"}]}。" +
+	backgroundCueRule
+
+type cueRequestMode uint8
+
+const (
+	strictCues cueRequestMode = iota
+	backgroundCues
+	compactCues
+)
+
 const translatePromptPrefix = "將影片逐字稿翻譯成台灣繁體中文。保留當代人名、產品名、程式碼和語氣；依術語表統一用詞。" +
 	"只回傳 JSON：{\"translations\":[{\"id\":0,\"text\":\"完整譯文\"}]}。" +
 	translationJSONRules +
@@ -519,7 +533,7 @@ type cueReply struct {
 
 // requestCueTranslations asks the model for cue translations and returns its
 // raw reply with the entries keyed by id.
-func requestCueTranslations(complete CompleteFunc, items []orderedObject, dictionary, precedingContext string) (string, cueReply, error) {
+func requestCueTranslations(complete CompleteFunc, items []orderedObject, dictionary, precedingContext string, mode cueRequestMode) (string, cueReply, error) {
 	reply := cueReply{byID: map[int]map[string]any{}}
 	prefix := cuePromptPrefix
 	if whole := countWholeCueItems(items); whole > 0 {
@@ -527,6 +541,13 @@ func requestCueTranslations(complete CompleteFunc, items []orderedObject, dictio
 			prefix = translatePromptPrefix
 		}
 		prefix += wholeCueContextRules
+	}
+	switch mode {
+	case backgroundCues:
+		prefix += backgroundCueRule
+	case compactCues:
+		prefix = compactCuePrompt
+		precedingContext = tailRunes(precedingContext, 300)
 	}
 	prompt := prefix + translatePromptContext(dictionary, precedingContext, pyJSONValue(items))
 	raw, err := complete([]Message{
@@ -556,13 +577,55 @@ func requestCueTranslations(complete CompleteFunc, items []orderedObject, dictio
 			Detail: TranslationDetail(ids, []int{}, raw, []int{}, nil),
 		}
 	}
-	for _, entry := range listOf(fields["translations"]) {
+	entries, hasEntries := fields["translations"].([]any)
+	if mode != strictCues && !hasEntries {
+		return "", reply, &TranslationFormatError{
+			Message: "翻譯服務回傳的內容缺少 translations 陣列。",
+			Detail:  TranslationDetail(ids, nil, raw, nil, ids),
+		}
+	}
+	wanted := make(map[int]bool, len(ids))
+	duplicated := map[int]bool{}
+	if mode != strictCues {
+		for _, id := range ids {
+			wanted[id] = true
+		}
+	}
+	for _, entry := range entries {
 		item, ok := entry.(map[string]any)
 		if !ok {
 			continue
 		}
 		rawID, hasID := item["id"]
 		if !hasID {
+			continue
+		}
+		if mode != strictCues {
+			// Reject ambiguous IDs without losing the other rows in this reply.
+			id, ok := backgroundCueID(rawID)
+			if !ok || !wanted[id] || duplicated[id] {
+				continue
+			}
+			if _, seen := reply.byID[id]; seen {
+				delete(reply.byID, id)
+				duplicated[id] = true
+				continue
+			}
+			if _, ok := item["text"].(string); !ok {
+				delete(item, "text")
+			}
+			if mode == compactCues {
+				delete(item, "fragments")
+			}
+			for _, fragment := range listOf(item["fragments"]) {
+				if fields, ok := fragment.(map[string]any); ok {
+					if _, ok := fields["text"].(string); !ok {
+						delete(fields, "text")
+					}
+				}
+			}
+			reply.byID[id] = item
+			reply.order = append(reply.order, id)
 			continue
 		}
 		id, ok := optionalInt(rawID)
@@ -583,6 +646,20 @@ func requestCueTranslations(complete CompleteFunc, items []orderedObject, dictio
 		reply.order = append(reply.order, id)
 	}
 	return raw, reply, nil
+}
+
+func backgroundCueID(raw any) (int, bool) {
+	var value string
+	switch typed := raw.(type) {
+	case json.Number:
+		value = string(typed)
+	case string:
+		value = strings.TrimSpace(typed)
+	default:
+		return 0, false
+	}
+	id, err := strconv.Atoi(value)
+	return id, err == nil
 }
 
 // cueTranslation returns the translated text and its word-aligned cues for one
@@ -718,7 +795,7 @@ func recoverCueReply(complete CompleteFunc, sourceByID map[int]map[string]any, r
 		if len(needed) == 0 {
 			break
 		}
-		retriedRaw, extra, err := requestCueTranslations(complete, itemsWhere(items, wanted), dictionary, precedingContext)
+		retriedRaw, extra, err := requestCueTranslations(complete, itemsWhere(items, wanted), dictionary, precedingContext, strictCues)
 		if err != nil {
 			if _, ok := err.(*TranslationFormatError); ok {
 				break
@@ -785,24 +862,79 @@ func recoverCueReply(complete CompleteFunc, sourceByID map[int]map[string]any, r
 // validated source-time mappings.
 func TranslateCueBatch(complete CompleteFunc, segments []map[string]any, glossary []GlossaryTerm, precedingContext string) ([]map[string]any, error) {
 	dictionary := glossaryDictionary(glossary)
-	items := []orderedObject{}
-	sourceByID := map[int]map[string]any{}
-	order := []int{}
-	untranslated := map[int]bool{}
+	batch := buildCueBatch(segments, strictCues)
+	raw := ""
+	reply := cueReply{}
+	var err error
+	if len(batch.items) > 0 {
+		raw, reply, err = requestCueTranslations(complete, batch.items, dictionary, precedingContext, strictCues)
+		if err != nil {
+			return nil, err
+		}
+		reply, raw, err = recoverCueReply(complete, batch.sources, reply, batch.items, dictionary, precedingContext, raw)
+		if err != nil {
+			return nil, err
+		}
+	}
+	results, err := batch.results(reply, raw)
+	if err != nil {
+		return nil, err
+	}
+	return results, nil
+}
+
+// TranslateCueBatchOnce makes one logical request for background translation.
+// A readable but incomplete reply returns its validated results (possibly an
+// empty slice) alongside the format error. An unreadable reply returns nil.
+func TranslateCueBatchOnce(complete CompleteFunc, segments []map[string]any, glossary []GlossaryTerm, precedingContext string, textOnly bool) ([]map[string]any, error) {
+	mode := backgroundCues
+	if textOnly {
+		mode = compactCues
+	}
+	batch := buildCueBatch(segments, mode)
+	if len(batch.items) == 0 {
+		return batch.results(cueReply{}, "")
+	}
+	raw, reply, err := requestCueTranslations(complete, batch.items, glossaryDictionary(glossary), precedingContext, mode)
+	if err != nil {
+		return nil, err
+	}
+	return batch.results(reply, raw)
+}
+
+type cueBatchInput struct {
+	items        []orderedObject
+	sources      map[int]map[string]any
+	order        []int
+	untranslated map[int]bool
+}
+
+func buildCueBatch(segments []map[string]any, mode cueRequestMode) cueBatchInput {
+	batch := cueBatchInput{sources: map[int]map[string]any{}, untranslated: map[int]bool{}}
 	for _, segment := range segments {
 		segmentID := intOf(segment["id"])
-		sourceByID[segmentID] = segment
-		order = append(order, segmentID)
-		if pyStrip(textOf(segment["source_text"])) == "" {
+		source := textOf(segment["source_text"])
+		batch.sources[segmentID] = segment
+		batch.order = append(batch.order, segmentID)
+		if pyStrip(source) == "" {
 			// Nothing to translate. Asking anyway invites exactly the blank
 			// reply that used to fail the whole batch.
-			untranslated[segmentID] = true
+			batch.untranslated[segmentID] = true
 			continue
 		}
 		if context, whole := segment[TranslationContextKey].(map[string]string); whole {
-			item := translationItem(segmentID, textOf(segment["source_text"]))
-			items = append(items, append(item, orderedField{"before", tailRunes(context["before"], 1200)},
-				orderedField{"after", headRunes(context["after"], 1200)}))
+			limit := 1200
+			if mode == compactCues {
+				limit = 300
+			}
+			item := translationItem(segmentID, source)
+			batch.items = append(batch.items, append(item, orderedField{"before", tailRunes(context["before"], limit)},
+				orderedField{"after", headRunes(context["after"], limit)}))
+			continue
+		}
+		if mode == compactCues {
+			// Compact repair requests have no word timings to align against.
+			batch.items = append(batch.items, translationItem(segmentID, source))
 			continue
 		}
 		words := []orderedObject{}
@@ -814,31 +946,22 @@ func TranslateCueBatch(complete CompleteFunc, segments []map[string]any, glossar
 				{"end_ms", numberOrNull(word["end_ms"])},
 			})
 		}
-		items = append(items, orderedObject{
+		batch.items = append(batch.items, orderedObject{
 			{"id", segmentID},
-			{"text", textOf(segment["source_text"])},
+			{"text", source},
 			{"words", words},
 		})
 	}
-	raw := ""
-	reply := cueReply{byID: map[int]map[string]any{}}
-	var err error
-	if len(items) > 0 {
-		raw, reply, err = requestCueTranslations(complete, items, dictionary, precedingContext)
-		if err != nil {
-			return nil, err
-		}
-		reply, raw, err = recoverCueReply(complete, sourceByID, reply, items, dictionary, precedingContext, raw)
-		if err != nil {
-			return nil, err
-		}
-	}
+	return batch
+}
+
+func (batch cueBatchInput) results(reply cueReply, raw string) ([]map[string]any, error) {
 	results := []map[string]any{}
 	blank := []int{}
 	missing := []int{}
-	for _, segmentID := range order {
-		segment := sourceByID[segmentID]
-		if untranslated[segmentID] {
+	for _, segmentID := range batch.order {
+		segment := batch.sources[segmentID]
+		if batch.untranslated[segmentID] {
 			results = append(results, map[string]any{"id": segmentID, "text": "", "cues": []any{}})
 			continue
 		}
@@ -881,9 +1004,9 @@ func TranslateCueBatch(complete CompleteFunc, segments []map[string]any, glossar
 				answered = append(answered, segmentID)
 			}
 		}
-		return nil, &TranslationFormatError{
+		return results, &TranslationFormatError{
 			Message: fmt.Sprintf("翻譯服務回傳不完整的譯文（%s），請稍後重試。", strings.Join(parts, "；")),
-			Detail:  TranslationDetail(sortedInts(order), answered, raw, blank, missing),
+			Detail:  TranslationDetail(sortedInts(batch.order), answered, raw, blank, missing),
 		}
 	}
 	return results, nil

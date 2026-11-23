@@ -9,6 +9,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -47,7 +48,7 @@ func buildAtVersion(t *testing.T, version int) *sql.DB {
 
 // TestInPlaceUpgradeFromPythonCeiling covers the upgrade path a long-lived
 // deployment takes: v1.45.0 leaves the database at v43, and every later step
-// (44..58, all hand-written and flagged InPlace) must apply in place and
+// (44..59, all hand-written and flagged InPlace) must apply in place and
 // reproduce the fresh-build schema exactly.
 func TestInPlaceUpgradeFromPythonCeiling(t *testing.T) {
 	ctx := context.Background()
@@ -66,15 +67,13 @@ func TestInPlaceUpgradeFromPythonCeiling(t *testing.T) {
 	if err != nil {
 		t.Fatalf("in-place upgrade must apply the hand-written steps: %v", err)
 	}
-	if len(applied) != 15 || applied[0] != 44 || applied[1] != 45 || applied[2] != 46 ||
-		applied[3] != 47 || applied[4] != 48 || applied[5] != 49 || applied[6] != 50 || applied[7] != 51 ||
-		applied[8] != 52 || applied[9] != 53 || applied[10] != 54 || applied[11] != 55 || applied[12] != 56 ||
-		applied[13] != 57 || applied[14] != 58 {
-		t.Fatalf("applied %v, want exactly [44 45 46 47 48 49 50 51 52 53 54 55 56 57 58]", applied)
+	want := []int{44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59}
+	if !slices.Equal(applied, want) {
+		t.Fatalf("applied %v, want %v", applied, want)
 	}
 	version, err = CurrentVersion(ctx, handle)
-	if err != nil || version != 58 {
-		t.Fatalf("upgraded version = %d (%v), want 58", version, err)
+	if err != nil || version != 59 {
+		t.Fatalf("upgraded version = %d (%v), want 59", version, err)
 	}
 
 	upgraded, err := SchemaFingerprint(ctx, handle)
@@ -113,8 +112,8 @@ func TestPushDevicesUpgradeFromV55(t *testing.T) {
 	if err != nil {
 		t.Fatalf("upgrade v55: %v", err)
 	}
-	if len(applied) != 3 || applied[0] != 56 || applied[1] != 57 || applied[2] != 58 {
-		t.Fatalf("applied %v, want exactly [56 57 58]", applied)
+	if !slices.Equal(applied, []int{56, 57, 58, 59}) {
+		t.Fatalf("applied %v, want exactly [56 57 58 59]", applied)
 	}
 	var kept int
 	if err := handle.QueryRowContext(ctx, "SELECT COUNT(*) FROM caption_defaults").Scan(&kept); err != nil || kept != 1 {
@@ -153,8 +152,8 @@ func TestMediaWebPlayableUpgradeFromV56(t *testing.T) {
 	if err != nil {
 		t.Fatalf("upgrade v56: %v", err)
 	}
-	if len(applied) != 2 || applied[0] != 57 || applied[1] != 58 {
-		t.Fatalf("applied %v, want exactly [57 58]", applied)
+	if !slices.Equal(applied, []int{57, 58, 59}) {
+		t.Fatalf("applied %v, want exactly [57 58 59]", applied)
 	}
 	var title, key string
 	var playable int
@@ -180,8 +179,8 @@ func TestAskPromptLearningUpgradeFromV57(t *testing.T) {
 		t.Fatal(err)
 	}
 	applied, err := Apply(ctx, handle)
-	if err != nil || len(applied) != 1 || applied[0] != 58 {
-		t.Fatalf("upgrade v57 = %v (%v), want [58]", applied, err)
+	if err != nil || !slices.Equal(applied, []int{58, 59}) {
+		t.Fatalf("upgrade v57 = %v (%v), want [58 59]", applied, err)
 	}
 	active, err := New(handle).AskPromptActive(ctx)
 	if err != nil || active.Revision != 0 || active.ID != "" || active.Guidance != "" {
@@ -194,5 +193,50 @@ func TestAskPromptLearningUpgradeFromV57(t *testing.T) {
 	again, err := Apply(ctx, handle)
 	if err != nil || len(again) != 0 {
 		t.Fatalf("second apply = %v (%v), want nothing", again, err)
+	}
+}
+
+func TestMediaStageQueuesUpgradeFromV58(t *testing.T) {
+	ctx := context.Background()
+	handle := buildAtVersion(t, 58)
+	for _, videoID := range []string{"video-a", "video-b", "video-c"} {
+		if _, err := handle.ExecContext(ctx,
+			"INSERT INTO videos(id, title, settings_json, created_at, owner) VALUES (?, ?, '{}', 'now', 'owner@example.com')",
+			videoID, videoID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := handle.ExecContext(ctx, `INSERT INTO processing_jobs(
+		id, video_id, kind, status, step, created_at, updated_at, checkpoint_json)
+		VALUES ('first', 'video-a', 'transcribe', 'queued', '等待處理', 'a', 'a', '{}'),
+		('second', 'video-b', 'transcribe', 'queued', '等待處理', 'b', 'b', '{}'),
+		('resuming', 'video-c', 'transcribe', 'queued', '等待接續處理', 'c', 'c', '{"transcribe":true}')`); err != nil {
+		t.Fatal(err)
+	}
+	applied, err := Apply(ctx, handle)
+	if err != nil || !slices.Equal(applied, []int{59}) {
+		t.Fatalf("upgrade v58 = %v (%v), want [59]", applied, err)
+	}
+	records := New(handle)
+	for range 2 {
+		if err := records.AdoptQueuedJobStages(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runnable, err := records.RunnableJobIDs(ctx)
+	if err != nil || !slices.Equal(runnable, []string{"first", "resuming"}) {
+		t.Fatalf("runnable after adoption = %v (%v)", runnable, err)
+	}
+	resuming, err := records.ClaimJob(ctx, "resuming", "ready-worker", 30)
+	if err != nil || textOf(resuming["step"]) != "等待接續處理" {
+		t.Fatalf("resuming remains eligible for correction preflight: %v (%v)", resuming, err)
+	}
+	admission, err := records.SetJobStage(ctx, "resuming", "ready-worker", StageAICorrect)
+	if err != nil || admission != StageAdmitted {
+		t.Fatalf("resumed correction cannot enter its lane: %v (%v)", admission, err)
+	}
+	again, err := Apply(ctx, handle)
+	if err != nil || len(again) != 0 {
+		t.Fatalf("second apply = %v (%v)", again, err)
 	}
 }

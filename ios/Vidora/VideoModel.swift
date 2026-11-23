@@ -273,7 +273,7 @@ final class VideoModel {
             if let started = try await app.client.startTranscription(videoID: videoID, language: language) {
                 job = started
             }
-            notice = "已在背景開始轉錄；完成後字幕會自動更新。"
+            notice = "已排入背景轉錄，進度可在「工作」查看。"
             startPolling(app: app)
         } catch {
             notice = app.message(for: error)

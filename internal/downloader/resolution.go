@@ -14,6 +14,8 @@ import (
 // Format IDs are extractor output, not selector expressions.
 var supportedFormatID = regexp.MustCompile(`^[a-zA-Z0-9_.-]+$`)
 
+const ExactResolutionUnavailableMessage = "來源已無法提供所選解析度，請重新查詢可下載的解析度。"
+
 type resolutionVariant struct {
 	id, audio string
 	edge      int
@@ -46,6 +48,9 @@ func qualityVariants(info map[string]any, resolution DownloadResolution) (known,
 	// yt-dlp emits its formats in ascending preference order.
 	for i := len(formats) - 1; i >= 0; i-- {
 		format, _ := formats[i].(map[string]any)
+		if format == nil || format["has_drm"] == true || textOf(format["ext"]) == "mhtml" {
+			continue
+		}
 		audio := textOf(format["acodec"])
 		if textOf(format["vcodec"]) == "none" {
 			audioOnly = audioOnly || audio != "" && audio != "none"
@@ -73,6 +78,82 @@ func qualityVariants(info map[string]any, resolution DownloadResolution) (known,
 	sort.SliceStable(known, func(i, j int) bool { return known[i].edge > known[j].edge })
 	sort.SliceStable(unknown, func(i, j int) bool { return unknown[i].upper > unknown[j].upper })
 	return
+}
+
+// sourceResolutionVariants includes a directly selected video when the
+// extractor reports a single file without a formats list.
+func sourceResolutionVariants(info map[string]any) (variants []resolutionVariant, audioOnly, muxed bool) {
+	variants, _, audioOnly, muxed = qualityVariants(info, HighestResolution)
+	if formats, _ := info["formats"].([]any); len(formats) == 0 {
+		selected := selectedVideo(info)
+		width, height := formatDimensions(selected)
+		if edge := min(width, height); edge > 0 && textOf(selected["vcodec"]) != "none" &&
+			selected["has_drm"] != true && textOf(selected["ext"]) != "mhtml" {
+			variants = append(variants, resolutionVariant{edge: edge})
+		}
+	}
+	return
+}
+
+// SourceResolutions lists confirmed video short edges without downloading media.
+func (fetcher *Fetcher) SourceResolutions(ctx context.Context, raw string) ([]int, error) {
+	target, err := fetcher.guard().Follow(ctx, raw)
+	if err != nil {
+		return nil, err
+	}
+	info, err := fetcher.inspect(ctx, target, downloadFormatOptions(HighestResolution))
+	if err != nil {
+		return nil, err
+	}
+	variants, _, _ := sourceResolutionVariants(info)
+	resolutions := make([]int, 0, len(variants))
+	for _, variant := range variants {
+		if len(resolutions) == 0 || resolutions[len(resolutions)-1] != variant.edge {
+			resolutions = append(resolutions, variant.edge)
+		}
+	}
+	return resolutions, nil
+}
+
+func (fetcher *Fetcher) downloadExactResolution(ctx context.Context, target, directory string, maxBytes, maxDurationMS int64,
+	shortEdge int, info map[string]any, base []string) (*Result, error) {
+	variants, audioOnly, muxed := sourceResolutionVariants(info)
+	for _, variant := range variants {
+		if variant.edge != shortEdge {
+			continue
+		}
+		options, metadata := base, info
+		if variant.id != "" {
+			options = qualityFormatOptions(base, variant, audioOnly, muxed)
+			var err error
+			metadata, err = fetcher.inspectMetadata(ctx, target, options)
+			if formatUnavailable(err) {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+		}
+		width, height := formatDimensions(selectedVideo(metadata))
+		if min(width, height) != shortEdge {
+			continue
+		}
+		candidateDir, err := os.MkdirTemp(directory, "exact-")
+		if err != nil {
+			return nil, err
+		}
+		result, err := fetcher.downloadFormat(ctx, target, candidateDir, maxBytes, maxDurationMS, metadata, options)
+		if formatUnavailable(err) {
+			continue
+		}
+		return result, err
+	}
+	return nil, &ValidationError{Message: ExactResolutionUnavailableMessage}
+}
+
+func formatUnavailable(err error) bool {
+	var extractor *extractorError
+	return errors.As(err, &extractor) && extractor.mentions("requested format is not available", "no video formats found")
 }
 
 func qualityFormatOptions(base []string, candidate resolutionVariant, audioOnly, muxed bool) []string {

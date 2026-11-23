@@ -4,22 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/es94111/vidora/internal/ai"
 )
-
-// unresolvedSegmentLimit is how many single segments one top-level batch may
-// leave without a translation before the failure is treated as systemic.
-const unresolvedSegmentLimit = 3
-
-// unresolvedSegments collects the segments a tolerant batch could not
-// translate even after every retry and split.
-type unresolvedSegments struct {
-	segments []map[string]any
-	lastErr  error
-}
 
 // translateCueBatch retries unreadable single-cue replies and splits larger
 // batches after a translation-format failure, including partial replies that
@@ -27,42 +17,6 @@ type unresolvedSegments struct {
 // retried by the provider layer. Every segment must be translated: a segment
 // that still fails fails the whole batch.
 func translateCueBatch(ctx context.Context, complete ai.CompleteFunc, segments []map[string]any, terms []ai.GlossaryTerm, preceding string, onRetry func(attempt, replyRunes int, err error), onSplit func(leftSize, rightSize int)) ([]map[string]any, error) {
-	return translateCueBatchWith(ctx, complete, segments, terms, preceding, onRetry, onSplit, nil)
-}
-
-// translateCueBatchTolerant is translateCueBatch for the background
-// translation job: a single segment that still has no usable translation after
-// every retry is returned as unresolved instead of failing the batch, so one
-// stubborn cue never leaves the rest of the video untranslated. More than
-// unresolvedSegmentLimit such segments, or a batch of two or more translatable
-// segments that produced no translation at all, still fails with the format
-// error. Transport errors and cancellation fail exactly as before.
-func translateCueBatchTolerant(ctx context.Context, complete ai.CompleteFunc, segments []map[string]any, terms []ai.GlossaryTerm, preceding string, onRetry func(attempt, replyRunes int, err error), onSplit func(leftSize, rightSize int)) ([]map[string]any, []map[string]any, error) {
-	skipped := &unresolvedSegments{}
-	translated, err := translateCueBatchWith(ctx, complete, segments, terms, preceding, onRetry, onSplit, skipped)
-	if err != nil {
-		return nil, nil, err
-	}
-	if len(skipped.segments) > 0 {
-		translatable, answered := 0, 0
-		for _, segment := range segments {
-			if strings.TrimSpace(textOf(segment["source_text"])) != "" {
-				translatable++
-			}
-		}
-		for _, result := range translated {
-			if strings.TrimSpace(textValue(result["text"])) != "" {
-				answered++
-			}
-		}
-		if translatable >= 2 && answered == 0 {
-			return nil, nil, skipped.lastErr
-		}
-	}
-	return translated, skipped.segments, nil
-}
-
-func translateCueBatchWith(ctx context.Context, complete ai.CompleteFunc, segments []map[string]any, terms []ai.GlossaryTerm, preceding string, onRetry func(attempt, replyRunes int, err error), onSplit func(leftSize, rightSize int), skipped *unresolvedSegments) ([]map[string]any, error) {
 	for attempt := 0; ; attempt++ {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, ctxErr
@@ -83,7 +37,7 @@ func translateCueBatchWith(ctx context.Context, complete ai.CompleteFunc, segmen
 			return nil, err
 		}
 		if calls != 1 && len(segments) == 1 {
-			return skipUnresolved(skipped, segments, err)
+			return nil, err
 		}
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, ctxErr
@@ -93,7 +47,7 @@ func translateCueBatchWith(ctx context.Context, complete ai.CompleteFunc, segmen
 			if onSplit != nil {
 				onSplit(middle, len(segments)-middle)
 			}
-			left, err := translateCueBatchWith(ctx, complete, segments[:middle], terms, preceding, onRetry, onSplit, skipped)
+			left, err := translateCueBatch(ctx, complete, segments[:middle], terms, preceding, onRetry, onSplit)
 			if err != nil {
 				return nil, err
 			}
@@ -111,14 +65,14 @@ func translateCueBatchWith(ctx context.Context, complete ai.CompleteFunc, segmen
 					contextParts = append(contextParts, text)
 				}
 			}
-			right, err := translateCueBatchWith(ctx, complete, segments[middle:], terms, strings.Join(contextParts, " "), onRetry, onSplit, skipped)
+			right, err := translateCueBatch(ctx, complete, segments[middle:], terms, strings.Join(contextParts, " "), onRetry, onSplit)
 			if err != nil {
 				return nil, err
 			}
 			return append(left, right...), nil
 		}
 		if attempt >= ai.TranslationRetryLimit {
-			return skipUnresolved(skipped, segments, err)
+			return nil, err
 		}
 		if onRetry != nil {
 			onRetry(attempt+1, replyRunes, err)
@@ -126,15 +80,104 @@ func translateCueBatchWith(ctx context.Context, complete ai.CompleteFunc, segmen
 	}
 }
 
-// skipUnresolved records a single segment that has no usable translation, or
-// returns err when the batch is strict or already skipped its share.
-func skipUnresolved(skipped *unresolvedSegments, segments []map[string]any, err error) ([]map[string]any, error) {
-	if skipped == nil || len(skipped.segments) >= unresolvedSegmentLimit {
-		return nil, err
+const (
+	backgroundTranslationCallLimit = 8
+	translationRepairBatchSize     = 5
+)
+
+type backgroundTranslationResult struct {
+	translated []map[string]any
+	unresolved []map[string]any
+	lastErr    error
+}
+
+// translateCueBatchTolerant keeps validated cues from each reply and only
+// spends the repair budget on unresolved IDs. A terminal provider error may
+// accompany partial results that are still safe to persist.
+func translateCueBatchTolerant(ctx context.Context, complete ai.CompleteFunc, segments []map[string]any, terms []ai.GlossaryTerm, preceding string, onRepair func(count int), onSplit func(leftSize, rightSize int)) (backgroundTranslationResult, error) {
+	type request struct {
+		segments []map[string]any
+		textOnly bool
 	}
-	skipped.segments = append(skipped.segments, segments...)
-	skipped.lastErr = err
-	return []map[string]any{}, nil
+	byID := make(map[int64]map[string]any, len(segments))
+	pending := func() []map[string]any {
+		var missing []map[string]any
+		for _, segment := range segments {
+			if strings.TrimSpace(textOf(segment["source_text"])) != "" && byID[numberOf(segment["id"])] == nil {
+				missing = append(missing, segment)
+			}
+		}
+		return missing
+	}
+	var outcome backgroundTranslationResult
+	calls := 0
+	run := func(queue []request) error {
+		for len(queue) > 0 && calls < backgroundTranslationCallLimit {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			next := queue[0]
+			queue = queue[1:]
+			counted := func(messages []ai.Message, jsonMode bool) (string, error) {
+				calls++
+				return complete(messages, jsonMode)
+			}
+			replies, err := ai.TranslateCueBatchOnce(counted, next.segments, terms, preceding, next.textOnly)
+			for _, result := range replies {
+				if strings.TrimSpace(textValue(result["text"])) != "" {
+					byID[numberOf(result["id"])] = result
+				}
+			}
+			if err == nil {
+				continue
+			}
+			var format *ai.TranslationFormatError
+			overflow := ai.IsContextOverflow(err)
+			if !overflow && !errors.As(err, &format) {
+				return err
+			}
+			outcome.lastErr = err
+			if replies == nil && len(next.segments) > 1 && calls < backgroundTranslationCallLimit {
+				middle := len(next.segments) / 2
+				if onSplit != nil {
+					onSplit(middle, len(next.segments)-middle)
+				}
+				compact := next.textOnly || overflow
+				queue = append(queue, request{next.segments[:middle], compact}, request{next.segments[middle:], compact})
+			}
+		}
+		return ctx.Err()
+	}
+
+	err := run([]request{{segments: pending()}})
+	if missing := pending(); err == nil && len(missing) > 0 && calls < backgroundTranslationCallLimit {
+		if onRepair != nil {
+			onRepair(len(missing))
+		}
+		err = run([]request{{missing, true}})
+	}
+	if missing := pending(); err == nil && len(missing) > 0 && calls < backgroundTranslationCallLimit {
+		if onRepair != nil {
+			onRepair(len(missing))
+		}
+		var final []request
+		for chunk := range slices.Chunk(missing, translationRepairBatchSize) {
+			final = append(final, request{chunk, true})
+		}
+		err = run(final)
+	}
+	outcome.unresolved = pending()
+	for _, segment := range segments {
+		if result := byID[numberOf(segment["id"])]; result != nil {
+			outcome.translated = append(outcome.translated, result)
+		}
+	}
+	if err != nil && !jobStopError(ctx, err) {
+		// The provider already handled transport retries. Replaying the job
+		// stage would restart the logical-request budget for this batch.
+		return outcome, &translationExhaustedError{message: "這批字幕的翻譯請求已停止。", cause: err}
+	}
+	return outcome, err
 }
 
 // translateRetryMessage is the job-log line for a repeated batch. It reports

@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -249,9 +250,39 @@ func readTranslationSources(tx *sql.Tx, videoID, order string) ([]map[string]any
 // rejected, never partially applied. A nil result with a nil error means the
 // video is missing or owned by somebody else.
 func (s *Store) UpdateTranslations(ctx context.Context, videoID string, translations []TranslationText, owner *string, expectedSources map[int64]string, translationCues []any, expectedRevision *int64) ([]map[string]any, error) {
+	return s.updateTranslations(ctx, videoID, translations, owner, expectedSources, translationCues, expectedRevision, "", "")
+}
+
+var (
+	ErrTranslationJobCancelled = errors.New("翻譯工作已取消")
+	ErrTranslationJobLeaseLost = errors.New("翻譯工作執行權已失效")
+)
+
+// UpdateJobTranslations checks the worker's lease and cancellation in the
+// transaction that checks the revision and writes the live subtitles.
+func (s *Store) UpdateJobTranslations(ctx context.Context, jobID, leaseOwner, videoID string, translations []TranslationText, owner *string, expectedSources map[int64]string, translationCues []any, expectedRevision *int64) ([]map[string]any, error) {
+	return s.updateTranslations(ctx, videoID, translations, owner, expectedSources, translationCues, expectedRevision, jobID, leaseOwner)
+}
+
+func (s *Store) updateTranslations(ctx context.Context, videoID string, translations []TranslationText, owner *string, expectedSources map[int64]string, translationCues []any, expectedRevision *int64, jobID, leaseOwner string) ([]map[string]any, error) {
 	cueRows := translationCues
 	missing := true
 	err := s.tx(ctx, func(tx *sql.Tx) error {
+		if jobID != "" {
+			var cancelled bool
+			err := tx.QueryRowContext(ctx, "SELECT cancel_requested FROM processing_jobs"+
+				" WHERE id = ? AND video_id = ? AND status = 'running' AND lease_owner = ?"+
+				" AND (lease_expires_at IS NULL OR lease_expires_at >= ?)",
+				jobID, videoID, leaseOwner, s.timestamp()).Scan(&cancelled)
+			switch {
+			case errors.Is(err, sql.ErrNoRows):
+				return ErrTranslationJobLeaseLost
+			case err != nil:
+				return err
+			case cancelled:
+				return ErrTranslationJobCancelled
+			}
+		}
 		state, err := ownedContextTx(tx, videoID, owner)
 		if err != nil {
 			return err

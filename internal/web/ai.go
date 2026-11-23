@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"sort"
 	"strings"
 	"time"
 
@@ -163,6 +164,10 @@ func withFailover(ctx context.Context, provider ai.Provider, missing error,
 		message += "（備援：" + last.Error() + "）"
 	}
 	combined := &ai.PlainError{Message: message}
+	var format *ai.TranslationFormatError
+	if errors.As(last, &format) {
+		return nil, &ai.TranslationFormatError{Message: message, Detail: format.Detail}
+	}
 	var plain *ai.PlainError
 	if errors.As(last, &plain) {
 		combined.Status = plain.Status
@@ -209,13 +214,30 @@ func (s *Server) completeResponseWithAdmission(ctx context.Context, attribution 
 		httpClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	}
 	client := ai.ChatClient{Client: httpClient, BeforeSend: admit}
+	var redactFailure func(string) string
+	isTranslation := attribution != nil && (attribution.Operation == "translate" || attribution.Operation == "translate_preview")
 	chargedQuestion := false
 	response, failure := withFailover(ctx, provider, fmt.Errorf("尚未設定 %s。", ai.ChatKeyHint),
 		func(candidate ai.Provider) (any, error) {
 			ran := false
 			callback := func() (any, error) {
 				ran = true
-				response, err := client.Complete(ctx, candidate, messages, jsonMode)
+				var response map[string]any
+				var err error
+				if isTranslation {
+					var logFailure func(ai.ProviderFailure)
+					if s.store != nil && attribution.JobID != "" {
+						logFailure = func(failure ai.ProviderFailure) {
+							if redactFailure == nil {
+								redactFailure = s.translationFailureRedactor(ctx, provider)
+							}
+							s.recordTranslationProviderFailure(ctx, attribution, candidate, failure, redactFailure)
+						}
+					}
+					response, err = client.CompleteTranslation(ctx, candidate, messages, jsonMode, logFailure)
+				} else {
+					response, err = client.Complete(ctx, candidate, messages, jsonMode)
+				}
 				if err == nil && attribution != nil && attribution.JobID != "" {
 					s.recordModelResponse(ctx, attribution, candidate, response)
 				}
@@ -258,6 +280,54 @@ func (s *Server) completeResponseWithAdmission(ctx context.Context, attribution 
 		return nil, &ai.PlainError{Message: "AI 服務沒有回傳任何回答。"}
 	}
 	return decoded, nil
+}
+
+func (s *Server) translationFailureRedactor(ctx context.Context, provider ai.Provider) func(string) string {
+	keys := make([]string, 0, len(provider.Fallbacks)+1)
+	for _, service := range provider.Chain() {
+		if key := strings.TrimSpace(service.APIKey); key != "" {
+			keys = append(keys, key)
+		}
+	}
+	sort.Slice(keys, func(i, j int) bool { return len(keys[i]) > len(keys[j]) })
+	redact := store.Redact
+	if s.admin != nil {
+		redact = s.admin.CredentialRedactor(ctx)
+	}
+	return func(value string) string {
+		for _, key := range keys {
+			value = strings.ReplaceAll(value, key, "[已隱藏金鑰]")
+		}
+		return redact(value)
+	}
+}
+
+func (s *Server) recordTranslationProviderFailure(ctx context.Context, attribution *usage.Context, provider ai.Provider,
+	failure ai.ProviderFailure, redact func(string) string) {
+	parts := []string{fmt.Sprintf("供應商回報錯誤（HTTP %d）", failure.HTTPStatus)}
+	for _, field := range []struct{ name, value string }{
+		{"服務", provider.ServiceName},
+		{"模型", provider.Model},
+		{"請求 ID", failure.RequestID},
+		{"錯誤代碼", failure.Code},
+		{"錯誤類型", failure.Type},
+		{"訊息", failure.Message},
+	} {
+		if value := collapseSpaces(redact(field.value)); value != "" {
+			limit := 120
+			if field.name == "訊息" {
+				limit = 350
+			}
+			parts = append(parts, field.name+"："+clipText(value, limit))
+		}
+	}
+	stage := "翻譯服務"
+	if attribution.Operation == "translate_preview" {
+		stage = "候選翻譯服務"
+	}
+	if _, err := s.store.AddJobEvent(ctx, attribution.JobID, strings.Join(parts, "｜"), "warn", stage, store.MaxJobDetailBytes); err != nil && s.logger != nil {
+		s.logger.Warn("unable to record translation provider failure", "job_id", attribution.JobID, "error", err)
+	}
 }
 
 // transcribeAudio transcribes one clip against the provider's chain, so speech

@@ -74,14 +74,19 @@ func (s *Server) runVideoJob(ctx context.Context, job *jobs.Context) error {
 // transcription, translation and chapters are the results it must deliver.
 func (s *Server) runJobSteps(ctx context.Context, job *jobs.Context, steps []string,
 	handlers map[string]func(context.Context, *jobs.Context) error) error {
-	resumes := 0
-	for _, name := range steps {
+	resumes := max(0, checkpointInt(job, store.AutomaticStageResumesKey, 0))
+	for index, name := range steps {
 		if err := job.Check(ctx); err != nil {
 			return err
 		}
 		step, ok := handlers[name]
 		if !ok {
 			return fmt.Errorf("不支援的工作類型：%s", job.Kind)
+		}
+		if stage := pendingMediaStage(job, name); stage != "" {
+			if err := job.UseStage(ctx, stage); err != nil {
+				return err
+			}
 		}
 		if err := s.runStageWithResume(ctx, job, name, step, &resumes); err != nil {
 			if name != "assets" || job.Kind != "pipeline" || jobStopError(ctx, err) {
@@ -91,6 +96,15 @@ func (s *Server) runJobSteps(ctx context.Context, job *jobs.Context, steps []str
 				return err
 			}
 			continue
+		}
+		// The next correction transfers the transcription ticket only if
+		// its preflight confirms that it has model work to run.
+		transcribeHandoff := name == string(store.StageTranscribe) &&
+			index+1 < len(steps) && steps[index+1] == string(store.StageAICorrect)
+		if name == string(store.StageAICorrect) || (name == string(store.StageTranscribe) && !transcribeHandoff) {
+			if err := job.UseStage(ctx, ""); err != nil {
+				return err
+			}
 		}
 		if name == "download" && job.Kind == "pipeline" && !job.AutoProcess {
 			// Only the fetch was asked for, so stop before the model work.
@@ -109,6 +123,13 @@ func (s *Server) runJobSteps(ctx context.Context, job *jobs.Context, steps []str
 		}
 	}
 	return nil
+}
+
+func pendingMediaStage(job *jobs.Context, step string) store.JobStage {
+	if store.JobStage(step) == store.StageTranscribe && !checkpointBool(job, "transcribe") {
+		return store.StageTranscribe
+	}
+	return ""
 }
 
 // skipFailedSummary closes a pipeline whose summary could not be produced:
@@ -303,14 +324,21 @@ func (s *Server) jobStepDownload(ctx context.Context, job *jobs.Context) error {
 	}
 	defer cleanup()
 	resolution := downloader.DownloadResolution(textOf(job.Params["download_resolution"]))
+	shortEdge, _ := strictInteger(job.Params["download_short_edge"])
 	fetcher := &downloader.Fetcher{
+		Guard: s.importGuard(),
 		Check: job.Check,
 		ProbeDimensions: func(ctx context.Context, path string) (int, int, error) {
 			info, err := media.ProbeSource(ctx, path)
 			return info.Width, info.Height, err
 		},
 	}
-	fetched, err := fetcher.DownloadAtResolution(ctx, sourceURL, dir, maxBytes, 0, resolution)
+	var fetched *downloader.Result
+	if shortEdge > 0 {
+		fetched, err = fetcher.DownloadAtShortEdge(ctx, sourceURL, dir, maxBytes, 0, int(shortEdge))
+	} else {
+		fetched, err = fetcher.DownloadAtResolution(ctx, sourceURL, dir, maxBytes, 0, resolution)
+	}
 	if err != nil {
 		return err
 	}
@@ -318,10 +346,16 @@ func (s *Server) jobStepDownload(ctx context.Context, job *jobs.Context) error {
 	if err := job.Check(ctx); err != nil {
 		return err
 	}
-	if resolution.MaxShortEdge() > 0 {
+	if shortEdge > 0 || resolution.MaxShortEdge() > 0 {
 		info, err := media.ProbeSource(ctx, mediaPath)
 		if err != nil || info.Width <= 0 || info.Height <= 0 {
+			if shortEdge > 0 {
+				return errors.New("無法確認下載影片的解析度，請重新查詢可下載的解析度。")
+			}
 			return errors.New("無法確認下載影片的解析度，請再試一次或選擇最高解析度。")
+		}
+		if shortEdge > 0 && int64(min(info.Width, info.Height)) != shortEdge {
+			return errors.New(downloader.ExactResolutionUnavailableMessage)
 		}
 		if resolution.Exceeds(info.Width, info.Height) {
 			return errors.New(downloader.ResolutionUnavailableMessage)
@@ -557,8 +591,11 @@ func (s *Server) jobStepTranscribe(ctx context.Context, job *jobs.Context) error
 	if len(segments) == 0 {
 		return errors.New("沒有偵測到可轉錄的語音。")
 	}
+	if err := job.Check(ctx); err != nil {
+		return err
+	}
 	if request.Code == "" {
-		if _, err := s.store.RecordDetectedLanguage(ctx, job.VideoID, detected); err != nil {
+		if _, err := s.store.RecordDetectedLanguage(ctx, job.VideoID, detected, jobSubtitleLease(job)); err != nil {
 			return err
 		}
 		if request.Verify && detected != "" && !containsString(request.CandidateCodes, detected) {
@@ -569,7 +606,7 @@ func (s *Server) jobStepTranscribe(ctx context.Context, job *jobs.Context) error
 	// New subtitles are stored one sentence per cue (一句一段); every cut in
 	// the product goes through captions.SentenceSplit.
 	split, _ := captions.SentenceSplit(mapsOf(segments), nil, captions.BudgetFromSettings(settingsOf(video)))
-	saved, err := s.store.ReplaceSegments(ctx, job.VideoID, split, jobOwner(job), nil)
+	saved, err := s.store.ReplaceSegments(ctx, job.VideoID, split, jobOwner(job), nil, jobSubtitleLease(job))
 	if err != nil {
 		return err
 	}
@@ -653,6 +690,10 @@ func (s *Server) transcriptionRetrySettings() (int, time.Duration) {
 	return count, delay
 }
 
+func jobSubtitleLease(job *jobs.Context) store.SubtitleWriteLease {
+	return store.SubtitleWriteLease{JobID: job.JobID, Owner: job.LeaseOwner}
+}
+
 // applyJobCorrections is _apply_corrections.
 func (s *Server) applyJobCorrections(ctx context.Context, job *jobs.Context) error {
 	rules, err := s.store.ResolveCorrections(ctx, textOf(job.Job["owner"]), job.Params["corrections"])
@@ -666,7 +707,7 @@ func (s *Server) applyJobCorrections(ctx context.Context, job *jobs.Context) err
 	for _, rule := range rules {
 		converted = append(converted, rule)
 	}
-	result, err := s.store.ApplyCorrectionRules(ctx, job.VideoID, converted, jobOwner(job))
+	result, err := s.store.ApplyCorrectionRules(ctx, job.VideoID, converted, jobOwner(job), jobSubtitleLease(job))
 	if err != nil {
 		return err
 	}
@@ -791,6 +832,9 @@ func (s *Server) jobStepAICorrect(ctx context.Context, job *jobs.Context) error 
 			return err
 		}
 		return report(ctx, job, "AI 轉錄校正", progressOf(high), "本工作未啟用 AI 轉錄校正，直接沿用目前字幕。")
+	}
+	if err := job.UseStage(ctx, store.StageAICorrect); err != nil {
+		return err
 	}
 	theme := correctionTheme(job, video)
 	rules, err := s.store.ResolveCorrections(ctx, textOf(job.Job["owner"]), job.Params["corrections"])
@@ -959,8 +1003,11 @@ func (s *Server) jobStepAICorrect(ctx context.Context, job *jobs.Context) error 
 	for id, text := range originals {
 		converted[strconv.FormatInt(id, 10)] = text
 	}
+	if err := job.Check(ctx); err != nil {
+		return err
+	}
 	result, err := s.store.ApplyAITranscriptCorrection(ctx, job.VideoID, updates, jobOwner(job),
-		converted, "ai_correct")
+		converted, "ai_correct", jobSubtitleLease(job))
 	if err != nil {
 		return err
 	}
@@ -1101,49 +1148,68 @@ func (s *Server) translateAllBatches(ctx context.Context, job *jobs.Context, pro
 	complete := s.jobCompleteForJob(ctx, provider, job, "translate")
 	terms := ai.GlossaryTerms(job.Glossary)
 	start := 0
+	var progress translationBatchProgress
 	for index, end := range boundaries {
 		batch := remaining[start:end]
 		var translated, unresolved []map[string]any
+		var batchErr error
 		for offset := 0; offset < len(batch); offset += transcriptBatchSize {
 			if err := job.Check(ctx); err != nil {
 				return err
 			}
-			input, preceding := translationInputs(batch[offset:min(len(batch), offset+transcriptBatchSize)], segments)
-			replies, skipped, err := translateCueBatchTolerant(ctx, complete, input, terms, preceding,
-				func(attempt, replyRunes int, retryErr error) {
-					warn(ctx, job, translateRetryMessage(index+1, len(boundaries), attempt, replyRunes, retryErr))
-				}, func(leftSize, rightSize int) {
-					warn(ctx, job, translateSplitMessage(index+1, len(boundaries), leftSize, rightSize))
-				})
-			if err != nil {
+			chunkEnd := min(len(batch), offset+transcriptBatchSize)
+			input, preceding := translationInputs(batch[offset:chunkEnd], segments)
+			outcome, err := translateBackgroundBatch(ctx, job, complete, input, terms, preceding, index+1, len(boundaries))
+			if err != nil && jobStopError(ctx, err) {
 				return err
 			}
-			translated = append(translated, replies...)
-			unresolved = append(unresolved, skipped...)
-		}
-		if err := job.Check(ctx); err != nil {
-			return err
+			translated = append(translated, outcome.translated...)
+			unresolved = append(unresolved, outcome.unresolved...)
+			batchErr = err
+			if batchErr == nil {
+				batchErr = progress.observe(outcome)
+			}
+			if batchErr != nil {
+				// A live cue may link an answered source to a pending one.
+				for _, unit := range batch[chunkEnd:] {
+					unresolved = append(unresolved, unit.input)
+				}
+				break
+			}
 		}
 		translated, unresolved = protectIncompleteTranslations(batch, existing, translated, unresolved)
 		saved, err := s.saveTranslatedBatch(ctx, job, batch, translated, &revision)
 		if err != nil {
 			return err
 		}
-		translateBatchProblems(ctx, job, "翻譯", index+1, len(boundaries), unresolved, saved)
-		if !saved {
-			break
+		translateBatchProblems(ctx, job, "翻譯", index+1, len(boundaries), batch, unresolved, saved, batchErr == nil)
+		if batchErr != nil {
+			if saved && len(translated) > 0 {
+				if _, err := job.SaveCheckpoint(ctx, map[string]any{"subtitle_revision": revision}); err != nil {
+					return err
+				}
+			}
+			return batchErr
 		}
-		last := batch[len(batch)-1].sources
-		if _, err := job.SaveCheckpoint(ctx, map[string]any{
-			"translated_through_id": numberOf(last[len(last)-1]["id"]), "subtitle_revision": revision,
-		}); err != nil {
-			return err
+		if !saved {
+			return nil
+		}
+		if len(translated) > 0 {
+			last := batch[len(batch)-1].sources
+			if _, err := job.SaveCheckpoint(ctx, map[string]any{
+				"translated_through_id": numberOf(last[len(last)-1]["id"]), "subtitle_revision": revision,
+			}); err != nil {
+				return err
+			}
 		}
 		if err := report(ctx, job, "翻譯字幕", progressOf(low+(high-low)*(resumeFrom+end)/len(units)),
 			fmt.Sprintf("已完成第 %d／%d 批翻譯。", index+1, len(boundaries))); err != nil {
 			return err
 		}
 		start = end
+	}
+	if resumeFrom == 0 {
+		return progress.noTranslationsError()
 	}
 	return nil
 }

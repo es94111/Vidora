@@ -160,6 +160,10 @@ func HTTPErrorText(code int) string {
 // Open sends a request and replays the provider's own retry ladder: transport
 // failures first, then the throttling and unavailability statuses.
 func Open(client Doer, request *http.Request, timeoutSeconds float64, retry bool) (HTTPResponse, error) {
+	return open(client, request, timeoutSeconds, retry, nil)
+}
+
+func open(client Doer, request *http.Request, timeoutSeconds float64, retry bool, onFailure func(HTTPResponse)) (HTTPResponse, error) {
 	defer closeRequestBody(request.Body)
 	networkDelays := []int{}
 	httpDelays := []int{}
@@ -182,6 +186,9 @@ func Open(client Doer, request *http.Request, timeoutSeconds float64, retry bool
 			return HTTPResponse{}, &PlainError{Message: transportMessage(request.URL.String(), err, timeoutSeconds)}
 		}
 		if response.Status >= 400 {
+			if onFailure != nil {
+				onFailure(response)
+			}
 			retryable := retry && containsInt(HTTPRetryCodes, response.Status)
 			var wait *float64
 			if retryable {
@@ -216,6 +223,10 @@ func Open(client Doer, request *http.Request, timeoutSeconds float64, retry bool
 // provider's own Retry-After still winning when it names one. Transport
 // failures where no byte left and the throttling statuses share one count.
 func OpenRetry(client Doer, request *http.Request, timeoutSeconds float64, policy RetryPolicy) (HTTPResponse, error) {
+	return openRetry(client, request, timeoutSeconds, policy, nil)
+}
+
+func openRetry(client Doer, request *http.Request, timeoutSeconds float64, policy RetryPolicy, onFailure func(HTTPResponse)) (HTTPResponse, error) {
 	defer closeRequestBody(request.Body)
 	retryLimit := policy.Retries
 	if !requestBodyReplayable(request) {
@@ -229,6 +240,9 @@ func OpenRetry(client Doer, request *http.Request, timeoutSeconds float64, polic
 				return HTTPResponse{}, &PlainError{Message: transportMessage(request.URL.String(), err, timeoutSeconds)}
 			}
 		} else if response.Status >= 400 {
+			if onFailure != nil {
+				onFailure(response)
+			}
 			if !containsInt(HTTPRetryCodes, response.Status) || retries >= retryLimit {
 				failure := &PlainError{Message: HTTPErrorText(response.Status), Status: response.Status}
 				if response.Status == http.StatusRequestEntityTooLarge || looksLikeContextOverflow(response.Body) {
@@ -251,10 +265,14 @@ func OpenRetry(client Doer, request *http.Request, timeoutSeconds float64, polic
 // openWithRetry picks the retry behaviour for one provider request: the
 // service's configured policy when it has one, the built-in ladder otherwise.
 func openWithRetry(client Doer, request *http.Request, timeoutSeconds float64, policy *RetryPolicy) (HTTPResponse, error) {
+	return openWithObservedRetry(client, request, timeoutSeconds, policy, nil)
+}
+
+func openWithObservedRetry(client Doer, request *http.Request, timeoutSeconds float64, policy *RetryPolicy, onFailure func(HTTPResponse)) (HTTPResponse, error) {
 	if policy == nil {
-		return Open(client, request, timeoutSeconds, true)
+		return open(client, request, timeoutSeconds, true, onFailure)
 	}
-	return OpenRetry(client, request, timeoutSeconds, *policy)
+	return openRetry(client, request, timeoutSeconds, *policy, onFailure)
 }
 
 func requestBodyReplayable(request *http.Request) bool {

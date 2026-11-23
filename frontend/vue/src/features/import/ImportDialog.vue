@@ -29,7 +29,7 @@ import {
   type WorkspaceImportApi,
 } from "../../api/clients/workspace";
 import type {
-  DownloadResolution,
+  ImportResolutionChoice,
   LanguageCatalogueInfo,
   LanguageChoice,
   PlaylistPreviewInfo,
@@ -95,12 +95,18 @@ const preview = ref<PlaylistPreviewInfo | null>(null);
 const selectedIds = ref<string[]>([]);
 const searchQuery = ref("");
 const resolutionRequest = ref<
-  { kind: "video"; input: UrlImportInput } | { kind: "playlist"; input: PlaylistImportInput } | null
+  { kind: "video"; input: UrlImportInput; shortEdges: number[] } | { kind: "playlist"; input: PlaylistImportInput } | null
 >(null);
+let resolutionLookup: AbortController | null = null;
 let failedPlaylistConfirmation: PlaylistImportInput | null = null;
 
 function dismissResolution(): void {
   resolutionRequest.value = null;
+  if (!resolutionLookup) return;
+  resolutionLookup.abort();
+  resolutionLookup = null;
+  submitDisabled.value = false;
+  statusText.value = "";
 }
 
 watch(() => props.active, (active) => {
@@ -301,6 +307,34 @@ async function confirmSelection(input: PlaylistImportInput): Promise<void> {
   }
 }
 
+async function readSourceResolutions(input: UrlImportInput): Promise<void> {
+  const lookup = new AbortController();
+  resolutionLookup = lookup;
+  submitDisabled.value = true;
+  statusText.value = "正在讀取可下載的解析度…";
+  try {
+    const shortEdges = await api.getSourceResolutions(input.url, input.importMode === "single", lookup.signal);
+    if (resolutionLookup !== lookup || !props.active) return;
+    const selection = checkedSelection();
+    if (!selection) return;
+    statusText.value = "";
+    resolutionRequest.value = {
+      kind: "video",
+      input: { ...input, folderId: resolveActiveFolderId(library.activeFolders, urlFolderId.value), languageSelection: selection },
+      shortEdges,
+    };
+  } catch (cause) {
+    if (resolutionLookup !== lookup || !props.active) return;
+    statusText.value = errorMessage(cause);
+    submitLabel.value = "重試讀取解析度";
+  } finally {
+    if (resolutionLookup === lookup) {
+      resolutionLookup = null;
+      submitDisabled.value = false;
+    }
+  }
+}
+
 function onSubmit(): void {
   const url = urlInput.value.trim();
   if (!props.active || !url || submitDisabled.value || pending.value || preview.value || resolutionRequest.value) return;
@@ -317,7 +351,7 @@ function onSubmit(): void {
   if (input.importMode === "playlist") {
     void importVideoFromUrl(input);
   } else {
-    resolutionRequest.value = { kind: "video", input };
+    void readSourceResolutions(input);
   }
 }
 
@@ -344,20 +378,22 @@ function selectPlaylistResolution(): void {
   resolutionRequest.value = { kind: "playlist", input };
 }
 
-function chooseResolution(downloadResolution: DownloadResolution): void {
+function chooseResolution(resolution: ImportResolutionChoice): void {
   const request = resolutionRequest.value;
   if (!request || !props.active) return;
   dismissResolution();
   if (request.kind === "video") {
-    void importVideoFromUrl({ ...request.input, downloadResolution });
-  } else {
-    void confirmSelection({ ...request.input, downloadResolution });
+    const quality = typeof resolution === "number" ? { downloadShortEdge: resolution } : { downloadResolution: resolution };
+    void importVideoFromUrl({ ...request.input, ...quality });
+  } else if (typeof resolution === "string") {
+    void confirmSelection({ ...request.input, downloadResolution: resolution });
   }
 }
 
 // Legacy `#videoUrlDialog` close handler (app.ts:6029-6032): leaving with a
 // live preview cancels it server-side; a plain close just invalidates tokens.
 onBeforeUnmount(() => {
+  dismissResolution();
   if (preview.value || previewRequestUrl) discardPreview();
   else previewRequestToken += 1;
 });
@@ -415,6 +451,7 @@ onBeforeUnmount(() => {
     />
     <ImportResolutionDialog
       v-if="resolutionRequest && props.active"
+      :short-edges="resolutionRequest.kind === 'video' ? resolutionRequest.shortEdges : null"
       @choose="chooseResolution"
       @cancel="dismissResolution"
     />

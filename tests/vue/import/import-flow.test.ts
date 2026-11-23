@@ -100,6 +100,7 @@ function mountImport(client: WorkspaceImportApi): VueWrapper {
 
 function clientDouble(overrides: Partial<WorkspaceImportApi> = {}): WorkspaceImportApi {
   return {
+    getSourceResolutions: async () => [1080, 720, 640],
     importUrl: async () => importResult(),
     confirmImportPreview: async (input) => {
       confirmCalls.push({
@@ -236,7 +237,7 @@ describe("features/import/ImportDialog — F07 單網址與播放清單匯入", 
           folder_id: input.folderId,
           language_selection: input.languageSelection,
           import_mode: input.importMode ?? null,
-          download_resolution: input.downloadResolution,
+          download_short_edge: input.downloadShortEdge,
         });
         return importResult({ previewId: null, video: listItem(VIDEO_ID) });
       },
@@ -248,8 +249,10 @@ describe("features/import/ImportDialog — F07 單網址與播放清單匯入", 
     expect(wrapper.get("#submitUrlImportButton").text()).toBe("匯入此影片");
 
     await wrapper.get("#videoUrlForm").trigger("submit");
+    await flushPromises();
     expect(bodies).toEqual([]);
     expect(wrapper.get('[role="timer"]').text()).toBe("剩餘 300 秒");
+    expect(wrapper.findAll("[data-resolution]").map((button) => button.text())).toEqual(["1080p", "720p", "640p"]);
     await wrapper.get('[data-resolution="720p"]').trigger("click");
     await flushPromises();
 
@@ -258,7 +261,7 @@ describe("features/import/ImportDialog — F07 單網址與播放清單匯入", 
       folder_id: "f-1",
       language_selection: { mode: "auto", ids: [] },
       import_mode: null, // not sent for non-playlist URLs (app.ts:2763)
-      download_resolution: "720p",
+      download_short_edge: 720,
     }]);
     expect(refreshedWith).toEqual([VIDEO_ID]);
     expect(useToast().toasts.value.map((item) => item.message)).toContain("影片已加入清單，背景下載與處理已開始");
@@ -454,12 +457,13 @@ describe("features/import/ImportDialog — F07 單網址與播放清單匯入", 
 });
 
 describe("download resolution countdown", () => {
-  it("submits highest once at 300 seconds, even if a manual click is also delivered", async () => {
+  it("submits the highest listed resolution once at 300 seconds, even if a manual click is also delivered", async () => {
     vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
     const importUrl = vi.fn(async () => importResult({ previewId: null, video: listItem(VIDEO_ID) }));
     const wrapper = mountImport(clientDouble({ importUrl }));
     await wrapper.get("#videoUrlInput").setValue("https://example.test/video");
     await wrapper.get("#videoUrlForm").trigger("submit");
+    await flushPromises();
     const manualChoice = wrapper.get('[data-resolution="720p"]');
 
     await vi.advanceTimersByTimeAsync(299_000);
@@ -467,7 +471,7 @@ describe("download resolution countdown", () => {
     expect(importUrl).not.toHaveBeenCalled();
     vi.advanceTimersByTime(1000);
     await manualChoice.trigger("click");
-    expect(importUrl).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ downloadResolution: "highest" }));
+    expect(importUrl).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ downloadShortEdge: 1080 }));
   });
 
   it("closing the picker cancels the countdown and retains the import form", async () => {
@@ -477,11 +481,49 @@ describe("download resolution countdown", () => {
     const input = wrapper.get<HTMLInputElement>("#videoUrlInput");
     await input.setValue("https://example.test/video");
     await wrapper.get("#videoUrlForm").trigger("submit");
+    await flushPromises();
     await wrapper.get('[role="dialog"]').trigger("keydown", { key: "Escape" });
     await vi.advanceTimersByTimeAsync(305_000);
     expect(importUrl).not.toHaveBeenCalled();
     expect(input.element.value).toBe("https://example.test/video");
     expect(wrapper.find('[role="timer"]').exists()).toBe(false);
+  });
+
+  it("offers only automatic selection when the source reports no confirmed dimensions", async () => {
+    const importUrl = vi.fn(async () => importResult({ previewId: null, video: listItem(VIDEO_ID) }));
+    const wrapper = mountImport(clientDouble({ importUrl, getSourceResolutions: async () => [] }));
+    await wrapper.get("#videoUrlInput").setValue("https://example.test/video");
+    await wrapper.get("#videoUrlForm").trigger("submit");
+    await flushPromises();
+    const choices = wrapper.findAll("[data-resolution]");
+    expect(choices.map((button) => button.text())).toEqual(["自動選擇解析度"]);
+    await choices[0].trigger("click");
+    expect(importUrl).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ downloadResolution: "highest" }));
+  });
+
+  it("cancels a lookup when the URL changes or the dialog closes and ignores late completions", async () => {
+    const lookups: { signal?: AbortSignal; resolve: (value: number[]) => void }[] = [];
+    const importUrl = vi.fn(async () => importResult());
+    const wrapper = mountImport(clientDouble({
+      importUrl,
+      getSourceResolutions: (_url, _single, signal) => new Promise((resolve) => { lookups.push({ signal, resolve }); }),
+    }));
+    const input = wrapper.get("#videoUrlInput");
+    const form = wrapper.get("#videoUrlForm");
+    await input.setValue("https://example.test/first");
+    await form.trigger("submit");
+    expect(wrapper.get("#urlImportStatus").text()).toBe("正在讀取可下載的解析度…");
+    await input.setValue("https://example.test/second");
+    expect(lookups[0].signal?.aborted).toBe(true);
+    await form.trigger("submit");
+    lookups[0].resolve([1080]);
+    await flushPromises();
+    expect(wrapper.find('[role="timer"]').exists()).toBe(false);
+    wrapper.unmount();
+    expect(lookups[1].signal?.aborted).toBe(true);
+    lookups[1].resolve([720]);
+    await flushPromises();
+    expect(importUrl).not.toHaveBeenCalled();
   });
 });
 
@@ -494,6 +536,7 @@ describe("import response recovery", () => {
     }));
     await wrapper.get("#videoUrlInput").setValue("https://example.test/video");
     await wrapper.get("#videoUrlForm").trigger("submit");
+    await flushPromises();
     await wrapper.get('[data-resolution="720p"]').trigger("click");
     wrapper.unmount();
     complete(importResult({ previewId: null, video: listItem(VIDEO_ID) }));
@@ -540,7 +583,8 @@ describe("features/import/ImportDialog — F08 失效與失敗的可理解結果
     await flushPromises();
     await wrapper.get("#videoUrlInput").setValue("https://example.test/broken");
     await wrapper.get("#videoUrlForm").trigger("submit");
-    await wrapper.get('[data-resolution="highest"]').trigger("click");
+    await flushPromises();
+    await wrapper.get('[data-resolution="1080p"]').trigger("click");
     await flushPromises();
 
     expect(wrapper.get("#urlImportStatus").text()).toBe("這個網址無法下載影片。");
@@ -550,25 +594,31 @@ describe("features/import/ImportDialog — F08 失效與失敗的可理解結果
 
     // Retrying goes through the same endpoint and can succeed.
     await wrapper.get("#videoUrlForm").trigger("submit");
-    await wrapper.get('[data-resolution="highest"]').trigger("click");
+    await flushPromises();
+    await wrapper.get('[data-resolution="1080p"]').trigger("click");
     await flushPromises();
     expect(attempt).toBe(2);
     expect(wrapper.emitted("close-request")).toBeTruthy();
   });
 
-  it("an invalid URL error never leaves the list busy", async () => {
+  it("shows a lookup error and lets the same URL be retried", async () => {
+    const getSourceResolutions = vi.fn<WorkspaceImportApi["getSourceResolutions"]>()
+      .mockRejectedValueOnce(new Error("不支援的網址格式。"))
+      .mockResolvedValue([720]);
+    const importUrl = vi.fn(async () => importResult());
     const wrapper = mountImport(clientDouble({
-      importUrl: async () => {
-        throw new Error("不支援的網址格式。");
-      },
+      getSourceResolutions, importUrl,
     }));
     await flushPromises();
     await wrapper.get("#videoUrlInput").setValue("https://example.test/x");
     await wrapper.get("#videoUrlForm").trigger("submit");
-    await wrapper.get('[data-resolution="highest"]').trigger("click");
     await flushPromises();
     expect(wrapper.get("#urlImportStatus").text()).toBe("不支援的網址格式。");
-    expect(wrapper.get("#submitUrlImportButton").attributes("disabled")).toBeUndefined();
-    expect(wrapper.find("#playlistImportPreview").exists()).toBe(false);
+    expect(wrapper.get("#submitUrlImportButton").text()).toBe("重試讀取解析度");
+    expect(wrapper.find('[role="timer"]').exists()).toBe(false);
+    expect(importUrl).not.toHaveBeenCalled();
+    await wrapper.get("#videoUrlForm").trigger("submit");
+    await flushPromises();
+    expect(wrapper.get('[data-resolution="720p"]').text()).toBe("720p");
   });
 });

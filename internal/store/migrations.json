@@ -1,6 +1,6 @@
 {
  "generated_by": "vidora/migrations.py (frozen at v1.46.0)",
- "latest_version": 58,
+ "latest_version": 59,
  "placeholders": {
   "now": "{{now}}",
   "uuid": "{{uuid}}"
@@ -1724,6 +1724,33 @@
     },
     {
      "sql": "CREATE TABLE IF NOT EXISTS ask_prompt_votes (round_id TEXT NOT NULL, email TEXT NOT NULL, case_id TEXT NOT NULL, choice TEXT NOT NULL CHECK(choice IN ('baseline','candidate','tie')), reason TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL, PRIMARY KEY(round_id,email,case_id), FOREIGN KEY(round_id,email) REFERENCES ask_prompt_reviewers(round_id,email))",
+     "params": []
+    }
+   ]
+  },
+  {
+   "version": 59,
+   "name": "media_stage_queues",
+   "in_place": true,
+   "statements": [
+    {
+     "sql": "CREATE TABLE IF NOT EXISTS job_stage_queue (position INTEGER PRIMARY KEY AUTOINCREMENT, stage TEXT NOT NULL CHECK(stage IN ('transcribe', 'ai_correct')), job_id TEXT UNIQUE REFERENCES processing_jobs(id) ON DELETE CASCADE, sync_video_id TEXT REFERENCES videos(id) ON DELETE CASCADE, sync_expires_at TEXT, resume_attempt INTEGER NOT NULL DEFAULT 0 CHECK(resume_attempt IN (0, 1)), CHECK((job_id IS NOT NULL AND sync_video_id IS NULL AND sync_expires_at IS NULL) OR (job_id IS NULL AND stage = 'transcribe' AND sync_video_id IS NOT NULL AND sync_expires_at IS NOT NULL)))",
+     "params": []
+    },
+    {
+     "sql": "CREATE INDEX IF NOT EXISTS job_stage_queue_order ON job_stage_queue(stage, position)",
+     "params": []
+    },
+    {
+     "sql": "CREATE INDEX IF NOT EXISTS job_stage_queue_sync_video ON job_stage_queue(sync_video_id) WHERE sync_video_id IS NOT NULL",
+     "params": []
+    },
+    {
+     "sql": "CREATE TRIGGER IF NOT EXISTS job_stage_queue_finish AFTER UPDATE OF status ON processing_jobs WHEN NEW.status IN ('completed', 'failed', 'cancelled') BEGIN DELETE FROM job_stage_queue WHERE job_id = NEW.id; END",
+     "params": []
+    },
+    {
+     "sql": "CREATE TRIGGER IF NOT EXISTS job_stage_queue_wait AFTER INSERT ON job_stage_queue WHEN NEW.job_id IS NOT NULL BEGIN UPDATE processing_jobs SET step = CASE NEW.stage WHEN 'transcribe' THEN '等待轉錄' ELSE '等待 AI 校正' END WHERE id = NEW.job_id AND status = 'queued'; END",
      "params": []
     }
    ]

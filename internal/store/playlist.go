@@ -459,8 +459,13 @@ func (s *Store) previewWindow() (string, string) {
 	return FormatTimestamp(start), FormatTimestamp(start.Add(time.Duration(PlaylistPreviewTTL) * time.Second))
 }
 
+type URLImportQuality struct {
+	Resolution downloader.DownloadResolution
+	ShortEdge  int
+}
+
 // CreateURLImportJob creates the video and the pipeline job for a single URL.
-func (s *Store) CreateURLImportJob(ctx context.Context, owner, sourceURL, title string, folderID *string, selection map[string]any, autoProcess bool, corrections map[string]any, resolution downloader.DownloadResolution) (map[string]any, map[string]any, error) {
+func (s *Store) CreateURLImportJob(ctx context.Context, owner, sourceURL, title string, folderID *string, selection map[string]any, autoProcess bool, corrections map[string]any, quality URLImportQuality) (map[string]any, map[string]any, error) {
 	video, err := s.CreateVideo(ctx, title, folderID, &sourceURL, owner, "")
 	if err != nil {
 		return nil, nil, err
@@ -475,7 +480,10 @@ func (s *Store) CreateURLImportJob(ctx context.Context, owner, sourceURL, title 
 		}
 	}
 	summary := ""
-	params := urlImportParams(sourceURL, resolution)
+	params := urlImportParams(sourceURL, quality.Resolution)
+	if quality.ShortEdge > 0 {
+		params["download_short_edge"] = quality.ShortEdge
+	}
 	if len(selection) > 0 {
 		if replaced, err := s.UpdateLanguage(ctx, videoID, selection, &owner); err == nil && replaced != nil {
 			video = replaced

@@ -2394,9 +2394,12 @@ byId("batchStripLineBreaks").checked = false;
 
 // --- one language contract for import, upload and re-transcription (G03) ----
 const legacyResolutionDialog = byId("importResolutionDialog");
-const legacyResolution720 = byId("resolution-720p");
-legacyResolution720.dataset.resolution = "720p";
-legacyResolutionDialog.append(legacyResolution720);
+const legacyResolutionChoices = byId("importResolutionOptions");
+function clickLegacyResolution(resolution: string) {
+  const button = legacyResolutionChoices.children.find((child) => child.dataset.resolution === resolution);
+  assert.ok(button, `the resolution picker must show ${resolution}`);
+  button.dispatch("click", {});
+}
 context.showUrlImportDialog();
 evaluate("state.importLanguage = { mode: 'auto', ids: [] }");
 byId("importLanguageMode").value = "candidates";
@@ -2429,16 +2432,20 @@ const captureFetch = sandbox.fetch;
 sandbox.fetch = async (url, options = {}) => {
   requests.push(String(url));
   if (options.body) bodies.push({ url: String(url), body: String(options.body) });
+  if (String(url).endsWith("/import-url/resolutions")) return fakeResponse({ resolutions: [1080, 720, 640] });
   return fakeResponse(jsonPayloadFor(String(url), options.method || "GET"));
 };
 const firstURLImport = context.importVideoFromUrl("https://example.test/v.mp4");
+assert.equal(byId("urlImportStatus").textContent, "正在讀取可下載的解析度…");
+await flush(10);
 assert.equal(legacyResolutionDialog.open, true);
 assert.ok(!bodies.some((item) => item.url.endsWith("/api/videos/import-url")));
-legacyResolution720.dispatch("click", {});
+assert.deepEqual(legacyResolutionChoices.children.map((child) => child.textContent), ["1080p", "720p", "640p"]);
+clickLegacyResolution("720p");
 await firstURLImport;
 const importBody = bodies.find((item) => item.url.endsWith("/api/videos/import-url"));
 assert.ok(importBody, `importing must reach the API: ${JSON.stringify(requests)}`);
-assert.equal(JSON.parse(importBody.body).download_resolution, "720p");
+assert.equal(JSON.parse(importBody.body).download_short_edge, 720);
 assert.ok(
   importBody.body.includes('"language_selection":{"mode":"candidates","ids":["ja","ko"]}'),
   `the import must send the shared selection: ${importBody.body}`,
@@ -2469,6 +2476,7 @@ sandbox.fetch = async (url, options = {}) => {
   const path = String(url);
   const body = options.body ? JSON.parse(options.body) as HarnessImportRequestBodyStub : null;
   playlistRequests.push({ path, body });
+  if (path.endsWith("/api/videos/import-url/resolutions")) return fakeResponse({ resolutions: [720] });
   if (path.endsWith("/api/videos/import-url")) return previewReply(body);
   if (path.endsWith("/api/videos/import-url/confirm")) return confirmReply(body);
   if (path.endsWith("/api/videos/import-url/cancel")) return fakeResponse({ cancelled: true });
@@ -2483,11 +2491,13 @@ byId("urlImportModeSelect").dispatch("change", {});
 assert.equal(byId("submitUrlImportButton").textContent, "匯入此影片");
 previewReply = async () => fakeResponse({ video: VIDEOS[0], job: { id: "single" } });
 const mixedURLImport = context.importVideoFromUrl(mixedPlaylistUrl);
-legacyResolution720.dispatch("click", {});
+await flush(10);
+clickLegacyResolution("720p");
 await mixedURLImport;
 await flush(20);
 assert.equal(playlistRequests.find((item) => item.path.endsWith("/api/videos/import-url"))!.body!.import_mode,
   "single", "the current-video choice must be explicit in the request");
+assert.equal(playlistRequests.find((item) => item.path.endsWith("/resolutions"))!.body!.import_mode, "single");
 
 context.showUrlImportDialog();
 byId("videoUrlInput").value = playlistUrl;
@@ -2540,7 +2550,7 @@ confirmReply = () => new Promise((_resolve, reject) => { failConfirmation = reje
 const firstConfirmation = context.importSelectedPlaylistVideos();
 await context.importSelectedPlaylistVideos();
 assert.equal(playlistRequests.filter((item) => item.path.endsWith("/confirm")).length, 0);
-legacyResolution720.dispatch("click", {});
+clickLegacyResolution("720p");
 await flush(20);
 assert.equal(playlistRequests.filter((item) => item.path.endsWith("/confirm")).length, 1,
   "double confirmation clicks share a single pending request");

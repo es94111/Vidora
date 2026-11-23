@@ -467,9 +467,12 @@ func normalizeCueOrdinals(tx *sql.Tx, videoID string) error {
 // import path relies on. Supplied cues are validated against the segments they
 // claim to translate, so a translation can never point at text that is not
 // there.
-func (s *Store) ReplaceSegments(ctx context.Context, videoID string, segments []map[string]any, owner *string, cues []TranslationCueInput) ([]map[string]any, error) {
+func (s *Store) ReplaceSegments(ctx context.Context, videoID string, segments []map[string]any, owner *string, cues []TranslationCueInput, leases ...SubtitleWriteLease) ([]map[string]any, error) {
 	normalized := NormaliseSegments(segments)
 	err := s.tx(ctx, func(tx *sql.Tx) error {
+		if err := s.checkSubtitleWriteLease(ctx, tx, videoID, leases); err != nil {
+			return err
+		}
 		state, err := videoContextTx(tx, videoID)
 		if err != nil {
 			return err

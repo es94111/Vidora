@@ -3,11 +3,21 @@ package web
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/es94111/vidora/internal/auth"
 	"github.com/es94111/vidora/internal/downloader"
+	"github.com/es94111/vidora/internal/jobs"
+	"github.com/es94111/vidora/internal/media"
+	"github.com/es94111/vidora/internal/speech"
+	"github.com/es94111/vidora/internal/store"
 )
 
 // importTestServer wires a guard that resolves every name to a public address
@@ -70,6 +80,120 @@ func TestImportURLRejectsUnsupportedResolution(t *testing.T) {
 		"application/json", map[string]any{"url": "https://example.com/v.mp4", "download_resolution": "640p"})
 	if recorder.Code != http.StatusBadRequest || decodeJSON(t, recorder)["error"] != messageImportResolution {
 		t.Fatalf("unsupported resolution response = %d %s", recorder.Code, recorder.Body)
+	}
+}
+
+func TestImportURLRejectsInvalidShortEdge(t *testing.T) {
+	server, manager := importTestServer(t)
+	cookie := signedIn(t, manager, adminTestStaff)
+	for _, fields := range []string{
+		`"download_short_edge":0`, `"download_short_edge":-1`, `"download_short_edge":"720"`,
+		`"download_short_edge":720.0`, `"download_short_edge":720,"download_resolution":"highest"`,
+	} {
+		body := `{"url":"https://example.com/v.mp4",` + fields + `}`
+		recorder := adminRequest(t, server, http.MethodPost, "/api/videos/import-url", cookie, "application/json", body)
+		if recorder.Code != http.StatusBadRequest || decodeJSON(t, recorder)["error"] != messageImportShortEdge {
+			t.Fatalf("invalid short edge %s: %d %s", fields, recorder.Code, recorder.Body)
+		}
+	}
+}
+
+func TestImportSourceResolutionsAndStoreChosenVideo(t *testing.T) {
+	if !speech.HasFFmpeg() || !speech.HasFFprobe() {
+		t.Skip("this import requires ffmpeg and ffprobe")
+	}
+	server, manager := uploadTestServer(t)
+	cookie := signedIn(t, manager, adminTestStaff)
+	server.importGuardOverride = &downloader.Guard{Public: func(string) bool { return true }}
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer origin.Close()
+	directory := t.TempDir()
+	clip := filepath.Join(directory, "clip.mp4")
+	if out, err := exec.Command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=c=black:s=1280x720:d=0.2",
+		"-pix_fmt", "yuv420p", "-c:v", "libx264", clip).CombinedOutput(); err != nil {
+		t.Fatalf("create 720p fixture: %v (%s)", err, out)
+	}
+	script := `#!/bin/sh
+set -eu
+case "$*" in
+  *'bv*[format_id="medium"]'*)
+    case "$*" in
+      *' --skip-download '*) echo '{"width":1280,"height":720,"title":"影片"}' ;;
+      *)
+        while [ "$1" != '--output' ]; do shift; done
+        cp "$(dirname "$0")/clip.mp4" "$(dirname "$2")/download.mp4"
+        ;;
+    esac
+    ;;
+  *' --skip-download '*) echo '{"formats":[{"format_id":"medium","width":1280,"height":720,"vcodec":"h264","acodec":"aac"},{"format_id":"large","width":1920,"height":1080,"vcodec":"h264","acodec":"aac"}]}' ;;
+  *) exit 1 ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(directory, "yt-dlp"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", directory+string(os.PathListSeparator)+os.Getenv("PATH"))
+	ctx := context.Background()
+	lookup := adminRequest(t, server, http.MethodPost, "/api/videos/import-url/resolutions", cookie, "application/json",
+		map[string]any{"url": origin.URL + "/video"})
+	if lookup.Code != http.StatusOK || !reflect.DeepEqual(decodeJSON(t, lookup)["resolutions"], []any{float64(1080), float64(720)}) {
+		t.Fatalf("resolution lookup: %d %s", lookup.Code, lookup.Body)
+	}
+	if count, err := server.store.CountVideos(ctx, store.LibraryQuery{}); err != nil || count != 0 {
+		t.Fatalf("lookup created videos: count=%d err=%v", count, err)
+	}
+	if work, err := server.store.ListJobs(ctx, false, nil); err != nil || len(work) != 0 {
+		t.Fatalf("lookup created jobs: count=%d err=%v", len(work), err)
+	}
+	response := adminRequest(t, server, http.MethodPost, "/api/videos/import-url", cookie, "application/json",
+		map[string]any{"url": origin.URL + "/video", "download_short_edge": 720})
+	if response.Code != http.StatusAccepted {
+		t.Fatalf("import: %d %s", response.Code, response.Body)
+	}
+	payload := decodeJSON(t, response)
+	worker := jobs.NewService(server.store, 1, 30, 1, nil)
+	worker.Register("pipeline", server.runVideoJob)
+	jobID := textOf(payload["job"].(map[string]any)["id"])
+	finished, err := worker.RunJob(ctx, jobID)
+	if err != nil || finished["status"] != "completed" {
+		t.Fatalf("import job failed: %v (%v)", err, finished)
+	}
+	videoID := textOf(payload["video"].(map[string]any)["id"])
+	video, err := server.store.GetVideo(ctx, videoID, nil)
+	if err != nil || video == nil {
+		t.Fatalf("get imported video: %v %v", video, err)
+	}
+	stored := filepath.Join(t.TempDir(), "stored.mp4")
+	if err := server.storage.DownloadTo(textOf(video["media_key"]), stored); err != nil {
+		t.Fatal(err)
+	}
+	info, err := media.ProbeSource(ctx, stored)
+	if err != nil || min(info.Width, info.Height) != 720 {
+		t.Fatalf("stored video dimensions: %+v (%v)", info, err)
+	}
+}
+
+func TestImportSourceResolutionsReportsTimeout(t *testing.T) {
+	server, manager := importTestServer(t)
+	cookie := signedIn(t, manager, adminTestStaff)
+	server.importGuardOverride = &downloader.Guard{Resolve: func(ctx context.Context, _ string) ([]string, error) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}}
+	ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+	defer cancel()
+	request := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/videos/import-url/resolutions",
+		strings.NewReader(`{"url":"https://example.com/video"}`))
+	request.Host = "localhost"
+	request.RemoteAddr = "127.0.0.1:43210"
+	request.Header.Set("Content-Type", "application/json")
+	request.AddCookie(cookie)
+	recorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusGatewayTimeout || !strings.Contains(recorder.Body.String(), "逾時") {
+		t.Fatalf("resolution timeout: %d %s", recorder.Code, recorder.Body)
 	}
 }
 

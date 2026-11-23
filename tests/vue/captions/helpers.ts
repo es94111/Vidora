@@ -63,6 +63,7 @@ export function fakeClient(options: FakeClientOptions = {}): {
     getUpload: () => ok("/api/videos/v/uploads/u", "GET", null, { uploadId: "u", offset: 0, chunkSize: null, size: 0 }),
     cancelUpload: () => ok("/api/videos/v/uploads/u", "DELETE", null, undefined),
     completeUpload: () => ok("/api/videos/v/uploads/u/complete", "POST", null, { video: { id: "v" }, job: null }),
+    getSourceResolutions: () => ok("/api/videos/import-url/resolutions", "POST", null, []),
     importUrl: () => ok("/api/videos/import-url", "POST", null, { previewId: null, playlistTitle: null, entries: [], skippedEntries: [], skippedCount: 0, totalCount: null, truncated: false, expiresAt: null, video: null }),
     confirmImportPreview: () => ok("/api/videos/import-url/confirm", "POST", null, { videos: [], importedCount: null, skippedCount: null }),
     cancelImportPreview: () => ok("/api/videos/import-url/cancel", "POST", null, undefined),

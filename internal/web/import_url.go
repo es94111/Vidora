@@ -1,10 +1,12 @@
 package web
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/es94111/vidora/internal/ai"
 	"github.com/es94111/vidora/internal/downloader"
@@ -21,7 +23,80 @@ const (
 	messageMissingPreview    = "缺少播放清單預覽識別碼。"
 	messageSelectionShape    = "語音語言設定不正確。"
 	messageImportResolution  = "下載解析度不正確，請選擇最高解析度或清單中的解析度上限。"
+	messageImportShortEdge   = "下載解析度不正確，請重新選擇影片提供的解析度。"
+	messageSingleResolution  = "請選擇匯入目前影片，再查詢這部影片的解析度。"
 )
+
+func (s *Server) readImportURL(w http.ResponseWriter, body map[string]any) (string, bool) {
+	raw := strings.TrimSpace(textOf(body["url"]))
+	if raw == "" {
+		s.writeError(w, http.StatusBadRequest, messageMissingURL)
+		return "", false
+	}
+	if len([]rune(raw)) > 2048 {
+		s.writeError(w, http.StatusBadRequest, messageURITooLong)
+		return "", false
+	}
+	return raw, true
+}
+
+// apiImportURLResolutions reads just the source metadata for a single video.
+func (s *Server) apiImportURLResolutions(w http.ResponseWriter, r *http.Request) {
+	owner, err := s.owner(r)
+	if err != nil {
+		s.writeError(w, http.StatusInternalServerError, MessageInternal)
+		return
+	}
+	// A format lookup uses the import policy without consuming a slot in the
+	// subsequent import's rate window.
+	decision, allowed := s.admitRequest(w, r, "import", "resolutions:"+owner)
+	if !allowed {
+		return
+	}
+	defer decision.Release()
+	body, ok := readJSONBody(w, r, 65536)
+	if !ok {
+		return
+	}
+	raw, ok := s.readImportURL(w, body)
+	if !ok {
+		return
+	}
+	mode, hasMode := body["import_mode"]
+	if hasMode && mode != "single" {
+		s.writeError(w, http.StatusBadRequest, messageSingleResolution)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
+	defer cancel()
+	guard := s.importGuard()
+	target, err := guard.Validate(ctx, raw)
+	if err == nil && downloader.IsYouTubePlaylistURL(target) {
+		if !hasMode {
+			s.writeError(w, http.StatusBadRequest, messageSingleResolution)
+			return
+		}
+		var found bool
+		target, found = downloader.YouTubeSingleVideoURL(target)
+		if !found {
+			s.writeError(w, http.StatusBadRequest, messagePlaylistNoCurrent)
+			return
+		}
+	}
+	var resolutions []int
+	if err == nil {
+		resolutions, err = (&downloader.Fetcher{Guard: guard}).SourceResolutions(ctx, target)
+	}
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		s.writeError(w, http.StatusGatewayTimeout, "讀取可下載的解析度逾時，請重試。")
+		return
+	}
+	if err != nil {
+		s.writeImportFailure(w, err, "無法讀取可下載的解析度：")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"resolutions": resolutions})
+}
 
 // apiImportURL is POST /api/import-url: one URL becomes a library entry plus a
 // queued pipeline job, or a playlist preview the interface confirms.
@@ -35,18 +110,22 @@ func (s *Server) apiImportURL(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	raw := strings.TrimSpace(textOf(body["url"]))
-	if raw == "" {
-		s.writeError(w, http.StatusBadRequest, messageMissingURL)
-		return
-	}
-	if len([]rune(raw)) > 2048 {
-		s.writeError(w, http.StatusBadRequest, messageURITooLong)
+	raw, ok := s.readImportURL(w, body)
+	if !ok {
 		return
 	}
 	resolution, ok := s.importResolution(w, body)
 	if !ok {
 		return
+	}
+	var shortEdge int
+	if value, present := body["download_short_edge"]; present {
+		pixels, valid := strictInteger(value)
+		if !valid || pixels <= 0 || int64(int(pixels)) != pixels || resolution != "" {
+			s.writeError(w, http.StatusBadRequest, messageImportShortEdge)
+			return
+		}
+		shortEdge = int(pixels)
 	}
 	ctx := r.Context()
 	safe, err := s.importGuard().Validate(ctx, raw)
@@ -83,6 +162,10 @@ func (s *Server) apiImportURL(w http.ResponseWriter, r *http.Request) {
 		}
 		safe = single
 	} else if isPlaylist {
+		if shortEdge != 0 {
+			s.writeError(w, http.StatusBadRequest, messageSingleResolution)
+			return
+		}
 		playlist, err := (&downloader.Fetcher{}).Playlist(ctx, safe)
 		if err != nil {
 			s.writeImportFailure(w, err, "")
@@ -114,7 +197,8 @@ func (s *Server) apiImportURL(w http.ResponseWriter, r *http.Request) {
 		fallback = parsed.Hostname()
 	}
 	video, job, err := s.store.CreateURLImportJob(ctx, owner, safe, fallback,
-		optionalFolderID(body["folder_id"]), selection, autoProcess, corrections, resolution)
+		optionalFolderID(body["folder_id"]), selection, autoProcess, corrections,
+		store.URLImportQuality{Resolution: resolution, ShortEdge: shortEdge})
 	if err != nil {
 		s.writeImportStoreFailure(w, err, "無法下載這部影片：")
 		return
@@ -147,6 +231,10 @@ func (s *Server) apiConfirmPlaylistImport(w http.ResponseWriter, r *http.Request
 	}
 	resolution, ok := s.importResolution(w, body)
 	if !ok {
+		return
+	}
+	if _, present := body["download_short_edge"]; present {
+		s.writeError(w, http.StatusBadRequest, messageSingleResolution)
 		return
 	}
 	options := store.PlaylistImportOptions{Resolution: resolution}

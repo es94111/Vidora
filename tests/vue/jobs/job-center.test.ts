@@ -224,6 +224,21 @@ describe("features/workspace/JobCenterPanel — J01 job list / logs / retry", ()
     expect(notices).toContain(`success:${JOB_ACTION_NOTICES.retry}`);
   });
 
+  it("shows the stage a queued video is waiting for", async () => {
+    listQueue.push(async () => [
+      jobFixture({ id: "speech", status: "queued", step: "等待轉錄", progress: 0, startedAt: null }),
+      jobFixture({ id: "correction", status: "queued", step: "等待 AI 校正", progress: 48 }),
+    ]);
+    const wrapper = mountPanel();
+    await vi.advanceTimersByTimeAsync(0);
+    await flushPromises();
+
+    expect(wrapper.get('[data-job-id="speech"] .job-row-detail').text()).toContain("等待轉錄 · 0%");
+    const correction = wrapper.get('[data-job-id="correction"]');
+    expect(correction.get(".job-row-detail").text()).toContain("等待 AI 校正 · 48%");
+    expect(correction.findAll("button").map((button) => button.text())).toContain("取消");
+  });
+
   it("shows the empty copy and the key-missing note (app.ts:5384-5388)", async () => {
     useJobsStore().setDeps({ config: () => ({ ...CONFIG_OK, aiAvailable: false }) });
     const wrapper = mountPanel();

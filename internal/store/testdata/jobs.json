@@ -95,7 +95,7 @@
    "result_asset_id": null,
    "started_at": null,
    "status": "queued",
-   "step": "等待處理",
+   "step": "等待轉錄",
    "updated_at": "<ts>",
    "video_id": "<video>"
   },
@@ -105,7 +105,7 @@
    "job_id": "<job>",
    "level": "info",
    "message": "工作已排入佇列。",
-   "stage": "等待處理"
+   "stage": "等待轉錄"
   },
   "latest": {
    "attempt": 0,
@@ -138,7 +138,7 @@
    "result_asset_id": null,
    "started_at": null,
    "status": "queued",
-   "step": "等待處理",
+   "step": "等待轉錄",
    "updated_at": "<ts>",
    "video_id": "<video>"
   }

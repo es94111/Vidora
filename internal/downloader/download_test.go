@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -308,6 +309,62 @@ func TestDownloadAtResolutionAppliesQualityToBothPasses(t *testing.T) {
 	}
 }
 
+func TestSourceResolutionsUsesConfirmedVideoDimensions(t *testing.T) {
+	for _, test := range []struct {
+		name, metadata string
+		want           []int
+	}{
+		{"formats", `{"formats":[
+			{"format_id":"small","width":1138,"height":640,"vcodec":"vp9"},
+			{"format_id":"high","width":1920,"height":1080,"vcodec":"avc1"},
+			{"format_id":"vertical","width":720,"height":1280,"vcodec":"avc1"},
+			{"format_id":"alternative","width":1280,"height":720,"vcodec":"vp9"},
+			{"format_id":"audio","width":200,"height":200,"vcodec":"none","acodec":"mp4a"},
+			{"format_id":"storyboard","ext":"mhtml","width":160,"height":90},
+			{"format_id":"drm","width":3840,"height":2160,"has_drm":true},
+			{"format_id":"unknown","width":1920,"vcodec":"avc1"}
+		]}`, []int{1080, 720, 640}},
+		{"single file", `{"width":640,"height":1138}`, []int{640}},
+		{"unknown", `{"title":"影片","width":1920}`, []int{}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			fake := fakeScript(t, test.metadata, nil)
+			fetcher := &downloader.Fetcher{Guard: allowLoopback(), Binary: fake.script}
+			got, err := fetcher.SourceResolutions(context.Background(), origin(t))
+			if err != nil || got == nil || !slices.Equal(got, test.want) {
+				t.Fatalf("SourceResolutions: %v, %v; want %v", got, err, test.want)
+			}
+			if fake.count(t) != 1 || !contains(fake.args(t, 1), "--skip-download") ||
+				!contains(fake.args(t, 1), "--no-playlist") || !contains(fake.args(t, 1), "--proxy") {
+				t.Fatal("preview should run only a guarded metadata lookup")
+			}
+		})
+	}
+}
+
+func TestDownloadAtShortEdgeUsesTheExactFormat(t *testing.T) {
+	metadata := `{"width":720,"height":1280,"format_id":"vertical","formats":[
+		{"format_id":"small","width":1138,"height":640,"vcodec":"vp9","acodec":"opus"},
+		{"format_id":"vertical","width":720,"height":1280,"vcodec":"avc1","acodec":"none"},
+		{"format_id":"audio","vcodec":"none","acodec":"mp4a"}
+	]}`
+	fake := fakeScript(t, metadata, map[string]int{"video.mp4": 16})
+	fetcher := &downloader.Fetcher{Guard: allowLoopback(), Binary: fake.script}
+	target := origin(t)
+	if _, err := fetcher.DownloadAtShortEdge(context.Background(), target, t.TempDir(), 1000, 0, 720); err != nil {
+		t.Fatal(err)
+	}
+	for _, pass := range []int{2, 3} {
+		if got := valueOf(fake.args(t, pass), "--format"); got != `bv*[format_id="vertical"]+ba` {
+			t.Fatalf("pass %d selected %q instead of the exact format and its audio", pass, got)
+		}
+	}
+	_, err := fetcher.DownloadAtShortEdge(context.Background(), target, t.TempDir(), 1000, 0, 700)
+	if err == nil || err.Error() != downloader.ExactResolutionUnavailableMessage || fake.count(t) != 4 {
+		t.Fatalf("missing 700p should stop after reading metadata, got %v after %d invocations", err, fake.count(t))
+	}
+}
+
 func TestDownloadAtResolutionRejectsAboveCapWithoutDownloading(t *testing.T) {
 	fake := fakeScript(t, `{"width":1080,"height":1920}`, map[string]int{"video.mp4": 16})
 	fetcher := &downloader.Fetcher{Guard: allowLoopback(), Binary: fake.script}
@@ -483,4 +540,46 @@ func valueOf(values []string, flag string) string {
 		}
 	}
 	return ""
+}
+
+func TestDownloadAtShortEdgeTriesAnotherFormatAtTheSameResolution(t *testing.T) {
+	const metadata = `{"width":1280,"height":720,"formats":[
+		{"format_id":"first","width":1280,"height":720,"vcodec":"avc1","acodec":"mp4a"},
+		{"format_id":"second","width":1280,"height":720,"vcodec":"vp9","acodec":"opus"}
+	]}`
+	for _, tt := range []struct {
+		name, diagnosis string
+		wantCalls       int
+	}{
+		{"format changed", "Requested format is not available", 4},
+		{"upstream offline", "Temporary failure in name resolution", 2},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			fake := fakeScript(t, metadata, map[string]int{"video.mp4": 16})
+			script, err := os.ReadFile(fake.script)
+			if err != nil {
+				t.Fatal(err)
+			}
+			reject := "if [ \"$COUNT\" = 2 ]; then echo '" + tt.diagnosis + "' >&2; exit 1; fi\n"
+			script = []byte(strings.Replace(string(script), "case \" $* \" in", reject+"case \" $* \" in", 1))
+			if err := os.WriteFile(fake.script, script, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			fetcher := &downloader.Fetcher{Guard: allowLoopback(), Binary: fake.script}
+			_, err = fetcher.DownloadAtShortEdge(t.Context(), origin(t), t.TempDir(), 1000, 0, 720)
+			if fake.count(t) != tt.wantCalls {
+				t.Fatalf("calls = %d, error = %v", fake.count(t), err)
+			}
+			if tt.wantCalls == 4 {
+				unavailable := valueOf(fake.args(t, 2), "--format")
+				selected := valueOf(fake.args(t, 3), "--format")
+				downloaded := valueOf(fake.args(t, 4), "--format")
+				if err != nil || selected == "" || selected == unavailable || downloaded != selected {
+					t.Fatalf("same-edge fallback selected %q after %q, downloaded %q (%v)", selected, unavailable, downloaded, err)
+				}
+			} else if err == nil || err.Error() == downloader.ExactResolutionUnavailableMessage {
+				t.Fatalf("network error misclassified as unavailable: %v", err)
+			}
+		})
+	}
 }

@@ -285,7 +285,7 @@ func TestCreateURLImportJobCreatesPipelineJob(t *testing.T) {
 	ctx := context.Background()
 
 	video, job, err := reads.CreateURLImportJob(ctx, "owner-a",
-		"https://www.youtube.com/watch?v=aaaaaaaaaaa", "匯入影片", nil, nil, false, nil, "720p")
+		"https://www.youtube.com/watch?v=aaaaaaaaaaa", "匯入影片", nil, nil, false, nil, store.URLImportQuality{Resolution: "720p"})
 	if err != nil {
 		t.Fatalf("create url import job: %v", err)
 	}

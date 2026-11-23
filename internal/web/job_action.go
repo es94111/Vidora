@@ -63,6 +63,9 @@ func (s *Server) cancelJob(w http.ResponseWriter, ctx context.Context, jobID str
 		s.writeError(w, http.StatusNotFound, "找不到這個工作。")
 		return
 	}
+	if s.jobs != nil && textOf(updated["status"]) == "cancelled" {
+		s.jobs.WakeQueued(ctx)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"job": updated})
 }
 
