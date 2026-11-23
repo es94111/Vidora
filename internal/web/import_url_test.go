@@ -175,6 +175,78 @@ esac
 	}
 }
 
+func TestImportURLDownloadFailuresExposeSafeReasons(t *testing.T) {
+	for _, tt := range []struct {
+		name, phase, stderr, want string
+		resolution                map[string]any
+	}{
+		{"lookup", "lookup", "ERROR: unable to download webpage: HTTP Error 429: Too Many Requests", "查詢影片格式失敗：HTTP 429", nil},
+		{"exact lookup", "lookup", "ERROR: The read operation timed out", "查詢影片格式失敗：來源連線逾時",
+			map[string]any{"download_short_edge": 720}},
+		{"exact transfer", "transfer", "ERROR: unable to download video data: HTTP Error 403: Forbidden; no video formats found", "下載影片失敗：HTTP 403",
+			map[string]any{"download_short_edge": 720}},
+		{"capped merge", "transfer", "ERROR: Postprocessing: ffmpeg exited with code 1", "下載影片失敗：FFmpeg 合併或轉檔失敗",
+			map[string]any{"download_resolution": "720p"}},
+		{"automatic unknown", "transfer", "ERROR: arbitrary extractor failure", "下載影片失敗。",
+			map[string]any{"download_resolution": "highest"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			server, manager := uploadTestServer(t)
+			cookie := signedIn(t, manager, adminTestStaff)
+			server.importGuardOverride = &downloader.Guard{Public: func(string) bool { return true }}
+			origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusOK)
+			}))
+			defer origin.Close()
+
+			directory := t.TempDir()
+			script := `#!/bin/sh
+case " $* " in
+  *" --skip-download "*) phase=lookup ;;
+  *) phase=transfer ;;
+esac
+if [ "$phase" = '` + tt.phase + `' ]; then
+  printf '%s\n' '` + tt.stderr + ` https://cdn.example.test/path-private-marker?signature=query-secret-marker' 'Authorization: Bearer header-secret-marker' 'raw-secret-marker' >&2
+  exit 1
+fi
+printf '%s\n' '{"width":1280,"height":720,"title":"影片"}'
+`
+			if err := os.WriteFile(filepath.Join(directory, "yt-dlp"), []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", directory+string(os.PathListSeparator)+os.Getenv("PATH"))
+			body := map[string]any{"url": origin.URL + "/" + strings.ReplaceAll(tt.name, " ", "-")}
+			for key, value := range tt.resolution {
+				body[key] = value
+			}
+			start := adminRequest(t, server, http.MethodPost, "/api/videos/import-url", cookie, "application/json", body)
+			if start.Code != http.StatusAccepted {
+				t.Fatalf("import: %d %s", start.Code, start.Body)
+			}
+			jobID := textOf(decodeJSON(t, start)["job"].(map[string]any)["id"])
+			worker := jobs.NewService(server.store, 1, 30, 1, nil)
+			worker.Register("pipeline", server.runVideoJob)
+			finished, err := worker.RunJob(t.Context(), jobID)
+			if err != nil || finished["status"] != "failed" || !strings.Contains(textOf(finished["error"]), tt.want) {
+				t.Fatalf("job status = %v, message = %q, worker error = %v", finished["status"], finished["error"], err)
+			}
+			for _, suffix := range []string{"", "?download=1"} {
+				path := "/api/jobs/" + jobID + "/logs" + suffix
+				log := adminRequest(t, server, http.MethodGet, path, cookie, "", nil)
+				content := log.Body.String()
+				if log.Code != http.StatusOK || !strings.Contains(content, tt.want) || !strings.Contains(content, "yt-dlp 結束碼：1") {
+					t.Fatalf("%s missing failure details (%d): %s", path, log.Code, content)
+				}
+				for _, marker := range []string{"cdn.example.test", "path-private-marker", "query-secret-marker", "header-secret-marker", "raw-secret-marker"} {
+					if strings.Contains(content, marker) {
+						t.Errorf("%s exposed the extractor marker %q", path, marker)
+					}
+				}
+			}
+		})
+	}
+}
+
 func TestImportSourceResolutionsReportsTimeout(t *testing.T) {
 	server, manager := importTestServer(t)
 	cookie := signedIn(t, manager, adminTestStaff)

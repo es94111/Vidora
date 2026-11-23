@@ -53,7 +53,8 @@ func qualityVariants(info map[string]any, resolution DownloadResolution) (known,
 		}
 		audio := textOf(format["acodec"])
 		if textOf(format["vcodec"]) == "none" {
-			audioOnly = audioOnly || audio != "" && audio != "none"
+			// HLS audio renditions can omit the codec while declaring no video.
+			audioOnly = audioOnly || audio != "none"
 			continue
 		}
 		muxed = muxed || audio != "" && audio != "none"
@@ -126,7 +127,7 @@ func (fetcher *Fetcher) downloadExactResolution(ctx context.Context, target, dir
 		if variant.id != "" {
 			options = qualityFormatOptions(base, variant, audioOnly, muxed)
 			var err error
-			metadata, err = fetcher.inspectMetadata(ctx, target, options)
+			metadata, err = fetcher.inspect(ctx, target, options)
 			if formatUnavailable(err) {
 				continue
 			}
@@ -138,22 +139,19 @@ func (fetcher *Fetcher) downloadExactResolution(ctx context.Context, target, dir
 		if min(width, height) != shortEdge {
 			continue
 		}
+		// A failed transfer may leave a complete-looking file behind.
 		candidateDir, err := os.MkdirTemp(directory, "exact-")
 		if err != nil {
-			return nil, err
+			return nil, errors.New("無法建立影片下載的暫存目錄。")
 		}
 		result, err := fetcher.downloadFormat(ctx, target, candidateDir, maxBytes, maxDurationMS, metadata, options)
 		if formatUnavailable(err) {
+			_ = os.RemoveAll(candidateDir)
 			continue
 		}
 		return result, err
 	}
 	return nil, &ValidationError{Message: ExactResolutionUnavailableMessage}
-}
-
-func formatUnavailable(err error) bool {
-	var extractor *extractorError
-	return errors.As(err, &extractor) && extractor.mentions("requested format is not available", "no video formats found")
 }
 
 func qualityFormatOptions(base []string, candidate resolutionVariant, audioOnly, muxed bool) []string {
