@@ -139,6 +139,7 @@ struct VideoView: View {
             Color.black
             if model.detail?.hasMedia == true {
                 PlayerSurface(controller: model.player)
+                    .id(ObjectIdentifier(model.player))
             }
             switch playerMessage {
             case .some(let message):

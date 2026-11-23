@@ -313,6 +313,20 @@ let cases = 0;
   assert.deepEqual(f.watchSources.at(-1), ["first", "/s/token/watch"], "single shares report to the current grant, never the video's owner endpoint");
   f.cleanup(); cases += 1;
 }
+{
+  const f = fixture("private");
+  f.configure(f.data("first", "ready"));
+  f.player.readyState = 1;
+  f.player.currentTime = 27;
+  await f.player.emit("error");
+  f.player.readyState = 0;
+  f.player.currentTime = 0;
+  f.configure(f.data("first", "failed"));
+  f.player.readyState = 1;
+  await f.player.emit("loadedmetadata");
+  assert.equal(f.player.currentTime, 27, "Refreshing the same file during fallback should keep its pending playhead");
+  f.cleanup(); cases += 1;
+}
 for (const kind of ["private", "share"] as const) {
   {
     const f = fixture(kind, false);

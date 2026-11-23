@@ -31,7 +31,7 @@ interface Window {
 
   // Keep at most one write in flight for each file, including on page exit.
   // Coalesce a pending checkpoint to the most recent position, even after a
-  // backward seek. All writes can survive page exit via fetch keepalive.
+  // backward seek. A write already dispatched can survive page exit via fetch keepalive.
   function createWriter(onSaved: (target: PlaybackProgressTarget, positionMs: number) => void): PlaybackProgressWriter {
     interface Write {
       target: PlaybackProgressTarget;
@@ -170,8 +170,17 @@ interface Window {
       flush();
     }
 
+    function onEmptied(): void {
+      if (session) {
+        session.observedMs = null;
+        session.playing = false;
+      }
+    }
+
     const onVisibility = (): void => { if (document.visibilityState === "hidden") flush(); };
-    const mediaEvents = { playing: onPlaying, timeupdate: onTime, pause: onPause, seeked: onSeeked, ended: onEnded };
+    const mediaEvents = {
+      playing: onPlaying, timeupdate: onTime, pause: onPause, seeked: onSeeked, ended: onEnded, emptied: onEmptied,
+    };
     for (const [event, listener] of Object.entries(mediaEvents)) player.addEventListener(event, listener);
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("pagehide", flush);
@@ -186,10 +195,7 @@ interface Window {
       },
       loading() {
         flush();
-        if (session) {
-          session.observedMs = null;
-          session.playing = false;
-        }
+        onEmptied();
       },
       ready() {
         if (session && player.readyState >= 1 && Number.isFinite(player.currentTime)) {

@@ -358,6 +358,31 @@ describe("VideoPlayer resume restore verification (P04, X27)", () => {
 });
 
 describe("private playback checkpoints", () => {
+  it("keeps the playhead when refreshed playback details arrive during a fallback load", async () => {
+    const stub = mediaStub as MediaStubEnv;
+    const save = vi.fn<SavePlaybackPosition>().mockResolvedValue("saved");
+    const { player, element } = await mountPlayer({
+      media: media("v1", "k1"), lastPlayedMs: 25_000, savePlaybackPosition: save,
+    });
+    stub.configure(element, { duration: 60, readyState: 1 });
+    fire(element, "loadedmetadata");
+    await flushPromises();
+    expect(element.currentTime).toBe(25);
+
+    stub.configure(element, { error: { code: 4 } });
+    fire(element, "error");
+    expect(element.getAttribute("src")).toBe("/media/v1?v=k1");
+    stub.configure(element, { currentTime: 0, readyState: 0, error: null });
+    await player.setProps({ media: media("v1", "k1", { state: "failed" }) });
+
+    stub.configure(element, { readyState: 1 });
+    fire(element, "loadedmetadata");
+    await flushPromises();
+    fire(element, "seeked");
+    expect(element.currentTime).toBe(25);
+    expect(save).not.toHaveBeenCalled();
+  });
+
   it("restores paused, saves during playback and flushes the previous file on a switch", async () => {
     vi.useFakeTimers();
     const stub = mediaStub as MediaStubEnv;

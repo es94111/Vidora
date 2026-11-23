@@ -172,10 +172,11 @@ function switchSource(url: string, active: ActiveFormat, preserve: boolean): voi
   stopReconnectRetry();
   const player = videoEl.value;
   if (!player) return;
-  const position = Number(player.currentTime) || 0;
-  const rate = player.playbackRate;
-  const paused = player.paused;
-  const doRestore = preservesPositionOnSwitch(preserve, player.readyState >= 1, position);
+  const pending = preserve ? restoreOnce : null;
+  const position = pending?.position ?? (Number(player.currentTime) || 0);
+  const rate = pending?.rate ?? player.playbackRate;
+  const paused = pending?.paused ?? player.paused;
+  const doRestore = pending !== null || preservesPositionOnSwitch(preserve, player.readyState >= 1, position);
   progress?.loading();
   activeFormat.value = active;
   if (doRestore) {
@@ -194,11 +195,12 @@ function switchSource(url: string, active: ActiveFormat, preserve: boolean): voi
 function applyMedia(media: PlayerMedia | null, previous: PlayerMedia | null): void {
   const player = videoEl.value;
   if (!player) return;
+  const sameMedia = sameMediaIdentity(previous, media);
   progress?.setTarget(media);
   generation.value = advanceSourceGeneration(generation.value);
   stopPoll();
   stopReconnectRetry();
-  restoreOnce = null;
+  restoreOnce = sameMedia && restoreOnce ? { ...restoreOnce, generation: generation.value } : null;
   currentMedia = media;
   if (!media) {
     delete player.dataset.playbackSource;
@@ -214,7 +216,6 @@ function applyMedia(media: PlayerMedia | null, previous: PlayerMedia | null): vo
     return;
   }
   const descriptor = toDescriptor(media);
-  const sameMedia = sameMediaIdentity(previous, media);
   if (!sameMedia) resumeHandled = false;
   if (descriptor) {
     // Identity anchor (update-notice.ts:108-115): the WebM URL identifies the
@@ -321,7 +322,7 @@ function startReconnectRetry(): void {
       return;
     }
     const url = target.getAttribute("src");
-    if (url) {
+    if (url && restoreOnce?.url !== url) {
       resumeHandled = true;
       restoreOnce = {
         url,

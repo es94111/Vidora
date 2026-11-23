@@ -31,12 +31,14 @@ final class VideoModel {
     var askError: String?
     var askNotice: String?
     var preview: TranslationPreview?
-    let player = PlayerController()
+    private(set) var player = PlayerController()
 
     @ObservationIgnored private var pollTask: Task<Void, Never>?
     @ObservationIgnored private var copyTask: Task<Void, Never>?
     @ObservationIgnored private var playerLoadTask: Task<Void, Never>?
     @ObservationIgnored private var playerLoaded = false
+    @ObservationIgnored private var playbackVisitOpen = false
+    @ObservationIgnored private var needsFreshPlayer = false
     @ObservationIgnored private var playerMediaKey: String?
     @ObservationIgnored private var playbackProgress: PlaybackProgressSession?
     @ObservationIgnored private var backgroundSave: UIBackgroundTaskIdentifier = .invalid
@@ -53,15 +55,21 @@ final class VideoModel {
     // MARK: Loading
 
     func load(app: AppModel) async {
-        playbackProgress?.isVisible = true
+        playbackVisitOpen = true
+        if needsFreshPlayer {
+            player = PlayerController()
+            playbackProgress = nil
+            needsFreshPlayer = false
+        }
         isLoading = detail == nil
         defer { isLoading = false }
         let client = app.client
+        let controller = player
         await app.playbackProgress.waitFor(videoID: videoID, client: client)
-        guard !Task.isCancelled, client === app.client else { return }
+        guard playbackVisitOpen, player === controller, !Task.isCancelled, client === app.client else { return }
         do {
             let loaded = try await client.video(videoID)
-            guard !Task.isCancelled, client === app.client else { return }
+            guard playbackVisitOpen, player === controller, !Task.isCancelled, client === app.client else { return }
             apply(loaded, app: app)
             error = nil
         } catch {
@@ -78,13 +86,14 @@ final class VideoModel {
         detail = loaded
         title = loaded.displayTitle
         syncCaptions()
-        if loaded.hasMedia && !playerLoaded && playerLoadTask == nil {
+        if playbackVisitOpen && loaded.hasMedia && !playerLoaded && playerLoadTask == nil {
             let client = app.client
+            let controller = player
             playerLoadTask = Task {
-                await player.load(client: client, token: client.sessionToken)
+                await controller.load(client: client, token: client.sessionToken)
                 guard !Task.isCancelled else { return }
                 playerLoadTask = nil
-                guard client === app.client else { return }
+                guard playbackVisitOpen, player === controller, client === app.client else { return }
                 playerLoaded = true
                 startPlayback(client: client, writer: app.playbackProgress)
             }
@@ -92,9 +101,11 @@ final class VideoModel {
     }
 
     private func reloadDetail(app: AppModel) async {
-        if let loaded = try? await app.client.video(videoID) {
-            apply(loaded, app: app)
-        }
+        let controller = player
+        let client = app.client
+        guard playbackVisitOpen, let loaded = try? await client.video(videoID),
+              playbackVisitOpen, player === controller, client === app.client else { return }
+        apply(loaded, app: app)
     }
 
     func loadChapters(app: AppModel) async {
@@ -129,7 +140,7 @@ final class VideoModel {
     /// server for its playback copy and keep polling every three seconds until
     /// it is ready, it failed, or the video is closed.
     func handleUnplayable(app: AppModel) {
-        guard copyTask == nil, playerMediaKey == detail?.mediaKey,
+        guard playbackVisitOpen, copyTask == nil, playerMediaKey == detail?.mediaKey,
               let playback = detail?.playback, !playback.isDirect, !playback.isReady,
               playback.copyPlayable(canPlayWebM: player.canPlayWebM)
         else { return }
@@ -137,11 +148,14 @@ final class VideoModel {
         copyProgress = nil
         let client = app.client
         let sourceID = playback.sourceId
+        let controller = player
         copyTask = Task {
             defer {
-                preparingCopy = false
-                copyProgress = nil
-                copyTask = nil
+                if playbackVisitOpen && player === controller {
+                    preparingCopy = false
+                    copyProgress = nil
+                    copyTask = nil
+                }
             }
             var failures = 0
             while !Task.isCancelled {
@@ -151,7 +165,7 @@ final class VideoModel {
                     if let sourceID, playback.sourceId != sourceID { return }
                     failures = 0
                     if playback.isReady, let copy = playback.webmUrl.flatMap(client.resolve) {
-                        player.play(sources: [copy], startMs: nil)
+                        controller.play(sources: [copy], startMs: nil)
                         return
                     }
                     if playback.state == "failed" { return }
@@ -196,12 +210,17 @@ final class VideoModel {
     }
 
     func stop() {
+        playbackVisitOpen = false
+        needsFreshPlayer = needsFreshPlayer || playerLoaded || playerLoadTask != nil
+        playerLoaded = false
         playerLoadTask?.cancel()
         playerLoadTask = nil
         pollTask?.cancel()
         pollTask = nil
         copyTask?.cancel()
         copyTask = nil
+        preparingCopy = false
+        copyProgress = nil
         playbackProgress?.isVisible = false
         playbackProgress?.flush()
         player.pause()

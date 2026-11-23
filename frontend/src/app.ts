@@ -1888,6 +1888,7 @@ interface AppVideoPlaybackContext {
   scope: number;
   timer: number | null;
   restore: (() => void) | null;
+  pendingPosition: { time: number; rate: number; paused: boolean } | null;
   webm: boolean;
   disabled: boolean;
   onCanPlay?: () => void;
@@ -1933,6 +1934,8 @@ function configureVideoPlayback(video: AppVideo) {
   videoStoryboard = video.playback?.storyboard || null;
   watchActivity.setSource(state.session?.authenticated ? video.id : null, `/api/videos/${encodeURIComponent(video.id)}/watch`);
   const info = video.playback;
+  const previous = videoPlayback;
+  const sameMedia = previous?.videoId === video.id && previous.mediaKey === video.media_key;
   clearVideoPlayback();
   playbackNotice("");
   const original = info?.original_url || `/media/${video.id}?v=${encodeURIComponent(video.media_key)}`;
@@ -1940,32 +1943,38 @@ function configureVideoPlayback(video: AppVideo) {
   if (info) player.dataset.playbackSource = new URL(info.webm_url, window.location.href).href;
   const context: AppVideoPlaybackContext = {
     videoId: video.id, mediaKey: video.media_key, sourceId: info?.source_id,
-    scope: state.videoOpenToken, timer: null, restore: null, webm: false, disabled: false,
+    scope: state.videoOpenToken, timer: null, restore: null, pendingPosition: sameMedia ? previous.pendingPosition : null,
+    webm: false, disabled: false,
   };
   videoPlayback = context;
   const current = () => videoPlayback === context && context.scope === state.videoOpenToken &&
     state.video?.id === video.id && state.video?.media_key === video.media_key;
   context.onCanPlay = () => { if (current()) playbackNotice(""); };
+  const restoreOnMetadata = (url: string, saved: NonNullable<AppVideoPlaybackContext["pendingPosition"]>) => {
+    player.dataset.resumeApplied = video.id;
+    context.pendingPosition = saved;
+    context.restore = () => {
+      if (!current() || player.src !== new URL(url, window.location.href).href) return;
+      player.currentTime = Number.isFinite(player.duration) ? Math.min(saved.time, Math.max(0, player.duration - 0.1)) : saved.time;
+      playbackProgress.ready();
+      player.playbackRate = saved.rate;
+      if (!saved.paused) player.play().catch(() => {});
+      context.restore = null;
+      context.pendingPosition = null;
+    };
+    player.addEventListener("loadedmetadata", context.restore, { once: true });
+  };
   const switchSource = (url: string, webm: boolean, preserve = false) => {
     if (!current()) return;
     playbackProgress.loading();
     if (context.restore) player.removeEventListener("loadedmetadata", context.restore);
-    const position = Number(player.currentTime) || 0;
-    const rate = player.playbackRate;
-    const paused = player.paused;
-    const restorePosition = preserve && (player.readyState >= 1 || position > 0);
+    const time = Number(player.currentTime) || 0;
+    const pending = preserve ? context.pendingPosition : null;
+    context.restore = null;
+    context.pendingPosition = null;
     context.webm = webm;
-    if (restorePosition) {
-      player.dataset.resumeApplied = video.id;
-      context.restore = () => {
-        if (!current() || player.src !== new URL(url, window.location.href).href) return;
-        player.currentTime = Number.isFinite(player.duration) ? Math.min(position, Math.max(0, player.duration - 0.1)) : position;
-        playbackProgress.ready();
-        player.playbackRate = rate;
-        if (!paused) player.play().catch(() => {});
-        context.restore = null;
-      };
-      player.addEventListener("loadedmetadata", context.restore, { once: true });
+    if (pending || (preserve && (player.readyState >= 1 || time > 0))) {
+      restoreOnMetadata(url, pending ?? { time, rate: player.playbackRate, paused: player.paused });
     }
     player.src = url;
     player.load();
@@ -1990,13 +1999,15 @@ function configureVideoPlayback(video: AppVideo) {
   };
   player.addEventListener("error", context.onError);
   player.addEventListener("canplay", context.onCanPlay);
-  if (player.dataset.mediaKey !== video.media_key) player.dataset.resumeApplied = "";
+  if (!sameMedia) player.dataset.resumeApplied = "";
   const ready = supported && info!.state === "ready";
   const url = ready ? info!.webm_url : original;
-  if (player.dataset.mediaKey !== video.media_key || player.getAttribute("src") !== url) {
-    switchSource(url, ready, player.dataset.mediaKey === video.media_key);
+  if (!sameMedia || player.getAttribute("src") !== url) {
+    switchSource(url, ready, sameMedia);
+  } else {
+    context.webm = ready;
+    if (context.pendingPosition) restoreOnMetadata(url, context.pendingPosition);
   }
-  else context.webm = ready;
   player.dataset.mediaKey = video.media_key;
   if (!supported || ready) return;
   const poll = async () => {
