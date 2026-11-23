@@ -7,6 +7,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // Roughly four characters per token for Chinese and English prose, which is
@@ -47,12 +48,10 @@ const BudgetEnv = "VIDORA_ASK_BUDGET_TOKENS"
 
 // EstimateTokens is the likely token count of a piece of text.
 func EstimateTokens(text string) int {
-	length := len([]rune(text))
-	if length == 0 {
-		return 0
-	}
-	return (length + CharsPerToken - 1) / CharsPerToken
+	return tokensForChars(utf8.RuneCountInString(text))
 }
+
+func tokensForChars(length int) int { return (length + CharsPerToken - 1) / CharsPerToken }
 
 // BudgetTokens reads the token budget of one request from the environment.
 // Zero means no cap: every part travels whole, and a model that refuses the
@@ -93,12 +92,41 @@ type Budget struct {
 	kept          map[string]string
 	Dropped       []DroppedPart
 	partOrderSeen []string
+	fixedTokens   int
 }
 
 type budgetPart struct {
-	text     string
-	tokens   int
-	required bool
+	text      string
+	tokens    int
+	required  bool
+	runeWidth func(rune) int
+}
+
+func (p budgetPart) estimate(text string) int {
+	if p.runeWidth == nil {
+		return EstimateTokens(text)
+	}
+	chars := 0
+	for _, r := range text {
+		chars += p.runeWidth(r)
+	}
+	return tokensForChars(chars)
+}
+
+func (p budgetPart) prefix(charLimit int) string {
+	if charLimit <= 0 {
+		return ""
+	}
+	if p.runeWidth == nil {
+		return headRunes(p.text, charLimit)
+	}
+	for index, r := range p.text {
+		charLimit -= p.runeWidth(r)
+		if charLimit < 0 {
+			return p.text[:index]
+		}
+	}
+	return p.text
 }
 
 // NewBudget builds the allowance of one request. A zero total is unbounded and
@@ -115,12 +143,23 @@ func NewBudget(total *int) *Budget {
 
 // Add puts one part into the budget, replacing an earlier text of that name.
 func (b *Budget) Add(name, text string, required bool) *Budget {
+	return b.AddEncoded(name, text, required, nil)
+}
+
+// AddEncoded sizes text as it will be sent, keeping truncation on source-rune
+// boundaries. runeWidth returns the character count of one encoded rune.
+func (b *Budget) AddEncoded(name, text string, required bool, runeWidth func(rune) int) *Budget {
 	if _, present := b.parts[name]; !present {
 		b.partOrderSeen = append(b.partOrderSeen, name)
 	}
-	b.parts[name] = budgetPart{text: text, tokens: EstimateTokens(text), required: required}
+	part := budgetPart{text: text, required: required, runeWidth: runeWidth}
+	part.tokens = part.estimate(text)
+	b.parts[name] = part
 	return b
 }
+
+// ReserveContext accounts for fixed framing around the variable parts.
+func (b *Budget) ReserveContext(tokens int) { b.fixedTokens += tokens }
 
 // Allocate fits the parts into the budget and reports what was left out.
 //
@@ -142,7 +181,7 @@ func (b *Budget) Allocate() map[string]string {
 		}
 		return b.kept
 	}
-	room := b.ContextLimit
+	room := max(0, b.ContextLimit-b.fixedTokens)
 	for _, name := range b.partOrderSeen {
 		part := b.parts[name]
 		if !part.required {
@@ -153,14 +192,12 @@ func (b *Budget) Allocate() map[string]string {
 			room -= part.tokens
 			continue
 		}
-		if room > 0 {
-			b.kept[name] = headRunes(part.text, room*CharsPerToken)
-			b.Dropped = append(b.Dropped, DroppedPart{Part: name, Reason: "shortened"})
-		} else {
-			// 額度已被更早的必要段用盡時這段整個放不下；仍須記上一筆，
-			// 否則 Report 完全不提，呼叫端還會誤導顯示「找不到」。
-			b.Dropped = append(b.Dropped, DroppedPart{Part: name, Reason: "omitted"})
+		reason := "omitted"
+		if prefix := part.prefix(room * CharsPerToken); prefix != "" {
+			b.kept[name] = prefix
+			reason = "shortened"
 		}
+		b.Dropped = append(b.Dropped, DroppedPart{Part: name, Reason: reason})
 		room = 0
 	}
 	for _, name := range KeepOrder {
@@ -178,7 +215,7 @@ func (b *Budget) Allocate() map[string]string {
 			continue
 		}
 		if room >= MinUsefulTokens {
-			b.kept[name] = headRunes(part.text, room*CharsPerToken)
+			b.kept[name] = part.prefix(room * CharsPerToken)
 			room = 0
 			b.Dropped = append(b.Dropped, DroppedPart{Part: name, Reason: "shortened"})
 		} else {
@@ -211,9 +248,9 @@ func (b *Budget) Report() string {
 
 // UsedTokens is how much of the budget the kept parts take.
 func (b *Budget) UsedTokens() int {
-	total := 0
-	for _, text := range b.kept {
-		total += EstimateTokens(text)
+	total := b.fixedTokens
+	for name, text := range b.kept {
+		total += b.parts[name].estimate(text)
 	}
 	return total
 }

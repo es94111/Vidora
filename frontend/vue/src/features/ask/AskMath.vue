@@ -40,11 +40,16 @@ watchPostEffect((onCleanup) => {
 <style scoped>
 .ask-math {
   white-space: pre-wrap;
+  max-inline-size: 100%;
+  overflow-x: auto;
+}
+
+span.ask-math {
+  display: inline-block;
+  vertical-align: middle;
 }
 
 .ask-math--display {
-  max-inline-size: 100%;
-  overflow-x: auto;
   margin-block: 0.6em;
   padding-block: 0.2em;
 }

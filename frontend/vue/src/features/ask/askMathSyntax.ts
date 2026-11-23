@@ -15,9 +15,9 @@ function singleDollar(text: string, index: number): boolean {
 }
 
 function findInlineMath(text: string, start: number): AskMathNode | undefined {
-  if (escaped(text, start)) return;
   const parentheses = text.startsWith("\\(", start);
   if (!parentheses && !singleDollar(text, start)) return;
+  if (escaped(text, start)) return;
   const body = start + (parentheses ? 2 : 1);
   if (!parentheses) {
     if (/\s/.test(text[body] ?? " ")) return;
@@ -32,6 +32,7 @@ function findInlineMath(text: string, start: number): AskMathNode | undefined {
       if (text.startsWith("\\(", end) && !escaped(text, end)) return;
       if (!text.startsWith("\\)", end) || escaped(text, end)) continue;
     } else {
+      if ((text[end] === "`" || text[end] === "[") && inlineLiteralEnd(text, end) > end) return;
       if (text[end] !== "$" || escaped(text, end)) continue;
       // Keep adjacent prices as text, e.g. "$100 or $200".
       if (!singleDollar(text, end) || /\s/.test(text[end - 1]) || /\d/.test(text[end + 1] ?? "")) return;
@@ -46,9 +47,10 @@ export function parseAskInlineMath(text: string): (InlineNode | AskMathNode)[] {
 
   // Stand-ins keep Markdown delimiters inside TeX opaque while allowing the
   // surrounding Markdown emphasis to be parsed as one span.
-  let marker = "\uE000";
-  for (const [run] of text.matchAll(/\uE000\uE001*/g)) {
-    if (run.length >= marker.length) marker = run + "\uE001";
+  const usedMarkers = new Set(text.match(/\uE000\d+\uE001/g) ?? []);
+  let marker = "\uE0000\uE001";
+  for (let id = 1; usedMarkers.has(marker); id += 1) {
+    marker = `\uE000${id}\uE001`;
   }
   const lookup = new RegExp(`${marker}(\\d+)\uE002`, "g");
   const formulas: AskMathNode[] = [];
@@ -98,7 +100,8 @@ export function readAskDisplayMath(lines: readonly string[], start: number): { b
   for (let index = start; index < lines.length; index += 1) {
     const line = index === start ? first.slice(opening.length) : lines[index];
     const trimmed = line.trim();
-    if (trimmed.startsWith("```") || trimmed.startsWith("\\[")) return;
+    if (trimmed.startsWith("```") || trimmed.startsWith("\\[") ||
+      (trimmed.startsWith("$$") && trimmed !== "$$")) return;
     const end = line.trimEnd().length - closing.length;
     if (end >= 0 && line.startsWith(closing, end) && !escaped(line, end)) {
       const tex = [...body, line.slice(0, end)].join("\n").trim();

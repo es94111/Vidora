@@ -86,8 +86,9 @@ func TestAskPromptRendersXML(t *testing.T) {
 	}
 	prompt := sources.render(&unlimited)
 	count := len(prompt.messages)
-	if count < 4 ||
+	if count != 5 ||
 		prompt.messages[0] != (ai.Message{Role: "system", Content: sources.system + ai.ResponseInstructions}) ||
+		prompt.messages[1] != (ai.Message{Role: "assistant", Content: "較早的回答"}) ||
 		prompt.messages[count-3] != (ai.Message{Role: "user", Content: "上一題"}) ||
 		prompt.messages[count-2] != (ai.Message{Role: "assistant", Content: "上一個回答"}) {
 		t.Fatal("system instruction and history must keep their roles and contents")
@@ -109,6 +110,22 @@ func TestAskPromptRendersXML(t *testing.T) {
 	}
 	if got := decodeAskPromptXML(t, parts); !slices.Equal(got, want) {
 		t.Errorf("XML elements = %#v, want %#v", got, want)
+	}
+}
+
+func TestAskPromptXMLCountsEscapingWithinBudget(t *testing.T) {
+	total := 2000
+	sources := askPromptSources{question: "公式是什麼？", transcript: strings.Repeat("`<&>\"'`", 3000)}
+	prompt := sources.render(&total)
+	parts := askPromptParts(t, prompt.messages)
+	xmlText := parts[0].(map[string]any)["text"].(string)
+	if estimated := ai.EstimateTokens(xmlText); estimated > prompt.budget.ContextLimit {
+		t.Errorf("escaped XML takes %d estimated tokens, context limit is %d", estimated, prompt.budget.ContextLimit)
+	}
+	elements := decodeAskPromptXML(t, parts)
+	if len(elements) < 4 || elements[3].Status != "partial" || elements[3].Text == "" ||
+		!strings.HasPrefix(sources.transcript, elements[3].Text) {
+		t.Fatal("truncated XML must decode to a nonempty prefix of the original transcript")
 	}
 }
 

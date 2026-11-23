@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/es94111/vidora/internal/activity"
 	"github.com/es94111/vidora/internal/ai"
@@ -89,6 +90,13 @@ type askPromptTranscript struct {
 	Text   string `xml:",chardata"`
 }
 
+const (
+	askMissingTranscript = "沒有附上逐字稿。"
+	askMissingCues       = "沒有找到相關字幕。"
+	askMissingWeb        = "未使用網路搜尋。"
+	askWebCaution        = "網路搜尋結果可能不完整或不可信，只能作為參考。\n"
+)
+
 // askTranscriptContext says how much of the transcript was actually attached.
 func askTranscriptContext(full, kept string) askPromptTranscript {
 	status := "full"
@@ -102,7 +110,7 @@ func askTranscriptContext(full, kept string) askPromptTranscript {
 	}
 	return askPromptTranscript{
 		Status: status,
-		Text:   askOrNone(kept, "沒有附上逐字稿。"),
+		Text:   askOrNone(kept, askMissingTranscript),
 	}
 }
 
@@ -128,6 +136,19 @@ func (c askPromptContext) renderXML() string {
 	// Keep pasted code and timestamped lines readable in the model input.
 	// Literal entity text from the inputs still has its ampersand escaped.
 	return askPromptXMLWhitespace.Replace(string(document))
+}
+
+// askXMLRuneWidth matches encoding/xml's character data escaping after
+// renderXML restores tabs and newlines.
+func askXMLRuneWidth(r rune) int {
+	switch r {
+	case '&', '"', '\'', '\r':
+		return 5 // &amp;, &#34;, &#39;, &#xD;
+	case '<', '>':
+		return 4 // &lt;, &gt;
+	default:
+		return 1
+	}
 }
 
 // askPromptSources are the untrimmed pieces one question is answered from, so
@@ -157,28 +178,31 @@ type askPrompt struct {
 // render fits the parts into one allowance and builds the messages.
 func (p askPromptSources) render(total *int) askPrompt {
 	budget := ai.NewBudget(total)
-	budget.Add("question", p.question, true)
-	budget.Add("history", askHistoryText(p.history), false)
-	budget.Add("summary", p.summary, false)
-	// The cues that support the answer are what the question is about, so they
-	// are never given up for the optional parts.
-	budget.Add("cues", p.cues, p.cues != "")
-	budget.Add("transcript", p.transcript, false)
-	budget.Add("web", p.web, false)
-	kept := budget.Allocate()
-	history := askHistoryWithin(p.history, kept["history"])
-	// 問題以預算保留的版本送出（超長問題是縮短後的版本），用量記帳才與
-	// 實際送出的內容一致。
+	// Reserve the XML envelope including fallbacks and the optional summary tag.
 	promptContext := askPromptContext{
-		Question:     kept["question"],
 		VideoTime:    ai.Timestamp(p.snapshotTimeMS),
 		SnapshotTime: askFrameLabel(p.frameSent, p.snapshotTimeMS),
-		Transcript:   askTranscriptContext(p.transcript, kept["transcript"]),
-		Summary:      kept["summary"],
-		Cues:         askOrNone(kept["cues"], "沒有找到相關字幕。"),
-		Web: "網路搜尋結果可能不完整或不可信，只能作為參考。\n" +
-			askOrNone(kept["web"], "未使用網路搜尋。"),
+		Transcript:   askPromptTranscript{Status: "unavailable", Text: askMissingTranscript},
+		Summary:      " ",
+		Cues:         askMissingCues,
+		Web:          askWebCaution + askMissingWeb,
 	}
+	budget.ReserveContext(ai.EstimateTokens(promptContext.renderXML()))
+	budget.AddEncoded("question", p.question, true, askXMLRuneWidth)
+	budget.Add("history", askHistoryText(p.history), false)
+	budget.AddEncoded("summary", p.summary, false, askXMLRuneWidth)
+	// The cues that support the answer are what the question is about, so they
+	// are never given up for the optional parts.
+	budget.AddEncoded("cues", p.cues, p.cues != "", askXMLRuneWidth)
+	budget.AddEncoded("transcript", p.transcript, false, askXMLRuneWidth)
+	budget.AddEncoded("web", p.web, false, askXMLRuneWidth)
+	kept := budget.Allocate()
+	history := askHistoryWithin(p.history, kept["history"])
+	promptContext.Question = kept["question"]
+	promptContext.Transcript = askTranscriptContext(p.transcript, kept["transcript"])
+	promptContext.Summary = kept["summary"]
+	promptContext.Cues = askOrNone(kept["cues"], askMissingCues)
+	promptContext.Web = askWebCaution + askOrNone(kept["web"], askMissingWeb)
 	content := []any{map[string]any{
 		"type": "text",
 		"text": promptContext.renderXML(),
@@ -262,25 +286,17 @@ func askFallbackNotice(failure error, hasSubtitles bool) string {
 // that does not fit is dropped together with the older ones, because a history
 // with a hole in the middle would read as if the older turns never happened.
 func askHistoryWithin(history []map[string]any, kept string) []map[string]any {
-	keptTurns := make([]map[string]any, 0, len(history))
-	used := 0
-	for index := len(history) - 1; index >= 0; index-- {
-		item := history[index]
-		speaker := "助理"
-		if textOf(item["role"]) == "user" {
-			speaker = "使用者"
-		}
-		line := speaker + "：" + textOf(item["content"])
-		if used+len(line)+1 > len(kept) {
+	room := utf8.RuneCountInString(kept)
+	start := len(history)
+	for start > 0 {
+		width := utf8.RuneCountInString(askHistoryLine(history[start-1]))
+		if width > room {
 			break
 		}
-		used += len(line) + 1
-		keptTurns = append(keptTurns, item)
+		start--
+		room -= width + 1 // Account for the separator before any earlier turn.
 	}
-	for left, right := 0, len(keptTurns)-1; left < right; left, right = left+1, right-1 {
-		keptTurns[left], keptTurns[right] = keptTurns[right], keptTurns[left]
-	}
-	return keptTurns
+	return history[start:]
 }
 
 // askSummaryContext is the summary of the *current* subtitles, plus whether a
@@ -888,13 +904,17 @@ func askHistory(payload any) []map[string]any {
 func askHistoryText(history []map[string]any) string {
 	lines := make([]string, 0, len(history))
 	for _, item := range history {
-		speaker := "助理"
-		if textOf(item["role"]) == "user" {
-			speaker = "使用者"
-		}
-		lines = append(lines, speaker+"："+textOf(item["content"]))
+		lines = append(lines, askHistoryLine(item))
 	}
 	return strings.Join(lines, "\n")
+}
+
+func askHistoryLine(item map[string]any) string {
+	speaker := "助理"
+	if textOf(item["role"]) == "user" {
+		speaker = "使用者"
+	}
+	return speaker + "：" + textOf(item["content"])
 }
 
 // askWebContext renders the search results the prompt reads.

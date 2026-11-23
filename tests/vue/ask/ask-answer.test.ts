@@ -51,8 +51,16 @@ describe("Ask AI formulas", () => {
     expect(nodes.map((node) => node.text).join("")).toContain("$100 或 NT$200");
     expect(inlineOf("價格 $100，公式$x$").filter((node) => node.kind === "math"))
       .toEqual([{ kind: "math", text: "$x$", tex: "x" }]);
+    expect(inlineOf("價格 $100（`$x$`）").filter((node) => node.kind !== "text"))
+      .toEqual([{ kind: "code", text: "$x$" }]);
     expect(parseAnswerBlocks("```tex\n$$x$$\n```\n\\[\n\n# 後文", 0).map((block) => block.kind))
       .toEqual(["code", "paragraph", "heading"]);
+  });
+
+  it("lets a later complete display formula start after an unmatched dollar fence", () => {
+    const blocks = parseAnswerBlocks(["$$", "前一條公式沒有閉合", "$$x^2$$"].join("\n"), 0);
+    expect(blocks.map((block) => block.kind)).toEqual(["paragraph", "math"]);
+    expect(blocks[1]).toEqual({ kind: "math", text: "$$x^2$$", tex: "x^2" });
   });
 });
 
