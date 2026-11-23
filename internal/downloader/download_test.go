@@ -330,7 +330,7 @@ func TestDownloadProbesAnIncompleteFormatThatCanBeatKnownResolution(t *testing.T
 	fetcher := &downloader.Fetcher{
 		Guard: allowLoopback(), Binary: fake.script,
 		ProbeDimensions: func(_ context.Context, _ string) (int, int, error) {
-			if selection := valueOf(fake.args(t, fake.count(t)), "--format"); selection == "bv*[format_id=unknown]" {
+			if selection := valueOf(fake.args(t, fake.count(t)), "--format"); selection == `bv*[format_id="unknown"]` {
 				return 1280, 720, nil
 			}
 			return 854, 480, nil
@@ -340,17 +340,17 @@ func TestDownloadProbesAnIncompleteFormatThatCanBeatKnownResolution(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := valueOf(fake.args(t, fake.count(t)), "--format"); got != "bv*[format_id=unknown]" || result == nil {
+	if got := valueOf(fake.args(t, fake.count(t)), "--format"); got != `bv*[format_id="unknown"]` || result == nil {
 		t.Fatalf("the probed 720p variant should win over the known 480p variant: %s", got)
 	}
 }
 
 func TestDownloadUsesMuxedAudioWhenHighestVideoHasNoAudio(t *testing.T) {
 	fake := fakeScript(t, `{
-		"title":"影片","format_id":"silent","width":1920,"height":1080,"acodec":"none",
+		"title":"影片","format_id":"137","width":1920,"height":1080,"acodec":"none",
 		"formats":[
-			{"format_id":"muxed","width":1280,"height":720,"vcodec":"avc1","acodec":"mp4a"},
-			{"format_id":"silent","width":1920,"height":1080,"vcodec":"avc1","acodec":"none"}
+			{"format_id":"22","width":1280,"height":720,"vcodec":"avc1","acodec":"mp4a"},
+			{"format_id":"137","width":1920,"height":1080,"vcodec":"avc1","acodec":"none"}
 		]}`, map[string]int{"video.mkv": 16})
 	fetcher := &downloader.Fetcher{Guard: allowLoopback(), Binary: fake.script}
 	if _, err := fetcher.DownloadAtResolution(context.Background(), origin(t), t.TempDir(), 1000, 0, downloader.HighestResolution); err != nil {
@@ -358,7 +358,7 @@ func TestDownloadUsesMuxedAudioWhenHighestVideoHasNoAudio(t *testing.T) {
 	}
 	for pass := 2; pass <= 3; pass++ {
 		args := fake.args(t, pass)
-		if valueOf(args, "--format") != "bv*[format_id=silent]+b" ||
+		if valueOf(args, "--format") != `bv*[format_id="137"]+b` ||
 			!contains(args, "--video-multistreams") ||
 			valueOf(args, "--compat-options") != "no-direct-merge" ||
 			valueOf(args, "--postprocessor-args") != "Merger+ffmpeg_o:-map -1:v:0" {
@@ -378,7 +378,7 @@ func TestDownloadPrefersKnownResolutionOverIncompleteTie(t *testing.T) {
 	if _, err := fetcher.DownloadAtResolution(context.Background(), origin(t), t.TempDir(), 1000, 0, "720p"); err != nil {
 		t.Fatal(err)
 	}
-	if got := valueOf(fake.args(t, fake.count(t)), "--format"); got != "bv*[format_id=known]" {
+	if got := valueOf(fake.args(t, fake.count(t)), "--format"); got != `bv*[format_id="known"]` {
 		t.Fatalf("known 720p should beat a short edge of at most 720p, got %q", got)
 	}
 }

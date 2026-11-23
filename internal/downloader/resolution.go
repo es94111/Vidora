@@ -77,7 +77,7 @@ func qualityVariants(info map[string]any, resolution DownloadResolution) (known,
 
 func qualityFormatOptions(base []string, candidate resolutionVariant, audioOnly, muxed bool) []string {
 	options := append([]string(nil), base...)
-	selector := "bv*[format_id=" + candidate.id + "]"
+	selector := "bv*[format_id=" + strconv.Quote(candidate.id) + "]"
 	if candidate.audio == "none" {
 		switch {
 		case audioOnly:
