@@ -25,6 +25,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/es94111/vidora/internal/account"
@@ -204,6 +205,8 @@ type Server struct {
 	handler                http.Handler
 	assetMu                sync.Mutex
 	assets                 map[string]*cachedAsset
+
+	askPromptLearningActive atomic.Bool
 }
 
 // New validates the options and builds the router.
@@ -342,6 +345,9 @@ func (s *Server) routes() {
 	s.get("/admin/", func(w http.ResponseWriter, r *http.Request) { s.servePage(w, r, pageAdmin) })
 	s.mux.HandleFunc("/api/admin/", s.adminAPI)
 	s.mux.HandleFunc("/api/admin", s.adminAPI)
+	s.get("/api/ask-prompt-reviews", s.askPromptReviewList)
+	s.get("/api/ask-prompt-reviews/{round_id}", s.askPromptReviewDetail)
+	s.mux.HandleFunc("PUT /api/ask-prompt-reviews/{round_id}/votes/{case_id}", s.askPromptReviewVote)
 	// The application surface. More specific patterns (the admin console and
 	// /api/app-version) win the mux precedence rules, so these catch the rest.
 	s.mux.HandleFunc("/api/", s.api)

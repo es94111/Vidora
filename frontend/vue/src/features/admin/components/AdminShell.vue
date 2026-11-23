@@ -46,6 +46,7 @@ import { readAutoRefreshSeconds, writeAutoRefreshSeconds } from "../refresh";
 import { useAdminAutoRefresh } from "../useAdminAutoRefresh";
 import OverviewPanel from "./panels/OverviewPanel.vue";
 import UsersPanel from "./panels/UsersPanel.vue";
+import AskPromptsPanel from "./panels/AskPromptsPanel.vue";
 import RolesPanel from "./panels/RolesPanel.vue";
 import JobsPanel from "./panels/JobsPanel.vue";
 import ActivityPanel from "./panels/ActivityPanel.vue";
@@ -107,6 +108,7 @@ const PANELS: Record<AdminSectionId, Component> = {
   overview: OverviewPanel,
   users: UsersPanel,
   roles: RolesPanel,
+  "ask-prompts": AskPromptsPanel,
   jobs: JobsPanel,
   activity: ActivityPanel,
   services: ServicesPanel,

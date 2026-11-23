@@ -35,6 +35,7 @@ struct SessionInfo: Decodable, Sendable {
     let email: String?
     let displayName: String?
     let membershipRole: String?
+    let askPromptReviewsAvailable: Bool?
 }
 
 struct AppConfig: Decodable, Sendable, Equatable {

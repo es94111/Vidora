@@ -429,6 +429,8 @@ func run() error {
 		return err
 	}
 	defer server.Close()
+	stopLearning := server.StartAskPromptLearning(ctx, gates.claimJobs)
+	defer stopLearning()
 
 	// Handlers are registered by web.New, so the worker pool only starts once
 	// every kind has somewhere to go.
@@ -449,6 +451,7 @@ func run() error {
 	// queued work. Without this wiring a drained or candidate pool could never
 	// take work again, and jobs it accepted over HTTP stayed queued forever.
 	signals.set(func() {
+		server.SetAskPromptLearningActive(false)
 		if options.Jobs != nil {
 			options.Jobs.Drain()
 		}
@@ -459,6 +462,7 @@ func run() error {
 			// deferred Stop below and abandon claimed jobs mid-run.
 			return
 		}
+		server.SetAskPromptLearningActive(true)
 		if options.Jobs != nil {
 			options.Jobs.Activate(ctx)
 		}

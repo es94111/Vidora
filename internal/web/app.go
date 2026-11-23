@@ -142,6 +142,10 @@ func jsonAtEOF(decoder *json.Decoder) bool {
 // readJSONBody is _body: a UTF-8 JSON object of at most limit bytes. It never
 // trusts a Content-Length beyond the cap.
 func readJSONBody(w http.ResponseWriter, r *http.Request, limit int64) (map[string]any, bool) {
+	return readJSONObject(w, r, limit, false)
+}
+
+func readJSONObject(w http.ResponseWriter, r *http.Request, limit int64, required bool) (map[string]any, bool) {
 	body, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "讀取請求內容失敗。"})
@@ -152,7 +156,7 @@ func readJSONBody(w http.ResponseWriter, r *http.Request, limit int64) (map[stri
 		return nil, false
 	}
 	trimmed := strings.TrimSpace(string(body))
-	if trimmed == "" || trimmed == "null" {
+	if !required && (trimmed == "" || trimmed == "null") {
 		return map[string]any{}, true
 	}
 	// Numbers stay json.Number so an integer field can reject 5.0 the way
@@ -579,6 +583,7 @@ func (s *Server) sessionPayload(r *http.Request) (map[string]any, error) {
 		return payload, nil
 	}
 	if s.store != nil {
+		payload["ask_prompt_reviews_available"] = true
 		payload["display_name"] = account.DisplayName(r.Context(), s.store, email)
 		payload["is_admin"] = account.IsFullAdmin(r.Context(), s.store, email)
 	}

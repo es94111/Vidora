@@ -370,6 +370,10 @@ func (s *Server) shareAsk(w http.ResponseWriter, r *http.Request, token, videoID
 	if memoryID.Key == "" {
 		memoryID.Key = store.GuestViewerKey(s.ensureGuestViewer(w, r))
 	}
+	activePrompt, err := s.store.AskPromptActive(ctx)
+	if err != nil {
+		return fail(err)
+	}
 	subtitleRevision := int64(numberOf(video["current_subtitle_revision"]))
 	summaryContext := s.askSummaryContext(ctx, video, &owner)
 	searchRequested := truthy(body["google_search"])
@@ -454,6 +458,7 @@ func (s *Server) shareAsk(w http.ResponseWriter, r *http.Request, token, videoID
 	// length gets one shorter rebuilt attempt.
 	promptSources := askPromptSources{
 		system:         shareAskSystemPrompt,
+		guidance:       activePrompt.Guidance,
 		question:       question,
 		snapshotTimeMS: snapshotTimeMS,
 		frameSent:      frameSent,

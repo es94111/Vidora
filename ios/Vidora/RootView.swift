@@ -20,7 +20,8 @@ struct RootView: View {
             case .signedIn:
                 MainTabs()
             case .forbidden(let message):
-                ProblemView(title: "沒有工作區權限", systemImage: "person.crop.circle.badge.xmark", message: message, retry: nil)
+                ProblemView(title: "沒有工作區權限", systemImage: "person.crop.circle.badge.xmark",
+                            message: message, showReviews: true, retry: nil)
             case .unreachable(let message):
                 ProblemView(title: "無法連線", systemImage: "wifi.exclamationmark", message: message) {
                     await app.bootstrap()
@@ -160,6 +161,7 @@ struct ProblemView: View {
     let title: String
     let systemImage: String
     let message: String
+    var showReviews = false
     let retry: (() async -> Void)?
     @State private var showServer = false
 
@@ -173,6 +175,7 @@ struct ProblemView: View {
                 Button("重試") { Task { await retry() } }
                     .buttonStyle(.borderedProminent)
             }
+            if showReviews { AskPromptReviewEntry() }
             if app.authEnabled && app.session != nil {
                 Button("登出") { Task { await app.signOut() } }
             }

@@ -12,6 +12,7 @@
  * Sensitive values (key secrets, temporary keys, webhook URLs) travel as
  * request bodies only — never logged, never cached here (X16/M03/M12).
  */
+import { decodePromptOverview, promptAdminPath, type PromptOverview } from "../ask/promptReviewApi";
 import type { AdminClient } from "../../api/clients/admin";
 import {
   decodeActionResult,
@@ -291,7 +292,8 @@ export type AdminSectionResult =
   | { kind: "api-rate-limits"; data: AdminApiRateLimitsData }
   | { kind: "web-search"; data: AdminWebSearchData }
   | { kind: "google-drive"; data: AdminGDriveStatus }
-  | { kind: "roles"; data: null };
+  | { kind: "roles"; data: null }
+  | { kind: "ask-prompts"; data: PromptOverview };
 
 export interface AdminSectionExtra {
   membership?: AdminMembershipSettings | null;
@@ -336,6 +338,8 @@ export function createAdminApi(options: AdminApiOptions): AdminApi {
     signal?: AbortSignal,
   ): Promise<AdminSectionResult> {
     switch (section) {
+      case "ask-prompts":
+        return { kind: "ask-prompts", data: await read(promptAdminPath, decodePromptOverview, signal) };
       case "roles":
         return { kind: "roles", data: null };
       case "overview":

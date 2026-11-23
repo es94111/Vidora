@@ -1,7 +1,7 @@
 openapi: "3.2.1"
 info:
   title: Vidora API
-  version: 1.92.0
+  version: 1.98.0
   description: |
     Vidora 影片媒體平台的 HTTP API 描述文件（OpenAPI Specification v3.2.1）。
     本文件是 API 形狀的單一事實來源，隨部署於 `GET /openapi.yaml` 公開提供，
@@ -1927,6 +1927,203 @@ paths:
           $ref: "#/components/responses/Error"
         default:
           $ref: "#/components/responses/Error"
+  /api/admin/ask-prompts:
+    get:
+      operationId: adminReadAskPrompts
+      summary: 正式提示詞與評估清單
+      description: 完整管理員可檢視目前正式版本、歷史版本及評估。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: 操作結果
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AskPromptOverview" }
+              example:
+                active: { id: "", guidance: "", revision: 0 }
+                versions: []
+                rounds: []
+        "4XX": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/admin/ask-prompts/rounds:
+    post:
+      operationId: adminCreateAskPromptRound
+      summary: 啟動開發評估
+      description: 以目前正式版本為基準，使用自建題與預設聊天模型產生及比較一個候選版本。本階段最多 28 次模型請求。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AskPromptRoundRequest" }
+      responses:
+        "202":
+          description: 操作結果
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AskPromptRoundAccepted" }
+        "4XX": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/admin/ask-prompts/rounds/{round_id}:
+    get:
+      operationId: adminGetAskPromptRound
+      summary: 讀取評估結果
+      description: 顯示題目、基準及候選回答、AI 與人工評分、邀請名單和已提交的選擇。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: round_id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: 操作結果
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AskPromptRoundDetail" }
+              example:
+                round:
+                  id: "98925e51-a686-445e-8cba-3e7a2e91caa9"
+                  actor: "admin@example.com"
+                  baseline_revision: 0
+                  baseline_guidance: ""
+                  model: "evaluation-model"
+                  dataset: "synthetic-cases"
+                  phase: development
+                  status: ready
+                  candidate: "逐項核對字幕。"
+                  candidate_summary: "讓結論更容易追溯。"
+                  requests: 28
+                  created_at: "2026-01-02T03:00:00Z"
+                  updated_at: "2026-01-02T03:05:00Z"
+                can_apply: false
+                cases:
+                  - id: d01
+                    phase: development
+                    surface: workspace
+                    question: "影片介紹哪一種鏡頭？"
+                    rubric: "依字幕回答焦距。"
+                    cues: [{ start_ms: 10000, end_ms: 15000, source_text: "這是 50 毫米鏡頭。" }]
+                votes: [{ email: "reviewer@example.com", case_id: d01, choice: candidate, reason: "參考了字幕。" }]
+                reviewers: [{ email: "reviewer@example.com" }]
+        "4XX": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/admin/ask-prompts/rounds/{round_id}/validate:
+    post:
+      operationId: adminValidateAskPromptRound
+      summary: 啟動保留題驗證
+      description: 關閉使用者評選，對本輪候選進行保留題驗證。本階段最多 18 次模型請求。驗證中斷且已登記模型請求時，須建立新一輪。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: round_id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AskPromptEmptyRequest" }
+      responses:
+        "202":
+          description: 操作結果
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AskPromptRoundAccepted" }
+        "4XX": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/admin/ask-prompts/rounds/{round_id}/cancel:
+    post:
+      operationId: adminCancelAskPromptRound
+      summary: 停止評估或關閉評選
+      description: 停止等待中或執行中的評估，或關閉已完成的輪次。已保存的結果將保留。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: round_id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AskPromptEmptyRequest" }
+      responses:
+        "200":
+          description: 操作結果
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AskPromptOperationOK" }
+        "4XX": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/admin/ask-prompts/rounds/{round_id}/reviewers:
+    put:
+      operationId: adminSetAskPromptReviewers
+      summary: 設定受邀帳號
+      description: 以指定名單取代本輪開發評估的啟用參與者。空名單會撤銷全部邀請。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: round_id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AskPromptReviewers" }
+      responses:
+        "200":
+          description: 操作結果
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AskPromptOperationOK" }
+        "4XX": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/admin/ask-prompts/rounds/{round_id}/review:
+    put:
+      operationId: adminOverrideAskPromptScore
+      summary: 調整保留題評分
+      description: 逐題調整指定回答的四個人工判定，必須附理由。AI 原判定與格式檢查保留。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: round_id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AskPromptScoreOverride" }
+      responses:
+        "200":
+          description: 操作結果
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AskPromptOperationOK" }
+        "4XX": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/admin/ask-prompts/active:
+    put:
+      operationId: adminActivateAskPrompt
+      summary: 套用或回滾正式提示詞
+      description: 套用已通過保留題驗證的候選，或回滾至歷史正式版本。以 expected_revision 避免覆蓋其他管理員的變更。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AskPromptActivation" }
+      responses:
+        "200":
+          description: 操作結果
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AskPromptOperationOK" }
+        "4XX": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
   /api/admin/model-limits:
     get:
       operationId: adminGetModelLimits
@@ -4837,6 +5034,64 @@ paths:
           $ref: "#/components/responses/Error"
         default:
           $ref: "#/components/responses/Error"
+  /api/ask-prompt-reviews:
+    get:
+      operationId: getAskPromptInvitations
+      summary: 我的評選邀請
+      description: 列出目前帳號受邀且仍開放的開發輪次及該帳號送出的選擇數量。
+      tags: [ai]
+      x-vidora-auth-level: session
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: 操作結果
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AskPromptInvitationList" }
+        "4XX": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/ask-prompt-reviews/{round_id}:
+    get:
+      operationId: getAskPromptReview
+      summary: 讀取匿名 A/B 回答
+      description: 受邀帳號可取得自建題目、逐字稿、匿名 A/B 回答及自己的選擇。邀請失效時回 404。
+      tags: [ai]
+      x-vidora-auth-level: session
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: round_id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: 操作結果
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AskPromptReview" }
+        "4XX": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/ask-prompt-reviews/{round_id}/votes/{case_id}:
+    put:
+      operationId: saveAskPromptVote
+      summary: 儲存或更新回答偏好
+      description: 儲存這個帳號對指定題目的選擇及選填理由。每個帳號每題只有一筆結果。
+      tags: [ai]
+      x-vidora-auth-level: session
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: round_id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: case_id, in: path, required: true, schema: { type: string, minLength: 1 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AskPromptVoteBody" }
+      responses:
+        "200":
+          description: 操作結果
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AskPromptVote" }
+        "4XX": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
   /api/session:
     get:
       operationId: getSession
@@ -4857,6 +5112,7 @@ paths:
                 properties:
                   auth_enabled: { type: boolean, description: 是否啟用登入驗證。 }
                   user: { description: 登入者資訊（未登入為 null）。 }
+                  ask_prompt_reviews_available: { type: boolean, description: 登入後回報此伺服器是否支援評選。邀請名單另由評選端點提供。 }
         "4XX":
           $ref: "#/components/responses/Error"
         default:
@@ -5743,6 +5999,241 @@ paths:
           $ref: "#/components/responses/Error"
 components:
   schemas:
+    AskPromptOperationOK:
+      type: object
+      required: [ok]
+      properties:
+        ok: { type: boolean, const: true }
+    AskPromptEmptyRequest:
+      type: object
+    AskPromptRoundRequest:
+      type: object
+      required: [baseline_revision]
+      properties:
+        baseline_revision: { type: integer, minimum: 0 }
+        parent_id: { type: string, format: uuid, description: 用來迭代的上一輪開發評估。 }
+        focus: { type: string, maxLength: 500, description: 本輪想改善的回答行為。 }
+    AskPromptRoundAccepted:
+      type: object
+      required: [id]
+      properties:
+        id: { type: string, format: uuid }
+    AskPromptReviewers:
+      type: object
+      required: [emails]
+      properties:
+        emails:
+          type: array
+          uniqueItems: true
+          maxItems: 100
+          items: { type: string, format: email }
+    AskPromptScoreOverride:
+      type: object
+      required: [case_id, side, grounding, timestamps, follow_up, formula, reason]
+      properties:
+        case_id: { type: string }
+        side: { type: string, enum: [baseline, candidate] }
+        grounding: { type: boolean }
+        timestamps: { type: boolean }
+        follow_up: { type: boolean }
+        formula: { type: boolean }
+        reason: { type: string, minLength: 1, maxLength: 1000 }
+    AskPromptActivation:
+      type: object
+      required: [expected_revision, version_id, action]
+      properties:
+        expected_revision: { type: integer, minimum: 0 }
+        version_id: { type: string, description: 候選輪次或歷史版本 ID。回滾的空字串表示內建版本。 }
+        action: { type: string, enum: [apply, rollback] }
+        report_revision:
+          type: string
+          pattern: "^[a-f0-9]{64}$"
+          description: 套用時必填。使用管理員審閱的保留題報告版本，新評分會使舊版本失效。
+      if:
+        properties:
+          action: { const: apply }
+      then:
+        properties:
+          report_revision: {}
+        required: [report_revision]
+    AskPromptVersion:
+      type: object
+      required: [id, guidance]
+      properties: &ask-prompt-version-fields
+        id: { type: string, description: 內建版本使用空字串。 }
+        guidance: { type: string }
+        actor: { type: string }
+        created_at: { type: string, format: date-time }
+    AskPromptActiveVersion:
+      type: object
+      required: [id, guidance, revision]
+      properties:
+        <<: *ask-prompt-version-fields
+        revision: { type: integer, minimum: 0, description: 正式版本每次切換時遞增。 }
+    AskPromptRoundSummary:
+      type: object
+      required: [id, model, phase, status, created_at, votes]
+      properties:
+        id: { type: string, format: uuid }
+        model: { type: string }
+        phase: { type: string, enum: [development, holdout] }
+        status: { type: string, enum: [queued, running, ready, failed, cancelled, closed] }
+        created_at: { type: string, format: date-time }
+        votes: { type: integer, minimum: 0, description: 管理清單固定回傳 0。評選結果在詳情端點。 }
+    AskPromptScore:
+      type: object
+      required: [grounding, timestamps, follow_up, formula, reason]
+      properties:
+        grounding: { type: boolean }
+        timestamps: { type: boolean }
+        follow_up: { type: boolean }
+        formula: { type: boolean }
+        reason: { type: string }
+    AskPromptEvaluation:
+      type: object
+      required: [answer, usable, format_ok, time_format_ok]
+      properties:
+        answer: { type: string }
+        usable: { type: boolean }
+        format_ok: { type: boolean }
+        time_format_ok: { type: boolean }
+        score: { $ref: "#/components/schemas/AskPromptScore" }
+        override: { $ref: "#/components/schemas/AskPromptScore" }
+    AskPromptPair:
+      type: object
+      required: [case_id, baseline, candidate]
+      properties:
+        case_id: { type: string }
+        baseline: { $ref: "#/components/schemas/AskPromptEvaluation" }
+        candidate: { $ref: "#/components/schemas/AskPromptEvaluation" }
+    AskPromptRound:
+      type: object
+      required: [id, actor, baseline_revision, baseline_guidance, model, dataset, phase, status, candidate, candidate_summary, requests, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        actor: { type: string }
+        baseline_revision: { type: integer, minimum: 0 }
+        baseline_guidance: { type: string }
+        model: { type: string }
+        dataset: { type: string, description: 題庫與固定提示詞的指紋。 }
+        parent_id: { type: string, format: uuid }
+        focus: { type: string, maxLength: 500 }
+        phase: { type: string, enum: [development, holdout] }
+        status: { type: string, enum: [queued, running, ready, failed, cancelled, closed] }
+        candidate: { type: string }
+        candidate_summary: { type: string }
+        development: { type: array, items: { $ref: "#/components/schemas/AskPromptPair" } }
+        holdout: { type: array, items: { $ref: "#/components/schemas/AskPromptPair" } }
+        report_revision: { type: string, pattern: "^[a-f0-9]{64}$", description: 保留題報告版本。 }
+        requests: { type: integer, minimum: 0 }
+        error: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    AskPromptCase:
+      type: object
+      required: [id, phase, surface, question, rubric, cues]
+      properties:
+        id: { type: string }
+        phase: { type: string, enum: [development, holdout] }
+        surface: { type: string, enum: [workspace, share] }
+        question: { type: string }
+        rubric: { type: string }
+        cues:
+          type: array
+          items:
+            type: object
+            required: [start_ms, end_ms, source_text]
+            properties:
+              start_ms: { type: integer, minimum: 0 }
+              end_ms: { type: integer, minimum: 0 }
+              source_text: { type: string }
+              translated_text: { type: string }
+        history: { type: array, items: { $ref: "#/components/schemas/AskPromptCaseTurn" } }
+        time_required: { type: boolean }
+        follow_up_required: { type: boolean }
+        formula_required: { type: boolean }
+    AskPromptCaseTurn:
+      type: object
+      required: [role, content]
+      properties:
+        role: { type: string, enum: [user, assistant] }
+        content: { type: string }
+    AskPromptReviewer:
+      type: object
+      required: [email]
+      properties:
+        email: { type: string, format: email }
+        revoked_at: { type: string, format: date-time }
+    AskPromptAdminVote:
+      type: object
+      required: [email, case_id, choice, reason]
+      properties:
+        email: { type: string, format: email }
+        case_id: { type: string }
+        choice: { type: string, enum: [baseline, candidate, tie] }
+        reason: { type: string }
+    AskPromptOverview:
+      type: object
+      required: [active, versions, rounds]
+      properties:
+        active: { $ref: "#/components/schemas/AskPromptActiveVersion" }
+        versions: { type: array, items: { $ref: "#/components/schemas/AskPromptVersion" } }
+        rounds: { type: array, items: { $ref: "#/components/schemas/AskPromptRoundSummary" } }
+    AskPromptRoundDetail:
+      type: object
+      required: [round, can_apply, cases, votes, reviewers]
+      properties:
+        round: { $ref: "#/components/schemas/AskPromptRound" }
+        can_apply: { type: boolean }
+        cases: { type: array, items: { $ref: "#/components/schemas/AskPromptCase" } }
+        votes: { type: array, items: { $ref: "#/components/schemas/AskPromptAdminVote" } }
+        reviewers: { type: array, items: { $ref: "#/components/schemas/AskPromptReviewer" } }
+    AskPromptInvitationList:
+      type: object
+      required: [rounds]
+      properties:
+        rounds:
+          type: array
+          items:
+            type: object
+            required: [id, created_at, votes]
+            properties:
+              id: { type: string, format: uuid }
+              created_at: { type: string, format: date-time }
+              votes: { type: integer, minimum: 0 }
+    AskPromptReview:
+      type: object
+      required: [id, cases]
+      properties:
+        id: { type: string, format: uuid }
+        cases:
+          type: array
+          items:
+            type: object
+            required: [id, surface, question, transcript, a, b]
+            properties:
+              id: { type: string }
+              surface: { type: string, enum: [workspace, share] }
+              question: { type: string }
+              transcript: { type: string }
+              history: { type: array, items: { $ref: "#/components/schemas/AskPromptCaseTurn" } }
+              a: { type: string }
+              b: { type: string }
+              choice: { type: string, enum: [a, b, tie] }
+              reason: { type: string }
+    AskPromptVoteBody:
+      type: object
+      required: [choice]
+      properties:
+        choice: { type: string, enum: [a, b, tie] }
+        reason: { type: string, maxLength: 1000 }
+    AskPromptVote:
+      allOf:
+        - $ref: "#/components/schemas/AskPromptVoteBody"
+        - type: object
+          required: [case_id, reason]
+          properties:
+            case_id: { type: string }
     ImportDownloadResolution:
       type: string
       enum: [highest, 2160p, 1440p, 1080p, 720p, 480p, 360p]

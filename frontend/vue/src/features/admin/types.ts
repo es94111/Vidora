@@ -60,6 +60,7 @@ export interface AdminSessionInfo {
   /** "" | "admin" | "operator" | "viewer" — empty means no admin role. */
   adminRole: string;
   adminCapabilities: string[];
+  isFullAdmin?: boolean;
   email: string | null;
 }
 
@@ -68,6 +69,7 @@ export function decodeAdminSession(value: unknown): AdminSessionInfo | null {
   return {
     authenticated: bool(value.authenticated),
     adminRole: str(value.admin_role),
+    ...(value.is_admin === true ? { isFullAdmin: true } : {}),
     adminCapabilities: readStringList(value.admin_capabilities),
     email: optStr(value.email),
   };
@@ -1527,6 +1529,8 @@ export function decodeSyncResult(value: unknown): AdminSyncResult | null {
 }
 
 export interface AdminActionResult {
+  /** Newly queued Ask AI evaluation. */
+  id?: string;
   accepted?: boolean;
   total?: number | null;
   backup?: { status: string | null } | null;

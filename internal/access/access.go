@@ -158,11 +158,18 @@ var settingsSuffixes = setOf([]string{
 	"gdrive", "gdrive/callback",
 })
 
+var askPromptRoundPattern = regexp.MustCompile(`^ask-prompts/rounds/([0-9a-f-]+)$`)
+var askPromptRunPattern = regexp.MustCompile(`^ask-prompts/rounds/([0-9a-f-]+)/(validate|cancel)$`)
+var askPromptReviewPattern = regexp.MustCompile(`^ask-prompts/rounds/([0-9a-f-]+)/(reviewers|review)$`)
+
 // EndpointCapability is the default-deny mapping from an HTTP request to the
 // capability it requires; "" means no capability mapping applies.
 func EndpointCapability(method, suffix string) string {
 	switch method {
 	case "GET":
+		if suffix == "ask-prompts" || askPromptRoundPattern.MatchString(suffix) {
+			return "settings.read"
+		}
 		if suffix == "updates" {
 			return "updates.read"
 		}
@@ -194,6 +201,9 @@ func EndpointCapability(method, suffix string) string {
 			return "backups.read"
 		}
 	case "POST":
+		if suffix == "ask-prompts/rounds" || askPromptRunPattern.MatchString(suffix) {
+			return "settings.write"
+		}
 		if suffix == "membership/settings" {
 			return "users.write"
 		}
@@ -236,6 +246,9 @@ func EndpointCapability(method, suffix string) string {
 			}
 		}
 	case "PUT":
+		if suffix == "ask-prompts/active" || askPromptReviewPattern.MatchString(suffix) {
+			return "settings.write"
+		}
 		if settingsSuffixes[suffix] {
 			return "settings.write"
 		}

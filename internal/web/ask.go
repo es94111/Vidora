@@ -155,6 +155,7 @@ func askXMLRuneWidth(r rune) int {
 // a request the model refuses for length can be rebuilt shorter instead of
 // dropped.
 type askPromptSources struct {
+	guidance       string
 	system         string
 	question       string
 	snapshotTimeMS int64
@@ -170,6 +171,7 @@ type askPromptSources struct {
 // askPrompt is one attempt at a question: the messages for the model and how
 // much of each part they carry.
 type askPrompt struct {
+	system           string
 	budget           *ai.Budget
 	messages         []ai.Message
 	transcriptStatus string
@@ -196,6 +198,12 @@ func (p askPromptSources) render(total *int) askPrompt {
 	budget.AddEncoded("cues", p.cues, p.cues != "", askXMLRuneWidth)
 	budget.AddEncoded("transcript", p.transcript, false, askXMLRuneWidth)
 	budget.AddEncoded("web", p.web, false, askXMLRuneWidth)
+	system := p.system
+	withGuidance := askPromptInstructions(system, p.guidance)
+	if tokens := ai.EstimateTokens(withGuidance[len(system):]); tokens > 0 && budget.FitsAfterRequired(tokens) {
+		budget.ReserveContext(tokens)
+		system = withGuidance
+	}
 	kept := budget.Allocate()
 	history := askHistoryWithin(p.history, kept["history"])
 	promptContext.Question = kept["question"]
@@ -214,12 +222,12 @@ func (p askPromptSources) render(total *int) askPrompt {
 		})
 	}
 	messages := make([]ai.Message, 0, len(history)+2)
-	messages = append(messages, ai.Message{Role: "system", Content: p.system + ai.ResponseInstructions})
+	messages = append(messages, ai.Message{Role: "system", Content: system + ai.ResponseInstructions})
 	for _, item := range history {
 		messages = append(messages, ai.Message{Role: textOf(item["role"]), Content: textOf(item["content"])})
 	}
 	messages = append(messages, ai.Message{Role: "user", Content: content})
-	return askPrompt{budget: budget, messages: messages, transcriptStatus: promptContext.Transcript.Status}
+	return askPrompt{system: system, budget: budget, messages: messages, transcriptStatus: promptContext.Transcript.Status}
 }
 
 type askModelReply struct {
@@ -252,7 +260,7 @@ func (s *Server) completeAskAnswer(ctx context.Context, attribution *usage.Conte
 	// Reuse the exact context sent on the last attempt and change the output
 	// instructions. Asking for only the Markdown body leaves room for the answer.
 	messages := slices.Clone(result.prompt.messages)
-	messages[0].Content = sources.system + "只回傳 Markdown 格式的回答正文。"
+	messages[0].Content = result.prompt.system + "只回傳 Markdown 格式的回答正文。"
 	response, failure = s.completeResponse(ctx, attribution, provider, messages, false, true)
 	if failure == nil {
 		result.answer, result.suggestions, failure = ai.ParseAskReply(response, sources.question, false)
@@ -444,6 +452,11 @@ func (s *Server) apiVideoAsk(w http.ResponseWriter, r *http.Request, videoID str
 		s.writeError(w, http.StatusBadRequest, "目前播放時間超出允許範圍。")
 		return
 	}
+	activePrompt, err := s.store.AskPromptActive(ctx)
+	if err != nil {
+		s.storeFailure(w, err)
+		return
+	}
 	subtitleRevision := int64(numberOf(video["current_subtitle_revision"]))
 	summaryContext := s.askSummaryContext(ctx, video, &owner)
 	searchRequested := truthy(body["google_search"])
@@ -562,6 +575,7 @@ func (s *Server) apiVideoAsk(w http.ResponseWriter, r *http.Request, videoID str
 		videoID:          videoID,
 		owner:            owner,
 		question:         question,
+		promptGuidance:   activePrompt.Guidance,
 		generationID:     generationID,
 		generation:       generation,
 		segments:         segments,
@@ -597,6 +611,7 @@ func (s *Server) askComplete(ctx context.Context, attribution *usage.Context, pr
 // askAnswer is everything one answer needs, gathered so the handler stays
 // readable.
 type askAnswer struct {
+	promptGuidance   string
 	videoID          string
 	owner            string
 	question         string
@@ -643,6 +658,7 @@ func (s *Server) answerQuestion(ctx context.Context, w http.ResponseWriter, requ
 	// length gets one shorter rebuilt attempt.
 	promptSources := askPromptSources{
 		system:         askSystemPrompt,
+		guidance:       request.promptGuidance,
 		question:       request.question,
 		snapshotTimeMS: request.snapshotTimeMS,
 		frameSent:      request.frameSent,

@@ -47,7 +47,7 @@ func buildAtVersion(t *testing.T, version int) *sql.DB {
 
 // TestInPlaceUpgradeFromPythonCeiling covers the upgrade path a long-lived
 // deployment takes: v1.45.0 leaves the database at v43, and every later step
-// (44..57, all hand-written and flagged InPlace) must apply in place and
+// (44..58, all hand-written and flagged InPlace) must apply in place and
 // reproduce the fresh-build schema exactly.
 func TestInPlaceUpgradeFromPythonCeiling(t *testing.T) {
 	ctx := context.Background()
@@ -66,15 +66,15 @@ func TestInPlaceUpgradeFromPythonCeiling(t *testing.T) {
 	if err != nil {
 		t.Fatalf("in-place upgrade must apply the hand-written steps: %v", err)
 	}
-	if len(applied) != 14 || applied[0] != 44 || applied[1] != 45 || applied[2] != 46 ||
+	if len(applied) != 15 || applied[0] != 44 || applied[1] != 45 || applied[2] != 46 ||
 		applied[3] != 47 || applied[4] != 48 || applied[5] != 49 || applied[6] != 50 || applied[7] != 51 ||
 		applied[8] != 52 || applied[9] != 53 || applied[10] != 54 || applied[11] != 55 || applied[12] != 56 ||
-		applied[13] != 57 {
-		t.Fatalf("applied %v, want exactly [44 45 46 47 48 49 50 51 52 53 54 55 56 57]", applied)
+		applied[13] != 57 || applied[14] != 58 {
+		t.Fatalf("applied %v, want exactly [44 45 46 47 48 49 50 51 52 53 54 55 56 57 58]", applied)
 	}
 	version, err = CurrentVersion(ctx, handle)
-	if err != nil || version != 57 {
-		t.Fatalf("upgraded version = %d (%v), want 57", version, err)
+	if err != nil || version != 58 {
+		t.Fatalf("upgraded version = %d (%v), want 58", version, err)
 	}
 
 	upgraded, err := SchemaFingerprint(ctx, handle)
@@ -113,8 +113,8 @@ func TestPushDevicesUpgradeFromV55(t *testing.T) {
 	if err != nil {
 		t.Fatalf("upgrade v55: %v", err)
 	}
-	if len(applied) != 2 || applied[0] != 56 || applied[1] != 57 {
-		t.Fatalf("applied %v, want exactly [56 57]", applied)
+	if len(applied) != 3 || applied[0] != 56 || applied[1] != 57 || applied[2] != 58 {
+		t.Fatalf("applied %v, want exactly [56 57 58]", applied)
 	}
 	var kept int
 	if err := handle.QueryRowContext(ctx, "SELECT COUNT(*) FROM caption_defaults").Scan(&kept); err != nil || kept != 1 {
@@ -153,8 +153,8 @@ func TestMediaWebPlayableUpgradeFromV56(t *testing.T) {
 	if err != nil {
 		t.Fatalf("upgrade v56: %v", err)
 	}
-	if len(applied) != 1 || applied[0] != 57 {
-		t.Fatalf("applied %v, want exactly [57]", applied)
+	if len(applied) != 2 || applied[0] != 57 || applied[1] != 58 {
+		t.Fatalf("applied %v, want exactly [57 58]", applied)
 	}
 	var title, key string
 	var playable int
@@ -164,6 +164,32 @@ func TestMediaWebPlayableUpgradeFromV56(t *testing.T) {
 	}
 	if title != "舊影片" || key != "v1/old.mkv" || playable != 0 {
 		t.Fatalf("upgraded video = %q %q %d, want the original row with media_web_playable 0", title, key, playable)
+	}
+	again, err := Apply(ctx, handle)
+	if err != nil || len(again) != 0 {
+		t.Fatalf("second apply = %v (%v), want nothing", again, err)
+	}
+}
+
+// The new evaluation tables leave existing installs on the built-in prompt.
+func TestAskPromptLearningUpgradeFromV57(t *testing.T) {
+	ctx := context.Background()
+	handle := buildAtVersion(t, 57)
+	if _, err := handle.ExecContext(ctx,
+		"INSERT INTO admin_users(email,created_at,updated_at) VALUES ('owner@example.com','now','now')"); err != nil {
+		t.Fatal(err)
+	}
+	applied, err := Apply(ctx, handle)
+	if err != nil || len(applied) != 1 || applied[0] != 58 {
+		t.Fatalf("upgrade v57 = %v (%v), want [58]", applied, err)
+	}
+	active, err := New(handle).AskPromptActive(ctx)
+	if err != nil || active.Revision != 0 || active.ID != "" || active.Guidance != "" {
+		t.Fatalf("initial active prompt = %+v (%v)", active, err)
+	}
+	var users int
+	if err := handle.QueryRowContext(ctx, "SELECT COUNT(*) FROM admin_users WHERE email='owner@example.com'").Scan(&users); err != nil || users != 1 {
+		t.Fatalf("retained users = %d (%v)", users, err)
 	}
 	again, err := Apply(ctx, handle)
 	if err != nil || len(again) != 0 {

@@ -148,6 +148,12 @@ func TestOpenAPIResponseSchemasCompileInOfficialDialect(t *testing.T) {
 
 // sampleValue fills one property with a type-correct sample for synthesis.
 func sampleValue(schema map[string]any) any {
+	if value, ok := schema["const"]; ok {
+		return value
+	}
+	if choices, ok := schema["enum"].([]any); ok && len(choices) > 0 {
+		return choices[0]
+	}
 	kind, _ := schema["type"].(string)
 	switch kind {
 	case "string":
@@ -159,7 +165,15 @@ func sampleValue(schema map[string]any) any {
 	case "array":
 		return []any{}
 	case "object":
-		return map[string]any{}
+		instance := map[string]any{}
+		required, _ := schema["required"].([]any)
+		properties, _ := schema["properties"].(map[string]any)
+		for _, key := range required {
+			name := key.(string)
+			property, _ := properties[name].(map[string]any)
+			instance[name] = sampleValue(property)
+		}
+		return instance
 	}
 	return nil
 }
@@ -179,12 +193,7 @@ func TestOpenAPISyntheticInstancesValidate(t *testing.T) {
 		if len(required) == 0 {
 			continue
 		}
-		properties, _ := schema["properties"].(map[string]any)
-		instance := map[string]any{}
-		for _, key := range required {
-			property, _ := properties[key.(string)].(map[string]any)
-			instance[key.(string)] = sampleValue(property)
-		}
+		instance := sampleValue(schema)
 		t.Run(label, func(t *testing.T) {
 			sch := compileSchema(t, c, schema)
 			if err := validateInstance(t, sch, instance); err != nil {

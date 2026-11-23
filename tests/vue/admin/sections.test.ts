@@ -29,7 +29,7 @@ function session(role: string, capabilities: string[], authenticated = true): Ad
   return { authenticated, adminRole: role, adminCapabilities: capabilities, email: "admin@vidora.test" };
 }
 
-const admin = session("admin", CAPS_ALL);
+const admin = { ...session("admin", CAPS_ALL), isFullAdmin: true };
 const operator = session("operator", ["users.read", "users.write", "jobs.read", "jobs.write", "errors.read", "errors.write", "alerts.read", "alerts.ack", "usage.read", "audit.read", "overview.read"]);
 const viewer = session("viewer", ["users.read", "jobs.read", "errors.read", "audit.read", "usage.read", "overview.read", "activity.read"]);
 const member = session("", [], true);
@@ -41,6 +41,12 @@ describe("role capability matrix (M01)", () => {
     for (const section of navSections) {
       expect(canView(admin, section), section).toBe(true);
     }
+  });
+
+  it("restricts prompt management to product and deployment admins", () => {
+    expect(canView(admin, "ask-prompts")).toBe(true);
+    expect(canView(session("admin", CAPS_ALL), "ask-prompts")).toBe(false);
+    expect(canView(operator, "ask-prompts")).toBe(false);
   });
 
   it("operator cannot reach keys, settings, pricing, budgets, exports or feedback", () => {

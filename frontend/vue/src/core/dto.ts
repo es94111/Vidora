@@ -48,6 +48,7 @@ export interface SessionInfo {
   displayName: string | null;
   authEnabled: boolean;
   adminRole: boolean;
+  askPromptReviewsAvailable?: boolean;
 }
 
 export interface AppConfigInfo {
@@ -177,6 +178,7 @@ export function decodeSessionInfo(value: unknown): SessionInfo | null {
     displayName: readOptionalString(value.display_name),
     authEnabled: readBoolean(value.auth_enabled),
     adminRole: readBoolean(value.admin_role),
+    ...(value.ask_prompt_reviews_available === true ? { askPromptReviewsAvailable: true } : {}),
   };
 }
 
