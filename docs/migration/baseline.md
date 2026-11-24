@@ -13,7 +13,7 @@
 | --- | --- | --- |
 | macOS | Darwin arm64 | 與 CI runner 同架構 |
 | Python | 3.12.14（`.venv`，由 uv 建立） | CI 亦為 3.12 |
-| uv | 0.13.6（CI 固定版） | 本機版本可能不同，以 CI 為準 |
+| uv | 0.13.6（當時 CI 固定版；2026-11-24 起 CI 更新為 0.13.9，見 `.github/workflows/security.yml`） | 本機版本可能不同，以 CI 為準 |
 | Node.js | 24.20.0 | 前端 harness 與 tsc 流程 |
 | npm | 11.19.0 | 隨 Node 24 提供；`frontend/` 以 `npm ci` 安裝 |
 | TypeScript | 7.0.2（`frontend/package.json` 固定版） | PR-03 起的唯一前端建置工具，無 bundler |
@@ -170,7 +170,7 @@ PR-11b B1 同樣不改動 Python 行為，新增 `tests/test_go_pricing.py` 的 
 `.github/workflows/ci.yml` 的 `tests` job（self-hosted macOS ARM64，20 分鐘上限）：
 
 1. `actions/checkout`（`persist-credentials: false`）
-2. `astral-sh/setup-uv`（固定 0.13.6）→ `uv venv --clear --seed --python 3.12`
+2. `astral-sh/setup-uv`（當時固定 0.13.6；現為 0.13.9）→ `uv venv --clear --seed --python 3.12`
 3. `actions/setup-node`（Node 24）
 4. `python -m pip install --only-binary=sqlcipher3 -r requirements.txt -r requirements-mcp.txt`
 5. `python -m vidora.cipher_check`

@@ -52,7 +52,7 @@ jobs:
           GOTOOLCHAIN: auto
         run: |
           set -euo pipefail
-          go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
+          go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
           "$(go env GOPATH)/bin/govulncheck" -tags 'sqlite_fts5 sqlite_json1' ./... 2>&1 | tee govulncheck.txt
 
       - name: Audit frontend dependencies

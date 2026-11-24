@@ -454,10 +454,10 @@ GitHub 原生的程式碼掃描、相依性審查與機密掃描需要私人儲�
 在本機執行相同檢查：
 
 ```sh
-go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
+go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
 "$(go env GOPATH)/bin/govulncheck" -tags 'sqlite_fts5 sqlite_json1' ./...
 (cd frontend && npm audit --audit-level=high)
-uvx semgrep==1.183.0 scan --config p/golang --severity ERROR --error --metrics=off
+uvx semgrep==1.186.0 scan --config p/golang --severity ERROR --error --metrics=off
 gitleaks detect --source . --config .gitleaks.toml
 docker build -t vidora:scan .
 docker run --rm -v "$PWD:/work" aquasec/trivy:0.76.1 image \

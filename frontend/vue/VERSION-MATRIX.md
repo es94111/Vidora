@@ -123,7 +123,7 @@ typescript-eslint 全版本都透過 `ts-api-utils` / `typescript-estree` 在載
 執行期。要點：
 
 - 專案 `typescript` **固定 7.0.2 不變**：tsc、vue-tsc、Vite、Vitest 一律不受影響；
-- 無降級、無 `--force`、安裝樹乾淨無 peer 警告（`ts-api-utils@1.4.3` peer
+- 無降級、無 `--force`、lint 鏈（typescript-eslint）安裝樹乾淨無 peer 警告（`ts-api-utils@1.4.3` peer
   `typescript >=4.2.0` 本就接受 7.0.2；typescript-eslint 8.17.0 的 TS peer 為 optional）；
 - lint 只啟用**語法層**（非 type-aware）規則集，判定語意與解析器的 TS 版本無關；
 - 任何依賴 TS 型別系統的 type-aware 規則集在 TS 7.0.2 工具成熟前不啟用。
