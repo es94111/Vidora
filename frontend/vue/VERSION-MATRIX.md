@@ -100,9 +100,11 @@ TS 7.0.2 checker 直跑 vue-tsc」仍屬已知 blocker，等待支援 TS 7.0.2 �
 typescript 6.0.3 可讓它跑起來，但 SFC 模板型別檢查會以 TS 6 語意核對 TS 7 程式，
 等於暗中降級型別檢查（計畫 3.3：暫時 TS 版本調整需另行批准）。故如實標記 blocker。
 
-**風險與後續**：P2 起的 SFC 模板型別檢查（計畫 G03）暫缺。建議監控
-vue-tsc / @vue/language-core 4.x 對 TS 7.1 stable 的支援；屆時升級 vue-tsc 即可啟用
-`typecheck:vue`。在此之前，lint（§3）與元件單測是 SFC 的主要防線。
+**風險與後續**：計畫 G03 的「以 TS 7 語意直跑 SFC 模板型別檢查」仍暫缺
+（`typecheck:vue` 已由 §7 的 TS6 啟動器先行啟用）。建議監控
+vue-tsc / @vue/language-core 4.x 對 TS 7.1 stable 的支援；屆時升級 vue-tsc 並恢復
+直呼叫（§7.3）。在此之前，TS 6 語意的 `typecheck:vue`（§7）、lint（§3）與元件
+單測是 SFC 的主要防線。
 
 ### 2.2 typescript-eslint：以獨立經典 TS 執行期解決
 

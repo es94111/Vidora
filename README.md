@@ -476,7 +476,7 @@ docker run --rm -v "$PWD:/work" aquasec/trivy:0.76.2 image \
 ```sh
 cd ~ && mkdir -p actions-runner-vidora && cd actions-runner-vidora
 curl -fsSL -o runner.tar.gz \
-  https://github.com/actions/runner/releases/download/v2.338.1/actions-runner-osx-arm64-2.338.1.tar.gz
+  https://github.com/actions/runner/releases/download/v2.338.2/actions-runner-osx-arm64-2.338.2.tar.gz
 tar xzf runner.tar.gz
 ./config.sh --url https://github.com/es94111/Vidora --token "$TOKEN" \
   --name vidora-mac --labels macOS,ARM64 --unattended --replace
