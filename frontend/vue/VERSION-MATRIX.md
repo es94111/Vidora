@@ -14,7 +14,7 @@
 | Pinia | 4.1.0 | dependencies | peer `vue ^3.5.11`、`typescript >=5.6.0` 皆滿足 |
 | Vite | 8.3.8 | devDependencies | rolldown-based；`build.rolldownOptions`（`rollupOptions` 已 deprecated） |
 | @vitejs/plugin-vue | 6.0.11 | devDependencies | peer vite ^5–^8、vue ^3.2.25/^3.6-rc |
-| vue-tsc | 3.3.14 | devDependencies | **TS 7.0.2 相容 blocker，見 §2**（3.3.14 起安裝乾淨；執行期仍需 §7 TS6 啟動器） |
+| vue-tsc | 3.3.14 | devDependencies | **TS 7.0.2 相容 blocker，見 §2**（3.3.14 可安裝成功、2 則 optional-peer 警告已明載 §2.1；執行期仍需 §7 TS6 啟動器） |
 | Vitest | 5.1.1 | devDependencies | engines `^22.12 \|\| ^24 \|\| >=26` |
 | @vitest/coverage-v8 | 5.1.1 | devDependencies | v8 provider |
 | @vue/test-utils | 2.6.0 | devDependencies | peer vue 3.x |
@@ -44,10 +44,10 @@ $ node -e "const ts=require('typescript'); console.log(Object.keys(ts))"
 | TypeScript 7.0.2 — SFC 模板檢查 | ❌ **blocker**（vue-tsc，見 §2.1） |
 | TypeScript 7.0.2 — Vite 建置 | ✅ 不依賴 TS compiler API（esbuild/rolldown 轉譯） |
 | TypeScript 7.0.2 — Vitest | ✅ 通過（esbuild/oxc 轉譯） |
-| Vue/compiler 一致性 | ✅ vue 3.5.45 內建同版 @vue/compiler-sfc |
+| Vue/compiler 一致性 | ✅ vue 3.5.46 內建同版 @vue/compiler-sfc |
 | 建置器配置 API | ✅ 依 Vite 8 驗證 `build.rolldownOptions.input`（非舊 Rollup 教學寫法） |
 | 瀏覽器目標 | ✅ `build.target: ['es2020','edge88','firefox78','chrome87','safari14']`（保守設定，計畫 14.2；僅語法轉譯，不含 Web API polyfill） |
-| 可重現性 | ✅ package-lock.json 提交、`npm ci` 乾淨安裝成功、無被忽略的 peer 警告 |
+| 可重現性 | ✅ package-lock.json 提交、`npm ci` 可重現安裝成功；vue-tsc 3.3.14 的 2 則 optional-peer 警告已明載 §2.1（揭露而非忽略） |
 
 ### 2.1 vue-tsc：typecheck:vue blocker（未解）
 
@@ -66,8 +66,14 @@ TS 7.0.2 checker 直跑 vue-tsc」仍屬已知 blocker，等待支援 TS 7.0.2 �
    `ERESOLVE overriding peer dependency` 警告（`@volar/typescript`、
    `@volar/language-service` 的 `peerOptional typescript '<7'` 對上 7.0.2，npm 以
    override 處理、不失敗）。執行期由 §7 啟動器把整條 Volar 鏈導向 typescript-6
-   （6.0.3），實際 checker 版本落在 peer 範圍內，警告無實質影響；若堅持完全零
-   peer 警告可回退 3.3.13（其 `@volar/typescript@2.4.28` 無 TS peer）。
+   （6.0.3），實際 checker 版本落在 peer 範圍內，警告無實質影響。安裝全程
+   **未使用 `--force`／`--legacy-peer-deps`、無任何降級**（符合 §2.2 政策的「乾淨
+   安裝路徑」定義：不需強制旗標即 exit 0、警告全揭露）；`node_modules/vue-tsc/
+   node_modules/@volar/typescript` 的巢狀是 vue-tsc 正常相依落點，並非強制覆寫；
+   `@volar` 鏈的 `<7` 需求屬 `peerOptional`，執行期由 §7 啟動器導向的 typescript-6
+   （6.0.3）落在範圍內、peer 獲得滿足。若採「零警告」的嚴格定義，可回退 3.3.13
+   （其 `@volar/typescript@2.4.28` 無 TS peer、安裝零警告）；本專案取捨為保留
+   3.3.14（最新穩定）並全揭露警告。
    套件釘版已據此更新為 3.3.14；但其 Volar 鏈仍需經典 `ts.createLanguageService`
    等 API（TS 7.0.2 未提供，同 3.3.13 失敗類別），故執行期仍須 §7 的 TS6 啟動器。
 
