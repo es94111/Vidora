@@ -25,7 +25,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Go
-        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           # go.mod 只寫到次版號（go 1.27）；自架 runner 的工具快取會一直沿用先前裝好的
@@ -118,4 +118,4 @@ jobs:
       # 關卡 (a1)：OAD 語意 lint（OpenAPI Specification v3.2.1）。
       # pin 版本唯一來源：specs/001-api-openapi-conformance/quickstart.md
       - name: Lint OpenAPI Description (OAS v3.2.1)
-        run: npx --yes @redocly/cli@2.78.0 lint internal/openapi/openapi.yaml
+        run: npx --yes @redocly/cli@2.82.0 lint internal/openapi/openapi.yaml

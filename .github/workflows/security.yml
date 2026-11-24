@@ -30,7 +30,7 @@ jobs:
       # 往返反而會因 tar 覆寫唯讀模組檔失敗、還原與儲存數 GB 封檔而拖慢工作，
       # 甚至吃掉整個 timeout 預算，直接使用本機快取即可（與 ci.yml 相同處理）。
       - name: Set up Go
-        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           # go.mod 只寫到次版號；取最新修補版，govulncheck 才不會一直被工具快取裡
@@ -131,7 +131,7 @@ jobs:
       # Semgrep 是遷移後唯一仍以 Python 發行的工具，但只在 CI 的臨時環境執行，
       # 不屬於應用程式或發行映像的相依性；版本固定在 semgrep 這個工具上。
       - name: Set up uv
-        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: "0.13.6"
 
@@ -169,7 +169,7 @@ jobs:
           persist-credentials: false
 
       - name: Audit GitHub Actions workflows
-        uses: zizmorcore/zizmor-action@85b2b9fb8e3325e7a23d7d0a9d7ba5ae0f999e3e # v0.7.1
+        uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
         with:
           advanced-security: "false"
           annotations: "true"

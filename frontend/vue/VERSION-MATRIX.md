@@ -10,19 +10,19 @@
 | Node（本地 / CI） | v24.20.0 / 26 | engines `>=24` | 全部工具 engines 相容 Node 24 與 26（見 §5） |
 | TypeScript（專案編譯器） | **7.0.2（固定）** | devDependencies `typescript` | Go 原生編譯器；tsc CLI、legacy build/typecheck 使用 |
 | TypeScript（lint 編譯器執行期） | 6.0.3 | devDependencies `typescript-6`（npm alias） | 僅供 typescript-eslint 鏈解析 TS 語法，見 §3 |
-| Vue | 3.5.45 | dependencies | stable；與 @vue/compiler-sfc 同版 |
+| Vue | 3.5.46 | dependencies | stable；與 @vue/compiler-sfc 同版 |
 | Pinia | 4.1.0 | dependencies | peer `vue ^3.5.11`、`typescript >=5.6.0` 皆滿足 |
-| Vite | 8.3.7 | devDependencies | rolldown-based；`build.rolldownOptions`（`rollupOptions` 已 deprecated） |
-| @vitejs/plugin-vue | 6.0.10 | devDependencies | peer vite ^5–^8、vue ^3.2.25/^3.6-rc |
-| vue-tsc | 3.3.13 | devDependencies | **TS 7.0.2 相容 blocker，見 §2**（3.3.14 安裝即衝突） |
-| Vitest | 5.1.0 | devDependencies | engines `^22.12 \|\| ^24 \|\| >=26` |
-| @vitest/coverage-v8 | 5.1.0 | devDependencies | v8 provider |
-| @vue/test-utils | 2.5.1 | devDependencies | peer vue 3.x |
-| jsdom | 31.0.0 | devDependencies | engines `^22.22.2 \|\| ^24.15.0 \|\| >=26` |
+| Vite | 8.3.8 | devDependencies | rolldown-based；`build.rolldownOptions`（`rollupOptions` 已 deprecated） |
+| @vitejs/plugin-vue | 6.0.11 | devDependencies | peer vite ^5–^8、vue ^3.2.25/^3.6-rc |
+| vue-tsc | 3.3.14 | devDependencies | **TS 7.0.2 相容 blocker，見 §2**（3.3.14 起安裝乾淨；執行期仍需 §7 TS6 啟動器） |
+| Vitest | 5.1.1 | devDependencies | engines `^22.12 \|\| ^24 \|\| >=26` |
+| @vitest/coverage-v8 | 5.1.1 | devDependencies | v8 provider |
+| @vue/test-utils | 2.6.0 | devDependencies | peer vue 3.x |
+| jsdom | 31.0.1 | devDependencies | engines `^22.22.2 \|\| ^24.15.0 \|\| >=26` |
 | ESLint | 9.39.5 | devDependencies | 9.x 線最新；10.x 需 typescript-eslint 硬性 TS `<6.1.0` peer，見 §3 |
 | eslint-plugin-vue | 10.12.1 | devDependencies | flat/essential + vue-eslint-parser 10.4.2 |
 | typescript-eslint | 8.17.0 | devDependencies | 未設硬性 TS peer 的最後版本，見 §3 |
-| Playwright | 1.65.0 | devDependencies | 僅列版本；E2E 配置屬後續任務 |
+| Playwright | 1.65.1 | devDependencies | 僅列版本；E2E 配置屬後續任務 |
 
 ## 2. TypeScript 7.0.2 相容結論（核心發現）
 
@@ -52,19 +52,24 @@ $ node -e "const ts=require('typescript'); console.log(Object.keys(ts))"
 ### 2.1 vue-tsc：typecheck:vue blocker（未解）
 
 **結論：目前沒有任何穩定 vue-tsc 版本可在 typescript@7.0.2 上執行 SFC 模板檢查。
-`npm run typecheck:vue` 現階段必然失敗，屬已知 blocker，等待支援 TS 7.0.2 的
-vue-tsc 發布後即可啟用（腳本與 tsconfig.vue.json 已就位，不需再改）。**
+`npm run typecheck:vue` 已由 §7 的 TS6 啟動器解開（以 TS 6 語意執行）；但「以
+TS 7.0.2 checker 直跑 vue-tsc」仍屬已知 blocker，等待支援 TS 7.0.2 的 vue-tsc
+發布後即可恢復直呼叫（見 §7.3）。**
 
 嘗試過的版本與最小重現：
 
 1. `vue-tsc@3.3.14`（最新穩定）→ 依賴 `@volar/typescript@2.4.30`（peer
-   `typescript: '<7'`）→ npm 安裝即衝突：
-
-   ```
-   npm error Could not resolve dependency:
-   npm error peer typescript@"<7" from @volar/typescript@2.4.30
-   npm error Found: typescript@7.0.2
-   ```
+   `typescript: '<7'`）。初測時安裝即衝突（`peer typescript@"<7" ... Found:
+   typescript@7.0.2`）；**2026-11-24 重驗已可安裝成功**：`@volar/typescript@2.4.30`
+   與 `2.4.31` 的 TS peer 現為 optional（`peerDependenciesMeta`），npm 解析 exit 0
+   （同時 `add vue-tsc 3.3.14` 與 `add typescript 7.0.2`），但會列印 2 則非致命
+   `ERESOLVE overriding peer dependency` 警告（`@volar/typescript`、
+   `@volar/language-service` 的 `peerOptional typescript '<7'` 對上 7.0.2，npm 以
+   override 處理、不失敗）。執行期由 §7 啟動器把整條 Volar 鏈導向 typescript-6
+   （6.0.3），實際 checker 版本落在 peer 範圍內，警告無實質影響；若堅持完全零
+   peer 警告可回退 3.3.13（其 `@volar/typescript@2.4.28` 無 TS peer）。
+   套件釘版已據此更新為 3.3.14；但其 Volar 鏈仍需經典 `ts.createLanguageService`
+   等 API（TS 7.0.2 未提供，同 3.3.13 失敗類別），故執行期仍須 §7 的 TS6 啟動器。
 
 2. `vue-tsc@3.3.13` → `@volar/typescript@2.4.28`（無 TS peer，安裝乾淨）→ 執行即失敗：
 
@@ -121,6 +126,16 @@ ESLint 版本連動：ESLint 10 的支援只存在於帶硬性 TS `<6.1.0` peer 
 typescript-eslint 版本，故選 **ESLint 9.39.5**（9.x 線最新、typescript-eslint
 8.17.0 peer `^8.57 || ^9` 滿足）。npm 對 9.39.5 有 deprecation 提示（官方建議 10.x），
 屬已知取捨；待 TS 7-capable typescript-eslint 出現後一併升 ESLint 10。
+
+**2026-11-24 重驗**：typescript-eslint 8.74.0（含 canary 8.74.1-alpha.0）硬性 peer
+`typescript: '>=4.8.4 <6.1.0'` 仍在，與 typescript@7.0.2 組合 npm 乾跑 ERESOLVE；
+ESLint 10.15.0 兩條升級路徑皆 ERESOLVE（8.17.0 的 eslint peer 僅到 `^8.57 || ^9`；
+8.74.0 鏈則被上述 TS peer 擋下）；eslint 9.x 線最新仍為 9.39.5。維持釘版
+8.17.0 + 9.39.5。新生態訊號（待觀察）：typescript-estree 8.74 起新增可選 peer
+`@typescript/native`（宣告值為 `npm:typescript@>=7.1.0-beta`）；
+`@vue/language-core@4.0.0-alpha.3` peer `typescript: '>=7.1.0-beta'`——TS 7 工具鏈
+橋接線瞄準 TS 7.1 beta，但仍無對應 vue-tsc 發布；待 TS 7.1 stable 與
+TS7-capable 工具齊備後一併升級三件。
 
 ## 3. 其他驗證結論
 
@@ -190,13 +205,13 @@ template 型別錯誤的「typecheck 攔截」驗證屬 §2.1 blocker 範圍（v
 
 | 工具 | engines | 24.20.0 | 26 |
 | --- | --- | --- | --- |
-| vite 8.3.7 | `^20.19.0 \|\| >=22.12.0` | ✅ | ✅ |
-| vitest 5.1.0 | `^22.12.0 \|\| ^24.0.0 \|\| >=26.0.0` | ✅ | ✅ |
-| jsdom 31.0.0 | `^22.22.2 \|\| ^24.15.0 \|\| >=26.0.0` | ✅ | ✅ |
+| vite 8.3.8 | `^20.19.0 \|\| >=22.12.0` | ✅ | ✅ |
+| vitest 5.1.1 | `^22.12.0 \|\| ^24.0.0 \|\| >=26.0.0` | ✅ | ✅ |
+| jsdom 31.0.1 | `^22.22.2 \|\| ^24.15.0 \|\| >=26.0.0` | ✅ | ✅ |
 | eslint 9.39.5 | `^20.19.0 \|\| ^22.13.0 \|\| >=24` | ✅ | ✅ |
 | eslint-plugin-vue 10.12.1 | `^18.18.0 \|\| ^20.9.0 \|\| >=21.1.0` | ✅ | ✅ |
 | typescript-eslint 8.17.0 | `^18.18.0 \|\| ^20.9.0 \|\| >=21.1.0` | ✅ | ✅ |
-| playwright 1.65.0 | `>=20` | ✅ | ✅ |
+| playwright 1.65.1 | `>=20` | ✅ | ✅ |
 | typescript 7.0.2 | `>=16.20.0` | ✅ | ✅ |
 
 ## 5. 標準驗證命令
@@ -210,7 +225,7 @@ npm run lint               # ESLint：.ts + .vue script/template
 npm run build              # build:legacy → build:vue → check:assets → publish:assets
 npm run test:unit -- --run  # Vitest
 npm run test:coverage      # v8 涵蓋率報告（骨架）
-npm run typecheck:vue      # 目前 blocker（§2.1），等待 vue-tsc 支援 TS 7.0.2
+npm run typecheck:vue      # 經 §7 TS6 啟動器執行（TS 6 語意）；待 vue-tsc 支援 TS 7 後恢復直跑（§7.3）
 ```
 
 ## 6. P2「共用基礎與測試骨架」新增決策（W04）
@@ -234,7 +249,7 @@ P2 未新增任何依賴（package.json 不變）；以下是新模組的重要�
 ## 7. typecheck:vue 啟用（TS6 checker runtime）
 
 §2.1 的 vue-tsc blocker 以**已核准的暫時調整**解開：`typecheck:vue` 不再直呼叫
-vue-tsc，改經 `scripts/frontend/vue-tsc-ts6.cjs` 啟動器，讓 vue-tsc 3.3.13 在
+vue-tsc，改經 `scripts/frontend/vue-tsc-ts6.cjs` 啟動器，讓 vue-tsc 3.3.14 在
 TS 6 checker runtime 上執行 SFC 檢查。本調整僅限檢查期；**專案編譯器維持
 `typescript@7.0.2` 不變**（tsc CLI、build:legacy、Vite、Vitest 皆照舊，見 §2）。
 
