@@ -460,7 +460,7 @@ go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
 uvx semgrep==1.186.0 scan --config p/golang --severity ERROR --error --metrics=off
 gitleaks detect --source . --config .gitleaks.toml
 docker build -t vidora:scan .
-docker run --rm -v "$PWD:/work" aquasec/trivy:0.76.1 image \
+docker run --rm -v "$PWD:/work" aquasec/trivy:0.76.2 image \
   --severity HIGH,CRITICAL --ignore-unfixed \
   --ignorefile /work/.trivyignore.yaml vidora:scan
 ```
@@ -488,9 +488,9 @@ tar xzf runner.tar.gz
 
 同一台機器只註冊一個 runner：再開一個終端機用 `./run.sh` 跑第二個 runner，兩者標籤相同會互相搶工作、共用同一個系統暫存目錄，而且終端機一關工作就中斷，它的工作目錄一旦損壞（例如殘留 `refs/heads/main 2`）還會讓 `actions/checkout` 失敗於 `fatal: bad object`。要移除多餘的 runner，先停掉它的程序，再以 `gh api -X POST repos/es94111/Vidora/actions/runners/remove-token --jq .token` 取得 token 後執行 `./config.sh remove --token "$TOKEN"`。
 
-`actions/setup-python` 在 macOS 上會固定把工具目錄指到 `/Users/runner/hostedtoolcache`（上游 `v7.1.0` 仍是如此），自架 runner 沒有 root 權限建立該目錄而失敗，因此工作流程改用 `astral-sh/setup-uv` 取得 `uv`，以 `uvx semgrep==1.183.0` 執行 Semgrep，不需要預先在這台 Mac 安裝 Python 或 pip 套件。Go 與前端版本分別由 `actions/setup-go`（讀 `go.mod`）與 `actions/setup-node` 提供；三處 `setup-go` 都設了 `check-latest: true`，會取得該次要版本的最新修補版，不會沿用 runner 工具快取裡較舊的修補版，否則 `govulncheck` 會回報已在新修補版修正的標準函式庫弱點（例如 GO-2026-6859）。這一步需要連得到 Go 的版本清單。
+`actions/setup-python` 在 macOS 上會固定把工具目錄指到 `/Users/runner/hostedtoolcache`（上游 `v7.1.0` 仍是如此），自架 runner 沒有 root 權限建立該目錄而失敗，因此工作流程改用 `astral-sh/setup-uv` 取得 `uv`，以 `uvx semgrep==1.186.0` 執行 Semgrep，不需要預先在這台 Mac 安裝 Python 或 pip 套件。Go 與前端版本分別由 `actions/setup-go`（讀 `go.mod`）與 `actions/setup-node` 提供；三處 `setup-go` 都設了 `check-latest: true`，會取得該次要版本的最新修補版，不會沿用 runner 工具快取裡較舊的修補版，否則 `govulncheck` 會回報已在新修補版修正的標準函式庫弱點（例如 GO-2026-6859）。這一步需要連得到 Go 的版本清單。
 
-CI、安全性掃描與發版共用固定的 uv `0.13.6`，與最近成功驗證的版本一致。不要省略版本或改為 `latest`：解析最新版會在檢查工具快取前下載版本清單，清單連線失敗時連已快取的工具都無法使用。固定完整版本可直接重用對應的工具快取；全新 runner 或快取清空後仍需要正常的 HTTPS 下載連線與可信任的憑證，不可關閉 TLS 或下載檔案的校驗驗證。
+CI、安全性掃描與發版共用固定的 uv `0.13.9`（與 `.github/workflows/security.yml` 的 `version` 釘版同步，升版時兩處一起更新；以 CI 驗證通過的版本為準）。不要省略版本或改為 `latest`：解析最新版會在檢查工具快取前下載版本清單，清單連線失敗時連已快取的工具都無法使用。固定完整版本可直接重用對應的工具快取；全新 runner 或快取清空後仍需要正常的 HTTPS 下載連線與可信任的憑證，不可關閉 TLS 或下載檔案的校驗驗證。
 
 服務是由最小環境啟動，工作需要的工具必須位於 runner 目錄 `.path` 檔案所列的 `PATH` 中（`gh`、`docker`、`git` 等；Homebrew 的 `/opt/homebrew/bin` 與 Docker CLI 所在的 `~/.docker/bin` 都不在預設 `PATH`）。修改 `.path` 或 `.env` 後要 `./svc.sh stop && ./svc.sh start` 才會生效。`gh` 由工作流程提供的 `GH_TOKEN` 認證，不需要在 runner 上登入。
 

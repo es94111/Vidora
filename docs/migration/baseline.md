@@ -170,7 +170,7 @@ PR-11b B1 同樣不改動 Python 行為，新增 `tests/test_go_pricing.py` 的 
 `.github/workflows/ci.yml` 的 `tests` job（self-hosted macOS ARM64，20 分鐘上限）：
 
 1. `actions/checkout`（`persist-credentials: false`）
-2. `astral-sh/setup-uv`（當時固定 0.13.6；現為 0.13.9）→ `uv venv --clear --seed --python 3.12`
+2. `astral-sh/setup-uv`（當時固定 0.13.6；現為 0.13.9，見 `.github/workflows/security.yml`）→ `uv venv --clear --seed --python 3.12`
 3. `actions/setup-node`（Node 24）
 4. `python -m pip install --only-binary=sqlcipher3 -r requirements.txt -r requirements-mcp.txt`
 5. `python -m vidora.cipher_check`
