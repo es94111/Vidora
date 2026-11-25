@@ -155,6 +155,24 @@ func NetworkEndpoints(container map[string]any) (map[string]map[string]any, erro
 	return endpoints, nil
 }
 
+// PrimaryNetwork resolves which network owns HostConfig.NetworkMode for the
+// create payload. The mode may name the network or carry its ID; only the
+// NetworkSettings entry records the NetworkID to match. Returns "" when the
+// mode names no attached network (host/none or an already-disconnected entry).
+func PrimaryNetwork(container map[string]any, endpoints map[string]map[string]any) string {
+	mode := asString(asMap(container["HostConfig"])["NetworkMode"])
+	if _, found := endpoints[mode]; found {
+		return mode
+	}
+	networks := asMap(asMap(container["NetworkSettings"])["Networks"])
+	for name, raw := range networks {
+		if _, present := endpoints[name]; present && asString(asMap(raw)["NetworkID"]) == mode {
+			return name
+		}
+	}
+	return ""
+}
+
 // TargetFingerprint hashes the confidential container configuration instead of
 // persisting it.
 func TargetFingerprint(container map[string]any) (string, error) {

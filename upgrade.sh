@@ -155,9 +155,9 @@ image_field() {
 }
 
 # shellcheck disable=SC2016 # Go template 的欄位名不做 shell 展開
-for field in Cmd Entrypoint User WorkingDir Healthcheck; do
-  if [ "$(inspect "{{json .Config.$field}}")" != "$(image_field "{{json .Config.$field}}")" ]; then
-    reject_unsupported "容器覆寫了 $field，重建會還原成映像預設值"
+for field in Cmd Entrypoint User WorkingDir Healthcheck StopSignal Shell; do
+  if [ "$(inspect "{{json .Config.$field}}" 2>/dev/null || true)" != "$(image_field "{{json .Config.$field}}" 2>/dev/null || true)" ]; then
+    reject_unsupported "容器覆寫了 ${field}，重建會還原成映像預設值"
   fi
 done
 
@@ -172,12 +172,12 @@ for field in Devices CapAdd CapDrop Sysctls Tmpfs; do
   value="$(inspect "{{json .HostConfig.$field}}")"
   case "$value" in
     null | '[]' | '{}') ;;
-    *) reject_unsupported "容器設定了 $field（${value}），重建不會保留" ;;
+    *) reject_unsupported "容器設定了 ${field}（${value}），重建不會保留" ;;
   esac
 done
 for flag in Privileged ReadonlyRootfs; do
   [ "$(inspect "{{.HostConfig.$flag}}")" = "false" ] ||
-    reject_unsupported "容器啟用了 $flag，重建不會保留"
+    reject_unsupported "容器啟用了 ${flag}，重建不會保留"
 done
 
 LOG_CONFIG="$(inspect '{{json .HostConfig.LogConfig}}')"
@@ -185,6 +185,61 @@ case "$LOG_CONFIG" in
   '{"Type":"","Config":{}}' | '{"Type":"json-file","Config":{}}' | '{"Type":"local","Config":{}}') ;;
   *) reject_unsupported "容器日誌設定不是標準形態：${LOG_CONFIG}" ;;
 esac
+
+# 資源限制、SecurityOpt、ulimit、DNS、命名空間等其餘重建會還原成預設值的
+# HostConfig 欄位：一律拒絕，不猜測（與 internal/updater 保留的欄位集合對齊）。
+# 欄位在新版引擎被移除時 inspect 查無此鍵（＝無法被覆寫），視為預設值。
+# shellcheck disable=SC2016 # Go template 的欄位名不做 shell 展開
+for field in Dns DnsOptions DnsSearch GroupAdd SecurityOpt Ulimits \
+  BlkioWeightDevice BlkioDeviceReadBps BlkioDeviceReadIOps BlkioDeviceWriteBps BlkioDeviceWriteIOps \
+  DeviceCgroupRules DeviceRequests; do
+  value="$(inspect "{{json .HostConfig.$field}}" 2>/dev/null || true)"
+  case "$value" in
+    '' | null | '[]') ;;
+    *) reject_unsupported "容器設定了 ${field}（${value}），重建不會保留" ;;
+  esac
+done
+# shellcheck disable=SC2016 # Go template 的欄位名不做 shell 展開
+for field in VolumeDriver StorageOpt Cgroup CgroupParent CpusetCpus CpusetMems \
+  IpcMode PidMode UTSMode UsernsMode Runtime Isolation CgroupnsMode; do
+  value="$(inspect "{{json .HostConfig.$field}}" 2>/dev/null || true)"
+  case "$value" in
+    '' | '""' | null | '{}' | '"default"' | '"runc"' | '"private"') ;;
+    *) reject_unsupported "容器設定了 ${field}（${value}），重建不會保留" ;;
+  esac
+done
+# shellcheck disable=SC2016 # Go template 的欄位名不做 shell 展開
+for field in NanoCpus CpuShares Memory MemorySwap MemoryReservation MemorySwappiness \
+  KernelMemory KernelMemoryTCP CpuPeriod CpuQuota CpuRealtimePeriod CpuRealtimeRuntime \
+  CpuCount CpuPercent BlkioWeight IOMaximumIOps IOMaximumBandwidth OomKillDisable \
+  PidsLimit OomScoreAdj Init PublishAllPorts; do
+  value="$(inspect "{{json .HostConfig.$field}}" 2>/dev/null || true)"
+  case "$value" in
+    '' | 0 | false | null | -1) ;;
+    *) reject_unsupported "容器設定了 ${field}（${value}），重建不會保留" ;;
+  esac
+done
+value="$(inspect '{{json .HostConfig.ShmSize}}' 2>/dev/null || true)"
+case "$value" in
+  '' | 0 | 67108864) ;; # 引擎預設 64MiB
+  *) reject_unsupported "容器設定了 ShmSize（${value}），重建不會保留" ;;
+esac
+value="$(inspect '{{json .HostConfig.ConsoleSize}}' 2>/dev/null || true)"
+case "$value" in
+  '' | null | '[0,0]') ;;
+  *) reject_unsupported "容器設定了 ConsoleSize（${value}），重建不會保留" ;;
+esac
+# shellcheck disable=SC2016 # Go template 的欄位名不做 shell 展開
+for field in Domainname MacAddress NetworkDisabled Tty OpenStdin ArgsEscaped; do
+  value="$(inspect "{{json .Config.$field}}" 2>/dev/null || true)"
+  case "$value" in
+    '' | '""' | false | null) ;;
+    *) reject_unsupported "容器覆寫了 ${field}（${value}），重建會還原成映像預設值" ;;
+  esac
+done
+# AttachStdin／AttachStdout／AttachStderr／StdinOnce 是 client attach 管線欄位
+# （docker run -d 與 docker create 的預設值就不同），不影響服務行為，
+# 兩種值都接受，避免腳本建立的容器在下次升級被自己的驗證擋下。
 
 # ---- 映像檢查：同 repository、同平台；先下載，舊容器持續服務 ----
 

@@ -749,7 +749,7 @@ func (u *Updater) update(expectedImageID string) error {
 			}
 		}
 	}
-	if err := u.performUpdate(transaction, specification, endpoints, checked, stopTimeout); err != nil {
+	if err := u.performUpdate(transaction, specification, endpoints, PrimaryNetwork(container, endpoints), checked, stopTimeout); err != nil {
 		u.restorePrevious()
 		return nil
 	}
@@ -770,7 +770,7 @@ func endpointsMap(endpoints map[string]map[string]any) map[string]any {
 // old container keeps serving: Docker only reserves a published port when a
 // container starts, so the same port specification does not collide yet. Any
 // failure before the stop below leaves the running service untouched.
-func (u *Updater) performUpdate(transaction, specification map[string]any, endpoints map[string]map[string]any, checked map[string]any, stopTimeout int) error {
+func (u *Updater) performUpdate(transaction, specification map[string]any, endpoints map[string]map[string]any, primary string, checked map[string]any, stopTimeout int) error {
 	oldID := asString(transaction["old_id"])
 	names := sortedKeys(endpoints)
 	// Endpoint settings for the primary network ride along in the create
@@ -780,12 +780,8 @@ func (u *Updater) performUpdate(transaction, specification map[string]any, endpo
 	// ConnectNetwork after the old container detached — and only networks
 	// without a pending (NetworkMode) endpoint may be connected that way, or
 	// the engine silently drops their IPAMConfig/Aliases.
-	primary := asString(asMap(specification["HostConfig"])["NetworkMode"])
-	if _, found := endpoints[primary]; !found {
-		primary = ""
-		if len(names) > 0 {
-			primary = names[0]
-		}
+	if primary == "" && len(names) > 0 {
+		primary = names[0]
 	}
 	if primary != "" {
 		specification["NetworkingConfig"] = map[string]any{

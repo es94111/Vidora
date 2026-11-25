@@ -289,3 +289,32 @@ func TestFromLookupDistinguishesEmptyFromUnset(t *testing.T) {
 		t.Fatal("explicitly empty port must be rejected")
 	}
 }
+
+// TestPrimaryNetwork pins the create-payload network resolution: NetworkMode
+// may name the network or carry its ID, and only the NetworkSettings entry
+// records the NetworkID to match. A mode naming no attached network resolves
+// to "" and the caller falls back to the endpoint list.
+func TestPrimaryNetwork(t *testing.T) {
+	container := crossContainer()
+	networks := asMap(asMap(container["NetworkSettings"])["Networks"])
+	networks["beta"] = map[string]any{"NetworkID": "net-beta"}
+	endpoints, err := NetworkEndpoints(container)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, testCase := range []struct {
+		mode string
+		want string
+	}{
+		{"bridge", "bridge"}, // name form
+		{"net-beta", "beta"}, // network-ID form must resolve via NetworkID
+		{"beta", "beta"},     // second network by name
+		{"net-unknown", ""},  // detached/unknown mode resolves to nothing
+		{"", ""},
+	} {
+		asMap(container["HostConfig"])["NetworkMode"] = testCase.mode
+		if got := PrimaryNetwork(container, endpoints); got != testCase.want {
+			t.Errorf("PrimaryNetwork(mode %q) = %q, want %q", testCase.mode, got, testCase.want)
+		}
+	}
+}
