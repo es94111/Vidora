@@ -19,6 +19,7 @@ import (
 	"github.com/es94111/vidora/internal/auth"
 	"github.com/es94111/vidora/internal/db"
 	"github.com/es94111/vidora/internal/jobs"
+	"github.com/es94111/vidora/internal/logging"
 	"github.com/es94111/vidora/internal/push"
 	"github.com/es94111/vidora/internal/store"
 	"github.com/es94111/vidora/internal/transport"
@@ -137,7 +138,7 @@ func newMobileFixture(t *testing.T, withPush bool, managerOptions ...auth.Manage
 			Token:         "https://accounts.example/token",
 			UserInfo:      "https://accounts.example/userinfo",
 		}))
-	pool := jobs.NewService(database, 1, 30, 0.05, func(string) {})
+	pool := jobs.NewService(database, 1, 30, 0.05, func(logging.Level, string, ...any) {})
 	sender := &recordingSender{}
 	options := Options{
 		StaticDir:   static,

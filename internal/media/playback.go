@@ -16,6 +16,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/es94111/vidora/internal/logging"
 )
 
 // Playback constants. The copy is an H.264/AAC MP4 because every browser and
@@ -70,6 +72,11 @@ type PlaybackCache struct {
 	// It reports whether a video row was marked; when one was, no copy is
 	// made. nil keeps encoding such files like any other.
 	OnDirectSource func(key string) (bool, error)
+
+	// Logf receives operator-facing diagnostics with their level (e.g. an
+	// ffmpeg stderr tail when an encode fails) for the process log. Nil logs
+	// nothing.
+	Logf logging.Sink
 }
 
 func NewPlaybackCache(originals Storage, root string) *PlaybackCache {
@@ -334,14 +341,17 @@ func (c *PlaybackCache) encode(sourceID, key string, background bool) (err error
 
 	output := filepath.Join(workDir, "output"+PlaybackExtension)
 	plan := planPlayback(info, probeErr == nil)
-	runErr := c.transcode(sourceID, binary, source, output, plan, background, info.Duration)
+	tail, runErr := c.transcode(sourceID, binary, source, output, plan, background, info.Duration)
 	if runErr != nil && plan.remuxes() {
 		// A stream that would not move into MP4 as it is (odd timestamps, a
-		// broken bitstream) usually still decodes, so encode everything.
+		// broken bitstream) usually still decodes, so encode everything. The
+		// failed remux is a handled path: one Warn line, never an error.
+		logging.Emit(c.Logf, logging.LevelWarn, "ffmpeg 轉封裝失敗，改為完整轉檔（%s）%s", sourceID, logging.TailNote(tail))
 		_ = os.Remove(output)
-		runErr = c.transcode(sourceID, binary, source, output, playbackPlan{}, background, info.Duration)
+		tail, runErr = c.transcode(sourceID, binary, source, output, playbackPlan{}, background, info.Duration)
 	}
 	if runErr != nil {
+		logging.Emit(c.Logf, logging.LevelError, "ffmpeg 轉檔失敗（%s）%s", sourceID, logging.TailNote(tail))
 		return c.fail(sourceID, runErr)
 	}
 	if err := os.Rename(output, c.path(sourceID)); err != nil {
@@ -353,21 +363,25 @@ func (c *PlaybackCache) encode(sourceID, key string, background bool) (err error
 	return nil
 }
 
-// transcode runs one ffmpeg pass and checks that it wrote an MP4.
-func (c *PlaybackCache) transcode(sourceID, binary, source, output string, plan playbackPlan, background bool, duration float64) error {
+// transcode runs one ffmpeg pass and checks that it wrote an MP4. It returns
+// ffmpeg's stderr tail alongside the error so the caller logs it at the
+// severity the situation deserves; the error itself keeps its fixed wording
+// and never carries tool output.
+func (c *PlaybackCache) transcode(sourceID, binary, source, output string, plan playbackPlan, background bool, duration float64) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), PlaybackTimeout(duration))
 	defer cancel()
 	command := exec.CommandContext(ctx, binary, playbackArgs(source, output, plan, background)...)
-	command.Stderr = nil
+	stderr := logging.NewTailBuffer(logging.MaxCaptureBytes)
+	command.Stderr = stderr
 	stdout, err := command.StdoutPipe()
 	if err != nil {
-		return err
+		return "", err
 	}
 	// 註冊進行中的程序，Close 才能真正中止轉檔（map 未接線時 Kill 迴圈是
 	// 死碼，關閉只能乾等 ffmpeg 自己逾時）。註冊與 closed 檢查必須同屬
 	// 一個臨界區：否則程序可能在 Close 的 Kill 掃描之後才啟動，永遠漏殺。
 	if err := command.Start(); err != nil {
-		return err
+		return "", err
 	}
 	c.state.mu.Lock()
 	if c.state.closed {
@@ -375,7 +389,7 @@ func (c *PlaybackCache) transcode(sourceID, binary, source, output string, plan 
 		_ = command.Process.Kill()
 		_, _ = io.Copy(io.Discard, stdout)
 		_ = command.Wait()
-		return fmt.Errorf("%w: cache closed", ErrEncodedUnavailable)
+		return "", fmt.Errorf("%w: cache closed", ErrEncodedUnavailable)
 	}
 	c.state.processes[sourceID] = command.Process
 	c.progress[sourceID] = 0
@@ -386,9 +400,12 @@ func (c *PlaybackCache) transcode(sourceID, binary, source, output string, plan 
 	delete(c.state.processes, sourceID)
 	c.state.mu.Unlock()
 	if runErr != nil {
-		return runErr
+		return stderr.Tail(logging.MaxTailRunes), runErr
 	}
-	return ValidateMP4(output)
+	if err := ValidateMP4(output); err != nil {
+		return stderr.Tail(logging.MaxTailRunes), err
+	}
+	return "", nil
 }
 
 // followProgress reads ffmpeg's -progress stream until the process closes it.

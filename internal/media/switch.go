@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/es94111/vidora/internal/logging"
 	"github.com/es94111/vidora/internal/store"
 )
 
@@ -24,6 +25,9 @@ type Switcher struct {
 	// OnSwitched receives the updated video row once the record points at the
 	// new file, so its playback copy can start right away. nil skips it.
 	OnSwitched func(video map[string]any)
+	// Logf receives operator-facing diagnostics with their level for the
+	// process log. Nil logs nothing.
+	Logf logging.Sink
 }
 
 func (s *Switcher) webPlayable(ctx context.Context, path, filename string) bool {
@@ -101,6 +105,6 @@ func (s *Switcher) Switch(ctx context.Context, videoID, sourcePath, filename, me
 
 func (s *Switcher) discard(key string) {
 	if err := s.Storage.Delete(key); err != nil {
-		fmt.Fprintf(os.Stderr, "Unable to remove media object %s: %v\n", key, err)
+		logging.Emit(s.Logf, logging.LevelWarn, "Unable to remove media object %s: %v", key, err)
 	}
 }

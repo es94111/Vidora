@@ -85,7 +85,7 @@ func (s *Server) apiImportURLResolutions(w http.ResponseWriter, r *http.Request)
 	}
 	var resolutions []int
 	if err == nil {
-		resolutions, err = (&downloader.Fetcher{Guard: guard}).SourceResolutions(ctx, target)
+		resolutions, err = (&downloader.Fetcher{Guard: guard, Logf: s.downloadLogf}).SourceResolutions(ctx, target)
 	}
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		s.writeError(w, http.StatusGatewayTimeout, "讀取可下載的解析度逾時，請重試。")
@@ -166,7 +166,7 @@ func (s *Server) apiImportURL(w http.ResponseWriter, r *http.Request) {
 			s.writeError(w, http.StatusBadRequest, messageSingleResolution)
 			return
 		}
-		playlist, err := (&downloader.Fetcher{}).Playlist(ctx, safe)
+		playlist, err := (&downloader.Fetcher{Logf: s.downloadLogf}).Playlist(ctx, safe)
 		if err != nil {
 			s.writeImportFailure(w, err, "")
 			return

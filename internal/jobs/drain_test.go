@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/es94111/vidora/internal/logging"
 	"github.com/es94111/vidora/internal/store"
 )
 
@@ -42,7 +43,7 @@ func TestDrainStopsNewClaimsAndLetsRunningFinish(t *testing.T) {
 	secondID, _ := second["id"].(string)
 	kind, _ := second["kind"].(string)
 
-	service := NewService(records, 2, 30, 0.05, func(string) {})
+	service := NewService(records, 2, 30, 0.05, func(logging.Level, string, ...any) {})
 	service.SetName("drain")
 	started := make(chan struct{}, 1)
 	release := make(chan struct{})

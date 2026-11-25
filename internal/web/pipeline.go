@@ -22,6 +22,7 @@ import (
 	"github.com/es94111/vidora/internal/corrections"
 	"github.com/es94111/vidora/internal/downloader"
 	"github.com/es94111/vidora/internal/jobs"
+	"github.com/es94111/vidora/internal/logging"
 	"github.com/es94111/vidora/internal/media"
 	"github.com/es94111/vidora/internal/speech"
 	"github.com/es94111/vidora/internal/store"
@@ -355,6 +356,7 @@ func (s *Server) jobStepDownload(ctx context.Context, job *jobs.Context) error {
 	fetcher := &downloader.Fetcher{
 		Guard: s.importGuard(),
 		Check: job.Check,
+		Logf:  s.downloadLogf,
 		ProbeDimensions: func(ctx context.Context, path string) (int, int, error) {
 			info, err := media.ProbeSource(ctx, path)
 			return info.Width, info.Height, err
@@ -1844,11 +1846,24 @@ func truthyValue(value any) bool {
 	return numberOf(value) != 0
 }
 
+// downloadLogf is the level adapter between Fetcher's failure-only Logf (no
+// level parameter) and the server's levelled logger: extractor runs only log
+// failures, so every diagnostic is an error. Operator-facing only and already
+// redacted by the global slog mask.
+func (s *Server) downloadLogf(format string, args ...any) {
+	s.logger.Error(fmt.Sprintf(format, args...))
+}
+
 // mediaSwitcher is the storage-plus-record pair every media replacement needs.
 // Every replacement — upload, URL import, refetch and subtitled copies — also
 // starts the MP4 playback copy of a file that cannot play as it is.
 func (s *Server) mediaSwitcher() *media.Switcher {
-	return &media.Switcher{Storage: s.mediaStorage(), Store: s.store, OnSwitched: s.preparePlaybackCopy}
+	return &media.Switcher{
+		Storage:    s.mediaStorage(),
+		Store:      s.store,
+		OnSwitched: s.preparePlaybackCopy,
+		Logf:       logging.Forward(s.logger),
+	}
 }
 
 // preparePlaybackCopy starts the MP4 copy of a newly stored file in the
