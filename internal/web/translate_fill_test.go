@@ -31,6 +31,7 @@ type translationStub struct {
 	onCall     func(call int)
 	answers    map[string]string
 	mined      string
+	renderings string
 	fixes      map[string]string
 	breakUnify bool
 }
@@ -60,7 +61,8 @@ func newTranslationStub(t *testing.T) (*translationStub, *httptest.Server) {
 			hasFix = true
 			_ = json.Unmarshal([]byte(prompt[index+len("待修正片段：\n"):]), &fixItems)
 		}
-		mine := strings.Contains(prompt, "待檢查片段：\n")
+		extract := strings.Contains(prompt, "待檢查片段：\n")
+		mine := strings.Contains(prompt, "譯法清單：\n")
 		stub.mu.Lock()
 		stub.calls++
 		call := stub.calls
@@ -82,6 +84,11 @@ func newTranslationStub(t *testing.T) (*translationStub, *httptest.Server) {
 			if content == "" {
 				content = `{"terms":[]}`
 			}
+		case extract:
+			content = stub.renderings
+			if content == "" {
+				content = `{"renderings":[]}`
+			}
 		default:
 			entries := []map[string]any{}
 			for _, item := range items {
@@ -99,7 +106,7 @@ func newTranslationStub(t *testing.T) (*translationStub, *httptest.Server) {
 			encoded, _ := json.Marshal(map[string]any{"translations": entries})
 			content = string(encoded)
 		}
-		if stub.breakUnify && (hasFix || mine) {
+		if stub.breakUnify && (hasFix || mine || extract) {
 			content = "not json"
 		}
 		stub.mu.Unlock()

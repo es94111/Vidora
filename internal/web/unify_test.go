@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/es94111/vidora/internal/jobs"
 	"github.com/es94111/vidora/internal/store"
 )
 
@@ -198,6 +199,8 @@ func TestTranslateJobAutoUnifiesWithGlossary(t *testing.T) {
 		"Another benchmark": "另一個基準",
 	}
 	stub.mined = `{"terms":[{"source":"benchmark","variants":["測試","基準"],"unified":"基準"}]}`
+	stub.renderings = `{"renderings":[{"source":"benchmark","rendering":"測試"},` +
+		`{"source":"benchmark","rendering":"基準"}]}`
 	stub.fixes = map[string]string{"跑一個測試": "跑一個基準"}
 	fixture := newTranslateJobFixture(t, plainSegments("Run a benchmark", "Another benchmark"))
 	fixture.useChat(chat)
@@ -223,7 +226,7 @@ func TestTranslateJobAutoUnifiesWithGlossary(t *testing.T) {
 	stub.mu.Unlock()
 	sawGlossary := false
 	for _, prompt := range prompts {
-		if strings.Contains(prompt, "術語表：\n- benchmark → 基準\n- GPT → GPT\n") {
+		if strings.Contains(prompt, "術語表：\n- benchmark → 基準\n以下術語保留原文拼法，不要翻譯：GPT\n") {
 			sawGlossary = true
 		}
 	}
@@ -293,5 +296,139 @@ func TestAutoUnifyFailureWarnsWhileStandaloneFails(t *testing.T) {
 	finished, _ = standalone.run("unify_terms", nil, standalone.server.runVideoJob)
 	if textValue(finished["status"]) != "failed" {
 		t.Fatalf("standalone job = %v, want failed", finished)
+	}
+}
+
+// A transcription whose translate step was skipped (no chat AI) has nothing
+// to unify: the step skips cleanly instead of warning about a retry.
+func TestUnifyStepSkipsWhenTranslationWasSkipped(t *testing.T) {
+	fixture := newTranslateJobFixture(t, translatedRows(
+		map[string]any{"id": 1, "start_ms": 0, "end_ms": 1000,
+			"source_text": "one", "translated_text": "一個"},
+	))
+	finished, logs := fixture.run("transcribe", nil, func(ctx context.Context, job *jobs.Context) error {
+		if _, err := job.SaveCheckpoint(ctx, map[string]any{
+			"translate": true, "translate_skipped": "no_chat_provider",
+		}); err != nil {
+			return err
+		}
+		return fixture.server.jobStepUnifyTerms(ctx, job)
+	})
+	if textValue(finished["status"]) != "completed" {
+		t.Fatalf("job: %v (%v)", finished["error"], logs)
+	}
+	checkpoint, _ := finished["checkpoint"].(map[string]any)
+	if checkpoint["unify_skipped"] != "no_chat_provider" {
+		t.Fatalf("checkpoint = %v", checkpoint)
+	}
+	if containsMessage(logs, "自動統一譯法未完成") {
+		t.Fatalf("false-alarm warning: %v", logs)
+	}
+}
+
+// A word-aligned fragment cue keeps its source word ranges: the rewritten text
+// can no longer split at the old cuts, but the word correspondence survives
+// on the replacement cue (README: 保留來源片段與字詞範圍的對應).
+func TestUnifyTermsKeepsWordRangesOnReplacedCue(t *testing.T) {
+	chat := newUnifyStub(t, "", map[string]string{"舊的片段譯文": "統一後的片段譯文"})
+	rows := translatedRows(
+		map[string]any{"id": 1, "start_ms": 0, "end_ms": 2000,
+			"source_text": "two words here", "translated_text": "舊的片段譯文"},
+	)
+	fixture := newTranslateJobFixture(t, rows)
+	startA, endA := int64(0), int64(1000)
+	startB, endB := int64(1000), int64(2000)
+	_, err := fixture.server.store.ReplaceSegments(context.Background(), fixture.videoID,
+		translatedRows(rows[0]), &fixture.owner, []store.TranslationCueInput{
+			{StartMs: &startA, EndMs: &endA, Text: "舊的",
+				SourceSegmentIDs: []string{"1"},
+				SourceWordRanges: []any{map[string]any{"segment_id": "1", "word_start": 0, "word_end": 0}}},
+			{StartMs: &startB, EndMs: &endB, Text: "片段譯文",
+				SourceSegmentIDs: []string{"1"},
+				SourceWordRanges: []any{map[string]any{"segment_id": "1", "word_start": 1, "word_end": 2}}},
+		})
+	if err != nil {
+		t.Fatalf("replace with fragment cues: %v", err)
+	}
+	fixture.useChat(chat)
+	finished, logs := fixture.run("unify_terms", nil, fixture.server.runVideoJob)
+	if textValue(finished["status"]) != "completed" {
+		t.Fatalf("job: %v (%v)", finished["error"], logs)
+	}
+	cues, err := fixture.server.store.ListTranslationCues(context.Background(), fixture.videoID, &fixture.owner)
+	if err != nil {
+		t.Fatalf("list cues: %v", err)
+	}
+	if len(cues) != 1 || textValue(cues[0]["text"]) != "統一後的片段譯文" {
+		t.Fatalf("cues = %v", cues)
+	}
+	ranges, _ := cues[0]["source_word_ranges"].([]any)
+	if len(ranges) != 2 {
+		t.Fatalf("source_word_ranges = %v, want both fragment ranges kept in order", ranges)
+	}
+	first, _ := ranges[0].(map[string]any)
+	second, _ := ranges[1].(map[string]any)
+	if numberOf(first["word_start"]) != 0 || numberOf(first["word_end"]) != 0 ||
+		numberOf(second["word_start"]) != 1 || numberOf(second["word_end"]) != 2 {
+		t.Fatalf("ranges = %v, want word ranges of [0 0] then [1 2]", ranges)
+	}
+}
+
+// A merged word-aligned cue (MergeTranslationCues layout) is ONE unit: its
+// text is rewritten once, its concatenated word ranges ride along, and every
+// member segment mirrors the new text like refreshSegmentTranslationText.
+func TestUnifyTermsRewritesMergedCueAsOneUnit(t *testing.T) {
+	chat := newUnifyStub(t, "", map[string]string{"合併的舊譯文": "統一後的合併譯文"})
+	rows := translatedRows(
+		map[string]any{"id": 1, "start_ms": 0, "end_ms": 1000,
+			"source_text": "first half", "translated_text": "合併的舊譯文"},
+		map[string]any{"id": 2, "start_ms": 1000, "end_ms": 2000,
+			"source_text": "second half", "translated_text": "合併的舊譯文"},
+	)
+	fixture := newTranslateJobFixture(t, rows)
+	start, end := int64(0), int64(2000)
+	_, err := fixture.server.store.ReplaceSegments(context.Background(), fixture.videoID,
+		translatedRows(rows[0], rows[1]), &fixture.owner, []store.TranslationCueInput{{
+			StartMs: &start, EndMs: &end, Text: "合併的舊譯文",
+			SourceSegmentIDs: []string{"1", "2"},
+			SourceWordRanges: []any{
+				map[string]any{"segment_id": "1", "word_start": 0, "word_end": 1},
+				map[string]any{"segment_id": "2", "word_start": 0, "word_end": 1},
+			},
+		}})
+	if err != nil {
+		t.Fatalf("replace with merged cue: %v", err)
+	}
+	fixture.useChat(chat)
+	finished, logs := fixture.run("unify_terms", nil, fixture.server.runVideoJob)
+	if textValue(finished["status"]) != "completed" {
+		t.Fatalf("job: %v (%v)", finished["error"], logs)
+	}
+	if logs != nil && containsMessage(logs, "已統一 2 段") {
+		t.Fatalf("the merged cue must be one unit, not one per member: %v", logs)
+	}
+	cues, err := fixture.server.store.ListTranslationCues(context.Background(), fixture.videoID, &fixture.owner)
+	if err != nil {
+		t.Fatalf("list cues: %v", err)
+	}
+	if len(cues) != 1 || textValue(cues[0]["text"]) != "統一後的合併譯文" {
+		t.Fatalf("cues = %v", cues)
+	}
+	ids, _ := cues[0]["source_segment_ids"].([]any)
+	ranges, _ := cues[0]["source_word_ranges"].([]any)
+	if len(ids) != 2 || len(ranges) != 2 {
+		t.Fatalf("merged shape lost: ids=%v ranges=%v", ids, ranges)
+	}
+	segments, err := fixture.server.store.ListSegments(context.Background(), fixture.videoID, &fixture.owner)
+	if err != nil {
+		t.Fatalf("list segments: %v", err)
+	}
+	for _, segment := range segments {
+		if textValue(segment["translated_text"]) != "統一後的合併譯文" {
+			t.Fatalf("member texts = %v, want every member to mirror the merged text", segments)
+		}
+	}
+	if !containsMessage(logs, "已統一 1 段譯文的譯法") {
+		t.Fatalf("missing summary: %v", logs)
 	}
 }

@@ -4010,7 +4010,7 @@ paths:
     post:
       operationId: createVideoJob
       summary: 建立影片工作
-      description: 為影片排入處理工作（202）。`translate` 工作可帶 `scope`：`all`（預設，重新翻譯全部字幕，翻譯後自動執行統一譯法整理）或 `missing`（只翻譯缺譯文的字幕、保留既有譯文，不自動整理）；其他值回應 400。`transcribe`／`pipeline` 工作在翻譯後也會自動執行統一譯法整理，翻譯與整理皆採用帳號與影片術語庫。`unify_terms` 工作會檢查全片譯文的譯法一致性（含術語表），只修正同一詞彙譯法不一致之處，以一次字幕修訂寫回；舊譯文存為字幕修訂版本。
+      description: 為影片排入處理工作（202）。`translate` 工作可帶 `scope`：`all`（預設，重新翻譯全部字幕，翻譯後自動執行統一譯法整理）或 `missing`（只翻譯缺譯文的字幕、保留既有譯文，不自動整理）；其他值回應 400。`transcribe`／`pipeline` 工作在翻譯後也會自動執行統一譯法整理，翻譯與整理皆採用帳號與影片術語表。`unify_terms` 工作會檢查全片譯文的譯法一致性（含術語表），只修正同一詞彙譯法不一致之處，以一次字幕修訂寫回；舊譯文存為字幕修訂版本。
       tags: [jobs]
       x-vidora-auth-level: session
       parameters:
@@ -4066,7 +4066,7 @@ paths:
     post:
       operationId: askAboutVideo
       summary: AI 提問
-      description: 針對影片內容提問並取得回答（含來源與建議）。問題的上下文包含該影片個人對話中所有先前的提問與回答。
+      description: 針對影片內容提問並取得回答（含來源與建議）。問題的上下文會帶入該影片個人對話中所有先前的提問與回答；模型視窗不足時才會最舊優先裁剪對話。
       tags: [ai]
       x-vidora-auth-level: session
       parameters:

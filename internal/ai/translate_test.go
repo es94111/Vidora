@@ -2,6 +2,7 @@ package ai_test
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/es94111/vidora/internal/ai"
@@ -236,10 +237,31 @@ func TestTranslateTitleGlossary(t *testing.T) {
 	want := "把下面的影片標題翻譯成自然、精簡的台灣繁體中文。" +
 		"保留人名、品牌、產品名、程式碼、專有名詞與數字；不要加引號、說明或原始標題。" +
 		"只回傳翻譯後的一行標題。\n" +
-		"依術語表統一用詞；術語表中原文與譯名相同的術語保留原文拼法。\n" +
-		"術語表：\n- AI → 人工智慧\n- GPT → GPT\n" +
+		"術語表：\n- AI → 人工智慧\n以下術語保留原文拼法，不要翻譯：GPT\n" +
 		"標題：" + title
 	if withGlossary != want {
 		t.Fatalf("glossary prompt differs\nwant: %q\n got: %q", want, withGlossary)
+	}
+}
+
+// Only the exact self-map an empty-target CSV row imports as means 保留原文;
+// a pair that differs even just in case prescribes the target spelling.
+func TestGlossaryDictionarySelfMapIsExact(t *testing.T) {
+	userPrompt := ""
+	complete := func(messages []ai.Message, jsonMode bool) (string, error) {
+		content, _ := messages[1].Content.(string)
+		userPrompt = content
+		return "顯示卡新聞", nil
+	}
+	_, err := ai.TranslateTitle(complete, "GPU news", ai.GlossaryTerms([]any{
+		map[string]any{"source": "gpu", "target": "GPU"},
+		map[string]any{"source": "GPT", "target": "GPT"},
+	}))
+	if err != nil {
+		t.Fatalf("TranslateTitle failed: %v", err)
+	}
+	want := "術語表：\n- gpu → GPU\n以下術語保留原文拼法，不要翻譯：GPT\n"
+	if !strings.Contains(userPrompt, want) {
+		t.Fatalf("glossary block differs:\n%s", userPrompt)
 	}
 }

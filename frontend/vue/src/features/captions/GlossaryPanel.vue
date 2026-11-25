@@ -175,8 +175,9 @@ async function importLexiconCSV(event: Event): Promise<void> {
     merged.skipped += parseSkipped;
     captions.lexiconDraft = merged.entries;
     captions.lexiconDirty = true;
-    renderLexiconStatus(lexiconImportSummary(merged));
-    toast.show("success", lexiconImportSummary(merged));
+    const summary = lexiconImportSummary(merged);
+    renderLexiconStatus(summary);
+    toast.show("success", summary);
   } catch (cause) {
     toast.show("error", `${LEXICON_COPY.importFailed}${failureMessage(cause)}`);
   } finally {
@@ -483,7 +484,7 @@ defineExpose({
           multiple
           accept=".csv,text/csv"
           data-testid="lexicon-import-input"
-          aria-label="匯入術語庫 CSV"
+          :aria-label="LEXICON_COPY.importCsvAria"
           hidden
           @change="importLexiconCSV"
         >

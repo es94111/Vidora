@@ -86,6 +86,26 @@ function assistantWire(content: string, result: AskResponseInfo): Record<string,
   };
 }
 
+/**
+ * The frozen 8 MiB request cap (contract.md §1.1) bounds how much history one
+ * question may carry; when the conversation plus a captured frame would not
+ * fit, the OLDEST turns drop whole — the newest context always travels.
+ */
+export function askHistoryWithinBodyLimit(
+  turns: readonly Record<string, unknown>[],
+  budgetChars: number,
+): Record<string, unknown>[] {
+  let total = 0;
+  let start = turns.length;
+  while (start > 0) {
+    const size = JSON.stringify(turns[start - 1]).length;
+    if (total + size > budgetChars && start < turns.length) break;
+    total += size;
+    start -= 1;
+  }
+  return turns.slice(start);
+}
+
 /** A saved turn rendered like `addChatMessage` (app.ts:3593-3688). */
 function historyView(message: AskChatMessageInfo, id: string): AskMessageView {
   return {
@@ -510,8 +530,12 @@ export const useAskStore = defineStore("ask", () => {
         googleSearch: googleSearchNow,
         // The moment the context belongs to, not wherever playback reached.
         snapshotTimeMs: snapshotTimeValue,
-        // The whole saved conversation is context for follow-ups.
-        history: history.value.map((message) => message.wire),
+        // The whole saved conversation is context for follow-ups; the frozen
+        // request cap trims oldest-first only when the frame leaves no room.
+        history: askHistoryWithinBodyLimit(
+          history.value.map((message) => message.wire),
+          frameDataUrl ? 300_000 : 1_200_000,
+        ),
         generationId,
       };
       const result = await api().askVideo(forVideoId, request);

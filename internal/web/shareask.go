@@ -28,7 +28,9 @@ import (
 // shared transcript, nothing is written into the owner's chat, and the
 // question itself is recorded like every other Ask AI question.
 
-// shareAskBodyLimit is _body(limit=4MiB) for one question with its frame.
+// shareAskBodyLimit is _body(limit=4MiB) for one question with its frame —
+// the frozen per-request bound; the conversation rides inside it trimmed
+// oldest-first by the client, never by raising the cap.
 const shareAskBodyLimit int64 = 4 * 1024 * 1024
 
 // shareAskSystemPrompt is the fixed instruction a shared answer is generated

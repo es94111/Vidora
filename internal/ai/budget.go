@@ -28,8 +28,9 @@ const ReservedOutputTokens = 1500
 const MinUsefulTokens = 200
 
 // KeepOrder is the order parts are kept in. Web results are the least tied to
-// this video, so they are given up first.
-var KeepOrder = []string{"cues", "transcript", "summary", "history", "web"}
+// this video, so they are given up first; the conversation history outranks
+// the summary because follow-up questions depend on it.
+var KeepOrder = []string{"cues", "transcript", "history", "summary", "web"}
 
 // PartOrder is the order parts are given up in, the reverse of KeepOrder.
 var PartOrder = reversed(KeepOrder)

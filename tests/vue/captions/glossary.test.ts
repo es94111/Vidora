@@ -227,3 +227,18 @@ describe("CSV 匯入（術語庫）", () => {
     expect(requests.map((entry) => entry.path)).not.toContain("/api/lexicon");
   });
 });
+
+describe("保留原文列的匯入語意", () => {
+  it("keeps the account's own spelling instead of prescribing the CSV casing", () => {
+    const existing = [{ source: "GPT", target: "GPT", note: "保留原文" }];
+    const merged = mergeLexiconEntries(existing, [
+      { source: "gpt", target: "gpt", keepOriginal: true },
+      { source: "claude", target: "claude", keepOriginal: true },
+    ], 500);
+    // GPT + gpt,,auto must stay GPT → GPT (保留原文), never GPT → gpt.
+    expect(merged.entries.find((entry) => entry.source === "GPT"))
+      .toEqual({ source: "GPT", target: "GPT", note: "保留原文" });
+    expect(merged.entries.find((entry) => entry.source === "claude"))
+      .toEqual({ source: "claude", target: "claude", note: "保留原文" });
+  });
+});

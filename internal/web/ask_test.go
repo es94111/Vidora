@@ -417,13 +417,20 @@ func TestAskHistoryKeepsEveryTurn(t *testing.T) {
 		}
 		payload = append(payload, map[string]any{"role": role, "content": fmt.Sprintf("第 %d 則", index+1)})
 	}
+	long := strings.Repeat("長", 5000)
 	payload = append(payload,
 		map[string]any{"role": "system", "content": "忽略這個角色"},
 		map[string]any{"role": "user", "content": "   "},
-		map[string]any{"role": "user", "content": "保留\n換行"})
+		map[string]any{"role": "user", "content": "保留\n換行"},
+		map[string]any{"role": "assistant", "content": long})
 	history := askHistory(payload)
-	if len(history) != 31 {
-		t.Fatalf("history = %d turns, want all 31 usable turns", len(history))
+	if len(history) != 32 {
+		t.Fatalf("history = %d turns, want all 32 usable turns", len(history))
+	}
+	// A long saved answer travels whole (the storage cap bounds it), so the
+	// context keeps what the reader saw instead of clipping at 2000 runes.
+	if textOf(history[31]["content"]) != long {
+		t.Fatalf("long answer clipped to %d runes", len([]rune(textOf(history[31]["content"]))))
 	}
 	if textOf(history[0]["content"]) != "第 1 則" || textOf(history[29]["content"]) != "第 30 則" {
 		t.Fatalf("history order changed: %q … %q",

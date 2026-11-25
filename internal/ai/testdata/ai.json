@@ -309,8 +309,8 @@
    "keep_order": [
     "cues",
     "transcript",
-    "summary",
     "history",
+    "summary",
     "web"
    ],
    "min_useful_tokens": 200,
@@ -323,8 +323,8 @@
    },
    "part_order": [
     "web",
-    "history",
     "summary",
+    "history",
     "transcript",
     "cues"
    ],

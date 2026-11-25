@@ -33,20 +33,29 @@ func (s *Server) jobStepUnifyTerms(ctx context.Context, job *jobs.Context) error
 		}
 		return nil
 	}
-	at := progressOf
+	// The translate step was skipped entirely (no chat AI on a transcription):
+	// there is nothing new to unify, and warning about a retry that needs the
+	// same missing key would be a false alarm.
+	if skipped := textValue(job.Checkpoint["translate_skipped"]); skipped != "" {
+		if _, err := job.SaveCheckpoint(ctx, map[string]any{
+			"unify_terms": true, "unified_count": 0, "unify_skipped": skipped,
+		}); err != nil {
+			return err
+		}
+		return nil
+	}
+	progressFor := progressOf
 	if job.Kind != "unify_terms" {
 		// 併入翻譯工作時，進度條由該工作的進度窗口管理，這裡只發布訊息。
-		at = func(int) *int { return nil }
+		progressFor = func(int) *int { return nil }
 	}
-	return s.unifyTermsPass(ctx, job, at)
+	return s.unifyTermsPass(ctx, job, progressFor)
 }
 
 // unifyTermsPass runs the whole consistency pass and writes one subtitle
-// revision. at maps a pass percentage to the job progress the caller wants.
-func (s *Server) unifyTermsPass(ctx context.Context, job *jobs.Context, at func(int) *int) error {
-	if checkpointBool(job, "unify_terms") {
-		return nil
-	}
+// revision. progressFor maps a pass percentage to the job progress the caller
+// wants. The caller owns the unify_terms checkpoint guard.
+func (s *Server) unifyTermsPass(ctx context.Context, job *jobs.Context, progressFor func(int) *int) error {
 	provider, err := s.requireAI(ctx, "統一譯法")
 	if err != nil {
 		return err
@@ -69,14 +78,17 @@ func (s *Server) unifyTermsPass(ctx context.Context, job *jobs.Context, at func(
 	if err != nil {
 		return err
 	}
-	items := unifyItems(segments, cues)
-	if len(items) == 0 {
+	unifyNothing := func(message string) error {
 		if _, err := job.SaveCheckpoint(ctx, map[string]any{"unify_terms": true, "unified_count": 0}); err != nil {
 			return err
 		}
-		return report(ctx, job, "統一譯法", at(100), "沒有已翻譯的字幕可供統一。")
+		return report(ctx, job, "統一譯法", progressFor(100), message)
 	}
-	if err := report(ctx, job, "統一譯法", at(5),
+	items := unifyItems(segments, cues)
+	if len(items) == 0 {
+		return unifyNothing("沒有已翻譯的字幕可供統一。")
+	}
+	if err := report(ctx, job, "統一譯法", progressFor(5),
 		fmt.Sprintf("開始檢查 %d 段譯文的譯法一致性。", len(items))); err != nil {
 		return err
 	}
@@ -90,7 +102,7 @@ func (s *Server) unifyTermsPass(ctx context.Context, job *jobs.Context, at func(
 			if stage == "fix" {
 				label, low = "修正譯法", 45
 			}
-			return report(ctx, job, "統一譯法", at(low+40*done/total),
+			return report(ctx, job, "統一譯法", progressFor(low+40*done/total),
 				fmt.Sprintf("已完成第 %d／%d 批%s。", done, total, label))
 		})
 	if err != nil {
@@ -100,10 +112,7 @@ func (s *Server) unifyTermsPass(ctx context.Context, job *jobs.Context, at func(
 		return err
 	}
 	if len(fixes) == 0 {
-		if _, err := job.SaveCheckpoint(ctx, map[string]any{"unify_terms": true, "unified_count": 0}); err != nil {
-			return err
-		}
-		return report(ctx, job, "統一譯法", at(100), "譯法已一致，沒有需要修正的段落。")
+		return unifyNothing("譯法已一致，沒有需要修正的段落。")
 	}
 	plan := unifyWrites(segments, cues, items, fixes)
 	base := int64(numberOf(video["current_subtitle_revision"]))
@@ -124,32 +133,80 @@ func (s *Server) unifyTermsPass(ctx context.Context, job *jobs.Context, at func(
 	if _, err := job.SaveCheckpoint(ctx, map[string]any{"unify_terms": true, "unified_count": len(fixes)}); err != nil {
 		return err
 	}
-	return report(ctx, job, "統一譯法", at(100),
+	return report(ctx, job, "統一譯法", progressFor(100),
 		fmt.Sprintf("已統一 %d 段譯文的譯法；舊譯文已存為字幕修訂版本。", len(fixes)))
 }
 
-// unifySegmentItem is one standalone translated segment, if it has both a
-// source and a translation to review.
-func unifySegmentItem(segment map[string]any) (ai.UnifyItem, bool) {
-	source := textValue(segment["source_text"])
-	text := textValue(segment["translated_text"])
+// unifySegmentItem is one standalone translated unit, if it has both a source
+// and a translation to review.
+func unifySegmentItem(id any, source, text string) (ai.UnifyItem, bool) {
 	if source == "" || text == "" {
 		return ai.UnifyItem{}, false
 	}
-	return ai.UnifyItem{ID: int64(numberOf(segment["id"])), Source: source, Text: text}, true
+	return ai.UnifyItem{ID: int64(numberOf(id)), Source: source, Text: text}, true
+}
+
+// unifyMergedCues indexes the multi-id word-aligned cues the merge feature
+// (MergeTranslationCues) produces: one unit whose text every member segment
+// mirrors (refreshSegmentTranslationText) and whose word ranges concatenate
+// the merged cues' ranges on the cue row itself.
+func unifyMergedCues(cues []map[string]any) (map[int64]map[string]any, map[int64]bool) {
+	byFirst := map[int64]map[string]any{}
+	members := map[int64]bool{}
+	for _, cue := range cues {
+		ids := unifyCueIDs(cue)
+		ranges, _ := cue["source_word_ranges"].([]any)
+		if len(ids) < 2 || len(ranges) == 0 || textValue(cue["text"]) == "" {
+			continue
+		}
+		if _, exists := byFirst[ids[0]]; !exists {
+			byFirst[ids[0]] = cue
+		}
+		for _, id := range ids {
+			members[id] = true
+		}
+	}
+	return byFirst, members
 }
 
 // unifyItems groups the live subtitles into the translated units the
 // consistency pass reviews. A grouped cue is one unit whose translation lives
-// on its first member (the layout translationWrites produces); every other
-// segment with its own translation is its own unit.
+// on its first member (the layout translationWrites produces); a merged
+// multi-id word-aligned cue is one unit whose text every member mirrors; every
+// other segment with its own translation is its own unit.
 func unifyItems(segments, cues []map[string]any) []ai.UnifyItem {
 	groups := captions.TranslationGroups(segments, cues)
+	mergedByFirst, mergedMembers := unifyMergedCues(cues)
+	segmentByID := map[int64]map[string]any{}
+	for _, segment := range segments {
+		segmentByID[int64(numberOf(segment["id"]))] = segment
+	}
 	items := []ai.UnifyItem{}
 	next := 0
 	appendRange := func(from, to int) {
 		for index := from; index < to; index++ {
-			if item, ok := unifySegmentItem(segments[index]); ok {
+			segment := segments[index]
+			id := int64(numberOf(segment["id"]))
+			if cue, first := mergedByFirst[id]; first {
+				ids := unifyCueIDs(cue)
+				parts := make([]string, 0, len(ids))
+				for _, memberID := range ids {
+					if member, ok := segmentByID[memberID]; ok {
+						parts = append(parts, textValue(member["source_text"]))
+					}
+				}
+				items = append(items, ai.UnifyItem{
+					ID:     id,
+					Source: captions.JoinSourceWords(parts),
+					Text:   textValue(cue["text"]),
+				})
+				continue
+			}
+			if mergedMembers[id] {
+				continue
+			}
+			if item, ok := unifySegmentItem(segment["id"],
+				textValue(segment["source_text"]), textValue(segment["translated_text"])); ok {
 				items = append(items, item)
 			}
 		}
@@ -157,11 +214,10 @@ func unifyItems(segments, cues []map[string]any) []ai.UnifyItem {
 	for _, group := range groups {
 		appendRange(next, group.SourceStart)
 		first := segments[group.SourceStart]
-		items = append(items, ai.UnifyItem{
-			ID:     int64(numberOf(first["id"])),
-			Source: group.SourceText,
-			Text:   textValue(first["translated_text"]),
-		})
+		if item, ok := unifySegmentItem(first["id"],
+			group.SourceText, textValue(first["translated_text"])); ok {
+			items = append(items, item)
+		}
 		next = group.SourceEnd
 	}
 	appendRange(next, len(segments))
@@ -221,12 +277,31 @@ func unifyWrites(segments, cues []map[string]any, items []ai.UnifyItem, fixes ma
 	written := map[int64]string{}
 	fixed := map[int64]bool{}
 	replacement := map[int64]any{} // first segment id → the one cue row to insert
+	mergedByFirst, _ := unifyMergedCues(cues)
 	for _, item := range items {
 		text, ok := fixes[item.ID]
 		if !ok {
 			continue
 		}
 		fixed[item.ID] = true
+		if cue, merged := mergedByFirst[item.ID]; merged {
+			// A merged word-aligned cue is one unit: rewrite its text, keep
+			// its concatenated word ranges and bounds, and let every member
+			// mirror the text exactly like refreshSegmentTranslationText.
+			ids := unifyCueIDs(cue)
+			for _, id := range ids {
+				written[id] = text
+				fixed[id] = true
+			}
+			replacement[item.ID] = map[string]any{
+				"text":               text,
+				"start_ms":           cue["start_ms"],
+				"end_ms":             cue["end_ms"],
+				"source_segment_ids": unifyIDsAsAny(ids),
+				"source_word_ranges": cue["source_word_ranges"],
+			}
+			continue
+		}
 		if group, grouped := groupsByFirst[item.ID]; grouped {
 			cue := cues[group.CueIndex]
 			memberIDs := unifyCueIDs(cue)
@@ -291,6 +366,34 @@ func unifyWrites(segments, cues []map[string]any, items []ai.UnifyItem, fixes ma
 	}
 
 	plan := unifyWritePlan{expected: map[int64]string{}}
+	// Word-aligned fragment cues carry per-word source ranges. The rewritten
+	// text can no longer split at the old cuts, but the replacement cue keeps
+	// the word correspondence by concatenating the dropped cues' ranges in
+	// cue order (README: 保留來源片段與字詞範圍的對應).
+	for _, cue := range cues {
+		ranges, _ := cue["source_word_ranges"].([]any)
+		if len(ranges) == 0 {
+			continue
+		}
+		ids := unifyCueIDs(cue)
+		if len(ids) != 1 {
+			continue
+		}
+		row, ok := replacement[ids[0]].(map[string]any)
+		if !ok {
+			continue
+		}
+		kept, _ := row["source_word_ranges"].([]any)
+		row["source_word_ranges"] = append(kept, ranges...)
+		start, end := numberOf(row["start_ms"]), numberOf(row["end_ms"])
+		if cueStart := numberOf(cue["start_ms"]); cueStart >= 0 && cueStart < start {
+			start = cueStart
+		}
+		if cueEnd := numberOf(cue["end_ms"]); cueEnd > end {
+			end = cueEnd
+		}
+		row["start_ms"], row["end_ms"] = start, end
+	}
 	// A cue touching a fixed unit is dropped: either it is the unit's stale
 	// pre-fix cue or a member fragment, and the unit's replacement row covers
 	// the display again. Cues of unchanged units are cloned as they are.

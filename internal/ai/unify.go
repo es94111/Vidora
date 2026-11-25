@@ -2,6 +2,7 @@ package ai
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -20,71 +21,96 @@ type UnifyTerm struct {
 	Unified string
 }
 
-// unifyMineChunk and unifyFixChunk bound each request. Mining stays larger
-// because it only reports the drifted terms; fixing returns whole rewritten
-// cue texts, so it carries fewer items per request.
+// unifyInventoryEntry collects one source term's renderings across the whole
+// video, so drift that never shows inside a single chunk is still visible.
+type unifyInventoryEntry struct {
+	source     string
+	renderings []string
+}
+
+// unifyMineChunk and unifyFixChunk bound each request. Extraction stays larger
+// because it only lists terms; fixing returns whole rewritten cue texts, so it
+// carries fewer items per request.
 const (
 	unifyMineChunk = 60
 	unifyFixChunk  = 30
 )
 
-const unifyMinePrefix = "檢查下列各段的 source（原文）與 text（繁體中文譯文），找出譯法不一致的原文詞彙：" +
-	"同一個詞在不同段落被譯成不同的中文。依術語表判斷：術語表已規定的譯名視為標準譯法。" +
-	"只回 JSON：{\"terms\":[{\"source\":\"原文詞\",\"variants\":[\"譯法甲\",\"譯法乙\"],\"unified\":\"譯法甲\"}]}。" +
-	"unified 必須是 variants 的其中一個，選較自然的台灣用語，多數段落使用的譯法優先。" +
-	"沒有不一致就回 {\"terms\":[]}。\n"
+// unifyInventoryPrefix asks each chunk for its term renderings; the entry cap
+// matches unifyMineChunk so the guidance never drifts from the chunking.
+var unifyInventoryPrefix = "列出本批片段中值得注意的術語（專有名詞、領域用詞、反覆出現的關鍵詞）與它在譯文 text 中實際使用的譯法。" +
+	"同一個 source 在本批使用多種譯法時，每一種各列一次。" +
+	JSONReplyRules +
+	"只回 JSON：{\"renderings\":[{\"source\":\"原文詞\",\"rendering\":\"譯法\"}]}。最多 " +
+	strconv.Itoa(unifyMineChunk) + " 筆；沒有就回 {\"renderings\":[]}。\n"
+
+const unifyMinePrefix = "下面是整部影片各個術語實際使用的譯法清單（同一個 source 有多種譯法代表全片用詞不一致）。" +
+	"依術語表判斷：術語表已規定的譯名視為標準譯法；原文與譯名相同的術語保留原文拼法。" +
+	"回報需要統一的詞：unified 是統一後應採用的譯法——優先採用術語表規定的譯名，否則選清單中較自然的台灣用語（多數出現者優先）。" +
+	JSONReplyRules +
+	"只回 JSON：{\"terms\":[{\"source\":\"原文詞\",\"variants\":[\"譯法甲\",\"譯法乙\"],\"unified\":\"譯法甲\"}]}。沒有不一致就回 {\"terms\":[]}。\n"
 
 const unifyFixPrefix = "依「統一譯法表」與「術語表」修正譯文，讓同一個原文詞彙全片使用同一個譯法。" +
-	"只修正譯法不一致或違反術語表的詞，其他文字、語氣與句型維持原樣；不需要修正的項目不要回傳。" +
-	"字幕結尾不加句號、逗號、頓號、分號或冒號，可保留問號與驚嘆號；不要使用引號「」『』或刪節號……。" +
-	"中文與英文、數字或希臘字母之間保留半形空格；術語表中原文與譯名相同的術語保留原文拼法。" +
+	"只替換譯法不一致或違反術語表的詞：其他文字、語氣、句型、標點與空格一律原樣保留；不需要修正的項目不要回傳。" +
+	"換上的詞語本身不要附帶標點，也不使用引號「」『』或刪節號……。" +
+	"術語表中原文與譯名相同的術語保留原文拼法。" +
 	JSONReplyRules +
 	"只回 JSON：{\"fixes\":[{\"id\":1,\"text\":\"修正後譯文\"}]}。每個 id 最多回傳一次，且必須是輸入的 id。\n"
 
-// UnifyCueTexts runs the two consistency phases: mine the terms whose
-// renderings drifted, then rewrite only the cues that deviate. onChunk is
-// called after every request with the stage name ("mine" or "fix"); returning
-// an error from it aborts the pass (used for job cancellation).
-func UnifyCueTexts(complete CompleteFunc, items []UnifyItem, glossary []GlossaryTerm,
-	onChunk func(stage string, done, total int) error) (map[int64]string, error) {
-	terms, err := MineUnifyTerms(complete, items, glossary, func(done, total int) error {
+// unifyProgress narrows the pass callback to one stage, tolerating a nil
+// callback at the single place both chunk loops share.
+func unifyProgress(onChunk func(stage string, done, total int) error, stage string) func(done, total int) error {
+	return func(done, total int) error {
 		if onChunk == nil {
 			return nil
 		}
-		return onChunk("mine", done, total)
-	})
+		return onChunk(stage, done, total)
+	}
+}
+
+// UnifyCueTexts runs the two consistency phases: mine the terms whose
+// renderings drifted across the whole video, then rewrite only the cues that
+// deviate. onChunk is called after every request with the stage name ("mine"
+// or "fix"); returning an error from it aborts the pass (used for job
+// cancellation).
+func UnifyCueTexts(complete CompleteFunc, items []UnifyItem, glossary []GlossaryTerm,
+	onChunk func(stage string, done, total int) error) (map[int64]string, error) {
+	terms, err := MineUnifyTerms(complete, items, glossary, unifyProgress(onChunk, "mine"))
 	if err != nil {
 		return nil, err
 	}
-	return UnifyTranslations(complete, items, terms, glossary, func(done, total int) error {
-		if onChunk == nil {
-			return nil
-		}
-		return onChunk("fix", done, total)
-	})
+	return UnifyTranslations(complete, items, terms, glossary, unifyProgress(onChunk, "fix"))
 }
 
-// MineUnifyTerms asks the model which source terms are rendered inconsistently
-// across the items. Later chunks repeating a source term are ignored (first
-// spelling wins, like the lexicon).
+// MineUnifyTerms extracts each chunk's term renderings into one whole-video
+// inventory, then asks once which terms must be unified. One global analysis
+// (instead of per-chunk verdicts) sees drift that never repeats inside a
+// single chunk and leaves no chunk-order merge conflicts.
 func MineUnifyTerms(complete CompleteFunc, items []UnifyItem, glossary []GlossaryTerm,
 	onChunk func(done, total int) error) ([]UnifyTerm, error) {
 	total := max(1, (len(items)+unifyMineChunk-1)/unifyMineChunk)
-	terms := []UnifyTerm{}
-	seen := map[string]bool{}
+	inventory := []unifyInventoryEntry{}
+	slotOf := map[string]int{}
+	seenRendering := map[string]bool{}
 	for start := 0; start < len(items); start += unifyMineChunk {
 		end := min(len(items), start+unifyMineChunk)
-		mined, err := mineUnifyChunk(complete, items[start:end], glossary)
+		renderings, err := collectUnifyRenderings(complete, items[start:end], glossary)
 		if err != nil {
 			return nil, err
 		}
-		for _, term := range mined {
-			key := strings.ToLower(term.Source)
-			if seen[key] {
+		for _, rendering := range renderings {
+			key := strings.ToLower(rendering.Source) + "\x00" + rendering.Rendering
+			if seenRendering[key] {
 				continue
 			}
-			seen[key] = true
-			terms = append(terms, term)
+			seenRendering[key] = true
+			slot, exists := slotOf[strings.ToLower(rendering.Source)]
+			if !exists {
+				slot = len(inventory)
+				slotOf[strings.ToLower(rendering.Source)] = slot
+				inventory = append(inventory, unifyInventoryEntry{source: rendering.Source})
+			}
+			inventory[slot].renderings = append(inventory[slot].renderings, rendering.Rendering)
 		}
 		if onChunk != nil {
 			if err := onChunk(min((start+unifyMineChunk)/unifyMineChunk, total), total); err != nil {
@@ -92,7 +118,10 @@ func MineUnifyTerms(complete CompleteFunc, items []UnifyItem, glossary []Glossar
 			}
 		}
 	}
-	return terms, nil
+	if len(inventory) == 0 {
+		return []UnifyTerm{}, nil
+	}
+	return analyseUnifyTerms(complete, inventory, glossary)
 }
 
 // UnifyTranslations returns corrected text for the items whose wording must
@@ -138,7 +167,23 @@ func unifyReplyError(ids []int, raw, name, message string) error {
 	}
 }
 
-func unifyIDs(items []UnifyItem) []int {
+// unifyReplyObject parses one JSON reply object, or explains why it could not
+// be read at all. Unreadable replies fail the pass; missing fields inside a
+// readable object are tolerated by each caller.
+func unifyReplyObject(ids []int, raw string) (map[string]any, error) {
+	parsed, parseErr := ParseJSONReply(raw)
+	if parseErr != nil {
+		return nil, unifyReplyError(ids, raw, "JSONDecodeError", pythonJSONDecodeError(raw))
+	}
+	fields, ok := parsed.(map[string]any)
+	if !ok {
+		return nil, unifyReplyError(ids, raw, "AttributeError",
+			fmt.Sprintf("'%s' object has no attribute 'get'", pythonTypeName(parsed)))
+	}
+	return fields, nil
+}
+
+func unifyErrorIDs(items []UnifyItem) []int {
 	ids := make([]int, 0, len(items))
 	for _, item := range items {
 		ids = append(ids, int(item.ID))
@@ -146,10 +191,15 @@ func unifyIDs(items []UnifyItem) []int {
 	return ids
 }
 
-// mineUnifyChunk asks the model which source terms are rendered inconsistently
-// within one chunk of items.
-func mineUnifyChunk(complete CompleteFunc, items []UnifyItem, glossary []GlossaryTerm) ([]UnifyTerm, error) {
-	prompt := unifyMinePrefix +
+// unifyRendering is one (source, rendering) pair extracted from a chunk.
+type unifyRendering struct {
+	Source    string
+	Rendering string
+}
+
+// collectUnifyRenderings extracts one chunk's term renderings.
+func collectUnifyRenderings(complete CompleteFunc, items []UnifyItem, glossary []GlossaryTerm) ([]unifyRendering, error) {
+	prompt := unifyInventoryPrefix +
 		"術語表：\n" + glossaryDictionary(glossary) + "\n" +
 		"待檢查片段：\n" + pyJSONValue(unifyItemRows(items))
 	raw, err := complete([]Message{
@@ -159,15 +209,55 @@ func mineUnifyChunk(complete CompleteFunc, items []UnifyItem, glossary []Glossar
 	if err != nil {
 		return nil, err
 	}
-	ids := unifyIDs(items)
-	parsed, parseErr := ParseJSONReply(raw)
-	if parseErr != nil {
-		return nil, unifyReplyError(ids, raw, "JSONDecodeError", pythonJSONDecodeError(raw))
+	fields, err := unifyReplyObject(unifyErrorIDs(items), raw)
+	if err != nil {
+		return nil, err
 	}
-	fields, ok := parsed.(map[string]any)
-	if !ok {
-		return nil, unifyReplyError(ids, raw, "AttributeError",
-			fmt.Sprintf("'%s' object has no attribute 'get'", pythonTypeName(parsed)))
+	renderings := []unifyRendering{}
+	for _, entry := range listOf(fields["renderings"]) {
+		item, ok := entry.(map[string]any)
+		if !ok {
+			continue
+		}
+		source := textOf(item["source"])
+		rendering := textOf(item["rendering"])
+		if source == "" || rendering == "" {
+			continue
+		}
+		renderings = append(renderings, unifyRendering{Source: source, Rendering: rendering})
+	}
+	return renderings, nil
+}
+
+// analyseUnifyTerms is the single whole-video verdict over the merged
+// inventory.
+func analyseUnifyTerms(complete CompleteFunc, inventory []unifyInventoryEntry, glossary []GlossaryTerm) ([]UnifyTerm, error) {
+	rows := make([]orderedObject, 0, len(inventory))
+	for _, entry := range inventory {
+		rows = append(rows, orderedObject{{"source", entry.source}, {"renderings", entry.renderings}})
+	}
+	prompt := unifyMinePrefix +
+		"術語表：\n" + glossaryDictionary(glossary) + "\n" +
+		"譯法清單：\n" + pyJSONValue(rows)
+	raw, err := complete([]Message{
+		{Role: "system", Content: translateSystemPrompt},
+		{Role: "user", Content: prompt},
+	}, true)
+	if err != nil {
+		return nil, err
+	}
+	fields, err := unifyReplyObject(nil, raw)
+	if err != nil {
+		return nil, err
+	}
+	// The glossary is authoritative: a verdict contradicting it could never be
+	// expressed in 統一譯法表 without two conflicting mappings in one prompt,
+	// so the glossary wins deterministically and the mined term is dropped.
+	protected := map[string]bool{}
+	for _, pair := range glossary {
+		if pair.Source != "" && pair.Target != "" {
+			protected[strings.ToLower(pair.Source)] = true
+		}
 	}
 	terms := []UnifyTerm{}
 	seen := map[string]bool{}
@@ -182,7 +272,7 @@ func mineUnifyChunk(complete CompleteFunc, items []UnifyItem, glossary []Glossar
 			continue
 		}
 		key := strings.ToLower(source)
-		if seen[key] {
+		if seen[key] || protected[key] {
 			continue
 		}
 		seen[key] = true
@@ -208,15 +298,9 @@ func fixUnifyChunk(complete CompleteFunc, items []UnifyItem, terms []UnifyTerm, 
 	if err != nil {
 		return nil, err
 	}
-	ids := unifyIDs(items)
-	parsed, parseErr := ParseJSONReply(raw)
-	if parseErr != nil {
-		return nil, unifyReplyError(ids, raw, "JSONDecodeError", pythonJSONDecodeError(raw))
-	}
-	fields, ok := parsed.(map[string]any)
-	if !ok {
-		return nil, unifyReplyError(ids, raw, "AttributeError",
-			fmt.Sprintf("'%s' object has no attribute 'get'", pythonTypeName(parsed)))
+	fields, err := unifyReplyObject(unifyErrorIDs(items), raw)
+	if err != nil {
+		return nil, err
 	}
 	current := map[int64]string{}
 	for _, item := range items {

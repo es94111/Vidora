@@ -32,15 +32,19 @@ func promptText(message ai.Message) string {
 	return text
 }
 
-func TestUnifyMinesTermsAcrossChunks(t *testing.T) {
+// Drift that never repeats inside one chunk is still visible: every chunk's
+// term renderings merge into one inventory and a single analysis decides.
+func TestMineUnifyTermsBuildsGlobalInventory(t *testing.T) {
 	items := make([]ai.UnifyItem, 0, 61)
 	for index := 0; index < 61; index++ {
 		items = append(items, ai.UnifyItem{ID: int64(index + 1), Source: "term", Text: "譯法"})
 	}
 	script := &unifyScript{replies: []string{
-		`{"terms":[{"source":"term","variants":["譯法甲"],"unified":"譯法甲"}]}`,
-		`{"terms":[{"source":"term","variants":["譯法乙"],"unified":"譯法乙"},` +
-			`{"source":"","variants":[],"unified":"x"},{"source":"other","variants":["別的"],"unified":"別的"}]}`,
+		`{"renderings":[{"source":"term","rendering":"譯法甲"}]}`,
+		`{"renderings":[{"source":"term","rendering":"譯法乙"},{"source":"other","rendering":"別的"},` +
+			`{"source":"","rendering":"x"}]}`,
+		`{"terms":[{"source":"term","variants":["譯法甲","譯法乙"],"unified":"譯法甲"},` +
+			`{"source":"","variants":[],"unified":"x"},{"source":"term","variants":["譯法甲"],"unified":"忽略"}]}`,
 	}}
 	stages := []int{}
 	terms, err := ai.MineUnifyTerms(script.complete, items, nil, func(done, total int) error {
@@ -50,14 +54,26 @@ func TestUnifyMinesTermsAcrossChunks(t *testing.T) {
 	if err != nil {
 		t.Fatalf("MineUnifyTerms failed: %v", err)
 	}
-	if len(terms) != 2 || terms[0].Source != "term" || terms[0].Unified != "譯法甲" || terms[1].Source != "other" {
-		t.Fatalf("terms = %v, want first chunk to win and empty sources dropped", terms)
+	if len(terms) != 1 || terms[0].Source != "term" || terms[0].Unified != "譯法甲" {
+		t.Fatalf("terms = %v, want the single whole-video verdict", terms)
 	}
 	if len(stages) != 2 || stages[1] != 2 {
 		t.Fatalf("progress callbacks = %v", stages)
 	}
-	if got := len(script.prompts); got != 2 {
-		t.Fatalf("prompts = %d, want one per chunk", got)
+	if got := len(script.prompts); got != 3 {
+		t.Fatalf("prompts = %d, want one extraction per chunk plus one analysis", got)
+	}
+	analysis := script.prompts[2]
+	if !strings.Contains(analysis, "譯法清單：\n") {
+		t.Fatalf("analysis prompt missing the inventory:\n%s", analysis)
+	}
+	// Both chunks' renderings of the same term sit side by side, so a drift
+	// split across the video is visible in one place.
+	if !strings.Contains(analysis, "譯法甲") || !strings.Contains(analysis, "譯法乙") {
+		t.Fatalf("analysis prompt misses cross-chunk renderings:\n%s", analysis)
+	}
+	if !strings.Contains(script.prompts[0], "待檢查片段：\n") {
+		t.Fatalf("extraction prompt missing the item payload:\n%s", script.prompts[0])
 	}
 }
 
@@ -84,8 +100,8 @@ func TestUnifyFixesOnlyReportedCues(t *testing.T) {
 		t.Fatalf("fixes = %v", fixes)
 	}
 	prompt := script.prompts[0]
-	if !strings.Contains(prompt, "術語表：\n- GPT → GPT\n") {
-		t.Fatalf("prompt missing the glossary block:\n%s", prompt)
+	if !strings.Contains(prompt, "術語表：\n以下術語保留原文拼法，不要翻譯：GPT\n") {
+		t.Fatalf("prompt missing the glossary keep-original list:\n%s", prompt)
 	}
 	if !strings.Contains(prompt, "統一譯法表：\n- benchmark → 基準\n") {
 		t.Fatalf("prompt missing the unified term map:\n%s", prompt)
@@ -97,6 +113,7 @@ func TestUnifyFixesOnlyReportedCues(t *testing.T) {
 
 func TestUnifyCueTextsRunsBothPhasesAndStopsOnAbort(t *testing.T) {
 	script := &unifyScript{replies: []string{
+		`{"renderings":[{"source":"benchmark","rendering":"測試"}]}`,
 		`{"terms":[{"source":"benchmark","variants":["基準"],"unified":"基準"}]}`,
 		`{"fixes":[{"id":1,"text":"統一後的譯文"}]}`,
 	}}
@@ -116,7 +133,7 @@ func TestUnifyCueTextsRunsBothPhasesAndStopsOnAbort(t *testing.T) {
 		t.Fatalf("fixes = %v", fixes)
 	}
 
-	script = &unifyScript{replies: []string{`{"terms":[]}`}}
+	script = &unifyScript{replies: []string{`{"renderings":[]}`}}
 	_, err = ai.UnifyCueTexts(script.complete, items, nil, func(stage string, done, total int) error {
 		return errors.New("cancelled")
 	})
@@ -137,5 +154,25 @@ func TestUnifyRejectsUnreadableReplies(t *testing.T) {
 	}
 	if !strings.Contains(formatErr.Error(), "JSONDecodeError") {
 		t.Fatalf("error message = %s", formatErr.Error())
+	}
+}
+
+// The glossary is authoritative: a mined verdict contradicting it is dropped
+// instead of reaching 統一譯法表 as a conflicting mapping.
+func TestAnalyzeUnifyTermsYieldsToGlossary(t *testing.T) {
+	script := &unifyScript{replies: []string{
+		`{"renderings":[{"source":"benchmark","rendering":"測試"}]}`,
+		`{"terms":[` +
+			`{"source":"benchmark","variants":["測試"],"unified":"測試"},` +
+			`{"source":"session","variants":["環節"],"unified":"工作階段"}]}`,
+	}}
+	glossary := ai.GlossaryTerms([]any{map[string]any{"source": "benchmark", "target": "基準"}})
+	items := []ai.UnifyItem{{ID: 1, Source: "A benchmark.", Text: "測試。"}}
+	terms, err := ai.MineUnifyTerms(script.complete, items, glossary, nil)
+	if err != nil {
+		t.Fatalf("MineUnifyTerms failed: %v", err)
+	}
+	if len(terms) != 1 || terms[0].Source != "session" || terms[0].Unified != "工作階段" {
+		t.Fatalf("terms = %v, want the glossary-protected term dropped", terms)
 	}
 }

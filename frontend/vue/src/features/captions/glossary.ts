@@ -23,6 +23,19 @@ export const TRANSCRIPTION_KEY_HINT = "請先設定轉錄服務金鑰（VIDORA_T
 export const LEXICON_SOURCE_LIMIT = 120;
 export const CORRECTION_FIELD_LIMIT = 120;
 
+/** The note a keep-original row (empty CSV target) carries. */
+export const KEEP_ORIGINAL_NOTE = "保留原文";
+
+/** One lexicon field: collapsed spaces, bounded by the source limit. */
+function lexiconField(value: string): string {
+  return collapseSpaces(value).slice(0, LEXICON_SOURCE_LIMIT);
+}
+
+/** The entry ceiling, matching the server's `limit` fallback. */
+function lexiconCeiling(limit: number): number {
+  return limit || 500;
+}
+
 /** app.ts:4835-4838 `FALLBACK_LANGUAGES` (keeps pickers usable offline). */
 export const FALLBACK_LANGUAGES: readonly LanguageInfo[] = [
   { id: "en", code: "en", label: "英文" },
@@ -87,11 +100,11 @@ export function addLexiconEntry(
   targetInput: string,
   limit: number,
 ): LexiconAddOutcome {
-  const source = collapseSpaces(sourceInput).slice(0, LEXICON_SOURCE_LIMIT);
-  const target = collapseSpaces(targetInput).slice(0, LEXICON_SOURCE_LIMIT);
+  const source = lexiconField(sourceInput);
+  const target = lexiconField(targetInput);
   if (!source || !target) return { kind: "error", message: "請輸入原文與對應譯名" };
   // app.ts:5089: the limit blocks every add/update once reached.
-  if (entries.length >= (limit || 500)) return { kind: "error", message: "詞庫已達數量上限" };
+  if (entries.length >= lexiconCeiling(limit)) return { kind: "error", message: "詞庫已達數量上限" };
   const existing = entries.findIndex((entry) => entry.source.toLocaleLowerCase() === source.toLocaleLowerCase());
   if (existing >= 0) {
     // Keep the wording the account already uses and only change the translation.
@@ -187,8 +200,8 @@ export function parseGlossaryCSV(text: string): GlossaryCSVResult {
       headerChecked = true;
       if (rawSource.trim().toLocaleLowerCase() === "source") continue;
     }
-    const source = collapseSpaces(rawSource).slice(0, LEXICON_SOURCE_LIMIT);
-    const target = collapseSpaces(rawTarget).slice(0, LEXICON_SOURCE_LIMIT);
+    const source = lexiconField(rawSource);
+    const target = lexiconField(rawTarget);
     if (!source) {
       skipped++;
       continue;
@@ -221,7 +234,7 @@ export function mergeLexiconEntries(
   const entries = existing.map((entry) => ({ ...entry }));
   const result: LexiconMergeResult = { entries, added: 0, updated: 0, skipped: 0, keepOriginal: 0 };
   const batchSeen = new Set<string>();
-  const ceiling = limit || 500;
+  const ceiling = lexiconCeiling(limit);
   for (const row of imported) {
     const key = row.source.toLocaleLowerCase();
     if (batchSeen.has(key)) {
@@ -229,10 +242,16 @@ export function mergeLexiconEntries(
       continue;
     }
     batchSeen.add(key);
-    const note = row.keepOriginal ? "保留原文" : "";
+    const note = row.keepOriginal ? KEEP_ORIGINAL_NOTE : "";
     const index = entries.findIndex((entry) => entry.source.toLocaleLowerCase() === key);
     if (index >= 0) {
-      entries[index] = { ...entries[index], target: row.target, note };
+      // A keep-original row keeps the account's own spelling: the CSV's
+      // casing must not turn into a prescribed target (GPT + gpt,,auto).
+      entries[index] = {
+        ...entries[index],
+        target: row.keepOriginal ? entries[index].source : row.target,
+        note,
+      };
       result.updated++;
     } else {
       if (entries.length >= ceiling) {
@@ -315,6 +334,7 @@ export const LEXICON_COPY = {
   targetLabel: "譯名",
   add: "新增",
   importCsv: "匯入 CSV",
+  importCsvAria: "匯入術語表 CSV",
   importFailed: "無法匯入 CSV：",
   save: "儲存詞庫",
   discard: "放棄未儲存的變更",

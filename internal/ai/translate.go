@@ -27,17 +27,42 @@ func GlossaryTerms(value any) []GlossaryTerm {
 	return terms
 }
 
-// glossaryDictionary renders the glossary block; a glossary with no usable
-// pair still gets a placeholder so the prompt keeps its shape.
+// glossaryDictionary renders the glossary block. A term whose target repeats
+// its source (GPT → GPT, the keep-original form a CSV row with an empty target
+// imports as) is not a pair: it renders once as an explicit do-not-translate
+// list so every prompt carries the same instruction. A glossary with no usable
+// entry still gets a placeholder so the prompt keeps its shape.
 func glossaryDictionary(glossary []GlossaryTerm) string {
 	lines := []string{}
+	keeps := []string{}
+	seenKeep := map[string]bool{}
+	seenPair := map[string]bool{}
 	for _, term := range glossary {
-		if term.Source != "" && term.Target != "" {
-			lines = append(lines, "- "+term.Source+" → "+term.Target)
+		if term.Source == "" || term.Target == "" {
+			continue
 		}
+		// Only the exact self-map an empty-target CSV row imports as means
+		// 保留原文; a pair like gpu → GPU prescribes the target spelling.
+		if term.Source == term.Target {
+			if seenKeep[term.Source] {
+				continue
+			}
+			seenKeep[term.Source] = true
+			keeps = append(keeps, term.Source)
+			continue
+		}
+		key := strings.ToLower(term.Source)
+		if seenPair[key] {
+			continue
+		}
+		seenPair[key] = true
+		lines = append(lines, "- "+term.Source+" → "+term.Target)
 	}
-	if len(lines) == 0 {
+	if len(lines) == 0 && len(keeps) == 0 {
 		return "（未提供）"
+	}
+	if len(keeps) > 0 {
+		lines = append(lines, "以下術語保留原文拼法，不要翻譯："+strings.Join(keeps, "、"))
 	}
 	return strings.Join(lines, "\n")
 }
@@ -514,8 +539,7 @@ func TranslateTitle(complete CompleteFunc, title any, glossary []GlossaryTerm) (
 		"保留人名、品牌、產品名、程式碼、專有名詞與數字；不要加引號、說明或原始標題。" +
 		"只回傳翻譯後的一行標題。\n"
 	if dictionary := glossaryDictionary(glossary); dictionary != "（未提供）" {
-		prompt += "依術語表統一用詞；術語表中原文與譯名相同的術語保留原文拼法。\n" +
-			"術語表：\n" + dictionary + "\n"
+		prompt += "術語表：\n" + dictionary + "\n"
 	}
 	prompt += "標題：" + source
 	raw, err := complete([]Message{
