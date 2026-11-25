@@ -215,7 +215,8 @@ func (s *Server) completeResponseWithAdmission(ctx context.Context, attribution 
 	}
 	client := ai.ChatClient{Client: httpClient, BeforeSend: admit}
 	var redactFailure func(string) string
-	isTranslation := attribution != nil && (attribution.Operation == "translate" || attribution.Operation == "translate_preview")
+	isTranslation := attribution != nil && (attribution.Operation == "translate" || attribution.Operation == "translate_preview" ||
+		attribution.Operation == "unify_terms")
 	chargedQuestion := false
 	response, failure := withFailover(ctx, provider, fmt.Errorf("尚未設定 %s。", ai.ChatKeyHint),
 		func(candidate ai.Provider) (any, error) {
@@ -324,6 +325,8 @@ func (s *Server) recordTranslationProviderFailure(ctx context.Context, attributi
 	stage := "翻譯服務"
 	if attribution.Operation == "translate_preview" {
 		stage = "候選翻譯服務"
+	} else if attribution.Operation == "unify_terms" {
+		stage = "統一譯本服務"
 	}
 	if _, err := s.store.AddJobEvent(ctx, attribution.JobID, strings.Join(parts, "｜"), "warn", stage, store.MaxJobDetailBytes); err != nil && s.logger != nil {
 		s.logger.Warn("unable to record translation provider failure", "job_id", attribution.JobID, "error", err)

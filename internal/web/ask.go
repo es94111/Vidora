@@ -40,8 +40,6 @@ const (
 	// maxAskContextChars is the first limit on the retrieved cues, before the
 	// shared budget trims whatever is still too much.
 	maxAskContextChars = 12000
-	// askHistoryTurns is how many previous turns the client may send.
-	askHistoryTurns = 10
 	// askFrameBytes is the largest frame accepted, as a data URL.
 	askFrameBytes = 3_000_000
 )
@@ -424,6 +422,8 @@ func (s *Server) apiVideoAsk(w http.ResponseWriter, r *http.Request, videoID str
 		return
 	}
 	ctx := r.Context()
+	// The frozen 8 MiB cap (contract.md §1.1) is shared with every JSON route;
+	// the conversation rides inside it trimmed oldest-first by the client.
 	body, ok := readJSONBody(w, r, maxJSONBytes)
 	if !ok {
 		return
@@ -887,15 +887,14 @@ func askFrameProblem(frame string) string {
 	return ""
 }
 
-// askHistory reads the turns the client sent, keeping the newest ones and the
-// line breaks of a pasted question.
+// askHistory reads every turn the client sent, keeping the line breaks of a
+// pasted question. The whole saved conversation is context for follow-ups, so
+// nothing is dropped here: the request body limit bounds the payload, and the
+// prompt budget trims oldest-first only when the model window cannot fit it.
 func askHistory(payload any) []map[string]any {
 	items, _ := payload.([]any)
 	if len(items) == 0 {
 		return []map[string]any{}
-	}
-	if len(items) > askHistoryTurns {
-		items = items[len(items)-askHistoryTurns:]
 	}
 	history := make([]map[string]any, 0, len(items))
 	for _, raw := range items {
@@ -906,8 +905,10 @@ func askHistory(payload any) []map[string]any {
 		}
 		content := strings.TrimSpace(strings.ReplaceAll(
 			strings.ReplaceAll(textOf(item["content"]), "\r\n", "\n"), "\r", "\n"))
-		if runes := []rune(content); len(runes) > 2000 {
-			content = string(runes[:2000])
+		// Saved turns keep up to MaxChatMessageChars, so the context carries
+		// the full stored turn — the budget trims, not this normaliser.
+		if runes := []rune(content); len(runes) > store.MaxChatMessageChars {
+			content = string(runes[:store.MaxChatMessageChars])
 		}
 		if content != "" {
 			history = append(history, map[string]any{"role": role, "content": content})

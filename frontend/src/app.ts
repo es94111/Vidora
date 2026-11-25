@@ -3878,6 +3878,21 @@ function addPendingMessage() {
   return message;
 }
 
+// The frozen 8 MiB request cap (contract.md §1.1) bounds how much history one
+// question may carry; when the conversation plus a captured frame would not
+// fit, the OLDEST turns drop whole — the newest context always travels.
+function askHistoryWithinBodyLimit(turns: AppChatMessage[], budgetChars: number): AppChatMessage[] {
+  let total = 0;
+  let start = turns.length;
+  while (start > 0) {
+    const size = JSON.stringify(turns[start - 1]).length;
+    if (total + size > budgetChars && start < turns.length) break;
+    total += size;
+    start -= 1;
+  }
+  return turns.slice(start);
+}
+
 async function askQuestion(question: string | undefined) {
   const normalized = String(question ?? "").trim();
   if (!normalized || !state.video) return;
@@ -3941,7 +3956,7 @@ async function askQuestion(question: string | undefined) {
         question: normalized, frame_data_url: frameDataUrl, google_search: googleSearch,
         // The moment the context belongs to, not wherever playback reached.
         snapshot_time_ms: snapshotTimeMs,
-        history: state.chatHistory.slice(-10),
+        history: askHistoryWithinBodyLimit(state.chatHistory, frameDataUrl ? 300_000 : 1_200_000),
         generation_id: generationId,
       }),
     });

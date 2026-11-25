@@ -43,11 +43,15 @@ import {
   languageLabel,
   languageOptionLabel,
   languageSavedNotice,
+  lexiconImportSummary,
   lexiconRemoveLabel,
   lexiconStatus,
+  mergeLexiconEntries,
   normaliseLanguageSelection,
+  parseGlossaryCSV,
   removedEntryMessage,
   removeLanguageCandidate,
+  type GlossaryCSVRow,
 } from "./glossary";
 
 const captions = useCaptionsStore();
@@ -142,6 +146,43 @@ function removeLexicon(index: number): void {
   captions.lexiconDraft = [...captions.lexiconDraft];
   captions.lexiconDirty = true;
   renderLexiconStatus(removedEntryMessage(entry?.source ?? ""));
+}
+
+/* ── CSV 匯入（術語庫） ───────────────────────────────────────────────── */
+
+const lexiconImportInput = ref<HTMLInputElement | null>(null);
+
+function pickLexiconCSV(): void {
+  lexiconImportInput.value?.click();
+}
+
+/** Merge one or more glossary CSVs into the draft; saving stays explicit. */
+async function importLexiconCSV(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement;
+  const files = Array.from(input.files ?? []);
+  input.value = "";
+  if (!files.length) return;
+  busy.value = true;
+  try {
+    const rows: GlossaryCSVRow[] = [];
+    let parseSkipped = 0;
+    for (const file of files) {
+      const parsed = parseGlossaryCSV(await file.text());
+      rows.push(...parsed.rows);
+      parseSkipped += parsed.skipped;
+    }
+    const merged = mergeLexiconEntries(captions.lexiconDraft, rows, captions.lexicon.limit);
+    merged.skipped += parseSkipped;
+    captions.lexiconDraft = merged.entries;
+    captions.lexiconDirty = true;
+    const summary = lexiconImportSummary(merged);
+    renderLexiconStatus(summary);
+    toast.show("success", summary);
+  } catch (cause) {
+    toast.show("error", `${LEXICON_COPY.importFailed}${failureMessage(cause)}`);
+  } finally {
+    busy.value = false;
+  }
 }
 
 async function saveLexicon(): Promise<void> {
@@ -436,6 +477,17 @@ defineExpose({
         <label>{{ LEXICON_COPY.sourceLabel }}<input v-model="lexiconSource" type="text" maxlength="120" placeholder="Vidora" autocomplete="off"></label>
         <label>{{ LEXICON_COPY.targetLabel }}<input v-model="lexiconTarget" type="text" maxlength="120" placeholder="維多拉" autocomplete="off" @keydown.enter.prevent="addLexicon"></label>
         <button class="outline-button" type="button" @click="addLexicon">{{ LEXICON_COPY.add }}</button>
+        <button class="outline-button" type="button" data-testid="lexicon-import-button" @click="pickLexiconCSV">{{ LEXICON_COPY.importCsv }}</button>
+        <input
+          ref="lexiconImportInput"
+          type="file"
+          multiple
+          accept=".csv,text/csv"
+          data-testid="lexicon-import-input"
+          :aria-label="LEXICON_COPY.importCsvAria"
+          hidden
+          @change="importLexiconCSV"
+        >
       </div>
       <p class="lexicon-status">{{ lexiconStatusText }}</p>
       <button v-if="captions.lexiconDirty" class="text-button" type="button" @click="discardAndReload('lexicon')">{{ LEXICON_COPY.discard }}</button>

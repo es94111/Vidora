@@ -467,6 +467,24 @@ function retranslate(): void {
   })();
 }
 
+/** 統一譯法: one consistency pass over the translated cues (術語表 + 全片一致). */
+function unifyTerms(): void {
+  void (async () => {
+    const video = library.currentVideo;
+    if (!video || !segments.value.length) return;
+    if (!session.capabilities?.aiAvailable) {
+      toast.show("error", AI_KEY_HINT);
+      return;
+    }
+    try {
+      await captions.startVideoJob("unify_terms", {}, "");
+      toast.show("success", "已在背景統一譯法；完成後字幕會自動更新，舊譯文會存為字幕修訂版本");
+    } catch (cause) {
+      toast.show("error", failureMessage(cause));
+    }
+  })();
+}
+
 /** 補翻缺漏: translate only the segments still marked「（尚未翻譯）」. */
 const missingTranslationCount = computed(() => captions.missingTranslationCount);
 
@@ -762,6 +780,13 @@ defineExpose({
           @click="fillMissingTranslations"
         >補翻缺漏（{{ missingTranslationCount }} 段）</button>
         <button class="text-button" type="button" title="先產生候選譯文供逐段比較" @click="retranslate">重新翻譯（先比較） <span>→</span></button>
+        <button
+          class="text-button"
+          type="button"
+          data-testid="unify-terms-button"
+          title="統一全片同一詞彙的譯法（依術語表）"
+          @click="unifyTerms"
+        >統一譯法 <span>→</span></button>
       </span>
     </div>
 

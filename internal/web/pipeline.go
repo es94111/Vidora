@@ -37,7 +37,7 @@ import (
 // jobSteps are the kinds _create_video_job accepts.
 var jobSteps = map[string]bool{
 	"pipeline": true, "refetch": true, "transcribe": true, "translate": true,
-	"translate_preview": true, "summarize": true, "chapters": true,
+	"translate_preview": true, "unify_terms": true, "summarize": true, "chapters": true,
 	"ai_correct": true, "export": true, "embed": true, "audio-export": true,
 }
 
@@ -89,8 +89,18 @@ func (s *Server) runJobSteps(ctx context.Context, job *jobs.Context, steps []str
 			}
 		}
 		if err := s.runStageWithResume(ctx, job, name, step, &resumes); err != nil {
-			if name != "assets" || job.Kind != "pipeline" || jobStopError(ctx, err) {
+			// The summary of a full pipeline and the automatic consistency pass
+			// are polish: their failure must not lose the delivered results.
+			soft := (name == "assets" && job.Kind == "pipeline") ||
+				(name == "unify_terms" && job.Kind != "unify_terms")
+			if !soft || jobStopError(ctx, err) {
 				return err
+			}
+			if name == "unify_terms" {
+				if err := skipFailedUnifyTerms(ctx, job, err); err != nil {
+					return err
+				}
+				continue
 			}
 			if err := skipFailedSummary(ctx, job, err); err != nil {
 				return err
@@ -144,19 +154,35 @@ func skipFailedSummary(ctx context.Context, job *jobs.Context, failure error) er
 	return report(ctx, job, "處理完成", progressOf(100), "")
 }
 
+// skipFailedUnifyTerms lets a translation job whose automatic consistency pass
+// could not finish complete anyway: the translations are already saved and the
+// pass can be re-run from the 字幕編輯區.
+func skipFailedUnifyTerms(ctx context.Context, job *jobs.Context, failure error) error {
+	if _, err := job.SaveCheckpoint(ctx, map[string]any{
+		"unify_terms": true, "unified_count": 0, "unify_skipped": "failed",
+	}); err != nil {
+		return err
+	}
+	warn(ctx, job, fmt.Sprintf("自動統一譯法未完成：%s；翻譯不受影響，可稍後在字幕編輯區按「統一譯法」重試。",
+		clipText(collapseSpaces(failure.Error()), 300)))
+	return nil
+}
+
 // jobStepSequence is JOB_STEPS.
 func jobStepSequence(kind string) ([]string, bool) {
 	switch kind {
 	case "pipeline":
-		return []string{"download", "transcribe", "ai_correct", "translate", "automatic_chapters", "assets"}, true
+		return []string{"download", "transcribe", "ai_correct", "translate", "unify_terms", "automatic_chapters", "assets"}, true
 	case "refetch":
 		return []string{"download"}, true
 	case "transcribe":
-		return []string{"transcribe", "ai_correct", "translate", "automatic_chapters"}, true
+		return []string{"transcribe", "ai_correct", "translate", "unify_terms", "automatic_chapters"}, true
 	case "translate":
-		return []string{"translate"}, true
+		return []string{"translate", "unify_terms"}, true
 	case "translate_preview":
 		return []string{"translate_preview"}, true
+	case "unify_terms":
+		return []string{"unify_terms"}, true
 	case "summarize":
 		return []string{"assets"}, true
 	case "chapters":
@@ -181,6 +207,7 @@ func (s *Server) jobStepHandlers() map[string]func(context.Context, *jobs.Contex
 		"ai_correct":         s.jobStepAICorrect,
 		"translate":          s.jobStepTranslate,
 		"translate_preview":  s.jobStepTranslatePreview,
+		"unify_terms":        s.jobStepUnifyTerms,
 		"assets":             s.jobStepAssets,
 		"render":             s.jobStepRender,
 		"embed":              s.jobStepEmbed,
@@ -421,7 +448,7 @@ func (s *Server) translateVideoTitle(ctx context.Context, job *jobs.Context, pro
 	if source == "" {
 		return ""
 	}
-	translated, err := ai.TranslateTitle(s.jobCompleteForJob(ctx, provider, job, "title"), source)
+	translated, err := ai.TranslateTitle(s.jobCompleteForJob(ctx, provider, job, "title"), source, ai.GlossaryTerms(job.Glossary))
 	if err != nil || translated == "" {
 		return ""
 	}

@@ -23,6 +23,19 @@ export const TRANSCRIPTION_KEY_HINT = "請先設定轉錄服務金鑰（VIDORA_T
 export const LEXICON_SOURCE_LIMIT = 120;
 export const CORRECTION_FIELD_LIMIT = 120;
 
+/** The note a keep-original row (empty CSV target) carries. */
+export const KEEP_ORIGINAL_NOTE = "保留原文";
+
+/** One lexicon field: collapsed spaces, bounded by the source limit. */
+function lexiconField(value: string): string {
+  return collapseSpaces(value).slice(0, LEXICON_SOURCE_LIMIT);
+}
+
+/** The entry ceiling, matching the server's `limit` fallback. */
+function lexiconCeiling(limit: number): number {
+  return limit || 500;
+}
+
 /** app.ts:4835-4838 `FALLBACK_LANGUAGES` (keeps pickers usable offline). */
 export const FALLBACK_LANGUAGES: readonly LanguageInfo[] = [
   { id: "en", code: "en", label: "英文" },
@@ -87,11 +100,11 @@ export function addLexiconEntry(
   targetInput: string,
   limit: number,
 ): LexiconAddOutcome {
-  const source = collapseSpaces(sourceInput).slice(0, LEXICON_SOURCE_LIMIT);
-  const target = collapseSpaces(targetInput).slice(0, LEXICON_SOURCE_LIMIT);
+  const source = lexiconField(sourceInput);
+  const target = lexiconField(targetInput);
   if (!source || !target) return { kind: "error", message: "請輸入原文與對應譯名" };
   // app.ts:5089: the limit blocks every add/update once reached.
-  if (entries.length >= (limit || 500)) return { kind: "error", message: "詞庫已達數量上限" };
+  if (entries.length >= lexiconCeiling(limit)) return { kind: "error", message: "詞庫已達數量上限" };
   const existing = entries.findIndex((entry) => entry.source.toLocaleLowerCase() === source.toLocaleLowerCase());
   if (existing >= 0) {
     // Keep the wording the account already uses and only change the translation.
@@ -104,6 +117,161 @@ export function addLexiconEntry(
     kind: existing >= 0 ? "updated" : "added",
     message: `${existing >= 0 ? "已更新" : "已新增"}「${source}」，記得儲存。`,
   };
+}
+
+/* ── CSV 匯入（術語庫） ───────────────────────────────────────────────── */
+
+/** One parsed glossary CSV row. An empty CSV `target` means 保留原文. */
+export interface GlossaryCSVRow {
+  source: string;
+  target: string;
+  keepOriginal: boolean;
+}
+
+export interface GlossaryCSVResult {
+  rows: GlossaryCSVRow[];
+  /** Rows dropped: empty source (or an all-empty line inside a record). */
+  skipped: number;
+}
+
+/** Split CSV text into records of fields (RFC 4180 quoting, BOM/CRLF tolerant). */
+function csvRecords(text: string): string[][] {
+  const records: string[][] = [];
+  let record: string[] = [];
+  let field = "";
+  let quoted = false;
+  const source = text.replace(/^\uFEFF/, "");
+  for (let index = 0; index < source.length; index++) {
+    const char = source[index];
+    if (quoted) {
+      if (char === '"') {
+        if (source[index + 1] === '"') {
+          field += '"';
+          index++;
+        } else {
+          quoted = false;
+        }
+      } else {
+        field += char;
+      }
+      continue;
+    }
+    if (char === '"' && field === "") {
+      quoted = true;
+      continue;
+    }
+    if (char === ",") {
+      record.push(field);
+      field = "";
+      continue;
+    }
+    if (char === "\n" || char === "\r") {
+      if (char === "\r" && source[index + 1] === "\n") index++;
+      record.push(field);
+      field = "";
+      records.push(record);
+      record = [];
+      continue;
+    }
+    field += char;
+  }
+  if (field !== "" || record.length > 0) {
+    record.push(field);
+    records.push(record);
+  }
+  return records;
+}
+
+/**
+ * Parse a glossary CSV (`source,target,tgt_lng`, optional header row). An
+ * empty `target` becomes a keep-original entry (the term stays in its source
+ * spelling), represented as `target === source` — the wire shape the lexicon
+ * already stores.
+ */
+export function parseGlossaryCSV(text: string): GlossaryCSVResult {
+  const rows: GlossaryCSVRow[] = [];
+  let skipped = 0;
+  let headerChecked = false;
+  for (const fields of csvRecords(text)) {
+    if (fields.every((field) => field.trim() === "")) continue;
+    const rawSource = fields[0] ?? "";
+    const rawTarget = fields[1] ?? "";
+    if (!headerChecked) {
+      headerChecked = true;
+      if (rawSource.trim().toLocaleLowerCase() === "source") continue;
+    }
+    const source = lexiconField(rawSource);
+    const target = lexiconField(rawTarget);
+    if (!source) {
+      skipped++;
+      continue;
+    }
+    if (!target) rows.push({ source, target: source, keepOriginal: true });
+    else rows.push({ source, target, keepOriginal: false });
+  }
+  return { rows, skipped };
+}
+
+export interface LexiconMergeResult {
+  entries: LexiconEntryInfo[];
+  added: number;
+  updated: number;
+  skipped: number;
+  keepOriginal: number;
+}
+
+/**
+ * Merge parsed CSV rows into a lexicon draft: the import wins on a matching
+ * source (case-insensitive, keeping the account's wording), a source repeated
+ * later in the batch is skipped (first spelling wins, like cleanLexicon), and
+ * the zh-Hant sort order matches addLexiconEntry.
+ */
+export function mergeLexiconEntries(
+  existing: readonly LexiconEntryInfo[],
+  imported: readonly GlossaryCSVRow[],
+  limit: number,
+): LexiconMergeResult {
+  const entries = existing.map((entry) => ({ ...entry }));
+  const result: LexiconMergeResult = { entries, added: 0, updated: 0, skipped: 0, keepOriginal: 0 };
+  const batchSeen = new Set<string>();
+  const ceiling = lexiconCeiling(limit);
+  for (const row of imported) {
+    const key = row.source.toLocaleLowerCase();
+    if (batchSeen.has(key)) {
+      result.skipped++;
+      continue;
+    }
+    batchSeen.add(key);
+    const note = row.keepOriginal ? KEEP_ORIGINAL_NOTE : "";
+    const index = entries.findIndex((entry) => entry.source.toLocaleLowerCase() === key);
+    if (index >= 0) {
+      // A keep-original row keeps the account's own spelling: the CSV's
+      // casing must not turn into a prescribed target (GPT + gpt,,auto).
+      entries[index] = {
+        ...entries[index],
+        target: row.keepOriginal ? entries[index].source : row.target,
+        note,
+      };
+      result.updated++;
+    } else {
+      if (entries.length >= ceiling) {
+        result.skipped++;
+        continue;
+      }
+      entries.push({ source: row.source, target: row.target, note });
+      result.added++;
+    }
+    if (row.keepOriginal) result.keepOriginal++;
+  }
+  entries.sort((left, right) => left.source.localeCompare(right.source, "zh-Hant"));
+  return result;
+}
+
+export function lexiconImportSummary(result: LexiconMergeResult): string {
+  const parts = [`新增 ${result.added} 筆`, `更新 ${result.updated} 筆`];
+  if (result.keepOriginal) parts.push(`保留原文 ${result.keepOriginal} 筆`);
+  parts.push(`略過 ${result.skipped} 筆`);
+  return `CSV 匯入完成：${parts.join("、")}，記得儲存。`;
 }
 
 /** app.ts:5126-5132 `sortCorrectionRules` (server's SQLite binary collation). */
@@ -165,6 +333,9 @@ export const LEXICON_COPY = {
   sourceLabel: "原文",
   targetLabel: "譯名",
   add: "新增",
+  importCsv: "匯入 CSV",
+  importCsvAria: "匯入術語表 CSV",
+  importFailed: "無法匯入 CSV：",
   save: "儲存詞庫",
   discard: "放棄未儲存的變更",
   loadDone: "詞庫載入完成。",

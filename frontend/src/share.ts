@@ -1697,6 +1697,20 @@ interface ShareWebkitVideo {
       }))
       .slice(-200);
   }
+  // The frozen request cap (contract.md §1.1) bounds how much history one
+  // question may carry; when the conversation plus a captured frame would not
+  // fit, the OLDEST turns drop whole — the newest context always travels.
+  function askHistoryWithinBodyLimit<T>(turns: T[], budgetChars: number): T[] {
+    let total = 0;
+    let start = turns.length;
+    while (start > 0) {
+      const size = JSON.stringify(turns[start - 1]).length;
+      if (total + size > budgetChars && start < turns.length) break;
+      total += size;
+      start -= 1;
+    }
+    return turns.slice(start);
+  }
   function askPromptHistory() {
     return askHistory
       .filter((entry) => entry.role === "user" && !entry.pending && entry.content)
@@ -2042,8 +2056,12 @@ interface ShareWebkitVideo {
       }
     } catch (_) { frameNotice = "無法擷取目前畫面，這次提問會略過影格，仍使用逐字稿與時間。"; }
     const webSearch = Boolean($<HTMLInputElement>("shareAskWebSearch").checked && shareAi?.web_search?.available);
-    const prior = askHistory.filter((turn) => !turn.pending).slice(-10)
-      .map((turn) => ({ role: turn.role, content: turn.content }));
+    // The whole conversation is context for follow-ups; the frozen request
+    // cap trims oldest-first only when the frame leaves no room.
+    const prior = askHistoryWithinBodyLimit(
+      askHistory.filter((turn) => !turn.pending).map((turn) => ({ role: turn.role, content: turn.content })),
+      frame ? 300_000 : 1_200_000,
+    );
     const scope = generation;
     askSeq += 1;
     const sequence = askSeq;
