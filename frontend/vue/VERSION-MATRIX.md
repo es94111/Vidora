@@ -308,3 +308,31 @@ vue-tsc 發布支援 TS 7.0.2 checker 的版本後：把 package.json 的 `typec
 `scripts/frontend/vue-tsc-ts6.cjs` 與 devDependencies 的 `typescript-6` alias
 （若 lint 鏈仍需要則保留 alias，見 §3），並回顧本節記錄的 TS6 語意差異項目在
 TS 7 檢查器下複驗一次。屆時本節保留為歷史決策記錄並註記恢復版本。
+
+## 8. 依賴升級與工具鏈重新驗證（2026-11-25）
+
+「專案套件全面升級」盤點 registry 並以隔離探針實測後的結論。前端變更僅
+`@types/node` 26.6.6 → 26.6.9（devDependencies；package-lock.json 同步重產、
+`npm ci` 重現驗證通過；registry 於驗證期間發布 26.6.9，取樣已更新至該版）；
+其餘 npm／Go 依賴經查證全部已是最新版本，維持釘版不變。
+
+### 8.1 被 TS 7.0.2 鎖鏈擋住的升級（維持釘版；實測證據）
+
+| 升級 | 重新驗證結論 |
+| --- | --- |
+| `typescript` 7.0.2 | 仍為最新 stable（`beta` dist-tag 為 7.1.0-beta、`next` 為 7.1.0-dev）；釘版未落後 |
+| `vue-tsc` 直跑 TS7（§2.1／§7.3） | 未解：vue-tsc 3.3.14 仍最新；`@volar/typescript` 2.4.31（最新）仍宣告 peer `typescript <7` |
+| `typescript-eslint` 8.17.0 → 8.74.0 | 未解：硬性 peer `typescript >=4.8.4 <6.1.0` 對上 7.0.2，隔離環境 `npm install` 實測 **ERESOLVE 失敗**（npm 明示需 `--force`／`--legacy-peer-deps`，違反 §2.2 乾淨安裝政策）。其新增的 `@typescript/native` peerOptional 通道只接受 TS 7.1.0-beta／7.1.0-dev（`>=7.1.0-dev.20261009.1 ‖ >=7.1.0-beta <7.1.0-dev`），不含 7.0.2 |
+| `eslint` 9.39.5 → 10.15.0 | 未解：typescript-eslint 8.17.0 的 eslint peer（`^8.57.0 ‖ ^9.0.0`）不含 ^10，連鎖依賴上一行。eslint-plugin-vue 10.12.1、vue-eslint-parser 10.4.2 均已宣告支援 `^10`，唯一鎖鏈是 typescript peer。9.39.5 已是 9.x 線最新 |
+| `typescript-6` alias | 6.0.3 已是 6.x 線最新（npm-check-updates 建議的 7.0.2 為假陽性：別名必須留在 6.x 供經典 API） |
+
+反向驗證：以缺少 §3 cache 導向機制的最小設定實測 lint 鏈，如期崩於
+`ts-api-utils` 讀取 `ts.TypeFlags`（`Cannot read properties of undefined`），
+確認 eslint.config.mjs 的 CJS cache 導向仍是現行 lint 鏈的必要條件且運作正常。
+
+### 8.2 解鎖路徑（記錄供後續，本次不做）
+
+1. 等 typescript-eslint 將 `typescript` peer 放寬至含 7.x 後直接升級；
+2. 重構走 TS 7.1.0-beta ＋ `@typescript/native` 通道（依賴 beta 編譯器；需同步
+   重構 §7 啟動器與 eslint.config.mjs 的導向機制）；
+3. 以 `--force`／`--legacy-peer-deps` 強裝（違 §2.2 政策，不採）。
