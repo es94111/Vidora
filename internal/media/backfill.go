@@ -2,7 +2,6 @@ package media
 
 import (
 	"context"
-	"log"
 	"os"
 	"sync"
 	"time"
@@ -59,7 +58,7 @@ func (b *PlaybackBackfill) Tick(ctx context.Context) error {
 	if !b.started {
 		b.started = true
 		if removed := b.Cache.RemoveLegacy(); removed > 0 {
-			log.Printf("已移除 %d 個舊版 WebM 播放副本", removed)
+			logTool(b.Cache.Logf, "info", "已移除 %d 個舊版 WebM 播放副本", removed)
 		}
 	}
 	sources, err := b.Store.PlaybackSources(ctx)

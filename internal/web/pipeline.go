@@ -355,6 +355,7 @@ func (s *Server) jobStepDownload(ctx context.Context, job *jobs.Context) error {
 	fetcher := &downloader.Fetcher{
 		Guard: s.importGuard(),
 		Check: job.Check,
+		Logf:  s.downloadLogf,
 		ProbeDimensions: func(ctx context.Context, path string) (int, int, error) {
 			info, err := media.ProbeSource(ctx, path)
 			return info.Width, info.Height, err
@@ -1844,11 +1845,30 @@ func truthyValue(value any) bool {
 	return numberOf(value) != 0
 }
 
+// downloadLogf receives extractor failure diagnostics (yt-dlp stderr tails)
+// and forwards them to the process log, so container logs show why a download
+// failed. The text is operator-facing only and passes the global redaction.
+func (s *Server) downloadLogf(format string, args ...any) {
+	s.logger.Error(fmt.Sprintf(format, args...))
+}
+
 // mediaSwitcher is the storage-plus-record pair every media replacement needs.
 // Every replacement — upload, URL import, refetch and subtitled copies — also
 // starts the MP4 playback copy of a file that cannot play as it is.
 func (s *Server) mediaSwitcher() *media.Switcher {
-	return &media.Switcher{Storage: s.mediaStorage(), Store: s.store, OnSwitched: s.preparePlaybackCopy}
+	switcher := &media.Switcher{Storage: s.mediaStorage(), Store: s.store, OnSwitched: s.preparePlaybackCopy}
+	switcher.Logf = func(level, format string, args ...any) {
+		message := fmt.Sprintf(format, args...)
+		switch level {
+		case "error":
+			s.logger.Error(message)
+		case "warn":
+			s.logger.Warn(message)
+		default:
+			s.logger.Info(message)
+		}
+	}
+	return switcher
 }
 
 // preparePlaybackCopy starts the MP4 copy of a newly stored file in the

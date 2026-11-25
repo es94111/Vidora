@@ -137,7 +137,7 @@ func newMobileFixture(t *testing.T, withPush bool, managerOptions ...auth.Manage
 			Token:         "https://accounts.example/token",
 			UserInfo:      "https://accounts.example/userinfo",
 		}))
-	pool := jobs.NewService(database, 1, 30, 0.05, func(string) {})
+	pool := jobs.NewService(database, 1, 30, 0.05, func(string, string) {})
 	sender := &recordingSender{}
 	options := Options{
 		StaticDir:   static,

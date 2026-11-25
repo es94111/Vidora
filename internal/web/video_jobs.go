@@ -465,7 +465,7 @@ func (s *Server) apiRefetchVideo(w http.ResponseWriter, r *http.Request, videoID
 		return
 	}
 	defer cleanup()
-	fetched, err := (&downloader.Fetcher{}).Download(ctx, sourceURL, dir, maxBytes, 0)
+	fetched, err := (&downloader.Fetcher{Logf: s.downloadLogf}).Download(ctx, sourceURL, dir, maxBytes, 0)
 	if err != nil {
 		s.refetchFailure(w, err)
 		return

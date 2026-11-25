@@ -42,7 +42,7 @@ func TestDrainStopsNewClaimsAndLetsRunningFinish(t *testing.T) {
 	secondID, _ := second["id"].(string)
 	kind, _ := second["kind"].(string)
 
-	service := NewService(records, 2, 30, 0.05, func(string) {})
+	service := NewService(records, 2, 30, 0.05, func(string, string) {})
 	service.SetName("drain")
 	started := make(chan struct{}, 1)
 	release := make(chan struct{})

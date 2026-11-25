@@ -73,7 +73,7 @@ func deadPID(t *testing.T) int {
 }
 
 func newService(records *store.Store) *Service {
-	service := NewService(records, 1, 30, 0.05, func(string) {})
+	service := NewService(records, 1, 30, 0.05, func(string, string) {})
 	service.SetName("test")
 	return service
 }

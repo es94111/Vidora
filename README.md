@@ -534,6 +534,19 @@ docker run --name vidora --env-file .env -e VIDORA_HOST=0.0.0.0 -e VIDORA_DATA_D
 
 請透過 `VIDORA_PUBLIC_ORIGIN=https://你的主機` 的 HTTPS 代理網址存取，不要改成公開的 `-p 8000:8000`。容器內監聽 `0.0.0.0`，即使主機只發佈至回送位址，仍必須設定 `VIDORA_PUBLIC_ORIGIN` 與精確的 `VIDORA_TRUSTED_PROXIES`（應用程式實際看到的代理 peer IP／CIDR；若 peer 直接是 Cloudflare 邊緣，則改設 `VIDORA_TRUST_CLOUDFLARE_IPS=1`，見「選用：信任 Cloudflare 邊緣網段與 JA4」）；代理保留公開 Host 並覆寫 `X-Forwarded-Proto=https`，沒有不安全 LAN 例外。代理的讀取逾時（如 nginx 的 `proxy_read_timeout`）請設為至少 300 秒：Ask AI 與測試轉錄等單一請求最長等待 300 秒，被代理切斷會在介面顯示 HTTP 502／504。Google OAuth 不要求 Turnstile；未設定 Turnstile 時不啟用，若選擇啟用則需完整 site／secret key，也可用 `VIDORA_TURNSTILE_ENABLED=0` 在公開模式明確停用人機驗證。Docker healthcheck 僅使用容器內 `http://127.0.0.1:8000/healthz` 的直接回送靜態存活探針，不透過代理、也不代表登入／資料庫／AI 已就緒。`--env-file` 會傳入上述設定及資料庫金鑰；`.env` 不可放進資料磁碟區或備份。映像檔內含 FFmpeg、Deno 與靜態連結的 SQLCipher，支援兩種 Linux 架構。
 
+### 容器日誌
+
+Vidora 把伺服器日誌（含請求記錄、啟動與關閉訊息）寫到容器的 **stdout**，背景工作的進度、警告與失敗也會以對應等級（info／warn／error）鏡像到同一處。因此在 Synology Container Manager 的容器「日誌」頁籤、`docker logs vidora` 或任何收集容器 stdout 的日誌系統上，都看得到錯誤與工作輸出，不必再進網頁工作中心查。日誌內容包含：
+
+- 啟動、關閉與部署訊號（draining／active）等生命週期訊息。
+- 每個 HTTP 請求的路徑與狀態（路徑已遮蔽分享權杖）。
+- 背景工作的進度訊息、警告與失敗原因（含取消與執行權轉移）。
+- 外部工具（ffmpeg、yt-dlp）**失敗時**的輸出結尾片段（約 500 字元）；成功時不記錄工具輸出。
+
+所有字串都經全域遮蔽（`store.Redact`）：憑證、Cookie 與簽署網址不會出現在日誌。外部工具的輸出結尾只進伺服器日誌，不進使用者可見的錯誤訊息或工作日誌。管理員專用的診斷細節（`錯誤詳細資料`、診斷事件）仍只在工作中心的下載報告，不寫入容器日誌。
+
+疑難排解：Container Manager 的「日誌」頁籤顯示的是容器 stdout；若頁籤空白，請確認（1）看的是 `vidora` 容器本體而非 `vidora-updater`；（2）容器正在執行且已過啟動期；（3）重新整理頁籤——它不會即時滾動。以 SSH 執行 `docker logs --tail 100 vidora` 可看到同一份輸出；`docker logs` 合併 stdout 與 stderr，是最終的確認方式。
+
 建置分成三個階段：Node 26 執行 `npm ci`、型別檢查與 `tsc` 產生前端產物；Go 階段以 `CGO_ENABLED=1` 與 `-tags 'sqlite_fts5 sqlite_json1'` 編譯 `vidora`、`vidora-archive`、`vidora-ciphercheck`、`vidora-updater` 與 `vidora-mcp`；執行階段保留這些執行檔、前端產物、FFmpeg、Deno，以及 yt-dlp 專用的 Python 虛擬環境（`yt-dlp` 本身仍需 Python，見「明碼資料的停機轉換」）。虛擬環境裝好 yt-dlp 後會移除 `pip` 與 `setuptools`：執行階段用不到它們，而 pip 內附的 `msgpack`、`urllib3` 與 `setuptools` 版本帶著未修補的 CVE，留著只會讓映像掃描永遠失敗；需要 `pip` 時請在該層之前使用。SQLCipher 由 CGO 靜態連結進執行檔，執行階段不需要額外的 libsqlcipher；建置時以隨機測試金鑰執行 `vidora-ciphercheck selfcheck`，確認 FTS5、JSON1、WAL 與明碼拒絕。容器以非 root 使用者 `vidora` 執行、資料目錄為 `/data`、連接埠 8000，healthcheck 以映像內的 Deno 執行 `fetch('http://127.0.0.1:8000/healthz')`（Deno 仍需保留給 yt-dlp 使用）；`vidora-updater -healthcheck` 只供 `compose.updates.yaml` 的更新服務探測自己的 `/status`，與應用程式 healthcheck 無關。
 
 多架構建置：

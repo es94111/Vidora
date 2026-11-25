@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -70,6 +69,11 @@ type PlaybackCache struct {
 	// It reports whether a video row was marked; when one was, no copy is
 	// made. nil keeps encoding such files like any other.
 	OnDirectSource func(key string) (bool, error)
+
+	// Logf receives operator-facing diagnostics with their level (e.g. an
+	// ffmpeg stderr tail when an encode fails) for the process log. Nil falls
+	// back to the standard logger.
+	Logf func(level, format string, args ...any)
 }
 
 func NewPlaybackCache(originals Storage, root string) *PlaybackCache {
@@ -265,7 +269,7 @@ func (c *PlaybackCache) encode(sourceID, key string, background bool) (err error
 	// it as the encode's error instead so Ensure reports a failure (審查 B).
 	defer func() {
 		if recovered := recover(); recovered != nil {
-			log.Printf("影片播放檔編碼發生未預期錯誤：%v", recovered)
+			logTool(c.Logf, "error", "影片播放檔編碼發生未預期錯誤：%v", recovered)
 			err = fmt.Errorf("影片播放檔編碼發生未預期錯誤：%v", recovered)
 		}
 	}()
@@ -338,6 +342,7 @@ func (c *PlaybackCache) encode(sourceID, key string, background bool) (err error
 	if runErr != nil && plan.remuxes() {
 		// A stream that would not move into MP4 as it is (odd timestamps, a
 		// broken bitstream) usually still decodes, so encode everything.
+		logTool(c.Logf, "warn", "ffmpeg 轉封裝失敗，改為完整轉檔（%s）", sourceID)
 		_ = os.Remove(output)
 		runErr = c.transcode(sourceID, binary, source, output, playbackPlan{}, background, info.Duration)
 	}
@@ -353,12 +358,15 @@ func (c *PlaybackCache) encode(sourceID, key string, background bool) (err error
 	return nil
 }
 
-// transcode runs one ffmpeg pass and checks that it wrote an MP4.
+// transcode runs one ffmpeg pass and checks that it wrote an MP4. ffmpeg's
+// stderr is captured and its tail logged on failure (operator-facing only):
+// the returned error keeps its fixed wording and never carries tool output.
 func (c *PlaybackCache) transcode(sourceID, binary, source, output string, plan playbackPlan, background bool, duration float64) error {
 	ctx, cancel := context.WithTimeout(context.Background(), PlaybackTimeout(duration))
 	defer cancel()
 	command := exec.CommandContext(ctx, binary, playbackArgs(source, output, plan, background)...)
-	command.Stderr = nil
+	stderr := newTailBuffer(logCaptureBytes)
+	command.Stderr = stderr
 	stdout, err := command.StdoutPipe()
 	if err != nil {
 		return err
@@ -386,6 +394,7 @@ func (c *PlaybackCache) transcode(sourceID, binary, source, output string, plan 
 	delete(c.state.processes, sourceID)
 	c.state.mu.Unlock()
 	if runErr != nil {
+		logTool(c.Logf, "error", "ffmpeg 轉檔失敗（%s）：%s", sourceID, stderr.tail(logTailRunes))
 		return runErr
 	}
 	return ValidateMP4(output)

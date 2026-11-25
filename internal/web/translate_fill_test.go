@@ -161,7 +161,7 @@ func newTranslateJobFixture(t *testing.T, segments []map[string]any) *translateJ
 	if _, err := server.store.ReplaceSegments(ctx, videoID, segments, &owner, nil); err != nil {
 		t.Fatalf("replace segments: %v", err)
 	}
-	pool := jobs.NewService(server.store, 1, 30, 0.05, func(string) {})
+	pool := jobs.NewService(server.store, 1, 30, 0.05, func(string, string) {})
 	return &translateJobFixture{t: t, server: server, videoID: videoID, owner: owner, pool: pool}
 }
 

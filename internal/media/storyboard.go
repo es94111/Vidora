@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -39,6 +38,11 @@ type StoryboardCache struct {
 	ffmpeg    func() (string, error)
 	slots     chan struct{}
 	now       func() time.Time
+
+	// Logf receives operator-facing diagnostics with their level (e.g. an
+	// ffmpeg stderr tail when a sprite build fails) for the process log. Nil
+	// falls back to the standard logger.
+	Logf func(level, format string, args ...any)
 }
 
 func NewStoryboardCache(originals Storage, root string) *StoryboardCache {
@@ -175,7 +179,7 @@ func (c *StoryboardCache) build(sourceID, key string, duration float64) (err err
 	// it as the build's error instead so Ensure reports a failure (審查 B).
 	defer func() {
 		if recovered := recover(); recovered != nil {
-			log.Printf("影片縮圖快取建立發生未預期錯誤：%v", recovered)
+			logTool(c.Logf, "error", "影片縮圖快取建立發生未預期錯誤：%v", recovered)
 			err = fmt.Errorf("影片縮圖快取建立發生未預期錯誤：%v", recovered)
 		}
 	}()
@@ -227,7 +231,11 @@ func (c *StoryboardCache) build(sourceID, key string, duration float64) (err err
 	timeout := StoryboardTimeout(duration)
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	if err := exec.CommandContext(ctx, binary, args...).Run(); err != nil {
+	command := exec.CommandContext(ctx, binary, args...)
+	stderr := newTailBuffer(logCaptureBytes)
+	command.Stderr = stderr
+	if err := command.Run(); err != nil {
+		logTool(c.Logf, "error", "ffmpeg 縮圖建立失敗（%s）：%s", sourceID, stderr.tail(logTailRunes))
 		return c.fail(sourceID, err)
 	}
 	if err := ValidateJPEG(output); err != nil {

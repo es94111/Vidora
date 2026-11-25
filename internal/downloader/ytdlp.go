@@ -51,6 +51,10 @@ type Fetcher struct {
 	ProbeDimensions func(context.Context, string) (width, height int, err error)
 	// Check stops work when a background caller cancels between transfers.
 	Check func(context.Context) error
+	// Logf receives operator-facing diagnostics (e.g. the extractor's stderr
+	// tail when a run fails) for the process log. Nil keeps them unlogged;
+	// user-visible messages never carry this text (download_test.go).
+	Logf func(format string, args ...any)
 }
 
 func (fetcher *Fetcher) check(ctx context.Context) error {
@@ -113,9 +117,30 @@ func (fetcher *Fetcher) run(ctx context.Context, target, operation string, optio
 		if contextErr := ctx.Err(); contextErr != nil {
 			err = errors.Join(contextErr, err)
 		}
+		fetcher.logFailure(operation, stderr.String(), err)
 		return nil, &extractorError{operation: operation, stderr: stderr.String(), cause: err}
 	}
 	return stdout.Bytes(), nil
+}
+
+// logFailure sends the extractor's stderr tail to the process log so container
+// logs (docker logs, Synology Container Manager) show why a download failed.
+// The tail is operator-facing only: it never enters the user-visible message.
+func (fetcher *Fetcher) logFailure(operation, stderr string, err error) {
+	if fetcher == nil || fetcher.Logf == nil {
+		return
+	}
+	fetcher.Logf("yt-dlp %s failed: %v; stderr tail: %s", operation, err, tailRunes(strings.TrimSpace(stderr), 500))
+}
+
+// tailRunes returns the last limit characters of value, Python-style counting
+// by runes. Longer output keeps its tail, where tools print the final error.
+func tailRunes(value string, limit int) string {
+	runes := []rune(value)
+	if len(runes) <= limit {
+		return value
+	}
+	return string(runes[len(runes)-limit:])
 }
 
 // extractorError keeps raw stderr available for classification. Its public
