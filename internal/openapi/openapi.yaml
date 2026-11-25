@@ -4010,7 +4010,7 @@ paths:
     post:
       operationId: createVideoJob
       summary: 建立影片工作
-      description: 為影片排入處理工作（202）。`translate` 工作可帶 `scope`：`all`（預設，重新翻譯全部字幕）或 `missing`（只翻譯缺譯文的字幕、保留既有譯文）；其他值回應 400。
+      description: 為影片排入處理工作（202）。`translate` 工作可帶 `scope`：`all`（預設，重新翻譯全部字幕）或 `missing`（只翻譯缺譯文的字幕、保留既有譯文）；其他值回應 400。`unify_terms` 工作會檢查全片譯文的譯法一致性（含術語表），只修正同一詞彙譯法不一致之處，以一次字幕修訂寫回；舊譯文存為字幕修訂版本。
       tags: [jobs]
       x-vidora-auth-level: session
       parameters:

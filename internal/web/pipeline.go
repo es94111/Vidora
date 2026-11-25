@@ -37,7 +37,7 @@ import (
 // jobSteps are the kinds _create_video_job accepts.
 var jobSteps = map[string]bool{
 	"pipeline": true, "refetch": true, "transcribe": true, "translate": true,
-	"translate_preview": true, "summarize": true, "chapters": true,
+	"translate_preview": true, "unify_terms": true, "summarize": true, "chapters": true,
 	"ai_correct": true, "export": true, "embed": true, "audio-export": true,
 }
 
@@ -157,6 +157,8 @@ func jobStepSequence(kind string) ([]string, bool) {
 		return []string{"translate"}, true
 	case "translate_preview":
 		return []string{"translate_preview"}, true
+	case "unify_terms":
+		return []string{"unify_terms"}, true
 	case "summarize":
 		return []string{"assets"}, true
 	case "chapters":
@@ -181,6 +183,7 @@ func (s *Server) jobStepHandlers() map[string]func(context.Context, *jobs.Contex
 		"ai_correct":         s.jobStepAICorrect,
 		"translate":          s.jobStepTranslate,
 		"translate_preview":  s.jobStepTranslatePreview,
+		"unify_terms":        s.jobStepUnifyTerms,
 		"assets":             s.jobStepAssets,
 		"render":             s.jobStepRender,
 		"embed":              s.jobStepEmbed,
