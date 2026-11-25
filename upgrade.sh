@@ -202,16 +202,6 @@ case "$LOG_CONFIG" in
   *) reject_unsupported "容器日誌設定不是標準形態：${LOG_CONFIG}" ;;
 esac
 
-# 資源限制、SecurityOpt、ulimit、DNS、命名空間等其餘重建會還原成預設值的
-# HostConfig 欄位：一律拒絕，不猜測。已併入上方 check_defaults。
-# shellcheck disable=SC2016 # Go template 的欄位名不做 shell 展開
-for field in Domainname MacAddress NetworkDisabled Tty OpenStdin ArgsEscaped; do
-  value="$(inspect "{{json .Config.$field}}" 2>/dev/null || true)"
-  case "$value" in
-    '' | '""' | false | null) ;;
-    *) reject_unsupported "容器覆寫了 ${field}（${value}），重建會還原成映像預設值" ;;
-  esac
-done
 # AttachStdin／AttachStdout／AttachStderr／StdinOnce 是 client attach 管線欄位
 # （docker run -d 與 docker create 的預設值就不同），不影響服務行為，
 # 兩種值都接受，避免腳本建立的容器在下次升級被自己的驗證擋下。

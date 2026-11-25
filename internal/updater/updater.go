@@ -707,6 +707,10 @@ func (u *Updater) update(expectedImageID string) error {
 	if mode := asString(asMap(container["HostConfig"])["NetworkMode"]); mode == "host" || mode == "none" {
 		endpoints = map[string]map[string]any{}
 	}
+	primary, err := PrimaryNetwork(container, endpoints)
+	if err != nil {
+		return err
+	}
 	transaction := map[string]any{
 		"operation_id": operation, "old_id": asString(container["Id"]),
 		"old_image_id": asString(current["Id"]), "image_id": expectedImageID,
@@ -749,7 +753,7 @@ func (u *Updater) update(expectedImageID string) error {
 			}
 		}
 	}
-	if err := u.performUpdate(transaction, specification, endpoints, PrimaryNetwork(container, endpoints), checked, stopTimeout); err != nil {
+	if err := u.performUpdate(transaction, specification, endpoints, primary, checked, stopTimeout); err != nil {
 		u.restorePrevious()
 		return nil
 	}
@@ -779,10 +783,8 @@ func (u *Updater) performUpdate(transaction, specification map[string]any, endpo
 	// (verified against the engine). Secondary endpoints attach through
 	// ConnectNetwork after the old container detached — and only networks
 	// without a pending (NetworkMode) endpoint may be connected that way, or
-	// the engine silently drops their IPAMConfig/Aliases.
-	if primary == "" && len(names) > 0 {
-		primary = names[0]
-	}
+	// the engine silently drops their IPAMConfig/Aliases. The primary is
+	// resolved (never guessed) by PrimaryNetwork before any container changes.
 	if primary != "" {
 		specification["NetworkingConfig"] = map[string]any{
 			"EndpointsConfig": map[string]any{primary: endpoints[primary]},
