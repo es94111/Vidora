@@ -10,9 +10,12 @@
 # 4. 以 /healthz 確認就緒；失敗自動還原原容器。
 #
 # 交接順序與管理員更新（internal/updater 的 performUpdate）一致：預建 →
-# 停舊 → rename 交換 → start。差異僅在網路端點：本腳本於預建時先接好網路
-# （形態驗證已拒絕固定 IP／自訂別名，交接前接上不衝突），updater 則保留
-# 原端點設定並在舊容器解除連線後才掛上，避免固定位址重複佔用。
+# 停舊 → rename 交換 → start。網路端點亦比照：主要網路隨 create 掛上（引擎
+# 在 create 只記錄端點設定、start 才配置位址），其餘網路於預建後接上；絕不
+# 對已屬 NetworkMode 的網路執行 connect——connect 到帶 pending endpoint 的
+# 網路會靜默丟棄端點設定（實測）。本腳本的形態驗證已拒絕固定 IP／自訂
+# 別名，故連線時機不影響位址；updater 保留原端點設定，並在舊容器解除連線
+# 後才掛上其餘網路，同一位址絕不重複佔用。
 #
 # 僅支援標準部署形態（見 README「以 Docker 執行」）：容器 VIDORA_CONTAINER_NAME
 # （預設 vidora）、僅發佈 127.0.0.1:8000:8000、/data 由單一可寫入的 bind mount
@@ -205,7 +208,16 @@ fi
 
 # ---- 預建暫名容器：此步驟失敗時舊容器完全未受影響 ----
 
-CREATE=(docker create --name "$NEXT" --platform "$PLATFORM")
+# 主要網路隨 create 掛上（絕不另行 connect：connect 到帶 pending endpoint
+# 的網路會靜默丟棄端點設定）。NETWORK_MODE 可能是 "default" 之類的泛稱，
+# 不在網路清單時以清單第一個為準。
+PRIMARY="$NETWORK_MODE"
+if ! printf '%s\n' "$NETWORKS" | grep -qxF "$PRIMARY"; then
+  PRIMARY="${NETWORKS%%
+*}"
+fi
+
+CREATE=(docker create --name "$NEXT" --platform "$PLATFORM" --network "$PRIMARY")
 [ "$RESTART" != "no" ] && CREATE+=(--restart "$RESTART_ARG")
 [ -n "$STOP_TIMEOUT" ] && CREATE+=(--stop-timeout "$STOP_TIMEOUT")
 [ ${#ADD_HOST[@]} -gt 0 ] && CREATE+=("${ADD_HOST[@]}")
@@ -246,12 +258,10 @@ trap cleanup_partial EXIT
 NEW_ID="$("${CREATE[@]}" "$IMAGE")"
 [ -n "$NEW_ID" ] || fail "預建新容器失敗；既有服務未變更。"
 
-# 網路：靜態 IP／自訂別名已在上方拒絕，交接前先接上不衝突。
-FIRST_NETWORK="${NETWORKS%%
-*}"
-docker network connect "$FIRST_NETWORK" "$NEW_ID"
+# 其餘網路於預建後接上：形態驗證已拒絕固定 IP／自訂別名，動態位址在
+# 交接前接上不衝突。
 while IFS= read -r network; do
-  [ -z "$network" ] || [ "$network" = "$FIRST_NETWORK" ] && continue
+  [ -z "$network" ] || [ "$network" = "$PRIMARY" ] && continue
   docker network connect "$network" "$NEW_ID"
 done <<<"$NETWORKS"
 
