@@ -187,3 +187,111 @@ func TestUnifyTermsJobRewritesGroupedCueAsOneUnit(t *testing.T) {
 		t.Fatalf("cue covers %v, want all three members", ids)
 	}
 }
+
+// A translation job (the 轉錄流程's translate step included) ends with the
+// automatic consistency pass, and every request — translation and pass alike —
+// carries the account glossary.
+func TestTranslateJobAutoUnifiesWithGlossary(t *testing.T) {
+	stub, chat := newTranslationStub(t)
+	stub.answers = map[string]string{
+		"Run a benchmark":   "跑一個測試",
+		"Another benchmark": "另一個基準",
+	}
+	stub.mined = `{"terms":[{"source":"benchmark","variants":["測試","基準"],"unified":"基準"}]}`
+	stub.fixes = map[string]string{"跑一個測試": "跑一個基準"}
+	fixture := newTranslateJobFixture(t, plainSegments("Run a benchmark", "Another benchmark"))
+	fixture.useChat(chat)
+	if _, err := fixture.server.store.SaveLexicon(context.Background(), fixture.owner, []any{
+		map[string]any{"source": "benchmark", "target": "基準"},
+		map[string]any{"source": "GPT", "target": "GPT"},
+	}, nil); err != nil {
+		t.Fatalf("save lexicon: %v", err)
+	}
+	finished, logs := fixture.run("translate", nil, fixture.server.runVideoJob)
+	if textValue(finished["status"]) != "completed" {
+		t.Fatalf("job: %v (%v)", finished["error"], logs)
+	}
+	translations := fixture.translations()
+	if translations["Run a benchmark"] != "跑一個基準" || translations["Another benchmark"] != "另一個基準" {
+		t.Fatalf("translations = %v, want the drifted renderings unified", translations)
+	}
+	if !containsMessage(logs, "已統一 1 段譯文的譯法") {
+		t.Fatalf("missing unify summary in logs: %v", logs)
+	}
+	stub.mu.Lock()
+	prompts := append([]string{}, stub.prompts...)
+	stub.mu.Unlock()
+	sawGlossary := false
+	for _, prompt := range prompts {
+		if strings.Contains(prompt, "術語表：\n- benchmark → 基準\n- GPT → GPT\n") {
+			sawGlossary = true
+		}
+	}
+	if !sawGlossary {
+		t.Fatal("no request carried the account glossary")
+	}
+}
+
+// 補翻缺漏 promises to keep every existing translation, so the automatic pass
+// is skipped for the fill scope.
+func TestTranslateFillScopeKeepsExistingTranslationsUntouched(t *testing.T) {
+	stub, chat := newTranslationStub(t)
+	stub.answers = map[string]string{"missing cue": "補上的譯文"}
+	stub.fixes = map[string]string{"既有譯文": "被改掉的譯文"}
+	fixture := newTranslateJobFixture(t, []map[string]any{
+		{"id": 1, "start_ms": 0, "end_ms": 1000,
+			"source_text": "existing cue", "translated_text": "既有譯文"},
+		{"id": 2, "start_ms": 1000, "end_ms": 2000,
+			"source_text": "missing cue", "translated_text": ""},
+	})
+	fixture.useChat(chat)
+	finished, logs := fixture.run("translate", map[string]any{"scope": translateScopeMissing}, fixture.server.runVideoJob)
+	if textValue(finished["status"]) != "completed" {
+		t.Fatalf("job: %v (%v)", finished["error"], logs)
+	}
+	translations := fixture.translations()
+	if translations["existing cue"] != "既有譯文" || translations["missing cue"] != "補上的譯文" {
+		t.Fatalf("translations = %v", translations)
+	}
+	checkpoint, _ := finished["checkpoint"].(map[string]any)
+	if checkpoint["unify_skipped"] != "fill_scope" {
+		t.Fatalf("checkpoint = %v, want the pass skipped for the fill scope", checkpoint)
+	}
+	stub.mu.Lock()
+	defer stub.mu.Unlock()
+	for _, prompt := range stub.prompts {
+		if strings.Contains(prompt, "待檢查片段：\n") {
+			t.Fatalf("the fill scope must not run the consistency pass:\n%s", prompt)
+		}
+	}
+}
+
+// The automatic pass is polish: its failure warns and lets the translation job
+// complete, while the standalone unify_terms job fails loudly.
+func TestAutoUnifyFailureWarnsWhileStandaloneFails(t *testing.T) {
+	stub, chat := newTranslationStub(t)
+	stub.breakUnify = true
+	stub.answers = map[string]string{"one": "一個"}
+	fixture := newTranslateJobFixture(t, plainSegments("one"))
+	fixture.useChat(chat)
+	finished, logs := fixture.run("translate", nil, fixture.server.runVideoJob)
+	if textValue(finished["status"]) != "completed" {
+		t.Fatalf("job: %v (%v)", finished["error"], logs)
+	}
+	if fixture.translations()["one"] != "一個" {
+		t.Fatalf("translations = %v, want the translation retained", fixture.translations())
+	}
+	if !containsMessage(logs, "自動統一譯法未完成") {
+		t.Fatalf("missing soft-failure warning: %v", logs)
+	}
+
+	standalone := newTranslateJobFixture(t, translatedRows(
+		map[string]any{"id": 1, "start_ms": 0, "end_ms": 1000,
+			"source_text": "one", "translated_text": "一個"},
+	))
+	standalone.useChat(chat)
+	finished, _ = standalone.run("unify_terms", nil, standalone.server.runVideoJob)
+	if textValue(finished["status"]) != "failed" {
+		t.Fatalf("standalone job = %v, want failed", finished)
+	}
+}

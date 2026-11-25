@@ -61,13 +61,13 @@ var autoResumeKinds = map[string]bool{"pipeline": true, "transcribe": true}
 // keeps the downloader's own retries and fails as before.
 var resumableStages = map[string]bool{
 	"transcribe": true, "ai_correct": true, "translate": true,
-	"automatic_chapters": true, "assets": true,
+	"unify_terms": true, "automatic_chapters": true, "assets": true,
 }
 
 // stageLabels name a stage in the job log.
 var stageLabels = map[string]string{
 	"transcribe": "轉錄語音", "ai_correct": "AI 轉錄校正", "translate": "翻譯字幕",
-	"automatic_chapters": "產生小節", "assets": "生成簡介與摘要",
+	"unify_terms": "統一譯法", "automatic_chapters": "產生小節", "assets": "生成簡介與摘要",
 }
 
 // jitteredJobDelay applies jobRetryJitter to a call retry delay.

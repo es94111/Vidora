@@ -16,8 +16,34 @@ import (
 // glossary and the video's own wording, then rewrite only the inconsistent
 // renderings as one subtitle revision (the previous text is archived).
 
-// jobStepUnifyTerms is the whole unify_terms job.
+// jobStepUnifyTerms is the 統一譯法 step. As the standalone unify_terms kind it
+// runs on demand and fails loudly; as the polish step of a translation job it
+// only warns on failure (runJobSteps), because the translations are already
+// saved. The 補翻缺漏 scope promises to keep every existing translation, so the
+// pass never runs there.
 func (s *Server) jobStepUnifyTerms(ctx context.Context, job *jobs.Context) error {
+	if checkpointBool(job, "unify_terms") {
+		return nil
+	}
+	if job.Kind == "translate" && translateScope(job) == translateScopeMissing {
+		if _, err := job.SaveCheckpoint(ctx, map[string]any{
+			"unify_terms": true, "unified_count": 0, "unify_skipped": "fill_scope",
+		}); err != nil {
+			return err
+		}
+		return nil
+	}
+	at := progressOf
+	if job.Kind != "unify_terms" {
+		// 併入翻譯工作時，進度條由該工作的進度窗口管理，這裡只發布訊息。
+		at = func(int) *int { return nil }
+	}
+	return s.unifyTermsPass(ctx, job, at)
+}
+
+// unifyTermsPass runs the whole consistency pass and writes one subtitle
+// revision. at maps a pass percentage to the job progress the caller wants.
+func (s *Server) unifyTermsPass(ctx context.Context, job *jobs.Context, at func(int) *int) error {
 	if checkpointBool(job, "unify_terms") {
 		return nil
 	}
@@ -48,9 +74,9 @@ func (s *Server) jobStepUnifyTerms(ctx context.Context, job *jobs.Context) error
 		if _, err := job.SaveCheckpoint(ctx, map[string]any{"unify_terms": true, "unified_count": 0}); err != nil {
 			return err
 		}
-		return report(ctx, job, "統一譯法", progressOf(100), "沒有已翻譯的字幕可供統一。")
+		return report(ctx, job, "統一譯法", at(100), "沒有已翻譯的字幕可供統一。")
 	}
-	if err := report(ctx, job, "統一譯法", progressOf(5),
+	if err := report(ctx, job, "統一譯法", at(5),
 		fmt.Sprintf("開始檢查 %d 段譯文的譯法一致性。", len(items))); err != nil {
 		return err
 	}
@@ -64,7 +90,7 @@ func (s *Server) jobStepUnifyTerms(ctx context.Context, job *jobs.Context) error
 			if stage == "fix" {
 				label, low = "修正譯法", 45
 			}
-			return report(ctx, job, "統一譯法", progressOf(low+40*done/total),
+			return report(ctx, job, "統一譯法", at(low+40*done/total),
 				fmt.Sprintf("已完成第 %d／%d 批%s。", done, total, label))
 		})
 	if err != nil {
@@ -77,7 +103,7 @@ func (s *Server) jobStepUnifyTerms(ctx context.Context, job *jobs.Context) error
 		if _, err := job.SaveCheckpoint(ctx, map[string]any{"unify_terms": true, "unified_count": 0}); err != nil {
 			return err
 		}
-		return report(ctx, job, "統一譯法", progressOf(100), "譯法已一致，沒有需要修正的段落。")
+		return report(ctx, job, "統一譯法", at(100), "譯法已一致，沒有需要修正的段落。")
 	}
 	plan := unifyWrites(segments, cues, items, fixes)
 	base := int64(numberOf(video["current_subtitle_revision"]))
@@ -98,7 +124,7 @@ func (s *Server) jobStepUnifyTerms(ctx context.Context, job *jobs.Context) error
 	if _, err := job.SaveCheckpoint(ctx, map[string]any{"unify_terms": true, "unified_count": len(fixes)}); err != nil {
 		return err
 	}
-	return report(ctx, job, "統一譯法", progressOf(100),
+	return report(ctx, job, "統一譯法", at(100),
 		fmt.Sprintf("已統一 %d 段譯文的譯法；舊譯文已存為字幕修訂版本。", len(fixes)))
 }
 

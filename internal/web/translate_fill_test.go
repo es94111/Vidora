@@ -20,13 +20,19 @@ import (
 
 // translationStub is a fake OpenAI-compatible chat service for the translate
 // job. It answers every cue it is asked about with 「譯文：<source>」, except
-// that a source containing "stubborn" always comes back blank.
+// that a source containing "stubborn" always comes back blank. The 統一譯法
+// requests (待檢查片段／待修正片段) are answered from `mined` and `fixes`, or
+// with an unreadable reply when breakUnify is set.
 type translationStub struct {
-	mu        sync.Mutex
-	calls     int
-	requested []string
-	onCall    func(call int)
-	answers   map[string]string
+	mu         sync.Mutex
+	calls      int
+	requested  []string
+	prompts    []string
+	onCall     func(call int)
+	answers    map[string]string
+	mined      string
+	fixes      map[string]string
+	breakUnify bool
 }
 
 func newTranslationStub(t *testing.T) (*translationStub, *httptest.Server) {
@@ -48,30 +54,60 @@ func newTranslationStub(t *testing.T) (*translationStub, *httptest.Server) {
 		if index := strings.LastIndex(prompt, "待翻譯片段：\n"); index >= 0 {
 			_ = json.Unmarshal([]byte(prompt[index+len("待翻譯片段：\n"):]), &items)
 		}
+		fixItems := []map[string]any{}
+		hasFix := false
+		if index := strings.LastIndex(prompt, "待修正片段：\n"); index >= 0 {
+			hasFix = true
+			_ = json.Unmarshal([]byte(prompt[index+len("待修正片段：\n"):]), &fixItems)
+		}
+		mine := strings.Contains(prompt, "待檢查片段：\n")
 		stub.mu.Lock()
 		stub.calls++
 		call := stub.calls
 		hook := stub.onCall
-		entries := []map[string]any{}
-		for _, item := range items {
-			source := textValue(item["text"])
-			stub.requested = append(stub.requested, source)
-			text := "譯文：" + source
-			if answer, ok := stub.answers[source]; ok {
-				text = answer
+		stub.prompts = append(stub.prompts, prompt)
+		content := ""
+		switch {
+		case hasFix:
+			entries := []map[string]any{}
+			for _, item := range fixItems {
+				if corrected, ok := stub.fixes[textValue(item["text"])]; ok {
+					entries = append(entries, map[string]any{"id": item["id"], "text": corrected})
+				}
 			}
-			if strings.Contains(source, "stubborn") {
-				text = ""
+			encoded, _ := json.Marshal(map[string]any{"fixes": entries})
+			content = string(encoded)
+		case mine:
+			content = stub.mined
+			if content == "" {
+				content = `{"terms":[]}`
 			}
-			entries = append(entries, map[string]any{"id": item["id"], "text": text})
+		default:
+			entries := []map[string]any{}
+			for _, item := range items {
+				source := textValue(item["text"])
+				stub.requested = append(stub.requested, source)
+				text := "譯文：" + source
+				if answer, ok := stub.answers[source]; ok {
+					text = answer
+				}
+				if strings.Contains(source, "stubborn") {
+					text = ""
+				}
+				entries = append(entries, map[string]any{"id": item["id"], "text": text})
+			}
+			encoded, _ := json.Marshal(map[string]any{"translations": entries})
+			content = string(encoded)
+		}
+		if stub.breakUnify && (hasFix || mine) {
+			content = "not json"
 		}
 		stub.mu.Unlock()
 		if hook != nil {
 			hook(call)
 		}
-		reply, _ := json.Marshal(map[string]any{"translations": entries})
 		answer, _ := json.Marshal(map[string]any{
-			"choices": []any{map[string]any{"message": map[string]any{"content": string(reply)}}},
+			"choices": []any{map[string]any{"message": map[string]any{"content": content}}},
 		})
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write(answer)
@@ -493,7 +529,7 @@ func TestTranscribeJobSkipsTranslationWithoutChatAI(t *testing.T) {
 // automatic chapters read them.
 func TestTranscribeJobTranslatesBeforeChapters(t *testing.T) {
 	steps, ok := jobStepSequence("transcribe")
-	want := []string{"transcribe", "ai_correct", "translate", "automatic_chapters"}
+	want := []string{"transcribe", "ai_correct", "translate", "unify_terms", "automatic_chapters"}
 	if !ok || !reflect.DeepEqual(steps, want) {
 		t.Fatalf("transcribe steps = %v, want %v", steps, want)
 	}
