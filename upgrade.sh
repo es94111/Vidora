@@ -9,6 +9,11 @@
 # 3. 交接：stop 舊（優雅排水）→ rename 交換名稱 → start 新。
 # 4. 以 /healthz 確認就緒；失敗自動還原原容器。
 #
+# 交接順序與管理員更新（internal/updater 的 performUpdate）一致：預建 →
+# 停舊 → rename 交換 → start。差異僅在網路端點：本腳本於預建時先接好網路
+# （形態驗證已拒絕固定 IP／自訂別名，交接前接上不衝突），updater 則保留
+# 原端點設定並在舊容器解除連線後才掛上，避免固定位址重複佔用。
+#
 # 僅支援標準部署形態（見 README「以 Docker 執行」）：容器 VIDORA_CONTAINER_NAME
 # （預設 vidora）、僅發佈 127.0.0.1:8000:8000、/data 由單一可寫入的 bind mount
 # 或 named volume 覆蓋、網路無固定 IP／自訂別名。形態不符時腳本會拒絕並完全
@@ -19,6 +24,9 @@
 #   VIDORA_DOCKER_IMAGE=es94111/vidora:v1.72.0 ./upgrade.sh
 #
 # 不會建立資料備份。升級前請自行備份，並確認沒有備份／還原工作正在執行。
+# 自動還原僅適用新版尚未寫入資料庫 schema 的情況：含 schema 遷移的版本無法
+# 以舊映像自動還原（舊程式遇到較新的資料庫會保守拒啟），跨版本回滾需保留
+# 前版映像與升級前資料備份（見 AGENTS.md「回滾意識」）。
 # 停止的舊容器排水期間（進行中請求最長再等 ShutdownTimeout 10 秒）仍會有短暫中斷。
 
 set -euo pipefail
@@ -35,9 +43,11 @@ fail() {
   exit 1
 }
 
-# ref 的 repository 部分（去掉 tag；支援 registry:port/repo 形式）。
+# ref 的 repository 部分（去掉 tag 與 @sha256:… digest；支援 registry:port/repo 形式）。
 image_repo() {
-  local ref="$1" tail="${1##*/}"
+  local ref tail
+  ref="${1%%@*}"
+  tail="${ref##*/}"
   case "$tail" in
     *:*) echo "${ref%:*}" ;;
     *) echo "$ref" ;;
@@ -53,6 +63,10 @@ inspect() {
 }
 
 [ "$(inspect '{{.State.Running}}')" = "true" ] || fail "容器 $NAME 未在執行，請先恢復服務再升級。"
+
+OLD_ID="$(inspect '{{.Id}}')"
+SHORT_ID="${OLD_ID:0:12}"
+OLD_IMAGE="$(inspect '{{.Image}}')"
 
 # ---- 形態驗證：不符即拒絕，不猜測既有掛載與網路設定 ----
 
@@ -92,8 +106,6 @@ if printf '%s' "$NETWORKS_JSON" | grep -qE '"(IPv4Address|IPv6Address)":"[^"]'; 
   fail "容器網路使用固定 IP，升級交接可能造成位址衝突；請改用管理員後台的 Docker 更新。"
 fi
 
-OLD_ID="$(inspect '{{.Id}}')"
-SHORT_ID="${OLD_ID:0:12}"
 # shellcheck disable=SC2016 # Go template 的 $name 不做 shell 展開
 while IFS= read -r alias; do
   [ -z "$alias" ] && continue
@@ -116,6 +128,11 @@ case "$RESTART" in
   no | always | unless-stopped | on-failure) ;;
   *) fail "重啟策略 $RESTART 不受支援；請改用管理員後台的 Docker 更新。" ;;
 esac
+RETRY="$(inspect '{{.HostConfig.RestartPolicy.MaximumRetryCount}}')"
+RESTART_ARG="$RESTART"
+if [ "$RESTART" = "on-failure" ] && [ "${RETRY:-0}" -gt 0 ] 2>/dev/null; then
+  RESTART_ARG="on-failure:$RETRY"
+fi
 
 STOP_TIMEOUT="$(inspect '{{.Config.StopTimeout}}')"
 case "$STOP_TIMEOUT" in
@@ -123,9 +140,46 @@ case "$STOP_TIMEOUT" in
   *[!0-9]*) fail "停止寬限 $STOP_TIMEOUT 不受支援；請改用管理員後台的 Docker 更新。" ;;
 esac
 
+# ---- 覆寫檢查：重建會還原成映像預設值的設定一律拒絕，不默默改掉 ----
+
+image_field() {
+  docker image inspect --format "$1" "$OLD_IMAGE"
+}
+
+# shellcheck disable=SC2016 # Go template 的欄位名不做 shell 展開
+for field in Cmd Entrypoint User WorkingDir Healthcheck; do
+  if [ "$(inspect "{{json .Config.$field}}")" != "$(image_field "{{json .Config.$field}}")" ]; then
+    fail "容器覆寫了 $field，重建會還原成映像預設值；請改用管理員後台的 Docker 更新。"
+  fi
+done
+
+HOSTNAME_VALUE="$(inspect '{{.Config.Hostname}}')"
+case "$HOSTNAME_VALUE" in
+  '' | "$SHORT_ID") ;;
+  *) fail "容器設有自訂 Hostname（${HOSTNAME_VALUE}），重建後不會保留；請改用管理員後台的 Docker 更新。" ;;
+esac
+
+# shellcheck disable=SC2016 # Go template 的欄位名不做 shell 展開
+for field in Devices CapAdd CapDrop Sysctls Tmpfs; do
+  value="$(inspect "{{json .HostConfig.$field}}")"
+  case "$value" in
+    null | '[]' | '{}') ;;
+    *) fail "容器設定了 $field（${value}），重建不會保留；請改用管理員後台的 Docker 更新。" ;;
+  esac
+done
+for flag in Privileged ReadonlyRootfs; do
+  [ "$(inspect "{{.HostConfig.$flag}}")" = "false" ] ||
+    fail "容器啟用了 $flag，重建不會保留；請改用管理員後台的 Docker 更新。"
+done
+
+LOG_CONFIG="$(inspect '{{json .HostConfig.LogConfig}}')"
+case "$LOG_CONFIG" in
+  '{"Type":"","Config":{}}' | '{"Type":"json-file","Config":{}}' | '{"Type":"local","Config":{}}') ;;
+  *) fail "容器日誌設定不是標準形態：${LOG_CONFIG}；請改用管理員後台的 Docker 更新。" ;;
+esac
+
 # ---- 映像檢查：同 repository、同平台；先下載，舊容器持續服務 ----
 
-OLD_IMAGE="$(inspect '{{.Image}}')"
 if [ "$(image_repo "$(inspect '{{.Config.Image}}')")" != "$(image_repo "$IMAGE")" ]; then
   fail "目標映像 $IMAGE 與執行中容器的 repository 不同；請確認 VIDORA_DOCKER_IMAGE。"
 fi
@@ -151,7 +205,7 @@ fi
 # ---- 預建暫名容器：此步驟失敗時舊容器完全未受影響 ----
 
 CREATE=(docker create --name "$NEXT" --platform "$PLATFORM")
-[ "$RESTART" != "no" ] && CREATE+=(--restart "$RESTART")
+[ "$RESTART" != "no" ] && CREATE+=(--restart "$RESTART_ARG")
 [ -n "$STOP_TIMEOUT" ] && CREATE+=(--stop-timeout "$STOP_TIMEOUT")
 [ ${#ADD_HOST[@]} -gt 0 ] && CREATE+=("${ADD_HOST[@]}")
 CREATE+=(-p 127.0.0.1:8000:8000)
@@ -161,11 +215,12 @@ else
   CREATE+=(--mount "type=volume,source=$MOUNT_NAME,destination=/data")
 fi
 
-# 環境變數沿用原容器（去除版本資訊類，由新映像帶入），部署密鑰與代理設定不變。
+# 環境變數沿用原容器（版本資訊類 VIDORA_VERSION／VIDORA_BUILD_COMMIT 由新
+# 映像帶入；VIDORA_REVISION 是部署端覆寫，隨其他環境變數一併保留）。
 while IFS= read -r entry; do
   [ -z "$entry" ] && continue
   case "${entry%%=*}" in
-    VIDORA_VERSION | VIDORA_BUILD_COMMIT | VIDORA_REVISION) ;;
+    VIDORA_VERSION | VIDORA_BUILD_COMMIT) ;;
     *) CREATE+=(--env "$entry") ;;
   esac
 done <<<"$(inspect '{{range .Config.Env}}{{println .}}{{end}}')"
@@ -222,6 +277,7 @@ wait_healthy() {
 
 restore_original() {
   echo "🔁 升級未完成，還原原容器..."
+  echo "ℹ️ 自動還原僅適用新版尚未寫入資料庫 schema 的情況；含 schema 遷移的版本需以前版映像與升級前資料備份人工回滾。"
   docker rm -f "$NEW_ID" >/dev/null 2>&1 || true
   if [ "$(docker container inspect --format '{{.Name}}' "$OLD_ID" 2>/dev/null || echo missing)" != "/$NAME" ]; then
     docker rename "$OLD_ID" "$NAME" >/dev/null 2>&1 || true

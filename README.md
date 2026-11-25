@@ -612,7 +612,7 @@ docker buildx build --platform linux/amd64,linux/arm64 -t YOUR_DOCKERHUB_USERNAM
 VIDORA_DOCKER_IMAGE=es94111/vidora:v1.72.0 ./upgrade.sh
 ```
 
-腳本僅支援標準部署形態：容器 `vidora`（可用 `VIDORA_CONTAINER_NAME` 覆寫）、僅發佈 `127.0.0.1:8000:8000`、`/data` 由單一可寫入的 bind mount 或 named volume 覆蓋、網路無固定 IP／自訂別名。形態不符會在交接前完全拒絕並保留現況，請改用管理員後台的 Docker 更新。環境變數、資料掛載、重啟策略、停止寬限與標籤沿用執行中的容器（`VIDORA_VERSION`／`VIDORA_BUILD_COMMIT`／`VIDORA_REVISION` 由新映像帶入），平台沿用原映像的架構。腳本不會建立資料備份：升級前請自行備份，並確認沒有備份／還原工作正在執行。確認新容器健康後自動移除備份容器；自動還原失敗時會保留備份容器與資料卷，請管理者登入伺服器恢復服務，**不要刪除資料卷**。升級完成後請重新載入頁面使用新版介面。
+腳本僅支援標準部署形態：容器 `vidora`（可用 `VIDORA_CONTAINER_NAME` 覆寫）、僅發佈 `127.0.0.1:8000:8000`、`/data` 由單一可寫入的 bind mount 或 named volume 覆蓋、網路無固定 IP／自訂別名，且不得覆寫命令、Entrypoint、使用者、工作目錄、Hostname、健康檢查與日誌驅動等重建後會還原成映像預設值的設定。形態不符會在交接前完全拒絕並保留現況，請改用管理員後台的 Docker 更新。環境變數、資料掛載、重啟策略、停止寬限與標籤沿用執行中的容器（僅 `VIDORA_VERSION`／`VIDORA_BUILD_COMMIT` 由新映像帶入，`VIDORA_REVISION` 等部署端設定原樣保留），平台沿用原映像的架構。腳本不會建立資料備份：升級前請自行備份，並確認沒有備份／還原工作正在執行。確認新容器健康後自動移除備份容器；自動還原失敗時會保留備份容器與資料卷，請管理者登入伺服器恢復服務，**不要刪除資料卷**。注意：自動還原僅適用新版尚未寫入資料庫 schema 的情況——含 schema 遷移的版本無法以舊映像自動還原（舊程式遇到較新的資料庫會保守拒啟），跨版本回滾需保留前版映像與升級前資料備份。升級完成後請重新載入頁面使用新版介面。
 
 ### 使用 GitHub Actions 發佈到 Docker Hub
 

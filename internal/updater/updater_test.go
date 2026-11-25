@@ -245,15 +245,11 @@ func TestUpdateSucceedsAndRemovesBackup(t *testing.T) {
 		t.Fatalf("status = %#v", status)
 	}
 	found := false
-	leftovers := 0
 	engine.lock.Lock()
+	total := len(engine.containers)
 	for _, container := range engine.containers {
-		name := asString(container["Name"])
-		if name == "/vidora" {
+		if asString(container["Name"]) == "/vidora" {
 			found = true
-		}
-		if strings.Contains(name, "vidora-next") || strings.Contains(name, "vidora-backup") {
-			leftovers++
 		}
 	}
 	createIndex, stopIndex := -1, -1
@@ -270,8 +266,10 @@ func TestUpdateSucceedsAndRemovesBackup(t *testing.T) {
 	if !found {
 		t.Fatal("replacement container missing")
 	}
-	if leftovers != 0 {
-		t.Fatalf("temporary containers left behind: %d", leftovers)
+	// Only the renamed replacement may survive: no temporary-named or backup
+	// container may remain after a successful update.
+	if total != 1 {
+		t.Fatalf("containers after update = %d, want only the replacement", total)
 	}
 	// The replacement is pre-created under a temporary name while the old
 	// container still serves: create must precede the hand-off stop.

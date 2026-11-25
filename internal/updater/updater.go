@@ -346,7 +346,7 @@ func (u *Updater) validateTransaction(transaction map[string]any) error {
 	if asString(transaction["original_name"]) != u.settings.Target {
 		return fmt.Errorf("invalid transaction")
 	}
-	if asString(transaction["backup_name"]) != u.settings.Target+"-vidora-backup-"+strings.ReplaceAll(operation, "-", "") {
+	if asString(transaction["backup_name"]) != backupNameFor(u.settings.Target, operation) {
 		return fmt.Errorf("invalid transaction")
 	}
 	if !containerIDPattern.MatchString(asString(transaction["old_id"])) ||
@@ -711,7 +711,7 @@ func (u *Updater) update(expectedImageID string) error {
 		"operation_id": operation, "old_id": asString(container["Id"]),
 		"old_image_id": asString(current["Id"]), "image_id": expectedImageID,
 		"original_name": u.settings.Target,
-		"backup_name":   u.settings.Target + "-vidora-backup-" + strings.ReplaceAll(operation, "-", ""),
+		"backup_name":   backupNameFor(u.settings.Target, operation),
 		"new_id":        nil, "endpoints": endpointsMap(endpoints), "stage": "prepared",
 	}
 	final, err := u.engine.InspectContainer(u.settings.Target)
@@ -929,6 +929,12 @@ func asEngineError(err error, target **EngineError) bool {
 // under before the hand-off, mirroring the backup name derivation.
 func nextNameFor(target, operation string) string {
 	return target + "-vidora-next-" + strings.ReplaceAll(operation, "-", "")
+}
+
+// backupNameFor derives the name the retired container takes during the
+// hand-off. The same derivation validates journaled transactions.
+func backupNameFor(target, operation string) string {
+	return target + "-vidora-backup-" + strings.ReplaceAll(operation, "-", "")
 }
 
 func (u *Updater) replacement(transaction map[string]any) (map[string]any, error) {
