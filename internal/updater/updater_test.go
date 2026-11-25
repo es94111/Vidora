@@ -15,8 +15,10 @@ type fakeEngine struct {
 	containers map[string]map[string]any
 	images     map[string]map[string]any
 	pulled     bool
+	createFail bool
 	startFail  string
 	stopCalls  []string
+	calls      []string
 	networks   [][3]string
 	newID      string
 	newImage   string
@@ -89,6 +91,7 @@ func (f *fakeEngine) PullImage(image, platform string) error {
 func (f *fakeEngine) StopContainer(identifier string, timeout int) error {
 	f.lock.Lock()
 	defer f.lock.Unlock()
+	f.calls = append(f.calls, "stop:"+identifier)
 	f.stopCalls = append(f.stopCalls, identifier)
 	container, ok := f.containers[identifier]
 	if !ok {
@@ -101,6 +104,7 @@ func (f *fakeEngine) StopContainer(identifier string, timeout int) error {
 func (f *fakeEngine) RenameContainer(identifier, name string) error {
 	f.lock.Lock()
 	defer f.lock.Unlock()
+	f.calls = append(f.calls, "rename:"+identifier+"->"+name)
 	container, ok := f.containers[identifier]
 	if !ok {
 		return &EngineError{Status: 404}
@@ -112,6 +116,10 @@ func (f *fakeEngine) RenameContainer(identifier, name string) error {
 func (f *fakeEngine) CreateContainer(name string, specification map[string]any, platform string) (string, error) {
 	f.lock.Lock()
 	defer f.lock.Unlock()
+	f.calls = append(f.calls, "create:"+name)
+	if f.createFail {
+		return "", errors.New("create failed")
+	}
 	identifier := f.newID
 	if identifier == "" {
 		identifier = strings.Repeat("d", 64)
@@ -131,6 +139,7 @@ func (f *fakeEngine) CreateContainer(name string, specification map[string]any, 
 func (f *fakeEngine) StartContainer(identifier string) error {
 	f.lock.Lock()
 	defer f.lock.Unlock()
+	f.calls = append(f.calls, "start:"+identifier)
 	if f.startFail == identifier {
 		return errors.New("start failed")
 	}
@@ -145,6 +154,7 @@ func (f *fakeEngine) StartContainer(identifier string) error {
 func (f *fakeEngine) RemoveContainer(identifier string, force bool) error {
 	f.lock.Lock()
 	defer f.lock.Unlock()
+	f.calls = append(f.calls, "remove:"+identifier)
 	if _, ok := f.containers[identifier]; !ok {
 		return &EngineError{Status: 404}
 	}
@@ -235,15 +245,38 @@ func TestUpdateSucceedsAndRemovesBackup(t *testing.T) {
 		t.Fatalf("status = %#v", status)
 	}
 	found := false
+	leftovers := 0
 	engine.lock.Lock()
 	for _, container := range engine.containers {
-		if asString(container["Name"]) == "/vidora" {
+		name := asString(container["Name"])
+		if name == "/vidora" {
 			found = true
 		}
+		if strings.Contains(name, "vidora-next") || strings.Contains(name, "vidora-backup") {
+			leftovers++
+		}
 	}
+	createIndex, stopIndex := -1, -1
+	for index, call := range engine.calls {
+		if strings.HasPrefix(call, "create:") && createIndex < 0 {
+			createIndex = index
+		}
+		if strings.HasPrefix(call, "stop:") && stopIndex < 0 {
+			stopIndex = index
+		}
+	}
+	calls := append([]string{}, engine.calls...)
 	engine.lock.Unlock()
 	if !found {
 		t.Fatal("replacement container missing")
+	}
+	if leftovers != 0 {
+		t.Fatalf("temporary containers left behind: %d", leftovers)
+	}
+	// The replacement is pre-created under a temporary name while the old
+	// container still serves: create must precede the hand-off stop.
+	if createIndex < 0 || stopIndex < 0 || createIndex > stopIndex {
+		t.Fatalf("hand-off order wrong: calls = %#v", calls)
 	}
 	instance.lock.Lock()
 	transaction := instance.transaction
@@ -271,15 +304,48 @@ func TestUpdateRollsBackWhenStartFails(t *testing.T) {
 	}
 	engine.lock.Lock()
 	defer engine.lock.Unlock()
+	names := []string{}
 	for _, container := range engine.containers {
+		names = append(names, asString(container["Name"]))
 		if asString(container["Name"]) == "/vidora" {
 			if !asBool(asMap(container["State"])["Running"]) {
 				t.Fatal("original container not running")
 			}
-			return
 		}
 	}
-	t.Fatal("original container not restored")
+	// The failed replacement (including its temporary name) must be gone; only
+	// the restored original may remain.
+	if len(names) != 1 || names[0] != "/vidora" {
+		t.Fatalf("containers after rollback = %#v", names)
+	}
+}
+
+func TestUpdatePreCreateFailureLeavesServiceRunning(t *testing.T) {
+	engine, _, latest := newFakeEngine(t)
+	instance := newTestUpdater(t, engine)
+	if _, err := instance.BeginCheck(); err != nil {
+		t.Fatal(err)
+	}
+	instance.wait()
+	engine.createFail = true
+	if _, err := instance.BeginUpdate(asString(latest["Id"])); err != nil {
+		t.Fatal(err)
+	}
+	instance.wait()
+	status := instance.Status()
+	if status["phase"] != "rolled_back" {
+		t.Fatalf("status = %#v", status)
+	}
+	// A failure while pre-creating the replacement happens before the hand-off
+	// stop, so the running service must be untouched: never stopped, original
+	// name intact, still serving.
+	if len(engine.stopCalls) != 0 {
+		t.Fatalf("stopCalls = %#v", engine.stopCalls)
+	}
+	container, err := engine.InspectContainer("vidora")
+	if err != nil || !asBool(asMap(container["State"])["Running"]) {
+		t.Fatalf("original container = %#v, err = %v", container, err)
+	}
 }
 
 func TestBeginRejectsConcurrentAndBlocked(t *testing.T) {

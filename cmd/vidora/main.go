@@ -155,6 +155,14 @@ func run() error {
 		defer handle.Close()
 	}
 
+	// Housekeeping that must not delay the moment the listener accepts
+	// connections runs after Serve starts (see below). During a deployment
+	// hand-off every second before the listen adds to the unreachable window;
+	// only slow, retryable work belongs here (ReclaimOrphans stays synchronous:
+	// tests/deploy pins the active-boot reclaim contract and it is only a
+	// single-directory scan).
+	postListen := []func(context.Context) error{}
+
 	options := web.Options{
 		StaticDir:   conf.StaticDir,
 		Version:     conf.Version,
@@ -353,9 +361,12 @@ func run() error {
 				lastExport = time.Now()
 				return nil
 			}
-			if err := mcpExport(ctx); err != nil {
-				return fmt.Errorf("MCP 錯誤副本初次匯出：%w", err)
-			}
+			postListen = append(postListen, func(ctx context.Context) error {
+				if err := mcpExport(ctx); err != nil {
+					return fmt.Errorf("MCP 錯誤副本初次匯出：%w", err)
+				}
+				return nil
+			})
 		}
 
 		maintenance := admin.MaintenanceSteps{
@@ -513,6 +524,16 @@ func run() error {
 			}
 		}()
 		serveErr <- httpServer.Serve(listener)
+	}()
+
+	// Deferred housekeeping runs behind the open listener; a failure only
+	// logs instead of delaying or refusing the start.
+	go func() {
+		for _, task := range postListen {
+			if err := task(ctx); err != nil {
+				logger.Warn("啟動後檢查工作失敗", "error", err)
+			}
+		}
 	}()
 
 	// Tests parse this exact line to discover the ephemeral port.

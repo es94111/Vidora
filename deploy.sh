@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# Vidora Docker 首次安裝腳本（既有部署請使用管理員 Docker 更新）
+# Vidora Docker 首次安裝腳本（既有部署請使用管理員 Docker 更新或 ./upgrade.sh 低停機升級）
 # 使用方式：./deploy.sh
 
 set -e

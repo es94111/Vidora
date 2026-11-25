@@ -104,7 +104,7 @@ USER vidora
 # Executed natively for each target platform, without application data or keys.
 RUN VIDORA_DATABASE_KEY="$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')" \
     vidora-ciphercheck selfcheck
-HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
+HEALTHCHECK --interval=5s --timeout=5s --start-period=10s --retries=3 \
     CMD deno eval -q "const r = await fetch('http://127.0.0.1:8000/healthz').catch(() => null); if (!r || !r.ok) Deno.exit(1)"
 
 EXPOSE 8000
