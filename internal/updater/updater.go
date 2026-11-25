@@ -346,7 +346,7 @@ func (u *Updater) validateTransaction(transaction map[string]any) error {
 	if asString(transaction["original_name"]) != u.settings.Target {
 		return fmt.Errorf("invalid transaction")
 	}
-	if asString(transaction["backup_name"]) != u.settings.Target+"-vidora-backup-"+strings.ReplaceAll(operation, "-", "") {
+	if asString(transaction["backup_name"]) != backupNameFor(u.settings.Target, operation) {
 		return fmt.Errorf("invalid transaction")
 	}
 	if !containerIDPattern.MatchString(asString(transaction["old_id"])) ||
@@ -707,11 +707,15 @@ func (u *Updater) update(expectedImageID string) error {
 	if mode := asString(asMap(container["HostConfig"])["NetworkMode"]); mode == "host" || mode == "none" {
 		endpoints = map[string]map[string]any{}
 	}
+	primary, err := PrimaryNetwork(container, endpoints)
+	if err != nil {
+		return err
+	}
 	transaction := map[string]any{
 		"operation_id": operation, "old_id": asString(container["Id"]),
 		"old_image_id": asString(current["Id"]), "image_id": expectedImageID,
 		"original_name": u.settings.Target,
-		"backup_name":   u.settings.Target + "-vidora-backup-" + strings.ReplaceAll(operation, "-", ""),
+		"backup_name":   backupNameFor(u.settings.Target, operation),
 		"new_id":        nil, "endpoints": endpointsMap(endpoints), "stage": "prepared",
 	}
 	final, err := u.engine.InspectContainer(u.settings.Target)
@@ -749,7 +753,7 @@ func (u *Updater) update(expectedImageID string) error {
 			}
 		}
 	}
-	if err := u.performUpdate(transaction, specification, endpoints, current, checked, latest, stopTimeout); err != nil {
+	if err := u.performUpdate(transaction, specification, endpoints, primary, checked, stopTimeout); err != nil {
 		u.restorePrevious()
 		return nil
 	}
@@ -765,8 +769,42 @@ func endpointsMap(endpoints map[string]map[string]any) map[string]any {
 	return result
 }
 
-func (u *Updater) performUpdate(transaction, specification map[string]any, endpoints map[string]map[string]any, current, checked, latest map[string]any, stopTimeout int) error {
+// performUpdate swaps in the replacement container with a minimal hand-off
+// window. The replacement is created first, under a temporary name, while the
+// old container keeps serving: Docker only reserves a published port when a
+// container starts, so the same port specification does not collide yet. Any
+// failure before the stop below leaves the running service untouched.
+func (u *Updater) performUpdate(transaction, specification map[string]any, endpoints map[string]map[string]any, primary string, checked map[string]any, stopTimeout int) error {
 	oldID := asString(transaction["old_id"])
+	names := sortedKeys(endpoints)
+	// Endpoint settings for the primary network ride along in the create
+	// payload: the engine only records them at create and claims addresses at
+	// start, so the old container may hold its static IP across the pre-create
+	// (verified against the engine). Secondary endpoints attach through
+	// ConnectNetwork after the old container detached — and only networks
+	// without a pending (NetworkMode) endpoint may be connected that way, or
+	// the engine silently drops their IPAMConfig/Aliases. The primary is
+	// resolved (never guessed) by PrimaryNetwork before any container changes.
+	if primary != "" {
+		specification["NetworkingConfig"] = map[string]any{
+			"EndpointsConfig": map[string]any{primary: endpoints[primary]},
+		}
+	} else {
+		delete(specification, "NetworkingConfig")
+	}
+	newID, err := u.engine.CreateContainer(
+		nextNameFor(u.settings.Target, asString(transaction["operation_id"])),
+		specification, asString(checked["platform"]))
+	if err != nil {
+		return err
+	}
+	transaction["new_id"] = newID
+	if err := u.stage("created"); err != nil {
+		return err
+	}
+
+	// Hand-off: the old container stops serving here. Everything from the stop
+	// to StartContainer below is local engine work measured in milliseconds.
 	if err := u.engine.StopContainer(oldID, stopTimeout); err != nil {
 		return err
 	}
@@ -776,43 +814,18 @@ func (u *Updater) performUpdate(transaction, specification map[string]any, endpo
 	if err := u.engine.RenameContainer(oldID, asString(transaction["backup_name"])); err != nil {
 		return err
 	}
+	if err := u.engine.RenameContainer(newID, u.settings.Target); err != nil {
+		return err
+	}
 	if err := u.stage("renamed"); err != nil {
 		return err
 	}
-	names := sortedKeys(endpoints)
 	for _, network := range names {
 		if err := u.engine.DisconnectNetwork(network, oldID); err != nil {
 			return err
 		}
 	}
 	if err := u.stage("detached"); err != nil {
-		return err
-	}
-	primary := asString(asMap(current["HostConfig"])["NetworkMode"])
-	if _, found := endpoints[primary]; !found {
-		primary = ""
-		networks := asMap(asMap(current["NetworkSettings"])["Networks"])
-		for _, name := range sortedKeys(networks) {
-			if _, present := endpoints[name]; present && asString(asMap(networks[name])["NetworkID"]) == asString(asMap(current["HostConfig"])["NetworkMode"]) {
-				primary = name
-				break
-			}
-		}
-		if primary == "" && len(names) > 0 {
-			primary = names[0]
-		}
-	}
-	if primary != "" {
-		specification["NetworkingConfig"] = map[string]any{
-			"EndpointsConfig": map[string]any{primary: endpoints[primary]},
-		}
-	}
-	newID, err := u.engine.CreateContainer(u.settings.Target, specification, asString(checked["platform"]))
-	if err != nil {
-		return err
-	}
-	transaction["new_id"] = newID
-	if err := u.stage("created"); err != nil {
 		return err
 	}
 	for _, network := range names {
@@ -929,10 +942,34 @@ func asEngineError(err error, target **EngineError) bool {
 	return false
 }
 
+// nextNameFor derives the temporary container name the replacement is created
+// under before the hand-off, mirroring the backup name derivation.
+func nextNameFor(target, operation string) string {
+	return target + "-vidora-next-" + strings.ReplaceAll(operation, "-", "")
+}
+
+// backupNameFor derives the name the retired container takes during the
+// hand-off. The same derivation validates journaled transactions.
+func backupNameFor(target, operation string) string {
+	return target + "-vidora-backup-" + strings.ReplaceAll(operation, "-", "")
+}
+
 func (u *Updater) replacement(transaction map[string]any) (map[string]any, error) {
 	identifier := asString(transaction["new_id"])
 	if identifier == "" {
-		identifier = asString(transaction["original_name"])
+		// The journal can lag the engine: a crash between CreateContainer and
+		// the first stage write leaves the replacement under its temporary
+		// name. Journals from older versions created it under the original
+		// name directly, so fall back to that lookup too.
+		staged, err := u.findContainer(nextNameFor(u.settings.Target, asString(transaction["operation_id"])))
+		if err != nil {
+			return nil, err
+		}
+		if staged != nil {
+			identifier = asString(staged["Id"])
+		} else {
+			identifier = asString(transaction["original_name"])
+		}
 	}
 	candidate, err := u.findContainer(identifier)
 	if err != nil {

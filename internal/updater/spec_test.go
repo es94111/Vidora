@@ -289,3 +289,51 @@ func TestFromLookupDistinguishesEmptyFromUnset(t *testing.T) {
 		t.Fatal("explicitly empty port must be rejected")
 	}
 }
+
+// TestPrimaryNetwork pins the create-payload network resolution shared with
+// upgrade.sh: NetworkMode may name the network ("default" maps to "bridge")
+// or carry its ID; an unresolvable mode is only safe with exactly one attached
+// network and is refused (never guessed) with more.
+func TestPrimaryNetwork(t *testing.T) {
+	container := crossContainer()
+	networks := asMap(asMap(container["NetworkSettings"])["Networks"])
+	networks["beta"] = map[string]any{"NetworkID": "net-beta"}
+	endpoints, err := NetworkEndpoints(container)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, testCase := range []struct {
+		mode    string
+		want    string
+		wantErr bool
+	}{
+		{mode: "bridge", want: "bridge"},     // name form
+		{mode: "net-beta", want: "beta"},     // network-ID form resolves via NetworkID
+		{mode: "beta", want: "beta"},         // second network by name
+		{mode: "default", want: "bridge"},    // default maps to bridge when attached
+		{mode: "net-unknown", wantErr: true}, // unresolvable + multi-network: refuse, don't guess
+		{mode: "", wantErr: true},
+	} {
+		asMap(container["HostConfig"])["NetworkMode"] = testCase.mode
+		got, err := PrimaryNetwork(container, endpoints)
+		if testCase.wantErr {
+			if err == nil {
+				t.Errorf("PrimaryNetwork(mode %q) = %q, want refusal", testCase.mode, got)
+			}
+			continue
+		}
+		if err != nil || got != testCase.want {
+			t.Errorf("PrimaryNetwork(mode %q) = %q, %v; want %q", testCase.mode, got, err, testCase.want)
+		}
+	}
+	// A single attached network is the only safe fallback for an unresolvable
+	// mode; no attached network (host/none) resolves to empty.
+	single := map[string]map[string]any{"beta": endpoints["beta"]}
+	asMap(container["HostConfig"])["NetworkMode"] = "net-unknown"
+	if got, err := PrimaryNetwork(container, single); err != nil || got != "beta" {
+		t.Fatalf("single-network fallback = %q, %v; want beta", got, err)
+	}
+	if got, err := PrimaryNetwork(container, map[string]map[string]any{}); err != nil || got != "" {
+		t.Fatalf("empty endpoints = %q, %v; want empty", got, err)
+	}
+}

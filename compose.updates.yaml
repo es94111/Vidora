@@ -1,6 +1,8 @@
 # Optional overlay: docker compose -f compose.yaml -f compose.updates.yaml up -d
 # Existing deployments: merge with YOUR original Compose file, service/container
 # names and data mounts. Do not replace an existing data volume with ./data.
+# 更新交接為「預建新容器 → 停舊 → rename → start」：映像下載與建置都在交接前
+# 完成，無法連線空窗僅約 1～3 秒。
 services:
   vidora:
     container_name: ${VIDORA_CONTAINER_NAME:-vidora}

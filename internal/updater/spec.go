@@ -155,6 +155,38 @@ func NetworkEndpoints(container map[string]any) (map[string]map[string]any, erro
 	return endpoints, nil
 }
 
+// PrimaryNetwork resolves which network owns HostConfig.NetworkMode for the
+// create payload, mirroring the upgrade.sh resolution exactly: the mode may
+// name the network ("default" maps to "bridge" when attached) or carry its
+// ID (matched via the NetworkSettings NetworkID). A mode resolving to no
+// attached network is only safe for a single-network container; more than one
+// candidate means the rebuilt topology would be a guess and is refused.
+func PrimaryNetwork(container map[string]any, endpoints map[string]map[string]any) (string, error) {
+	mode := asString(asMap(container["HostConfig"])["NetworkMode"])
+	if mode == "default" {
+		if _, found := endpoints["bridge"]; found {
+			mode = "bridge"
+		}
+	}
+	if _, found := endpoints[mode]; found {
+		return mode, nil
+	}
+	networks := asMap(asMap(container["NetworkSettings"])["Networks"])
+	for name, raw := range networks {
+		if _, present := endpoints[name]; present && asString(asMap(raw)["NetworkID"]) == mode {
+			return name, nil
+		}
+	}
+	names := sortedKeys(endpoints)
+	switch len(names) {
+	case 0:
+		return "", nil
+	case 1:
+		return names[0], nil
+	}
+	return "", safeFailure("容器網路模式對應不到已連接的網路，多網路拓樸不猜測，原有服務未變更。")
+}
+
 // TargetFingerprint hashes the confidential container configuration instead of
 // persisting it.
 func TargetFingerprint(container map[string]any) (string, error) {
