@@ -605,7 +605,7 @@ docker buildx build --platform linux/amd64,linux/arm64 -t YOUR_DOCKERHUB_USERNAM
 
 ### 低停機手動升級（upgrade.sh）
 
-手動重新部署（過去需「刪映像 → 重拉 → 重建容器」）請改用根目錄的 `upgrade.sh`，把無法連線的空窗縮短到約 1～3 秒（舊容器排水期間有進行中請求時，最長再等 ShutdownTimeout 10 秒；映像下載完全不計入停機）。流程：先下載新映像（舊容器全程持續服務）→ 以新映像「預建」暫名容器（Docker 於 start 才綁定已發佈連接埠，預建不衝突）→ stop 舊 → rename 交換 → start 新 → 以 `/healthz` 確認就緒。交接前的任何失敗都不會影響既有服務；交接後未通過健康檢查會自動還原原容器。
+手動重新部署（過去需「刪映像 → 重拉 → 重建容器」）請改用根目錄的 `upgrade.sh`，把無法連線的空窗縮短到約 1～3 秒（舊容器排水期間有進行中請求時，最長再等 ShutdownTimeout 10 秒；映像下載完全不計入停機）。流程：先下載新映像（舊容器全程持續服務；下載失敗即中止，即使本機已有同名映像也不採用，避免誤升級到過期版本）→ 以新映像「預建」暫名容器（Docker 於 start 才綁定已發佈連接埠，預建不衝突）→ stop 舊 → rename 交換 → start 新 → 以 `/healthz` 確認就緒。交接前的任何失敗都不會影響既有服務；交接後未通過健康檢查會自動還原原容器。
 
 ```sh
 ./upgrade.sh                                          # 升級到 ${VIDORA_DOCKER_IMAGE:-es94111/vidora:latest}

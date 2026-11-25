@@ -43,6 +43,11 @@ fail() {
   exit 1
 }
 
+# 拒絕非標準形態並指向替代方案（固定結尾統一維護，不逐處重複）。
+reject_unsupported() {
+  fail "$1；請改用管理員後台的 Docker 更新。"
+}
+
 # ref 的 repository 部分（去掉 tag 與 @sha256:… digest；支援 registry:port/repo 形式）。
 image_repo() {
   local ref tail
@@ -72,38 +77,38 @@ OLD_IMAGE="$(inspect '{{.Image}}')"
 
 PORTS="$(inspect '{{json .HostConfig.PortBindings}}')"
 if [ "$PORTS" != '{"8000/tcp":[{"HostIp":"127.0.0.1","HostPort":"8000"}]}' ]; then
-  fail "容器連接埠設定不是標準形態（127.0.0.1:8000:8000）：${PORTS}；請改用管理員後台的 Docker 更新。"
+  reject_unsupported "容器連接埠設定不是標準形態（127.0.0.1:8000:8000）：${PORTS}"
 fi
 
 MOUNTS="$(inspect '{{range .Mounts}}{{.Type}}|{{.Name}}|{{.Source}}|{{.Destination}}|{{.RW}}{{println}}{{end}}')"
 MOUNT_COUNT="$(printf '%s' "$MOUNTS" | grep -c . || true)"
-[ "$MOUNT_COUNT" = "1" ] || fail "容器掛載數量為 ${MOUNT_COUNT}（標準形態僅一個 /data 掛載）；請改用管理員後台的 Docker 更新。"
+[ "$MOUNT_COUNT" = "1" ] || reject_unsupported "容器掛載數量為 ${MOUNT_COUNT}（標準形態僅一個 /data 掛載）"
 IFS='|' read -r MOUNT_TYPE MOUNT_NAME MOUNT_SOURCE MOUNT_DEST MOUNT_RW <<<"$(printf '%s' "$MOUNTS" | head -1)"
-[ "$MOUNT_DEST" = "/data" ] || fail "資料掛載目的地是 ${MOUNT_DEST}（標準形態為 /data）；請改用管理員後台的 Docker 更新。"
-[ "$MOUNT_RW" = "true" ] || fail "資料掛載為唯讀；請改用管理員後台的 Docker 更新。"
+[ "$MOUNT_DEST" = "/data" ] || reject_unsupported "資料掛載目的地是 ${MOUNT_DEST}（標準形態為 /data）"
+[ "$MOUNT_RW" = "true" ] || reject_unsupported "資料掛載為唯讀"
 case "$MOUNT_TYPE" in
   bind | volume) ;;
-  *) fail "資料掛載型態 $MOUNT_TYPE 不受支援；請改用管理員後台的 Docker 更新。" ;;
+  *) reject_unsupported "資料掛載型態 $MOUNT_TYPE 不受支援" ;;
 esac
 
 GUARDS="$(inspect '{{.HostConfig.AutoRemove}}|{{json .HostConfig.VolumesFrom}}|{{json .HostConfig.Links}}|{{.HostConfig.ContainerIDFile}}')"
 case "$GUARDS" in
   "false|null|null|" | "false|null|[]|" | "false|[]|null|" | "false|[]|[]|") ;;
-  *) fail "容器設定（AutoRemove／VolumesFrom／Links）不支援安全升級：${GUARDS}；請改用管理員後台的 Docker 更新。" ;;
+  *) reject_unsupported "容器設定（AutoRemove／VolumesFrom／Links）不支援安全升級：${GUARDS}" ;;
 esac
 
 NETWORK_MODE="$(inspect '{{.HostConfig.NetworkMode}}')"
 case "$NETWORK_MODE" in
-  host | none | container:*) fail "網路模式 $NETWORK_MODE 不支援安全升級；請改用管理員後台的 Docker 更新。" ;;
+  host | none | container:*) reject_unsupported "網路模式 $NETWORK_MODE 不支援安全升級" ;;
 esac
 
 # shellcheck disable=SC2016 # Go template 的 $name 不做 shell 展開
 NETWORKS="$(inspect '{{range $name, $net := .NetworkSettings.Networks}}{{println $name}}{{end}}' | sed '/^[[:space:]]*$/d' | sort)"
-[ -n "$NETWORKS" ] || fail "找不到容器網路設定；請改用管理員後台的 Docker 更新。"
+[ -n "$NETWORKS" ] || reject_unsupported "找不到容器網路設定"
 
 NETWORKS_JSON="$(inspect '{{json .NetworkSettings.Networks}}')"
 if printf '%s' "$NETWORKS_JSON" | grep -qE '"(IPv4Address|IPv6Address)":"[^"]'; then
-  fail "容器網路使用固定 IP，升級交接可能造成位址衝突；請改用管理員後台的 Docker 更新。"
+  reject_unsupported "容器網路使用固定 IP，升級交接可能造成位址衝突"
 fi
 
 # shellcheck disable=SC2016 # Go template 的 $name 不做 shell 展開
@@ -111,7 +116,7 @@ while IFS= read -r alias; do
   [ -z "$alias" ] && continue
   case "$alias" in
     "$NAME" | "$OLD_ID" | "$SHORT_ID") ;;
-    *) fail "容器網路有自訂別名 ${alias}，重建後不會保留；請改用管理員後台的 Docker 更新。" ;;
+    *) reject_unsupported "容器網路有自訂別名 ${alias}，重建後不會保留" ;;
   esac
 done <<<"$(inspect '{{range $name, $net := .NetworkSettings.Networks}}{{range .Aliases}}{{println .}}{{end}}{{end}}')"
 
@@ -120,13 +125,13 @@ ADD_HOST=()
 case "$EXTRA_HOSTS" in
   "null" | "[]") ;;
   '["host.docker.internal:host-gateway"]') ADD_HOST=(--add-host=host.docker.internal:host-gateway) ;;
-  *) fail "容器額外主機設定不受支援：${EXTRA_HOSTS}；請改用管理員後台的 Docker 更新。" ;;
+  *) reject_unsupported "容器額外主機設定不受支援：${EXTRA_HOSTS}" ;;
 esac
 
 RESTART="$(inspect '{{.HostConfig.RestartPolicy.Name}}')"
 case "$RESTART" in
   no | always | unless-stopped | on-failure) ;;
-  *) fail "重啟策略 $RESTART 不受支援；請改用管理員後台的 Docker 更新。" ;;
+  *) reject_unsupported "重啟策略 $RESTART 不受支援" ;;
 esac
 RETRY="$(inspect '{{.HostConfig.RestartPolicy.MaximumRetryCount}}')"
 RESTART_ARG="$RESTART"
@@ -137,7 +142,7 @@ fi
 STOP_TIMEOUT="$(inspect '{{.Config.StopTimeout}}')"
 case "$STOP_TIMEOUT" in
   '' | '<nil>') STOP_TIMEOUT="" ;;
-  *[!0-9]*) fail "停止寬限 $STOP_TIMEOUT 不受支援；請改用管理員後台的 Docker 更新。" ;;
+  *[!0-9]*) reject_unsupported "停止寬限 $STOP_TIMEOUT 不受支援" ;;
 esac
 
 # ---- 覆寫檢查：重建會還原成映像預設值的設定一律拒絕，不默默改掉 ----
@@ -149,14 +154,14 @@ image_field() {
 # shellcheck disable=SC2016 # Go template 的欄位名不做 shell 展開
 for field in Cmd Entrypoint User WorkingDir Healthcheck; do
   if [ "$(inspect "{{json .Config.$field}}")" != "$(image_field "{{json .Config.$field}}")" ]; then
-    fail "容器覆寫了 $field，重建會還原成映像預設值；請改用管理員後台的 Docker 更新。"
+    reject_unsupported "容器覆寫了 $field，重建會還原成映像預設值"
   fi
 done
 
 HOSTNAME_VALUE="$(inspect '{{.Config.Hostname}}')"
 case "$HOSTNAME_VALUE" in
   '' | "$SHORT_ID") ;;
-  *) fail "容器設有自訂 Hostname（${HOSTNAME_VALUE}），重建後不會保留；請改用管理員後台的 Docker 更新。" ;;
+  *) reject_unsupported "容器設有自訂 Hostname（${HOSTNAME_VALUE}），重建後不會保留" ;;
 esac
 
 # shellcheck disable=SC2016 # Go template 的欄位名不做 shell 展開
@@ -164,18 +169,18 @@ for field in Devices CapAdd CapDrop Sysctls Tmpfs; do
   value="$(inspect "{{json .HostConfig.$field}}")"
   case "$value" in
     null | '[]' | '{}') ;;
-    *) fail "容器設定了 $field（${value}），重建不會保留；請改用管理員後台的 Docker 更新。" ;;
+    *) reject_unsupported "容器設定了 $field（${value}），重建不會保留" ;;
   esac
 done
 for flag in Privileged ReadonlyRootfs; do
   [ "$(inspect "{{.HostConfig.$flag}}")" = "false" ] ||
-    fail "容器啟用了 $flag，重建不會保留；請改用管理員後台的 Docker 更新。"
+    reject_unsupported "容器啟用了 $flag，重建不會保留"
 done
 
 LOG_CONFIG="$(inspect '{{json .HostConfig.LogConfig}}')"
 case "$LOG_CONFIG" in
   '{"Type":"","Config":{}}' | '{"Type":"json-file","Config":{}}' | '{"Type":"local","Config":{}}') ;;
-  *) fail "容器日誌設定不是標準形態：${LOG_CONFIG}；請改用管理員後台的 Docker 更新。" ;;
+  *) reject_unsupported "容器日誌設定不是標準形態：${LOG_CONFIG}" ;;
 esac
 
 # ---- 映像檢查：同 repository、同平台；先下載，舊容器持續服務 ----
@@ -189,11 +194,7 @@ PLATFORM="$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$OLD_IMAG
 
 echo "📥 下載新映像 ${IMAGE}（舊容器持續服務，不計入停機）..."
 if ! docker pull --platform "$PLATFORM" "$IMAGE" >/dev/null 2>&1; then
-  if docker image inspect "$IMAGE" >/dev/null 2>&1; then
-    echo "⚠️ 無法從 registry 下載映像，改用本機已存在的 ${IMAGE}。"
-  else
-    fail "無法下載 ${IMAGE}，既有服務未變更。"
-  fi
+  fail "無法下載 ${IMAGE}，既有服務未變更；即使本機已有同名映像也不採用，避免誤升級到過期版本。"
 fi
 
 NEW_IMAGE_ID="$(docker image inspect --format '{{.Id}}' "$IMAGE")"

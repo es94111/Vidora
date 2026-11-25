@@ -769,15 +769,31 @@ func endpointsMap(endpoints map[string]map[string]any) map[string]any {
 // window. The replacement is created first, under a temporary name, while the
 // old container keeps serving: Docker only reserves a published port when a
 // container starts, so the same port specification does not collide yet. Any
-// failure before the stop below leaves the running service untouched. Network
-// endpoints (including static IPs) move to the replacement only after the old
-// container is detached, so one address is never claimed twice.
+// failure before the stop below leaves the running service untouched.
 func (u *Updater) performUpdate(transaction, specification map[string]any, endpoints map[string]map[string]any, checked map[string]any, stopTimeout int) error {
 	oldID := asString(transaction["old_id"])
 	names := sortedKeys(endpoints)
-	// Endpoints attach through ConnectNetwork after the hand-off; creating with
-	// NetworkingConfig would claim addresses while the old container holds them.
-	delete(specification, "NetworkingConfig")
+	// Endpoint settings for the primary network ride along in the create
+	// payload: the engine only records them at create and claims addresses at
+	// start, so the old container may hold its static IP across the pre-create
+	// (verified against the engine). Secondary endpoints attach through
+	// ConnectNetwork after the old container detached — and only networks
+	// without a pending (NetworkMode) endpoint may be connected that way, or
+	// the engine silently drops their IPAMConfig/Aliases.
+	primary := asString(asMap(specification["HostConfig"])["NetworkMode"])
+	if _, found := endpoints[primary]; !found {
+		primary = ""
+		if len(names) > 0 {
+			primary = names[0]
+		}
+	}
+	if primary != "" {
+		specification["NetworkingConfig"] = map[string]any{
+			"EndpointsConfig": map[string]any{primary: endpoints[primary]},
+		}
+	} else {
+		delete(specification, "NetworkingConfig")
+	}
 	newID, err := u.engine.CreateContainer(
 		nextNameFor(u.settings.Target, asString(transaction["operation_id"])),
 		specification, asString(checked["platform"]))
@@ -815,6 +831,9 @@ func (u *Updater) performUpdate(transaction, specification map[string]any, endpo
 		return err
 	}
 	for _, network := range names {
+		if network == primary {
+			continue
+		}
 		if err := u.engine.ConnectNetwork(network, newID, endpoints[network]); err != nil {
 			return err
 		}
