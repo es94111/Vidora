@@ -501,18 +501,26 @@ func itemsWhere(items []orderedObject, wanted map[int]bool) []orderedObject {
 }
 
 // TranslateTitle renders one source title as a short Traditional Chinese
-// title, or "" when the model left it unchanged.
-func TranslateTitle(complete CompleteFunc, title any) (string, error) {
+// title, or "" when the model left it unchanged. The glossary block is added
+// only when the glossary has usable terms, so a title without terms keeps the
+// prompt byte-identical to the captured baseline. A term whose target repeats
+// its source (GPT → GPT) is a keep-original entry: the model keeps the spelling.
+func TranslateTitle(complete CompleteFunc, title any, glossary []GlossaryTerm) (string, error) {
 	source := headRunes(collapseWhitespace(textOf(title)), 160)
 	if source == "" {
 		return "", nil
 	}
+	prompt := "把下面的影片標題翻譯成自然、精簡的台灣繁體中文。" +
+		"保留人名、品牌、產品名、程式碼、專有名詞與數字；不要加引號、說明或原始標題。" +
+		"只回傳翻譯後的一行標題。\n"
+	if dictionary := glossaryDictionary(glossary); dictionary != "（未提供）" {
+		prompt += "依術語表統一用詞；術語表中原文與譯名相同的術語保留原文拼法。\n" +
+			"術語表：\n" + dictionary + "\n"
+	}
+	prompt += "標題：" + source
 	raw, err := complete([]Message{
 		{Role: "system", Content: "你是熟悉台灣用語的專業影片標題譯者。"},
-		{Role: "user", Content: "把下面的影片標題翻譯成自然、精簡的台灣繁體中文。" +
-			"保留人名、品牌、產品名、程式碼、專有名詞與數字；不要加引號、說明或原始標題。" +
-			"只回傳翻譯後的一行標題。\n" +
-			"標題：" + source},
+		{Role: "user", Content: prompt},
 	}, false)
 	if err != nil {
 		return "", err

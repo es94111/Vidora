@@ -421,7 +421,7 @@ func (s *Server) translateVideoTitle(ctx context.Context, job *jobs.Context, pro
 	if source == "" {
 		return ""
 	}
-	translated, err := ai.TranslateTitle(s.jobCompleteForJob(ctx, provider, job, "title"), source)
+	translated, err := ai.TranslateTitle(s.jobCompleteForJob(ctx, provider, job, "title"), source, ai.GlossaryTerms(job.Glossary))
 	if err != nil || translated == "" {
 		return ""
 	}

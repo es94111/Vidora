@@ -141,7 +141,7 @@ func TestTranslateGolden(t *testing.T) {
 			fields := mustMap(t, item)
 			title := stringField(t, fields, "title")
 			script := newReplyScript(t, fields)
-			result, err := ai.TranslateTitle(script.complete, title)
+			result, err := ai.TranslateTitle(script.complete, title, ai.GlossaryTerms(fields["glossary"]))
 			expectOutcome(t, fields["outcome"],
 				func() any { return result }, func() error { return err })
 			compareJSON(t, fields["calls"], script.calls)
@@ -187,4 +187,59 @@ func mapsToAny(values []map[string]any) []any {
 		result = append(result, value)
 	}
 	return result
+}
+
+// TestTranslateTitleGlossary covers the additive glossary block of the title
+// prompt: with usable terms the prompt carries the 術語表 (a target that
+// repeats its source is the keep-original convention), and without usable
+// terms the prompt stays byte-identical to the captured Python baseline.
+func TestTranslateTitleGlossary(t *testing.T) {
+	const title = "Hello Vidora"
+	const baseline = "把下面的影片標題翻譯成自然、精簡的台灣繁體中文。" +
+		"保留人名、品牌、產品名、程式碼、專有名詞與數字；不要加引號、說明或原始標題。" +
+		"只回傳翻譯後的一行標題。\n" +
+		"標題：" + title
+	promptOf := func(t *testing.T, glossary []ai.GlossaryTerm) string {
+		t.Helper()
+		userPrompt := ""
+		complete := func(messages []ai.Message, jsonMode bool) (string, error) {
+			if len(messages) != 2 {
+				t.Fatalf("expected 2 messages, got %d", len(messages))
+			}
+			if jsonMode {
+				t.Fatal("the title request must not use json mode")
+			}
+			content, _ := messages[1].Content.(string)
+			userPrompt = content
+			return "維多拉你好", nil
+		}
+		translated, err := ai.TranslateTitle(complete, title, glossary)
+		if err != nil {
+			t.Fatalf("TranslateTitle failed: %v", err)
+		}
+		if translated != "維多拉你好" {
+			t.Fatalf("unexpected translation %q", translated)
+		}
+		return userPrompt
+	}
+
+	if got := promptOf(t, nil); got != baseline {
+		t.Fatalf("an empty glossary changed the baseline prompt\nwant: %q\n got: %q", baseline, got)
+	}
+	if got := promptOf(t, ai.GlossaryTerms([]any{map[string]any{"source": "", "target": "x"}})); got != baseline {
+		t.Fatalf("unusable entries must fall back to the baseline prompt\nwant: %q\n got: %q", baseline, got)
+	}
+	withGlossary := promptOf(t, ai.GlossaryTerms([]any{
+		map[string]any{"source": "AI", "target": "人工智慧"},
+		map[string]any{"source": "GPT", "target": "GPT"},
+	}))
+	want := "把下面的影片標題翻譯成自然、精簡的台灣繁體中文。" +
+		"保留人名、品牌、產品名、程式碼、專有名詞與數字；不要加引號、說明或原始標題。" +
+		"只回傳翻譯後的一行標題。\n" +
+		"依術語表統一用詞；術語表中原文與譯名相同的術語保留原文拼法。\n" +
+		"術語表：\n- AI → 人工智慧\n- GPT → GPT\n" +
+		"標題：" + title
+	if withGlossary != want {
+		t.Fatalf("glossary prompt differs\nwant: %q\n got: %q", want, withGlossary)
+	}
 }

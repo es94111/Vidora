@@ -21,7 +21,10 @@ import {
   addLexiconEntry,
   CORRECTION_COPY,
   correctionStatus,
+  lexiconImportSummary,
   lexiconStatus,
+  mergeLexiconEntries,
+  parseGlossaryCSV,
   validateLanguageSelection,
 } from "@/features/captions/glossary";
 import { useCaptionsStore } from "@/stores/captions";
@@ -155,5 +158,72 @@ describe("E08 — 未儲存變更保護", () => {
     } finally {
       window.confirm = originalConfirm;
     }
+  });
+});
+
+describe("CSV 匯入（術語庫）", () => {
+  it("parses source/target CSVs: header stays out, an empty target becomes 保留原文", () => {
+    const csv = "\uFEFFsource,target,tgt_lng\r\nFund,基金,zh-TW\r\n\"Elon Musk\",\"伊隆·馬斯克\",zh-TW\r\nGPT,,auto\r\n,broken,zh-TW\r\n";
+    const result = parseGlossaryCSV(csv);
+    expect(result.rows).toEqual([
+      { source: "Fund", target: "基金", keepOriginal: false },
+      { source: "Elon Musk", target: "伊隆·馬斯克", keepOriginal: false },
+      { source: "GPT", target: "GPT", keepOriginal: true },
+    ]);
+    expect(result.skipped).toBe(1);
+  });
+
+  it("merges import-wins updates, first-spelling-wins within the batch, keep-original note", () => {
+    const existing = [{ source: "Alpha", target: "阿法", note: "" }];
+    const merged = mergeLexiconEntries(existing, [
+      { source: "alpha", target: "新版", keepOriginal: false },
+      { source: "grade", target: "年級", keepOriginal: false },
+      { source: "Grade", target: "成績", keepOriginal: false },
+      { source: "GPT", target: "GPT", keepOriginal: true },
+    ], 500);
+    expect(merged.entries.map((entry) => [entry.source, entry.target])).toEqual([
+      ["Alpha", "新版"],
+      ["GPT", "GPT"],
+      ["grade", "年級"],
+    ]);
+    expect(merged.entries.find((entry) => entry.source === "GPT")?.note).toBe("保留原文");
+    expect({
+      added: merged.added,
+      updated: merged.updated,
+      skipped: merged.skipped,
+      keepOriginal: merged.keepOriginal,
+    }).toEqual({ added: 2, updated: 1, skipped: 1, keepOriginal: 1 });
+    // The input draft is never mutated.
+    expect(existing[0].target).toBe("阿法");
+    expect(lexiconImportSummary(merged)).toBe("CSV 匯入完成：新增 2 筆、更新 1 筆、保留原文 1 筆、略過 1 筆，記得儲存。");
+  });
+
+  it("respects the entry ceiling while importing", () => {
+    const merged = mergeLexiconEntries([{ source: "a", target: "A", note: "" }], [
+      { source: "b", target: "B", keepOriginal: false },
+      { source: "c", target: "C", keepOriginal: false },
+    ], 2);
+    expect(merged.entries.map((entry) => entry.source)).toEqual(["a", "b"]);
+    expect(merged.added).toBe(1);
+    expect(merged.skipped).toBe(1);
+  });
+
+  it("imports CSVs through the panel and leaves saving to the explicit save flow", async () => {
+    const { wrapper, store } = await mountGlossary();
+    const input = wrapper.get("[data-testid='lexicon-import-input']").element as HTMLInputElement;
+    const file = new File(
+      ["source,target,tgt_lng\nFund,基金,zh-TW\nGPT,,auto\n"],
+      "金融_glossary.csv",
+      { type: "text/csv" },
+    );
+    Object.defineProperty(input, "files", { value: [file] });
+    await wrapper.get("[data-testid='lexicon-import-input']").trigger("change");
+    await flushPromises();
+    expect(store.lexiconDirty).toBe(true);
+    expect(store.lexiconDraft.map((entry) => entry.source)).toEqual(["Fund", "GPT"]);
+    expect(store.lexiconDraft.find((entry) => entry.source === "GPT")?.target).toBe("GPT");
+    expect(store.lexiconDraft.find((entry) => entry.source === "GPT")?.note).toBe("保留原文");
+    // Import only drafts; nothing is sent until 儲存詞庫.
+    expect(requests.map((entry) => entry.path)).not.toContain("/api/lexicon");
   });
 });
