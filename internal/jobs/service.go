@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/es94111/vidora/internal/logging"
 	"github.com/es94111/vidora/internal/store"
 )
 
@@ -172,7 +173,7 @@ type Context struct {
 
 	// Logger mirrors job log lines to the process log ("info" / "warn" /
 	// "error"); nil disables mirroring.
-	Logger func(level, message string)
+	Logger logging.Sink
 
 	stageKnown bool
 	stage      store.JobStage
@@ -240,12 +241,12 @@ func (c *Context) UseStage(ctx context.Context, stage store.JobStage) error {
 // Note appends a log line. Logging must never break a job, so failures are only
 // reported to the service logger.
 func (c *Context) Note(ctx context.Context, message string) map[string]any {
-	return c.noteLevel(ctx, message, "info")
+	return c.Service.recordEvent(ctx, c.JobID, c.Step, message, logging.LevelInfo)
 }
 
 // Warn appends an owner-visible warning without changing job progress.
 func (c *Context) Warn(ctx context.Context, message string) {
-	c.noteLevel(ctx, message, "warn")
+	c.Service.recordEvent(ctx, c.JobID, c.Step, message, logging.LevelWarn)
 }
 
 // Diagnostic appends a larger admin-only event that owner-scoped job logs hide.
@@ -253,31 +254,18 @@ func (c *Context) Diagnostic(ctx context.Context, message string) map[string]any
 	event, err := c.Service.store().AddJobEvent(ctx, c.JobID, store.Redact(message),
 		store.JobEventLevelDiagnostic, c.Step, store.MaxJobDetailBytes)
 	if err != nil {
-		c.logf("warn", "Vidora job %s diagnostic log failed: %v", c.JobID, err)
+		logging.Emit(c.Logger, logging.LevelWarn, "Vidora job %s diagnostic log failed: %v", c.JobID, err)
 		return nil
 	}
-	return event
-}
-
-func (c *Context) noteLevel(ctx context.Context, message, level string) map[string]any {
-	redacted := store.Redact(message)
-	event, err := c.Service.store().AddJobEvent(ctx, c.JobID, redacted, level, c.Step, store.MaxJobEventBytes)
-	if err != nil {
-		c.logf("warn", "Vidora job %s log failed: %v", c.JobID, err)
-		return nil
-	}
-	// Mirror the line to the process log so container logs (docker logs,
-	// Synology Container Manager) show job progress and warnings too.
-	c.logf(level, "Vidora job %s: %s", c.JobID, redacted)
 	return event
 }
 
 // Report publishes progress. Losing the lease here stops the job immediately.
 func (c *Context) Report(ctx context.Context, step string, progress *int, message string) (map[string]any, error) {
-	return c.reportLevel(ctx, step, progress, message, "info")
+	return c.reportLevel(ctx, step, progress, message, logging.LevelInfo)
 }
 
-func (c *Context) reportLevel(ctx context.Context, step string, progress *int, message, level string) (map[string]any, error) {
+func (c *Context) reportLevel(ctx context.Context, step string, progress *int, message string, level logging.Level) (map[string]any, error) {
 	if err := c.Check(ctx); err != nil {
 		return nil, err
 	}
@@ -298,7 +286,7 @@ func (c *Context) reportLevel(ctx context.Context, step string, progress *int, m
 		return nil, ErrLeaseLost
 	}
 	if message != "" {
-		c.noteLevel(ctx, message, level)
+		c.Service.recordEvent(ctx, c.JobID, c.Step, message, level)
 	}
 	return updated, nil
 }
@@ -387,12 +375,6 @@ func (c *Context) isLeaseLost() bool {
 	return c.leaseLost
 }
 
-func (c *Context) logf(level, format string, args ...any) {
-	if c.Logger != nil {
-		c.Logger(level, fmt.Sprintf(format, args...))
-	}
-}
-
 func clamp(value, low, high int) int {
 	if value < low {
 		return low
@@ -413,7 +395,7 @@ type Service struct {
 	// Logger mirrors job log lines to the process log with their level, so
 	// container logs (docker logs / Synology Container Manager) show the same
 	// errors, warnings and progress the job log carries.
-	Logger     func(level, message string)
+	Logger     logging.Sink
 	LeaseOwner string
 	Store      *store.Store
 
@@ -450,7 +432,7 @@ type Service struct {
 }
 
 // NewService builds a service with the documented defaults.
-func NewService(database *store.Store, concurrency int, leaseSeconds, pollSeconds float64, logger func(level, message string)) *Service {
+func NewService(database *store.Store, concurrency int, leaseSeconds, pollSeconds float64, logger logging.Sink) *Service {
 	service := &Service{
 		Concurrency:  intEnv("VIDORA_JOB_CONCURRENCY", 2),
 		LeaseSeconds: floatEnv("VIDORA_JOB_LEASE_SECONDS", 120),
@@ -471,7 +453,7 @@ func NewService(database *store.Store, concurrency int, leaseSeconds, pollSecond
 	}
 	service.HeartbeatSeconds = math.Max(0.5, service.LeaseSeconds/3.0)
 	if service.Logger == nil {
-		service.Logger = func(string, string) {}
+		service.Logger = func(logging.Level, string, ...any) {}
 	}
 	service.LeaseOwner = defaultLeaseOwner()
 	return service
@@ -653,13 +635,13 @@ func (s *Service) Reclaim(ctx context.Context) []string {
 	}
 	expired, err := s.Store.ReclaimExpiredJobs(ctx)
 	if err != nil {
-		s.logf("error", "Vidora job reclaim failed: %s", store.Redact(err.Error()))
+		logging.Emit(s.Logger, logging.LevelError, "Vidora job reclaim failed: %s", store.Redact(err.Error()))
 		return ids
 	}
 	ids = append(ids, expired...)
 	leases, err := s.Store.RunningJobLeases(ctx)
 	if err != nil {
-		s.logf("error", "Vidora job reclaim failed: %s", store.Redact(err.Error()))
+		logging.Emit(s.Logger, logging.LevelError, "Vidora job reclaim failed: %s", store.Redact(err.Error()))
 		return ids
 	}
 	stale := [][2]string{}
@@ -671,13 +653,13 @@ func (s *Service) Reclaim(ctx context.Context) []string {
 	if len(stale) > 0 {
 		requeued, err := s.Store.RequeueJobLeases(ctx, stale, "原 worker 已結束，工作由新的 worker 接續。")
 		if err != nil {
-			s.logf("error", "Vidora job reclaim failed: %s", store.Redact(err.Error()))
+			logging.Emit(s.Logger, logging.LevelError, "Vidora job reclaim failed: %s", store.Redact(err.Error()))
 			return ids
 		}
 		ids = append(ids, requeued...)
 	}
 	if err := s.Store.AdoptQueuedJobStages(ctx); err != nil {
-		s.logf("error", "Vidora stage queue adoption failed: %s", store.Redact(err.Error()))
+		logging.Emit(s.Logger, logging.LevelError, "Vidora stage queue adoption failed: %s", store.Redact(err.Error()))
 	}
 	// A queued row must not depend on the one-shot in-memory handoff alone:
 	// adopt runnable ids on each sweep too (Submit dedupes), so a handoff
@@ -696,7 +678,7 @@ func (s *Service) WakeQueued(ctx context.Context) {
 	}
 	queued, err := s.Store.RunnableJobIDs(ctx)
 	if err != nil {
-		s.logf("error", "Vidora job reclaim failed: %s", store.Redact(err.Error()))
+		logging.Emit(s.Logger, logging.LevelError, "Vidora job reclaim failed: %s", store.Redact(err.Error()))
 		return
 	}
 	for _, id := range queued {
@@ -709,7 +691,7 @@ func (s *Service) reclaimer(ctx context.Context) {
 	// Last-ditch: a panic escaping here would end the whole process.
 	defer func() {
 		if recovered := recover(); recovered != nil {
-			s.logf("error", "Vidora job reclaimer crashed: %v", recovered)
+			logging.Emit(s.Logger, logging.LevelError, "Vidora job reclaimer crashed: %v", recovered)
 		}
 	}()
 	ticker := time.NewTicker(time.Duration(math.Max(2.0, s.PollSeconds*4) * float64(time.Second)))
@@ -731,7 +713,7 @@ func (s *Service) worker(ctx context.Context) {
 	// Last-ditch: a panic escaping the loop would end the whole process.
 	defer func() {
 		if recovered := recover(); recovered != nil {
-			s.logf("error", "Vidora job worker crashed: %v", recovered)
+			logging.Emit(s.Logger, logging.LevelError, "Vidora job worker crashed: %v", recovered)
 		}
 	}()
 	for {
@@ -760,7 +742,7 @@ func (s *Service) worker(ctx context.Context) {
 			_, err := s.RunJob(ctx, jobID)
 			return err
 		}); err != nil {
-			s.logf("error", "Vidora job %s crashed: %s", jobID, store.Redact(err.Error()))
+			logging.Emit(s.Logger, logging.LevelError, "Vidora job %s crashed: %s", jobID, store.Redact(err.Error()))
 		}
 	}
 }
@@ -858,33 +840,45 @@ func (s *Service) runJob(ctx context.Context, jobID string) (map[string]any, err
 	switch {
 	case errors.Is(err, ErrCancelled), errors.Is(err, store.ErrSubtitleWriteCancelled):
 		finished, _ = s.Store.FinishJob(ctx, jobID, leaseOwner, "cancelled", "已取消", "使用者取消工作。")
-		s.Store.AddJobEvent(ctx, jobID, "工作已取消。", "warn", jobContext.Step, store.MaxJobEventBytes)
-		s.logf("warn", "Vidora job %s: 工作已取消。", jobID)
+		s.recordEvent(ctx, jobID, jobContext.Step, "工作已取消。", logging.LevelWarn)
 	case errors.Is(err, ErrLeaseLost), errors.Is(err, ErrLeaseLostCheckpoint), errors.Is(err, store.ErrSubtitleWriteLeaseLost):
 		finished = nil
-		s.Store.AddJobEvent(ctx, jobID, "執行權已失效，停止寫回結果。", "warn", jobContext.Step, store.MaxJobEventBytes)
-		s.logf("warn", "Vidora job %s: 執行權已失效，停止寫回結果。", jobID)
+		s.recordEvent(ctx, jobID, jobContext.Step, "執行權已失效，停止寫回結果。", logging.LevelWarn)
 	case err != nil:
 		redactFailure := s.redactor()
 		message := truncateRunes(firstNonEmpty(redactFailure(trimSpace(err.Error())), "背景工作失敗。"), 2000)
 		requested, cancelErr := s.Store.JobCancelRequested(ctx, jobID)
 		if cancelErr == nil && requested {
 			finished, _ = s.Store.FinishJob(ctx, jobID, leaseOwner, "cancelled", "已取消", "使用者取消工作。")
-			s.Store.AddJobEvent(ctx, jobID, "已取消；停止前的訊息："+message, "warn", jobContext.Step, store.MaxJobEventBytes)
-			s.logf("warn", "Vidora job %s: 已取消；停止前的訊息：%s", jobID, message)
+			s.recordEvent(ctx, jobID, jobContext.Step, "已取消；停止前的訊息："+message, logging.LevelWarn)
 		} else {
 			finished, _ = s.Store.FinishJob(ctx, jobID, leaseOwner, "failed", "處理失敗", message)
-			s.Store.AddJobEvent(ctx, jobID, message, "error", jobContext.Step, store.MaxJobEventBytes)
+			s.recordEvent(ctx, jobID, jobContext.Step, message, logging.LevelError)
 			s.Store.AddJobEvent(ctx, jobID, redactFailure(ErrorDetail(err)), ErrorDetailLevel, ErrorDetailStage, store.MaxJobDetailBytes)
 			if s.RecordError != nil {
 				s.RecordError(textOf(job["owner"]), jobContext.Kind, jobID, jobContext.VideoID, err)
 			}
-			s.logf("error", "Vidora processing job %s failed: %s", jobID, message)
 		}
 	}
 
 	s.reportFinished(finished)
 	return finished, nil
+}
+
+// recordEvent writes one job-event line and mirrors it to the process log —
+// the shared shape behind notes, warnings and every settle path above. The
+// mirror goes first and unconditionally, so container logs (docker logs,
+// Synology Container Manager) show job progress and warnings even when the
+// job-event write fails; it is truncated like every other log line.
+func (s *Service) recordEvent(ctx context.Context, jobID, step, message string, level logging.Level) map[string]any {
+	redacted := store.Redact(message)
+	logging.Emit(s.Logger, level, "Vidora job %s: %s", jobID, truncateRunes(redacted, 2000))
+	event, err := s.Store.AddJobEvent(ctx, jobID, redacted, string(level), step, store.MaxJobEventBytes)
+	if err != nil {
+		logging.Emit(s.Logger, logging.LevelWarn, "Vidora job %s log failed: %v", jobID, err)
+		return nil
+	}
+	return event
 }
 
 // SetOnFinished installs the observer told about every job this worker
@@ -912,7 +906,7 @@ func (s *Service) reportFinished(finished map[string]any) {
 		observer(finished)
 		return nil
 	}); err != nil {
-		s.logf("error", "Vidora job %s finish observer crashed: %s", textOf(finished["id"]), store.Redact(err.Error()))
+		logging.Emit(s.Logger, logging.LevelError, "Vidora job %s finish observer crashed: %s", textOf(finished["id"]), store.Redact(err.Error()))
 	}
 }
 
@@ -922,7 +916,7 @@ func (s *Service) heartbeat(jobContext *Context, done chan<- struct{}, stop <-ch
 	// and the reclaimer requeues the job.
 	defer func() {
 		if recovered := recover(); recovered != nil {
-			s.logf("error", "Vidora job %s heartbeat crashed: %v", jobContext.JobID, recovered)
+			logging.Emit(s.Logger, logging.LevelError, "Vidora job %s heartbeat crashed: %v", jobContext.JobID, recovered)
 		}
 	}()
 	interval := time.Duration(s.HeartbeatSeconds * float64(time.Second))
@@ -945,7 +939,7 @@ func (s *Service) heartbeat(jobContext *Context, done chan<- struct{}, stop <-ch
 		ctx := context.Background()
 		alive, err := s.Store.HeartbeatJob(ctx, jobContext.JobID, jobContext.LeaseOwner, leaseSeconds)
 		if err != nil {
-			s.logf("warn", "Vidora job %s heartbeat failed: %s", jobContext.JobID, store.Redact(err.Error()))
+			logging.Emit(s.Logger, logging.LevelWarn, "Vidora job %s heartbeat failed: %s", jobContext.JobID, store.Redact(err.Error()))
 			continue
 		}
 		if !alive {
@@ -981,12 +975,6 @@ func (s *Service) redactor() func(string) string {
 	// generic redaction is the faithful default; the admin service installs the
 	// key-aware redactor once it exists.
 	return store.Redact
-}
-
-func (s *Service) logf(level, format string, args ...any) {
-	if s.Logger != nil {
-		s.Logger(level, fmt.Sprintf(format, args...))
-	}
 }
 
 func (s *Service) signal() {

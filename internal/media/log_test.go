@@ -8,30 +8,28 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/es94111/vidora/internal/logging"
 )
 
-// tailBuffer keeps only the last bytes written to it, so a chatty tool cannot
-// grow the capture without bound while its final error lines survive.
-func TestTailBufferKeepsOnlyTheTail(t *testing.T) {
-	buffer := newTailBuffer(8)
-	if _, err := buffer.Write([]byte("0123456789")); err != nil {
-		t.Fatalf("write: %v", err)
-	}
-	if got := buffer.tail(100); got != "23456789" {
-		t.Fatalf("tail = %q, want %q", got, "23456789")
+// logCapture records "level:message" lines for assertions.
+type logCapture struct {
+	mu    sync.Mutex
+	lines []string
+}
+
+func (c *logCapture) sink() logging.Sink {
+	return func(level logging.Level, format string, args ...any) {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		c.lines = append(c.lines, string(level)+":"+fmt.Sprintf(format, args...))
 	}
 }
 
-func TestTailRunesTruncatesFromTheFront(t *testing.T) {
-	if got := tailRunes("abcdefgh", 3); got != "fgh" {
-		t.Fatalf("tailRunes = %q, want %q", got, "fgh")
-	}
-	if got := tailRunes("abc", 10); got != "abc" {
-		t.Fatalf("tailRunes short = %q, want %q", got, "abc")
-	}
-	if got := tailRunes("中文測試", 2); got != "測試" {
-		t.Fatalf("tailRunes runes = %q, want %q", got, "測試")
-	}
+func (c *logCapture) snapshot() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]string(nil), c.lines...)
 }
 
 // A failing encode must surface ffmpeg's stderr tail in the process log while
@@ -49,13 +47,8 @@ func TestPlaybackLogsFFmpegStderrTailOnFailure(t *testing.T) {
 	}
 	cache.SetFFmpeg(func() (string, error) { return encoder, nil })
 	stubProbe(cache, SourceInfo{}, errors.New("no ffprobe"))
-	var mu sync.Mutex
-	logged := []string{}
-	cache.Logf = func(level, format string, args ...any) {
-		mu.Lock()
-		defer mu.Unlock()
-		logged = append(logged, level+":"+fmt.Sprintf(format, args...))
-	}
+	capture := &logCapture{}
+	cache.Logf = capture.sink()
 
 	if status := cache.Describe("video-1/a.mp4", 1, true); status.State != StatePreparing {
 		t.Fatalf("status = %+v", status)
@@ -67,8 +60,7 @@ func TestPlaybackLogsFFmpegStderrTailOnFailure(t *testing.T) {
 		t.Fatalf("settled = %+v", settled)
 	}
 
-	mu.Lock()
-	defer mu.Unlock()
+	logged := capture.snapshot()
 	found := false
 	for _, line := range logged {
 		if strings.Contains(line, "Invalid data found") {
@@ -88,16 +80,46 @@ func TestPlaybackLogsFFmpegStderrTailOnFailure(t *testing.T) {
 	}
 }
 
-// logTool forwards the level and formatted message to the sink.
-func TestLogToolForwardsLevelAndFormat(t *testing.T) {
-	gotLevel, gotMessage := "", ""
-	logTool(func(level, format string, args ...any) {
-		gotLevel, gotMessage = level, fmt.Sprintf(format, args...)
-	}, "warn", "工具 %s 失敗", "ffmpeg")
-	if gotLevel != "warn" {
-		t.Fatalf("level = %q, want warn", gotLevel)
+// A failed remux is a handled path (the encode falls back to a full
+// transcode): it must log one Warn, never an error-level line, when the
+// fallback then succeeds.
+func TestPlaybackRemuxFallbackLogsWarnNotError(t *testing.T) {
+	storage, _ := newTestStorage(t)
+	seedObject(t, storage, "video-1/a.mp4")
+	cache := NewPlaybackCache(storage, t.TempDir())
+	defer cache.Close()
+	// Fail only the remux attempt ("-c:v copy"); the full-transcode fallback
+	// falls through to scriptedEncoder's artifact write and succeeds.
+	binary, _ := scriptedEncoder(t,
+		"if printf '%s' \"$*\" | grep -q -- '-c:v copy'; then echo 'ffmpeg: moov atom not found' >&2; exit 1; fi")
+	cache.SetFFmpeg(func() (string, error) { return binary, nil })
+	// A probed H.264/AAC source plans a remux ("-c:v copy"); the fallback runs
+	// without it and succeeds.
+	stubProbe(cache, SourceInfo{VideoCodec: "h264", PixFmt: "yuv420p", AudioCodec: "aac"}, nil)
+	capture := &logCapture{}
+	cache.Logf = capture.sink()
+
+	if status := cache.Describe("video-1/a.mp4", 1, true); status.State != StatePreparing {
+		t.Fatalf("status = %+v", status)
 	}
-	if !strings.Contains(gotMessage, "ffmpeg") {
-		t.Fatalf("message = %q, want it to name ffmpeg", gotMessage)
+	settled := waitForState(t, func() DerivedStatus {
+		return cache.Describe("video-1/a.mp4", 1, false)
+	})
+	if settled.State != StateReady {
+		t.Fatalf("settled = %+v", settled)
+	}
+
+	logged := capture.snapshot()
+	warned := false
+	for _, line := range logged {
+		if strings.HasPrefix(line, "error:") {
+			t.Fatalf("handled remux fallback logged at error level: %q", line)
+		}
+		if strings.HasPrefix(line, "warn:") && strings.Contains(line, "完整轉檔") {
+			warned = true
+		}
+	}
+	if !warned {
+		t.Fatalf("no warn line for the remux fallback: %v", logged)
 	}
 }

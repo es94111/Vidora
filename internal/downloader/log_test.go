@@ -11,6 +11,13 @@ import (
 	"github.com/es94111/vidora/internal/downloader"
 )
 
+// captureLog returns a Logf that records formatted lines for assertions.
+func captureLog(logged *[]string) func(string, ...any) {
+	return func(format string, args ...any) {
+		*logged = append(*logged, fmt.Sprintf(format, args...))
+	}
+}
+
 // failingScript writes a stand-in yt-dlp that prints stderr and exits nonzero.
 func failingScript(t *testing.T, stderr string) string {
 	t.Helper()
@@ -30,9 +37,7 @@ func TestFetcherLogsStderrTailOnFailure(t *testing.T) {
 	fetcher := &downloader.Fetcher{
 		Guard:  allowLoopback(),
 		Binary: failingScript(t, "ERROR: Sign in to confirm you are not a bot"),
-		Logf: func(format string, args ...any) {
-			logged = append(logged, fmt.Sprintf(format, args...))
-		},
+		Logf:   captureLog(&logged),
 	}
 	if _, err := fetcher.Playlist(context.Background(), origin(t)); err == nil {
 		t.Fatalf("Playlist should fail when the extractor exits nonzero")
@@ -59,9 +64,7 @@ func TestFetcherLogfTailIsBounded(t *testing.T) {
 	fetcher := &downloader.Fetcher{
 		Guard:  allowLoopback(),
 		Binary: failingScript(t, strings.Repeat("x", 2000)+"FINAL"),
-		Logf: func(format string, args ...any) {
-			logged = append(logged, fmt.Sprintf(format, args...))
-		},
+		Logf:   captureLog(&logged),
 	}
 	if _, err := fetcher.Playlist(context.Background(), origin(t)); err == nil {
 		t.Fatalf("Playlist should fail when the extractor exits nonzero")

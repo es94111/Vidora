@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/es94111/vidora/internal/logging"
 	"github.com/es94111/vidora/internal/store"
 )
 
@@ -58,7 +59,7 @@ func (b *PlaybackBackfill) Tick(ctx context.Context) error {
 	if !b.started {
 		b.started = true
 		if removed := b.Cache.RemoveLegacy(); removed > 0 {
-			logTool(b.Cache.Logf, "info", "已移除 %d 個舊版 WebM 播放副本", removed)
+			logging.Emit(b.Cache.Logf, logging.LevelInfo, "已移除 %d 個舊版 WebM 播放副本", removed)
 		}
 	}
 	sources, err := b.Store.PlaybackSources(ctx)

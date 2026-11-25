@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/es94111/vidora/internal/logging"
 )
 
 // ytDlpTimeout bounds a single extraction. A playlist or a short clip finishes
@@ -52,8 +54,9 @@ type Fetcher struct {
 	// Check stops work when a background caller cancels between transfers.
 	Check func(context.Context) error
 	// Logf receives operator-facing diagnostics (e.g. the extractor's stderr
-	// tail when a run fails) for the process log. Nil keeps them unlogged;
-	// user-visible messages never carry this text (download_test.go).
+	// tail when a run fails) for the process log. Failures are always errors,
+	// so the sink needs no level. Nil keeps them unlogged; user-visible
+	// messages never carry this text (download_test.go).
 	Logf func(format string, args ...any)
 }
 
@@ -130,17 +133,8 @@ func (fetcher *Fetcher) logFailure(operation, stderr string, err error) {
 	if fetcher == nil || fetcher.Logf == nil {
 		return
 	}
-	fetcher.Logf("yt-dlp %s failed: %v; stderr tail: %s", operation, err, tailRunes(strings.TrimSpace(stderr), 500))
-}
-
-// tailRunes returns the last limit characters of value, Python-style counting
-// by runes. Longer output keeps its tail, where tools print the final error.
-func tailRunes(value string, limit int) string {
-	runes := []rune(value)
-	if len(runes) <= limit {
-		return value
-	}
-	return string(runes[len(runes)-limit:])
+	fetcher.Logf("yt-dlp %s failed: %v; stderr tail: %s",
+		operation, err, logging.TailRunes(strings.TrimSpace(stderr), logging.MaxTailRunes))
 }
 
 // extractorError keeps raw stderr available for classification. Its public

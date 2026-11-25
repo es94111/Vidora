@@ -38,6 +38,7 @@ import (
 	"github.com/es94111/vidora/internal/geoip"
 	"github.com/es94111/vidora/internal/jobs"
 	"github.com/es94111/vidora/internal/limits"
+	"github.com/es94111/vidora/internal/logging"
 	"github.com/es94111/vidora/internal/mcperrors"
 	"github.com/es94111/vidora/internal/media"
 	"github.com/es94111/vidora/internal/pricing"
@@ -52,9 +53,10 @@ import (
 )
 
 func main() {
-	// 標準 log（部署信號處理等早期路徑）也寫 stdout，與 slog 一致：容器日誌
-	// （docker logs／Synology Container Manager）只可靠顯示 stdout。
-	log.SetOutput(os.Stdout)
+	// 標準 log（部署信號處理、panic 復原等早期路徑）也寫 stdout 與遮蔽，與
+	// slog 一致：容器日誌（docker logs／Synology Container Manager）可靠顯示
+	// stdout，且 README 承諾所有字串都經全域遮蔽。
+	log.SetOutput(logging.RedactWriter(os.Stdout, store.Redact))
 	if err := run(); err != nil {
 		// 與 run() 共用同一個 stdout logger：容器日誌（docker logs／Synology
 		// Container Manager）只可靠顯示主程序 stdout/stderr，啟動失敗也必須
@@ -68,7 +70,8 @@ func main() {
 // viewers (docker logs, Synology Container Manager) reliably surface the
 // container's stdout, while stderr-only output is easy to miss there. Every
 // string attribute is masked through store.Redact (審查 B6), so third-party
-// error text never leaks keys or tokens into centralized logs.
+// error text never leaks keys or tokens into centralized logs. Internal
+// packages attach through logging.Forward.
 func newLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{
 		Level: slog.LevelInfo,
@@ -83,22 +86,6 @@ func newLogger() *slog.Logger {
 			return attr
 		},
 	}))
-}
-
-// slogForward adapts the logger to the level-aware func(level, format, args)
-// sinks that internal packages (media, jobs) use for operator diagnostics.
-func slogForward(logger *slog.Logger) func(level, format string, args ...any) {
-	return func(level, format string, args ...any) {
-		message := fmt.Sprintf(format, args...)
-		switch level {
-		case "error":
-			logger.Error(message)
-		case "warn":
-			logger.Warn(message)
-		default:
-			logger.Info(message)
-		}
-	}
 }
 
 func run() error {
@@ -260,7 +247,7 @@ func run() error {
 		options.Store = storeHandle
 		options.Media = storage
 		options.Playback = media.NewPlaybackCache(storage, filepath.Join(conf.DataDir, "playback"))
-		options.Playback.Logf = slogForward(logger)
+		options.Playback.Logf = logging.Forward(logger)
 		// An MP4 stored before direct playback was probed (1.88.0) is marked
 		// playable when its copy is first requested, instead of being copied.
 		options.Playback.OnDirectSource = func(key string) (bool, error) {
@@ -268,7 +255,7 @@ func run() error {
 		}
 		playbackBackfill := media.NewPlaybackBackfill(options.Playback, storeHandle)
 		options.Storyboards = media.NewStoryboardCache(storage, filepath.Join(conf.DataDir, "storyboards"))
-		options.Storyboards.Logf = slogForward(logger)
+		options.Storyboards.Logf = logging.Forward(logger)
 		options.SignIn = auth.NewSignIn(options.Sessions, storeHandle, auth.WithSignInActivity(loginActivity))
 		options.States = states
 		options.Turnstile = auth.NewVerifier(states, func() (auth.TurnstileConfig, error) {
@@ -321,10 +308,7 @@ func run() error {
 			}
 			return decoded, nil
 		}
-		forward := slogForward(logger)
-		options.Jobs = jobs.NewService(storeHandle, 0, 0, 0, func(level, message string) {
-			forward(level, "%s", message)
-		})
+		options.Jobs = jobs.NewService(storeHandle, 0, 0, 0, logging.Forward(logger))
 		if pushConfig != nil {
 			options.Push = &push.Notifier{
 				Sender: push.NewClient(*pushConfig),

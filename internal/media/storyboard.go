@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"time"
+
+	"github.com/es94111/vidora/internal/logging"
 )
 
 // Storyboard constants, copied from storyboards.py.
@@ -41,8 +44,8 @@ type StoryboardCache struct {
 
 	// Logf receives operator-facing diagnostics with their level (e.g. an
 	// ffmpeg stderr tail when a sprite build fails) for the process log. Nil
-	// falls back to the standard logger.
-	Logf func(level, format string, args ...any)
+	// logs nothing.
+	Logf logging.Sink
 }
 
 func NewStoryboardCache(originals Storage, root string) *StoryboardCache {
@@ -179,7 +182,7 @@ func (c *StoryboardCache) build(sourceID, key string, duration float64) (err err
 	// it as the build's error instead so Ensure reports a failure (審查 B).
 	defer func() {
 		if recovered := recover(); recovered != nil {
-			logTool(c.Logf, "error", "影片縮圖快取建立發生未預期錯誤：%v", recovered)
+			log.Printf("影片縮圖快取建立發生未預期錯誤：%v", recovered)
 			err = fmt.Errorf("影片縮圖快取建立發生未預期錯誤：%v", recovered)
 		}
 	}()
@@ -232,10 +235,13 @@ func (c *StoryboardCache) build(sourceID, key string, duration float64) (err err
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	command := exec.CommandContext(ctx, binary, args...)
-	stderr := newTailBuffer(logCaptureBytes)
+	stderr := logging.NewTailBuffer(logging.MaxCaptureBytes)
+	// ffmpeg 診斷走 stderr，但 storyboard 沒有 -progress 管線，stdout 一併
+	// 捕獲：同一個 writer 時 exec 套件序列化 Write，尾段涵蓋兩條串流。
+	command.Stdout = stderr
 	command.Stderr = stderr
 	if err := command.Run(); err != nil {
-		logTool(c.Logf, "error", "ffmpeg 縮圖建立失敗（%s）：%s", sourceID, stderr.tail(logTailRunes))
+		logging.Emit(c.Logf, logging.LevelError, "ffmpeg 縮圖建立失敗（%s）%s", sourceID, logging.TailNote(stderr.Tail(logging.MaxTailRunes)))
 		return c.fail(sourceID, err)
 	}
 	if err := ValidateJPEG(output); err != nil {

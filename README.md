@@ -543,9 +543,9 @@ Vidora 把伺服器日誌（含請求記錄、啟動與關閉訊息）寫到容�
 - 背景工作的進度訊息、警告與失敗原因（含取消與執行權轉移）。
 - 外部工具（ffmpeg、yt-dlp）**失敗時**的輸出結尾片段（約 500 字元）；成功時不記錄工具輸出。
 
-所有字串都經全域遮蔽（`store.Redact`）：憑證、Cookie 與簽署網址不會出現在日誌。外部工具的輸出結尾只進伺服器日誌，不進使用者可見的錯誤訊息或工作日誌。管理員專用的診斷細節（`錯誤詳細資料`、診斷事件）仍只在工作中心的下載報告，不寫入容器日誌。
+所有字串都經全域遮蔽（`store.Redact`）：憑證、Cookie 與簽署網址不會出現在日誌（含標準 log 的 panic／信號處理路徑）。外部工具的輸出結尾只進伺服器日誌，不進使用者可見的錯誤訊息或工作日誌。管理員專用的診斷細節（`錯誤詳細資料`、診斷事件）仍只在工作中心的下載報告，不寫入容器日誌。
 
-疑難排解：Container Manager 的「日誌」頁籤顯示的是容器 stdout；若頁籤空白，請確認（1）看的是 `vidora` 容器本體而非 `vidora-updater`；（2）容器正在執行且已過啟動期；（3）重新整理頁籤——它不會即時滾動。以 SSH 執行 `docker logs --tail 100 vidora` 可看到同一份輸出；`docker logs` 合併 stdout 與 stderr，是最終的確認方式。
+疑難排解：Container Manager 的「日誌」頁籤顯示的是容器 stdout；若頁籤空白，請確認（1）看的是 `vidora` 容器本體而非 `vidora-updater`；（2）容器正在執行且已過啟動期；（3）重新整理頁籤——它不會即時滾動；（4）Docker 的 logging driver 不是 `none`（`docker inspect --format '{{.HostConfig.LogConfig.Type}}' vidora` 應顯示 `json-file` 或 `local`；Compose 若設了 `logging: driver: none` 會吃掉所有容器輸出）。以 SSH 執行 `docker logs --tail 100 vidora` 可看到同一份輸出；`docker logs` 合併 stdout 與 stderr，是最終的確認方式。
 
 建置分成三個階段：Node 26 執行 `npm ci`、型別檢查與 `tsc` 產生前端產物；Go 階段以 `CGO_ENABLED=1` 與 `-tags 'sqlite_fts5 sqlite_json1'` 編譯 `vidora`、`vidora-archive`、`vidora-ciphercheck`、`vidora-updater` 與 `vidora-mcp`；執行階段保留這些執行檔、前端產物、FFmpeg、Deno，以及 yt-dlp 專用的 Python 虛擬環境（`yt-dlp` 本身仍需 Python，見「明碼資料的停機轉換」）。虛擬環境裝好 yt-dlp 後會移除 `pip` 與 `setuptools`：執行階段用不到它們，而 pip 內附的 `msgpack`、`urllib3` 與 `setuptools` 版本帶著未修補的 CVE，留著只會讓映像掃描永遠失敗；需要 `pip` 時請在該層之前使用。SQLCipher 由 CGO 靜態連結進執行檔，執行階段不需要額外的 libsqlcipher；建置時以隨機測試金鑰執行 `vidora-ciphercheck selfcheck`，確認 FTS5、JSON1、WAL 與明碼拒絕。容器以非 root 使用者 `vidora` 執行、資料目錄為 `/data`、連接埠 8000，healthcheck 以映像內的 Deno 執行 `fetch('http://127.0.0.1:8000/healthz')`（Deno 仍需保留給 yt-dlp 使用）；`vidora-updater -healthcheck` 只供 `compose.updates.yaml` 的更新服務探測自己的 `/status`，與應用程式 healthcheck 無關。
 
