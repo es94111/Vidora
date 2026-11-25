@@ -167,18 +167,34 @@ case "$HOSTNAME_VALUE" in
   *) reject_unsupported "容器設有自訂 Hostname（${HOSTNAME_VALUE}），重建後不會保留" ;;
 esac
 
-# shellcheck disable=SC2016 # Go template 的欄位名不做 shell 展開
-for field in Devices CapAdd CapDrop Sysctls Tmpfs; do
-  value="$(inspect "{{json .HostConfig.$field}}")"
-  case "$value" in
-    null | '[]' | '{}') ;;
-    *) reject_unsupported "容器設定了 ${field}（${value}），重建不會保留" ;;
-  esac
-done
-for flag in Privileged ReadonlyRootfs; do
-  [ "$(inspect "{{.HostConfig.$flag}}")" = "false" ] ||
-    reject_unsupported "容器啟用了 ${flag}，重建不會保留"
-done
+# 檢查一組設定皆為引擎／映像預設值（以 JSON 編碼形態辨識；字串必帶引號，
+# 不會與數字混淆）。欄位在新版引擎被移除時 inspect 查無此鍵（＝無法被
+# 覆寫），同樣視為預設值。與 internal/updater 保留的欄位集合對齊。
+check_defaults() {
+  local base="$1" field value
+  shift
+  # shellcheck disable=SC2016 # Go template 的欄位名不做 shell 展開
+  for field in "$@"; do
+    value="$(inspect "{{json .$base.$field}}" 2>/dev/null || true)"
+    case "$value" in
+      '' | null | false | 0 | -1 | '[]' | '{}' | '""' | '[0,0]' | 67108864 | '"default"' | '"runc"' | '"private"') ;;
+      *) reject_unsupported "容器設定了 ${base}.${field}（${value}），重建不會保留" ;;
+    esac
+  done
+}
+
+check_defaults HostConfig \
+  Devices CapAdd CapDrop Sysctls Tmpfs Privileged ReadonlyRootfs \
+  Dns DnsOptions DnsSearch GroupAdd SecurityOpt Ulimits \
+  BlkioWeightDevice BlkioDeviceReadBps BlkioDeviceReadIOps BlkioDeviceWriteBps BlkioDeviceWriteIOps \
+  DeviceCgroupRules DeviceRequests \
+  VolumeDriver StorageOpt Cgroup CgroupParent CpusetCpus CpusetMems \
+  IpcMode PidMode UTSMode UsernsMode Runtime Isolation CgroupnsMode \
+  NanoCpus CpuShares Memory MemorySwap MemoryReservation MemorySwappiness \
+  KernelMemory KernelMemoryTCP CpuPeriod CpuQuota CpuRealtimePeriod CpuRealtimeRuntime \
+  CpuCount CpuPercent BlkioWeight IOMaximumIOps IOMaximumBandwidth OomKillDisable \
+  PidsLimit OomScoreAdj Init PublishAllPorts ShmSize ConsoleSize
+check_defaults Config Domainname MacAddress NetworkDisabled Tty OpenStdin ArgsEscaped
 
 LOG_CONFIG="$(inspect '{{json .HostConfig.LogConfig}}')"
 case "$LOG_CONFIG" in
@@ -187,48 +203,7 @@ case "$LOG_CONFIG" in
 esac
 
 # 資源限制、SecurityOpt、ulimit、DNS、命名空間等其餘重建會還原成預設值的
-# HostConfig 欄位：一律拒絕，不猜測（與 internal/updater 保留的欄位集合對齊）。
-# 欄位在新版引擎被移除時 inspect 查無此鍵（＝無法被覆寫），視為預設值。
-# shellcheck disable=SC2016 # Go template 的欄位名不做 shell 展開
-for field in Dns DnsOptions DnsSearch GroupAdd SecurityOpt Ulimits \
-  BlkioWeightDevice BlkioDeviceReadBps BlkioDeviceReadIOps BlkioDeviceWriteBps BlkioDeviceWriteIOps \
-  DeviceCgroupRules DeviceRequests; do
-  value="$(inspect "{{json .HostConfig.$field}}" 2>/dev/null || true)"
-  case "$value" in
-    '' | null | '[]') ;;
-    *) reject_unsupported "容器設定了 ${field}（${value}），重建不會保留" ;;
-  esac
-done
-# shellcheck disable=SC2016 # Go template 的欄位名不做 shell 展開
-for field in VolumeDriver StorageOpt Cgroup CgroupParent CpusetCpus CpusetMems \
-  IpcMode PidMode UTSMode UsernsMode Runtime Isolation CgroupnsMode; do
-  value="$(inspect "{{json .HostConfig.$field}}" 2>/dev/null || true)"
-  case "$value" in
-    '' | '""' | null | '{}' | '"default"' | '"runc"' | '"private"') ;;
-    *) reject_unsupported "容器設定了 ${field}（${value}），重建不會保留" ;;
-  esac
-done
-# shellcheck disable=SC2016 # Go template 的欄位名不做 shell 展開
-for field in NanoCpus CpuShares Memory MemorySwap MemoryReservation MemorySwappiness \
-  KernelMemory KernelMemoryTCP CpuPeriod CpuQuota CpuRealtimePeriod CpuRealtimeRuntime \
-  CpuCount CpuPercent BlkioWeight IOMaximumIOps IOMaximumBandwidth OomKillDisable \
-  PidsLimit OomScoreAdj Init PublishAllPorts; do
-  value="$(inspect "{{json .HostConfig.$field}}" 2>/dev/null || true)"
-  case "$value" in
-    '' | 0 | false | null | -1) ;;
-    *) reject_unsupported "容器設定了 ${field}（${value}），重建不會保留" ;;
-  esac
-done
-value="$(inspect '{{json .HostConfig.ShmSize}}' 2>/dev/null || true)"
-case "$value" in
-  '' | 0 | 67108864) ;; # 引擎預設 64MiB
-  *) reject_unsupported "容器設定了 ShmSize（${value}），重建不會保留" ;;
-esac
-value="$(inspect '{{json .HostConfig.ConsoleSize}}' 2>/dev/null || true)"
-case "$value" in
-  '' | null | '[0,0]') ;;
-  *) reject_unsupported "容器設定了 ConsoleSize（${value}），重建不會保留" ;;
-esac
+# HostConfig 欄位：一律拒絕，不猜測。已併入上方 check_defaults。
 # shellcheck disable=SC2016 # Go template 的欄位名不做 shell 展開
 for field in Domainname MacAddress NetworkDisabled Tty OpenStdin ArgsEscaped; do
   value="$(inspect "{{json .Config.$field}}" 2>/dev/null || true)"
@@ -264,12 +239,31 @@ fi
 # ---- 預建暫名容器：此步驟失敗時舊容器完全未受影響 ----
 
 # 主要網路隨 create 掛上（絕不另行 connect：connect 到帶 pending endpoint
-# 的網路會靜默丟棄端點設定）。NETWORK_MODE 可能是 "default" 之類的泛稱，
-# 不在網路清單時以清單第一個為準。
+# 的網路會靜默丟棄端點設定）。解析與 internal/updater 的 PrimaryNetwork
+# 同構：NetworkMode 可能是網路名稱或網路 ID（default 對應 bridge）；
+# 查無對應且接上多個網路時拒絕，不猜測。
 PRIMARY="$NETWORK_MODE"
+if [ "$PRIMARY" = "default" ] && printf '%s\n' "$NETWORKS" | grep -qxF "bridge"; then
+  PRIMARY="bridge"
+fi
 if ! printf '%s\n' "$NETWORKS" | grep -qxF "$PRIMARY"; then
-  PRIMARY="${NETWORKS%%
+  resolved=""
+  while IFS= read -r network; do
+    [ -z "$network" ] && continue
+    network_id="$(inspect "{{(index .NetworkSettings.Networks \"$network\").NetworkID}}" 2>/dev/null || true)"
+    if [ -n "$network_id" ] && [ "$network_id" = "$PRIMARY" ]; then
+      resolved="$network"
+      break
+    fi
+  done <<<"$NETWORKS"
+  if [ -n "$resolved" ]; then
+    PRIMARY="$resolved"
+  elif [ "$(printf '%s\n' "$NETWORKS" | grep -c .)" = "1" ]; then
+    PRIMARY="${NETWORKS%%
 *}"
+  else
+    reject_unsupported "容器 NetworkMode（${NETWORK_MODE}）對應不到已連接的網路，多網路拓樸不猜測"
+  fi
 fi
 
 CREATE=(docker create --name "$NEXT" --platform "$PLATFORM" --network "$PRIMARY")
