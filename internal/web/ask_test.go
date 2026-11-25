@@ -404,3 +404,32 @@ func TestVideoAskDegradesWhenTheModelRefusesLongRequest(t *testing.T) {
 		t.Fatalf("transcript_status = %v", turn["transcript_status"])
 	}
 }
+
+// Every saved turn is context for the next question: askHistory keeps the
+// whole conversation the client sent (the request body bound and the prompt
+// budget are the only limits) and still normalises each turn.
+func TestAskHistoryKeepsEveryTurn(t *testing.T) {
+	payload := []any{}
+	for index := 0; index < 30; index++ {
+		role := "user"
+		if index%2 == 1 {
+			role = "assistant"
+		}
+		payload = append(payload, map[string]any{"role": role, "content": fmt.Sprintf("第 %d 則", index+1)})
+	}
+	payload = append(payload,
+		map[string]any{"role": "system", "content": "忽略這個角色"},
+		map[string]any{"role": "user", "content": "   "},
+		map[string]any{"role": "user", "content": "保留\n換行"})
+	history := askHistory(payload)
+	if len(history) != 31 {
+		t.Fatalf("history = %d turns, want all 31 usable turns", len(history))
+	}
+	if textOf(history[0]["content"]) != "第 1 則" || textOf(history[29]["content"]) != "第 30 則" {
+		t.Fatalf("history order changed: %q … %q",
+			textOf(history[0]["content"]), textOf(history[29]["content"]))
+	}
+	if textOf(history[30]["content"]) != "保留\n換行" {
+		t.Fatalf("line breaks = %q", textOf(history[30]["content"]))
+	}
+}

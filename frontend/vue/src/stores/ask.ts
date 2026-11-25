@@ -510,7 +510,8 @@ export const useAskStore = defineStore("ask", () => {
         googleSearch: googleSearchNow,
         // The moment the context belongs to, not wherever playback reached.
         snapshotTimeMs: snapshotTimeValue,
-        history: history.value.slice(-10).map((message) => message.wire),
+        // The whole saved conversation is context for follow-ups.
+        history: history.value.map((message) => message.wire),
         generationId,
       };
       const result = await api().askVideo(forVideoId, request);

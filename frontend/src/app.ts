@@ -3941,7 +3941,8 @@ async function askQuestion(question: string | undefined) {
         question: normalized, frame_data_url: frameDataUrl, google_search: googleSearch,
         // The moment the context belongs to, not wherever playback reached.
         snapshot_time_ms: snapshotTimeMs,
-        history: state.chatHistory.slice(-10),
+        // The whole saved conversation is context for follow-ups.
+        history: state.chatHistory,
         generation_id: generationId,
       }),
     });

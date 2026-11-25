@@ -4066,7 +4066,7 @@ paths:
     post:
       operationId: askAboutVideo
       summary: AI 提問
-      description: 針對影片內容提問並取得回答（含來源與建議）。
+      description: 針對影片內容提問並取得回答（含來源與建議）。問題的上下文包含該影片個人對話中所有先前的提問與回答。
       tags: [ai]
       x-vidora-auth-level: session
       parameters:

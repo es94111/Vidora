@@ -550,3 +550,27 @@ describe("V03 — 等待只有動畫、回答保留模型名稱", () => {
     expect(JSON.stringify(ask.messages)).not.toMatch(/8000|token/i);
   });
 });
+
+describe("上下文包含完整對話", () => {
+  it("sends every saved turn as context instead of only the newest few", async () => {
+    const saved: Record<string, unknown>[] = Array.from({ length: 12 }, (_, index) => ({
+      id: `m${index + 1}`,
+      role: index % 2 === 0 ? "user" : "assistant",
+      content: `第 ${index + 1} 則`,
+      sources: [],
+      web_sources: [],
+      created_at: "2024-01-01T00:00:00Z",
+    }));
+    const { ask, requests } = setup({
+      client: {
+        history: () => Promise.resolve(historyOf(saved)),
+        answer: () => Promise.resolve(answerResponse({ answer: "新答案", messages: [] })),
+      },
+    });
+    await ask.loadHistory();
+    const asking = ask.ask("追問");
+    await flushPromises();
+    expect(askRequests(requests)[0].body.history).toEqual(saved);
+    await asking;
+  });
+});

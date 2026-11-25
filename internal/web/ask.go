@@ -40,8 +40,6 @@ const (
 	// maxAskContextChars is the first limit on the retrieved cues, before the
 	// shared budget trims whatever is still too much.
 	maxAskContextChars = 12000
-	// askHistoryTurns is how many previous turns the client may send.
-	askHistoryTurns = 10
 	// askFrameBytes is the largest frame accepted, as a data URL.
 	askFrameBytes = 3_000_000
 )
@@ -887,15 +885,14 @@ func askFrameProblem(frame string) string {
 	return ""
 }
 
-// askHistory reads the turns the client sent, keeping the newest ones and the
-// line breaks of a pasted question.
+// askHistory reads every turn the client sent, keeping the line breaks of a
+// pasted question. The whole saved conversation is context for follow-ups, so
+// nothing is dropped here: the request body limit bounds the payload, and the
+// prompt budget trims oldest-first only when the model window cannot fit it.
 func askHistory(payload any) []map[string]any {
 	items, _ := payload.([]any)
 	if len(items) == 0 {
 		return []map[string]any{}
-	}
-	if len(items) > askHistoryTurns {
-		items = items[len(items)-askHistoryTurns:]
 	}
 	history := make([]map[string]any, 0, len(items))
 	for _, raw := range items {

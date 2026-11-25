@@ -2042,7 +2042,7 @@ interface ShareWebkitVideo {
       }
     } catch (_) { frameNotice = "無法擷取目前畫面，這次提問會略過影格，仍使用逐字稿與時間。"; }
     const webSearch = Boolean($<HTMLInputElement>("shareAskWebSearch").checked && shareAi?.web_search?.available);
-    const prior = askHistory.filter((turn) => !turn.pending).slice(-10)
+    const prior = askHistory.filter((turn) => !turn.pending)
       .map((turn) => ({ role: turn.role, content: turn.content }));
     const scope = generation;
     askSeq += 1;
