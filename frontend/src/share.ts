@@ -1208,7 +1208,13 @@ interface ShareWebkitVideo {
       row.dataset.sharedVideo = item.id;
       if (folderMode) {
         (row as HTMLButtonElement).type = "button";
-        row.addEventListener("click", () => selectFolderVideo(item.id));
+        row.addEventListener("click", async () => {
+          if (!(await selectFolderVideo(item.id))) return;
+          const target = `${base}?resume=${encodeURIComponent(item.id)}`;
+          if (target !== window.location.pathname + window.location.search) {
+            window.history.replaceState(window.history.state, "", target);
+          }
+        });
       }
       const title = document.createElement("span");
       title.className = "share-video-title";
@@ -1275,28 +1281,34 @@ interface ShareWebkitVideo {
       queueMicrotask(() => selectFolderVideo(resumeVideo));
     }
   }
-  async function selectFolderVideo(id: string) {
-    if (!folderMode || !checkExpiry() || choosingVideo || !sharedVideos.some((item) => item.id === id)) return;
-    if (id === selectedVideo && !$("sharePlayback").hidden) { setListExpanded(false); return; }
+  async function selectFolderVideo(id: string): Promise<boolean> {
+    if (!folderMode || !checkExpiry() || choosingVideo || !sharedVideos.some((item) => item.id === id)) return false;
+    if (id === selectedVideo && !$("sharePlayback").hidden) {
+      setListExpanded(false);
+      return true;
+    }
     choosingVideo = true;
     const scope = generation;
     let received = false;
     try {
       const result = await request<ShareVideoResponse>(`videos/${id}`);
       received = true;
-      if (scope !== generation || !active || !sharedVideos.some((item) => item.id === id)) return;
+      if (scope !== generation || !active || !sharedVideos.some((item) => item.id === id)) return false;
       clearTimers();
       clearMedia();
       selectedVideo = id;
       renderView(result.view);
+      if (scope !== generation) return false;
       syncListSelection();
       setListExpanded(false);
       if (listViewport?.matches) $("sharePlayback").scrollIntoView?.({ block: "start" });
       else Array.from($("shareFolderVideos").querySelectorAll<HTMLButtonElement>("button")).find((button) => button.dataset.sharedVideo === id)?.scrollIntoView?.({ block: "nearest" });
+      return true;
     } catch (error: unknown) {
-      if (scope !== generation) return;
-      if (!received && retainDuringReconnect(error)) return;
+      if (scope !== generation) return false;
+      if (!received && retainDuringReconnect(error)) return false;
       stopPlayback((error as Error).message);
+      return false;
     } finally {
       if (scope === generation) choosingVideo = false;
     }

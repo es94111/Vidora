@@ -717,7 +717,7 @@ export function createShareViewerState(deps: ShareViewerStateDeps): ShareViewerS
       selectedVideo = id;
       selectionTick.value += 1;
       renderView(next);
-      return true;
+      return playbackVisible.value;
     } catch (error) {
       if (scope !== generation) return false;
       if (!received && retainDuringReconnect(error)) return false;

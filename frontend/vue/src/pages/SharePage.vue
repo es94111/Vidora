@@ -26,7 +26,7 @@ import { createShareAskModel, type ShareAskModel } from "../features/sharing/vie
 import { createShareSnapshotState, type ShareSnapshotModel, type SnapshotCaptionSource } from "../features/sharing/viewer/snapshot";
 import { createShareViewerState, type ShareViewerState } from "../features/sharing/viewer/shareViewState";
 import { listDurationLabel, SHARE_VIEWER_COPY, SHARE_PAGE_TITLE } from "../features/sharing/viewer/viewerCopy";
-import { parseShareBase } from "../features/sharing/viewer/sharePath";
+import { parseShareBase, shareResumeHref } from "../features/sharing/viewer/sharePath";
 import ShareAccessBlock from "../features/sharing/viewer/ShareAccessBlock.vue";
 import ShareFolderSidebar from "../features/sharing/viewer/ShareFolderSidebar.vue";
 import ShareSnapshotPanel from "../features/sharing/viewer/ShareSnapshotPanel.vue";
@@ -618,7 +618,12 @@ function toggleList(): void {
 }
 
 async function selectListVideo(id: string): Promise<void> {
-  if (await state.selectFolderVideo(id) && narrow.value) {
+  if (!(await state.selectFolderVideo(id))) return;
+  const target = shareResumeHref(base, id);
+  if (target && target !== window.location.pathname + window.location.search) {
+    window.history.replaceState(window.history.state, "", target);
+  }
+  if (narrow.value) {
     listExpanded.value = false;
     listButton.value?.focus({ preventScroll: true });
   }

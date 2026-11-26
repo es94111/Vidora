@@ -29,7 +29,22 @@ function jsonResponse(body: unknown, status = 200): ResponseLike {
 
 const REQUESTS: { path: string; method: string; body: unknown }[] = [];
 
-function stubFetch(info: Record<string, unknown>, view: Record<string, unknown> | null): void {
+function stubFetch(
+  info: Record<string, unknown>,
+  view: Record<string, unknown> | null,
+  folderVideoAccess?: Record<string, boolean>,
+): void {
+  const viewPayload = view ?? {
+    id: "video-a",
+    title: "原文標題",
+    media_url: "/s/tok-test/media",
+    playback: null,
+    captions: { enabled: false },
+    chapters: { enabled: false },
+    watermark: { enabled: false },
+    ai: { enabled: true, vision_available: false, messages: [] },
+    expires_at: null,
+  };
   REQUESTS.length = 0;
   vi.stubGlobal("fetch", (input: string | URL | Request, init?: RequestInit) => {
     const path = new URL(String(input), "http://localhost").pathname;
@@ -49,19 +64,18 @@ function stubFetch(info: Record<string, unknown>, view: Record<string, unknown> 
       return Promise.resolve(jsonResponse({ authenticated: false, email: null }));
     }
     if (path === "/s/tok-test/open") {
-      return Promise.resolve(jsonResponse(view ? { view } : {
-        view: {
-          id: "video-a",
-          title: "原文標題",
-          media_url: "/s/tok-test/media",
-          playback: null,
-          captions: { enabled: false },
-          chapters: { enabled: false },
-          watermark: { enabled: false },
-          ai: { enabled: true, vision_available: false, messages: [] },
-          expires_at: null,
+      if (!folderVideoAccess) return Promise.resolve(jsonResponse({ view: viewPayload }));
+      return Promise.resolve(jsonResponse({
+        folder: {
+          title: "分享資料夾",
+          videos: Object.keys(folderVideoAccess).map((id) => ({ id, title: id })),
         },
       }));
+    }
+    const videoId = /^\/s\/tok-test\/videos\/([^/]+)$/.exec(path)?.[1];
+    if (folderVideoAccess && videoId) {
+      if (!folderVideoAccess[videoId]) return Promise.resolve(jsonResponse({ error: "影片已移出分享" }, 410));
+      return Promise.resolve(jsonResponse({ view: { ...viewPayload, id: videoId, title: videoId, media_url: `${path}/media` } }));
     }
     if (/^\/s\/tok-test\/ai$/.test(path) && method === "POST") {
       return Promise.resolve(jsonResponse({
@@ -226,6 +240,42 @@ describe("S12 — opening the page is not a watch", () => {
     await settle();
     expect(REQUESTS.some((entry) => entry.path.includes("/watch"))).toBe(false);
     expect(REQUESTS.every((entry) => !entry.path.startsWith("/api/session"))).toBe(true);
+    expect(window.location.pathname + window.location.search).toBe("/s/tok-test/");
+  });
+});
+
+describe("folder share video URL", () => {
+  it("replaces the current URL after successful selections and reopens the chosen video", async () => {
+    stubFetch({}, null, { "video-a": true, "video-b": true, "video-removed": false });
+    const mountViewer = () => {
+      const wrapper = mount(SharePage, { attachTo: document.body, global: { stubs: { teleport: true } } });
+      wrappers.push(wrapper);
+      return wrapper;
+    };
+    const first = mountViewer();
+    await vi.waitFor(() => expect(first.findAll('[data-testid="share-video-row"]')).toHaveLength(3));
+    expect(window.location.search).toBe("");
+    const historyLength = window.history.length;
+    for (const id of ["video-a", "video-b"]) {
+      const row = first.get(`[data-shared-video="${id}"]`);
+      await row.trigger("click");
+      await vi.waitFor(() => expect(window.location.search).toBe(`?resume=${id}`));
+      expect(row.attributes("aria-current")).toBe("true");
+      expect(first.get("#shareTitle").text()).toBe(id);
+      expect(window.location.pathname).toBe("/s/tok-test/");
+      expect(window.history.length).toBe(historyLength);
+    }
+
+    first.unmount();
+    wrappers.pop();
+    const reopened = mountViewer();
+    await vi.waitFor(() => expect(reopened.get("#shareTitle").text()).toBe("video-b"));
+    expect(reopened.get('[data-shared-video="video-b"]').attributes("aria-current")).toBe("true");
+
+    await reopened.get('[data-shared-video="video-removed"]').trigger("click");
+    await vi.waitFor(() => expect(reopened.get('[data-testid="share-error"]').text()).toBe("影片已移出分享"));
+    expect(window.location.search).toBe("?resume=video-b");
+    expect(window.history.length).toBe(historyLength);
   });
 });
 
