@@ -4,9 +4,11 @@ import BaseDialog from "../../components/BaseDialog.vue";
 import { useLibraryStore } from "../../stores/library";
 import { useStudyNotesStore } from "../../stores/studyNotes";
 import type { StudyNote } from "./client";
+import { useWorkspaceConfirm } from "../workspace/confirmation";
 
 const library = useLibraryStore();
 const notes = useStudyNotesStore();
+const confirmAction = useWorkspaceConfirm();
 const editorOpen = ref(false);
 const editingId = ref<number | null>(null);
 const draftText = ref("");
@@ -59,9 +61,13 @@ function openEdit(note: StudyNote): void {
   editorOpen.value = true;
 }
 
-function requestEditorClose(): void {
+async function requestEditorClose(): Promise<void> {
   if (notes.saving) return;
-  if (dirty.value && !window.confirm("放棄尚未儲存的筆記變更？")) return;
+  const generation = editorGeneration;
+  if (dirty.value && !await confirmAction("筆記內容尚未儲存。", {
+    title: "放棄筆記變更？", label: "放棄變更", destructive: true,
+  })) return;
+  if (generation !== editorGeneration || notes.saving) return;
   closeEditor();
 }
 
@@ -96,14 +102,13 @@ async function saveDraft(): Promise<void> {
 }
 
 async function deleteNote(note: StudyNote): Promise<void> {
-  if (notes.saving || !window.confirm(`刪除 ${formatTimestamp(note.timestampMs)} 的筆記？`)) return;
+  const videoId = notes.videoId;
+  if (notes.saving || !await confirmAction(
+    `將從目前影片移除 ${formatTimestamp(note.timestampMs)} 的筆記。`,
+    { title: "刪除筆記？", label: "刪除筆記", destructive: true },
+  )) return;
+  if (notes.saving || notes.videoId !== videoId || !notes.sortedNotes.some(({ id }) => id === note.id)) return;
   await notes.remove(note.id);
-}
-
-function onBeforeUnload(event: BeforeUnloadEvent): void {
-  if (!guarded.value) return;
-  event.preventDefault();
-  event.returnValue = "";
 }
 
 watch(() => currentVideo.value?.id ?? "", (videoId) => {
@@ -114,12 +119,11 @@ watch(() => currentVideo.value?.id ?? "", (videoId) => {
 let unregisterDraftGuard: (() => void) | null = null;
 onMounted(() => {
   unregisterDraftGuard = library.registerGuardProbe("study-notes", () => guarded.value);
-  window.addEventListener("beforeunload", onBeforeUnload);
 });
 onBeforeUnmount(() => {
+  editorGeneration += 1;
   unregisterDraftGuard?.();
   unregisterDraftGuard = null;
-  window.removeEventListener("beforeunload", onBeforeUnload);
   notes.dispose();
 });
 </script>

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { WORKSPACE_CONFIRM } from "@/features/workspace/confirmation";
 import { flushPromises, mount } from "@vue/test-utils";
 import { createPinia } from "pinia";
 import { decodeVideoDetail } from "@/api/types";
@@ -150,10 +151,9 @@ describe("ReportProblemDialog", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
     const confirm = vi.fn(() => true);
-    vi.stubGlobal("confirm", confirm);
     const wrapper = mount(ReportProblemDialog, {
       props: { open: true },
-      global: { plugins: [pinia], stubs: { teleport: true } },
+      global: { plugins: [pinia], stubs: { teleport: true }, provide: { [WORKSPACE_CONFIRM]: confirm } },
     });
     await flushPromises();
     await wrapper.get("textarea").setValue("舊回報草稿");
@@ -187,16 +187,19 @@ describe("ReportProblemDialog", () => {
   it("clears the draft when the user confirms discarding it", async () => {
     const fetchMock = vi.fn(async () => response({ report: { id: 14, created_at: "2026-11-10T00:00:03Z" } }));
     vi.stubGlobal("fetch", fetchMock);
-    vi.stubGlobal("confirm", vi.fn(() => true));
     const wrapper = mount(ReportProblemDialog, {
       props: { open: true },
-      global: { plugins: [pinia], stubs: { teleport: true } },
+      global: { plugins: [pinia], stubs: { teleport: true }, provide: { [WORKSPACE_CONFIRM]: () => true } },
     });
     await flushPromises();
+    const library = useLibraryStore();
+    expect(library.guardActive()).toBe(false);
     await wrapper.get("textarea").setValue("不再送出的內容");
+    expect(library.guardActive("draft")).toBe(true);
     await wrapper.get(".problem-report__cancel").trigger("click");
     expect(wrapper.get("textarea").element.value).toBe("");
     expect(wrapper.emitted("request-close")).toEqual([["button"]]);
+    expect(library.guardActive()).toBe(false);
     wrapper.unmount();
   });
 });

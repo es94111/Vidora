@@ -117,12 +117,13 @@ export interface UploadServiceDeps {
   sendChunk: ChunkSender;
   /** Abortable wait; injectable so tests do not live on real timers. */
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
-  /** Legacy `refreshVideos(videoId, { saveProgress: false })` seam. */
-  refreshLibrary?: (videoId: string) => Promise<unknown>;
-  /** Legacy `state.video` lookup for the `previousMediaKey` snapshot (app.ts:2322-2333). */
-  videoState?: (videoId: string) => { isCurrent: boolean; mediaKey: string };
+  /** Capture the viewer's selection when this task is queued. */
+  captureLibraryRefresh?: () => UploadLibraryRefresh;
   onNotify?: (kind: "success" | "error", message: string) => void;
 }
+
+type UploadLibraryRefresh = (videoId: string, phase: "preparing" | "complete") => Promise<unknown>;
+type QueuedUploadTask = UploadTask & { refreshLibrary?: UploadLibraryRefresh };
 
 export interface UploadService {
   tasks: UploadTask[];
@@ -227,7 +228,7 @@ export function createUploadService(deps: UploadServiceDeps): UploadService {
   // Resolved per call so a test/store seam can swap the waiter after creation.
   const sleep = (ms: number, signal?: AbortSignal): Promise<void> =>
     (deps.sleep ?? defaultSleep)(ms, signal);
-  const tasks = reactive<UploadTask[]>([]);
+  const tasks = reactive<QueuedUploadTask[]>([]);
   // One server upload session per target video (legacy `state.uploadSession`
   // semantics, extended for the FIFO queue).
   const sessions = new Map<string, UploadSessionRecord>();
@@ -245,7 +246,7 @@ export function createUploadService(deps: UploadServiceDeps): UploadService {
     if (videoId) sessions.delete(videoId);
   }
 
-  async function runTask(task: UploadTask): Promise<void> {
+  async function runTask(task: QueuedUploadTask): Promise<void> {
     const file = task.file;
     const signal = task.controller.signal;
     const checkAborted = (): void => {
@@ -260,24 +261,17 @@ export function createUploadService(deps: UploadServiceDeps): UploadService {
       task.phase = "preparing";
       task.statusText = UPLOAD_COPY.preparing;
 
-      // ── app.ts:2312-2333: resolve the target video, then snapshot its
-      //    media_key so a lost complete response can be recognised later.
-      const readVideoState = deps.videoState ?? (() => ({ isCurrent: false, mediaKey: "" }));
+      // Resolve the upload target without opening it in the player.
       let videoId = task.requestedTargetId;
+      let createdVideo: VideoDetailInfo | null = null;
       if (!videoId) {
         const title = file.name.replace(/\.[^.]+$/, "").trim() || file.name;
-        const video = await deps.client.createVideo(title, task.folderId, signal);
-        videoId = video.id;
-        task.videoId = videoId;
-        void await deps.refreshLibrary?.(videoId);
-      } else if (!readVideoState(videoId).isCurrent) {
-        // app.ts:2322-2324 refreshes a replace target that is not open yet.
-        void await deps.refreshLibrary?.(videoId);
+        createdVideo = await deps.client.createVideo(title, task.folderId, signal);
+        videoId = createdVideo.id;
       }
       task.videoId = videoId;
-      const state = readVideoState(videoId);
-      const previousMediaKey = state.isCurrent ? state.mediaKey : "";
       checkAborted();
+      void task.refreshLibrary?.(videoId, "preparing").catch(() => undefined);
 
       // ── app.ts:2334-2356: resume, replace or create the upload session.
       let session = sessions.get(videoId) ?? null;
@@ -305,6 +299,8 @@ export function createUploadService(deps: UploadServiceDeps): UploadService {
         }
       }
       if (!session) {
+        const target = createdVideo ?? await deps.client.getVideo(videoId, signal);
+        checkAborted();
         const created = await deps.client.createUpload(videoId, {
           filename: file.name,
           contentType: file.type || "application/octet-stream",
@@ -318,11 +314,9 @@ export function createUploadService(deps: UploadServiceDeps): UploadService {
           name: file.name,
           size: file.size,
           lastModified: file.lastModified || 0,
-          previousMediaKey,
+          previousMediaKey: target.mediaKey,
         };
         sessions.set(videoId, session);
-      } else {
-        session.previousMediaKey = previousMediaKey;
       }
       task.uploadId = session.uploadId;
       task.offset = session.offset;
@@ -489,7 +483,7 @@ export function createUploadService(deps: UploadServiceDeps): UploadService {
       task.progressPercent = 100;
       task.statusText = result?.job ? UPLOAD_COPY.doneWithJob : UPLOAD_COPY.doneWithoutJob;
       notify("success", task.statusText);
-      void await deps.refreshLibrary?.(videoId).catch(() => undefined);
+      void await task.refreshLibrary?.(videoId, "complete").catch(() => undefined);
     } catch (cause) {
       if (isCancelled(cause)) {
         task.phase = "cancelled";
@@ -521,7 +515,7 @@ export function createUploadService(deps: UploadServiceDeps): UploadService {
   return {
     tasks,
     enqueue(options: EnqueueOptions): UploadTask {
-      const task = reactive<UploadTask>({
+      const task = reactive<QueuedUploadTask>({
         id: `upload-${nextTaskId++}`,
         file: options.file,
         fileName: options.file.name,
@@ -547,6 +541,7 @@ export function createUploadService(deps: UploadServiceDeps): UploadService {
         errorMessage: "",
         result: null,
         controller: new AbortController(),
+        refreshLibrary: deps.captureLibraryRefresh?.(),
       });
       tasks.push(task);
       void pump();

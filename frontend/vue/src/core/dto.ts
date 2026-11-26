@@ -91,6 +91,7 @@ export interface FolderListItem {
   id: string;
   name: string;
   archived: boolean;
+  libraryRevision?: number;
   videoCount: number;
   playableCount: number | null;
   totalDurationMs: number | null;
@@ -238,6 +239,7 @@ export function decodeFolderListItem(value: unknown): FolderListItem | null {
     id,
     name: readString(value.name),
     archived: readBoolean(value.archived),
+    libraryRevision: readFiniteNumber(value.library_revision) ?? undefined,
     videoCount: readCount(value.video_count),
     playableCount: readFiniteNumber(value.playable_count),
     totalDurationMs: readFiniteNumber(value.total_duration_ms),

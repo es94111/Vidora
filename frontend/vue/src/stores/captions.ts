@@ -641,12 +641,13 @@ export const useCaptionsStore = defineStore("captions", () => {
     return subtitleSplitBudget(settings.value.values);
   }
 
-  async function runSplitLong(confirmSplit: (message: string) => boolean): Promise<void> {
+  async function runSplitLong(confirmSplit: (message: string) => boolean | Promise<boolean>): Promise<void> {
     const forVideoId = videoId.value;
     const token = generation;
+    const revision = baseRevision.value ?? 0;
     const budget = splitBudget();
     const operations: SubtitleOperation[] = [splitLongOperation()];
-    const preview = await api().previewSubtitles(forVideoId, { operations, baseRevision: baseRevision.value ?? 0 });
+    const preview = await api().previewSubtitles(forVideoId, { operations, baseRevision: revision });
     if (!isCurrent(token, forVideoId)) return;
     if (preview.conflict) {
       notify("error", `字幕已被其他分頁更新（目前 r${preview.revision ?? 0}），請重新載入後再試`);
@@ -659,8 +660,9 @@ export const useCaptionsStore = defineStore("captions", () => {
       return;
     }
     const message = `要把 ${change.before ?? 0} 段字幕切成 ${change.after ?? 0} 段短句嗎？\n會保留舊版本，可從「版本」對照或回復。`;
-    if (!confirmSplit(message)) return;
-    const result = await api().putSubtitles(forVideoId, { operations, baseRevision: baseRevision.value ?? 0 });
+    if (!await confirmSplit(message)) return;
+    if (!isCurrent(token, forVideoId) || (baseRevision.value ?? 0) !== revision) return;
+    const result = await api().putSubtitles(forVideoId, { operations, baseRevision: revision });
     if (!isCurrent(token, forVideoId)) return;
     if (result.applied) {
       applyBatchResult(result);

@@ -1024,7 +1024,7 @@ function jsonPayloadFor(url: string, method = "GET", body = ""): HarnessJsonPayl
 }
 
 const windowStub = {
-  location: { hash: "", pathname: "/workspace", search: "" },
+  location: { hash: "", pathname: "/workspace", search: "", reload() {} },
   history: {
     calls: [],
     replaceState(this: HarnessHistoryStub, _data: object | null, _title: string | null, url?: string | null) {
@@ -1043,8 +1043,8 @@ const windowStub = {
     setItem(key: string, value: string) { this.store.set(key, String(value)); },
     removeItem(key: string) { this.store.delete(key); },
   },
-  confirm: () => true,
-  prompt: () => null,
+  confirm: () => { throw new Error("workspace must use an in-page confirmation"); },
+  prompt: () => { throw new Error("workspace must use an in-page name form"); },
   requestAnimationFrame: (callback: HarnessTimerStub) => setTimeout(callback, 0),
 };
 
@@ -2321,6 +2321,17 @@ const mergePrevious = editorActions.children.find((child: HarnessElement) => chi
 const mergeNext = editorActions.children.find((child: HarnessElement) => child.textContent === "合併下一段");
 const deleteCue = editorActions.children.find((child: HarnessElement) => child.textContent === "刪除本段");
 assert.ok(mergePrevious && mergeNext && deleteCue, "a cue editor must offer merge and delete");
+
+windowStub.location.hash = `#video=${VIDEOS[0].id}`;
+requests.length = 0;
+deleteCue.dispatch("click");
+assert.equal(byId("workspaceConfirmDialog").open, true);
+evaluate("state.video.current_subtitle_revision = 3");
+byId("workspaceConfirmProceed").dispatch("click");
+await flush(10);
+assert.equal(requests.some((url) => url.endsWith("/subtitles")), false,
+  "a cue deletion confirmation must not apply to a newer subtitle revision");
+evaluate("state.video.current_subtitle_revision = 2");
 
 requests.length = 0;
 mergePrevious.dispatch("click");
@@ -3740,6 +3751,56 @@ assert.equal(evaluate("chapterController.hasDraft()"), true, "Automatic completi
 assert.equal(byId("chaptersContent").querySelector("input")!.value, "尚未儲存的人工編修");
 assert.ok(timelineRequests.every((entry) => entry.method === "GET"),
   "Completion refresh only reads chapters; it never starts another AI generation");
+const draftUploadFetch = sandbox.fetch;
+const draftUploadVideo = video("33333333-3333-4333-8333-333333333333", "上傳影片");
+let completedDraftUpload = false;
+let uploadVisible = true;
+sandbox.fetch = async (url, options = {}) => {
+  const path = String(url).split("?")[0];
+  const method = options.method || "GET";
+  if (path === "/api/videos" && method === "GET") {
+    const listed = uploadVisible ? [...VIDEOS, draftUploadVideo] : VIDEOS;
+    return fakeResponse({ videos: listed, total: listed.length });
+  }
+  if (path === `/api/videos/${draftUploadVideo.id}` && method === "GET") {
+    return fakeResponse({ video: draftUploadVideo });
+  }
+  if (path.includes("/uploads/") && path.endsWith("/complete")) completedDraftUpload = true;
+  return draftUploadFetch(url, options);
+};
+evaluate("state.search = ''; state.tags = []; state.uploadTargetId = null; state.uploadSession = null");
+for (const visible of [true, false]) {
+  uploadVisible = visible;
+  completedDraftUpload = false;
+  const uploadingWithDraft = context.uploadVideo({
+    name: "with-draft.mp4", size: 5, type: "video/mp4", lastModified: 1,
+    slice(start: number, end: number) { return { size: end - start }; },
+  });
+  await flush(50);
+  assert.equal(byId("workspaceConfirmDialog").open, false, "upload must not ask to discard a chapter draft");
+  await uploadingWithDraft;
+  assert.equal(completedDraftUpload, true);
+  assert.equal(windowStub.location.hash, `#video=${chapterVideoId}`);
+  assert.equal(byId("chaptersContent").querySelector("input")!.value, "尚未儲存的人工編修");
+}
+const leaveChapterDraft = context.openVideo(draftUploadVideo.id);
+assert.equal(byId("workspaceConfirmDialog").open, true, "a deliberate video switch still protects the draft");
+byId("workspaceConfirmCancel").dispatch("click");
+await leaveChapterDraft;
+assert.equal(windowStub.location.hash, `#video=${chapterVideoId}`);
+assert.equal(byId("chaptersContent").querySelector("input")!.value, "尚未儲存的人工編修");
+const changeChapterHash = (id: string) => {
+  windowStub.location.hash = `#video=${id}`;
+  for (const handler of listeners.get("window:hashchange") ?? []) handler({});
+};
+changeChapterHash(draftUploadVideo.id);
+assert.equal(byId("workspaceConfirmDialog").open, true);
+changeChapterHash(chapterVideoId);
+await flush(10);
+assert.equal(byId("workspaceConfirmDialog").open, false, "returning to the current video cancels the pending switch");
+byId("workspaceConfirmProceed").dispatch("click");
+assert.equal(evaluate("state.video.id"), chapterVideoId);
+assert.equal(byId("chaptersContent").querySelector("input")!.value, "尚未儲存的人工編修");
 findChapterAction("discard")!.dispatch("click");
 sandbox.fetch = timelineFetch;
 
@@ -4003,18 +4064,40 @@ assert.equal(
 sandbox.fetch = previousAutoSplitFetch;
 
 // --- chunked uploads keep each request small and resume by offset (G14) ----
+const uploadedVideo = video("33333333-3333-4333-8333-333333333333", "上傳影片");
+let releaseCompletion: () => void;
+let completionWaiting = false;
 sandbox.fetch = async (url, options = {}) => {
+  const path = String(url).split("?")[0];
+  const method = options.method || "GET";
   requests.push(String(url));
-  return fakeResponse(jsonPayloadFor(String(url), options.method || "GET", options.body || ""));
+  if (path === "/api/videos" && method === "GET") {
+    return fakeResponse({ videos: [...VIDEOS, uploadedVideo], total: VIDEOS.length + 1 });
+  }
+  if (path === `/api/videos/${uploadedVideo.id}`) return fakeResponse({ video: uploadedVideo });
+  if (path.includes("/uploads/") && path.endsWith("/complete")) {
+    await new Promise<void>((resolve) => {
+      releaseCompletion = resolve;
+      completionWaiting = true;
+    });
+  }
+  return fakeResponse(jsonPayloadFor(String(url), method, options.body || ""));
 };
-evaluate("state.uploadTargetId = null; state.uploadSession = null");
+await context.openVideo(VIDEOS[0].id);
+evaluate("state.search = ''; state.tags = []; state.uploadTargetId = null; state.uploadSession = null");
 chunkUploads.length = 0;
 requests.length = 0;
 const uploadFile = {
   name: "lecture.mp4", size: 5, type: "video/mp4", lastModified: 1234,
   slice(start: number, end: number) { return { size: end - start }; },
 };
-await context.uploadVideo(uploadFile);
+const newUpload = context.uploadVideo(uploadFile);
+await flush(40);
+assert.equal(completionWaiting, true);
+assert.equal(windowStub.location.hash, `#video=${VIDEOS[0].id}`, "preparation only reloads the library list");
+releaseCompletion!();
+await newUpload;
+assert.equal(windowStub.location.hash, `#video=${uploadedVideo.id}`, "visible upload opens after completion");
 assert.deepEqual(
   chunkUploads.map((item) => [item.start, item.size]), [[0, 2], [2, 2], [4, 1]],
   `the browser must send sequential chunks: ${JSON.stringify(chunkUploads)}`,
@@ -4028,14 +4111,146 @@ assert.equal(evaluate("state.uploadSession"), null, "a finished upload must rele
 chunkUploads.length = 0;
 requests.length = 0;
 chunkConflicts = [2];
-await context.uploadVideo({
+completionWaiting = false;
+const resumedUpload = context.uploadVideo({
   ...uploadFile, name: "resume.mp4",
   slice(start: number, end: number) { return { size: end - start }; },
 });
+await flush(40);
+assert.equal(completionWaiting, true);
+await context.openVideo(VIDEOS[1].id);
+releaseCompletion!();
+await resumedUpload;
+assert.equal(windowStub.location.hash, `#video=${VIDEOS[1].id}`, "upload completion respects a newer video choice");
 assert.deepEqual(
   chunkUploads.map((item) => item.start), [0, 2, 4],
   `a 409 offset must resume from the server position: ${JSON.stringify(chunkUploads)}`,
 );
 assert.equal(evaluate("state.uploadSession"), null, "a resumed upload must also release its session");
+
+for (const applied of [false, true]) {
+  const target = VIDEOS[0];
+  let mediaKey = target.media_key;
+  evaluate(`state.uploadTargetId = ${JSON.stringify(target.id)}`);
+  sandbox.fetch = async (url, options = {}) => {
+    const path = String(url).split("?")[0];
+    const method = options.method || "GET";
+    if (path === "/api/videos" && method === "GET") return fakeResponse({ videos: [VIDEOS[1]], total: 1 });
+    if (path.includes("/uploads/")) {
+      if (path.endsWith("/complete") && applied) mediaKey = "replacement.mp4";
+      return { ...fakeResponse({ error: "工作階段已不存在" }), ok: false, status: 404 };
+    }
+    if (path === `/api/videos/${target.id}`) return fakeResponse({ video: { ...target, media_key: mediaKey } });
+    return fakeResponse(jsonPayloadFor(String(url), method, options.body || ""));
+  };
+  await context.uploadVideo(uploadFile);
+  assert.equal(evaluate("state.uploadTargetId"), applied ? null : target.id,
+    "a missing upload session only means success when the target media changed");
+  assert.equal(windowStub.location.hash, `#video=${VIDEOS[1].id}`);
+}
+
+// Workspace confirmations gate the request and keep the native unload guard
+// available for closing the tab. An accepted logout consumes it once.
+await context.openVideo(VIDEOS[0].id);
+await flush();
+const dialogWrites: { method: string; path: string }[] = [];
+let rejectFolderName = true;
+let reloads = 0;
+const unloadPrevented = () => {
+  let prevented = false;
+  for (const handler of listeners.get("window:beforeunload") ?? []) {
+    handler({ preventDefault() { prevented = true; } });
+  }
+  return prevented;
+};
+windowStub.location.reload = () => {
+  reloads += 1;
+  assert.equal(unloadPrevented(), false, "logout must not ask a second question during reload");
+};
+sandbox.fetch = async (url, options = {}) => {
+  const path = String(url);
+  const method = options.method || "GET";
+  if (method !== "GET") dialogWrites.push({ method, path });
+  if (path === "/api/folders" && method === "POST") {
+    return rejectFolderName
+      ? { ...fakeResponse({ error: "名稱重複" }), ok: false, status: 409 }
+      : fakeResponse({ folder: FOLDER });
+  }
+  if (path === `/api/videos/${VIDEOS[0].id}` && method === "PUT") {
+    return fakeResponse({ video: { ...VIDEOS[0], title: "更新名稱" } });
+  }
+  return fakeResponse(jsonPayloadFor(path, method, options.body || ""));
+};
+
+byId("newFolderButton").dispatch("click");
+assert.equal(byId("workspaceNameDialog").open, true);
+byId("workspaceNameInput").value = "驗收資料夾";
+assert.equal(unloadPrevented(), true, "an unfinished folder name protects an actual page exit");
+byId("workspaceNameForm").dispatch("submit", { preventDefault() {} });
+await flush(20);
+assert.equal(byId("workspaceNameDialog").open, true);
+assert.equal(byId("workspaceNameError").hidden, false);
+assert.equal(byId("workspaceNameInput").value, "驗收資料夾");
+rejectFolderName = false;
+byId("workspaceNameForm").dispatch("submit", { preventDefault() {} });
+byId("workspaceNameForm").dispatch("submit", { preventDefault() {} });
+await flush(30);
+assert.equal(dialogWrites.filter(({ path }) => path === "/api/folders").length, 2);
+assert.equal(byId("workspaceNameDialog").open, false);
+assert.equal(unloadPrevented(), false, "a saved folder name no longer protects an exit");
+
+await context.openVideo(VIDEOS[0].id);
+byId("renameVideoButton").dispatch("click");
+assert.equal(byId("workspaceNameInput").value, VIDEOS[0].title);
+byId("workspaceNameInput").value = "更新名稱";
+byId("workspaceNameForm").dispatch("submit", { preventDefault() {} });
+await flush(20);
+assert.equal(evaluate("state.video.title"), "更新名稱");
+byId("deleteVideoButton").dispatch("click");
+assert.equal(byId("workspaceConfirmDialog").open, true);
+byId("workspaceConfirmDialog").dispatch("cancel", { preventDefault() {} });
+await flush();
+assert.equal(dialogWrites.some(({ method }) => method === "DELETE"), false);
+assert.equal(evaluate("state.video.title"), "更新名稱");
+
+const deletingId = VIDEOS[0].id;
+let deleted = false;
+let finishDelete: () => void;
+const beforeDeleteFetch = sandbox.fetch;
+sandbox.fetch = async (url, options = {}) => {
+  const path = String(url).split("?")[0];
+  if (path === `/api/videos/${deletingId}` && options.method === "DELETE") {
+    await new Promise<void>((resolve) => { finishDelete = resolve; });
+    deleted = true;
+    return fakeResponse({ deleted: true });
+  }
+  if (path === "/api/videos" && deleted) return fakeResponse({ videos: [VIDEOS[1]], total: 1 });
+  return beforeDeleteFetch(url, options);
+};
+byId("deleteVideoButton").dispatch("click");
+byId("workspaceConfirmProceed").dispatch("click");
+await flush(10);
+assert.ok(finishDelete!);
+await context.openVideo(VIDEOS[1].id);
+finishDelete!();
+await flush(20);
+assert.equal(windowStub.location.hash, `#video=${VIDEOS[1].id}`);
+assert.equal(evaluate(`state.videos.some(video => video.id === ${JSON.stringify(deletingId)})`), false,
+  "a successful deletion removes the row even after navigating to another video");
+
+evaluate("chapterController.hasDraft = () => true");
+assert.equal(unloadPrevented(), true, "manually leaving a dirty tab keeps its protection");
+byId("logoutEverywhereButton").dispatch("click");
+byId("workspaceConfirmCancel").dispatch("click");
+await flush();
+assert.equal(dialogWrites.some(({ path }) => path.startsWith("/auth/logout")), false);
+byId("logoutEverywhereButton").dispatch("click");
+byId("workspaceConfirmProceed").dispatch("click");
+byId("workspaceConfirmProceed").dispatch("click");
+await flush(20);
+assert.deepEqual(dialogWrites.filter(({ path }) => path.startsWith("/auth/logout")),
+  [{ path: "/auth/logout?all=1", method: "POST" }]);
+assert.equal(reloads, 1);
+assert.equal(unloadPrevented(), true, "only the accepted logout reload gets the one-shot exception");
 
 process.stdout.write("FRONTEND_HARNESS_OK\n");

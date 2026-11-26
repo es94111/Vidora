@@ -16,13 +16,14 @@ import { ref, type Ref } from "vue";
 import { isApiError, type ApiError } from "../../api/errors";
 import type { AccountApi } from "./api";
 import type { AccountLoginActivity, AccountUserSession } from "./types";
+import { WORKSPACE_LOGOUT_DRAFT_WARNING, type WorkspaceConfirm } from "../workspace/confirmation";
 
 export type AccountLoadStatus = "idle" | "loading" | "ready" | "error";
 
 export interface AccountSecurityDeps {
   api: AccountApi;
-  /** Confirms destructive steps; resolves false to stop (window.confirm in UI). */
-  confirm?: (message: string) => boolean | Promise<boolean>;
+  confirm?: WorkspaceConfirm;
+  hasWorkspaceDraft?: () => boolean;
   /** Post-logout navigation (legacy reloads the page, app.ts:6738-6741). */
   afterLogout?: () => void;
   notify?: (message: string, isError?: boolean) => void;
@@ -58,6 +59,7 @@ export function createAccountSecurity(deps: AccountSecurityDeps): AccountSecurit
   let sessionRequest = 0;
   let activityRequest = 0;
   let epoch = 0;
+  let signingOut = false;
   const pendingRevoke = new Set<string>();
 
   function fail(cause: unknown): ApiError | null {
@@ -113,8 +115,11 @@ export function createAccountSecurity(deps: AccountSecurityDeps): AccountSecurit
   /** app.ts:6713-6726 revokeOtherSessions — the current session survives. */
   async function revokeOthers(): Promise<void> {
     if (busy.value || pendingRevoke.has("__others__")) return;
-    const accepted = await deps.confirm?.("登出其他裝置？其他瀏覽器開啟的 Vidora 需要重新登入。") ?? true;
-    if (!accepted) return;
+    const runEpoch = epoch;
+    const accepted = await deps.confirm?.("其他瀏覽器開啟的 Vidora 需要重新登入。", {
+      title: "登出其他裝置？", label: "登出其他裝置", destructive: true,
+    }) ?? false;
+    if (!accepted || busy.value || runEpoch !== epoch) return;
     pendingRevoke.add("__others__");
     busy.value = true;
     try {
@@ -135,9 +140,13 @@ export function createAccountSecurity(deps: AccountSecurityDeps): AccountSecurit
     if (busy.value || pendingRevoke.has(jti)) return;
     // A08: the caller's own session is never revocable from this UI.
     const target = sessions.value.find((item) => item.jti === jti);
-    if (target?.current) return;
-    const accepted = await deps.confirm?.("登出這個裝置？該裝置需要重新登入才能繼續使用。") ?? true;
-    if (!accepted) return;
+    if (!target || target.current) return;
+    const runEpoch = epoch;
+    const accepted = await deps.confirm?.("該裝置需要重新登入才能繼續使用。", {
+      title: "登出這個裝置？", label: "登出裝置", destructive: true,
+    }) ?? false;
+    if (!accepted || busy.value || runEpoch !== epoch
+      || !sessions.value.some((item) => item.jti === jti && !item.current)) return;
     pendingRevoke.add(jti);
     busy.value = true;
     try {
@@ -155,17 +164,31 @@ export function createAccountSecurity(deps: AccountSecurityDeps): AccountSecurit
 
   /** app.ts:6737-6743 signOut — everywhere adds `?all=1`. */
   async function logout(everywhere: boolean): Promise<void> {
-    if (everywhere) {
-      const accepted = await deps.confirm?.("登出所有裝置？目前在其他瀏覽器開啟的 Vidora 也需要重新登入。") ?? true;
-      if (!accepted) return;
-    }
+    if (signingOut) return;
+    signingOut = true;
+    const runEpoch = epoch;
     try {
+      const dirty = deps.hasWorkspaceDraft?.() ?? false;
+      if (everywhere || dirty) {
+        const message = [
+          everywhere ? "目前在其他瀏覽器開啟的 Vidora 也需要重新登入。" : "",
+          dirty ? WORKSPACE_LOGOUT_DRAFT_WARNING : "",
+        ].filter(Boolean).join("\n");
+        const accepted = await deps.confirm?.(message, {
+          title: everywhere ? "登出所有裝置？" : "離開工作區並登出？",
+          label: everywhere ? "登出所有裝置" : "登出",
+          destructive: true,
+        }) ?? false;
+        if (!accepted || runEpoch !== epoch) return;
+      }
       await deps.api.logout(everywhere);
       clear();
       deps.afterLogout?.();
     } catch (cause) {
       const error = fail(cause);
       if (error) deps.notify?.(error.message, true);
+    } finally {
+      signingOut = false;
     }
   }
 

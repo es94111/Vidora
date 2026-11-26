@@ -166,19 +166,23 @@ func (s *Store) UpdateFolder(ctx context.Context, folderID string, values map[st
 //
 // It returns the media keys the caller must delete from storage, because the
 // database cannot remove the objects themselves.
-func (s *Store) DeleteFolder(ctx context.Context, folderID string, owner *string) (map[string]any, error) {
+func (s *Store) DeleteFolder(ctx context.Context, folderID string, owner *string, expectedRevision *int64) (map[string]any, error) {
 	var result map[string]any
 	err := s.tx(ctx, func(tx *sql.Tx) error {
 		var name string
 		var archived int
+		var revision int64
 		err := tx.QueryRow(
-			"SELECT name, archived FROM folders WHERE id = ?"+ownerClause(owner),
-			append([]any{folderID}, ownerArgs(owner)...)...).Scan(&name, &archived)
+			"SELECT name, archived, library_revision FROM folders WHERE id = ?"+ownerClause(owner),
+			append([]any{folderID}, ownerArgs(owner)...)...).Scan(&name, &archived, &revision)
 		if err == sql.ErrNoRows {
 			return ErrNotFound
 		}
 		if err != nil {
 			return err
+		}
+		if expectedRevision != nil && revision != *expectedRevision {
+			return &ConflictError{Reason: "資料夾內容已變更，請重新整理影片庫後再確認刪除。"}
 		}
 		if archived == 0 {
 			return validationf("請先封存資料夾，再永久刪除。")

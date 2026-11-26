@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { WORKSPACE_CONFIRM, type WorkspaceConfirm } from "@/features/workspace/confirmation";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import WorkspaceShell from "@/features/workspace/WorkspaceShell.vue";
@@ -125,10 +126,10 @@ function studyNotesClientDouble(): StudyNotesClient {
   };
 }
 
-function mountShell(attachToDocument = false): VueWrapper {
+function mountShell(attachToDocument = false, confirm: WorkspaceConfirm = () => false): VueWrapper {
   const wrapper = mount(WorkspaceShell, {
     props: { loadEngine: () => Promise.resolve() },
-    global: { plugins: [pinia], stubs: { teleport: true } },
+    global: { plugins: [pinia], stubs: { teleport: true }, provide: { [WORKSPACE_CONFIRM]: confirm } },
     ...(attachToDocument ? { attachTo: document.body } : {}),
   });
   wrappers.push(wrapper);
@@ -284,6 +285,18 @@ describe("features/workspace/WorkspaceShell — L09 delete / source replace", ()
 });
 
 describe("features/workspace/WorkspaceShell — entries and copy", () => {
+  it("protects the new-folder name while the form is open", async () => {
+    const store = useLibraryStore();
+    store.setClient(clientDouble());
+    const wrapper = mountShell();
+    await wrapper.get("#newFolderButton").trigger("click");
+    expect(store.guardActive()).toBe(false);
+    await wrapper.get("#newFolderName").setValue("尚未建立的資料夾");
+    expect(store.guardActive("draft")).toBe(true);
+    await wrapper.get(".workspace-dialog-form .outline-button").trigger("click");
+    expect(store.guardActive()).toBe(false);
+  });
+
   it("opens the 新增影片 dialog from the upload/import entries (W08)", async () => {
     const store = useLibraryStore();
     store.setClient(clientDouble());
@@ -513,7 +526,8 @@ describe("features/workspace/WorkspaceShell — workspace shell integrations", (
     const store = useLibraryStore();
     store.setClient(clientDouble());
     store.currentVideo = detail(ID_A);
-    const wrapper = mountShell(true);
+    const confirm = vi.fn(async () => false).mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    const wrapper = mountShell(true, confirm);
 
     await wrapper.get("#moreMenuButton").trigger("click");
     await wrapper.get("#reportProblemButton").trigger("click");
@@ -521,10 +535,8 @@ describe("features/workspace/WorkspaceShell — workspace shell integrations", (
     expect(dialog.props("open")).toBe(true);
     expect(wrapper.get("#moreMenuButton").attributes("aria-expanded")).toBe("false");
     await dialog.get(".problem-report__field textarea").setValue("保留這份未送出的問題描述");
-    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
-
     await dialog.get(".problem-report__cancel").trigger("click");
-    expect(confirm).toHaveBeenCalledWith("放棄尚未送出的問題回報？");
+    expect(confirm).toHaveBeenCalledWith("這份問題回報還沒送出。", expect.objectContaining({ label: "放棄回報" }));
     expect(dialog.props("open")).toBe(true);
     expect((dialog.get(".problem-report__field textarea").element as HTMLTextAreaElement).value)
       .toBe("保留這份未送出的問題描述");
@@ -538,7 +550,6 @@ describe("features/workspace/WorkspaceShell — workspace shell integrations", (
     await wrapper.get("#reportProblemButton").trigger("click");
     expect(dialog.props("open")).toBe(true);
     expect((dialog.get(".problem-report__field textarea").element as HTMLTextAreaElement).value).toBe("");
-    confirm.mockRestore();
   });
 
   it("syncs study-note playhead and seeks through the persistent player", async () => {

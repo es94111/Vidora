@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 import BaseDialog from "../../components/BaseDialog.vue";
 import { useLibraryStore, libraryErrorMessage } from "../../stores/library";
 import { videoTitleText } from "./labels";
+import { useWorkspaceConfirm } from "../workspace/confirmation";
 
 const MAX_TAGS = 20;
 const MAX_TAG_LENGTH = 40;
@@ -19,6 +20,7 @@ const emit = defineEmits<{
 }>();
 
 const store = useLibraryStore();
+const confirmAction = useWorkspaceConfirm();
 const tagEntry = ref("");
 const initialTags = ref<string[]>([]);
 const draftTags = ref<string[]>([]);
@@ -33,9 +35,14 @@ const selectedVideo = computed(() => {
 const dialogLabel = computed(() => selectedVideo.value
   ? `編輯標籤：${videoTitleText(selectedVideo.value)}`
   : "編輯影片標籤");
-const hasDraftChanges = computed(() =>
-  JSON.stringify(draftTags.value.map(normalizeTag)) !== JSON.stringify(initialTags.value.map(normalizeTag)),
+const hasDraft = computed(() => props.open && (Boolean(tagEntry.value.trim())
+  || JSON.stringify(draftTags.value.map(normalizeTag)) !== JSON.stringify(initialTags.value.map(normalizeTag))),
 );
+const unregisterGuard = store.registerGuardProbe(Symbol("video-tags"), () => hasDraft.value);
+onBeforeUnmount(() => {
+  generation += 1;
+  unregisterGuard();
+});
 
 function normalizeTag(value: string): string {
   return value.trim().replace(/\s+/g, " ");
@@ -80,10 +87,14 @@ function onTagEntryKeydown(event: KeyboardEvent): void {
   addTags();
 }
 
-function requestClose(reason: CloseReason): void {
+async function requestClose(reason: CloseReason): Promise<void> {
   if (saving.value) return;
-  if ((hasDraftChanges.value || tagEntry.value.trim())
-    && !window.confirm("標籤尚未儲存，確定要放棄變更嗎？")) return;
+  const closeGeneration = generation;
+  if (hasDraft.value
+    && !await confirmAction("標籤尚未儲存。", {
+      title: "放棄標籤變更？", label: "放棄變更", destructive: true,
+    })) return;
+  if (closeGeneration !== generation || !props.open || saving.value) return;
   emit("request-close", reason);
 }
 
@@ -112,6 +123,7 @@ async function save(): Promise<void> {
   try {
     await store.updateVideo({ tags }, videoId);
     if (saveGeneration !== generation || !props.open || props.videoId !== videoId) return;
+    initialTags.value = tags;
     saving.value = false;
     emit("request-close", "saved");
   } catch (cause) {

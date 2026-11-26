@@ -11,7 +11,7 @@ const slice = (text: string, start: string, end: string) => {
   assert.ok(first >= 0 && last > first, `Missing playback helper: ${start}`);
   return text.slice(first, last);
 };
-const mainCode = slice(main, "let videoPlayback = null;", "async function openVideo(videoId)");
+const mainCode = slice(main, "let videoPlayback = null;", "async function openVideo(");
 const shareCode = slice(shared, "  let sharePlayback = null;", "  function renderView(view)");
 const progressCode = slice(shared, "  async function restoreProgress(scope)", "  function saveProgress(");
 

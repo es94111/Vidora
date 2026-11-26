@@ -177,8 +177,7 @@ function mountDialog(options: UploadDoubleOptions = {}): { wrapper: VueWrapper; 
     },
     sendChunk: options.chunk ?? (async () => ({ uploadId: "up-1", offset: 8, chunkSize: 4, size: 8 })),
     sleep: async () => undefined,
-    refreshLibrary: async () => undefined,
-    videoState: () => ({ isCurrent: true, mediaKey: "" }),
+    captureLibraryRefresh: () => async () => undefined,
     onNotify: () => undefined,
   });
   const wrapper = mount(UploadDialog, {

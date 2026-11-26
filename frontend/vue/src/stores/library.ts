@@ -42,6 +42,7 @@ import { formatDuration, formatFileSize } from "../core/format";
 import { playbackCompleted } from "../core/state";
 import { parseJsonValue, safeGet, safeSet, windowStorage, type KeyValueStore } from "../core/storage";
 import { isRecord, readBoolean } from "../core/validate";
+import type { WorkspaceConfirm } from "../features/workspace/confirmation";
 import "../../../src/playback-progress";
 
 /** Legacy key + payload shape (app.ts:4410-4433). Whitelisted preference only. */
@@ -54,8 +55,7 @@ export interface LibrarySelectionPreference {
 
 /** Legacy confirm copy (app.ts call sites noted) + the L09 draft-guard copy. */
 export const LIBRARY_COPY = {
-  /** app.ts:2008 — leaving a video with unsaved chapter edits. */
-  draftLeaveConfirm: "小節編修尚未儲存，確定離開這部影片？",
+  draftLeaveConfirm: "仍有未儲存的編輯。切換影片會放棄這些變更。",
   /** L09: delete/refetch with editor drafts (upload probe joins later, W08). */
   draftDeleteConfirm: "編修草稿尚未儲存，要放棄草稿並刪除這部影片嗎？",
   draftReplaceConfirm: "編修草稿尚未儲存，要放棄草稿並重新取得影片嗎？",
@@ -91,6 +91,14 @@ export const LIBRARY_COPY = {
 } as const;
 
 export type LibraryStatus = "idle" | "loading" | "ready" | "error";
+
+interface LibraryRefreshOptions {
+  saveProgress?: boolean;
+  listOnly?: boolean;
+  canAutoSelect?: () => boolean;
+}
+
+type GuardKind = "draft" | "transfer";
 
 /** Legacy `(error as Error).message` surfacing (every app.ts catch clause),
  *  over the shared error model: ApiError values are plain objects (5.3). */
@@ -159,11 +167,13 @@ export const useLibraryStore = defineStore("library", () => {
   /* ── generations + abort (L07/X10/G14) ─────────────────────────────── */
   let refreshGeneration = 0;
   let openGeneration = 0;
+  let browsingRevision = 0;
+  let activeRefresh: Promise<void> | null = null;
   let refreshAbort: AbortController | null = null;
   let openAbort: AbortController | null = null;
   let searchTimer: ReturnType<typeof setTimeout> | undefined;
   let client: WorkspaceLibraryClient | null = null;
-  let confirmFn: (message: string) => boolean = (message) => window.confirm(message);
+  let confirmFn: WorkspaceConfirm = () => false;
   let storage: KeyValueStore | null | undefined;
   const playbackProgress = window.VidoraPlaybackProgress.createWriter(({ videoId, mediaKey }, position) => {
     const video = currentVideo.value;
@@ -205,9 +215,9 @@ export const useLibraryStore = defineStore("library", () => {
     ]);
   }
 
-  /** Test seam for the L09 protect dialogs (defaults to window.confirm). */
-  function setConfirm(next: (message: string) => boolean): void {
-    confirmFn = next;
+  /** The workspace supplies its dialog controller for the L09 protect flows. */
+  function setConfirm(next: WorkspaceConfirm | null): void {
+    confirmFn = next ?? (() => false);
   }
 
   function localStore(): KeyValueStore | null {
@@ -283,7 +293,33 @@ export const useLibraryStore = defineStore("library", () => {
     return match ? match[1] : null;
   }
 
+  function isViewingVideo(videoId: string): boolean {
+    const linkedVideoId = currentHashVideoId();
+    return currentVideo.value?.id === videoId && (!linkedVideoId || linkedVideoId === videoId);
+  }
+
   /* ── refresh (app.ts:1249-1323 refreshVideos) ───────────────────────── */
+
+  function runRefresh(preferredId?: string | null, options: LibraryRefreshOptions = {}): Promise<void> {
+    const refresh = loadLibrary(preferredId, options);
+    activeRefresh = refresh;
+    return refresh.finally(() => {
+      if (activeRefresh === refresh) activeRefresh = null;
+    });
+  }
+
+  function captureUploadRefresh() {
+    const revision = browsingRevision;
+    return (videoId: string, phase: "preparing" | "complete") => refreshInBackground(
+      videoId, phase === "complete" ? () => revision === browsingRevision : undefined,
+    );
+  }
+
+  async function refreshInBackground(videoId?: string, canAutoSelect?: () => boolean): Promise<void> {
+    // Let a folder or filter change already in flight finish first.
+    while (activeRefresh) await activeRefresh.catch(() => undefined);
+    await runRefresh(videoId, { saveProgress: false, listOnly: !canAutoSelect, canAutoSelect });
+  }
 
   /**
    * Reload folders + videos + move-undos + folder order. `preferredId` is the
@@ -291,9 +327,9 @@ export const useLibraryStore = defineStore("library", () => {
    * made while the refresh was in flight always wins (app.ts:1282-1285).
    * app.ts:1249-1323 refreshVideos.
    */
-  async function runRefresh(
+  async function loadLibrary(
     preferredId: string | null | undefined = currentVideo.value?.id,
-    options: { saveProgress?: boolean } = {},
+    options: LibraryRefreshOptions = {},
   ): Promise<void> {
     void options.saveProgress; // The player checkpoints when its media actually changes.
     const generation = ++refreshGeneration;
@@ -347,7 +383,18 @@ export const useLibraryStore = defineStore("library", () => {
       throw cause;
     }
     // The viewer may have switched videos while this refresh was in flight.
-    if (openSnapshot !== openGeneration) return;
+    if (options.listOnly || openSnapshot !== openGeneration) return;
+    const canAutoSelect = options.canAutoSelect;
+    if (canAutoSelect && preferredId) {
+      await openVideo(preferredId, () => {
+        const currentId = currentVideo.value?.id ?? "";
+        if (generation !== refreshGeneration) return false;
+        if (currentId === preferredId) return isViewingVideo(preferredId);
+        if ((currentHashVideoId() ?? "") !== currentId) return false;
+        return canAutoSelect() && !guardActive("draft") && visibleVideos.value.some((video) => video.id === preferredId);
+      });
+      return;
+    }
     const nextId = preferredId && visibleVideos.value.some((video) => video.id === preferredId)
       ? preferredId
       : null;
@@ -361,6 +408,7 @@ export const useLibraryStore = defineStore("library", () => {
   /* ── open / clear video (app.ts:2006-2068 openVideo) ────────────────── */
 
   function clearCurrentVideo(): void {
+    if (currentVideo.value) browsingRevision += 1;
     openGeneration += 1;
     openAbort?.abort();
     currentVideo.value = null;
@@ -368,21 +416,34 @@ export const useLibraryStore = defineStore("library", () => {
     saveLibrarySelection();
   }
 
-  async function openVideo(videoId: string): Promise<void> {
+  async function openVideo(videoId: string, allowAutomaticOpen?: () => boolean): Promise<void> {
     const previousVideoId = currentVideo.value?.id ?? "";
-    // app.ts:2007-2012: only a different video with unsaved editor work asks.
-    if (previousVideoId !== videoId && guardActive() && !confirmFn(LIBRARY_COPY.draftLeaveConfirm)) {
-      // Declined: the address bar returns to the video that stayed open.
-      showVideoInAddressBar(previousVideoId);
-      return;
+    if (allowAutomaticOpen && !allowAutomaticOpen()) return;
+    const switching = previousVideoId !== videoId;
+    if (!allowAutomaticOpen && switching && guardActive("draft")) {
+      const pendingGeneration = openGeneration;
+      const pendingHash = window.location.hash;
+      const accepted = await confirmFn(LIBRARY_COPY.draftLeaveConfirm, {
+        title: "放棄編輯變更？", label: "放棄並切換", destructive: true,
+      });
+      if (pendingGeneration !== openGeneration || window.location.hash !== pendingHash
+        || (currentVideo.value?.id ?? "") !== previousVideoId) return;
+      if (!accepted) {
+        showVideoInAddressBar(previousVideoId);
+        return;
+      }
     }
-    // One token per deliberate switch: a slow, older response must never drag
-    // the page back to a video the viewer already left (app.ts:2013-2014).
-    const generation = ++openGeneration;
-    openAbort?.abort();
     const controller = new AbortController();
-    openAbort = controller;
-    showVideoInAddressBar(videoId); // immediate feedback (app.ts:2019-2021)
+    const beginOpen = (): number => {
+      openAbort?.abort();
+      openAbort = controller;
+      showVideoInAddressBar(videoId);
+      return ++openGeneration;
+    };
+    if (!allowAutomaticOpen && switching) browsingRevision += 1;
+    // An upload only takes over the player after its detail is ready and the
+    // viewer's selection and draft state still allow it.
+    let generation = allowAutomaticOpen ? openGeneration : beginOpen();
     let video: VideoDetailInfo;
     try {
       const saving = playbackProgress.waitFor(videoId);
@@ -392,13 +453,15 @@ export const useLibraryStore = defineStore("library", () => {
       }
       video = await api().getVideo(videoId, controller.signal);
     } catch (cause) {
-      if (generation === openGeneration && !isCancelled(cause)) {
+      if (!allowAutomaticOpen && generation === openGeneration && !isCancelled(cause)) {
         showVideoInAddressBar(previousVideoId);
       }
       throw cause;
     }
-    if (generation !== openGeneration) return; // a newer click already won
+    if (generation !== openGeneration || (allowAutomaticOpen && !allowAutomaticOpen())) return;
+    if (allowAutomaticOpen) generation = beginOpen();
     currentVideo.value = video;
+    if (allowAutomaticOpen && !switching) return;
     currentFolderId.value = video.folderId || currentFolderId.value;
     saveLibrarySelection();
     if (video.folderId && folderOrderFolderId.value !== video.folderId) {
@@ -471,6 +534,7 @@ export const useLibraryStore = defineStore("library", () => {
 
   /** input → 220ms debounce then a server query (app.ts:6282-6289). */
   function setSearch(value: string): void {
+    if (search.value !== value) browsingRevision += 1;
     search.value = value;
     clearTimeout(searchTimer);
     searchTimer = setTimeout(() => {
@@ -485,6 +549,7 @@ export const useLibraryStore = defineStore("library", () => {
   }
 
   function toggleTagFilter(tag: string): void {
+    browsingRevision += 1;
     const key = tag.toLocaleLowerCase();
     const existing = tags.value.some((item) => item.toLocaleLowerCase() === key);
     tags.value = existing
@@ -494,6 +559,7 @@ export const useLibraryStore = defineStore("library", () => {
   }
 
   function clearTagFilters(): void {
+    if (tags.value.length) browsingRevision += 1;
     tags.value = [];
     void runRefresh(undefined, { saveProgress: false }).catch(parkError);
   }
@@ -501,6 +567,7 @@ export const useLibraryStore = defineStore("library", () => {
   /** app.ts:6164-6173 folder tabs. */
   async function setArchivedTab(next: boolean): Promise<void> {
     if (archived.value === next) return;
+    browsingRevision += 1;
     archived.value = next;
     currentFolderId.value = null;
     await runRefresh(undefined);
@@ -508,6 +575,7 @@ export const useLibraryStore = defineStore("library", () => {
 
   /** app.ts:1677-1688 folder row click. */
   async function selectFolder(folderId: string): Promise<void> {
+    browsingRevision += 1;
     currentFolderId.value = folderId;
     selectedIds.value = new Set();
     folderOrder.value = [];
@@ -519,11 +587,10 @@ export const useLibraryStore = defineStore("library", () => {
 
   /** app.ts:1451-1460 folderScopeText (delete-confirm scope line). */
   function folderScopeText(folder: FolderListItem): string {
-    const inFolder = videos.value.filter((video) => video.folderId === folder.id);
-    const playable = inFolder.filter((video) => video.hasMedia).length;
+    const playable = folder.playableCount;
     return [
-      `${inFolder.length} 部影片`,
-      playable ? `其中 ${playable} 部有媒體檔案` : "沒有媒體檔案",
+      `${folder.videoCount} 部影片`,
+      playable ? `其中 ${playable} 部有媒體檔案` : playable === 0 ? "沒有媒體檔案" : "",
       folder.totalDurationMs ? `總時長 ${formatDuration(folder.totalDurationMs)}` : "",
       folder.mediaSizeBytes ? `媒體大小 ${formatFileSize(folder.mediaSizeBytes)}` : "",
     ].filter(Boolean).join(" · ");
@@ -534,7 +601,11 @@ export const useLibraryStore = defineStore("library", () => {
     if (!trimmed) return;
     const folder = await api().createFolder(trimmed);
     currentFolderId.value = folder.id;
-    await runRefresh();
+    try {
+      await runRefresh();
+    } catch (cause) {
+      if (!isCancelled(cause)) lastError.value = libraryErrorMessage(cause);
+    }
     lastNotice.value = LIBRARY_COPY.folderCreated;
   }
 
@@ -548,13 +619,16 @@ export const useLibraryStore = defineStore("library", () => {
     lastNotice.value = LIBRARY_COPY.folderNameUpdated;
   }
 
-  async function archiveFolder(folder: FolderListItem): Promise<void> {
-    if (!confirmFn(LIBRARY_COPY.archiveFolderConfirm(folder.name))) return;
+  async function archiveFolder(folder: FolderListItem, isCurrent?: () => boolean): Promise<boolean> {
+    if (!await confirmFn(LIBRARY_COPY.archiveFolderConfirm(folder.name), {
+      title: "封存資料夾？", label: "封存資料夾",
+    }) || isCurrent?.() === false) return false;
     await api().updateFolder(folder.id, { archived: true });
     archived.value = true;
     currentFolderId.value = null;
     await runRefresh();
     lastNotice.value = LIBRARY_COPY.folderArchived;
+    return true;
   }
 
   async function restoreFolder(folder: FolderListItem): Promise<void> {
@@ -567,13 +641,18 @@ export const useLibraryStore = defineStore("library", () => {
   }
 
   /** app.ts:1508-1520 deleteFolder (permanent, archived folders only). */
-  async function deleteFolder(folder: FolderListItem): Promise<void> {
+  async function deleteFolder(folder: FolderListItem, isCurrent?: () => boolean): Promise<boolean> {
+    const { id, archived, libraryRevision } = folder;
+    if (!archived || libraryRevision === undefined) throw new Error("無法確認資料夾版本，請重新整理影片庫。");
     const scope = folderScopeText(folder);
-    if (!confirmFn(LIBRARY_COPY.deleteFolderConfirm(folder.name, scope))) return;
-    const result: FolderDeleteResultInfo = await api().deleteFolder(folder.id);
-    if (currentFolderId.value === folder.id) currentFolderId.value = null;
+    if (!await confirmFn(LIBRARY_COPY.deleteFolderConfirm(folder.name, scope), {
+      title: "永久刪除資料夾？", label: "永久刪除", destructive: true,
+    }) || isCurrent?.() === false) return false;
+    const result: FolderDeleteResultInfo = await api().deleteFolder(id, libraryRevision);
+    if (currentFolderId.value === id) currentFolderId.value = null;
     await runRefresh();
     lastNotice.value = LIBRARY_COPY.folderDeleted(result.name, result.videoCount);
+    return true;
   }
 
   function takeNotice(): string {
@@ -721,16 +800,22 @@ export const useLibraryStore = defineStore("library", () => {
   async function deleteCurrentVideo(options: ProtectOptions = {}): Promise<void> {
     const video = currentVideo.value;
     if (!video) return;
+    const generation = openGeneration;
     if (guardActive()) {
-      if (!confirmFn(LIBRARY_COPY.draftDeleteConfirm)) return;
+      if (!await confirmFn(LIBRARY_COPY.draftDeleteConfirm, {
+        title: "放棄編修草稿？", label: "放棄變更", destructive: true,
+      })) return;
     }
-    if (!confirmFn(LIBRARY_COPY.deleteVideoConfirm(video.title))) return;
+    if (generation !== openGeneration || !isViewingVideo(video.id)) return;
+    if (!await confirmFn(LIBRARY_COPY.deleteVideoConfirm(video.title), {
+      title: "刪除影片？", label: "刪除影片", destructive: true,
+    }) || generation !== openGeneration || !isViewingVideo(video.id)) return;
     await api().deleteVideo(video.id);
-    // Success: release the old media before anything reloads (L09).
-    options.beforeReload?.();
-    currentVideo.value = null;
-    showVideoInAddressBar("");
-    await runRefresh();
+    if (isViewingVideo(video.id)) {
+      options.beforeReload?.();
+      clearCurrentVideo();
+    }
+    await refreshInBackground();
     lastNotice.value = LIBRARY_COPY.videoDeleted;
   }
 
@@ -738,31 +823,40 @@ export const useLibraryStore = defineStore("library", () => {
   async function refetchCurrentVideo(options: ProtectOptions = {}): Promise<void> {
     const video = currentVideo.value;
     if (!video || !video.sourceUrl) return;
+    const generation = openGeneration;
+    const { id, sourceUrl, currentSubtitleRevision, mediaKey } = video;
+    const targetUnchanged = (): boolean => generation === openGeneration && isViewingVideo(id)
+      && currentVideo.value?.sourceUrl === sourceUrl && currentVideo.value?.currentSubtitleRevision === currentSubtitleRevision
+      && currentVideo.value?.mediaKey === mediaKey;
     if (guardActive()) {
-      if (!confirmFn(LIBRARY_COPY.draftReplaceConfirm)) return;
+      if (!await confirmFn(LIBRARY_COPY.draftReplaceConfirm, {
+        title: "放棄編修草稿？", label: "放棄變更", destructive: true,
+      })) return;
     }
-    if (!confirmFn(LIBRARY_COPY.refetchConfirm)) return;
-    const result = await api().refetchVideo(video.id);
-    // Success: the old source is released before the replacement loads (L09).
-    options.beforeReload?.();
-    await runRefresh(result.id, { saveProgress: false });
+    if (!targetUnchanged()) return;
+    if (!await confirmFn(LIBRARY_COPY.refetchConfirm, {
+      title: "重新取得影片？", label: "重新取得", destructive: true,
+    }) || !targetUnchanged()) return;
+    const result = await api().refetchVideo(id);
+    if (isViewingVideo(id)) options.beforeReload?.();
+    await refreshInBackground(result.id, () => false);
     lastNotice.value = LIBRARY_COPY.videoRefetched;
   }
 
   /* ── editor/upload guard probes (L09; editors/W08 register their own) ── */
 
-  const guardProbes = new Map<string, () => boolean>();
+  const guardProbes = new Map<string | symbol, { kind: GuardKind; probe: () => boolean }>();
 
-  function registerGuardProbe(id: string, probe: () => boolean): () => void {
-    guardProbes.set(id, probe);
+  function registerGuardProbe(id: string | symbol, probe: () => boolean, kind: GuardKind = "draft"): () => void {
+    guardProbes.set(id, { kind, probe });
     return () => {
       guardProbes.delete(id);
     };
   }
 
-  function guardActive(): boolean {
-    for (const probe of guardProbes.values()) {
-      if (probe()) return true;
+  function guardActive(kind?: GuardKind): boolean {
+    for (const guard of guardProbes.values()) {
+      if ((!kind || kind === guard.kind) && guard.probe()) return true;
     }
     return false;
   }
@@ -811,6 +905,7 @@ export const useLibraryStore = defineStore("library", () => {
     currentHashVideoId,
     // actions
     refresh: runRefresh,
+    captureUploadRefresh,
     openVideo,
     savePlaybackPosition: playbackProgress.save,
     clearCurrentVideo,

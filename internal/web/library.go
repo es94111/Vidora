@@ -360,6 +360,15 @@ func (s *Server) apiDeleteFolder(w http.ResponseWriter, r *http.Request, folderI
 		s.writeError(w, http.StatusInternalServerError, MessageInternal)
 		return
 	}
+	var expectedRevision *int64
+	if query := r.URL.Query(); query.Has("expected_revision") {
+		revision, err := strconv.ParseInt(query.Get("expected_revision"), 10, 64)
+		if err != nil || revision < 0 {
+			s.writeError(w, http.StatusBadRequest, "資料夾版本無效。")
+			return
+		}
+		expectedRevision = &revision
+	}
 	folder, err := s.store.GetFolder(r.Context(), folderID, &owner)
 	if errors.Is(err, store.ErrNotFound) {
 		s.writeError(w, http.StatusNotFound, "找不到這個資料夾。")
@@ -395,7 +404,7 @@ func (s *Server) apiDeleteFolder(w http.ResponseWriter, r *http.Request, folderI
 			return
 		}
 	}
-	summary, err := s.store.DeleteFolder(r.Context(), folderID, &owner)
+	summary, err := s.store.DeleteFolder(r.Context(), folderID, &owner, expectedRevision)
 	if err != nil {
 		s.storeFailure(w, err)
 		return

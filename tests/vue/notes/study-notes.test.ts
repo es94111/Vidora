@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { WORKSPACE_CONFIRM } from "@/features/workspace/confirmation";
 import { flushPromises, mount } from "@vue/test-utils";
 import { createPinia, type Pinia } from "pinia";
 import { decodeVideoDetail, type VideoDetailInfo } from "@/api/types";
@@ -214,10 +215,9 @@ describe("StudyNotesShelf", () => {
     const store = useStudyNotesStore(pinia);
     store.setClient(client);
     const confirm = vi.fn(() => false);
-    vi.stubGlobal("confirm", confirm);
     const wrapper = mount(StudyNotesShelf, {
       attachTo: document.body,
-      global: { plugins: [pinia], stubs: { teleport: true } },
+      global: { plugins: [pinia], stubs: { teleport: true }, provide: { [WORKSPACE_CONFIRM]: confirm } },
     });
     await flushPromises();
     await wrapper.get(".study-notes__add").trigger("click");
@@ -247,10 +247,9 @@ describe("StudyNotesShelf", () => {
     const store = useStudyNotesStore(pinia);
     store.setClient(client);
     const confirm = vi.fn(() => true);
-    vi.stubGlobal("confirm", confirm);
     const wrapper = mount(StudyNotesShelf, {
       attachTo: document.body,
-      global: { plugins: [pinia], stubs: { teleport: true } },
+      global: { plugins: [pinia], stubs: { teleport: true }, provide: { [WORKSPACE_CONFIRM]: confirm } },
     });
     await flushPromises();
     await wrapper.get(".study-notes__add").trigger("click");

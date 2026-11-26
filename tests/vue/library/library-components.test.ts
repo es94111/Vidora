@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
+import { WORKSPACE_CONFIRM, type WorkspaceConfirm } from "@/features/workspace/confirmation";
+import { DOMWrapper, flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import VideoList from "@/features/library/VideoList.vue";
 import FolderList from "@/features/library/FolderList.vue";
@@ -110,10 +111,17 @@ function clientDouble(overrides: Partial<WorkspaceLibraryClient> = {}): Workspac
   };
 }
 
-function mountWith(component: typeof VideoList | typeof FolderList | typeof LibraryToolbar | typeof LibrarySidebar | typeof FolderDialog | typeof VideoTagsDialog, props: Record<string, unknown> = {}): VueWrapper {
+function mountWith(
+  component: typeof VideoList | typeof FolderList | typeof LibraryToolbar | typeof LibrarySidebar | typeof FolderDialog | typeof VideoTagsDialog,
+  props: Record<string, unknown> = {},
+  confirm: WorkspaceConfirm = () => false,
+): VueWrapper {
   // BaseDialog teleports to body (G19); inline stubbing keeps its subtree
   // queryable through the wrapper in unit tests.
-  const wrapper = mount(component, { props, global: { plugins: [pinia], stubs: { teleport: true } } });
+  const wrapper = mount(component, {
+    props,
+    global: { plugins: [pinia], stubs: { teleport: true }, provide: { [WORKSPACE_CONFIRM]: confirm } },
+  });
   wrappers.push(wrapper);
   return wrapper;
 }
@@ -124,6 +132,36 @@ beforeEach(() => {
   setActivePinia(pinia);
   useToast().clear();
   window.localStorage.clear();
+});
+
+it("keeps a failed folder name in the workspace form and submits pending requests once", async () => {
+  const createFolder = vi.fn<WorkspaceLibraryClient["createFolder"]>()
+    .mockRejectedValueOnce(createHttpError(409, { message: "名稱重複" }))
+    .mockResolvedValueOnce(folder("f-created", { name: "新課程" }));
+  useLibraryStore().setClient(clientDouble({ createFolder }));
+  const wrapper = mount(FolderList, { attachTo: document.body, global: { plugins: [pinia] } });
+  wrappers.push(wrapper);
+  const page = new DOMWrapper(document.body);
+  await wrapper.get("#newFolderButton").trigger("click");
+  const input = page.get("#newFolderName");
+  const form = page.get(".workspace-dialog-form");
+
+  await input.setValue("   ");
+  await form.trigger("submit");
+  await flushPromises();
+  expect(createFolder).not.toHaveBeenCalled();
+  expect(form.get("[role='alert']").text()).toBe(LIBRARY_COPY.folderNameRequired);
+
+  await input.setValue("新課程");
+  await form.trigger("submit");
+  await flushPromises();
+  expect(form.get("[role='alert']").text()).toBe("名稱重複");
+  expect((input.element as HTMLInputElement).value).toBe("新課程");
+
+  await Promise.all([form.trigger("submit"), form.trigger("submit")]);
+  await flushPromises();
+  expect(createFolder.mock.calls).toEqual([["新課程"], ["新課程"]]);
+  expect(page.find("#newFolderName").exists()).toBe(false);
 });
 
 afterEach(() => {
@@ -483,7 +521,8 @@ describe("features/library/VideoTagsDialog", () => {
     const store = useLibraryStore();
     store.setClient(clientDouble({ updateVideo }));
     store.videos = [listItem(ID_A)];
-    const wrapper = mountWith(VideoTagsDialog, { open: true, videoId: ID_A });
+    const confirm = vi.fn(async () => true);
+    const wrapper = mountWith(VideoTagsDialog, { open: true, videoId: ID_A }, confirm);
     await wrapper.get("#videoTagInput").setValue("tag");
     await wrapper.get("#videoTagsForm .small-primary[type=button]").trigger("click");
     await wrapper.get("#videoTagsForm").trigger("submit");
@@ -491,29 +530,36 @@ describe("features/library/VideoTagsDialog", () => {
 
     expect(wrapper.get("#videoTagsError").text()).toBe("稍後再試");
     expect(wrapper.emitted("request-close")).toBeUndefined();
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     await wrapper.get("#videoTagsForm .text-button").trigger("click");
+    await flushPromises();
     expect(confirm).toHaveBeenCalled();
     expect(wrapper.emitted("request-close")?.[0]).toEqual(["button"]);
-    confirm.mockRestore();
   });
 
   it("keeps an edited dialog open when the user declines to discard changes", async () => {
     const store = useLibraryStore();
     store.setClient(clientDouble());
     store.videos = [listItem(ID_A, { tags: ["original"] })];
-    const wrapper = mountWith(VideoTagsDialog, { open: true, videoId: ID_A });
+    const confirm = vi.fn(async () => false);
+    const wrapper = mountWith(VideoTagsDialog, { open: true, videoId: ID_A }, confirm);
+    const otherEntry = mountWith(VideoTagsDialog, { open: false, videoId: ID_A });
+    expect(store.guardActive()).toBe(false);
     await wrapper.get("#videoTagInput").setValue("draft");
+    expect(store.guardActive("draft")).toBe(true);
 
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     await wrapper.get("#videoTagsForm .text-button").trigger("click");
-    expect(confirm).toHaveBeenCalledWith("標籤尚未儲存，確定要放棄變更嗎？");
+    expect(confirm).toHaveBeenCalledWith("標籤尚未儲存。", expect.objectContaining({ label: "放棄變更" }));
     expect(wrapper.emitted("request-close")).toBeUndefined();
 
-    confirm.mockReturnValue(true);
+    confirm.mockResolvedValue(true);
     await wrapper.get("#videoTagsForm .text-button").trigger("click");
+    await flushPromises();
     expect(wrapper.emitted("request-close")?.[0]).toEqual(["button"]);
-    confirm.mockRestore();
+    await wrapper.setProps({ open: false });
+    expect(store.guardActive()).toBe(false);
+    await otherEntry.setProps({ open: true });
+    await otherEntry.get("#videoTagInput").setValue("other draft");
+    expect(store.guardActive("draft")).toBe(true);
   });
 
   it("keeps errors open and ignores a stale save after the target video changes", async () => {

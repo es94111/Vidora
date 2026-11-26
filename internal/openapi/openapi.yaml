@@ -5508,6 +5508,7 @@ paths:
       x-vidora-auth-level: session
       parameters:
         - { name: folderId, in: path, required: true, schema: { type: string }, description: 資料夾 ID。 }
+        - { name: expected_revision, in: query, schema: { type: integer, minimum: 0 }, description: 確認時的資料夾版本。若成員或封存狀態已變動則回傳 409。 }
       responses:
         "200":
           description: 已刪除

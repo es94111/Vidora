@@ -24,6 +24,54 @@ func videoTestServer(t *testing.T) (*Server, *auth.Manager) {
 	return server, manager
 }
 
+func TestDeleteFolderChecksConfirmedLibraryRevision(t *testing.T) {
+	server, manager := videoTestServer(t)
+	ctx := context.Background()
+	owner := adminTestStaff
+	cookie := signedIn(t, manager, owner)
+	folder, err := server.store.CreateFolder(ctx, "待刪除資料夾", owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	folderID := textValue(folder["id"])
+	createVideo := func(title string) {
+		t.Helper()
+		if _, err := server.store.CreateVideo(ctx, title, &folderID, nil, owner, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setArchived := func(archived bool) map[string]any {
+		t.Helper()
+		result, err := server.store.UpdateFolder(ctx, folderID, map[string]any{"archived": archived}, &owner)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	createVideo("確認時的影片")
+	confirmed := setArchived(true)
+
+	setArchived(false)
+	createVideo("確認之後加入的影片")
+	current := setArchived(true)
+	target := "/api/folders/" + folderID + "?expected_revision="
+	stale := adminRequest(t, server, http.MethodDelete,
+		target+strconv.Itoa(int(numberOf(confirmed["library_revision"]))), cookie, "", nil)
+	if stale.Code != http.StatusConflict {
+		t.Fatalf("stale revision status = %d, want 409 (%s)", stale.Code, stale.Body)
+	}
+	retained, err := server.store.GetFolder(ctx, folderID, &owner)
+	if err != nil || numberOf(retained["video_count"]) != 2 {
+		t.Fatalf("folder and both videos must remain: %v (%v)", retained, err)
+	}
+
+	fresh := adminRequest(t, server, http.MethodDelete,
+		target+strconv.Itoa(int(numberOf(current["library_revision"]))), cookie, "", nil)
+	if fresh.Code != http.StatusOK || numberOf(decodeJSON(t, fresh)["video_count"]) != 2 {
+		t.Fatalf("current revision status = %d, want deletion of both videos (%s)", fresh.Code, fresh.Body)
+	}
+}
+
 // seedVideo creates an owned video with two translated cues so the subtitle
 // editors have something to rewrite.
 func seedVideo(t *testing.T, server *Server) (string, []int64) {

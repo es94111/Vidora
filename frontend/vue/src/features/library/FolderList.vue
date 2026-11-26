@@ -15,6 +15,7 @@ import { useLibraryStore } from "../../stores/library";
 import { useTimezone } from "../../composables/useTimezone";
 import { folderMetaText, folderMetaTitle } from "./labels";
 import { runLibraryAction } from "./notify";
+import CreateFolderDialog from "./CreateFolderDialog.vue";
 import type { FolderListItem } from "../../api/types";
 
 const emit = defineEmits<{
@@ -25,6 +26,7 @@ const store = useLibraryStore();
 const time = useTimezone();
 
 const folderSort = ref<"default" | "name">("default");
+const creatingFolder = ref(false);
 
 const filteredFolders = computed<FolderListItem[]>(() => {
   const query = store.search.trim().toLocaleLowerCase();
@@ -37,12 +39,6 @@ function metaTitle(folder: FolderListItem): string {
   return folderMetaTitle(folder, (value, options) => time.format(value, options));
 }
 
-function createFolder(): void {
-  // app.ts:1348-1351 — prompt copy and the empty-name bail verbatim.
-  const name = window.prompt("新資料夾名稱");
-  if (!name?.trim()) return;
-  void runLibraryAction(() => store.createFolder(name));
-}
 </script>
 
 <template>
@@ -75,7 +71,7 @@ function createFolder(): void {
         aria-label="新增資料夾"
         title="新增資料夾"
         :hidden="store.archived"
-        @click="createFolder"
+        @click="creatingFolder = true"
       >
         <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-plus"/></svg>
       </button>
@@ -118,6 +114,7 @@ function createFolder(): void {
         {{ store.search.trim() ? '沒有符合的資料夾' : '目前沒有資料夾' }}
       </p>
     </nav>
+    <CreateFolderDialog :open="creatingFolder" @close="creatingFolder = false" />
   </section>
 </template>
 
