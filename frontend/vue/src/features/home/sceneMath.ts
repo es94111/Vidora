@@ -8,6 +8,7 @@
  * (frontend/src/home.ts) follows the same rules; both are checked against
  * tests/frontend/fixtures/home-scene.json.
  */
+import { formatElapsed } from "../../core/format";
 
 /** Length of the pretend lesson, in seconds (18:40). */
 export const LESSON_SECONDS = 1120;
@@ -49,9 +50,7 @@ function secondAt(progress: number): number {
 
 /** The lesson clock at `progress`, as `mm:ss`. */
 export function clockAt(progress: number): string {
-  const second = secondAt(progress);
-  const pad = (value: number): string => String(value).padStart(2, "0");
-  return `${pad(Math.floor(second / 60))}:${pad(second % 60)}`;
+  return formatElapsed(secondAt(progress) * 1000);
 }
 
 /**

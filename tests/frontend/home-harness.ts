@@ -42,9 +42,6 @@ class FakeTarget {
   addEventListener(type: string, listener: Listener): void {
     this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]);
   }
-  removeEventListener(type: string, listener: Listener): void {
-    this.listeners.set(type, (this.listeners.get(type) ?? []).filter((item) => item !== listener));
-  }
   emit(type: string, event: Parameters<Listener>[0]): void {
     for (const listener of this.listeners.get(type) ?? []) listener(event);
   }

@@ -89,7 +89,7 @@ usePointerScene(stage);
                 <li><span class="home-mark-time">09:20</span><span class="home-mark-title">不只是記住</span></li>
                 <li><span class="home-mark-time">14:00</span><span class="home-mark-title">回到那一刻</span></li>
               </ol>
-              <span class="home-head-clip"><span class="home-head"></span></span>
+              <span class="home-playhead-clip"><span class="home-playhead"></span></span>
             </div>
           </figure>
         </div>

@@ -49,6 +49,14 @@ interface SceneState {
   cy: number;
 }
 
+/** Where the stage sits on screen, and where inside it the light rests. */
+interface StageLayout {
+  rect: DOMRect;
+  /** The light's resting centre, px from the stage's top-left corner. */
+  restX: number;
+  restY: number;
+}
+
 const KEYS = ["x", "y", "cx", "cy"] as const;
 /** How close each value has to come to its target to land on it. */
 const SETTLE: SceneState = { x: SETTLE_UNIT, y: SETTLE_UNIT, cx: SETTLE_PX, cy: SETTLE_PX };
@@ -78,23 +86,23 @@ export function createPointerScene(stage: HTMLElement): PointerScene {
   const target: SceneState = { x: 0, y: 0, cx: 0, cy: 0 };
   /** Where the scene is on its way there: what the stage shows. */
   const eased: SceneState = { x: 0, y: 0, cx: 0, cy: 0 };
-  let stageRect: DOMRect | null = null;
-  let restX = 0;
-  let restY = 0;
+  /** Measured on the first pointer move; forgotten on resize and scroll. */
+  let layout: StageLayout | null = null;
   let frame = 0;
   let lastTime: number | null = null;
   let running = false;
   let shownChapter = restChapter;
   let shownClock = restClock;
 
-  function measure(): DOMRect {
-    const rect = stage.getBoundingClientRect();
-    stageRect = rect;
+  function measure(): StageLayout {
     // The light's resting centre comes from the stylesheet; the offsets it
     // receives are relative to it. offsetLeft/Top ignore the transform.
-    restX = halo ? halo.offsetLeft + halo.offsetWidth / 2 : 0;
-    restY = halo ? halo.offsetTop + halo.offsetHeight / 2 : 0;
-    return rect;
+    layout = {
+      rect: stage.getBoundingClientRect(),
+      restX: halo ? halo.offsetLeft + halo.offsetWidth / 2 : 0,
+      restY: halo ? halo.offsetTop + halo.offsetHeight / 2 : 0,
+    };
+    return layout;
   }
 
   function settled(): boolean {
@@ -131,7 +139,7 @@ export function createPointerScene(stage: HTMLElement): PointerScene {
   }
 
   function aim(clientX: number, clientY: number): void {
-    const rect = stageRect ?? measure();
+    const { rect, restX, restY } = layout ?? measure();
     target.x = pointerOffset(clientX, rect.left, rect.width);
     target.y = pointerOffset(clientY, rect.top, rect.height);
     target.cx = clientX - rect.left - restX;
@@ -146,7 +154,7 @@ export function createPointerScene(stage: HTMLElement): PointerScene {
 
   function start(): void {
     running = true;
-    stageRect = null;
+    layout = null;
     stage.setAttribute("data-scene", "on");
   }
 
@@ -175,7 +183,7 @@ export function createPointerScene(stage: HTMLElement): PointerScene {
   }
 
   function onLayoutChange(): void {
-    stageRect = null;
+    layout = null;
   }
 
   function onMotionChange(): void {

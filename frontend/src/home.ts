@@ -70,6 +70,12 @@
   const centre = (state: SceneState): void => {
     for (const key of KEYS) state[key] = 0;
   };
+  // Where the stage sits on screen, and where inside it the light rests (px from its top-left corner).
+  interface StageLayout {
+    rect: DOMRect;
+    restX: number;
+    restY: number;
+  }
 
   const clock = stage.querySelector<HTMLElement>("[data-home-clock]");
   const halo = stage.querySelector<HTMLElement>("[data-home-halo]");
@@ -80,22 +86,22 @@
   // Where the pointer asks the scene to be, and where the scene is on its way there (what the stage shows).
   const target: SceneState = { x: 0, y: 0, cx: 0, cy: 0 };
   const eased: SceneState = { x: 0, y: 0, cx: 0, cy: 0 };
-  let stageRect: DOMRect | null = null;
-  let restX = 0;
-  let restY = 0;
+  // Measured on the first pointer move; forgotten on resize and scroll.
+  let layout: StageLayout | null = null;
   let frame = 0;
   let lastTime: number | null = null;
   let running = false;
   let shownChapter = restChapter;
   let shownClock = restClock;
 
-  const measure = (): DOMRect => {
-    const rect = stage.getBoundingClientRect();
-    stageRect = rect;
+  const measure = (): StageLayout => {
     // The light's resting centre comes from the stylesheet; offsetLeft/Top ignore the transform.
-    restX = halo ? halo.offsetLeft + halo.offsetWidth / 2 : 0;
-    restY = halo ? halo.offsetTop + halo.offsetHeight / 2 : 0;
-    return rect;
+    layout = {
+      rect: stage.getBoundingClientRect(),
+      restX: halo ? halo.offsetLeft + halo.offsetWidth / 2 : 0,
+      restY: halo ? halo.offsetTop + halo.offsetHeight / 2 : 0,
+    };
+    return layout;
   };
   const settled = (): boolean => KEYS.every((key) => eased[key] === target[key]);
 
@@ -128,7 +134,7 @@
   };
 
   const aim = (clientX: number, clientY: number): void => {
-    const rect = stageRect || measure();
+    const { rect, restX, restY } = layout || measure();
     target.x = pointerOffset(clientX, rect.left, rect.width);
     target.y = pointerOffset(clientY, rect.top, rect.height);
     target.cx = clientX - rect.left - restX;
@@ -142,7 +148,7 @@
 
   const start = (): void => {
     running = true;
-    stageRect = null;
+    layout = null;
     stage.setAttribute("data-scene", "on");
   };
   const stop = (): void => {
@@ -175,7 +181,7 @@
   window.addEventListener("blur", leave);
   stage.ownerDocument.documentElement.addEventListener("pointerleave", leave);
   const relayout = (): void => {
-    stageRect = null;
+    layout = null;
   };
   window.addEventListener("resize", relayout, passive);
   window.addEventListener("scroll", relayout, passive);

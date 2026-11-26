@@ -37,12 +37,12 @@
     </svg>
     <div class="home-halo" data-home-halo></div>
     <svg class="home-layer home-hill-1" viewBox="700 0 40 900" preserveAspectRatio="xMidYMax meet">
-      <defs><linearGradient id="home-h1" x1="0" y1="0" x2="0" y2="1"><stop class="home-h1-top" offset="0"/><stop class="home-h1-base" offset=".5"/></linearGradient></defs>
-      <path d="M-1400 596C-1180 548-960 556-760 590S-540 625-380 590C-60 520 180 560 400 566S760 500 990 540S1380 500 1820 556C2040 584 2260 604 2460 580S2700 548 2840 572V940H-1400Z" fill="url(#home-h1)"/>
+      <defs><linearGradient id="home-hill-1" x1="0" y1="0" x2="0" y2="1"><stop class="home-hill-1-top" offset="0"/><stop class="home-hill-1-base" offset=".5"/></linearGradient></defs>
+      <path d="M-1400 596C-1180 548-960 556-760 590S-540 625-380 590C-60 520 180 560 400 566S760 500 990 540S1380 500 1820 556C2040 584 2260 604 2460 580S2700 548 2840 572V940H-1400Z" fill="url(#home-hill-1)"/>
     </svg>
     <div class="home-mist"></div>
     <svg class="home-layer home-hill-2" viewBox="700 0 40 900" preserveAspectRatio="xMidYMax meet">
-      <defs><linearGradient id="home-h2" x1="0" y1="0" x2="0" y2="1"><stop class="home-h2-top" offset="0"/><stop class="home-h2-base" offset=".45"/></linearGradient></defs>
+      <defs><linearGradient id="home-hill-2" x1="0" y1="0" x2="0" y2="1"><stop class="home-hill-2-top" offset="0"/><stop class="home-hill-2-base" offset=".45"/></linearGradient></defs>
       <g class="home-trees-far">
         <use href="#home-pine" x="-20" y="-60" width="40" height="68" transform="translate(690 596)"/>
         <use href="#home-pine" x="-26" y="-78" width="52" height="88" transform="translate(842 600)"/>
@@ -63,7 +63,7 @@
         <use href="#home-pine" x="-20" y="-60" width="40" height="68" transform="translate(2560 636)"/>
         <use href="#home-pine" x="-17" y="-51" width="34" height="58" transform="translate(2610 631)"/>
       </g>
-      <path d="M-1400 668C-1200 640-1000 610-800 640S-530 695-380 660C-80 590 200 640 420 630S560 618 640 606C760 588 860 590 960 612C1100 643 1280 600 1820 640C2000 653 2200 690 2400 660S2680 620 2840 650V940H-1400Z" fill="url(#home-h2)"/>
+      <path d="M-1400 668C-1200 640-1000 610-800 640S-530 695-380 660C-80 590 200 640 420 630S560 618 640 606C760 588 860 590 960 612C1100 643 1280 600 1820 640C2000 653 2200 690 2400 660S2680 620 2840 650V940H-1400Z" fill="url(#home-hill-2)"/>
       <g transform="translate(770 598)">
         <rect class="home-roof" x="18" y="-52" width="8" height="18"/>
         <path class="home-roof" d="M-36-30 0-56 36-30Z"/>
@@ -72,8 +72,8 @@
       </g>
     </svg>
     <svg class="home-layer home-hill-3" viewBox="700 0 40 900" preserveAspectRatio="xMidYMax meet">
-      <defs><linearGradient id="home-h3" x1="0" y1="0" x2="0" y2="1"><stop class="home-h3-top" offset="0"/><stop class="home-h3-base" offset=".4"/></linearGradient></defs>
-      <path d="M-1400 720C-1180 690-980 700-780 730S-540 765-380 730C-60 660 200 700 440 716S860 650 1080 690S1500 700 1820 690C1980 685 2180 660 2380 690S2660 740 2840 712V940H-1400Z" fill="url(#home-h3)"/>
+      <defs><linearGradient id="home-hill-3" x1="0" y1="0" x2="0" y2="1"><stop class="home-hill-3-top" offset="0"/><stop class="home-hill-3-base" offset=".4"/></linearGradient></defs>
+      <path d="M-1400 720C-1180 690-980 700-780 730S-540 765-380 730C-60 660 200 700 440 716S860 650 1080 690S1500 700 1820 690C1980 685 2180 660 2380 690S2660 740 2840 712V940H-1400Z" fill="url(#home-hill-3)"/>
     </svg>
     <svg class="home-layer home-hill-4" viewBox="700 0 40 900" preserveAspectRatio="xMidYMax meet">
       <g class="home-trees-near">
