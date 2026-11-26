@@ -156,7 +156,6 @@ func parseInt64(value string) int64 {
 	return total
 }
 
-// gdriveOptions installs the service against the stub.
 // rejectUnauthorized answers 401 for the next unauthorizedLeft Drive calls.
 func (s *googleStub) rejectUnauthorized(w http.ResponseWriter) bool {
 	s.mu.Lock()
@@ -170,6 +169,7 @@ func (s *googleStub) rejectUnauthorized(w http.ResponseWriter) bool {
 	return true
 }
 
+// gdriveOptions installs the service against the stub.
 func gdriveOptions(stub *googleStub, now func() time.Time) func(*Options) {
 	return func(options *Options) {
 		options.Store = store.New(options.DB)
@@ -410,7 +410,6 @@ func TestGDriveSyncCopiesLocalOriginalsAndSubtitles(t *testing.T) {
 		t.Errorf("video without transcript got an empty subtitle: %+v", byName["second.vtt"])
 	}
 }
-
 
 // The reported failure: a dead OAuth grant used to fail every queued file with
 // 「Google 授權失敗（HTTP 400）」 and the panel kept offering only 備份／中斷連接.

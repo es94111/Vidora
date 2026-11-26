@@ -159,7 +159,7 @@ async function connect(): Promise<void> {
 
       <div class="form-actions">
         <template v-if="status.reauthRequired">
-          <button type="button" class="button primary" :disabled="!canWrite" @click="connect">重新授權 Google 帳號</button>
+          <button type="button" class="button primary" :disabled="!canWrite || status.syncing" @click="connect">重新授權 Google 帳號</button>
           <button type="button" class="button secondary" :disabled="!canWrite || status.syncing" @click="disconnect">中斷連接</button>
         </template>
         <template v-else-if="status.connected">

@@ -116,6 +116,13 @@ describe("Google Drive re-authorization", () => {
     expect(connects[0].method).toBe("POST");
   });
 
+  it("重新授權 waits for a running backup to finish", async () => {
+    const { wrapper } = mountPanel(statusWire({ connected: false, reauth_required: true, syncing: true }));
+    await nextTick();
+    expect(button(wrapper, "重新授權 Google 帳號")?.attributes("disabled")).toBeDefined();
+    expect(button(wrapper, "中斷連接")?.attributes("disabled")).toBeDefined();
+  });
+
   it("a healthy connection keeps the backup button and no re-auth copy", async () => {
     const { wrapper } = mountPanel(statusWire());
     await nextTick();

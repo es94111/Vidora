@@ -669,7 +669,12 @@ func (s *Service) Sync(ctx context.Context, files []SyncFile, progress func(Sync
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return report, err
 		}
-		failFile := func(err error) {
+		// failFile records one file's failure and reports whether the run itself
+		// must stop: a dead grant fails once, not once per file.
+		failFile := func(err error) bool {
+			if errors.Is(err, ErrReauthRequired) {
+				return true
+			}
 			rowTime := s.now().Format(time.RFC3339)
 			report.Failed++
 			if len(report.Errors) < 3 {
@@ -677,6 +682,7 @@ func (s *Service) Sync(ctx context.Context, files []SyncFile, progress func(Sync
 			}
 			s.recordFile(ctx, file, driveID, "failed", rowTime, err.Error())
 			completeFile()
+			return false
 		}
 
 		folderID := stored.FolderID
@@ -715,10 +721,9 @@ func (s *Service) Sync(ctx context.Context, files []SyncFile, progress func(Sync
 					folderID, err = s.FindOrCreateChildFolder(ctx, stored.FolderID, file.FolderName)
 				}
 				if err != nil {
-					if errors.Is(err, ErrReauthRequired) {
-						return report, err
+					if failFile(err) {
+						return report, ErrReauthRequired
 					}
-					failFile(err)
 					continue
 				}
 				videoFolders[file.FolderName] = folderID
@@ -728,10 +733,9 @@ func (s *Service) Sync(ctx context.Context, files []SyncFile, progress func(Sync
 		if driveID != "" && file.FolderName != "" {
 			if err := s.MoveFileToFolder(ctx, driveID, folderID); err != nil {
 				if !isNotFound(err) {
-					if errors.Is(err, ErrReauthRequired) {
-						return report, err
+					if failFile(err) {
+						return report, ErrReauthRequired
 					}
-					failFile(err)
 					continue
 				}
 				// The remembered Drive copy is gone (deleted or trashed in
@@ -774,10 +778,9 @@ func (s *Service) Sync(ctx context.Context, files []SyncFile, progress func(Sync
 		})
 		rowTime = s.now().Format(time.RFC3339)
 		if err != nil {
-			if errors.Is(err, ErrReauthRequired) {
-				return report, err
+			if failFile(err) {
+				return report, ErrReauthRequired
 			}
-			failFile(err)
 			continue
 		}
 		report.Uploaded++
@@ -900,7 +903,7 @@ func (s *Service) bearerToken(ctx context.Context, force bool) (string, string, 
 	})
 	if err != nil {
 		var authErr *AuthError
-		if errors.As(err, &authErr) && authErr.Reauth() {
+		if errors.As(err, &authErr) && authErr.RequiresReauth() {
 			if markErr := s.requireReauth(ctx, stored.Tokens); markErr != nil {
 				return "", "", markErr
 			}
@@ -995,7 +998,7 @@ func (s *Service) do(ctx context.Context, method, target string, body func() (io
 		}
 		return s.HTTP.Do(request)
 	}
-	token, sealed, err := s.bearerToken(ctx, false)
+	token, _, err := s.bearerToken(ctx, false)
 	if err != nil {
 		return nil, err
 	}
@@ -1007,7 +1010,7 @@ func (s *Service) do(ctx context.Context, method, target string, body func() (io
 		return response, nil
 	}
 	response.Body.Close()
-	token, sealed, err = s.bearerToken(ctx, true)
+	token, sealed, err := s.bearerToken(ctx, true)
 	if err != nil {
 		return nil, err
 	}
@@ -1039,13 +1042,20 @@ func (e *AuthError) Error() string {
 	return fmt.Sprintf("Google 授權失敗（HTTP %d）。", e.Status)
 }
 
-// Reauth reports whether the rejection kills the grant rather than being a
-// transient outage: only an administrator re-authorization can fix the former.
-func (e *AuthError) Reauth() bool {
+// RequiresReauth reports whether the rejection kills the stored grant: only an
+// administrator re-authorization can fix that. Client-configuration errors and
+// malformed requests surface without marking, so a fixable setup never destroys
+// a healthy grant.
+func (e *AuthError) RequiresReauth() bool {
 	switch e.Code {
-	case "invalid_grant", "invalid_client", "unauthorized_client", "deleted_client":
+	case "invalid_grant":
 		return true
+	case "invalid_request", "invalid_client", "unauthorized_client", "deleted_client",
+		"unsupported_grant_type", "invalid_scope", "server_error", "temporarily_unavailable":
+		return false
 	}
+	// No recognised code (e.g. an unparseable body): a 400/401 from the token
+	// endpoint while refreshing is Google refusing the grant.
 	return e.Status == http.StatusBadRequest || e.Status == http.StatusUnauthorized
 }
 

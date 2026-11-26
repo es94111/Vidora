@@ -3103,10 +3103,10 @@ function scheduleGDrivePoll() {
   }, GDRIVE_POLL_INTERVAL_MS);
 }
 
-function gdriveConnectButton(label: string): HTMLButtonElement {
+function gdriveConnectButton(label: string, data: AdminGDriveStatus): HTMLButtonElement {
   const connect = element("button", "button primary", label);
   connect.type = "button";
-  connect.disabled = !can("settings.write");
+  connect.disabled = !can("settings.write") || data.syncing;
   connect.addEventListener("click", async () => {
     if (connect.disabled) return;
     connect.disabled = true;
@@ -3116,7 +3116,7 @@ function gdriveConnectButton(label: string): HTMLButtonElement {
       if (target) window.location.assign(target);
       else notifyAdmin("Google 未回傳授權網址。", true);
     } catch (error) { notifyAdmin((error as Error).message, true); }
-    finally { connect.disabled = !can("settings.write"); }
+    finally { connect.disabled = !can("settings.write") || data.syncing; }
   });
   return connect;
 }
@@ -3164,7 +3164,7 @@ function renderGoogleDrive(data: AdminGDriveStatus) {
   panel.append(inlineProgress);
   const actions = element("div", "form-actions");
   if (data.reauth_required) {
-    actions.append(gdriveConnectButton("重新授權 Google 帳號"), gdriveDisconnectButton(data));
+    actions.append(gdriveConnectButton("重新授權 Google 帳號", data), gdriveDisconnectButton(data));
   } else if (data.connected) {
     const sync = element("button", "button primary", data.syncing ? "備份進行中…" : "立即備份影片與字幕");
     sync.id = "gdriveSync";
@@ -3186,7 +3186,7 @@ function renderGoogleDrive(data: AdminGDriveStatus) {
     }));
     actions.append(sync, gdriveDisconnectButton(data));
   } else {
-    actions.append(gdriveConnectButton("連接 Google 帳號"));
+    actions.append(gdriveConnectButton("連接 Google 帳號", data));
   }
   panel.append(actions);
   panel.append(element("p", "inline-note",

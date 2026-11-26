@@ -40,15 +40,15 @@ type stubGoogle struct {
 	tokenRejectStatus int
 	tokenRejectCode   string
 	// unauthorizedLeft makes this many Drive calls answer 401 before succeeding.
-	unauthorizedLeft  int
-	expectedSize   int64
-	received       int64
-	uploadParents  [][]string
-	uploadNames    []string
-	uploadIDs      []string
-	uploadStarts   int
-	fileParents    map[string][]string
-	deadParents    map[string]bool
+	unauthorizedLeft int
+	expectedSize     int64
+	received         int64
+	uploadParents    [][]string
+	uploadNames      []string
+	uploadIDs        []string
+	uploadStarts     int
+	fileParents      map[string][]string
+	deadParents      map[string]bool
 }
 
 func newStubGoogle(t *testing.T) *stubGoogle {
@@ -707,7 +707,6 @@ func (s *Service) recordFileForTest(ctx context.Context) error {
 	return nil
 }
 
-
 func TestDeadRefreshGrantMarksReauthRequired(t *testing.T) {
 	stub := newStubGoogle(t)
 	service, clock := testService(t, stub)
@@ -947,5 +946,38 @@ func TestDoMarksReauthWhenFreshTokenStillRefused(t *testing.T) {
 	}
 	if !status.ReauthRequired {
 		t.Fatalf("status = %+v, want reauth required", status)
+	}
+}
+
+func TestNonGrantTokenRejectionKeepsConnection(t *testing.T) {
+	// A broken client configuration or a malformed request is not a dead grant:
+	// the error surfaces with Google's own code and the stored grant survives.
+	for _, code := range []string{"invalid_request", "invalid_client", "unauthorized_client"} {
+		t.Run(code, func(t *testing.T) {
+			stub := newStubGoogle(t)
+			service, clock := testService(t, stub)
+			ctx := context.Background()
+			stub.tokenRejectStatus = http.StatusBadRequest
+			stub.tokenRejectCode = code
+			stored := settings{Tokens: mustSeal(t, service, tokensJSON(Tokens{
+				AccessToken: "stale", RefreshToken: "refresh-token", ExpiresAt: clock().Add(-time.Hour),
+			})), Email: "owner@example.test", FolderID: "folder-1"}
+			if err := service.saveSettings(ctx, stored); err != nil {
+				t.Fatalf("seed: %v", err)
+			}
+
+			_, _, err := service.bearerToken(ctx, false)
+			var authErr *AuthError
+			if !errors.As(err, &authErr) || !strings.Contains(err.Error(), code) {
+				t.Fatalf("err = %v, want the typed rejection carrying %s", err, code)
+			}
+			status, statusErr := service.Status(ctx)
+			if statusErr != nil {
+				t.Fatalf("status: %v", statusErr)
+			}
+			if status.ReauthRequired || !status.Connected {
+				t.Fatalf("status = %+v, %s must not destroy the grant", status, code)
+			}
+		})
 	}
 }
