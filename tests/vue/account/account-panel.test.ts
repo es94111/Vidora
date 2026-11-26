@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { WORKSPACE_CONFIRM } from "@/features/workspace/confirmation";
 import { defineComponent, h } from "vue";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import AccountSecurityPanel from "@/features/account/components/AccountSecurityPanel.vue";
@@ -54,10 +55,10 @@ function apiDouble(overrides: Partial<AccountApi> = {}): AccountApi {
 
 function mountPanel(options: { api?: AccountApi; afterLogout?: () => void } = {}): { wrapper: VueWrapper; confirms: string[] } {
   const confirms: string[] = [];
-  vi.spyOn(window, "confirm").mockImplementation((message?: string) => {
-    confirms.push(message ?? "");
+  const confirm = (message: string) => {
+    confirms.push(message);
     return true;
-  });
+  };
   const panelProps = {
     api: options.api ?? apiDouble(),
     afterLogout: options.afterLogout ?? (() => undefined),
@@ -65,7 +66,7 @@ function mountPanel(options: { api?: AccountApi; afterLogout?: () => void } = {}
   const host = defineComponent({
     setup: () => () => h("div", [h(AccountSecurityPanel, panelProps), h(BaseToast)]),
   });
-  const wrapper = mount(host, { attachTo: document.body });
+  const wrapper = mount(host, { attachTo: document.body, global: { provide: { [WORKSPACE_CONFIRM]: confirm } } });
   wrappers.push(wrapper);
   return { wrapper, confirms };
 }
@@ -117,7 +118,7 @@ describe("device sessions panel (A08)", () => {
     await openPanel();
     clickButton("登出其他裝置");
     await flushPromises();
-    expect(confirms).toContain("登出其他裝置？其他瀏覽器開啟的 Vidora 需要重新登入。");
+    expect(confirms).toContain("其他瀏覽器開啟的 Vidora 需要重新登入。");
     expect(pageText()).toContain("已登出 1 個其他裝置");
     // The current session survives (A08: 撤銷不誤清目前 session).
     expect(pageText()).toContain("目前裝置");
@@ -161,7 +162,7 @@ describe("sign-out (A09)", () => {
     await openPanel();
     clickButton("登出所有裝置");
     await flushPromises();
-    expect(confirms).toContain("登出所有裝置？目前在其他瀏覽器開啟的 Vidora 也需要重新登入。");
+    expect(confirms).toContain("目前在其他瀏覽器開啟的 Vidora 也需要重新登入。");
     expect(logout).toHaveBeenCalledWith(true);
     expect(afterLogout).toHaveBeenCalled();
   });

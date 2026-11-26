@@ -29,6 +29,7 @@ const store = useLibraryStore();
 const toast = useToast();
 const nameInput = ref("");
 const errorText = ref("");
+const pending = ref(false);
 
 const archived = (): boolean => Boolean(props.folder?.archived);
 
@@ -51,14 +52,20 @@ function scopeText(): string {
 }
 
 /** app.ts:1491-1506 updateFolder — close on success, inline error otherwise. */
-async function run(action: () => Promise<void>): Promise<void> {
+async function run(action: () => Promise<void | boolean>): Promise<void> {
+  if (pending.value) return;
+  const folderId = props.folder?.id;
+  pending.value = true;
   try {
-    await action();
+    const applied = await action();
+    if (applied === false || !props.open || props.folder?.id !== folderId) return;
     emit("close");
     const notice = store.takeNotice();
     if (notice) toast.show("success", notice);
   } catch (cause) {
-    showError(libraryErrorMessage(cause));
+    if (props.open && props.folder?.id === folderId) showError(libraryErrorMessage(cause));
+  } finally {
+    pending.value = false;
   }
 }
 
@@ -88,7 +95,7 @@ function archive(): void {
     showError(LIBRARY_COPY.folderMissing);
     return;
   }
-  void run(() => store.archiveFolder(folder));
+  void run(() => store.archiveFolder(folder, () => props.open && props.folder?.id === folder.id));
 }
 
 /** app.ts:6406-6413 — restore. */
@@ -105,7 +112,7 @@ function restore(): void {
 function remove(): void {
   const folder = props.folder;
   if (!folder) return;
-  void run(() => store.deleteFolder(folder));
+  void run(() => store.deleteFolder(folder, () => props.open && props.folder?.id === folder.id));
 }
 </script>
 
@@ -114,7 +121,7 @@ function remove(): void {
     :open="open"
     :label="folder?.name || '管理資料夾'"
     class="folder-dialog"
-    @request-close="emit('close')"
+    @request-close="!pending && emit('close')"
   >
     <p id="folderDialogMeta">{{ archived() ? '已封存資料夾' : '使用中的資料夾' }}</p>
     <form class="folder-dialog-form" @submit.prevent="submit">

@@ -16,6 +16,7 @@ import { createPinia, type Pinia } from "pinia";
 import "../../../frontend/src/captions";
 import GlossaryPanel from "@/features/captions/GlossaryPanel.vue";
 import { setCaptionsApiLoader } from "@/features/captions/captionsApi";
+import { WORKSPACE_CONFIRM, type WorkspaceConfirm } from "@/features/workspace/confirmation";
 import {
   addCorrectionRule,
   addLexiconEntry,
@@ -33,7 +34,7 @@ import { fakeClient, type RecordedRequest } from "./helpers";
 let pinia: Pinia;
 let requests: RecordedRequest[];
 
-async function mountGlossary(overrides: Record<string, unknown> = {}): Promise<{
+async function mountGlossary(overrides: Record<string, unknown> = {}, confirm: WorkspaceConfirm = () => false): Promise<{
   wrapper: ReturnType<typeof mount>;
   store: ReturnType<typeof useCaptionsStore>;
 }> {
@@ -43,7 +44,7 @@ async function mountGlossary(overrides: Record<string, unknown> = {}): Promise<{
   store.setClient(client);
   const wrapper = mount(GlossaryPanel, {
     attachTo: document.body,
-    global: { plugins: [pinia], stubs: { teleport: true } },
+    global: { plugins: [pinia], stubs: { teleport: true }, provide: { [WORKSPACE_CONFIRM]: confirm } },
   });
   await flushPromises();
   requests = [];
@@ -115,49 +116,35 @@ describe("E08 — 字面規則、大小寫語意、排序", () => {
 describe("E08 — 未儲存變更保護", () => {
   it("discard asks first; declining keeps the draft exactly", async () => {
     const confirms: boolean[] = [];
-    const originalConfirm = window.confirm;
-    window.confirm = (): boolean => {
+    const { wrapper, store } = await mountGlossary({}, () => {
       confirms.push(false);
       return false;
-    };
-    try {
-      const { wrapper, store } = await mountGlossary();
-      const inputs = wrapper.get("[data-testid='correction-lexicon-form']").findAll("input");
-      await inputs[0].setValue("vid0ra");
-      await inputs[1].setValue("Vidora");
-      await wrapper.get("[data-testid='correction-lexicon-form'] button.outline-button").trigger("click");
-      await flushPromises();
-      expect(store.correctionDirty).toBe(true);
-
-      // 放棄未儲存的變更 → confirm declined → the draft survives.
-      await wrapper.get("[data-testid='correction-lexicon-form'] button.text-button").trigger("click");
-      await flushPromises();
-      expect(confirms).toEqual([false]);
-      expect(store.correctionDraft.map((entry) => entry.source)).toEqual(["vid0ra"]);
-      expect(store.correctionDirty).toBe(true);
-    } finally {
-      window.confirm = originalConfirm;
-    }
+    });
+    const inputs = wrapper.get("[data-testid='correction-lexicon-form']").findAll("input");
+    await inputs[0].setValue("vid0ra");
+    await inputs[1].setValue("Vidora");
+    await wrapper.get("[data-testid='correction-lexicon-form'] button.outline-button").trigger("click");
+    await flushPromises();
+    expect(store.correctionDirty).toBe(true);
+    await wrapper.get("[data-testid='correction-lexicon-form'] button.text-button").trigger("click");
+    await flushPromises();
+    expect(confirms).toEqual([false]);
+    expect(store.correctionDraft.map((entry) => entry.source)).toEqual(["vid0ra"]);
+    expect(store.correctionDirty).toBe(true);
   });
 
   it("confirming the discard reloads the remote version (app.ts:5244-5255)", async () => {
-    const originalConfirm = window.confirm;
-    window.confirm = () => true;
-    try {
-      const { wrapper, store } = await mountGlossary();
-      const inputs = wrapper.get("[data-testid='correction-lexicon-form']").findAll("input");
-      await inputs[0].setValue("vid0ra");
-      await inputs[1].setValue("Vidora");
-      await wrapper.get("[data-testid='correction-lexicon-form'] button.outline-button").trigger("click");
-      await flushPromises();
-      await wrapper.get("[data-testid='correction-lexicon-form'] button.text-button").trigger("click");
-      await flushPromises();
-      expect(store.correctionDraft).toEqual([]);
-      expect(store.correctionDirty).toBe(false);
-      expect(wrapper.text()).toContain(CORRECTION_COPY.reloaded);
-    } finally {
-      window.confirm = originalConfirm;
-    }
+    const { wrapper, store } = await mountGlossary({}, () => true);
+    const inputs = wrapper.get("[data-testid='correction-lexicon-form']").findAll("input");
+    await inputs[0].setValue("vid0ra");
+    await inputs[1].setValue("Vidora");
+    await wrapper.get("[data-testid='correction-lexicon-form'] button.outline-button").trigger("click");
+    await flushPromises();
+    await wrapper.get("[data-testid='correction-lexicon-form'] button.text-button").trigger("click");
+    await flushPromises();
+    expect(store.correctionDraft).toEqual([]);
+    expect(store.correctionDirty).toBe(false);
+    expect(wrapper.text()).toContain(CORRECTION_COPY.reloaded);
   });
 });
 

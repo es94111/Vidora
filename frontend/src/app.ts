@@ -930,6 +930,107 @@ function anyDialogOpen() {
   return typeof document.querySelector === "function" && document.querySelector("dialog[open]") !== null;
 }
 
+let pendingWorkspaceConfirmation: ((accepted: boolean) => void) | null = null;
+
+function confirmWorkspaceAction(title: string, message: string, label: string, destructive = false) {
+  if (pendingWorkspaceConfirmation) return Promise.resolve(false);
+  const proceed = $("#workspaceConfirmProceed");
+  $("#workspaceConfirmTitle").textContent = title;
+  $("#workspaceConfirmMessage").textContent = message;
+  proceed.textContent = label;
+  proceed.classList.toggle("workspace-danger-action", destructive);
+  return new Promise<boolean>((resolve) => {
+    pendingWorkspaceConfirmation = resolve;
+    openDialogById("#workspaceConfirmDialog");
+    $("#workspaceConfirmCancel").focus();
+  });
+}
+
+function settleWorkspaceConfirmation(accepted: boolean) {
+  const resolve = pendingWorkspaceConfirmation;
+  if (!resolve) return;
+  pendingWorkspaceConfirmation = null;
+  closeDialogById("#workspaceConfirmDialog");
+  resolve(accepted);
+}
+
+interface WorkspaceNameAction {
+  title: string;
+  label: string;
+  initialValue: string;
+  maxLength: number;
+  submitLabel: string;
+  isCurrent?: () => boolean;
+  save(name: string): Promise<void>;
+}
+
+let workspaceNameAction: WorkspaceNameAction | null = null;
+let workspaceNameSaving = false;
+
+function openWorkspaceName(action: WorkspaceNameAction) {
+  const dialog = $<HTMLDialogElement>("#workspaceNameDialog");
+  if (dialog.open || workspaceNameSaving) return;
+  workspaceNameAction = action;
+  $("#workspaceNameTitle").textContent = action.title;
+  $("#workspaceNameLabel").textContent = action.label;
+  $("#workspaceNameSubmit").textContent = action.submitLabel;
+  const input = $<HTMLInputElement>("#workspaceNameInput");
+  input.value = action.initialValue;
+  input.maxLength = action.maxLength;
+  setWorkspaceNameError("");
+  openDialog(dialog);
+  input.focus();
+}
+
+function setWorkspaceNameError(message: string) {
+  const error = $("#workspaceNameError");
+  error.textContent = message;
+  error.hidden = !message;
+}
+
+function closeWorkspaceName() {
+  if (workspaceNameSaving) return;
+  workspaceNameAction = null;
+  closeDialogById("#workspaceNameDialog");
+}
+
+async function submitWorkspaceName() {
+  const action = workspaceNameAction;
+  if (!action || workspaceNameSaving) return;
+  const dialog = $<HTMLDialogElement>("#workspaceNameDialog");
+  if (!dialog.open) return;
+  if (action.isCurrent && !action.isCurrent()) {
+    closeWorkspaceName();
+    return;
+  }
+  const input = $<HTMLInputElement>("#workspaceNameInput");
+  const name = input.value.trim();
+  if (!name) {
+    setWorkspaceNameError(`請輸入${action.label}。`);
+    input.focus();
+    return;
+  }
+  const cancel = $<HTMLButtonElement>("#workspaceNameCancel");
+  const submit = $<HTMLButtonElement>("#workspaceNameSubmit");
+  workspaceNameSaving = true;
+  input.disabled = cancel.disabled = submit.disabled = true;
+  submit.textContent = "儲存中…";
+  setWorkspaceNameError("");
+  let saved = false;
+  try {
+    await action.save(name);
+    saved = true;
+  } catch (error: unknown) {
+    setWorkspaceNameError((error as Error).message);
+  } finally {
+    workspaceNameSaving = false;
+    input.disabled = cancel.disabled = submit.disabled = false;
+    submit.textContent = action.submitLabel;
+    if (saved) closeWorkspaceName();
+    else input.focus();
+  }
+}
+
 function notify(message: string) {
   const toast = $<HTMLDivElement>("#toast");
   toast.textContent = message;
@@ -1361,18 +1462,23 @@ function activeFolderId(preferredId: string | null = state.currentFolderId) {
     || null;
 }
 
-async function createFolder() {
-  const name = window.prompt("新資料夾名稱");
-  if (!name?.trim()) return;
-  try {
-    const result = await request<AppFolderResponse>("/api/folders", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: name.trim() }),
-    });
-    state.currentFolderId = result.folder.id;
-    await refreshVideos();
-    notify("資料夾已建立");
-  } catch (error: unknown) { notify((error as Error).message); }
+function createFolder() {
+  openWorkspaceName({
+    title: "新增資料夾", label: "資料夾名稱", initialValue: "", maxLength: 120, submitLabel: "建立資料夾",
+    async save(name) {
+      const result = await request<AppFolderResponse>("/api/folders", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name }),
+      });
+      state.currentFolderId = result.folder.id;
+      try {
+        await refreshVideos();
+        notify("資料夾已建立");
+      } catch (error: unknown) {
+        notify(`資料夾已建立。無法更新清單：${(error as Error).message}`);
+      }
+    },
+  });
 }
 
 function renderVideoTags() {
@@ -1500,6 +1606,7 @@ function folderDialogError(message: string) {
 }
 
 function currentFolderDialogFolder() {
+  if (!$<HTMLDialogElement>("#folderDialog").open) return null;
   return [...state.activeFolders, ...state.archivedFolders]
     .find((folder) => folder.id === state.folderDialogId) || null;
 }
@@ -1523,7 +1630,11 @@ async function updateFolder(folderId: string, values: AppFolderUpdate, message: 
 
 async function deleteFolder(folder: AppFolder) {
   const scope = folderScopeText(folder);
-  if (!window.confirm(`永久刪除「${folder.name}」？\n\n刪除範圍：${scope}，以及這些影片的字幕版本、閱讀素材與工作紀錄。磁碟或 S3 中的媒體檔案會一併清除，無法復原。`)) return;
+  if (!await confirmWorkspaceAction(
+    `永久刪除「${folder.name}」？`,
+    `刪除範圍：${scope}，以及這些影片的字幕版本、閱讀素材與工作紀錄。磁碟或 S3 中的媒體檔案會一併清除，無法復原。`,
+    "永久刪除", true,
+  ) || currentFolderDialogFolder()?.id !== folder.id) return;
   try {
     const result = await request<AppFolderDeleteResult>(`/api/folders/${folder.id}`, { method: "DELETE" });
     $<HTMLDialogElement>("#folderDialog").close();
@@ -2038,16 +2149,22 @@ function configureVideoPlayback(video: AppVideo) {
 }
 
 async function openVideo(videoId: string) {
-  if (state.video?.id !== videoId && chapterController.hasDraft()
-    && !window.confirm("小節編修尚未儲存，確定離開這部影片？")) {
-    showVideoInAddressBar(state.video?.id || "");
-    highlightLibraryVideo(state.video?.id);
-    return;
+  const previousVideoId = state.video?.id || "";
+  if (previousVideoId !== videoId && chapterController.hasDraft()) {
+    const pendingToken = state.videoOpenToken;
+    const accepted = await confirmWorkspaceAction(
+      "放棄小節編修？", "小節編修尚未儲存。切換影片會放棄這些變更。", "放棄並切換", true,
+    );
+    if (pendingToken !== state.videoOpenToken) return;
+    if (!accepted) {
+      showVideoInAddressBar(previousVideoId);
+      highlightLibraryVideo(previousVideoId);
+      return;
+    }
   }
   // One token per deliberate switch: a slow, older response must never drag the
   // page back to a video the viewer already left.
   const token = ++state.videoOpenToken;
-  const previousVideoId = state.video?.id || "";
   if (previousVideoId && previousVideoId !== videoId) playbackProgress.flush();
   // Stopping generation clears the panel first; the cancel call must not delay
   // the switch itself.
@@ -3376,9 +3493,13 @@ function renderTranscript() {
         if (!following) return;
         applyCueOperations([{ type: "merge", ids: [segment.id, following.id] }], "已合併下一段");
       }, Boolean(following));
-      cueAction("刪除本段", () => {
-        if (!window.confirm("刪除這一段字幕？會建立新修訂，舊版本仍保留。")) return;
-        applyCueOperations([{ type: "delete", id: segment.id }], "已刪除本段");
+      cueAction("刪除本段", async () => {
+        const video = state.video;
+        if (!video || !await confirmWorkspaceAction(
+          "刪除這段字幕？", "這個操作會建立新修訂，舊版本仍保留。", "刪除字幕", true,
+        )) return;
+        if (state.video?.id !== video.id || state.video.current_subtitle_revision !== video.current_subtitle_revision) return;
+        await applyCueOperations([{ type: "delete", id: segment.id }], "已刪除本段", video.id);
       });
       editor.append(sourceInput);
       if (translationInput) editor.append(translationInput);
@@ -4585,17 +4706,23 @@ function updateAskTimeBadge() {
   if (reset && reset.hidden !== disabled) reset.hidden = disabled;
 }
 
-async function updateVideo(values: AppVideoUpdate, successMessage: string = "已儲存") {
-  if (!state.video) return;
+async function updateVideo(values: AppVideoUpdate, successMessage = "已儲存", { inlineError = false } = {}) {
+  const videoId = state.video?.id;
+  if (!videoId) return;
   try {
-    const result = await request<AppVideoResponse>(`/api/videos/${state.video.id}`, {
+    const result = await request<AppVideoResponse>(`/api/videos/${videoId}`, {
       method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(values),
     });
-    state.video = { ...state.video, ...result.video };
-    renderVideoNav();
+    if (state.video?.id === videoId) {
+      state.video = { ...state.video, ...result.video };
+      renderVideoNav();
+    }
     if (successMessage) notify(successMessage);
     return result.video;
-  } catch (error: unknown) { notify((error as Error).message); throw error; }
+  } catch (error: unknown) {
+    if (!inlineError) notify((error as Error).message);
+    throw error;
+  }
 }
 
 const LEXICON_SOURCE_LIMIT = 120;
@@ -4885,13 +5012,14 @@ function subtitleJobActive() {
 async function splitLongCues() {
   if (!state.video) return notify("請先開啟影片");
   const videoId = state.video.id;
+  const revision = state.video.current_subtitle_revision ?? 0;
   const operations = [{ type: "split_long" }];
   try {
     const preview = await request<AppSubtitleBatchPreview>(`/api/videos/${videoId}/subtitles/preview`, {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         operations,
-        base_revision: state.video!.current_subtitle_revision ?? 0,
+        base_revision: revision,
       }),
     });
     if (state.video?.id !== videoId) return;
@@ -4907,7 +5035,8 @@ async function splitLongCues() {
     }
     const message = `要把 ${change.before} 段字幕切成 ${change.after} 段短句嗎？\n`
       + "會保留舊版本，可從「版本」對照或回復。";
-    if (!window.confirm(message)) return;
+    if (!await confirmWorkspaceAction("切成短句？", message, "切成短句")) return;
+    if (state.video?.id !== videoId || (state.video.current_subtitle_revision ?? 0) !== revision) return;
     const result = await applyCueOperations(operations, "已切成短句", videoId);
     if (result?.applied) markAutoSplitHandled(videoId);
   } catch (error: unknown) {
@@ -5445,9 +5574,11 @@ async function discardCorrectionDraft() {
   }
 }
 
-function closeCorrectionLexicon() {
+async function closeCorrectionLexicon() {
   if (state.correctionLexicon.dirty
-    && !window.confirm("轉錄校正詞庫有未儲存的變更，要放棄嗎？")) return;
+    && !await confirmWorkspaceAction(
+      "放棄詞庫變更？", "轉錄校正詞庫有未儲存的變更。", "放棄變更", true,
+    )) return;
   state.correctionLexicon.dirty = false;
   closeDialogById("#correctionLexiconDialog");
 }
@@ -5860,17 +5991,24 @@ async function submitCaptionOutput() {
 }
 
 async function startVideoProcessing() {
-  if (!state.video?.has_media) return notify("請先上傳影片");
+  const video = state.video;
+  if (!video?.has_media) return notify("請先上傳影片");
   if (!state.config.transcription_available) return notify(TRANSCRIPTION_KEY_HINT);
   if (!state.config.ai_available) return notify(AI_KEY_HINT);
-  if (activeSegments().length && !window.confirm("重新處理會以新的轉錄取代現有字幕，再翻譯並產生摘要與 AI 小節；人工小節編修會保留。要繼續嗎？")) return;
+  if (activeSegments().length && !await confirmWorkspaceAction(
+    "重新處理影片？",
+    "重新處理會以新的轉錄取代現有字幕，再翻譯並產生摘要與 AI 小節；人工小節編修會保留。",
+    "重新處理", true,
+  )) return;
+  if (state.video?.id !== video.id || state.video.current_subtitle_revision !== video.current_subtitle_revision) return;
   const selection = checkedLanguageSelection("video");
   if (!selection) return;
   try {
-    const result = await request<AppJobResponse>(`/api/videos/${state.video!.id}/process`, {
+    const result = await request<AppJobResponse>(`/api/videos/${video.id}/process`, {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ language_selection: selection }),
     });
+    if (state.video?.id !== video.id) return;
     state.currentJob = result.job;
     renderProcessingStatus(state.currentJob);
     notify("背景處理已開始；你可以離開頁面稍後回來查看");
@@ -6139,6 +6277,25 @@ function localiseShortcutModifiers() {
 }
 
 function wireEvents() {
+  const confirmDialog = $<HTMLDialogElement>("#workspaceConfirmDialog");
+  $("#workspaceConfirmCancel").addEventListener("click", () => settleWorkspaceConfirmation(false));
+  $("#workspaceConfirmProceed").addEventListener("click", () => settleWorkspaceConfirmation(true));
+  confirmDialog.addEventListener("cancel", (event) => {
+    event.preventDefault();
+    settleWorkspaceConfirmation(false);
+  });
+  confirmDialog.addEventListener("close", () => {
+    if (!confirmDialog.open) settleWorkspaceConfirmation(false);
+  });
+  $("#workspaceNameForm").addEventListener("submit", (event) => {
+    event.preventDefault();
+    void submitWorkspaceName();
+  });
+  $("#workspaceNameCancel").addEventListener("click", closeWorkspaceName);
+  $<HTMLDialogElement>("#workspaceNameDialog").addEventListener("cancel", (event) => {
+    event.preventDefault();
+    closeWorkspaceName();
+  });
   localiseShortcutModifiers();
   $<HTMLButtonElement>("#newVideoButton").addEventListener("click", () => showUrlImportDialog());
   $<HTMLButtonElement>("#emptyCreateButton").addEventListener("click", () => showUrlImportDialog());
@@ -6400,14 +6557,18 @@ function wireEvents() {
     if (event.key !== "Escape" || (event.target as HTMLElement).id === "questionInput") return;
     if (window.matchMedia("(max-width: 1180px)").matches) { event.preventDefault(); toggleAskAiPanel(false); }
   });
-  $<HTMLButtonElement>("#renameVideoButton").addEventListener("click", async () => {
-    if (!state.video) return;
-    const title = window.prompt("影片名稱", state.video.title);
-    if (!title?.trim() || title.trim() === state.video.title) return;
-    try {
-      await updateVideo({ title: title.trim() }, "影片名稱已更新");
-      renderVideoTitle();
-    } catch { /* The shared updater reports the error. */ }
+  $<HTMLButtonElement>("#renameVideoButton").addEventListener("click", () => {
+    const video = state.video;
+    if (!video) return;
+    openWorkspaceName({
+      title: "重新命名影片", label: "影片名稱", initialValue: video.title, maxLength: 240, submitLabel: "儲存名稱",
+      isCurrent: () => state.video?.id === video.id,
+      async save(title) {
+        if (title === video.title) return;
+        await updateVideo({ title }, "影片名稱已更新", { inlineError: true });
+        if (state.video?.id === video.id) renderVideoTitle();
+      },
+    });
   });
   $<HTMLSelectElement>("#moveVideoFolderSelect").addEventListener("change", async (event) => {
     if (!state.video || !(event.target as HTMLSelectElement).value || (event.target as HTMLSelectElement).value === state.video.folder_id) return;
@@ -6419,9 +6580,15 @@ function wireEvents() {
     } catch { (event.target as HTMLSelectElement).value = state.video!.folder_id!; }
   });
   $<HTMLButtonElement>("#refetchVideoButton").addEventListener("click", async () => {
-    if (!state.video?.source_url || !window.confirm("重新下載原始網址的影片？既有字幕與摘要會被清除。")) return;
+    const video = state.video;
+    if (!video?.source_url || !await confirmWorkspaceAction(
+      "重新取得影片？", "將從原始網址重新下載，並清除既有字幕與摘要。", "重新取得", true,
+    )) return;
+    if (state.video?.id !== video.id || state.video.source_url !== video.source_url
+      || state.video.current_subtitle_revision !== video.current_subtitle_revision) return;
     try {
-      const result = await request<AppVideoResponse>(`/api/videos/${state.video!.id}/refetch`, { method: "POST" });
+      const result = await request<AppVideoResponse>(`/api/videos/${video.id}/refetch`, { method: "POST" });
+      if (state.video?.id !== video.id) return;
       await refreshVideos(result.video.id, { saveProgress: false });
       notify("影片已重新取得");
     } catch (error: unknown) { notify((error as Error).message); }
@@ -6544,11 +6711,8 @@ function wireEvents() {
     saveCorrectionLexicon();
   });
   $<HTMLDialogElement>("#correctionLexiconDialog").addEventListener("cancel", (event) => {
-    if (state.correctionLexicon.dirty && !window.confirm("轉錄校正詞庫有未儲存的變更，要放棄嗎？")) {
-      event.preventDefault();
-    } else {
-      state.correctionLexicon.dirty = false;
-    }
+    event.preventDefault();
+    void closeCorrectionLexicon();
   });
   $<HTMLButtonElement>("#refreshJobsButton").addEventListener("click", () => refreshJobs());
   $<HTMLButtonElement>("#closeJobCenterButton").addEventListener("click", closeJobCenter);
@@ -6566,10 +6730,12 @@ function wireEvents() {
     if (name === folder.name) return $<HTMLDialogElement>("#folderDialog").close();
     updateFolder(folder.id, { name }, "資料夾名稱已更新");
   });
-  $<HTMLButtonElement>("#folderArchiveButton").addEventListener("click", () => {
+  $<HTMLButtonElement>("#folderArchiveButton").addEventListener("click", async () => {
     const folder = currentFolderDialogFolder();
     if (!folder) return folderDialogError("找不到這個資料夾。");
-    if (!window.confirm(`封存「${folder.name}」？資料夾中的影片會移到已封存清單。`)) return;
+    if (!await confirmWorkspaceAction(
+      `封存「${folder.name}」？`, "資料夾中的影片會移到已封存清單。", "封存資料夾",
+    ) || currentFolderDialogFolder()?.id !== folder.id) return;
     updateFolder(folder.id, { archived: true }, "資料夾已封存", () => {
       state.archived = true;
       state.currentFolderId = null;
@@ -6649,7 +6815,7 @@ function wireEvents() {
     if (button) revokeUserSession(button.dataset.revokeSession!);
   });
   $<HTMLButtonElement>("#logoutEverywhereButton").addEventListener("click", () => {
-    if (window.confirm("登出所有裝置？目前在其他瀏覽器開啟的 Vidora 也需要重新登入。")) signOut(true);
+    void signOut(true);
   });
   document.addEventListener("keydown", handleShortcuts);
   document.addEventListener("click", (event) => {
@@ -6708,9 +6874,13 @@ function wireEvents() {
     }
   });
   $<HTMLButtonElement>("#deleteVideoButton").addEventListener("click", async () => {
-    if (!state.video || !window.confirm(`要刪除「${state.video.title}」與它的字幕嗎？`)) return;
+    const video = state.video;
+    if (!video || !await confirmWorkspaceAction(
+      "刪除影片？", `將刪除「${video.title}」與它的字幕。`, "刪除影片", true,
+    ) || state.video?.id !== video.id) return;
     try {
-      await request(`/api/videos/${state.video.id}`, { method: "DELETE" });
+      await request(`/api/videos/${video.id}`, { method: "DELETE" });
+      if (state.video?.id !== video.id) return;
       state.video = null;
       chapterController.clear();
       await refreshVideos();
@@ -6885,8 +7055,10 @@ async function openSecurityDialog(opener: HTMLElement | null) {
 }
 
 async function revokeOtherSessions() {
-  if (!window.confirm("登出其他裝置？其他瀏覽器開啟的 Vidora 需要重新登入。")) return;
   const button = $<HTMLButtonElement>("#revokeOtherSessionsButton");
+  if (button.disabled || !await confirmWorkspaceAction(
+    "登出其他裝置？", "其他瀏覽器開啟的 Vidora 需要重新登入。", "登出其他裝置", true,
+  ) || button.disabled) return;
   button.disabled = true;
   try {
     const payload = await request<AppRevokeResult>("/api/user/sessions/revoke-others", { method: "POST" });
@@ -6899,7 +7071,9 @@ async function revokeOtherSessions() {
 }
 
 async function revokeUserSession(jti: string) {
-  if (!window.confirm("登出這個裝置？該裝置需要重新登入才能繼續使用。")) return;
+  if (!await confirmWorkspaceAction(
+    "登出這個裝置？", "該裝置需要重新登入才能繼續使用。", "登出裝置", true,
+  )) return;
   try {
     await request(`/api/user/sessions/${encodeURIComponent(jti)}`, { method: "DELETE" });
     notify("裝置已登出");
@@ -6909,12 +7083,30 @@ async function revokeUserSession(jti: string) {
   }
 }
 
+let signingOut = false;
+let skipLogoutUnloadPrompt = false;
+
 async function signOut(everywhere: boolean) {
+  if (signingOut) return;
+  signingOut = true;
   try {
+    const dirty = chapterController.hasDraft();
+    const label = everywhere ? "登出所有裝置" : "登出";
+    const message = [
+      everywhere ? "目前在其他瀏覽器開啟的 Vidora 也需要重新登入。" : "",
+      dirty ? "小節編修尚未儲存，登出會放棄這些變更。" : "",
+    ].filter(Boolean).join("\n");
+    if ((dirty || everywhere) && !await confirmWorkspaceAction(
+      `${label}？`, message, label, true,
+    )) return;
     await request(`/auth/logout${everywhere ? "?all=1" : ""}`, { method: "POST" });
+    skipLogoutUnloadPrompt = true;
     window.location.reload();
   } catch (error: unknown) {
+    skipLogoutUnloadPrompt = false;
     notify((error as Error).message);
+  } finally {
+    signingOut = false;
   }
 }
 
@@ -6941,6 +7133,10 @@ async function openVideoFromHash() {
 }
 
 window.addEventListener("beforeunload", (event) => {
+  if (skipLogoutUnloadPrompt) {
+    skipLogoutUnloadPrompt = false;
+    return;
+  }
   if (!chapterController.hasDraft()) return;
   event.preventDefault();
   event.returnValue = "";

@@ -179,6 +179,30 @@ describe("pages/WorkspacePage — boot order (app.ts:6784-6830)", () => {
     expect(calls).toContain(`/api/videos/${ID_C}`);
     expect(wrapper.get("#videoTitle").text()).toContain("影片 cccc");
   });
+
+  it("uses a workspace dialog for a dirty switch and restores the URL on Escape", async () => {
+    window.history.replaceState(null, "", `/workspace#video=${ID_A}`);
+    const wrapper = await mountPage();
+    const unguard = useLibraryStore().registerGuardProbe("test-draft", () => true);
+    const nativeConfirm = vi.spyOn(window, "confirm").mockImplementation(() => {
+      throw new Error("a workspace action opened a browser dialog");
+    });
+    window.history.replaceState(null, "", `/workspace#video=${ID_C}`);
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+    await flushPromises();
+
+    const confirmation = wrapper.get(".workspace-confirm-dialog");
+    expect(confirmation.attributes("aria-label")).toBe("放棄編輯變更？");
+    expect(confirmation.get("[data-dialog-autofocus]").element).toBe(document.activeElement);
+    await confirmation.trigger("keydown", { key: "Escape", bubbles: true });
+    await flushPromises();
+    expect(window.location.hash).toBe(`#video=${ID_A}`);
+    expect(useLibraryStore().currentVideo?.id).toBe(ID_A);
+    expect(useLibraryStore().guardActive()).toBe(true);
+    expect(calls).not.toContain(`/api/videos/${ID_C}`);
+    expect(nativeConfirm).not.toHaveBeenCalled();
+    unguard();
+  });
 });
 
 describe("pages/WorkspacePage — gate, fallback copy and navigation", () => {

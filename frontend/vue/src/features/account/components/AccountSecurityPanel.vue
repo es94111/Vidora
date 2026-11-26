@@ -16,6 +16,7 @@ import { computed, onBeforeUnmount, ref } from "vue";
 import BaseDialog from "../../../components/BaseDialog.vue";
 import { useToast } from "../../../composables/useToast";
 import { useTimezone } from "../../../composables/useTimezone";
+import { useWorkspaceConfirm } from "../../workspace/confirmation";
 import { createAccountApi, type AccountApi } from "../api";
 import { createAccountSecurity, type AccountSecurity } from "../security";
 import DeviceSessionsDialog from "./DeviceSessionsDialog.vue";
@@ -28,10 +29,12 @@ const props = defineProps<{
   onUnauthorized?: () => void;
   /** Post-logout step; defaults to the legacy page reload (app.ts:6740). */
   afterLogout?: () => void;
+  hasWorkspaceDraft?: () => boolean;
 }>();
 
 const toast = useToast();
 const time = useTimezone();
+const confirmAction = useWorkspaceConfirm();
 const open = ref(false);
 
 const security: AccountSecurity = createAccountSecurity({
@@ -41,7 +44,8 @@ const security: AccountSecurity = createAccountSecurity({
       props.onUnauthorized?.();
     },
   }),
-  confirm: (message: string) => window.confirm(message),
+  confirm: confirmAction,
+  hasWorkspaceDraft: props.hasWorkspaceDraft,
   afterLogout: () => (props.afterLogout ?? (() => window.location.reload()))(),
   notify: (message, isError) => toast.show(isError ? "error" : "success", message),
 });

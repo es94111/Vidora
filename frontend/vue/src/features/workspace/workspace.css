@@ -515,6 +515,26 @@
   gap: var(--sp-2);
 }
 
+.workspace-confirm-message {
+  margin: 0;
+  font-size: var(--fs-14);
+  line-height: 1.65;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.small-primary.workspace-danger-action {
+  border: 1px solid var(--danger-line);
+  background: var(--danger-bg);
+  color: var(--danger-text);
+}
+
+.small-primary.workspace-danger-action:hover {
+  border-color: var(--danger-hover-line);
+  background: var(--danger-hover-bg);
+  color: var(--danger-text);
+}
+
 .workspace-settings-section h3,
 .workspace-shortcut-list h3 {
   font-size: var(--fs-15);
@@ -590,6 +610,10 @@
 
   .workspace-dialog-actions > * {
     flex: 1 1 auto;
+  }
+
+  .workspace-confirm-dialog .workspace-dialog-actions > button {
+    min-height: 44px;
   }
 
   .workspace-shortcut-list dl > div {

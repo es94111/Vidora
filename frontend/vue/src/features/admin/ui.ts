@@ -10,48 +10,14 @@
  */
 import { inject, ref, shallowRef, type InjectionKey, type Ref, type ShallowRef } from "vue";
 import type { Component } from "vue";
+import type { ConfirmController } from "../../components/confirmation";
 import type { AdminApi } from "./api";
 import type { AdminClock } from "./format";
 import type { AdminDetailField } from "./detail";
 import type { AdminSectionId } from "./sections";
 
-export interface AdminConfirmRequest {
-  title: string;
-  message: string;
-  label: string;
-  destructive: boolean;
-}
-
-export interface AdminConfirmController {
-  request: Ref<AdminConfirmRequest | null>;
-  /** One pending verdict at a time (admin.ts:1042 askConfirm). */
-  confirm(title: string, message: string, label?: string, destructive?: boolean): Promise<boolean>;
-  settle(accepted: boolean): void;
-}
-
-export function createConfirmController(): AdminConfirmController {
-  const request: Ref<AdminConfirmRequest | null> = ref(null);
-  let pending: ((accepted: boolean) => void) | null = null;
-
-  function settle(accepted: boolean): void {
-    const resolve = pending;
-    pending = null;
-    request.value = null;
-    if (resolve) resolve(accepted);
-  }
-
-  return {
-    request,
-    confirm(title, message, label = "確認", destructive = true) {
-      if (pending) return Promise.resolve(false);
-      request.value = { title, message, label, destructive };
-      return new Promise<boolean>((resolve) => {
-        pending = resolve;
-      });
-    },
-    settle,
-  };
-}
+export { createConfirmController } from "../../components/confirmation";
+export type { ConfirmController as AdminConfirmController, ConfirmRequest as AdminConfirmRequest } from "../../components/confirmation";
 
 export interface AdminDetailRequest {
   title: string;
@@ -91,7 +57,7 @@ export function createDetailController(): AdminDetailController {
 export interface AdminUiBundle {
   api: AdminApi;
   clock: AdminClock;
-  confirm: AdminConfirmController;
+  confirm: ConfirmController;
   detail: AdminDetailController;
   navigate?: (section: AdminSectionId) => void;
 }

@@ -36,7 +36,8 @@ export interface ReprocessDeps {
   hasSegments: boolean;
   /** The video's saved 語音語言 picker state (app.ts:4932-4943 "video"). */
   language: LanguageSelectionInfo | null;
-  confirm: (message: string) => boolean;
+  confirm: (message: string) => boolean | Promise<boolean>;
+  isCurrent?: () => boolean;
   notify: (message: string, isError: boolean) => void;
   /** `POST /api/videos/{id}/process` (the captions store's startVideoProcessing). */
   start: (selection: { mode: string; ids: string[] }) => Promise<void>;
@@ -60,7 +61,8 @@ export async function runVideoProcessing(deps: ReprocessDeps): Promise<boolean> 
     deps.notify(REPROCESS_COPY.aiKeyHint, true);
     return false;
   }
-  if (deps.hasSegments && !deps.confirm(REPROCESS_COPY.confirm)) return false;
+  if (deps.hasSegments && !await deps.confirm(REPROCESS_COPY.confirm)) return false;
+  if (deps.isCurrent?.() === false) return false;
   // app.ts:5675 `checkedLanguageSelection("video")` — validate, tell why, stop.
   const selection = validateLanguageSelection(normaliseLanguageSelection(
     deps.language ?? { mode: "auto", ids: [], detected: null, detectedLabel: null, mismatch: false },

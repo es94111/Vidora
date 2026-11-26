@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import BaseDialog from "../../components/BaseDialog.vue";
 import { useLibraryStore } from "../../stores/library";
+import { useWorkspaceConfirm } from "../workspace/confirmation";
 import { createFeedbackClient, type ProblemReportReceipt } from "./client";
 
 const props = defineProps<{ open: boolean }>();
@@ -11,6 +12,7 @@ const emit = defineEmits<{
 }>();
 
 const library = useLibraryStore();
+const confirmAction = useWorkspaceConfirm();
 const description = ref("");
 const includeVideo = ref(false);
 const submitting = ref(false);
@@ -21,6 +23,7 @@ const canSubmit = computed(() => !submitting.value && description.value.trim().l
 let submissionSequence = 0;
 let activeSubmission = 0;
 let submissionController: AbortController | null = null;
+let openGeneration = 0;
 
 function clearDraft(): void {
   description.value = "";
@@ -30,6 +33,7 @@ function clearDraft(): void {
 }
 
 watch(() => props.open, (open) => {
+  openGeneration += 1;
   if (open) {
     error.value = "";
     success.value = "";
@@ -42,10 +46,14 @@ watch(() => props.open, (open) => {
   }
 });
 
-function requestClose(reason: "esc" | "backdrop" | "button"): void {
+async function requestClose(reason: "esc" | "backdrop" | "button"): Promise<void> {
   if (submitting.value) return;
+  const generation = openGeneration;
   if ((description.value.trim() || includeVideo.value) && !success.value
-    && !window.confirm("放棄尚未送出的問題回報？")) return;
+    && !await confirmAction("這份問題回報還沒送出。", {
+      title: "放棄問題回報？", label: "放棄回報", destructive: true,
+    })) return;
+  if (!props.open || generation !== openGeneration || submitting.value) return;
   clearDraft();
   emit("request-close", reason);
 }
@@ -88,6 +96,7 @@ async function submit(): Promise<void> {
 }
 
 onBeforeUnmount(() => {
+  openGeneration += 1;
   submissionSequence += 1;
   activeSubmission = 0;
   submissionController?.abort();

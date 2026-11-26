@@ -99,7 +99,8 @@ describe("revocation keeps the current session (A08)", () => {
     });
     await h.security.loadSessions();
     await h.security.revokeOthers();
-    expect(h.confirm).toHaveBeenCalledWith("登出其他裝置？其他瀏覽器開啟的 Vidora 需要重新登入。");
+    expect(h.confirm).toHaveBeenCalledWith("其他瀏覽器開啟的 Vidora 需要重新登入。",
+      expect.objectContaining({ label: "登出其他裝置" }));
     const posts = h.calls.filter((call) => call.path === "/api/user/sessions/revoke-others");
     expect(posts).toHaveLength(1);
     expect(posts[0].request.method).toBe("POST");
@@ -122,8 +123,10 @@ describe("revocation keeps the current session (A08)", () => {
       "/api/user/sessions": () => ({ status: 200, body: SESSIONS }),
       "/api/user/sessions/jti-other": () => ({ status: 200, body: null }),
     });
+    await h.security.loadSessions();
     await h.security.revokeOne("jti-other");
-    expect(h.confirm).toHaveBeenCalledWith("登出這個裝置？該裝置需要重新登入才能繼續使用。");
+    expect(h.confirm).toHaveBeenCalledWith("該裝置需要重新登入才能繼續使用。",
+      expect.objectContaining({ label: "登出裝置" }));
     const deletes = h.calls.filter((call) => call.request.method === "DELETE");
     expect(deletes).toHaveLength(1);
     expect(deletes[0].path).toBe("/api/user/sessions/jti-other");
@@ -148,7 +151,8 @@ describe("logout (A09)", () => {
     });
     await h.security.loadAll();
     await h.security.logout(true);
-    expect(h.confirm).toHaveBeenCalledWith("登出所有裝置？目前在其他瀏覽器開啟的 Vidora 也需要重新登入。");
+    expect(h.confirm).toHaveBeenCalledWith("目前在其他瀏覽器開啟的 Vidora 也需要重新登入。",
+      expect.objectContaining({ label: "登出所有裝置" }));
     expect(h.calls.some((call) => call.path === "/auth/logout?all=1")).toBe(true); // everywhere adds ?all=1
     expect(h.security.sessions.value).toHaveLength(0); // A09: cleared, not repainted
     expect(h.security.activity.value).toHaveLength(0);

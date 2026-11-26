@@ -20,6 +20,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useToast } from "../../composables/useToast";
 import { useCaptionsStore } from "../../stores/captions";
 import { useLibraryStore } from "../../stores/library";
+import { useWorkspaceConfirm } from "../workspace/confirmation";
 import type { GlossaryTermInfo, LanguageInfo, LexiconEntryInfo } from "../../api/types";
 import SaveConflictBar from "./SaveConflictBar.vue";
 import { describeSaveFailure, failureMessage, LEXICON_CONFLICT_MESSAGE, type SaveFailureView } from "./conflict";
@@ -57,6 +58,7 @@ import {
 const captions = useCaptionsStore();
 const library = useLibraryStore();
 const toast = useToast();
+const confirmAction = useWorkspaceConfirm();
 
 /* ── 影片術語 (app.ts:3383-3419) ─────────────────────────────────────── */
 
@@ -302,8 +304,11 @@ async function reloadBase(kind: "lexicon" | "correction"): Promise<void> {
 
 /** 明確的「放棄變更」動作：逐域確認文案，確認後才清草稿 (E08/X12). */
 async function discardAndReload(kind: "lexicon" | "correction"): Promise<void> {
-  const prompt = kind === "lexicon" ? LEXICON_COPY.dirtyConfirm : CORRECTION_COPY.dirtyConfirm;
-  if (!window.confirm(prompt)) return;
+  const videoId = captions.videoId;
+  const message = kind === "lexicon" ? LEXICON_COPY.dirtyConfirm : CORRECTION_COPY.dirtyConfirm;
+  if (!await confirmAction(message, {
+    title: "放棄詞庫變更？", label: "放棄變更", destructive: true,
+  }) || captions.videoId !== videoId || busy.value) return;
   if (kind === "lexicon") {
     captions.lexiconDirty = false;
     await loadLexicon();

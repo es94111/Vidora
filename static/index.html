@@ -624,6 +624,29 @@
     </form>
   </dialog>
 
+  <dialog class="app-dialog workspace-action-dialog" id="workspaceConfirmDialog" aria-labelledby="workspaceConfirmTitle" aria-describedby="workspaceConfirmMessage">
+    <div class="reading-dialog-header"><h2 id="workspaceConfirmTitle">確認操作</h2></div>
+    <p class="workspace-confirm-message" id="workspaceConfirmMessage"></p>
+    <div class="folder-dialog-actions">
+      <button class="outline-button" id="workspaceConfirmCancel" type="button" autofocus>取消</button>
+      <button class="small-primary" id="workspaceConfirmProceed" type="button">確認</button>
+    </div>
+  </dialog>
+
+  <dialog class="app-dialog workspace-action-dialog" id="workspaceNameDialog" aria-labelledby="workspaceNameTitle">
+    <div class="reading-dialog-header"><h2 id="workspaceNameTitle">名稱</h2></div>
+    <form class="folder-dialog-form" id="workspaceNameForm" novalidate>
+      <label class="folder-dialog-field" for="workspaceNameInput"><span id="workspaceNameLabel">名稱</span>
+        <input id="workspaceNameInput" type="text" autocomplete="off" autofocus>
+      </label>
+      <p class="folder-dialog-error" id="workspaceNameError" role="alert" hidden></p>
+      <div class="folder-dialog-actions">
+        <button class="outline-button" id="workspaceNameCancel" type="button">取消</button>
+        <button class="small-primary" id="workspaceNameSubmit" type="submit">儲存名稱</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog class="app-dialog job-dialog" id="jobCenterDialog" aria-labelledby="jobCenterTitle">
     <div class="reading-dialog-header">
       <div><h2 id="jobCenterTitle">處理工作</h2><p>匯入、轉錄、翻譯、摘要、小節與輸出的執行狀態</p></div>

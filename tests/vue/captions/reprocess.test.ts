@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { WORKSPACE_CONFIRM, type WorkspaceConfirm } from "@/features/workspace/confirmation";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { createPinia, type Pinia } from "pinia";
 import "../../../frontend/src/captions";
@@ -170,7 +171,8 @@ describe("features/captions/reprocess — 守衛與確認（app.ts:5670-5676 逐
 });
 
 describe("features/captions/SubtitleEditor — 「重新執行」呼叫點與確認", () => {
-  async function mountEditor(language: Record<string, unknown> = { mode: "auto", ids: [] }): Promise<VueWrapper> {
+  async function mountEditor(confirm: WorkspaceConfirm = () => false): Promise<VueWrapper> {
+    const language = { mode: "auto", ids: [] };
     const fake = fakeClient({ onRequest: (entry) => requests.push(entry) });
     const store = useCaptionsStore(pinia);
     store.setClient(fake.client);
@@ -180,7 +182,7 @@ describe("features/captions/SubtitleEditor — 「重新執行」呼叫點與確
     useSessionStore().capabilities = CONFIG_OK;
     const wrapper = mount(SubtitleEditor, {
       attachTo: document.body,
-      global: { plugins: [pinia], stubs: { teleport: true } },
+      global: { plugins: [pinia], stubs: { teleport: true }, provide: { [WORKSPACE_CONFIRM]: confirm } },
     });
     await flushPromises();
     return wrapper;
@@ -188,11 +190,10 @@ describe("features/captions/SubtitleEditor — 「重新執行」呼叫點與確
 
   it("the entry confirms with the verbatim copy and posts /process with language_selection", async () => {
     const confirms: string[] = [];
-    vi.spyOn(window, "confirm").mockImplementation((message?: string) => {
-      confirms.push(message ?? "");
+    const wrapper = await mountEditor(async (message) => {
+      confirms.push(message);
       return true;
     });
-    const wrapper = await mountEditor();
 
     const button = wrapper.get("[data-testid='reprocess-video-button']");
     expect(button.text()).toBe(REPROCESS_COPY.button);
@@ -214,8 +215,7 @@ describe("features/captions/SubtitleEditor — 「重新執行」呼叫點與確
   });
 
   it("cancelling the confirm never calls the endpoint", async () => {
-    vi.spyOn(window, "confirm").mockImplementation(() => false);
-    const wrapper = await mountEditor();
+    const wrapper = await mountEditor(async () => false);
 
     await wrapper.get("[data-testid='reprocess-video-button']").trigger("click");
     await flushPromises();

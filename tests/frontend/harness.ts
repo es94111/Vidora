@@ -1024,7 +1024,7 @@ function jsonPayloadFor(url: string, method = "GET", body = ""): HarnessJsonPayl
 }
 
 const windowStub = {
-  location: { hash: "", pathname: "/workspace", search: "" },
+  location: { hash: "", pathname: "/workspace", search: "", reload() {} },
   history: {
     calls: [],
     replaceState(this: HarnessHistoryStub, _data: object | null, _title: string | null, url?: string | null) {
@@ -1043,8 +1043,8 @@ const windowStub = {
     setItem(key: string, value: string) { this.store.set(key, String(value)); },
     removeItem(key: string) { this.store.delete(key); },
   },
-  confirm: () => true,
-  prompt: () => null,
+  confirm: () => { throw new Error("workspace must use an in-page confirmation"); },
+  prompt: () => { throw new Error("workspace must use an in-page name form"); },
   requestAnimationFrame: (callback: HarnessTimerStub) => setTimeout(callback, 0),
 };
 
@@ -4037,5 +4037,82 @@ assert.deepEqual(
   `a 409 offset must resume from the server position: ${JSON.stringify(chunkUploads)}`,
 );
 assert.equal(evaluate("state.uploadSession"), null, "a resumed upload must also release its session");
+
+// Workspace confirmations gate the request and keep the native unload guard
+// available for closing the tab. An accepted logout consumes it once.
+await context.openVideo(VIDEOS[0].id);
+await flush();
+const dialogWrites: { method: string; path: string }[] = [];
+let rejectFolderName = true;
+let reloads = 0;
+const unloadPrevented = () => {
+  let prevented = false;
+  for (const handler of listeners.get("window:beforeunload") ?? []) {
+    handler({ preventDefault() { prevented = true; } });
+  }
+  return prevented;
+};
+windowStub.location.reload = () => {
+  reloads += 1;
+  assert.equal(unloadPrevented(), false, "logout must not ask a second question during reload");
+};
+sandbox.fetch = async (url, options = {}) => {
+  const path = String(url);
+  const method = options.method || "GET";
+  if (method !== "GET") dialogWrites.push({ method, path });
+  if (path === "/api/folders" && method === "POST") {
+    return rejectFolderName
+      ? { ...fakeResponse({ error: "名稱重複" }), ok: false, status: 409 }
+      : fakeResponse({ folder: FOLDER });
+  }
+  if (path === `/api/videos/${VIDEOS[0].id}` && method === "PUT") {
+    return fakeResponse({ video: { ...VIDEOS[0], title: "更新名稱" } });
+  }
+  return fakeResponse(jsonPayloadFor(path, method, options.body || ""));
+};
+
+byId("newFolderButton").dispatch("click");
+assert.equal(byId("workspaceNameDialog").open, true);
+byId("workspaceNameInput").value = "驗收資料夾";
+byId("workspaceNameForm").dispatch("submit", { preventDefault() {} });
+await flush(20);
+assert.equal(byId("workspaceNameDialog").open, true);
+assert.equal(byId("workspaceNameError").hidden, false);
+assert.equal(byId("workspaceNameInput").value, "驗收資料夾");
+rejectFolderName = false;
+byId("workspaceNameForm").dispatch("submit", { preventDefault() {} });
+byId("workspaceNameForm").dispatch("submit", { preventDefault() {} });
+await flush(30);
+assert.equal(dialogWrites.filter(({ path }) => path === "/api/folders").length, 2);
+assert.equal(byId("workspaceNameDialog").open, false);
+
+await context.openVideo(VIDEOS[0].id);
+byId("renameVideoButton").dispatch("click");
+assert.equal(byId("workspaceNameInput").value, VIDEOS[0].title);
+byId("workspaceNameInput").value = "更新名稱";
+byId("workspaceNameForm").dispatch("submit", { preventDefault() {} });
+await flush(20);
+assert.equal(evaluate("state.video.title"), "更新名稱");
+byId("deleteVideoButton").dispatch("click");
+assert.equal(byId("workspaceConfirmDialog").open, true);
+byId("workspaceConfirmDialog").dispatch("cancel", { preventDefault() {} });
+await flush();
+assert.equal(dialogWrites.some(({ method }) => method === "DELETE"), false);
+assert.equal(evaluate("state.video.title"), "更新名稱");
+
+evaluate("chapterController.hasDraft = () => true");
+assert.equal(unloadPrevented(), true, "manually leaving a dirty tab keeps its protection");
+byId("logoutEverywhereButton").dispatch("click");
+byId("workspaceConfirmCancel").dispatch("click");
+await flush();
+assert.equal(dialogWrites.some(({ path }) => path.startsWith("/auth/logout")), false);
+byId("logoutEverywhereButton").dispatch("click");
+byId("workspaceConfirmProceed").dispatch("click");
+byId("workspaceConfirmProceed").dispatch("click");
+await flush(20);
+assert.deepEqual(dialogWrites.filter(({ path }) => path.startsWith("/auth/logout")),
+  [{ path: "/auth/logout?all=1", method: "POST" }]);
+assert.equal(reloads, 1);
+assert.equal(unloadPrevented(), true, "only the accepted logout reload gets the one-shot exception");
 
 process.stdout.write("FRONTEND_HARNESS_OK\n");

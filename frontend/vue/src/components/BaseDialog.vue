@@ -26,6 +26,7 @@ const props = withDefaults(defineProps<{
   open: boolean;
   /** Accessible name; also rendered as the default title text. */
   label?: string;
+  describedBy?: string;
   /** Optional layout class on the teleported panel. */
   panelClass?: string;
   /** Teleport target selector (G19). */
@@ -223,6 +224,7 @@ watch(() => props.to, async () => {
         role="dialog"
         aria-modal="true"
         :aria-label="label || undefined"
+        :aria-describedby="describedBy"
         tabindex="-1"
       >
         <header class="vidora-dialog-header">

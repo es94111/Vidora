@@ -64,6 +64,7 @@ import ShareManagerDialog from "../sharing/ShareManagerDialog.vue";
 import RenameVideoDialog from "./RenameVideoDialog.vue";
 import WorkspaceAppearanceDialog from "./WorkspaceAppearanceDialog.vue";
 import WorkspaceShortcutsDialog from "./WorkspaceShortcutsDialog.vue";
+import { WORKSPACE_LOGOUT_DRAFT_WARNING, useWorkspaceConfirm } from "./confirmation";
 import {
   ASSISTANT_WIDTH_MAX,
   ASSISTANT_WIDTH_MIN,
@@ -91,6 +92,7 @@ const props = defineProps({
   loadEngine: { type: Function as PropType<(() => Promise<void>) | null>, default: null },
   /** Update-notice seam forwarded to the stage panel's PlayerShell (X15). */
   updateNotice: { type: Object as PropType<UnavailableNoticer | null>, default: null },
+  afterLogout: { type: Function as PropType<() => void>, default: () => window.location.reload() },
 });
 
 const store = useLibraryStore();
@@ -99,6 +101,7 @@ const captions = useCaptionsStore();
 const jobs = useJobsStore();
 const upload = useUploadStore();
 const toast = useToast();
+const confirmAction = useWorkspaceConfirm();
 useLibraryNotifier();
 
 /* ── panel hosts (features/workspace/panels.ts) ───────────────────────── */
@@ -157,13 +160,15 @@ function isDraftGuarded(value: unknown): value is DraftGuardedPanel {
 
 const toolPanelRef = ref<unknown>(null);
 
-function openTool(panel: WorkspacePanelDescriptor): void {
+async function changeTool(panel: WorkspacePanelDescriptor | null): Promise<void> {
   if (activeTool.value === panel) return;
   // E05/X12: switching tools replaces the mounted editor — a dirty inline
   // draft would die with the unmount, so the same guard as closeTool applies.
   const instance: unknown = toolPanelRef.value;
   if (isDraftGuarded(instance) && instance.isDirty()) {
-    if (!window.confirm("編輯內容尚未儲存，要放棄變更嗎？")) return;
+    if (!await confirmAction("編輯內容尚未儲存。", {
+      title: "放棄編輯變更？", label: "放棄變更", destructive: true,
+    }) || toolPanelRef.value !== instance) return;
     instance.discardDraft();
   }
   activeTool.value = panel;
@@ -188,7 +193,7 @@ function openPanelById(id: string, fromMoreMenu = false): void {
     return;
   }
   const panel = getWorkspacePanel(id);
-  if (panel) openTool(panel);
+  if (panel) void changeTool(panel);
 }
 
 function closeAskPanel(): void {
@@ -239,13 +244,8 @@ function onAskPanelKeydown(event: KeyboardEvent): void {
 }
 
 /** E05: closing a dirty editor asks first and clears only on confirmation. */
-function closeTool(): void {
-  const instance: unknown = toolPanelRef.value;
-  if (isDraftGuarded(instance) && instance.isDirty()) {
-    if (!window.confirm("編輯內容尚未儲存，要放棄變更嗎？")) return;
-    instance.discardDraft();
-  }
-  activeTool.value = null;
+function closeTool(): Promise<void> {
+  return changeTool(null);
 }
 
 /* ── L09 cleanup seam: the stage panel releases the old media source ──── */
@@ -811,14 +811,22 @@ const sessionEmail = computed(() => session.info?.email ?? "");
 const sessionVisible = computed(() => session.info?.authEnabled === true);
 const adminVisible = computed(() => session.isAuthenticated && session.info?.adminRole === true);
 
+let signingOut = false;
+
 async function logout(): Promise<void> {
-  // E05: logout with editor drafts asks first; only confirmation discards.
-  if (store.guardActive() && !window.confirm("編修草稿尚未儲存，要放棄草稿並登出嗎？")) return;
+  if (signingOut) return;
+  signingOut = true;
   try {
+    if (store.guardActive() && !await confirmAction(
+      WORKSPACE_LOGOUT_DRAFT_WARNING,
+      { title: "離開工作區並登出？", label: "登出", destructive: true },
+    )) return;
     await createWorkspaceClient().logout(false);
-    window.location.reload();
+    props.afterLogout();
   } catch (cause) {
     toast.show("error", libraryErrorMessage(cause));
+  } finally {
+    signingOut = false;
   }
 }
 </script>
@@ -922,7 +930,7 @@ async function logout(): Promise<void> {
             <span id="sessionEmail" class="session-email">{{ sessionEmail }}</span>
           </span>
           <nav class="session-actions" aria-label="帳號選項">
-            <AccountSecurityPanel />
+            <AccountSecurityPanel :after-logout="props.afterLogout" :has-workspace-draft="store.guardActive" />
             <AskPromptReviewEntry />
             <a class="session-action" href="/history" title="查看觀看紀錄">
               <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-clock"/></svg><span>觀看紀錄</span>

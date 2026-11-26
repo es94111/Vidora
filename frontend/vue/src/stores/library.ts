@@ -42,6 +42,7 @@ import { formatDuration, formatFileSize } from "../core/format";
 import { playbackCompleted } from "../core/state";
 import { parseJsonValue, safeGet, safeSet, windowStorage, type KeyValueStore } from "../core/storage";
 import { isRecord, readBoolean } from "../core/validate";
+import type { WorkspaceConfirm } from "../features/workspace/confirmation";
 import "../../../src/playback-progress";
 
 /** Legacy key + payload shape (app.ts:4410-4433). Whitelisted preference only. */
@@ -163,7 +164,7 @@ export const useLibraryStore = defineStore("library", () => {
   let openAbort: AbortController | null = null;
   let searchTimer: ReturnType<typeof setTimeout> | undefined;
   let client: WorkspaceLibraryClient | null = null;
-  let confirmFn: (message: string) => boolean = (message) => window.confirm(message);
+  let confirmFn: WorkspaceConfirm = () => false;
   let storage: KeyValueStore | null | undefined;
   const playbackProgress = window.VidoraPlaybackProgress.createWriter(({ videoId, mediaKey }, position) => {
     const video = currentVideo.value;
@@ -205,9 +206,9 @@ export const useLibraryStore = defineStore("library", () => {
     ]);
   }
 
-  /** Test seam for the L09 protect dialogs (defaults to window.confirm). */
-  function setConfirm(next: (message: string) => boolean): void {
-    confirmFn = next;
+  /** The workspace supplies its dialog controller for the L09 protect flows. */
+  function setConfirm(next: WorkspaceConfirm | null): void {
+    confirmFn = next ?? (() => false);
   }
 
   function localStore(): KeyValueStore | null {
@@ -371,10 +372,16 @@ export const useLibraryStore = defineStore("library", () => {
   async function openVideo(videoId: string): Promise<void> {
     const previousVideoId = currentVideo.value?.id ?? "";
     // app.ts:2007-2012: only a different video with unsaved editor work asks.
-    if (previousVideoId !== videoId && guardActive() && !confirmFn(LIBRARY_COPY.draftLeaveConfirm)) {
-      // Declined: the address bar returns to the video that stayed open.
-      showVideoInAddressBar(previousVideoId);
-      return;
+    if (previousVideoId !== videoId && guardActive()) {
+      const pendingGeneration = openGeneration;
+      const accepted = await confirmFn(LIBRARY_COPY.draftLeaveConfirm, {
+        title: "放棄編輯變更？", label: "放棄並切換", destructive: true,
+      });
+      if (pendingGeneration !== openGeneration || (currentVideo.value?.id ?? "") !== previousVideoId) return;
+      if (!accepted) {
+        showVideoInAddressBar(previousVideoId);
+        return;
+      }
     }
     // One token per deliberate switch: a slow, older response must never drag
     // the page back to a video the viewer already left (app.ts:2013-2014).
@@ -534,7 +541,11 @@ export const useLibraryStore = defineStore("library", () => {
     if (!trimmed) return;
     const folder = await api().createFolder(trimmed);
     currentFolderId.value = folder.id;
-    await runRefresh();
+    try {
+      await runRefresh();
+    } catch (cause) {
+      if (!isCancelled(cause)) lastError.value = libraryErrorMessage(cause);
+    }
     lastNotice.value = LIBRARY_COPY.folderCreated;
   }
 
@@ -548,13 +559,16 @@ export const useLibraryStore = defineStore("library", () => {
     lastNotice.value = LIBRARY_COPY.folderNameUpdated;
   }
 
-  async function archiveFolder(folder: FolderListItem): Promise<void> {
-    if (!confirmFn(LIBRARY_COPY.archiveFolderConfirm(folder.name))) return;
+  async function archiveFolder(folder: FolderListItem, isCurrent?: () => boolean): Promise<boolean> {
+    if (!await confirmFn(LIBRARY_COPY.archiveFolderConfirm(folder.name), {
+      title: "封存資料夾？", label: "封存資料夾",
+    }) || isCurrent?.() === false) return false;
     await api().updateFolder(folder.id, { archived: true });
     archived.value = true;
     currentFolderId.value = null;
     await runRefresh();
     lastNotice.value = LIBRARY_COPY.folderArchived;
+    return true;
   }
 
   async function restoreFolder(folder: FolderListItem): Promise<void> {
@@ -567,13 +581,16 @@ export const useLibraryStore = defineStore("library", () => {
   }
 
   /** app.ts:1508-1520 deleteFolder (permanent, archived folders only). */
-  async function deleteFolder(folder: FolderListItem): Promise<void> {
+  async function deleteFolder(folder: FolderListItem, isCurrent?: () => boolean): Promise<boolean> {
     const scope = folderScopeText(folder);
-    if (!confirmFn(LIBRARY_COPY.deleteFolderConfirm(folder.name, scope))) return;
+    if (!await confirmFn(LIBRARY_COPY.deleteFolderConfirm(folder.name, scope), {
+      title: "永久刪除資料夾？", label: "永久刪除", destructive: true,
+    }) || isCurrent?.() === false) return false;
     const result: FolderDeleteResultInfo = await api().deleteFolder(folder.id);
     if (currentFolderId.value === folder.id) currentFolderId.value = null;
     await runRefresh();
     lastNotice.value = LIBRARY_COPY.folderDeleted(result.name, result.videoCount);
+    return true;
   }
 
   function takeNotice(): string {
@@ -721,11 +738,18 @@ export const useLibraryStore = defineStore("library", () => {
   async function deleteCurrentVideo(options: ProtectOptions = {}): Promise<void> {
     const video = currentVideo.value;
     if (!video) return;
+    const generation = openGeneration;
     if (guardActive()) {
-      if (!confirmFn(LIBRARY_COPY.draftDeleteConfirm)) return;
+      if (!await confirmFn(LIBRARY_COPY.draftDeleteConfirm, {
+        title: "放棄編修草稿？", label: "放棄變更", destructive: true,
+      })) return;
     }
-    if (!confirmFn(LIBRARY_COPY.deleteVideoConfirm(video.title))) return;
+    if (generation !== openGeneration || currentVideo.value?.id !== video.id) return;
+    if (!await confirmFn(LIBRARY_COPY.deleteVideoConfirm(video.title), {
+      title: "刪除影片？", label: "刪除影片", destructive: true,
+    }) || generation !== openGeneration || currentVideo.value?.id !== video.id) return;
     await api().deleteVideo(video.id);
+    if (generation !== openGeneration || currentVideo.value?.id !== video.id) return;
     // Success: release the old media before anything reloads (L09).
     options.beforeReload?.();
     currentVideo.value = null;
@@ -738,11 +762,19 @@ export const useLibraryStore = defineStore("library", () => {
   async function refetchCurrentVideo(options: ProtectOptions = {}): Promise<void> {
     const video = currentVideo.value;
     if (!video || !video.sourceUrl) return;
+    const generation = openGeneration;
     if (guardActive()) {
-      if (!confirmFn(LIBRARY_COPY.draftReplaceConfirm)) return;
+      if (!await confirmFn(LIBRARY_COPY.draftReplaceConfirm, {
+        title: "放棄編修草稿？", label: "放棄變更", destructive: true,
+      })) return;
     }
-    if (!confirmFn(LIBRARY_COPY.refetchConfirm)) return;
+    if (generation !== openGeneration || currentVideo.value?.id !== video.id) return;
+    if (!await confirmFn(LIBRARY_COPY.refetchConfirm, {
+      title: "重新取得影片？", label: "重新取得", destructive: true,
+    }) || generation !== openGeneration || currentVideo.value?.id !== video.id
+      || currentVideo.value.sourceUrl !== video.sourceUrl) return;
     const result = await api().refetchVideo(video.id);
+    if (generation !== openGeneration || currentVideo.value?.id !== video.id) return;
     // Success: the old source is released before the replacement loads (L09).
     options.beforeReload?.();
     await runRefresh(result.id, { saveProgress: false });

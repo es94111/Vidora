@@ -38,6 +38,7 @@ import {
 import { describeSaveFailure, failureMessage, type SaveFailureView } from "./conflict";
 import { REPROCESS_COPY, runVideoProcessing } from "./reprocess";
 import { useJobsStore } from "../../stores/jobs";
+import { useWorkspaceConfirm } from "../workspace/confirmation";
 import {
   CUE_DELETE_CONFIRM,
   canSplitCue,
@@ -57,6 +58,7 @@ const library = useLibraryStore();
 const session = useSessionStore();
 const jobs = useJobsStore();
 const toast = useToast();
+const confirmAction = useWorkspaceConfirm();
 
 /* ── search (legacy debounced(renderTranscript, 200)) ─────────────────── */
 
@@ -213,10 +215,14 @@ function mergeSegmentWith(segment: SubtitleSegmentInfo, direction: "previous" | 
   void applyCueOperations([operation], direction === "previous" ? "已合併上一段" : "已合併下一段");
 }
 
-function deleteSegment(segment: SubtitleSegmentInfo): void {
-  // app.ts:3231 — confirm first; the old revisions stay reachable.
-  if (!window.confirm(CUE_DELETE_CONFIRM)) return;
-  void applyCueOperations([deleteCueOperation(segment.id)], "已刪除本段");
+async function deleteSegment(segment: SubtitleSegmentInfo): Promise<void> {
+  const videoId = captions.videoId;
+  const revision = captions.baseRevision;
+  if (!await confirmAction(CUE_DELETE_CONFIRM, {
+    title: "刪除這段字幕？", label: "刪除字幕", destructive: true,
+  })) return;
+  if (captions.videoId !== videoId || captions.baseRevision !== revision) return;
+  await applyCueOperations([deleteCueOperation(segment.id)], "已刪除本段");
 }
 
 /** app.ts:4598-4638 `applyCueOperations` — one revision per call (E04). */
@@ -388,7 +394,9 @@ const fileInput = ref<HTMLInputElement | null>(null);
 function splitLong(): void {
   void (async () => {
     try {
-      await captions.runSplitLong((message) => window.confirm(message));
+      await captions.runSplitLong((message) => confirmAction(message, {
+        title: "切成短句？", label: "切成短句",
+      }));
     } catch (cause) {
       toast.show("error", failureMessage(cause));
     }
@@ -530,19 +538,32 @@ const reprocessTitle = computed(() => {
 });
 
 /** app.ts:5670-5683 `startVideoProcessing` through the shared flow module. */
-function reprocessAll(): void {
-  void runVideoProcessing({
-    hasMedia: Boolean(library.currentVideo?.hasMedia),
-    transcriptionAvailable: Boolean(session.capabilities?.transcriptionAvailable),
-    aiAvailable: Boolean(session.capabilities?.aiAvailable),
-    hasSegments: segments.value.length > 0,
-    language: captions.language ?? null,
-    confirm: (message) => window.confirm(message),
-    notify: (message, isError) => toast.show(isError ? "error" : "success", message),
-    start: async (selection) => {
-      await captions.startVideoProcessing(selection);
-    },
-  });
+let reprocessing = false;
+
+async function reprocessAll(): Promise<void> {
+  if (reprocessing) return;
+  const videoId = captions.videoId;
+  const revision = captions.baseRevision;
+  reprocessing = true;
+  try {
+    await runVideoProcessing({
+      hasMedia: Boolean(library.currentVideo?.hasMedia),
+      transcriptionAvailable: Boolean(session.capabilities?.transcriptionAvailable),
+      aiAvailable: Boolean(session.capabilities?.aiAvailable),
+      hasSegments: segments.value.length > 0,
+      language: captions.language ?? null,
+      confirm: (message) => confirmAction(message, {
+        title: "重新處理影片？", label: "重新處理", destructive: true,
+      }),
+      isCurrent: () => captions.videoId === videoId && captions.baseRevision === revision,
+      notify: (message, isError) => toast.show(isError ? "error" : "success", message),
+      start: async (selection) => {
+        await captions.startVideoProcessing(selection);
+      },
+    });
+  } finally {
+    reprocessing = false;
+  }
 }
 
 /* ── 409 recovery (X12/E02) ───────────────────────────────────────────── */

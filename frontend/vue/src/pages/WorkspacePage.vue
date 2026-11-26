@@ -21,11 +21,14 @@
  *
  * X14: this page loads only Vue components — never the legacy app.js.
  */
-import { onBeforeUnmount, onMounted, ref } from "vue";
+import { onBeforeUnmount, onMounted, provide, ref } from "vue";
 import ThemeToggle from "../components/ThemeToggle.vue";
 import BaseToast from "../components/BaseToast.vue";
 import UpdateNoticeBanner from "../components/UpdateNoticeBanner.vue";
 import WorkspaceShell from "../features/workspace/WorkspaceShell.vue";
+import WorkspaceConfirmDialog from "../features/workspace/WorkspaceConfirmDialog.vue";
+import { WORKSPACE_CONFIRM, type WorkspaceConfirm } from "../features/workspace/confirmation";
+import { createConfirmController } from "../components/confirmation";
 import { useLibraryStore, libraryErrorMessage } from "../stores/library";
 import { useSessionStore } from "../stores/session";
 import { useToast } from "../composables/useToast";
@@ -37,6 +40,11 @@ import { createUpdateNoticeService, type UpdateNoticeService } from "../composab
 const session = useSessionStore();
 const library = useLibraryStore();
 const toast = useToast();
+const confirmation = createConfirmController();
+const confirmAction: WorkspaceConfirm = (message, { title, label, destructive = false }) =>
+  confirmation.confirm(title, message, label, destructive);
+provide(WORKSPACE_CONFIRM, confirmAction);
+library.setConfirm(confirmAction);
 
 // One update-notice service shared by the player seam and the notice banner:
 // the player's noteUnavailable() must surface on the banner (SharePage pattern).
@@ -53,7 +61,23 @@ function onHashChange(): void {
   library.handleHashChange();
 }
 
+let skipLogoutUnloadPrompt = false;
+
+function reloadAfterLogout(): void {
+  skipLogoutUnloadPrompt = true;
+  try {
+    window.location.reload();
+  } catch (cause) {
+    skipLogoutUnloadPrompt = false;
+    throw cause;
+  }
+}
+
 function onBeforeUnload(event: BeforeUnloadEvent): void {
+  if (skipLogoutUnloadPrompt) {
+    skipLogoutUnloadPrompt = false;
+    return;
+  }
   // app.ts:6771-6775 — unsaved editor work protects the leave (L09).
   if (!library.guardActive()) return;
   event.preventDefault();
@@ -130,6 +154,8 @@ onMounted(async () => {
 });
 
 onBeforeUnmount(() => {
+  confirmation.settle(false);
+  library.setConfirm(null);
   window.removeEventListener("hashchange", onHashChange);
   window.removeEventListener("beforeunload", onBeforeUnload);
   document.removeEventListener("keydown", onKeydown);
@@ -158,7 +184,8 @@ onBeforeUnmount(() => {
       </div>
     </section>
 
-    <WorkspaceShell :hidden="bootState !== 'ready'" :update-notice="playerUpdateNotice" />
+    <WorkspaceShell :hidden="bootState !== 'ready'" :update-notice="playerUpdateNotice" :after-logout="reloadAfterLogout" />
+    <WorkspaceConfirmDialog :controller="confirmation" />
     <BaseToast />
     <UpdateNoticeBanner :collect-positions="collectPositions" :service="updates" />
   </main>
