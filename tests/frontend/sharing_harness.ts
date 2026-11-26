@@ -469,6 +469,7 @@ class Element {
   declare className: string;
   declare value: string;
   declare src: string;
+  declare currentSrc: string;
   declare href: string;
   declare download: string;
   declare ownText: string;
@@ -516,7 +517,7 @@ class Element {
       remove: (...names: string[]) => { this.className = this.className.split(/\s+/).filter((name: string) => !names.includes(name)).join(" "); },
       toggle: (name: string, force?: boolean) => { const enabled = force ?? !this.classList.contains(name); this.classList[enabled ? "add" : "remove"](name); return enabled; },
     };
-    this.id = this.className = this.value = this.src = this.ownText = "";
+    this.id = this.className = this.value = this.src = this.currentSrc = this.ownText = "";
     this.children = [];
     this.parentElement = null;
     this.attributes = new Map();
@@ -2747,6 +2748,7 @@ async function changeNotificationLifecycle() {
 async function guestFolderLifecycle() {
   let opens = 0;
   let revoked = false;
+  let removeResumeOnView = false;
   const requests: SharingGuestRequestStub[] = [];
   const storage = new Map();
   const captionFor = (id: string) => {
@@ -2774,6 +2776,10 @@ async function guestFolderLifecycle() {
     if (url.endsWith("/status")) return response({ active: true, expires_at: expiry });
     if (url.endsWith("/progress")) return options.method === "POST" ? response({ saved: true }) : response({ position_ms: null });
     const id = url.split("/").at(-1)!;
+    if (removeResumeOnView && id === "first") {
+      videos = videos.filter((item) => item.id !== id);
+      return response({ error: "影片已移出分享" }, 410);
+    }
     return response({ view: { title: id, media_url: `/s/external_token/videos/${id}/media`, caption_tracks: [], captions: captionFor(id),
       chapters: id === "second" ? { enabled: true, video_id: id, chapters: [{ id: "shared-chapter", title: "小節 second", points: [], start_ms: 0, end_ms: 120000 }] } : { enabled: false }, ai: ai(), expires_at: expiry } });
   } };
@@ -2802,6 +2808,10 @@ async function guestFolderLifecycle() {
   assert.equal(page.window.location.search, "", "a video payload alone does not update the address bar");
   assert.equal(page.el("shareChaptersButton").hidden, false);
   assert.ok(page.el("shareChaptersContent").textContent.includes("小節 second"));
+  const video = page.el("sharedVideo");
+  Object.assign(video, { currentSrc: video.src, readyState: 1 });
+  await page.fire("sharedVideo", "loadedmetadata");
+  assert.equal(page.window.location.search, "", "metadata alone does not update the address bar");
   await readyVideo(page);
   assert.equal(page.window.location.search, "?resume=second");
   assert.equal(page.el("sharePlayerWrap").querySelector(".player-current-chapter")!.textContent, "小節 second");
@@ -2823,8 +2833,8 @@ async function guestFolderLifecycle() {
   await page.el("shareFolderVideos").querySelectorAll("button")[0].dispatch("click");
   await flush();
   assert.equal(page.el("sharedVideo").src, `${origin}/s/external_token/videos/first/media`);
-  await page.fire("sharedVideo", "loadedmetadata");
-  assert.equal(page.window.location.search, "?resume=second", "metadata for the previous source cannot update the address bar");
+  await page.fire("sharedVideo", "loadeddata");
+  assert.equal(page.window.location.search, "?resume=second", "media events for the previous source cannot update the address bar");
   await readyVideo(page);
   assert.equal(page.window.location.search, "?resume=first");
   assert.deepEqual(page.historyReplacements, ["/s/external_token/?resume=second", "/s/external_token/?resume=first"]);
@@ -2871,10 +2881,19 @@ async function guestFolderLifecycle() {
   assert.deepEqual(reopened.historyReplacements, []);
   await reopened.el("shareFolderVideos").querySelectorAll("button")[1].dispatch("click");
   assert.equal(reopened.el("sharedVideo").src, `${origin}/s/external_token/videos/second/media`);
+  const broken = reopened.el("sharedVideo");
+  Object.assign(broken, { currentSrc: broken.src, readyState: 1 });
+  await reopened.fire("sharedVideo", "loadedmetadata");
   await reopened.fire("sharedVideo", "error");
   assert.equal(reopened.window.location.search, search, "a media error keeps the last successful video URL");
 
-  videos = [{ id: "second", title: "Second" }];
+  removeResumeOnView = true;
+  const raced = await guest(server, { search });
+  removeResumeOnView = false;
+  assert.equal(raced.el("shareSelectionHint").hidden, false, "the list refreshes if the resume video was removed during opening");
+  assert.deepEqual(raced.el("shareFolderVideos").querySelectorAll("button").map((row) => row.dataset.sharedVideo), ["second"]);
+  assert.equal(raced.el("sharedVideo").src, "");
+
   const removed = await guest(server, { search });
   assert.equal(removed.el("shareSelectionHint").hidden, false, "a removed resume target opens the folder list");
   assert.equal(removed.el("sharedVideo").src, "");

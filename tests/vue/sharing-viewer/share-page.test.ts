@@ -63,12 +63,15 @@ function stubFetch(
     if (path === "/s/tok-test/viewer") {
       return Promise.resolve(jsonResponse({ authenticated: false, email: null }));
     }
-    if (path === "/s/tok-test/open") {
+    if (path === "/s/tok-test/open" || (folderVideoAccess && path === "/s/tok-test/videos")) {
       if (!folderVideoAccess) return Promise.resolve(jsonResponse({ view: viewPayload }));
+      const videos = Object.entries(folderVideoAccess)
+        .filter(([, allowed]) => path.endsWith("/open") || allowed)
+        .map(([id]) => ({ id, title: id }));
       return Promise.resolve(jsonResponse({
         folder: {
           title: "分享資料夾",
-          videos: Object.keys(folderVideoAccess).map((id) => ({ id, title: id })),
+          videos,
         },
       }));
     }
@@ -262,17 +265,21 @@ describe("folder share video URL", () => {
       const row = first.get(`[data-shared-video="${id}"]`);
       await row.trigger("click");
       await vi.waitFor(() => expect(first.get("#shareTitle").text()).toBe(id));
+      await vi.waitFor(() => expect(video.element.src).toBe(new URL(`/s/tok-test/videos/${id}/media`, window.location.origin).href));
       expect(row.attributes("aria-current")).toBe("true");
       expect(window.location.search).toBe(previousSearch);
       if (id === "video-b") {
-        await video.trigger("loadedmetadata");
+        await video.trigger("loadeddata");
         expect(window.location.search).toBe(previousSearch);
       }
       Object.defineProperties(video.element, {
-        currentSrc: { configurable: true, value: new URL(`/s/tok-test/videos/${id}/media`, window.location.origin).href },
+        currentSrc: { configurable: true, value: video.element.src },
         readyState: { configurable: true, value: HTMLMediaElement.HAVE_METADATA },
       });
       await video.trigger("loadedmetadata");
+      expect(window.location.search).toBe(previousSearch);
+      Object.defineProperty(video.element, "readyState", { configurable: true, value: HTMLMediaElement.HAVE_CURRENT_DATA });
+      await video.trigger("loadeddata");
       previousSearch = `?resume=${id}`;
       expect(window.location.search).toBe(previousSearch);
       expect(window.location.pathname).toBe("/s/tok-test/");
@@ -287,13 +294,30 @@ describe("folder share video URL", () => {
 
     await reopened.get('[data-shared-video="video-broken"]').trigger("click");
     await vi.waitFor(() => expect(reopened.get("#shareTitle").text()).toBe("video-broken"));
-    await reopened.get("video").trigger("error");
+    const broken = reopened.get<HTMLVideoElement>("video");
+    Object.defineProperties(broken.element, {
+      currentSrc: { configurable: true, value: broken.element.src },
+      readyState: { configurable: true, value: HTMLMediaElement.HAVE_METADATA },
+    });
+    await broken.trigger("loadedmetadata");
+    await broken.trigger("error");
     expect(window.location.search).toBe("?resume=video-b");
 
     await reopened.get('[data-shared-video="video-removed"]').trigger("click");
     await vi.waitFor(() => expect(reopened.get('[data-testid="share-error"]').text()).toBe("影片已移出分享"));
     expect(window.location.search).toBe("?resume=video-b");
     expect(window.history.length).toBe(historyLength);
+  });
+
+  it("shows the current folder when a resume target is removed during opening", async () => {
+    window.history.replaceState(null, "", "/s/tok-test/?resume=video-removed");
+    stubFetch({}, null, { "video-a": true, "video-removed": false });
+    const wrapper = mount(SharePage, { attachTo: document.body, global: { stubs: { teleport: true } } });
+    wrappers.push(wrapper);
+    await vi.waitFor(() => expect(wrapper.findAll('[data-testid="share-video-row"]').map((row) => row.attributes("data-shared-video"))).toEqual(["video-a"]));
+    expect(REQUESTS.some((entry) => entry.path === "/s/tok-test/videos")).toBe(true);
+    expect(wrapper.get('[data-testid="share-selection-hint"]').isVisible()).toBe(true);
+    expect(wrapper.get('[data-testid="share-playback"]').isVisible()).toBe(false);
   });
 });
 

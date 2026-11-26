@@ -440,7 +440,7 @@ export function createShareViewerState(deps: ShareViewerStateDeps): ShareViewerS
     const resumeVideo = requestedResumeOnce;
     requestedResumeOnce = null;
     if (resumeVideo && videos.value.some((item) => item.id === resumeVideo)) {
-      queueMicrotask(() => void selectFolderVideo(resumeVideo));
+      queueMicrotask(() => void selectFolderVideo(resumeVideo, { fromResumeLink: true }));
     }
   }
 
@@ -701,7 +701,7 @@ export function createShareViewerState(deps: ShareViewerStateDeps): ShareViewerS
   }
 
   /* ── folder interactions (share.ts:1247-1300) ────────────────────────── */
-  async function selectFolderVideo(id: string): Promise<boolean> {
+  async function selectFolderVideo(id: string, options?: { fromResumeLink: boolean }): Promise<boolean> {
     if (!folderMode || !ensureActive() || choosingVideo) return false;
     if (!videos.value.some((item) => item.id === id)) return false;
     if (id === selectedVideo && playbackVisible.value) return true;
@@ -721,6 +721,10 @@ export function createShareViewerState(deps: ShareViewerStateDeps): ShareViewerS
     } catch (error) {
       if (scope !== generation) return false;
       if (!received && retainDuringReconnect(error)) return false;
+      if (options?.fromResumeLink && !received && isApiError(error) && error.kind === "http" && error.status === 410) {
+        await refreshFolder();
+        return false;
+      }
       stopPlayback(stopMessage(error));
       return false;
     } finally {

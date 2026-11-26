@@ -476,7 +476,7 @@ let pendingResumeVideo: string | null = null;
 function syncFolderVideoUrl(): void {
   const id = pendingResumeVideo;
   const video = mediaSource;
-  if (!id || id !== resumeVideoId() || !video || video.readyState < 1 || !state.ensureActive()) return;
+  if (!id || id !== resumeVideoId() || !video || video.error || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || !state.ensureActive()) return;
   const prefix = `${window.location.origin}${base}videos/${encodeURIComponent(id)}/`;
   if (!video.currentSrc.startsWith(prefix)) return;
   pendingResumeVideo = null;
@@ -505,15 +505,16 @@ const mediaHandlers: [string, EventListener][] = [
   }],
   ["ended", () => state.progress.queue(true)],
   ["loadedmetadata", () => {
-    syncFolderVideoUrl();
     askModel.tickTime();
     askModel.tickPreview(true);
     syncSnapshotAvailability();
   }],
   ["loadeddata", () => {
+    syncFolderVideoUrl();
     askModel.tickPreview(true);
     syncSnapshotAvailability();
   }],
+  ["canplay", syncFolderVideoUrl],
   ["seeking", syncSnapshotAvailability],
   ["error", syncSnapshotAvailability],
   ["emptied", () => {

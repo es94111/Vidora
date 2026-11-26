@@ -1199,11 +1199,12 @@ interface ShareWebkitVideo {
   }
   function syncFolderVideoUrl() {
     const id = pendingResumeVideo;
-    if (!id || id !== selectedVideo || !/^[A-Za-z0-9-]{1,80}$/.test(id) || video.readyState < 1 || !checkExpiry()) return;
-    const prefix = `${window.location.origin}${base}videos/${encodeURIComponent(id)}/`;
+    if (!id || id !== selectedVideo || !/^[A-Za-z0-9-]{1,80}$/.test(id) || video.error || video.readyState < 2 || !checkExpiry()) return;
+    const encoded = encodeURIComponent(id);
+    const prefix = `${window.location.origin}${base}videos/${encoded}/`;
     if (!video.currentSrc.startsWith(prefix)) return;
     pendingResumeVideo = null;
-    const target = `${base}?resume=${encodeURIComponent(id)}`;
+    const target = `${base}?resume=${encoded}`;
     if (target !== window.location.pathname + window.location.search) {
       window.history.replaceState(window.history.state, "", target);
     }
@@ -1290,10 +1291,10 @@ interface ShareWebkitVideo {
     const resumeVideo = requestedResumeVideo;
     requestedResumeVideo = null;
     if (resumeVideo && sharedVideos.some((item) => item.id === resumeVideo)) {
-      queueMicrotask(() => selectFolderVideo(resumeVideo));
+      queueMicrotask(() => selectFolderVideo(resumeVideo, { fromResumeLink: true }));
     }
   }
-  async function selectFolderVideo(id: string): Promise<boolean> {
+  async function selectFolderVideo(id: string, options?: { fromResumeLink: boolean }): Promise<boolean> {
     if (!folderMode || !checkExpiry() || choosingVideo || !sharedVideos.some((item) => item.id === id)) return false;
     if (id === selectedVideo && !$("sharePlayback").hidden) {
       setListExpanded(false);
@@ -1319,6 +1320,10 @@ interface ShareWebkitVideo {
     } catch (error: unknown) {
       if (scope !== generation) return false;
       if (!received && retainDuringReconnect(error)) return false;
+      if (options?.fromResumeLink && !received && (error as ShareRequestError)?.status === 410) {
+        await refreshFolder();
+        return false;
+      }
       stopPlayback((error as Error).message);
       return false;
     } finally {
@@ -2377,7 +2382,8 @@ interface ShareWebkitVideo {
     }
   });
   $("shareAskQuestion").addEventListener("input", () => { askPromptIndex = -1; });
-  video.addEventListener("loadedmetadata", syncFolderVideoUrl);
+  video.addEventListener("loadeddata", syncFolderVideoUrl);
+  video.addEventListener("canplay", syncFolderVideoUrl);
   ["loadedmetadata", "timeupdate", "seeking", "seeked", "emptied"].forEach((event) => {
     video.addEventListener(event, updateAskTime);
   });
