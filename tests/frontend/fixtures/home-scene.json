@@ -1,0 +1,18 @@
+{
+  "note": "Homepage lesson frame: what the clock and the chapter show at a given progress (0…1 across an 18:40 lesson with chapters at 00:00, 04:40, 09:20 and 14:00). Shared by the Vue scene maths (tests/vue/features/home-scene-math.test.ts) and the legacy script (tests/frontend/home-harness.ts) so the two shells cannot drift apart.",
+  "frames": [
+    { "progress": 0, "clock": "00:00", "chapter": 0 },
+    { "progress": 0.1, "clock": "01:52", "chapter": 0 },
+    { "progress": 0.2494, "clock": "04:39", "chapter": 0 },
+    { "progress": 0.2498, "clock": "04:40", "chapter": 1 },
+    { "progress": 0.25, "clock": "04:40", "chapter": 1 },
+    { "progress": 0.4, "clock": "07:28", "chapter": 1 },
+    { "progress": 0.4994, "clock": "09:19", "chapter": 1 },
+    { "progress": 0.5, "clock": "09:20", "chapter": 2 },
+    { "progress": 0.7494, "clock": "13:59", "chapter": 2 },
+    { "progress": 0.75, "clock": "14:00", "chapter": 3 },
+    { "progress": 0.9, "clock": "16:48", "chapter": 3 },
+    { "progress": 0.9994, "clock": "18:39", "chapter": 3 },
+    { "progress": 1, "clock": "18:40", "chapter": 3 }
+  ]
+}

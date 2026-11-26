@@ -68,7 +68,7 @@ npm run watch   # 開發時持續編譯
 
 | 檔案 | 完成於 | 備註 |
 | --- | --- | --- |
-| `home.js` | PR-03 | 管線驗證；舊 `#video=<uuid>` 連結導向 `/workspace#video=…` |
+| `home.js` | PR-03 | 管線驗證；舊 `#video=<uuid>` 連結導向 `/workspace#video=…`；首頁的滑鼠場景（時間、章節、遠近景與柔光，與 Vue 版共用 `tests/frontend/fixtures/home-scene.json`）；含 `home-harness.ts` |
 | `timezone.js` | PR-04 | `window.VidoraTime`；含 `timezone_harness.ts` |
 | `history.js` | PR-04 | GET `/api/session`、`/api/user/history`、POST `/auth/logout` |
 | `login.js` | PR-04 | Turnstile、429 冷卻、分享連結登入；含 `login_harness.ts` |
