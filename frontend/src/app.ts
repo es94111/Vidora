@@ -1428,8 +1428,9 @@ async function loadLibraryVideos(
   if (canAutoSelect && preferredId) {
     await openVideo(preferredId, () => {
       const currentId = state.video?.id || "";
-      if (token !== state.refreshToken || window.location.hash !== (currentId ? `#video=${currentId}` : "")) return false;
-      if (currentId === preferredId) return true;
+      if (token !== state.refreshToken) return false;
+      if (currentId === preferredId) return isViewingVideo(preferredId);
+      if ((currentHashVideoId() || "") !== currentId) return false;
       return canAutoSelect() && !chapterController.hasDraft() && visibleLibraryVideos().some((video) => video.id === preferredId);
     });
     return;

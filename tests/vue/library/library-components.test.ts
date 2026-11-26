@@ -542,7 +542,10 @@ describe("features/library/VideoTagsDialog", () => {
     store.videos = [listItem(ID_A, { tags: ["original"] })];
     const confirm = vi.fn(async () => false);
     const wrapper = mountWith(VideoTagsDialog, { open: true, videoId: ID_A }, confirm);
+    const otherEntry = mountWith(VideoTagsDialog, { open: false, videoId: ID_A });
+    expect(store.guardActive()).toBe(false);
     await wrapper.get("#videoTagInput").setValue("draft");
+    expect(store.guardActive("draft")).toBe(true);
 
     await wrapper.get("#videoTagsForm .text-button").trigger("click");
     expect(confirm).toHaveBeenCalledWith("標籤尚未儲存。", expect.objectContaining({ label: "放棄變更" }));
@@ -552,6 +555,11 @@ describe("features/library/VideoTagsDialog", () => {
     await wrapper.get("#videoTagsForm .text-button").trigger("click");
     await flushPromises();
     expect(wrapper.emitted("request-close")?.[0]).toEqual(["button"]);
+    await wrapper.setProps({ open: false });
+    expect(store.guardActive()).toBe(false);
+    await otherEntry.setProps({ open: true });
+    await otherEntry.get("#videoTagInput").setValue("other draft");
+    expect(store.guardActive("draft")).toBe(true);
   });
 
   it("keeps errors open and ignores a stale save after the target video changes", async () => {

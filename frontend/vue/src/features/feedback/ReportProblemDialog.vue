@@ -20,6 +20,8 @@ const error = ref("");
 const success = ref("");
 const selectedVideo = computed(() => library.currentVideo);
 const canSubmit = computed(() => !submitting.value && description.value.trim().length > 0);
+const hasDraft = computed(() => props.open && !success.value && (Boolean(description.value.trim()) || includeVideo.value));
+const unregisterGuard = library.registerGuardProbe("problem-report", () => hasDraft.value);
 let submissionSequence = 0;
 let activeSubmission = 0;
 let submissionController: AbortController | null = null;
@@ -49,7 +51,7 @@ watch(() => props.open, (open) => {
 async function requestClose(reason: "esc" | "backdrop" | "button"): Promise<void> {
   if (submitting.value) return;
   const generation = openGeneration;
-  if ((description.value.trim() || includeVideo.value) && !success.value
+  if (hasDraft.value
     && !await confirmAction("這份問題回報還沒送出。", {
       title: "放棄問題回報？", label: "放棄回報", destructive: true,
     })) return;
@@ -96,6 +98,7 @@ async function submit(): Promise<void> {
 }
 
 onBeforeUnmount(() => {
+  unregisterGuard();
   openGeneration += 1;
   submissionSequence += 1;
   activeSubmission = 0;

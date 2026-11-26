@@ -27,7 +27,6 @@ const draftTags = ref<string[]>([]);
 const error = ref("");
 const saving = ref(false);
 let generation = 0;
-onBeforeUnmount(() => { generation += 1; });
 
 const selectedVideo = computed(() => {
   if (store.currentVideo?.id === props.videoId) return store.currentVideo;
@@ -36,9 +35,14 @@ const selectedVideo = computed(() => {
 const dialogLabel = computed(() => selectedVideo.value
   ? `編輯標籤：${videoTitleText(selectedVideo.value)}`
   : "編輯影片標籤");
-const hasDraftChanges = computed(() =>
-  JSON.stringify(draftTags.value.map(normalizeTag)) !== JSON.stringify(initialTags.value.map(normalizeTag)),
+const hasDraft = computed(() => props.open && (Boolean(tagEntry.value.trim())
+  || JSON.stringify(draftTags.value.map(normalizeTag)) !== JSON.stringify(initialTags.value.map(normalizeTag))),
 );
+const unregisterGuard = store.registerGuardProbe(Symbol("video-tags"), () => hasDraft.value);
+onBeforeUnmount(() => {
+  generation += 1;
+  unregisterGuard();
+});
 
 function normalizeTag(value: string): string {
   return value.trim().replace(/\s+/g, " ");
@@ -86,7 +90,7 @@ function onTagEntryKeydown(event: KeyboardEvent): void {
 async function requestClose(reason: CloseReason): Promise<void> {
   if (saving.value) return;
   const closeGeneration = generation;
-  if ((hasDraftChanges.value || tagEntry.value.trim())
+  if (hasDraft.value
     && !await confirmAction("標籤尚未儲存。", {
       title: "放棄標籤變更？", label: "放棄變更", destructive: true,
     })) return;
@@ -119,6 +123,7 @@ async function save(): Promise<void> {
   try {
     await store.updateVideo({ tags }, videoId);
     if (saveGeneration !== generation || !props.open || props.videoId !== videoId) return;
+    initialTags.value = tags;
     saving.value = false;
     emit("request-close", "saved");
   } catch (cause) {

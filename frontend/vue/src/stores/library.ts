@@ -388,8 +388,9 @@ export const useLibraryStore = defineStore("library", () => {
     if (canAutoSelect && preferredId) {
       await openVideo(preferredId, () => {
         const currentId = currentVideo.value?.id ?? "";
-        if (generation !== refreshGeneration || (currentHashVideoId() ?? "") !== currentId) return false;
-        if (currentId === preferredId) return true;
+        if (generation !== refreshGeneration) return false;
+        if (currentId === preferredId) return isViewingVideo(preferredId);
+        if ((currentHashVideoId() ?? "") !== currentId) return false;
         return canAutoSelect() && !guardActive("draft") && visibleVideos.value.some((video) => video.id === preferredId);
       });
       return;
@@ -843,9 +844,9 @@ export const useLibraryStore = defineStore("library", () => {
 
   /* ── editor/upload guard probes (L09; editors/W08 register their own) ── */
 
-  const guardProbes = new Map<string, { kind: GuardKind; probe: () => boolean }>();
+  const guardProbes = new Map<string | symbol, { kind: GuardKind; probe: () => boolean }>();
 
-  function registerGuardProbe(id: string, probe: () => boolean, kind: GuardKind = "draft"): () => void {
+  function registerGuardProbe(id: string | symbol, probe: () => boolean, kind: GuardKind = "draft"): () => void {
     guardProbes.set(id, { kind, probe });
     return () => {
       guardProbes.delete(id);

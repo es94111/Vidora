@@ -192,10 +192,14 @@ describe("ReportProblemDialog", () => {
       global: { plugins: [pinia], stubs: { teleport: true }, provide: { [WORKSPACE_CONFIRM]: () => true } },
     });
     await flushPromises();
+    const library = useLibraryStore();
+    expect(library.guardActive()).toBe(false);
     await wrapper.get("textarea").setValue("不再送出的內容");
+    expect(library.guardActive("draft")).toBe(true);
     await wrapper.get(".problem-report__cancel").trigger("click");
     expect(wrapper.get("textarea").element.value).toBe("");
     expect(wrapper.emitted("request-close")).toEqual([["button"]]);
+    expect(library.guardActive()).toBe(false);
     wrapper.unmount();
   });
 });
