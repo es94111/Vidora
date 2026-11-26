@@ -28,7 +28,7 @@ const label = computed(() => theme.toggleLabel());
     :title="label"
     @click="theme.cycleMode()"
   >
-    <svg class="theme-toggle-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><g class="theme-glyph theme-glyph-auto"><rect x="3" y="4.5" width="18" height="12.5" rx="2"/><path d="M9 21h6M12 17v4"/></g><g class="theme-glyph theme-glyph-light"><circle cx="12" cy="12" r="4"/><path d="M12 3v2.2M12 18.8V21M3 12h2.2M18.8 12H21M5.6 5.6l1.6 1.6M16.8 16.8l1.6 1.6M18.4 5.6l-1.6 1.6M7.2 16.8l1.6 1.6"/></g><g class="theme-glyph theme-glyph-dark"><path d="M20.5 14.8A8.5 8.5 0 0 1 9.2 3.5 8.5 8.5 0 1 0 20.5 14.8z"/></g></svg>
+    <svg class="theme-toggle-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><g class="theme-glyph theme-glyph-auto"><rect x="3" y="4.5" width="18" height="12.5" rx="2"/><path d="M9 21h6M12 17v4"/></g><g class="theme-glyph theme-glyph-light"><circle cx="12" cy="12" r="4"/><path d="M12 3v2.2M12 18.8V21M3 12h2.2M18.8 12H21M5.6 5.6l1.6 1.6M16.8 16.8l1.6 1.6M18.4 5.6l-1.6 1.6M7.2 16.8l-1.6 1.6"/></g><g class="theme-glyph theme-glyph-dark"><path d="M20.5 14.8A8.5 8.5 0 0 1 9.2 3.5 8.5 8.5 0 1 0 20.5 14.8z"/></g></svg>
   </button>
 </template>
 
