@@ -295,11 +295,21 @@ func (s *Service) BeginConnect(ctx context.Context, redirectURI string) (string,
 	}
 	connectKey := hex.EncodeToString(keyBytes)
 	connectDue := s.now().Add(stateTTL)
+	refused := false
 	if err := s.updateSettings(ctx, func(st *settings) {
+		// A run in flight owns the registry: swapping the grant under it would
+		// record a summary that contradicts the row.
+		if st.Syncing {
+			refused = true
+			return
+		}
 		st.ConnectKey = connectKey
 		st.ConnectDue = connectDue
 	}); err != nil {
 		return "", err
+	}
+	if refused {
+		return "", ErrSyncRunning
 	}
 	query := url.Values{
 		"client_id":     {s.ClientID},
@@ -319,6 +329,11 @@ func (s *Service) Connect(ctx context.Context, state, code, redirectURI string) 
 	stored, err := s.readSettings(ctx)
 	if err != nil {
 		return Status{}, err
+	}
+	// Fail fast before the Google round trip; the persist block below refuses
+	// again in case a run started meanwhile.
+	if stored.Syncing {
+		return Status{}, ErrSyncRunning
 	}
 	if stored.ConnectKey == "" || state == "" ||
 		subtle.ConstantTimeCompare([]byte(state), []byte(stored.ConnectKey)) != 1 ||
@@ -359,12 +374,17 @@ func (s *Service) Connect(ctx context.Context, state, code, redirectURI string) 
 	stored.NeedsReauth = false
 	stored.Email = ""
 	stored.FolderID = ""
-	// Persist before the follow-up calls: accessToken reads the row, not the
+	// Persist before the follow-up calls: bearerToken reads the row, not the
 	// local copy. 以 state 做 compare-and-swap 一次消費：整筆寫入只在這列
 	// 仍是本次驗證的 key 時生效，並行的 BeginConnect／Connect 不受影響。
 	consumed := false
+	conflict := false
 	if err := s.updateSettings(ctx, func(st *settings) {
 		if st.ConnectKey != state {
+			return
+		}
+		if st.Syncing {
+			conflict = true
 			return
 		}
 		st.ConnectKey = ""
@@ -375,6 +395,9 @@ func (s *Service) Connect(ctx context.Context, state, code, redirectURI string) 
 		consumed = true
 	}); err != nil {
 		return Status{}, err
+	}
+	if conflict {
+		return Status{}, ErrSyncRunning
 	}
 	if !consumed {
 		return Status{}, errors.New("Google 連線狀態驗證失敗，請從後台重新連接。")
@@ -693,7 +716,7 @@ func (s *Service) Sync(ctx context.Context, files []SyncFile, progress func(Sync
 		// the whole run — a dead grant or a dropped connection fails once, not once
 		// per file — or nil when the run continues.
 		failFile := func(err error) error {
-			if errors.Is(err, ErrReauthRequired) || errors.Is(err, ErrNotConnected) {
+			if isRunFatal(err) {
 				return err
 			}
 			rowTime := s.now().Format(time.RFC3339)
@@ -871,6 +894,12 @@ func (s *Service) FinishSync(ctx context.Context, report SyncReport, runErr erro
 	stored.LastSync = report.Summary()
 	if runErr != nil {
 		stored.LastSync = "備份失敗：" + runErr.Error()
+		// A disconnect (or reconnect) that landed while the run was winding down
+		// changes what is true now: record the abort without re-asserting a state
+		// the row no longer holds.
+		if errors.Is(runErr, ErrReauthRequired) && !stored.NeedsReauth {
+			stored.LastSync = "備份中止：當時的 Google 授權已失效。"
+		}
 	}
 	return s.saveSettings(ctx, stored)
 }
@@ -880,17 +909,17 @@ func (s *Service) MarkSyncing(ctx context.Context, on bool) error {
 	return s.updateSettings(ctx, func(st *settings) { st.Syncing = on })
 }
 
-// bearerToken resolves a usable bearer token and the sealed bundle it came
-// from, refreshing once when expired (or always when forced, e.g. after a 401)
-// and re-sealing the bundle afterwards. A refresh that Google rejects as a dead
-// grant marks the connection for re-authorization instead of letting every
-// later call fail the same way.
 // bearer is one usable access token and the sealed bundle it came from.
 type bearer struct {
 	token  string
 	sealed string
 }
 
+// bearerToken resolves a usable bearer token and the sealed bundle it came
+// from, refreshing once when expired (or always when forced, e.g. after a 401)
+// and re-sealing the bundle afterwards. A refresh that Google rejects as a dead
+// grant marks the connection for re-authorization instead of letting every
+// later call fail the same way.
 func (s *Service) bearerToken(ctx context.Context, force bool) (bearer, error) {
 	stored, err := s.readSettings(ctx)
 	if err != nil {
@@ -1040,8 +1069,9 @@ func (s *Service) do(ctx context.Context, method, target string, body func() (io
 	return nil, s.deadGrant(ctx, sealed, &AuthError{Status: http.StatusUnauthorized})
 }
 
-// AuthError is one token-endpoint rejection. The code is OAuth's own error
-// string when the body carries one.
+// AuthError is one Google authentication rejection: a token-endpoint error or
+// an authorization Google keeps refusing. The code is OAuth's own error string
+// when the body carries one.
 type AuthError struct {
 	Status int
 	Code   string
@@ -1084,6 +1114,21 @@ func (e *APIError) Error() string {
 		return fmt.Sprintf("Google Drive 要求失敗（HTTP %d）：%s。", e.StatusCode, e.Reason)
 	}
 	return fmt.Sprintf("Google Drive 要求失敗（HTTP %d）。", e.StatusCode)
+}
+
+// isRunFatal reports errors that cannot improve for the rest of a run: the
+// grant is dead or refused, the connection is gone, or the token endpoint keeps
+// failing. Those stop the run once instead of failing every remaining file.
+func isRunFatal(err error) bool {
+	if errors.Is(err, ErrReauthRequired) || errors.Is(err, ErrNotConnected) {
+		return true
+	}
+	var authErr *AuthError
+	if errors.As(err, &authErr) {
+		return true
+	}
+	var apiErr *APIError
+	return errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusUnauthorized
 }
 
 // isNotFound reports whether err is a Drive 404 for a remembered id.

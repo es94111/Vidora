@@ -1563,7 +1563,7 @@ paths:
     post:
       operationId: adminGDriveAction
       summary: Google Drive 操作
-      description: 連線或重新授權（`connect`）、中斷（`disconnect`）或同步（`sync`）Google Drive；授權失效時 `sync` 以 409 要求先重新授權。
+      description: 連線或重新授權（`connect`）、中斷（`disconnect`）或同步（`sync`）Google Drive；授權失效時 `sync` 以 409 要求先重新授權，備份進行中 `connect` 與 `sync` 以 409 拒絕。
       tags: [admin]
       x-vidora-auth-level: admin
       security: [{ sessionCookie: [] }]

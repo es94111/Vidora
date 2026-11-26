@@ -52,6 +52,9 @@ func (s *Server) adminGDrive(r *http.Request, method, suffix string) (int, any, 
 		origin, _, _, _ := RequestInfo(r)
 		authorize, err := s.gdrive.BeginConnect(ctx, strings.TrimSuffix(origin, "/")+gdriveCallbackPath)
 		if err != nil {
+			if errors.Is(err, gdrive.ErrSyncRunning) {
+				return 0, nil, admin.New(http.StatusConflict, "備份已在進行中，請稍候再試。")
+			}
 			return 0, nil, err
 		}
 		return http.StatusOK, map[string]any{"authorize_url": authorize}, nil

@@ -1028,3 +1028,131 @@ func TestSyncResumesSkippingAfterReauth(t *testing.T) {
 		t.Fatalf("run 3 = %+v, %v, want 1 skipped and 1 uploaded", report, err)
 	}
 }
+
+func TestConnectRefusedWhileSyncing(t *testing.T) {
+	stub := newStubGoogle(t)
+	service, _ := testService(t, stub)
+	ctx := context.Background()
+	if err := service.BeginSync(ctx, 1); err != nil {
+		t.Fatalf("begin sync: %v", err)
+	}
+	if _, err := service.BeginConnect(ctx, "https://x/callback"); !errors.Is(err, ErrSyncRunning) {
+		t.Fatalf("begin connect = %v, want ErrSyncRunning", err)
+	}
+	if err := service.saveSettings(ctx, settings{ConnectKey: "pending", ConnectDue: service.now().Add(time.Minute), Syncing: true}); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	if _, err := service.Connect(ctx, "pending", "auth-code", "https://x/callback"); !errors.Is(err, ErrSyncRunning) {
+		t.Fatalf("connect = %v, want ErrSyncRunning", err)
+	}
+	if len(stub.tokenGrants) != 0 {
+		t.Fatalf("no token exchange may happen while a backup runs: %v", stub.tokenGrants)
+	}
+}
+
+func TestSyncAbortsOnceOnClientConfigErrors(t *testing.T) {
+	// Neither a client-configuration rejection nor a token-endpoint outage may
+	// destroy the grant, but both must stop the run once instead of failing
+	// every remaining file.
+	for _, code := range []string{"invalid_client", "server_error"} {
+		t.Run(code, func(t *testing.T) {
+			stub := newStubGoogle(t)
+			service, clock := testService(t, stub)
+			ctx := context.Background()
+			stub.tokenRejectStatus = http.StatusBadRequest
+			if code == "server_error" {
+				stub.tokenRejectStatus = http.StatusInternalServerError
+			}
+			stub.tokenRejectCode = code
+			stored := settings{Tokens: mustSeal(t, service, tokensJSON(Tokens{
+				AccessToken: "stale", RefreshToken: "refresh-token", ExpiresAt: clock().Add(-time.Hour),
+			})), Email: "owner@example.test", FolderID: "folder-1"}
+			if err := service.saveSettings(ctx, stored); err != nil {
+				t.Fatalf("seed: %v", err)
+			}
+			files := []SyncFile{
+				{MediaKey: "a.mp4", FolderName: "第一部", Name: "a.mp4", Content: []byte("aaaaaaa"), Size: 7},
+				{MediaKey: "b.mp4", FolderName: "第二部", Name: "b.mp4", Content: []byte("bbbbbbb"), Size: 7},
+			}
+
+			report, err := service.Sync(ctx, files, nil)
+			if err == nil || !strings.Contains(err.Error(), code) || report.Failed != 0 || len(report.Errors) != 0 {
+				t.Fatalf("run = %+v, %v, want one clear %s failure without per-file noise", report, err, code)
+			}
+			status, statusErr := service.Status(ctx)
+			if statusErr != nil {
+				t.Fatalf("status: %v", statusErr)
+			}
+			if status.ReauthRequired || !status.Connected {
+				t.Fatalf("status = %+v, %s must not destroy the grant", status, code)
+			}
+		})
+	}
+}
+
+func TestSyncAbortsOnceWhenDisconnectedMidRun(t *testing.T) {
+	stub := newStubGoogle(t)
+	service, clock := testService(t, stub)
+	ctx := context.Background()
+	stored := settings{Tokens: mustSeal(t, service, tokensJSON(Tokens{
+		AccessToken: "fresh", RefreshToken: "refresh-token", ExpiresAt: clock().Add(time.Hour),
+	})), Email: "owner@example.test", FolderID: "folder-1"}
+	if err := service.saveSettings(ctx, stored); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	files := []SyncFile{
+		{MediaKey: "a.mp4", FolderName: "第一部", Name: "a.mp4", Content: []byte("aaaaaaa"), Size: 7},
+		{MediaKey: "b.mp4", FolderName: "第二部", Name: "b.mp4", Content: []byte("bbbbbbb"), Size: 7},
+	}
+	// An admin disconnects through the API while the run is in flight.
+	disconnected := false
+	report, err := service.Sync(ctx, files, func(SyncReport) {
+		if !disconnected {
+			disconnected = true
+			if err := service.Disconnect(ctx); err != nil {
+				t.Errorf("disconnect: %v", err)
+			}
+		}
+	})
+	if !errors.Is(err, ErrNotConnected) || report.Failed != 0 || len(report.Errors) != 0 {
+		t.Fatalf("run = %+v, %v, want one clear refusal without per-file failures", report, err)
+	}
+}
+
+func TestFinishSyncAfterDisconnectRecordsAbortNotFailure(t *testing.T) {
+	stub := newStubGoogle(t)
+	service, clock := testService(t, stub)
+	ctx := context.Background()
+	stub.tokenRejectStatus = http.StatusBadRequest
+	stub.tokenRejectCode = "invalid_grant"
+	stored := settings{Tokens: mustSeal(t, service, tokensJSON(Tokens{
+		AccessToken: "stale", RefreshToken: "dead-refresh", ExpiresAt: clock().Add(-time.Hour),
+	})), Email: "owner@example.test", FolderID: "folder-1"}
+	if err := service.saveSettings(ctx, stored); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	report, runErr := service.Sync(ctx, []SyncFile{
+		{MediaKey: "a.mp4", FolderName: "第一部", Name: "a.mp4", Content: []byte("aaaaaaa"), Size: 7},
+	}, nil)
+	if !errors.Is(runErr, ErrReauthRequired) {
+		t.Fatalf("run = %v, want ErrReauthRequired", runErr)
+	}
+	// The admin cleans up before the run's summary lands: the recorded summary
+	// must not claim a state the row no longer holds.
+	if err := service.Disconnect(ctx); err != nil {
+		t.Fatalf("disconnect: %v", err)
+	}
+	if err := service.FinishSync(ctx, report, runErr); err != nil {
+		t.Fatalf("finish: %v", err)
+	}
+	status, err := service.Status(ctx)
+	if err != nil {
+		t.Fatalf("status: %v", err)
+	}
+	if status.LastSync != "備份中止：當時的 Google 授權已失效。" {
+		t.Fatalf("last sync = %q, want the abort wording", status.LastSync)
+	}
+	if status.ReauthRequired || status.Connected {
+		t.Fatalf("status = %+v, want a clean disconnect", status)
+	}
+}
