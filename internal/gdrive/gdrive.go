@@ -79,6 +79,10 @@ var ErrSyncRunning = errors.New("備份已在進行中，請稍候再試。")
 // administrator re-authorization can restore the backup.
 var ErrReauthRequired = errors.New("Google 授權已失效，請重新授權 Google 帳號。")
 
+// ErrTokenUnreachable marks a token-endpoint transport failure: auth cannot
+// refresh, so every later call in the run would fail the same way.
+var ErrTokenUnreachable = errors.New("Google 授權服務目前無法連線")
+
 // Tokens is the OAuth token bundle held for the connected account.
 type Tokens struct {
 	AccessToken  string    `json:"access_token"`
@@ -370,10 +374,13 @@ func (s *Service) Connect(ctx context.Context, state, code, redirectURI string) 
 	if err != nil {
 		return Status{}, err
 	}
-	stored.Tokens = sealed
-	stored.NeedsReauth = false
-	stored.Email = ""
-	stored.FolderID = ""
+	applyGrant := func(st *settings) {
+		st.Tokens = sealed
+		st.NeedsReauth = false
+		st.Email = ""
+		st.FolderID = ""
+	}
+	applyGrant(&stored)
 	// Persist before the follow-up calls: bearerToken reads the row, not the
 	// local copy. 以 state 做 compare-and-swap 一次消費：整筆寫入只在這列
 	// 仍是本次驗證的 key 時生效，並行的 BeginConnect／Connect 不受影響。
@@ -388,10 +395,7 @@ func (s *Service) Connect(ctx context.Context, state, code, redirectURI string) 
 			return
 		}
 		st.ConnectKey = ""
-		st.Tokens = sealed
-		st.NeedsReauth = false
-		st.Email = ""
-		st.FolderID = ""
+		applyGrant(st)
 		consumed = true
 	}); err != nil {
 		return Status{}, err
@@ -712,10 +716,10 @@ func (s *Service) Sync(ctx context.Context, files []SyncFile, progress func(Sync
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return report, err
 		}
-		// failFile records one file's failure and returns the error that must stop
+		// handleFileError records one file's failure and returns the error that must stop
 		// the whole run — a dead grant or a dropped connection fails once, not once
 		// per file — or nil when the run continues.
-		failFile := func(err error) error {
+		handleFileError := func(err error) error {
 			if isRunFatal(err) {
 				return err
 			}
@@ -765,7 +769,7 @@ func (s *Service) Sync(ctx context.Context, files []SyncFile, progress func(Sync
 					folderID, err = s.FindOrCreateChildFolder(ctx, stored.FolderID, file.FolderName)
 				}
 				if err != nil {
-					if fatal := failFile(err); fatal != nil {
+					if fatal := handleFileError(err); fatal != nil {
 						return report, fatal
 					}
 					continue
@@ -777,7 +781,7 @@ func (s *Service) Sync(ctx context.Context, files []SyncFile, progress func(Sync
 		if driveID != "" && file.FolderName != "" {
 			if err := s.MoveFileToFolder(ctx, driveID, folderID); err != nil {
 				if !isNotFound(err) {
-					if fatal := failFile(err); fatal != nil {
+					if fatal := handleFileError(err); fatal != nil {
 						return report, fatal
 					}
 					continue
@@ -822,7 +826,7 @@ func (s *Service) Sync(ctx context.Context, files []SyncFile, progress func(Sync
 		})
 		rowTime = s.now().Format(time.RFC3339)
 		if err != nil {
-			if fatal := failFile(err); fatal != nil {
+			if fatal := handleFileError(err); fatal != nil {
 				return report, fatal
 			}
 			continue
@@ -990,7 +994,7 @@ func (s *Service) tokenExchange(ctx context.Context, form url.Values) (Tokens, e
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	response, err := s.HTTP.Do(request)
 	if err != nil {
-		return Tokens{}, err
+		return Tokens{}, fmt.Errorf("%w：%v", ErrTokenUnreachable, err)
 	}
 	defer response.Body.Close()
 	payload, _ := io.ReadAll(io.LimitReader(response.Body, 4<<20))
@@ -1120,7 +1124,8 @@ func (e *APIError) Error() string {
 // grant is dead or refused, the connection is gone, or the token endpoint keeps
 // failing. Those stop the run once instead of failing every remaining file.
 func isRunFatal(err error) bool {
-	if errors.Is(err, ErrReauthRequired) || errors.Is(err, ErrNotConnected) {
+	if errors.Is(err, ErrReauthRequired) || errors.Is(err, ErrNotConnected) ||
+		errors.Is(err, ErrTokenUnreachable) {
 		return true
 	}
 	var authErr *AuthError

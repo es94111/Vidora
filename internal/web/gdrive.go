@@ -53,7 +53,7 @@ func (s *Server) adminGDrive(r *http.Request, method, suffix string) (int, any, 
 		authorize, err := s.gdrive.BeginConnect(ctx, strings.TrimSuffix(origin, "/")+gdriveCallbackPath)
 		if err != nil {
 			if errors.Is(err, gdrive.ErrSyncRunning) {
-				return 0, nil, admin.New(http.StatusConflict, "備份已在進行中，請稍候再試。")
+				return 0, nil, admin.New(http.StatusConflict, gdrive.ErrSyncRunning.Error())
 			}
 			return 0, nil, err
 		}
@@ -92,7 +92,7 @@ func (s *Server) startGDriveSync(ctx context.Context) (int, any, error) {
 		return 0, nil, admin.New(http.StatusConflict, "請先連接 Google 帳號。")
 	}
 	if status.Syncing {
-		return 0, nil, admin.New(http.StatusConflict, "備份已在進行中，請稍候再試。")
+		return 0, nil, admin.New(http.StatusConflict, gdrive.ErrSyncRunning.Error())
 	}
 	files, err := s.gdriveSyncFiles(ctx)
 	if err != nil {
@@ -100,7 +100,7 @@ func (s *Server) startGDriveSync(ctx context.Context) (int, any, error) {
 	}
 	if err := s.gdrive.BeginSync(ctx, len(files)); err != nil {
 		if errors.Is(err, gdrive.ErrSyncRunning) {
-			return 0, nil, admin.New(http.StatusConflict, "備份已在進行中，請稍候再試。")
+			return 0, nil, admin.New(http.StatusConflict, gdrive.ErrSyncRunning.Error())
 		}
 		return 0, nil, err
 	}

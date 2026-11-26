@@ -1156,3 +1156,35 @@ func TestFinishSyncAfterDisconnectRecordsAbortNotFailure(t *testing.T) {
 		t.Fatalf("status = %+v, want a clean disconnect", status)
 	}
 }
+
+func TestSyncAbortsOnceWhenTokenEndpointUnreachable(t *testing.T) {
+	// The token endpoint cannot be reached at all: auth cannot refresh, so the
+	// run stops once instead of failing every remaining file, and the outage
+	// must not be recorded as a dead grant.
+	stub := newStubGoogle(t)
+	service, clock := testService(t, stub)
+	ctx := context.Background()
+	service.Endpoints.Token = "http://127.0.0.1:1/token"
+	stored := settings{Tokens: mustSeal(t, service, tokensJSON(Tokens{
+		AccessToken: "stale", RefreshToken: "refresh-token", ExpiresAt: clock().Add(-time.Hour),
+	})), Email: "owner@example.test", FolderID: "folder-1"}
+	if err := service.saveSettings(ctx, stored); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	files := []SyncFile{
+		{MediaKey: "a.mp4", FolderName: "第一部", Name: "a.mp4", Content: []byte("aaaaaaa"), Size: 7},
+		{MediaKey: "b.mp4", FolderName: "第二部", Name: "b.mp4", Content: []byte("bbbbbbb"), Size: 7},
+	}
+
+	report, err := service.Sync(ctx, files, nil)
+	if !errors.Is(err, ErrTokenUnreachable) || report.Failed != 0 || len(report.Errors) != 0 {
+		t.Fatalf("run = %+v, %v, want one clear refusal without per-file failures", report, err)
+	}
+	status, statusErr := service.Status(ctx)
+	if statusErr != nil {
+		t.Fatalf("status: %v", statusErr)
+	}
+	if status.ReauthRequired || !status.Connected {
+		t.Fatalf("status = %+v, an outage must not destroy the grant", status)
+	}
+}
