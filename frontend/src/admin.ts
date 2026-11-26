@@ -166,6 +166,8 @@ interface AdminGDriveProgress {
 }
 interface AdminGDriveStatus {
   connected: boolean;
+  // Google 已拒絕這份授權：重新授權前只顯示一個明確錯誤。
+  reauth_required: boolean;
   email: string;
   folder_id: string;
   folder_name: string;
@@ -3101,15 +3103,49 @@ function scheduleGDrivePoll() {
   }, GDRIVE_POLL_INTERVAL_MS);
 }
 
+function gdriveConnectButton(label: string, data: AdminGDriveStatus): HTMLButtonElement {
+  const connect = element("button", "button primary", label);
+  connect.type = "button";
+  connect.disabled = !can("settings.write") || data.syncing;
+  connect.addEventListener("click", async () => {
+    if (connect.disabled) return;
+    connect.disabled = true;
+    try {
+      const result = await api("/api/admin/gdrive/connect", { method: "POST", body: {} }) as { authorize_url?: string };
+      const target = String(result.authorize_url || "");
+      if (target) window.location.assign(target);
+      else notifyAdmin("Google 未回傳授權網址。", true);
+    } catch (error) { notifyAdmin((error as Error).message, true); }
+    finally { connect.disabled = !can("settings.write") || data.syncing; }
+  });
+  return connect;
+}
+
+function gdriveDisconnectButton(data: AdminGDriveStatus): HTMLButtonElement {
+  const disconnect = element("button", "button secondary", "中斷連接");
+  disconnect.id = "gdriveDisconnect";
+  disconnect.type = "button";
+  disconnect.disabled = !can("settings.write") || data.syncing;
+  disconnect.addEventListener("click", () => runAction(disconnect, {
+    title: "中斷 Google 帳號連接？", message: "會移除授權權杖；已備份到雲端硬碟的檔案不受影響，重新連接後可續傳。",
+    path: "/api/admin/gdrive/disconnect", method: "POST", success: "已中斷 Google 帳號連接。",
+  }));
+  return disconnect;
+}
+
 function renderGoogleDrive(data: AdminGDriveStatus) {
   updateGDriveProgressUI(data);
   scheduleGDrivePoll();
   const panel = element("section", "panel");
-  panel.append(panelHeading(data.connected ? `已連接：${data.email || "Google 帳號"}` : "尚未連接 Google 帳號",
+  panel.append(panelHeading(
+    data.reauth_required ? "Google 授權已失效" : data.connected ? `已連接：${data.email || "Google 帳號"}` : "尚未連接 Google 帳號",
     `備份目的地：${data.folder_name}（雲端硬碟資料夾）`));
   panel.append(element("p", "panel-copy",
     "「立即備份影片與字幕」會在 Vidora 備份資料夾下為每部影片建立專屬資料夾，內含影片原檔與字幕檔；字幕沿用影片設定的格式與語言。" +
     "已備份且內容未變的檔案會略過；本機來源移除後，雲端副本保留。新增影片時，直接貼 Google Drive 的「知道連結的人」分享連結即可匯入。"));
+  if (data.reauth_required) {
+    panel.append(element("p", "panel-copy", "Google 授權已過期或被撤銷；已備份到雲端硬碟的檔案不受影響，重新授權後可續傳。"));
+  }
   const fields = element("div", "form-fields");
   const line = (label: string, value: string) => {
     const node = element("p", "panel-copy", `${label}：${value || "—"}`);
@@ -3127,7 +3163,9 @@ function renderGoogleDrive(data: AdminGDriveStatus) {
   updateGDriveProgressView(inlineView, data);
   panel.append(inlineProgress);
   const actions = element("div", "form-actions");
-  if (data.connected) {
+  if (data.reauth_required) {
+    actions.append(gdriveConnectButton("重新授權 Google 帳號", data), gdriveDisconnectButton(data));
+  } else if (data.connected) {
     const sync = element("button", "button primary", data.syncing ? "備份進行中…" : "立即備份影片與字幕");
     sync.id = "gdriveSync";
     sync.type = "button";
@@ -3146,31 +3184,9 @@ function renderGoogleDrive(data: AdminGDriveStatus) {
         scheduleGDrivePoll();
       },
     }));
-    const disconnect = element("button", "button secondary", "中斷連接");
-    disconnect.id = "gdriveDisconnect";
-    disconnect.type = "button";
-    disconnect.disabled = !can("settings.write") || data.syncing;
-    disconnect.addEventListener("click", () => runAction(disconnect, {
-      title: "中斷 Google 帳號連接？", message: "會移除授權權杖；已備份到雲端硬碟的檔案不受影響，重新連接後可續傳。",
-      path: "/api/admin/gdrive/disconnect", method: "POST", success: "已中斷 Google 帳號連接。",
-    }));
-    actions.append(sync, disconnect);
+    actions.append(sync, gdriveDisconnectButton(data));
   } else {
-    const connect = element("button", "button primary", "連接 Google 帳號");
-    connect.type = "button";
-    connect.disabled = !can("settings.write");
-    connect.addEventListener("click", async () => {
-      if (connect.disabled) return;
-      connect.disabled = true;
-      try {
-        const result = await api("/api/admin/gdrive/connect", { method: "POST", body: {} }) as { authorize_url?: string };
-        const target = String(result.authorize_url || "");
-        if (target) window.location.assign(target);
-        else notifyAdmin("Google 未回傳授權網址。", true);
-      } catch (error) { notifyAdmin((error as Error).message, true); }
-      finally { connect.disabled = !can("settings.write"); }
-    });
-    actions.append(connect);
+    actions.append(gdriveConnectButton("連接 Google 帳號", data));
   }
   panel.append(actions);
   panel.append(element("p", "inline-note",
