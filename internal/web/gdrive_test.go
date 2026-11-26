@@ -169,6 +169,22 @@ func (s *googleStub) rejectUnauthorized(w http.ResponseWriter) bool {
 	return true
 }
 
+// connectGDrive walks the consent flow once and lands the callback.
+func connectGDrive(t *testing.T, server *Server, cookie *http.Cookie, code string) {
+	t.Helper()
+	recorder := adminRequest(t, server, http.MethodPost, "/api/admin/gdrive/connect", cookie, "application/json", map[string]any{})
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("connect = %d, body = %s", recorder.Code, recorder.Body)
+	}
+	var connected map[string]any
+	_ = json.Unmarshal(recorder.Body.Bytes(), &connected)
+	authorize, _ := connected["authorize_url"].(string)
+	if recorder = adminRequest(t, server, http.MethodGet,
+		"/api/admin/gdrive/callback?state="+stateFrom(authorize)+"&code="+code, cookie, "", nil); recorder.Code != http.StatusFound {
+		t.Fatalf("callback %s = %d, body = %s", code, recorder.Code, recorder.Body)
+	}
+}
+
 func stateFrom(authorize string) string {
 	return strings.SplitN(strings.SplitN(authorize, "state=", 2)[1], "&", 2)[0]
 }
@@ -321,20 +337,9 @@ func TestGDriveSyncCopiesLocalOriginalsAndSubtitles(t *testing.T) {
 	}
 
 	// Connect first: the sync refuses to run against the air.
-	recorder := adminRequest(t, server, http.MethodPost, "/api/admin/gdrive/connect", cookie, "application/json", map[string]any{})
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("connect = %d", recorder.Code)
-	}
-	var connected map[string]any
-	_ = json.Unmarshal(recorder.Body.Bytes(), &connected)
-	authorize, _ := connected["authorize_url"].(string)
-	state := stateFrom(authorize)
-	if recorder = adminRequest(t, server, http.MethodGet,
-		"/api/admin/gdrive/callback?state="+state+"&code=auth-code", cookie, "", nil); recorder.Code != http.StatusFound {
-		t.Fatalf("callback = %d", recorder.Code)
-	}
+	connectGDrive(t, server, cookie, "auth-code")
 
-	recorder = adminRequest(t, server, http.MethodPost, "/api/admin/gdrive/sync", cookie, "application/json", map[string]any{})
+	recorder := adminRequest(t, server, http.MethodPost, "/api/admin/gdrive/sync", cookie, "application/json", map[string]any{})
 	if recorder.Code != http.StatusAccepted {
 		t.Fatalf("sync = %d, body = %s", recorder.Code, recorder.Body)
 	}
@@ -438,18 +443,7 @@ func TestGDriveGrantDeathStopsSyncOnceAndRequestsReauth(t *testing.T) {
 		t.Fatalf("write media: %v", err)
 	}
 
-	recorder := adminRequest(t, server, http.MethodPost, "/api/admin/gdrive/connect", cookie, "application/json", map[string]any{})
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("connect = %d", recorder.Code)
-	}
-	var connected map[string]any
-	_ = json.Unmarshal(recorder.Body.Bytes(), &connected)
-	authorize, _ := connected["authorize_url"].(string)
-	state := stateFrom(authorize)
-	if recorder = adminRequest(t, server, http.MethodGet,
-		"/api/admin/gdrive/callback?state="+state+"&code=auth-code", cookie, "", nil); recorder.Code != http.StatusFound {
-		t.Fatalf("callback = %d", recorder.Code)
-	}
+	connectGDrive(t, server, cookie, "auth-code")
 
 	// Google revokes the grant mid-deployment: every Drive call answers 401 and
 	// the forced refresh is rejected with invalid_grant.
@@ -459,7 +453,7 @@ func TestGDriveGrantDeathStopsSyncOnceAndRequestsReauth(t *testing.T) {
 	stub.tokenRejectCode = "invalid_grant"
 	stub.mu.Unlock()
 
-	recorder = adminRequest(t, server, http.MethodPost, "/api/admin/gdrive/sync", cookie, "application/json", map[string]any{})
+	recorder := adminRequest(t, server, http.MethodPost, "/api/admin/gdrive/sync", cookie, "application/json", map[string]any{})
 	if recorder.Code != http.StatusAccepted {
 		t.Fatalf("sync = %d, body = %s", recorder.Code, recorder.Body)
 	}
@@ -498,14 +492,7 @@ func TestGDriveGrantDeathStopsSyncOnceAndRequestsReauth(t *testing.T) {
 	stub.tokenRejectStatus = 0
 	stub.unauthorizedLeft = 0
 	stub.mu.Unlock()
-	recorder = adminRequest(t, server, http.MethodPost, "/api/admin/gdrive/connect", cookie, "application/json", map[string]any{})
-	_ = json.Unmarshal(recorder.Body.Bytes(), &connected)
-	authorize, _ = connected["authorize_url"].(string)
-	state = stateFrom(authorize)
-	if recorder = adminRequest(t, server, http.MethodGet,
-		"/api/admin/gdrive/callback?state="+state+"&code=auth-code-2", cookie, "", nil); recorder.Code != http.StatusFound {
-		t.Fatalf("re-connect callback = %d", recorder.Code)
-	}
+	connectGDrive(t, server, cookie, "auth-code-2")
 	recorder = adminRequest(t, server, http.MethodGet, "/api/admin/gdrive", cookie, "", nil)
 	status = map[string]any{}
 	_ = json.Unmarshal(recorder.Body.Bytes(), &status)

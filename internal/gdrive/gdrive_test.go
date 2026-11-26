@@ -358,7 +358,7 @@ func TestExpiredTokensRefreshBeforeUse(t *testing.T) {
 	stored := settings{Tokens: mustSeal(t, service, tokensJSON(Tokens{
 		AccessToken: "stale", RefreshToken: "refresh-token", ExpiresAt: clock().Add(-time.Hour),
 	}))}
-	mustSeed(t, service, ctx, stored)
+	mustSeed(t, ctx, service, stored)
 	folderID, err := service.FindOrCreateFolder(ctx, DefaultFolderName)
 	if err != nil || folderID != "folder-1" {
 		t.Fatalf("folder = %q, %v", folderID, err)
@@ -558,7 +558,7 @@ func TestSyncRecreatesBackupFolderWhenRememberedRootVanishes(t *testing.T) {
 	stub.mu.Lock()
 	stub.deadParents["ghost-folder"] = true
 	stub.mu.Unlock()
-	mustSeed(t, service, ctx, settings{
+	mustSeed(t, ctx, service, settings{
 		Email: "owner@example.test", FolderID: "ghost-folder",
 		Tokens: mustSeal(t, service, tokensJSON(Tokens{
 			AccessToken: "access-token", RefreshToken: "refresh-token", ExpiresAt: clock().Add(time.Hour),
@@ -624,7 +624,7 @@ func TestDriveAPIErrorCarriesGoogleReason(t *testing.T) {
 	stub.mu.Lock()
 	stub.deadParents["ghost-folder"] = true
 	stub.mu.Unlock()
-	mustSeed(t, service, ctx, settings{
+	mustSeed(t, ctx, service, settings{
 		Email: "owner@example.test",
 		Tokens: mustSeal(t, service, tokensJSON(Tokens{
 			AccessToken: "access-token", ExpiresAt: clock().Add(time.Hour),
@@ -671,7 +671,7 @@ func TestDisconnectClearsTokensKeepsRegistry(t *testing.T) {
 // ---- test helpers on the service -------------------------------------------
 
 // mustSeed writes the single settings row or fails the test.
-func mustSeed(t *testing.T, service *Service, ctx context.Context, stored settings) {
+func mustSeed(t *testing.T, ctx context.Context, service *Service, stored settings) {
 	t.Helper()
 	if err := service.saveSettings(ctx, stored); err != nil {
 		t.Fatalf("seed: %v", err)
@@ -737,7 +737,7 @@ func TestDeadRefreshGrantMarksReauthRequired(t *testing.T) {
 	stored := settings{Tokens: mustSeal(t, service, tokensJSON(Tokens{
 		AccessToken: "stale", RefreshToken: "dead-refresh", ExpiresAt: clock().Add(-time.Hour),
 	})), Email: "owner@example.test", FolderID: "folder-1"}
-	mustSeed(t, service, ctx, stored)
+	mustSeed(t, ctx, service, stored)
 
 	if _, err := service.bearerToken(ctx, false); !errors.Is(err, ErrReauthRequired) {
 		t.Fatalf("err = %v, want ErrReauthRequired", err)
@@ -769,7 +769,7 @@ func TestTransientRefreshFailureKeepsConnection(t *testing.T) {
 	stored := settings{Tokens: mustSeal(t, service, tokensJSON(Tokens{
 		AccessToken: "stale", RefreshToken: "refresh-token", ExpiresAt: clock().Add(-time.Hour),
 	})), Email: "owner@example.test", FolderID: "folder-1"}
-	mustSeed(t, service, ctx, stored)
+	mustSeed(t, ctx, service, stored)
 
 	_, err := service.bearerToken(ctx, false)
 	if err == nil || errors.Is(err, ErrReauthRequired) {
@@ -791,7 +791,7 @@ func TestExpiredGrantWithoutRefreshTokenMarksReauth(t *testing.T) {
 	stored := settings{Tokens: mustSeal(t, service, tokensJSON(Tokens{
 		AccessToken: "stale", ExpiresAt: clock().Add(-time.Hour),
 	})), Email: "owner@example.test"}
-	mustSeed(t, service, ctx, stored)
+	mustSeed(t, ctx, service, stored)
 
 	if _, err := service.bearerToken(ctx, false); !errors.Is(err, ErrReauthRequired) {
 		t.Fatalf("err = %v, want ErrReauthRequired", err)
@@ -812,7 +812,7 @@ func TestConnectClearsReauthFlag(t *testing.T) {
 	stub := newStubGoogle(t)
 	service, _ := testService(t, stub)
 	ctx := context.Background()
-	mustSeed(t, service, ctx, settings{
+	mustSeed(t, ctx, service, settings{
 		NeedsReauth: true, Email: "owner@example.test", FolderID: "folder-old",
 	})
 	authorize, err := service.BeginConnect(ctx, "https://x/callback")
@@ -834,7 +834,7 @@ func TestDisconnectClearsReauthFlag(t *testing.T) {
 	stub := newStubGoogle(t)
 	service, _ := testService(t, stub)
 	ctx := context.Background()
-	mustSeed(t, service, ctx, settings{
+	mustSeed(t, ctx, service, settings{
 		NeedsReauth: true, Email: "owner@example.test", FolderID: "folder-1",
 	})
 	if err := service.Disconnect(ctx); err != nil {
@@ -853,7 +853,7 @@ func TestSyncRefusesOnceWhenReauthRequired(t *testing.T) {
 	stub := newStubGoogle(t)
 	service, _ := testService(t, stub)
 	ctx := context.Background()
-	mustSeed(t, service, ctx, settings{
+	mustSeed(t, ctx, service, settings{
 		NeedsReauth: true, Email: "owner@example.test", FolderID: "folder-1",
 	})
 	files := []SyncFile{
@@ -882,7 +882,7 @@ func TestSyncAbortsOnceWhenGrantDiesMidRun(t *testing.T) {
 	stored := settings{Tokens: mustSeal(t, service, tokensJSON(Tokens{
 		AccessToken: "stale", RefreshToken: "dead-refresh", ExpiresAt: clock().Add(-time.Hour),
 	})), Email: "owner@example.test", FolderID: "folder-1"}
-	mustSeed(t, service, ctx, stored)
+	mustSeed(t, ctx, service, stored)
 	files := []SyncFile{
 		{MediaKey: "a.mp4", FolderName: "第一部", Name: "a.mp4", Path: "a.mp4", Size: 1},
 		{MediaKey: "b.mp4", FolderName: "第二部", Name: "b.mp4", Path: "b.mp4", Size: 1},
@@ -912,7 +912,7 @@ func TestDoForcesRefreshAfterUnauthorized(t *testing.T) {
 	stored := settings{Tokens: mustSeal(t, service, tokensJSON(Tokens{
 		AccessToken: "revoked-but-fresh", RefreshToken: "refresh-token", ExpiresAt: clock().Add(time.Hour),
 	})), Email: "owner@example.test"}
-	mustSeed(t, service, ctx, stored)
+	mustSeed(t, ctx, service, stored)
 
 	folderID, err := service.FindOrCreateFolder(ctx, DefaultFolderName)
 	if err != nil || folderID != "folder-1" {
@@ -938,7 +938,7 @@ func TestDoMarksReauthWhenFreshTokenStillRefused(t *testing.T) {
 	stored := settings{Tokens: mustSeal(t, service, tokensJSON(Tokens{
 		AccessToken: "refused", RefreshToken: "refresh-token", ExpiresAt: clock().Add(time.Hour),
 	})), Email: "owner@example.test"}
-	mustSeed(t, service, ctx, stored)
+	mustSeed(t, ctx, service, stored)
 
 	if _, err := service.FindOrCreateFolder(ctx, DefaultFolderName); !errors.Is(err, ErrReauthRequired) {
 		t.Fatalf("err = %v, want ErrReauthRequired", err)
@@ -965,7 +965,7 @@ func TestNonGrantTokenRejectionKeepsConnection(t *testing.T) {
 			stored := settings{Tokens: mustSeal(t, service, tokensJSON(Tokens{
 				AccessToken: "stale", RefreshToken: "refresh-token", ExpiresAt: clock().Add(-time.Hour),
 			})), Email: "owner@example.test", FolderID: "folder-1"}
-			mustSeed(t, service, ctx, stored)
+			mustSeed(t, ctx, service, stored)
 
 			_, err := service.bearerToken(ctx, false)
 			var authErr *AuthError
@@ -990,7 +990,7 @@ func TestSyncResumesSkippingAfterReauth(t *testing.T) {
 	stored := settings{Tokens: mustSeal(t, service, tokensJSON(Tokens{
 		AccessToken: "fresh", RefreshToken: "refresh-token", ExpiresAt: clock().Add(time.Hour),
 	})), Email: "owner@example.test", FolderID: "folder-1"}
-	mustSeed(t, service, ctx, stored)
+	mustSeed(t, ctx, service, stored)
 	a := SyncFile{MediaKey: "a.mp4", FolderName: "第一部", Name: "a.mp4", Content: []byte("aaaaaaa"), Size: 7}
 	b := SyncFile{MediaKey: "b.mp4", FolderName: "第二部", Name: "b.mp4", Content: []byte("bbbbbbb"), Size: 7}
 
@@ -1038,7 +1038,7 @@ func TestConnectRefusedWhileSyncing(t *testing.T) {
 	if _, err := service.BeginConnect(ctx, "https://x/callback"); !errors.Is(err, ErrSyncRunning) {
 		t.Fatalf("begin connect = %v, want ErrSyncRunning", err)
 	}
-	mustSeed(t, service, ctx, settings{ConnectKey: "pending", ConnectDue: service.now().Add(time.Minute), Syncing: true})
+	mustSeed(t, ctx, service, settings{ConnectKey: "pending", ConnectDue: service.now().Add(time.Minute), Syncing: true})
 	if _, err := service.Connect(ctx, "pending", "auth-code", "https://x/callback"); !errors.Is(err, ErrSyncRunning) {
 		t.Fatalf("connect = %v, want ErrSyncRunning", err)
 	}
@@ -1064,7 +1064,7 @@ func TestSyncAbortsOnceOnClientConfigErrors(t *testing.T) {
 			stored := settings{Tokens: mustSeal(t, service, tokensJSON(Tokens{
 				AccessToken: "stale", RefreshToken: "refresh-token", ExpiresAt: clock().Add(-time.Hour),
 			})), Email: "owner@example.test", FolderID: "folder-1"}
-			mustSeed(t, service, ctx, stored)
+			mustSeed(t, ctx, service, stored)
 			files := []SyncFile{
 				{MediaKey: "a.mp4", FolderName: "第一部", Name: "a.mp4", Content: []byte("aaaaaaa"), Size: 7},
 				{MediaKey: "b.mp4", FolderName: "第二部", Name: "b.mp4", Content: []byte("bbbbbbb"), Size: 7},
@@ -1092,7 +1092,7 @@ func TestSyncAbortsOnceWhenDisconnectedMidRun(t *testing.T) {
 	stored := settings{Tokens: mustSeal(t, service, tokensJSON(Tokens{
 		AccessToken: "fresh", RefreshToken: "refresh-token", ExpiresAt: clock().Add(time.Hour),
 	})), Email: "owner@example.test", FolderID: "folder-1"}
-	mustSeed(t, service, ctx, stored)
+	mustSeed(t, ctx, service, stored)
 	files := []SyncFile{
 		{MediaKey: "a.mp4", FolderName: "第一部", Name: "a.mp4", Content: []byte("aaaaaaa"), Size: 7},
 		{MediaKey: "b.mp4", FolderName: "第二部", Name: "b.mp4", Content: []byte("bbbbbbb"), Size: 7},
@@ -1113,7 +1113,7 @@ func TestFinishSyncAfterDisconnectRecordsAbortNotFailure(t *testing.T) {
 	stored := settings{Tokens: mustSeal(t, service, tokensJSON(Tokens{
 		AccessToken: "stale", RefreshToken: "dead-refresh", ExpiresAt: clock().Add(-time.Hour),
 	})), Email: "owner@example.test", FolderID: "folder-1"}
-	mustSeed(t, service, ctx, stored)
+	mustSeed(t, ctx, service, stored)
 	report, runErr := service.Sync(ctx, []SyncFile{
 		{MediaKey: "a.mp4", FolderName: "第一部", Name: "a.mp4", Content: []byte("aaaaaaa"), Size: 7},
 	}, nil)
@@ -1151,7 +1151,7 @@ func TestSyncAbortsOnceWhenTokenEndpointUnreachable(t *testing.T) {
 	stored := settings{Tokens: mustSeal(t, service, tokensJSON(Tokens{
 		AccessToken: "stale", RefreshToken: "refresh-token", ExpiresAt: clock().Add(-time.Hour),
 	})), Email: "owner@example.test", FolderID: "folder-1"}
-	mustSeed(t, service, ctx, stored)
+	mustSeed(t, ctx, service, stored)
 	files := []SyncFile{
 		{MediaKey: "a.mp4", FolderName: "第一部", Name: "a.mp4", Content: []byte("aaaaaaa"), Size: 7},
 		{MediaKey: "b.mp4", FolderName: "第二部", Name: "b.mp4", Content: []byte("bbbbbbb"), Size: 7},
@@ -1180,7 +1180,7 @@ func TestFinishSyncAfterReconnectRecordsAbortNotFailure(t *testing.T) {
 	stored := settings{Tokens: mustSeal(t, service, tokensJSON(Tokens{
 		AccessToken: "fresh", RefreshToken: "refresh-token", ExpiresAt: clock().Add(time.Hour),
 	})), Email: "owner@example.test", FolderID: "folder-1"}
-	mustSeed(t, service, ctx, stored)
+	mustSeed(t, ctx, service, stored)
 	report, runErr := syncWithMidRunDisconnect(t, service, []SyncFile{
 		{MediaKey: "a.mp4", FolderName: "第一部", Name: "a.mp4", Content: []byte("aaaaaaa"), Size: 7},
 	})
