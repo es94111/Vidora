@@ -720,7 +720,7 @@ func TestDeadRefreshGrantMarksReauthRequired(t *testing.T) {
 		t.Fatalf("seed: %v", err)
 	}
 
-	if _, _, err := service.bearerToken(ctx, false); !errors.Is(err, ErrReauthRequired) {
+	if _, err := service.bearerToken(ctx, false); !errors.Is(err, ErrReauthRequired) {
 		t.Fatalf("err = %v, want ErrReauthRequired", err)
 	}
 
@@ -754,7 +754,7 @@ func TestTransientRefreshFailureKeepsConnection(t *testing.T) {
 		t.Fatalf("seed: %v", err)
 	}
 
-	_, _, err := service.bearerToken(ctx, false)
+	_, err := service.bearerToken(ctx, false)
 	if err == nil || errors.Is(err, ErrReauthRequired) {
 		t.Fatalf("err = %v, want a transient failure that keeps the connection", err)
 	}
@@ -778,7 +778,7 @@ func TestExpiredGrantWithoutRefreshTokenMarksReauth(t *testing.T) {
 		t.Fatalf("seed: %v", err)
 	}
 
-	if _, _, err := service.bearerToken(ctx, false); !errors.Is(err, ErrReauthRequired) {
+	if _, err := service.bearerToken(ctx, false); !errors.Is(err, ErrReauthRequired) {
 		t.Fatalf("err = %v, want ErrReauthRequired", err)
 	}
 	status, err := service.Status(ctx)
@@ -966,7 +966,7 @@ func TestNonGrantTokenRejectionKeepsConnection(t *testing.T) {
 				t.Fatalf("seed: %v", err)
 			}
 
-			_, _, err := service.bearerToken(ctx, false)
+			_, err := service.bearerToken(ctx, false)
 			var authErr *AuthError
 			if !errors.As(err, &authErr) || !strings.Contains(err.Error(), code) {
 				t.Fatalf("err = %v, want the typed rejection carrying %s", err, code)
@@ -979,5 +979,52 @@ func TestNonGrantTokenRejectionKeepsConnection(t *testing.T) {
 				t.Fatalf("status = %+v, %s must not destroy the grant", status, code)
 			}
 		})
+	}
+}
+
+func TestSyncResumesSkippingAfterReauth(t *testing.T) {
+	stub := newStubGoogle(t)
+	service, clock := testService(t, stub)
+	ctx := context.Background()
+	stored := settings{Tokens: mustSeal(t, service, tokensJSON(Tokens{
+		AccessToken: "fresh", RefreshToken: "refresh-token", ExpiresAt: clock().Add(time.Hour),
+	})), Email: "owner@example.test", FolderID: "folder-1"}
+	if err := service.saveSettings(ctx, stored); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	a := SyncFile{MediaKey: "a.mp4", FolderName: "第一部", Name: "a.mp4", Content: []byte("aaaaaaa"), Size: 7}
+	b := SyncFile{MediaKey: "b.mp4", FolderName: "第二部", Name: "b.mp4", Content: []byte("bbbbbbb"), Size: 7}
+
+	// Run 1 backs the first file up while the grant lives.
+	report, err := service.Sync(ctx, []SyncFile{a}, nil)
+	if err != nil || report.Uploaded != 1 {
+		t.Fatalf("run 1 = %+v, %v, want one upload", report, err)
+	}
+
+	// The grant dies; the second run stops once without touching the registry.
+	stub.unauthorizedLeft = 8
+	stub.tokenRejectStatus = http.StatusBadRequest
+	stub.tokenRejectCode = "invalid_grant"
+	report, err = service.Sync(ctx, []SyncFile{a, b}, nil)
+	if !errors.Is(err, ErrReauthRequired) || report.Failed != 0 {
+		t.Fatalf("run 2 = %+v, %v, want one clear refusal", report, err)
+	}
+
+	// Re-authorization through the consent flow clears the flag …
+	stub.tokenRejectStatus = 0
+	stub.unauthorizedLeft = 0
+	authorize, err := service.BeginConnect(ctx, "https://x/callback")
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	state := strings.SplitN(strings.SplitN(authorize, "state=", 2)[1], "&", 2)[0]
+	if _, err := service.Connect(ctx, state, "auth-code", "https://x/callback"); err != nil {
+		t.Fatalf("reconnect: %v", err)
+	}
+
+	// … and the next run resumes: the backed-up file is skipped, the rest uploads.
+	report, err = service.Sync(ctx, []SyncFile{a, b}, nil)
+	if err != nil || report.Skipped != 1 || report.Uploaded != 1 {
+		t.Fatalf("run 3 = %+v, %v, want 1 skipped and 1 uploaded", report, err)
 	}
 }

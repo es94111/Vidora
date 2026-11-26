@@ -256,15 +256,34 @@ func (s *Service) rememberFolderID(ctx context.Context, folderID string) error {
 // requireReauth records that Google rejected the grant. The dead tokens are
 // dropped while the account and backup folder stay remembered, so a
 // re-authorization resumes where the last run stopped. sealed is the bundle the
-// caller found: a concurrently connected fresh grant is never marked.
-func (s *Service) requireReauth(ctx context.Context, sealed string) error {
-	return s.updateSettings(ctx, func(st *settings) {
+// caller found; a concurrently connected fresh grant is never marked, and the
+// result reports whether the marking landed.
+func (s *Service) requireReauth(ctx context.Context, sealed string) (bool, error) {
+	marked := false
+	err := s.updateSettings(ctx, func(st *settings) {
 		if st.Tokens != sealed {
 			return
 		}
 		st.Tokens = ""
 		st.NeedsReauth = true
+		marked = true
 	})
+	return marked, err
+}
+
+// deadGrant marks the connection for re-authorization and returns the error the
+// caller surfaces: ErrReauthRequired when the marking landed, otherwise cause
+// unchanged — a concurrent connect or disconnect already replaced the grant, and
+// the recorded summary must never contradict the stored state.
+func (s *Service) deadGrant(ctx context.Context, sealed string, cause error) error {
+	marked, err := s.requireReauth(ctx, sealed)
+	if err != nil {
+		return err
+	}
+	if marked {
+		return ErrReauthRequired
+	}
+	return cause
 }
 
 // BeginConnect mints a one-time state and returns the consent URL for the
@@ -617,8 +636,9 @@ func (s *Service) uploadFile(ctx context.Context, folderID, name, mime string, s
 }
 
 // Sync copies queued originals and subtitles into per-video folders when named.
-// Files already recorded at the same size and checksum are skipped; failures
-// are recorded per file and never abort the run. A remembered Drive id that
+// Files already recorded at the same size and checksum are skipped; ordinary
+// failures are recorded per file, while a dead grant or a dropped connection
+// stops the whole run once with one error. A remembered Drive id that
 // now answers 404 heals within the run: a vanished backup folder is recreated
 // and a vanished cloud copy is re-uploaded; the backup still never deletes.
 func (s *Service) Sync(ctx context.Context, files []SyncFile, progress func(SyncReport)) (SyncReport, error) {
@@ -669,11 +689,12 @@ func (s *Service) Sync(ctx context.Context, files []SyncFile, progress func(Sync
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return report, err
 		}
-		// failFile records one file's failure and reports whether the run itself
-		// must stop: a dead grant fails once, not once per file.
-		failFile := func(err error) bool {
-			if errors.Is(err, ErrReauthRequired) {
-				return true
+		// failFile records one file's failure and returns the error that must stop
+		// the whole run — a dead grant or a dropped connection fails once, not once
+		// per file — or nil when the run continues.
+		failFile := func(err error) error {
+			if errors.Is(err, ErrReauthRequired) || errors.Is(err, ErrNotConnected) {
+				return err
 			}
 			rowTime := s.now().Format(time.RFC3339)
 			report.Failed++
@@ -682,7 +703,7 @@ func (s *Service) Sync(ctx context.Context, files []SyncFile, progress func(Sync
 			}
 			s.recordFile(ctx, file, driveID, "failed", rowTime, err.Error())
 			completeFile()
-			return false
+			return nil
 		}
 
 		folderID := stored.FolderID
@@ -721,8 +742,8 @@ func (s *Service) Sync(ctx context.Context, files []SyncFile, progress func(Sync
 					folderID, err = s.FindOrCreateChildFolder(ctx, stored.FolderID, file.FolderName)
 				}
 				if err != nil {
-					if failFile(err) {
-						return report, ErrReauthRequired
+					if fatal := failFile(err); fatal != nil {
+						return report, fatal
 					}
 					continue
 				}
@@ -733,8 +754,8 @@ func (s *Service) Sync(ctx context.Context, files []SyncFile, progress func(Sync
 		if driveID != "" && file.FolderName != "" {
 			if err := s.MoveFileToFolder(ctx, driveID, folderID); err != nil {
 				if !isNotFound(err) {
-					if failFile(err) {
-						return report, ErrReauthRequired
+					if fatal := failFile(err); fatal != nil {
+						return report, fatal
 					}
 					continue
 				}
@@ -778,8 +799,8 @@ func (s *Service) Sync(ctx context.Context, files []SyncFile, progress func(Sync
 		})
 		rowTime = s.now().Format(time.RFC3339)
 		if err != nil {
-			if failFile(err) {
-				return report, ErrReauthRequired
+			if fatal := failFile(err); fatal != nil {
+				return report, fatal
 			}
 			continue
 		}
@@ -864,36 +885,39 @@ func (s *Service) MarkSyncing(ctx context.Context, on bool) error {
 // and re-sealing the bundle afterwards. A refresh that Google rejects as a dead
 // grant marks the connection for re-authorization instead of letting every
 // later call fail the same way.
-func (s *Service) bearerToken(ctx context.Context, force bool) (string, string, error) {
+// bearer is one usable access token and the sealed bundle it came from.
+type bearer struct {
+	token  string
+	sealed string
+}
+
+func (s *Service) bearerToken(ctx context.Context, force bool) (bearer, error) {
 	stored, err := s.readSettings(ctx)
 	if err != nil {
-		return "", "", err
+		return bearer{}, err
 	}
 	if stored.Tokens == "" {
 		if stored.NeedsReauth {
-			return "", "", ErrReauthRequired
+			return bearer{}, ErrReauthRequired
 		}
-		return "", "", ErrNotConnected
+		return bearer{}, ErrNotConnected
 	}
 	plain, err := s.Open(stored.Tokens)
 	if err != nil {
-		return "", "", err
+		return bearer{}, err
 	}
 	var tokens Tokens
 	if err := json.Unmarshal([]byte(plain), &tokens); err != nil {
-		return "", "", err
+		return bearer{}, err
 	}
 	if tokens.AccessToken == "" {
-		return "", "", ErrNotConnected
+		return bearer{}, ErrNotConnected
 	}
 	if !force && s.now().Before(tokens.ExpiresAt.Add(-30*time.Second)) {
-		return tokens.AccessToken, stored.Tokens, nil
+		return bearer{token: tokens.AccessToken, sealed: stored.Tokens}, nil
 	}
 	if tokens.RefreshToken == "" {
-		if err := s.requireReauth(ctx, stored.Tokens); err != nil {
-			return "", "", err
-		}
-		return "", "", ErrReauthRequired
+		return bearer{}, s.deadGrant(ctx, stored.Tokens, errors.New("Google 憑證已過期，請重新連接 Google 帳號。"))
 	}
 	refreshed, err := s.tokenExchange(ctx, url.Values{
 		"grant_type":    {"refresh_token"},
@@ -904,19 +928,16 @@ func (s *Service) bearerToken(ctx context.Context, force bool) (string, string, 
 	if err != nil {
 		var authErr *AuthError
 		if errors.As(err, &authErr) && authErr.RequiresReauth() {
-			if markErr := s.requireReauth(ctx, stored.Tokens); markErr != nil {
-				return "", "", markErr
-			}
-			return "", "", ErrReauthRequired
+			return bearer{}, s.deadGrant(ctx, stored.Tokens, err)
 		}
-		return "", "", err
+		return bearer{}, err
 	}
 	if refreshed.RefreshToken == "" {
 		refreshed.RefreshToken = tokens.RefreshToken
 	}
 	sealed, err := s.Seal(tokensJSON(refreshed))
 	if err != nil {
-		return "", "", err
+		return bearer{}, err
 	}
 	// 只更新 token 欄位，且僅在該列仍是剛才 refresh 的同一份 bundle 時才
 	// 寫入：並行的 Disconnect／Connect 必須生效，不得被這筆過期寫入復活。
@@ -925,9 +946,9 @@ func (s *Service) bearerToken(ctx context.Context, force bool) (string, string, 
 			st.Tokens = sealed
 		}
 	}); err != nil {
-		return "", "", err
+		return bearer{}, err
 	}
-	return refreshed.AccessToken, sealed, nil
+	return bearer{token: refreshed.AccessToken, sealed: sealed}, nil
 }
 
 // tokenExchange performs one token-endpoint form post.
@@ -998,34 +1019,25 @@ func (s *Service) do(ctx context.Context, method, target string, body func() (io
 		}
 		return s.HTTP.Do(request)
 	}
-	token, _, err := s.bearerToken(ctx, false)
-	if err != nil {
-		return nil, err
+	// One retry with a forced refresh covers an access token Google revoked
+	// while the grant lives; a second 401 means Google rejects the grant itself.
+	var sealed string
+	for _, force := range []bool{false, true} {
+		credential, err := s.bearerToken(ctx, force)
+		if err != nil {
+			return nil, err
+		}
+		sealed = credential.sealed
+		response, err := send(credential.token)
+		if err != nil {
+			return nil, err
+		}
+		if response.StatusCode != http.StatusUnauthorized {
+			return response, nil
+		}
+		response.Body.Close()
 	}
-	response, err := send(token)
-	if err != nil {
-		return nil, err
-	}
-	if response.StatusCode != http.StatusUnauthorized {
-		return response, nil
-	}
-	response.Body.Close()
-	token, sealed, err := s.bearerToken(ctx, true)
-	if err != nil {
-		return nil, err
-	}
-	response, err = send(token)
-	if err != nil {
-		return nil, err
-	}
-	if response.StatusCode != http.StatusUnauthorized {
-		return response, nil
-	}
-	response.Body.Close()
-	if err := s.requireReauth(ctx, sealed); err != nil {
-		return nil, err
-	}
-	return nil, ErrReauthRequired
+	return nil, s.deadGrant(ctx, sealed, &AuthError{Status: http.StatusUnauthorized})
 }
 
 // AuthError is one token-endpoint rejection. The code is OAuth's own error
