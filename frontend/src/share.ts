@@ -313,6 +313,7 @@ interface ShareWebkitVideo {
   let folderMode = false;
   let selectedVideo: string | null = null;
   let currentViewId = "";
+  let pendingResumeVideo: string | null = null;
   let choosingVideo = false;
   let refreshingFolder = false;
   let sharedVideos: ShareVideoItem[] = [];
@@ -376,6 +377,7 @@ interface ShareWebkitVideo {
     $<HTMLInputElement>("shareGuestPassword").value = "";
   }
   function clearMedia() {
+    pendingResumeVideo = null;
     watchActivity.setSource(null);
     clearSharePlayback();
     clearTimeout(progressSaveTimer!);
@@ -1195,6 +1197,19 @@ interface ShareWebkitVideo {
       ? `影片清單（${sharedVideos.length}）${completed ? `· 已看完 ${completed}` : ""}`
       : "影片清單";
   }
+  function syncFolderVideoUrl() {
+    const id = pendingResumeVideo;
+    if (!id || id !== selectedVideo || !/^[A-Za-z0-9-]{1,80}$/.test(id) || video.error || video.readyState < 2 || !checkExpiry()) return;
+    const encoded = encodeURIComponent(id);
+    const prefix = `${window.location.origin}${base}videos/${encoded}/`;
+    if (!video.currentSrc.startsWith(prefix)) return;
+    pendingResumeVideo = null;
+    const target = `${base}?resume=${encoded}`;
+    if (target !== window.location.pathname + window.location.search) {
+      window.history.replaceState(window.history.state, "", target);
+    }
+  }
+
   function renderVideoList(items: ShareVideoItem[]) {
     sharedVideos = folderMode ? items.filter((item) => item && /^[A-Za-z0-9-]+$/.test(item.id)) : items;
     sharedVideos.forEach((item) => {
@@ -1208,7 +1223,11 @@ interface ShareWebkitVideo {
       row.dataset.sharedVideo = item.id;
       if (folderMode) {
         (row as HTMLButtonElement).type = "button";
-        row.addEventListener("click", () => selectFolderVideo(item.id));
+        row.addEventListener("click", async () => {
+          if (!(await selectFolderVideo(item.id))) return;
+          pendingResumeVideo = item.id;
+          syncFolderVideoUrl();
+        });
       }
       const title = document.createElement("span");
       title.className = "share-video-title";
@@ -1272,31 +1291,41 @@ interface ShareWebkitVideo {
     const resumeVideo = requestedResumeVideo;
     requestedResumeVideo = null;
     if (resumeVideo && sharedVideos.some((item) => item.id === resumeVideo)) {
-      queueMicrotask(() => selectFolderVideo(resumeVideo));
+      queueMicrotask(() => selectFolderVideo(resumeVideo, { fromResumeLink: true }));
     }
   }
-  async function selectFolderVideo(id: string) {
-    if (!folderMode || !checkExpiry() || choosingVideo || !sharedVideos.some((item) => item.id === id)) return;
-    if (id === selectedVideo && !$("sharePlayback").hidden) { setListExpanded(false); return; }
+  async function selectFolderVideo(id: string, options?: { fromResumeLink: boolean }): Promise<boolean> {
+    if (!folderMode || !checkExpiry() || choosingVideo || !sharedVideos.some((item) => item.id === id)) return false;
+    if (id === selectedVideo && !$("sharePlayback").hidden) {
+      setListExpanded(false);
+      return true;
+    }
     choosingVideo = true;
     const scope = generation;
     let received = false;
     try {
       const result = await request<ShareVideoResponse>(`videos/${id}`);
       received = true;
-      if (scope !== generation || !active || !sharedVideos.some((item) => item.id === id)) return;
+      if (scope !== generation || !active || !sharedVideos.some((item) => item.id === id)) return false;
       clearTimers();
       clearMedia();
       selectedVideo = id;
       renderView(result.view);
+      if (scope !== generation) return false;
       syncListSelection();
       setListExpanded(false);
       if (listViewport?.matches) $("sharePlayback").scrollIntoView?.({ block: "start" });
       else Array.from($("shareFolderVideos").querySelectorAll<HTMLButtonElement>("button")).find((button) => button.dataset.sharedVideo === id)?.scrollIntoView?.({ block: "nearest" });
+      return true;
     } catch (error: unknown) {
-      if (scope !== generation) return;
-      if (!received && retainDuringReconnect(error)) return;
+      if (scope !== generation) return false;
+      if (!received && retainDuringReconnect(error)) return false;
+      if (options?.fromResumeLink && !received && (error as ShareRequestError)?.status === 410) {
+        await refreshFolder();
+        return false;
+      }
       stopPlayback((error as Error).message);
+      return false;
     } finally {
       if (scope === generation) choosingVideo = false;
     }
@@ -2353,6 +2382,8 @@ interface ShareWebkitVideo {
     }
   });
   $("shareAskQuestion").addEventListener("input", () => { askPromptIndex = -1; });
+  video.addEventListener("loadeddata", syncFolderVideoUrl);
+  video.addEventListener("canplay", syncFolderVideoUrl);
   ["loadedmetadata", "timeupdate", "seeking", "seeked", "emptied"].forEach((event) => {
     video.addEventListener(event, updateAskTime);
   });

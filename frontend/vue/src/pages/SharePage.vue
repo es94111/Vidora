@@ -26,7 +26,7 @@ import { createShareAskModel, type ShareAskModel } from "../features/sharing/vie
 import { createShareSnapshotState, type ShareSnapshotModel, type SnapshotCaptionSource } from "../features/sharing/viewer/snapshot";
 import { createShareViewerState, type ShareViewerState } from "../features/sharing/viewer/shareViewState";
 import { listDurationLabel, SHARE_VIEWER_COPY, SHARE_PAGE_TITLE } from "../features/sharing/viewer/viewerCopy";
-import { parseShareBase } from "../features/sharing/viewer/sharePath";
+import { parseShareBase, shareResumeHref } from "../features/sharing/viewer/sharePath";
 import ShareAccessBlock from "../features/sharing/viewer/ShareAccessBlock.vue";
 import ShareFolderSidebar from "../features/sharing/viewer/ShareFolderSidebar.vue";
 import ShareSnapshotPanel from "../features/sharing/viewer/ShareSnapshotPanel.vue";
@@ -471,6 +471,20 @@ function onPresentationChange(info: { note: string }): void {
 /* ── media listeners (share.ts:2294-2303) ─────────────────────────────── */
 
 let mediaSource: HTMLVideoElement | null = null;
+let pendingResumeVideo: string | null = null;
+
+function syncFolderVideoUrl(): void {
+  const id = pendingResumeVideo;
+  const video = mediaSource;
+  if (!id || id !== resumeVideoId() || !video || video.error || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || !state.ensureActive()) return;
+  const prefix = `${window.location.origin}${base}videos/${encodeURIComponent(id)}/`;
+  if (!video.currentSrc.startsWith(prefix)) return;
+  pendingResumeVideo = null;
+  const target = shareResumeHref(base, id);
+  if (target && target !== window.location.pathname + window.location.search) {
+    window.history.replaceState(window.history.state, "", target);
+  }
+}
 
 const mediaHandlers: [string, EventListener][] = [
   ["play", () => {
@@ -496,9 +510,11 @@ const mediaHandlers: [string, EventListener][] = [
     syncSnapshotAvailability();
   }],
   ["loadeddata", () => {
+    syncFolderVideoUrl();
     askModel.tickPreview(true);
     syncSnapshotAvailability();
   }],
+  ["canplay", syncFolderVideoUrl],
   ["seeking", syncSnapshotAvailability],
   ["error", syncSnapshotAvailability],
   ["emptied", () => {
@@ -618,7 +634,10 @@ function toggleList(): void {
 }
 
 async function selectListVideo(id: string): Promise<void> {
-  if (await state.selectFolderVideo(id) && narrow.value) {
+  if (!(await state.selectFolderVideo(id))) return;
+  pendingResumeVideo = id;
+  syncFolderVideoUrl();
+  if (narrow.value) {
     listExpanded.value = false;
     listButton.value?.focus({ preventScroll: true });
   }

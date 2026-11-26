@@ -29,7 +29,22 @@ function jsonResponse(body: unknown, status = 200): ResponseLike {
 
 const REQUESTS: { path: string; method: string; body: unknown }[] = [];
 
-function stubFetch(info: Record<string, unknown>, view: Record<string, unknown> | null): void {
+function stubFetch(
+  info: Record<string, unknown>,
+  view: Record<string, unknown> | null,
+  folderVideoAccess?: Record<string, boolean>,
+): void {
+  const viewPayload = view ?? {
+    id: "video-a",
+    title: "原文標題",
+    media_url: "/s/tok-test/media",
+    playback: null,
+    captions: { enabled: false },
+    chapters: { enabled: false },
+    watermark: { enabled: false },
+    ai: { enabled: true, vision_available: false, messages: [] },
+    expires_at: null,
+  };
   REQUESTS.length = 0;
   vi.stubGlobal("fetch", (input: string | URL | Request, init?: RequestInit) => {
     const path = new URL(String(input), "http://localhost").pathname;
@@ -48,20 +63,22 @@ function stubFetch(info: Record<string, unknown>, view: Record<string, unknown> 
     if (path === "/s/tok-test/viewer") {
       return Promise.resolve(jsonResponse({ authenticated: false, email: null }));
     }
-    if (path === "/s/tok-test/open") {
-      return Promise.resolve(jsonResponse(view ? { view } : {
-        view: {
-          id: "video-a",
-          title: "原文標題",
-          media_url: "/s/tok-test/media",
-          playback: null,
-          captions: { enabled: false },
-          chapters: { enabled: false },
-          watermark: { enabled: false },
-          ai: { enabled: true, vision_available: false, messages: [] },
-          expires_at: null,
+    if (path === "/s/tok-test/open" || (folderVideoAccess && path === "/s/tok-test/videos")) {
+      if (!folderVideoAccess) return Promise.resolve(jsonResponse({ view: viewPayload }));
+      const videos = Object.entries(folderVideoAccess)
+        .filter(([, allowed]) => path.endsWith("/open") || allowed)
+        .map(([id]) => ({ id, title: id }));
+      return Promise.resolve(jsonResponse({
+        folder: {
+          title: "分享資料夾",
+          videos,
         },
       }));
+    }
+    const videoId = /^\/s\/tok-test\/videos\/([^/]+)$/.exec(path)?.[1];
+    if (folderVideoAccess && videoId) {
+      if (!folderVideoAccess[videoId]) return Promise.resolve(jsonResponse({ error: "影片已移出分享" }, 410));
+      return Promise.resolve(jsonResponse({ view: { ...viewPayload, id: videoId, title: videoId, media_url: `${path}/media` } }));
     }
     if (/^\/s\/tok-test\/ai$/.test(path) && method === "POST") {
       return Promise.resolve(jsonResponse({
@@ -226,6 +243,81 @@ describe("S12 — opening the page is not a watch", () => {
     await settle();
     expect(REQUESTS.some((entry) => entry.path.includes("/watch"))).toBe(false);
     expect(REQUESTS.every((entry) => !entry.path.startsWith("/api/session"))).toBe(true);
+    expect(window.location.pathname + window.location.search).toBe("/s/tok-test/");
+  });
+});
+
+describe("folder share video URL", () => {
+  it("replaces the current URL after successful selections and reopens the chosen video", async () => {
+    stubFetch({}, null, { "video-a": true, "video-b": true, "video-broken": true, "video-removed": false });
+    const mountViewer = () => {
+      const wrapper = mount(SharePage, { attachTo: document.body, global: { stubs: { teleport: true } } });
+      wrappers.push(wrapper);
+      return wrapper;
+    };
+    const first = mountViewer();
+    await vi.waitFor(() => expect(first.findAll('[data-testid="share-video-row"]')).toHaveLength(4));
+    expect(window.location.search).toBe("");
+    const historyLength = window.history.length;
+    const video = first.get<HTMLVideoElement>("video");
+    let previousSearch = "";
+    for (const id of ["video-a", "video-b"]) {
+      const row = first.get(`[data-shared-video="${id}"]`);
+      await row.trigger("click");
+      await vi.waitFor(() => expect(first.get("#shareTitle").text()).toBe(id));
+      await vi.waitFor(() => expect(video.element.src).toBe(new URL(`/s/tok-test/videos/${id}/media`, window.location.origin).href));
+      expect(row.attributes("aria-current")).toBe("true");
+      expect(window.location.search).toBe(previousSearch);
+      if (id === "video-b") {
+        await video.trigger("loadeddata");
+        expect(window.location.search).toBe(previousSearch);
+      }
+      Object.defineProperties(video.element, {
+        currentSrc: { configurable: true, value: video.element.src },
+        readyState: { configurable: true, value: HTMLMediaElement.HAVE_METADATA },
+      });
+      await video.trigger("loadedmetadata");
+      expect(window.location.search).toBe(previousSearch);
+      Object.defineProperty(video.element, "readyState", { configurable: true, value: HTMLMediaElement.HAVE_CURRENT_DATA });
+      await video.trigger("loadeddata");
+      previousSearch = `?resume=${id}`;
+      expect(window.location.search).toBe(previousSearch);
+      expect(window.location.pathname).toBe("/s/tok-test/");
+      expect(window.history.length).toBe(historyLength);
+    }
+
+    first.unmount();
+    wrappers.pop();
+    const reopened = mountViewer();
+    await vi.waitFor(() => expect(reopened.get("#shareTitle").text()).toBe("video-b"));
+    expect(reopened.get('[data-shared-video="video-b"]').attributes("aria-current")).toBe("true");
+
+    await reopened.get('[data-shared-video="video-broken"]').trigger("click");
+    await vi.waitFor(() => expect(reopened.get("#shareTitle").text()).toBe("video-broken"));
+    const broken = reopened.get<HTMLVideoElement>("video");
+    Object.defineProperties(broken.element, {
+      currentSrc: { configurable: true, value: broken.element.src },
+      readyState: { configurable: true, value: HTMLMediaElement.HAVE_METADATA },
+    });
+    await broken.trigger("loadedmetadata");
+    await broken.trigger("error");
+    expect(window.location.search).toBe("?resume=video-b");
+
+    await reopened.get('[data-shared-video="video-removed"]').trigger("click");
+    await vi.waitFor(() => expect(reopened.get('[data-testid="share-error"]').text()).toBe("影片已移出分享"));
+    expect(window.location.search).toBe("?resume=video-b");
+    expect(window.history.length).toBe(historyLength);
+  });
+
+  it("shows the current folder when a resume target is removed during opening", async () => {
+    window.history.replaceState(null, "", "/s/tok-test/?resume=video-removed");
+    stubFetch({}, null, { "video-a": true, "video-removed": false });
+    const wrapper = mount(SharePage, { attachTo: document.body, global: { stubs: { teleport: true } } });
+    wrappers.push(wrapper);
+    await vi.waitFor(() => expect(wrapper.findAll('[data-testid="share-video-row"]').map((row) => row.attributes("data-shared-video"))).toEqual(["video-a"]));
+    expect(REQUESTS.some((entry) => entry.path === "/s/tok-test/videos")).toBe(true);
+    expect(wrapper.get('[data-testid="share-selection-hint"]').isVisible()).toBe(true);
+    expect(wrapper.get('[data-testid="share-playback"]').isVisible()).toBe(false);
   });
 });
 
