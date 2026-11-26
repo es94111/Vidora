@@ -1362,7 +1362,32 @@ async function fetchLibraryVideos(params: URLSearchParams) {
   return { videos, total };
 }
 
-async function refreshVideos(preferredId: string | null | undefined = state.video?.id, options: { saveProgress?: boolean } = {}) {
+interface AppLibraryRefreshOptions {
+  saveProgress?: boolean;
+  upload?: { canSelect?: () => boolean };
+}
+
+let activeLibraryRefresh: Promise<void> | null = null;
+let libraryBrowsingRevision = 0;
+
+function refreshVideos(preferredId?: string | null, options: AppLibraryRefreshOptions = {}): Promise<void> {
+  const refresh = loadLibraryVideos(preferredId, options);
+  activeLibraryRefresh = refresh;
+  return refresh.finally(() => {
+    if (activeLibraryRefresh === refresh) activeLibraryRefresh = null;
+  });
+}
+
+async function refreshUploadedVideo(videoId: string, canSelect?: () => boolean): Promise<void> {
+  // Let a folder or filter change already in flight finish first.
+  while (activeLibraryRefresh) await activeLibraryRefresh.catch(() => {});
+  await refreshVideos(videoId, { saveProgress: false, upload: { canSelect } });
+}
+
+async function loadLibraryVideos(
+  preferredId: string | null | undefined = state.video?.id,
+  options: AppLibraryRefreshOptions = {},
+) {
   if (options.saveProgress !== false) playbackProgress.flush();
   const token = ++state.refreshToken;
   const openToken = state.videoOpenToken;
@@ -1399,12 +1424,24 @@ async function refreshVideos(preferredId: string | null | undefined = state.vide
   // choice wins over the video that was open when the refresh started.
   const userSwitched = openToken !== state.videoOpenToken;
   if (userSwitched) return;
+  if (options.upload) {
+    const canSelect = options.upload.canSelect;
+    if (!preferredId || !canSelect) return;
+    await openVideo(preferredId, () => {
+      const currentId = state.video?.id || "";
+      if (token !== state.refreshToken || window.location.hash !== (currentId ? `#video=${currentId}` : "")) return false;
+      if (currentId === preferredId) return true;
+      return canSelect() && !chapterController.hasDraft() && visibleLibraryVideos().some((video) => video.id === preferredId);
+    });
+    return;
+  }
   const nextId = preferredId && visibleVideos.some((video) => video.id === preferredId)
     ? preferredId
     : null;
   if (nextId) {
     await openVideo(nextId);
   } else {
+    if (state.video) libraryBrowsingRevision += 1;
     playbackProgress.setTarget(null);
     watchActivity.setSource(null);
     if (state.activeGenerationId) void stopGeneration();
@@ -1533,6 +1570,7 @@ function renderTagFilter() {
 }
 
 async function toggleTagFilter(tag: string) {
+  libraryBrowsingRevision += 1;
   const key = tag.toLocaleLowerCase();
   const existing = state.tags.some((item: string) => item.toLocaleLowerCase() === key);
   state.tags = existing
@@ -1806,6 +1844,7 @@ function renderFolderNav() {
     });
     select.append(name, count, summary);
     select.addEventListener("click", () => {
+      libraryBrowsingRevision += 1;
       state.currentFolderId = folder.id;
       state.selectedVideoIds.clear();
       state.folderOrder = [];
@@ -2148,9 +2187,11 @@ function configureVideoPlayback(video: AppVideo) {
   void poll();
 }
 
-async function openVideo(videoId: string) {
+async function openVideo(videoId: string, allowAutomaticOpen?: () => boolean) {
   const previousVideoId = state.video?.id || "";
-  if (previousVideoId !== videoId && chapterController.hasDraft()) {
+  if (allowAutomaticOpen && !allowAutomaticOpen()) return;
+  const switching = previousVideoId !== videoId;
+  if (!allowAutomaticOpen && switching && chapterController.hasDraft()) {
     const pendingToken = state.videoOpenToken;
     const accepted = await confirmWorkspaceAction(
       "放棄小節編修？", "小節編修尚未儲存。切換影片會放棄這些變更。", "放棄並切換", true,
@@ -2162,19 +2203,20 @@ async function openVideo(videoId: string) {
       return;
     }
   }
-  // One token per deliberate switch: a slow, older response must never drag the
-  // page back to a video the viewer already left.
-  const token = ++state.videoOpenToken;
-  if (previousVideoId && previousVideoId !== videoId) playbackProgress.flush();
-  // Stopping generation clears the panel first; the cancel call must not delay
-  // the switch itself.
-  if (state.activeGenerationId && previousVideoId !== videoId) void stopGeneration();
-  seekAcceleration.key = "";
-  seekAcceleration.count = 0;
-  // The address bar and the selected row react at once, so a click always has
-  // immediate feedback even when the network is slow.
-  showVideoInAddressBar(videoId);
-  highlightLibraryVideo(videoId);
+  const beginOpen = () => {
+    const token = ++state.videoOpenToken;
+    if (previousVideoId && switching) playbackProgress.flush();
+    if (state.activeGenerationId && switching) void stopGeneration();
+    seekAcceleration.key = "";
+    seekAcceleration.count = 0;
+    showVideoInAddressBar(videoId);
+    highlightLibraryVideo(videoId);
+    return token;
+  };
+  if (!allowAutomaticOpen && switching) libraryBrowsingRevision += 1;
+  // Deliberate clicks update selection immediately. An upload can take over
+  // only once its detail is ready and the user's view and draft still allow it.
+  let token = allowAutomaticOpen ? state.videoOpenToken : beginOpen();
   let payload: AppVideoResponse;
   try {
     const saving = progressWriter.waitFor(videoId);
@@ -2184,13 +2226,14 @@ async function openVideo(videoId: string) {
     }
     payload = await request<AppVideoResponse>(`/api/videos/${videoId}`);
   } catch (error: unknown) {
-    if (token === state.videoOpenToken) {
+    if (!allowAutomaticOpen && token === state.videoOpenToken) {
       showVideoInAddressBar(previousVideoId);
       highlightLibraryVideo(previousVideoId);
     }
     throw error;
   }
-  if (token !== state.videoOpenToken) return;  // a newer click already won
+  if (token !== state.videoOpenToken || (allowAutomaticOpen && !allowAutomaticOpen())) return;
+  if (allowAutomaticOpen) token = beginOpen();
   // A layout belongs to one video: a late load for the old one must not draw
   // its lines over the new subtitles, so the state starts empty here.
   state.subtitleLayoutRequestToken += 1;
@@ -2219,10 +2262,12 @@ async function openVideo(videoId: string) {
   state.currentJob = null;
   renderProcessingStatus(null);
   const folderId = state.video.folder_id;
-  state.currentFolderId = folderId || state.currentFolderId;
-  saveLibrarySelection();
-  if (folderId && state.folderOrderFolderId !== folderId) {
-    refreshFolderOrderInBackground(folderId, token);
+  if (!allowAutomaticOpen || switching) {
+    state.currentFolderId = folderId || state.currentFolderId;
+    saveLibrarySelection();
+    if (folderId && state.folderOrderFolderId !== folderId) {
+      refreshFolderOrderInBackground(folderId, token);
+    }
   }
   state.editingSegmentId = null;
   state.editingTranslationCueId = null;
@@ -2465,18 +2510,17 @@ async function uploadVideo(file: File | null | undefined) {
   $<HTMLButtonElement>("#closeAddVideoButton").disabled = true;
   $<HTMLDivElement>("#uploadStatus").hidden = false;
   $<HTMLDivElement>("#uploadStatus").textContent = "準備影片…";
+  const browsingRevision = libraryBrowsingRevision;
   try {
     let videoId = state.uploadTargetId;
+    let createdVideo: AppVideo | null = null;
     if (!videoId) {
       const title = file.name.replace(/\.[^.]+$/, "").trim() || file.name;
-      const video = await createVideo(title, activeFolderId($<HTMLSelectElement>("#uploadFolderSelect").value));
-      videoId = video.id;
+      createdVideo = await createVideo(title, activeFolderId($<HTMLSelectElement>("#uploadFolderSelect").value));
+      videoId = createdVideo.id;
       state.uploadTargetId = videoId;
-      await refreshVideos(videoId, { saveProgress: false });
-    } else if (state.video?.id !== videoId) {
-      await refreshVideos(videoId, { saveProgress: false });
     }
-    const previousMediaKey = state.video?.id === videoId ? state.video.media_key || "" : "";
+    void refreshUploadedVideo(videoId).catch(() => {});
     let session = state.uploadSession;
     const sameFile = session
       && session.videoId === videoId
@@ -2501,6 +2545,7 @@ async function uploadVideo(file: File | null | undefined) {
       }
     }
     if (!session) {
+      const target = createdVideo ?? (await request<AppVideoResponse>(`/api/videos/${videoId}`)).video;
       const created = await createUpload(videoId, file!);
       session = {
         videoId,
@@ -2510,11 +2555,9 @@ async function uploadVideo(file: File | null | undefined) {
         name: file.name,
         size: file.size,
         lastModified: file.lastModified || 0,
-        previousMediaKey,
+        previousMediaKey: target.media_key || "",
       };
       state.uploadSession = session;
-    } else {
-      session.previousMediaKey = previousMediaKey;
     }
 
     const reportProgress = (loaded: number) => {
@@ -2639,7 +2682,7 @@ async function uploadVideo(file: File | null | undefined) {
     state.uploadTargetId = null;
     state.uploadSession = null;
     notify(result.job ? "影片已上傳，背景轉錄／翻譯／摘要／小節生成已開始" : "影片已上傳；目前只儲存影片，AI 處理尚未啟用");
-    await refreshVideos(videoId, { saveProgress: false }).catch(() => {});
+    await refreshUploadedVideo(videoId, () => browsingRevision === libraryBrowsingRevision).catch(() => {});
   } catch (error: unknown) {
     $<HTMLDivElement>("#uploadStatus").textContent = (error as Error).message;
     $<HTMLDivElement>("#uploadStatus").hidden = false;
@@ -6493,17 +6536,21 @@ function wireEvents() {
   $<HTMLButtonElement>("#newFolderButton").addEventListener("click", createFolder);
   $<HTMLButtonElement>("#activeFolderTab").addEventListener("click", async () => {
     if (!state.archived) return;
+    libraryBrowsingRevision += 1;
     state.archived = false; state.currentFolderId = null;
     try { await refreshVideos(); } catch (error: unknown) { notify((error as Error).message); }
   });
   $<HTMLButtonElement>("#archivedFolderTab").addEventListener("click", async () => {
     if (state.archived) return;
+    libraryBrowsingRevision += 1;
     state.archived = true; state.currentFolderId = null;
     try { await refreshVideos(); } catch (error: unknown) { notify((error as Error).message); }
   });
   const renderLibrarySearch = debounced(() => { renderFolderNav(); renderVideoNav(); }, 150);
   $<HTMLInputElement>("#librarySearch").addEventListener("input", (event) => {
-    state.search = (event.target as HTMLInputElement).value;
+    const value = (event.target as HTMLInputElement).value;
+    if (state.search !== value) libraryBrowsingRevision += 1;
+    state.search = value;
     renderLibrarySearch();
   });
   $<HTMLButtonElement>("#bulkMoveButton").addEventListener("click", moveSelectedVideos);
@@ -6630,6 +6677,7 @@ function wireEvents() {
     refreshVideos(undefined, { saveProgress: false }).catch((error: unknown) => notify((error as Error).message));
   });
   $<HTMLButtonElement>("#clearTagFilterButton").addEventListener("click", () => {
+    if (state.tags.length) libraryBrowsingRevision += 1;
     state.tags = [];
     refreshVideos(undefined, { saveProgress: false }).catch((error: unknown) => notify((error as Error).message));
   });

@@ -160,10 +160,9 @@ function makeService(
     sleep: async (ms) => {
       sleeps.push(ms);
     },
-    refreshLibrary: async (videoId) => {
+    captureLibraryRefresh: () => async (videoId) => {
       refreshes.push(videoId);
     },
-    videoState: () => ({ isCurrent: true, mediaKey: "" }),
     onNotify: (_kind, message) => {
       notices.push(message);
     },
@@ -487,6 +486,39 @@ describe("features/upload/service — F04 取消、重選檔案", () => {
 });
 
 describe("features/upload/service — F05 完成回應遺失", () => {
+  it.each([false, true])("uses the replacement target's original media key (server applied=%s)", async (applied) => {
+    const getVideoIds: string[] = [];
+    let mediaKey = "original-media";
+    const { client, log } = makeClient({
+      getVideo: async (id) => {
+        getVideoIds.push(id);
+        return detail(id, { mediaKey });
+      },
+      completeUpload: async () => {
+        if (applied) mediaKey = "replaced-media";
+        throw createHttpError(404, {});
+      },
+      getUpload: async () => { throw createHttpError(404, {}); },
+    });
+    const { sender } = scriptedSender([okAfter(8)]);
+    const { service } = makeService(client, sender);
+    const task = service.enqueue({
+      file: fileOf(8),
+      targetVideoId: VIDEO_ID,
+      folderId: "f-1",
+      autoProcess: false,
+      languageSelection: null,
+      fallbackChunkSize: 4,
+    });
+    await until(() => task.phase === "done" || task.phase === "error");
+
+    expect(getVideoIds).toEqual([VIDEO_ID, VIDEO_ID]);
+    expect(log.createVideo).toHaveLength(0);
+    expect(log.getVideoJob).toEqual(applied ? [VIDEO_ID] : []);
+    expect(task.phase).toBe(applied ? "done" : "error");
+    expect(task.result?.video.mediaKey).toBe(applied ? "replaced-media" : undefined);
+  });
+
   it("confirms through upload status + media_key change, never rebuilding the video", async () => {
     const { client, log } = makeClient({
       completeUpload: async (videoId, uploadId, query) => {

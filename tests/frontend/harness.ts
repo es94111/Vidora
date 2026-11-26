@@ -3740,6 +3740,44 @@ assert.equal(evaluate("chapterController.hasDraft()"), true, "Automatic completi
 assert.equal(byId("chaptersContent").querySelector("input")!.value, "尚未儲存的人工編修");
 assert.ok(timelineRequests.every((entry) => entry.method === "GET"),
   "Completion refresh only reads chapters; it never starts another AI generation");
+const draftUploadFetch = sandbox.fetch;
+const draftUploadVideo = video("33333333-3333-4333-8333-333333333333", "上傳影片");
+let completedDraftUpload = false;
+let uploadVisible = true;
+sandbox.fetch = async (url, options = {}) => {
+  const path = String(url).split("?")[0];
+  const method = options.method || "GET";
+  if (path === "/api/videos" && method === "GET") {
+    const listed = uploadVisible ? [...VIDEOS, draftUploadVideo] : VIDEOS;
+    return fakeResponse({ videos: listed, total: listed.length });
+  }
+  if (path === `/api/videos/${draftUploadVideo.id}` && method === "GET") {
+    return fakeResponse({ video: draftUploadVideo });
+  }
+  if (path.includes("/uploads/") && path.endsWith("/complete")) completedDraftUpload = true;
+  return draftUploadFetch(url, options);
+};
+evaluate("state.search = ''; state.tags = []; state.uploadTargetId = null; state.uploadSession = null");
+for (const visible of [true, false]) {
+  uploadVisible = visible;
+  completedDraftUpload = false;
+  const uploadingWithDraft = context.uploadVideo({
+    name: "with-draft.mp4", size: 5, type: "video/mp4", lastModified: 1,
+    slice(start: number, end: number) { return { size: end - start }; },
+  });
+  await flush(50);
+  assert.equal(byId("workspaceConfirmDialog").open, false, "upload must not ask to discard a chapter draft");
+  await uploadingWithDraft;
+  assert.equal(completedDraftUpload, true);
+  assert.equal(windowStub.location.hash, `#video=${chapterVideoId}`);
+  assert.equal(byId("chaptersContent").querySelector("input")!.value, "尚未儲存的人工編修");
+}
+const leaveChapterDraft = context.openVideo(draftUploadVideo.id);
+assert.equal(byId("workspaceConfirmDialog").open, true, "a deliberate video switch still protects the draft");
+byId("workspaceConfirmCancel").dispatch("click");
+await leaveChapterDraft;
+assert.equal(windowStub.location.hash, `#video=${chapterVideoId}`);
+assert.equal(byId("chaptersContent").querySelector("input")!.value, "尚未儲存的人工編修");
 findChapterAction("discard")!.dispatch("click");
 sandbox.fetch = timelineFetch;
 
@@ -4003,18 +4041,40 @@ assert.equal(
 sandbox.fetch = previousAutoSplitFetch;
 
 // --- chunked uploads keep each request small and resume by offset (G14) ----
+const uploadedVideo = video("33333333-3333-4333-8333-333333333333", "上傳影片");
+let releaseCompletion: () => void;
+let completionWaiting = false;
 sandbox.fetch = async (url, options = {}) => {
+  const path = String(url).split("?")[0];
+  const method = options.method || "GET";
   requests.push(String(url));
-  return fakeResponse(jsonPayloadFor(String(url), options.method || "GET", options.body || ""));
+  if (path === "/api/videos" && method === "GET") {
+    return fakeResponse({ videos: [...VIDEOS, uploadedVideo], total: VIDEOS.length + 1 });
+  }
+  if (path === `/api/videos/${uploadedVideo.id}`) return fakeResponse({ video: uploadedVideo });
+  if (path.includes("/uploads/") && path.endsWith("/complete")) {
+    await new Promise<void>((resolve) => {
+      releaseCompletion = resolve;
+      completionWaiting = true;
+    });
+  }
+  return fakeResponse(jsonPayloadFor(String(url), method, options.body || ""));
 };
-evaluate("state.uploadTargetId = null; state.uploadSession = null");
+await context.openVideo(VIDEOS[0].id);
+evaluate("state.search = ''; state.tags = []; state.uploadTargetId = null; state.uploadSession = null");
 chunkUploads.length = 0;
 requests.length = 0;
 const uploadFile = {
   name: "lecture.mp4", size: 5, type: "video/mp4", lastModified: 1234,
   slice(start: number, end: number) { return { size: end - start }; },
 };
-await context.uploadVideo(uploadFile);
+const newUpload = context.uploadVideo(uploadFile);
+await flush(40);
+assert.equal(completionWaiting, true);
+assert.equal(windowStub.location.hash, `#video=${VIDEOS[0].id}`, "preparation only reloads the library list");
+releaseCompletion!();
+await newUpload;
+assert.equal(windowStub.location.hash, `#video=${uploadedVideo.id}`, "visible upload opens after completion");
 assert.deepEqual(
   chunkUploads.map((item) => [item.start, item.size]), [[0, 2], [2, 2], [4, 1]],
   `the browser must send sequential chunks: ${JSON.stringify(chunkUploads)}`,
@@ -4028,15 +4088,43 @@ assert.equal(evaluate("state.uploadSession"), null, "a finished upload must rele
 chunkUploads.length = 0;
 requests.length = 0;
 chunkConflicts = [2];
-await context.uploadVideo({
+completionWaiting = false;
+const resumedUpload = context.uploadVideo({
   ...uploadFile, name: "resume.mp4",
   slice(start: number, end: number) { return { size: end - start }; },
 });
+await flush(40);
+assert.equal(completionWaiting, true);
+await context.openVideo(VIDEOS[1].id);
+releaseCompletion!();
+await resumedUpload;
+assert.equal(windowStub.location.hash, `#video=${VIDEOS[1].id}`, "upload completion respects a newer video choice");
 assert.deepEqual(
   chunkUploads.map((item) => item.start), [0, 2, 4],
   `a 409 offset must resume from the server position: ${JSON.stringify(chunkUploads)}`,
 );
 assert.equal(evaluate("state.uploadSession"), null, "a resumed upload must also release its session");
+
+for (const applied of [false, true]) {
+  const target = VIDEOS[0];
+  let mediaKey = target.media_key;
+  evaluate(`state.uploadTargetId = ${JSON.stringify(target.id)}`);
+  sandbox.fetch = async (url, options = {}) => {
+    const path = String(url).split("?")[0];
+    const method = options.method || "GET";
+    if (path === "/api/videos" && method === "GET") return fakeResponse({ videos: [VIDEOS[1]], total: 1 });
+    if (path.includes("/uploads/")) {
+      if (path.endsWith("/complete") && applied) mediaKey = "replacement.mp4";
+      return { ...fakeResponse({ error: "工作階段已不存在" }), ok: false, status: 404 };
+    }
+    if (path === `/api/videos/${target.id}`) return fakeResponse({ video: { ...target, media_key: mediaKey } });
+    return fakeResponse(jsonPayloadFor(String(url), method, options.body || ""));
+  };
+  await context.uploadVideo(uploadFile);
+  assert.equal(evaluate("state.uploadTargetId"), applied ? null : target.id,
+    "a missing upload session only means success when the target media changed");
+  assert.equal(windowStub.location.hash, `#video=${VIDEOS[1].id}`);
+}
 
 // Workspace confirmations gate the request and keep the native unload guard
 // available for closing the tab. An accepted logout consumes it once.

@@ -37,12 +37,7 @@ export const useUploadStore = defineStore("upload", () => {
   let active: UploadServiceDeps = {
     client: createWorkspaceClient(),
     sendChunk: createXhrChunkSender(),
-    refreshLibrary: (videoId) => library.refresh(videoId, { saveProgress: false }),
-    videoState: (videoId) => {
-      const current = library.currentVideo;
-      const isCurrent = current?.id === videoId;
-      return { isCurrent, mediaKey: isCurrent ? current.mediaKey : "" };
-    },
+    captureLibraryRefresh: () => library.captureUploadRefresh(),
     onNotify: (kind, message) => {
       useToast().show(kind, message);
     },
@@ -60,11 +55,8 @@ export const useUploadStore = defineStore("upload", () => {
     get sleep() {
       return active.sleep;
     },
-    get refreshLibrary() {
-      return active.refreshLibrary;
-    },
-    get videoState() {
-      return active.videoState;
+    get captureLibraryRefresh() {
+      return active.captureLibraryRefresh;
     },
     get onNotify() {
       return active.onNotify;
@@ -73,7 +65,7 @@ export const useUploadStore = defineStore("upload", () => {
 
   // F10: unfinished local transfers protect the leave through the existing
   // page-level beforeunload guard (WorkspacePage + library guard probes).
-  library.registerGuardProbe("upload-transfers", () => service.hasActiveTasks());
+  library.registerGuardProbe("upload-transfers", () => service.hasActiveTasks(), "transfer");
 
   function setDeps(next: Partial<UploadServiceDeps>): void {
     active = { ...active, ...next };

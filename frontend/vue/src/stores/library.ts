@@ -55,8 +55,7 @@ export interface LibrarySelectionPreference {
 
 /** Legacy confirm copy (app.ts call sites noted) + the L09 draft-guard copy. */
 export const LIBRARY_COPY = {
-  /** app.ts:2008 — leaving a video with unsaved chapter edits. */
-  draftLeaveConfirm: "小節編修尚未儲存，確定離開這部影片？",
+  draftLeaveConfirm: "仍有未儲存的編輯。切換影片會放棄這些變更。",
   /** L09: delete/refetch with editor drafts (upload probe joins later, W08). */
   draftDeleteConfirm: "編修草稿尚未儲存，要放棄草稿並刪除這部影片嗎？",
   draftReplaceConfirm: "編修草稿尚未儲存，要放棄草稿並重新取得影片嗎？",
@@ -92,6 +91,13 @@ export const LIBRARY_COPY = {
 } as const;
 
 export type LibraryStatus = "idle" | "loading" | "ready" | "error";
+
+interface LibraryRefreshOptions {
+  saveProgress?: boolean;
+  upload?: { canSelect?: () => boolean };
+}
+
+type GuardKind = "draft" | "transfer";
 
 /** Legacy `(error as Error).message` surfacing (every app.ts catch clause),
  *  over the shared error model: ApiError values are plain objects (5.3). */
@@ -160,6 +166,8 @@ export const useLibraryStore = defineStore("library", () => {
   /* ── generations + abort (L07/X10/G14) ─────────────────────────────── */
   let refreshGeneration = 0;
   let openGeneration = 0;
+  let browsingRevision = 0;
+  let activeRefresh: Promise<void> | null = null;
   let refreshAbort: AbortController | null = null;
   let openAbort: AbortController | null = null;
   let searchTimer: ReturnType<typeof setTimeout> | undefined;
@@ -286,15 +294,35 @@ export const useLibraryStore = defineStore("library", () => {
 
   /* ── refresh (app.ts:1249-1323 refreshVideos) ───────────────────────── */
 
+  function runRefresh(preferredId?: string | null, options: LibraryRefreshOptions = {}): Promise<void> {
+    const refresh = loadLibrary(preferredId, options);
+    activeRefresh = refresh;
+    return refresh.finally(() => {
+      if (activeRefresh === refresh) activeRefresh = null;
+    });
+  }
+
+  function captureUploadRefresh() {
+    const revision = browsingRevision;
+    return async (videoId: string, phase: "preparing" | "complete"): Promise<void> => {
+      // Let a folder or filter change already in flight finish first.
+      while (activeRefresh) await activeRefresh.catch(() => undefined);
+      await runRefresh(videoId, {
+        saveProgress: false,
+        upload: { canSelect: phase === "complete" ? () => revision === browsingRevision : undefined },
+      });
+    };
+  }
+
   /**
    * Reload folders + videos + move-undos + folder order. `preferredId` is the
    * video to keep/reopen (legacy default = the current one); a viewer switch
    * made while the refresh was in flight always wins (app.ts:1282-1285).
    * app.ts:1249-1323 refreshVideos.
    */
-  async function runRefresh(
+  async function loadLibrary(
     preferredId: string | null | undefined = currentVideo.value?.id,
-    options: { saveProgress?: boolean } = {},
+    options: LibraryRefreshOptions = {},
   ): Promise<void> {
     void options.saveProgress; // The player checkpoints when its media actually changes.
     const generation = ++refreshGeneration;
@@ -349,6 +377,17 @@ export const useLibraryStore = defineStore("library", () => {
     }
     // The viewer may have switched videos while this refresh was in flight.
     if (openSnapshot !== openGeneration) return;
+    if (options.upload) {
+      const canSelect = options.upload.canSelect;
+      if (!preferredId || !canSelect) return;
+      await openVideo(preferredId, () => {
+        const currentId = currentVideo.value?.id ?? "";
+        if (generation !== refreshGeneration || (currentHashVideoId() ?? "") !== currentId) return false;
+        if (currentId === preferredId) return true;
+        return canSelect() && !guardActive("draft") && visibleVideos.value.some((video) => video.id === preferredId);
+      });
+      return;
+    }
     const nextId = preferredId && visibleVideos.value.some((video) => video.id === preferredId)
       ? preferredId
       : null;
@@ -362,6 +401,7 @@ export const useLibraryStore = defineStore("library", () => {
   /* ── open / clear video (app.ts:2006-2068 openVideo) ────────────────── */
 
   function clearCurrentVideo(): void {
+    if (currentVideo.value) browsingRevision += 1;
     openGeneration += 1;
     openAbort?.abort();
     currentVideo.value = null;
@@ -369,10 +409,11 @@ export const useLibraryStore = defineStore("library", () => {
     saveLibrarySelection();
   }
 
-  async function openVideo(videoId: string): Promise<void> {
+  async function openVideo(videoId: string, allowAutomaticOpen?: () => boolean): Promise<void> {
     const previousVideoId = currentVideo.value?.id ?? "";
-    // app.ts:2007-2012: only a different video with unsaved editor work asks.
-    if (previousVideoId !== videoId && guardActive()) {
+    if (allowAutomaticOpen && !allowAutomaticOpen()) return;
+    const switching = previousVideoId !== videoId;
+    if (!allowAutomaticOpen && switching && guardActive("draft")) {
       const pendingGeneration = openGeneration;
       const accepted = await confirmFn(LIBRARY_COPY.draftLeaveConfirm, {
         title: "放棄編輯變更？", label: "放棄並切換", destructive: true,
@@ -383,13 +424,17 @@ export const useLibraryStore = defineStore("library", () => {
         return;
       }
     }
-    // One token per deliberate switch: a slow, older response must never drag
-    // the page back to a video the viewer already left (app.ts:2013-2014).
-    const generation = ++openGeneration;
-    openAbort?.abort();
     const controller = new AbortController();
-    openAbort = controller;
-    showVideoInAddressBar(videoId); // immediate feedback (app.ts:2019-2021)
+    const beginOpen = (): number => {
+      openAbort?.abort();
+      openAbort = controller;
+      showVideoInAddressBar(videoId);
+      return ++openGeneration;
+    };
+    if (!allowAutomaticOpen && switching) browsingRevision += 1;
+    // An upload only takes over the player after its detail is ready and the
+    // viewer's selection and draft state still allow it.
+    let generation = allowAutomaticOpen ? openGeneration : beginOpen();
     let video: VideoDetailInfo;
     try {
       const saving = playbackProgress.waitFor(videoId);
@@ -399,13 +444,15 @@ export const useLibraryStore = defineStore("library", () => {
       }
       video = await api().getVideo(videoId, controller.signal);
     } catch (cause) {
-      if (generation === openGeneration && !isCancelled(cause)) {
+      if (!allowAutomaticOpen && generation === openGeneration && !isCancelled(cause)) {
         showVideoInAddressBar(previousVideoId);
       }
       throw cause;
     }
-    if (generation !== openGeneration) return; // a newer click already won
+    if (generation !== openGeneration || (allowAutomaticOpen && !allowAutomaticOpen())) return;
+    if (allowAutomaticOpen) generation = beginOpen();
     currentVideo.value = video;
+    if (allowAutomaticOpen && !switching) return;
     currentFolderId.value = video.folderId || currentFolderId.value;
     saveLibrarySelection();
     if (video.folderId && folderOrderFolderId.value !== video.folderId) {
@@ -478,6 +525,7 @@ export const useLibraryStore = defineStore("library", () => {
 
   /** input → 220ms debounce then a server query (app.ts:6282-6289). */
   function setSearch(value: string): void {
+    if (search.value !== value) browsingRevision += 1;
     search.value = value;
     clearTimeout(searchTimer);
     searchTimer = setTimeout(() => {
@@ -492,6 +540,7 @@ export const useLibraryStore = defineStore("library", () => {
   }
 
   function toggleTagFilter(tag: string): void {
+    browsingRevision += 1;
     const key = tag.toLocaleLowerCase();
     const existing = tags.value.some((item) => item.toLocaleLowerCase() === key);
     tags.value = existing
@@ -501,6 +550,7 @@ export const useLibraryStore = defineStore("library", () => {
   }
 
   function clearTagFilters(): void {
+    if (tags.value.length) browsingRevision += 1;
     tags.value = [];
     void runRefresh(undefined, { saveProgress: false }).catch(parkError);
   }
@@ -508,6 +558,7 @@ export const useLibraryStore = defineStore("library", () => {
   /** app.ts:6164-6173 folder tabs. */
   async function setArchivedTab(next: boolean): Promise<void> {
     if (archived.value === next) return;
+    browsingRevision += 1;
     archived.value = next;
     currentFolderId.value = null;
     await runRefresh(undefined);
@@ -515,6 +566,7 @@ export const useLibraryStore = defineStore("library", () => {
 
   /** app.ts:1677-1688 folder row click. */
   async function selectFolder(folderId: string): Promise<void> {
+    browsingRevision += 1;
     currentFolderId.value = folderId;
     selectedIds.value = new Set();
     folderOrder.value = [];
@@ -783,18 +835,18 @@ export const useLibraryStore = defineStore("library", () => {
 
   /* ── editor/upload guard probes (L09; editors/W08 register their own) ── */
 
-  const guardProbes = new Map<string, () => boolean>();
+  const guardProbes = new Map<string, { kind: GuardKind; probe: () => boolean }>();
 
-  function registerGuardProbe(id: string, probe: () => boolean): () => void {
-    guardProbes.set(id, probe);
+  function registerGuardProbe(id: string, probe: () => boolean, kind: GuardKind = "draft"): () => void {
+    guardProbes.set(id, { kind, probe });
     return () => {
       guardProbes.delete(id);
     };
   }
 
-  function guardActive(): boolean {
-    for (const probe of guardProbes.values()) {
-      if (probe()) return true;
+  function guardActive(kind?: GuardKind): boolean {
+    for (const guard of guardProbes.values()) {
+      if ((!kind || kind === guard.kind) && guard.probe()) return true;
     }
     return false;
   }
@@ -843,6 +895,7 @@ export const useLibraryStore = defineStore("library", () => {
     currentHashVideoId,
     // actions
     refresh: runRefresh,
+    captureUploadRefresh,
     openVideo,
     savePlaybackPosition: playbackProgress.save,
     clearCurrentVideo,
