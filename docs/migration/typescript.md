@@ -152,7 +152,7 @@ PR-05 的目標是**只換語言、不改行為**，所以沒有趁機替既有�
 原始碼的測試都會失去意義，PR-05 期間已把 `tests/test_frontend_contract.py` 的字幕
 堆疊檢查改成括號配對。要斷言原始碼結構時，請用括號配對或 token 比對，不要依賴縮排。
 
-## Node 端 TypeScript（`tests/` 與 `scripts/`）
+## Node 端 TypeScript（`tests/frontend/` 與 `scripts/`）
 
 `static/` 之外的手寫 JavaScript——`tests/frontend/` 全部 16 支（15 支 harness／契約測試
 與彙整入口 `run-all.ts`）以及 `scripts/ci/docker-credential-store.ts`——已全部改寫成
@@ -167,7 +167,9 @@ TypeScript。型別政策與 PR-05 相同：只加會被抹除的標註、動態
   `latest`），`@types/node` 固定完整版本。
 - **語法限制**：只使用可抹除語法（型別註解、`as`、泛型參數、`!`）。禁止 `enum`、
   `namespace`、參數預設值、參數屬性；不得以 `@ts-ignore`／`@ts-nocheck` 繞過檢查。
-  參數原本沒有預設值就不要補預設值（同 PR-05 原則）。
+  參數原本沒有預設值就不要補預設值（同 PR-05 原則）。這條限制只適用於
+  Node 型別剝離直接執行的檔案（`tests/frontend/` 與 `scripts/ci/`）；`tests/vue/`
+  由 Vitest 轉譯並以 `typecheck:vue` 檢查，沿用一般 TypeScript 語法。
 - **`run-all.ts` 仍是唯一測試入口**，逐支 spawn `node <harness>.ts`，成功時印出
   `FRONTEND_HARNESS_SUITE_OK 18`；CI 以 `npm run typecheck:node` 加在建置之前守門。
 - **Docker credential helper**：工作流程把 `docker-credential-store.ts` 與一個名為

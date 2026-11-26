@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPointerScene, type PointerScene } from "@/features/home/usePointerScene";
+import fixture from "../../frontend/fixtures/home-scene.json";
 
 // 首頁滑鼠場景（FR-009–FR-013）：游標位置寫到舞台元素；觸控、減少動態效果時
 // 維持靜止的中間那一格。
@@ -73,9 +74,9 @@ function buildStage(): HTMLElement {
     new DOMRect(stageBox.left, stageBox.top, stageBox.width, stageBox.height);
   const halo = element.querySelector<HTMLElement>("[data-home-halo]");
   if (halo) {
-    // The halo rests at (680, 204) on the stage (the stylesheet's job in a browser).
-    Object.defineProperty(halo, "offsetLeft", { get: () => 680 });
-    Object.defineProperty(halo, "offsetTop", { get: () => 204 });
+    // The light's resting point comes from the shared fixture (the stylesheet's job in a browser).
+    Object.defineProperty(halo, "offsetLeft", { get: () => fixture.haloRest.x });
+    Object.defineProperty(halo, "offsetTop", { get: () => fixture.haloRest.y });
   }
   document.body.append(element);
   return element;

@@ -110,7 +110,7 @@ tests/
 │       └── home-pointer-scene.test.ts     # 新增
 └── frontend/
     ├── home-harness.ts                    # 擴充：舊版指令碼的滑鼠場景
-    └── fixtures/home-scene.json           # 新增：兩殼共用的時間與章節案例
+    └── fixtures/home-scene.json           # 新增：兩殼共用的時間、章節與柔光靜止點案例
 
 README.md、docs/migration/typescript.md    # 首頁說明更新
 VERSION、internal/version/version.go、docs/releases/v1.103.0.md  # 發版

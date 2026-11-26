@@ -31,7 +31,7 @@ for (const [hash, expected] of [
 // Same frames as the Vue scene maths (tests/vue/features/home-scene-math.test.ts), so the two
 // shells show the same clock and chapter for the same pointer position.
 interface SceneFrame { progress: number; clock: string; chapter: number }
-const scene = JSON.parse(readFileSync(new URL("./fixtures/home-scene.json", import.meta.url), "utf8")) as { frames: SceneFrame[] };
+const scene = JSON.parse(readFileSync(new URL("./fixtures/home-scene.json", import.meta.url), "utf8")) as { frames: SceneFrame[]; haloRest: { x: number; y: number } };
 const STAGE_WIDTH = 1000;
 const STAGE_HEIGHT = 600;
 
@@ -51,8 +51,8 @@ function runScene(reducedMotion: boolean) {
   const attributes = new Map<string, string>([["data-home-stage", ""], ["data-chapter", "2"]]);
   const properties = new Map<string, string>();
   const clock = { textContent: "09:20" };
-  // The light rests at 68% / 34% of the 1000 × 600 stage (the stylesheet's job in a browser).
-  const halo = { offsetLeft: 680, offsetTop: 204, offsetWidth: 0, offsetHeight: 0 };
+  // The light's resting point comes from the shared fixture (the stylesheet's job in a browser).
+  const halo = { offsetLeft: scene.haloRest.x, offsetTop: scene.haloRest.y, offsetWidth: 0, offsetHeight: 0 };
   const root = new FakeTarget();
   const document = {
     documentElement: root,
