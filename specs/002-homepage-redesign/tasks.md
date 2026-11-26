@@ -94,10 +94,10 @@ jsdom 驗證，改在實際瀏覽器量測，列於 US3 與 Final Phase。
 ## Phase N: Polish & Cross-Cutting Concerns
 
 - [X] T021 [P] 更新 `README.md` 的首頁說明與亮色主題說明、`docs/migration/typescript.md` 的 `home.js` 列
-- [ ] T022 全部關卡重跑：型別檢查三項、`check:no-any`、ESLint、建置、Vitest、前端 harness、`go test ./...`（SC-007）
-- [ ] T023 依專案規範與本規格審查整個分支的差異，修正發現的問題
-- [ ] T024 發版：`VERSION` 與 `internal/version/version.go` 升為 1.103.0，新增 `docs/releases/v1.103.0.md`
-- [ ] T025 收尾：勾選本檔、更新 `checklists/requirements.md` 的驗證結論、停止本機伺服器並清除暫存檔
+- [X] T022 全部關卡重跑：型別檢查三項、`check:no-any`、ESLint、建置、Vitest、前端 harness、`go test ./...`（SC-007）
+- [X] T023 依專案規範與本規格審查整個分支的差異，修正發現的問題
+- [X] T024 發版：`VERSION` 與 `internal/version/version.go` 升為 1.103.0，新增 `docs/releases/v1.103.0.md`
+- [X] T025 收尾：勾選本檔、更新 `checklists/requirements.md` 的驗證結論、停止本機伺服器並清除暫存檔
 
 ## Dependencies & Execution Order
 
