@@ -58,6 +58,7 @@ const bootState = ref<BootState>("loading");
 const gateMessage = ref("請使用 Google 帳號登入；新帳號依站台註冊政策加入。");
 
 function onHashChange(): void {
+  confirmation.settle(false);
   library.handleHashChange();
 }
 

@@ -2322,6 +2322,17 @@ const mergeNext = editorActions.children.find((child: HarnessElement) => child.t
 const deleteCue = editorActions.children.find((child: HarnessElement) => child.textContent === "刪除本段");
 assert.ok(mergePrevious && mergeNext && deleteCue, "a cue editor must offer merge and delete");
 
+windowStub.location.hash = `#video=${VIDEOS[0].id}`;
+requests.length = 0;
+deleteCue.dispatch("click");
+assert.equal(byId("workspaceConfirmDialog").open, true);
+evaluate("state.video.current_subtitle_revision = 3");
+byId("workspaceConfirmProceed").dispatch("click");
+await flush(10);
+assert.equal(requests.some((url) => url.endsWith("/subtitles")), false,
+  "a cue deletion confirmation must not apply to a newer subtitle revision");
+evaluate("state.video.current_subtitle_revision = 2");
+
 requests.length = 0;
 mergePrevious.dispatch("click");
 await flush(3);
@@ -3778,6 +3789,18 @@ byId("workspaceConfirmCancel").dispatch("click");
 await leaveChapterDraft;
 assert.equal(windowStub.location.hash, `#video=${chapterVideoId}`);
 assert.equal(byId("chaptersContent").querySelector("input")!.value, "尚未儲存的人工編修");
+const changeChapterHash = (id: string) => {
+  windowStub.location.hash = `#video=${id}`;
+  for (const handler of listeners.get("window:hashchange") ?? []) handler({});
+};
+changeChapterHash(draftUploadVideo.id);
+assert.equal(byId("workspaceConfirmDialog").open, true);
+changeChapterHash(chapterVideoId);
+await flush(10);
+assert.equal(byId("workspaceConfirmDialog").open, false, "returning to the current video cancels the pending switch");
+byId("workspaceConfirmProceed").dispatch("click");
+assert.equal(evaluate("state.video.id"), chapterVideoId);
+assert.equal(byId("chaptersContent").querySelector("input")!.value, "尚未儲存的人工編修");
 findChapterAction("discard")!.dispatch("click");
 sandbox.fetch = timelineFetch;
 
@@ -4187,6 +4210,31 @@ byId("workspaceConfirmDialog").dispatch("cancel", { preventDefault() {} });
 await flush();
 assert.equal(dialogWrites.some(({ method }) => method === "DELETE"), false);
 assert.equal(evaluate("state.video.title"), "更新名稱");
+
+const deletingId = VIDEOS[0].id;
+let deleted = false;
+let finishDelete: () => void;
+const beforeDeleteFetch = sandbox.fetch;
+sandbox.fetch = async (url, options = {}) => {
+  const path = String(url).split("?")[0];
+  if (path === `/api/videos/${deletingId}` && options.method === "DELETE") {
+    await new Promise<void>((resolve) => { finishDelete = resolve; });
+    deleted = true;
+    return fakeResponse({ deleted: true });
+  }
+  if (path === "/api/videos" && deleted) return fakeResponse({ videos: [VIDEOS[1]], total: 1 });
+  return beforeDeleteFetch(url, options);
+};
+byId("deleteVideoButton").dispatch("click");
+byId("workspaceConfirmProceed").dispatch("click");
+await flush(10);
+assert.ok(finishDelete!);
+await context.openVideo(VIDEOS[1].id);
+finishDelete!();
+await flush(20);
+assert.equal(windowStub.location.hash, `#video=${VIDEOS[1].id}`);
+assert.equal(evaluate(`state.videos.some(video => video.id === ${JSON.stringify(deletingId)})`), false,
+  "a successful deletion removes the row even after navigating to another video");
 
 evaluate("chapterController.hasDraft = () => true");
 assert.equal(unloadPrevented(), true, "manually leaving a dirty tab keeps its protection");

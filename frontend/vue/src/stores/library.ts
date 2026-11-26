@@ -94,7 +94,8 @@ export type LibraryStatus = "idle" | "loading" | "ready" | "error";
 
 interface LibraryRefreshOptions {
   saveProgress?: boolean;
-  upload?: { canSelect?: () => boolean };
+  listOnly?: boolean;
+  canAutoSelect?: () => boolean;
 }
 
 type GuardKind = "draft" | "transfer";
@@ -292,6 +293,11 @@ export const useLibraryStore = defineStore("library", () => {
     return match ? match[1] : null;
   }
 
+  function isViewingVideo(videoId: string): boolean {
+    const linkedVideoId = currentHashVideoId();
+    return currentVideo.value?.id === videoId && (!linkedVideoId || linkedVideoId === videoId);
+  }
+
   /* ── refresh (app.ts:1249-1323 refreshVideos) ───────────────────────── */
 
   function runRefresh(preferredId?: string | null, options: LibraryRefreshOptions = {}): Promise<void> {
@@ -304,14 +310,15 @@ export const useLibraryStore = defineStore("library", () => {
 
   function captureUploadRefresh() {
     const revision = browsingRevision;
-    return async (videoId: string, phase: "preparing" | "complete"): Promise<void> => {
-      // Let a folder or filter change already in flight finish first.
-      while (activeRefresh) await activeRefresh.catch(() => undefined);
-      await runRefresh(videoId, {
-        saveProgress: false,
-        upload: { canSelect: phase === "complete" ? () => revision === browsingRevision : undefined },
-      });
-    };
+    return (videoId: string, phase: "preparing" | "complete") => refreshInBackground(
+      videoId, phase === "complete" ? () => revision === browsingRevision : undefined,
+    );
+  }
+
+  async function refreshInBackground(videoId?: string, canAutoSelect?: () => boolean): Promise<void> {
+    // Let a folder or filter change already in flight finish first.
+    while (activeRefresh) await activeRefresh.catch(() => undefined);
+    await runRefresh(videoId, { saveProgress: false, listOnly: !canAutoSelect, canAutoSelect });
   }
 
   /**
@@ -376,15 +383,14 @@ export const useLibraryStore = defineStore("library", () => {
       throw cause;
     }
     // The viewer may have switched videos while this refresh was in flight.
-    if (openSnapshot !== openGeneration) return;
-    if (options.upload) {
-      const canSelect = options.upload.canSelect;
-      if (!preferredId || !canSelect) return;
+    if (options.listOnly || openSnapshot !== openGeneration) return;
+    const canAutoSelect = options.canAutoSelect;
+    if (canAutoSelect && preferredId) {
       await openVideo(preferredId, () => {
         const currentId = currentVideo.value?.id ?? "";
         if (generation !== refreshGeneration || (currentHashVideoId() ?? "") !== currentId) return false;
         if (currentId === preferredId) return true;
-        return canSelect() && !guardActive("draft") && visibleVideos.value.some((video) => video.id === preferredId);
+        return canAutoSelect() && !guardActive("draft") && visibleVideos.value.some((video) => video.id === preferredId);
       });
       return;
     }
@@ -415,10 +421,12 @@ export const useLibraryStore = defineStore("library", () => {
     const switching = previousVideoId !== videoId;
     if (!allowAutomaticOpen && switching && guardActive("draft")) {
       const pendingGeneration = openGeneration;
+      const pendingHash = window.location.hash;
       const accepted = await confirmFn(LIBRARY_COPY.draftLeaveConfirm, {
         title: "放棄編輯變更？", label: "放棄並切換", destructive: true,
       });
-      if (pendingGeneration !== openGeneration || (currentVideo.value?.id ?? "") !== previousVideoId) return;
+      if (pendingGeneration !== openGeneration || window.location.hash !== pendingHash
+        || (currentVideo.value?.id ?? "") !== previousVideoId) return;
       if (!accepted) {
         showVideoInAddressBar(previousVideoId);
         return;
@@ -796,17 +804,16 @@ export const useLibraryStore = defineStore("library", () => {
         title: "放棄編修草稿？", label: "放棄變更", destructive: true,
       })) return;
     }
-    if (generation !== openGeneration || currentVideo.value?.id !== video.id) return;
+    if (generation !== openGeneration || !isViewingVideo(video.id)) return;
     if (!await confirmFn(LIBRARY_COPY.deleteVideoConfirm(video.title), {
       title: "刪除影片？", label: "刪除影片", destructive: true,
-    }) || generation !== openGeneration || currentVideo.value?.id !== video.id) return;
+    }) || generation !== openGeneration || !isViewingVideo(video.id)) return;
     await api().deleteVideo(video.id);
-    if (generation !== openGeneration || currentVideo.value?.id !== video.id) return;
-    // Success: release the old media before anything reloads (L09).
-    options.beforeReload?.();
-    currentVideo.value = null;
-    showVideoInAddressBar("");
-    await runRefresh();
+    if (isViewingVideo(video.id)) {
+      options.beforeReload?.();
+      clearCurrentVideo();
+    }
+    await refreshInBackground();
     lastNotice.value = LIBRARY_COPY.videoDeleted;
   }
 
@@ -815,21 +822,22 @@ export const useLibraryStore = defineStore("library", () => {
     const video = currentVideo.value;
     if (!video || !video.sourceUrl) return;
     const generation = openGeneration;
+    const { id, sourceUrl, currentSubtitleRevision, mediaKey } = video;
+    const targetUnchanged = (): boolean => generation === openGeneration && isViewingVideo(id)
+      && currentVideo.value?.sourceUrl === sourceUrl && currentVideo.value?.currentSubtitleRevision === currentSubtitleRevision
+      && currentVideo.value?.mediaKey === mediaKey;
     if (guardActive()) {
       if (!await confirmFn(LIBRARY_COPY.draftReplaceConfirm, {
         title: "放棄編修草稿？", label: "放棄變更", destructive: true,
       })) return;
     }
-    if (generation !== openGeneration || currentVideo.value?.id !== video.id) return;
+    if (!targetUnchanged()) return;
     if (!await confirmFn(LIBRARY_COPY.refetchConfirm, {
       title: "重新取得影片？", label: "重新取得", destructive: true,
-    }) || generation !== openGeneration || currentVideo.value?.id !== video.id
-      || currentVideo.value.sourceUrl !== video.sourceUrl) return;
-    const result = await api().refetchVideo(video.id);
-    if (generation !== openGeneration || currentVideo.value?.id !== video.id) return;
-    // Success: the old source is released before the replacement loads (L09).
-    options.beforeReload?.();
-    await runRefresh(result.id, { saveProgress: false });
+    }) || !targetUnchanged()) return;
+    const result = await api().refetchVideo(id);
+    if (isViewingVideo(id)) options.beforeReload?.();
+    await refreshInBackground(result.id, () => false);
     lastNotice.value = LIBRARY_COPY.videoRefetched;
   }
 

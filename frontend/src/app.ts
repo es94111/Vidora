@@ -1364,7 +1364,8 @@ async function fetchLibraryVideos(params: URLSearchParams) {
 
 interface AppLibraryRefreshOptions {
   saveProgress?: boolean;
-  upload?: { canSelect?: () => boolean };
+  listOnly?: boolean;
+  canAutoSelect?: () => boolean;
 }
 
 let activeLibraryRefresh: Promise<void> | null = null;
@@ -1378,10 +1379,10 @@ function refreshVideos(preferredId?: string | null, options: AppLibraryRefreshOp
   });
 }
 
-async function refreshUploadedVideo(videoId: string, canSelect?: () => boolean): Promise<void> {
+async function refreshLibraryInBackground(videoId?: string, canAutoSelect?: () => boolean): Promise<void> {
   // Let a folder or filter change already in flight finish first.
   while (activeLibraryRefresh) await activeLibraryRefresh.catch(() => {});
-  await refreshVideos(videoId, { saveProgress: false, upload: { canSelect } });
+  await refreshVideos(videoId, { saveProgress: false, listOnly: !canAutoSelect, canAutoSelect });
 }
 
 async function loadLibraryVideos(
@@ -1422,58 +1423,57 @@ async function loadLibraryVideos(
   const visibleVideos = visibleLibraryVideos();
   // The viewer may have switched videos while this refresh was in flight; their
   // choice wins over the video that was open when the refresh started.
-  const userSwitched = openToken !== state.videoOpenToken;
-  if (userSwitched) return;
-  if (options.upload) {
-    const canSelect = options.upload.canSelect;
-    if (!preferredId || !canSelect) return;
+  if (options.listOnly || openToken !== state.videoOpenToken) return;
+  const canAutoSelect = options.canAutoSelect;
+  if (canAutoSelect && preferredId) {
     await openVideo(preferredId, () => {
       const currentId = state.video?.id || "";
       if (token !== state.refreshToken || window.location.hash !== (currentId ? `#video=${currentId}` : "")) return false;
       if (currentId === preferredId) return true;
-      return canSelect() && !chapterController.hasDraft() && visibleLibraryVideos().some((video) => video.id === preferredId);
+      return canAutoSelect() && !chapterController.hasDraft() && visibleLibraryVideos().some((video) => video.id === preferredId);
     });
     return;
   }
   const nextId = preferredId && visibleVideos.some((video) => video.id === preferredId)
     ? preferredId
     : null;
-  if (nextId) {
-    await openVideo(nextId);
-  } else {
-    if (state.video) libraryBrowsingRevision += 1;
-    playbackProgress.setTarget(null);
-    watchActivity.setSource(null);
-    if (state.activeGenerationId) void stopGeneration();
-    state.videoOpenToken += 1;
-    state.subtitleLayoutRequestToken += 1;
-    state.chatToken += 1;
-    state.video = null;
-    state.currentJob = null;
-    state.askSnapshot = null;
-    state.askFixedTimeMs = null;
-    state.askFixedTimeVideoId = "";
-    clearVideoPlayback();
-    const player = $<HTMLVideoElement>("#videoPlayer");
-    player.pause();
-    player.removeAttribute("src");
-    delete player.dataset.mediaKey;
-    delete player.dataset.resumeApplied;
-    player.load();
-    player.hidden = true;
-    playbackNotice("");
-    clearSubtitleLayoutState();
-    captionEngine.clear();
-    chapterController.clear();
-    renderProcessingStatus(null);
-    showVideoInAddressBar("");
-    highlightLibraryVideo(null);
-    saveLibrarySelection();
-    $<HTMLDivElement>("#emptyState").hidden = false;
-    $("#studyView").hidden = true;
-    $<HTMLHeadingElement>("#videoTitle").textContent = "影片標題";
-    $<HTMLSpanElement>("#videoCount").textContent = String(visibleVideos.length);
-  }
+  if (nextId) await openVideo(nextId);
+  else clearOpenVideo();
+}
+
+function clearOpenVideo() {
+  if (state.video) libraryBrowsingRevision += 1;
+  playbackProgress.setTarget(null);
+  watchActivity.setSource(null);
+  if (state.activeGenerationId) void stopGeneration();
+  state.videoOpenToken += 1;
+  state.subtitleLayoutRequestToken += 1;
+  state.chatToken += 1;
+  state.video = null;
+  state.currentJob = null;
+  state.askSnapshot = null;
+  state.askFixedTimeMs = null;
+  state.askFixedTimeVideoId = "";
+  clearVideoPlayback();
+  const player = $<HTMLVideoElement>("#videoPlayer");
+  player.pause();
+  player.removeAttribute("src");
+  delete player.dataset.mediaKey;
+  delete player.dataset.resumeApplied;
+  player.load();
+  player.hidden = true;
+  playbackNotice("");
+  clearSubtitleLayoutState();
+  captionEngine.clear();
+  chapterController.clear();
+  renderProcessingStatus(null);
+  showVideoInAddressBar("");
+  highlightLibraryVideo(null);
+  saveLibrarySelection();
+  $<HTMLDivElement>("#emptyState").hidden = false;
+  $("#studyView").hidden = true;
+  $<HTMLHeadingElement>("#videoTitle").textContent = "影片標題";
+  $<HTMLSpanElement>("#videoCount").textContent = String(visibleLibraryVideos().length);
 }
 
 function populateFolderSelect() {
@@ -1993,6 +1993,15 @@ function videoLocationHash(videoId: string) {
   return `#video=${videoId}`;
 }
 
+function currentHashVideoId() {
+  return /^#video=([0-9a-fA-F-]{36})$/.exec(window.location.hash)?.[1];
+}
+
+function isViewingVideo(videoId: string): boolean {
+  const linkedVideoId = currentHashVideoId();
+  return state.video?.id === videoId && (!linkedVideoId || linkedVideoId === videoId);
+}
+
 /** The address bar follows the click, not the network. */
 function showVideoInAddressBar(videoId: string) {
   const hash = videoId ? videoLocationHash(videoId) : "";
@@ -2193,10 +2202,11 @@ async function openVideo(videoId: string, allowAutomaticOpen?: () => boolean) {
   const switching = previousVideoId !== videoId;
   if (!allowAutomaticOpen && switching && chapterController.hasDraft()) {
     const pendingToken = state.videoOpenToken;
+    const pendingHash = window.location.hash;
     const accepted = await confirmWorkspaceAction(
       "放棄小節編修？", "小節編修尚未儲存。切換影片會放棄這些變更。", "放棄並切換", true,
     );
-    if (pendingToken !== state.videoOpenToken) return;
+    if (pendingToken !== state.videoOpenToken || pendingHash !== window.location.hash) return;
     if (!accepted) {
       showVideoInAddressBar(previousVideoId);
       highlightLibraryVideo(previousVideoId);
@@ -2520,7 +2530,7 @@ async function uploadVideo(file: File | null | undefined) {
       videoId = createdVideo.id;
       state.uploadTargetId = videoId;
     }
-    void refreshUploadedVideo(videoId).catch(() => {});
+    void refreshLibraryInBackground(videoId).catch(() => {});
     let session = state.uploadSession;
     const sameFile = session
       && session.videoId === videoId
@@ -2682,7 +2692,7 @@ async function uploadVideo(file: File | null | undefined) {
     state.uploadTargetId = null;
     state.uploadSession = null;
     notify(result.job ? "影片已上傳，背景轉錄／翻譯／摘要／小節生成已開始" : "影片已上傳；目前只儲存影片，AI 處理尚未啟用");
-    await refreshUploadedVideo(videoId, () => browsingRevision === libraryBrowsingRevision).catch(() => {});
+    await refreshLibraryInBackground(videoId, () => browsingRevision === libraryBrowsingRevision).catch(() => {});
   } catch (error: unknown) {
     $<HTMLDivElement>("#uploadStatus").textContent = (error as Error).message;
     $<HTMLDivElement>("#uploadStatus").hidden = false;
@@ -3538,10 +3548,12 @@ function renderTranscript() {
       }, Boolean(following));
       cueAction("刪除本段", async () => {
         const video = state.video;
-        if (!video || !await confirmWorkspaceAction(
+        if (!video) return;
+        const revision = video.current_subtitle_revision;
+        if (!await confirmWorkspaceAction(
           "刪除這段字幕？", "這個操作會建立新修訂，舊版本仍保留。", "刪除字幕", true,
         )) return;
-        if (state.video?.id !== video.id || state.video.current_subtitle_revision !== video.current_subtitle_revision) return;
+        if (!isViewingVideo(video.id) || state.video?.current_subtitle_revision !== revision) return;
         await applyCueOperations([{ type: "delete", id: segment.id }], "已刪除本段", video.id);
       });
       editor.append(sourceInput);
@@ -6038,12 +6050,13 @@ async function startVideoProcessing() {
   if (!video?.has_media) return notify("請先上傳影片");
   if (!state.config.transcription_available) return notify(TRANSCRIPTION_KEY_HINT);
   if (!state.config.ai_available) return notify(AI_KEY_HINT);
+  const { current_subtitle_revision: revision, media_key: mediaKey } = video;
   if (activeSegments().length && !await confirmWorkspaceAction(
     "重新處理影片？",
     "重新處理會以新的轉錄取代現有字幕，再翻譯並產生摘要與 AI 小節；人工小節編修會保留。",
     "重新處理", true,
   )) return;
-  if (state.video?.id !== video.id || state.video.current_subtitle_revision !== video.current_subtitle_revision) return;
+  if (!isViewingVideo(video.id) || state.video?.current_subtitle_revision !== revision || state.video?.media_key !== mediaKey) return;
   const selection = checkedLanguageSelection("video");
   if (!selection) return;
   try {
@@ -6628,15 +6641,16 @@ function wireEvents() {
   });
   $<HTMLButtonElement>("#refetchVideoButton").addEventListener("click", async () => {
     const video = state.video;
-    if (!video?.source_url || !await confirmWorkspaceAction(
+    if (!video?.source_url) return;
+    const { source_url: sourceUrl, current_subtitle_revision: revision } = video;
+    if (!await confirmWorkspaceAction(
       "重新取得影片？", "將從原始網址重新下載，並清除既有字幕與摘要。", "重新取得", true,
     )) return;
-    if (state.video?.id !== video.id || state.video.source_url !== video.source_url
-      || state.video.current_subtitle_revision !== video.current_subtitle_revision) return;
+    if (!isViewingVideo(video.id) || state.video?.source_url !== sourceUrl
+      || state.video.current_subtitle_revision !== revision) return;
     try {
       const result = await request<AppVideoResponse>(`/api/videos/${video.id}/refetch`, { method: "POST" });
-      if (state.video?.id !== video.id) return;
-      await refreshVideos(result.video.id, { saveProgress: false });
+      await refreshLibraryInBackground(result.video.id, () => false);
       notify("影片已重新取得");
     } catch (error: unknown) { notify((error as Error).message); }
   });
@@ -6925,13 +6939,11 @@ function wireEvents() {
     const video = state.video;
     if (!video || !await confirmWorkspaceAction(
       "刪除影片？", `將刪除「${video.title}」與它的字幕。`, "刪除影片", true,
-    ) || state.video?.id !== video.id) return;
+    ) || !isViewingVideo(video.id)) return;
     try {
       await request(`/api/videos/${video.id}`, { method: "DELETE" });
-      if (state.video?.id !== video.id) return;
-      state.video = null;
-      chapterController.clear();
-      await refreshVideos();
+      if (isViewingVideo(video.id)) clearOpenVideo();
+      await refreshLibraryInBackground();
       notify("影片已刪除");
     } catch (error: unknown) {
       notify((error as Error).message);
@@ -7159,10 +7171,10 @@ async function signOut(everywhere: boolean) {
 }
 
 async function openVideoFromHash() {
-  const match = /^#video=([0-9a-fA-F-]{36})$/.exec(window.location.hash);
-  if (!match) return false;
+  const videoId = currentHashVideoId();
+  if (!videoId) return false;
   try {
-    const payload = await request<AppVideoResponse>(`/api/videos/${match[1]}`);
+    const payload = await request<AppVideoResponse>(`/api/videos/${videoId}`);
     const video = payload.video;
     state.archived = Boolean(video.folder_archived);
     state.currentFolderId = video.folder_id || null;
@@ -7190,9 +7202,10 @@ window.addEventListener("beforeunload", (event) => {
   event.returnValue = "";
 });
 window.addEventListener("hashchange", () => {
-  const match = /^#video=([0-9a-fA-F-]{36})$/.exec(window.location.hash);
-  if (!match || match[1] === state.video?.id) return;
-  openVideo(match[1]).catch((error: unknown) => notify((error as Error).message));
+  settleWorkspaceConfirmation(false);
+  const videoId = currentHashVideoId();
+  if (!videoId || videoId === state.video?.id) return;
+  openVideo(videoId).catch((error: unknown) => notify((error as Error).message));
 });
 
 (window as unknown as AppSharingWindow).VidoraSharing?.init({

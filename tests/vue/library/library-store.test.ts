@@ -691,4 +691,72 @@ describe("stores/library — hash + open races (L06/L07) and L09 guards", () => 
     await store.openVideo(ID_B);
     expect(messages).toEqual([LIBRARY_COPY.draftLeaveConfirm]);
   });
+
+  it("ignores a pending switch confirmation after the browser returns to the open video", async () => {
+    const store = useLibraryStore();
+    const getVideo = vi.fn(async (id: string) => detail(id));
+    store.setClient(clientDouble({ getVideo }));
+    await store.openVideo(ID_A);
+    store.registerGuardProbe("chapter-editor", () => true);
+    const confirmation = deferred<boolean>();
+    const confirm = vi.fn(() => confirmation.promise);
+    store.setConfirm(confirm);
+
+    window.history.replaceState(null, "", videoLocationHash(ID_B));
+    store.handleHashChange();
+    expect(confirm).toHaveBeenCalledTimes(1);
+    window.history.replaceState(null, "", videoLocationHash(ID_A));
+    store.handleHashChange();
+    confirmation.resolve(true);
+    await flush();
+
+    expect(getVideo).toHaveBeenCalledTimes(1);
+    expect(getVideo.mock.calls[0][0]).toBe(ID_A);
+    expect(store.currentVideo?.id).toBe(ID_A);
+    expect(window.location.hash).toBe(videoLocationHash(ID_A));
+    expect(store.guardActive()).toBe(true);
+  });
+
+  it.each(["delete", "refetch"] as const)("reconciles the list after %s completes while another video is opening", async (action) => {
+    const store = useLibraryStore();
+    const changed = deferred<void>();
+    const next = deferred<VideoDetailInfo>();
+    const previous = detail(ID_A, { sourceUrl: "https://example.test/v" });
+    const updated = { ...previous, mediaKey: "new-media" };
+    const other = detail(ID_B);
+    let entries = [previous, other];
+    const change = vi.fn(async () => {
+      await changed.promise;
+      entries = action === "delete" ? [other] : [updated, other];
+    });
+    store.setClient(clientDouble({
+      listAllVideos: async () => ({ videos: entries, total: entries.length }),
+      getVideo: async (id) => id === ID_B ? next.promise : previous,
+      deleteVideo: change,
+      refetchVideo: async () => {
+        await change();
+        return updated;
+      },
+    }));
+    store.setConfirm(() => true);
+    const release = vi.fn();
+    await store.openVideo(ID_A);
+    const mutation = action === "delete"
+      ? store.deleteCurrentVideo({ beforeReload: release })
+      : store.refetchCurrentVideo({ beforeReload: release });
+    await flush();
+    expect(change).toHaveBeenCalledTimes(1);
+
+    const selecting = store.openVideo(ID_B);
+    changed.resolve();
+    await mutation;
+    expect(release).not.toHaveBeenCalled();
+    expect(window.location.hash).toBe(videoLocationHash(ID_B));
+    expect(store.videos).toEqual(entries);
+    expect(store.takeNotice()).toBe(action === "delete" ? LIBRARY_COPY.videoDeleted : LIBRARY_COPY.videoRefetched);
+
+    next.resolve(other);
+    await selecting;
+    expect(store.currentVideo?.id).toBe(ID_B);
+  });
 });
