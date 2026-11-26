@@ -676,6 +676,10 @@ func TestDisconnectClearsTokensKeepsRegistry(t *testing.T) {
 
 // ---- test helpers on the service -------------------------------------------
 
+func stateFrom(authorize string) string {
+	return strings.SplitN(strings.SplitN(authorize, "state=", 2)[1], "&", 2)[0]
+}
+
 func handleOf(service *Service) *sql.DB { return service.Handle }
 
 func mustSeal(t *testing.T, service *Service, plain string) string {
@@ -806,7 +810,7 @@ func TestConnectClearsReauthFlag(t *testing.T) {
 	if err != nil {
 		t.Fatalf("begin: %v", err)
 	}
-	state := strings.SplitN(strings.SplitN(authorize, "state=", 2)[1], "&", 2)[0]
+	state := stateFrom(authorize)
 
 	status, err := service.Connect(ctx, state, "auth-code", "https://x/callback")
 	if err != nil {
@@ -1017,7 +1021,7 @@ func TestSyncResumesSkippingAfterReauth(t *testing.T) {
 	if err != nil {
 		t.Fatalf("begin: %v", err)
 	}
-	state := strings.SplitN(strings.SplitN(authorize, "state=", 2)[1], "&", 2)[0]
+	state := stateFrom(authorize)
 	if _, err := service.Connect(ctx, state, "auth-code", "https://x/callback"); err != nil {
 		t.Fatalf("reconnect: %v", err)
 	}
@@ -1186,5 +1190,54 @@ func TestSyncAbortsOnceWhenTokenEndpointUnreachable(t *testing.T) {
 	}
 	if status.ReauthRequired || !status.Connected {
 		t.Fatalf("status = %+v, an outage must not destroy the grant", status)
+	}
+}
+
+func TestFinishSyncAfterReconnectRecordsAbortNotFailure(t *testing.T) {
+	// The mirror image of the disconnect case: a run aborted because the admin
+	// disconnected, then a reconnect landed before the summary — the summary
+	// must not claim 「尚未連接」 over a connected row.
+	stub := newStubGoogle(t)
+	service, clock := testService(t, stub)
+	ctx := context.Background()
+	stored := settings{Tokens: mustSeal(t, service, tokensJSON(Tokens{
+		AccessToken: "fresh", RefreshToken: "refresh-token", ExpiresAt: clock().Add(time.Hour),
+	})), Email: "owner@example.test", FolderID: "folder-1"}
+	if err := service.saveSettings(ctx, stored); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	disconnected := false
+	report, runErr := service.Sync(ctx, []SyncFile{
+		{MediaKey: "a.mp4", FolderName: "第一部", Name: "a.mp4", Content: []byte("aaaaaaa"), Size: 7},
+	}, func(SyncReport) {
+		if !disconnected {
+			disconnected = true
+			if err := service.Disconnect(ctx); err != nil {
+				t.Errorf("disconnect: %v", err)
+			}
+		}
+	})
+	if !errors.Is(runErr, ErrNotConnected) {
+		t.Fatalf("run = %v, want ErrNotConnected", runErr)
+	}
+	authorize, err := service.BeginConnect(ctx, "https://x/callback")
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	if _, err := service.Connect(ctx, stateFrom(authorize), "auth-code", "https://x/callback"); err != nil {
+		t.Fatalf("reconnect: %v", err)
+	}
+	if err := service.FinishSync(ctx, report, runErr); err != nil {
+		t.Fatalf("finish: %v", err)
+	}
+	status, err := service.Status(ctx)
+	if err != nil {
+		t.Fatalf("status: %v", err)
+	}
+	if status.LastSync != "備份中止：當時已中斷連線。" {
+		t.Fatalf("last sync = %q, want the abort wording", status.LastSync)
+	}
+	if !status.Connected {
+		t.Fatalf("status = %+v, want the reconnect kept", status)
 	}
 }

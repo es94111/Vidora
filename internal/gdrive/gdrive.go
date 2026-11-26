@@ -275,11 +275,11 @@ func (s *Service) requireReauth(ctx context.Context, sealed string) (bool, error
 	return marked, err
 }
 
-// deadGrant marks the connection for re-authorization and returns the error the
+// markDeadGrant marks the connection for re-authorization and returns the error the
 // caller surfaces: ErrReauthRequired when the marking landed, otherwise cause
 // unchanged — a concurrent connect or disconnect already replaced the grant, and
 // the recorded summary must never contradict the stored state.
-func (s *Service) deadGrant(ctx context.Context, sealed string, cause error) error {
+func (s *Service) markDeadGrant(ctx context.Context, sealed string, cause error) error {
 	marked, err := s.requireReauth(ctx, sealed)
 	if err != nil {
 		return err
@@ -904,6 +904,9 @@ func (s *Service) FinishSync(ctx context.Context, report SyncReport, runErr erro
 		if errors.Is(runErr, ErrReauthRequired) && !stored.NeedsReauth {
 			stored.LastSync = "備份中止：當時的 Google 授權已失效。"
 		}
+		if errors.Is(runErr, ErrNotConnected) && stored.Tokens != "" {
+			stored.LastSync = "備份中止：當時已中斷連線。"
+		}
 	}
 	return s.saveSettings(ctx, stored)
 }
@@ -950,7 +953,7 @@ func (s *Service) bearerToken(ctx context.Context, force bool) (bearer, error) {
 		return bearer{token: tokens.AccessToken, sealed: stored.Tokens}, nil
 	}
 	if tokens.RefreshToken == "" {
-		return bearer{}, s.deadGrant(ctx, stored.Tokens, errors.New("Google 憑證已過期，請重新連接 Google 帳號。"))
+		return bearer{}, s.markDeadGrant(ctx, stored.Tokens, errors.New("Google 憑證已過期，請重新連接 Google 帳號。"))
 	}
 	refreshed, err := s.tokenExchange(ctx, url.Values{
 		"grant_type":    {"refresh_token"},
@@ -961,7 +964,7 @@ func (s *Service) bearerToken(ctx context.Context, force bool) (bearer, error) {
 	if err != nil {
 		var authErr *AuthError
 		if errors.As(err, &authErr) && authErr.RequiresReauth() {
-			return bearer{}, s.deadGrant(ctx, stored.Tokens, err)
+			return bearer{}, s.markDeadGrant(ctx, stored.Tokens, err)
 		}
 		return bearer{}, err
 	}
@@ -1003,7 +1006,7 @@ func (s *Service) tokenExchange(ctx context.Context, form url.Values) (Tokens, e
 			Error string `json:"error"`
 		}
 		_ = json.Unmarshal(payload, &wire)
-		return Tokens{}, &AuthError{Status: response.StatusCode, Code: wire.Error}
+		return Tokens{}, &AuthError{StatusCode: response.StatusCode, Code: wire.Error}
 	}
 	var wire struct {
 		AccessToken  string `json:"access_token"`
@@ -1070,22 +1073,22 @@ func (s *Service) do(ctx context.Context, method, target string, body func() (io
 		}
 		response.Body.Close()
 	}
-	return nil, s.deadGrant(ctx, sealed, &AuthError{Status: http.StatusUnauthorized})
+	return nil, s.markDeadGrant(ctx, sealed, &AuthError{StatusCode: http.StatusUnauthorized})
 }
 
 // AuthError is one Google authentication rejection: a token-endpoint error or
 // an authorization Google keeps refusing. The code is OAuth's own error string
 // when the body carries one.
 type AuthError struct {
-	Status int
-	Code   string
+	StatusCode int
+	Code       string
 }
 
 func (e *AuthError) Error() string {
 	if e.Code != "" {
-		return fmt.Sprintf("Google 授權失敗（HTTP %d：%s）。", e.Status, e.Code)
+		return fmt.Sprintf("Google 授權失敗（HTTP %d：%s）。", e.StatusCode, e.Code)
 	}
-	return fmt.Sprintf("Google 授權失敗（HTTP %d）。", e.Status)
+	return fmt.Sprintf("Google 授權失敗（HTTP %d）。", e.StatusCode)
 }
 
 // RequiresReauth reports whether the rejection kills the stored grant: only an
@@ -1102,7 +1105,7 @@ func (e *AuthError) RequiresReauth() bool {
 	}
 	// No recognised code (e.g. an unparseable body): a 400/401 from the token
 	// endpoint while refreshing is Google refusing the grant.
-	return e.Status == http.StatusBadRequest || e.Status == http.StatusUnauthorized
+	return e.StatusCode == http.StatusBadRequest || e.StatusCode == http.StatusUnauthorized
 }
 
 // APIError is one non-2xx Google Drive response. A 404 means a remembered id

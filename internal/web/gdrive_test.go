@@ -169,6 +169,10 @@ func (s *googleStub) rejectUnauthorized(w http.ResponseWriter) bool {
 	return true
 }
 
+func stateFrom(authorize string) string {
+	return strings.SplitN(strings.SplitN(authorize, "state=", 2)[1], "&", 2)[0]
+}
+
 // gdriveOptions installs the service against the stub.
 func gdriveOptions(stub *googleStub, now func() time.Time) func(*Options) {
 	return func(options *Options) {
@@ -324,7 +328,7 @@ func TestGDriveSyncCopiesLocalOriginalsAndSubtitles(t *testing.T) {
 	var connected map[string]any
 	_ = json.Unmarshal(recorder.Body.Bytes(), &connected)
 	authorize, _ := connected["authorize_url"].(string)
-	state := strings.SplitN(strings.SplitN(authorize, "state=", 2)[1], "&", 2)[0]
+	state := stateFrom(authorize)
 	if recorder = adminRequest(t, server, http.MethodGet,
 		"/api/admin/gdrive/callback?state="+state+"&code=auth-code", cookie, "", nil); recorder.Code != http.StatusFound {
 		t.Fatalf("callback = %d", recorder.Code)
@@ -441,7 +445,7 @@ func TestGDriveGrantDeathStopsSyncOnceAndRequestsReauth(t *testing.T) {
 	var connected map[string]any
 	_ = json.Unmarshal(recorder.Body.Bytes(), &connected)
 	authorize, _ := connected["authorize_url"].(string)
-	state := strings.SplitN(strings.SplitN(authorize, "state=", 2)[1], "&", 2)[0]
+	state := stateFrom(authorize)
 	if recorder = adminRequest(t, server, http.MethodGet,
 		"/api/admin/gdrive/callback?state="+state+"&code=auth-code", cookie, "", nil); recorder.Code != http.StatusFound {
 		t.Fatalf("callback = %d", recorder.Code)
@@ -497,7 +501,7 @@ func TestGDriveGrantDeathStopsSyncOnceAndRequestsReauth(t *testing.T) {
 	recorder = adminRequest(t, server, http.MethodPost, "/api/admin/gdrive/connect", cookie, "application/json", map[string]any{})
 	_ = json.Unmarshal(recorder.Body.Bytes(), &connected)
 	authorize, _ = connected["authorize_url"].(string)
-	state = strings.SplitN(strings.SplitN(authorize, "state=", 2)[1], "&", 2)[0]
+	state = stateFrom(authorize)
 	if recorder = adminRequest(t, server, http.MethodGet,
 		"/api/admin/gdrive/callback?state="+state+"&code=auth-code-2", cookie, "", nil); recorder.Code != http.StatusFound {
 		t.Fatalf("re-connect callback = %d", recorder.Code)

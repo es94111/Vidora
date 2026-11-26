@@ -86,7 +86,7 @@ func (s *Server) startGDriveSync(ctx context.Context) (int, any, error) {
 		return 0, nil, err
 	}
 	if status.ReauthRequired {
-		return 0, nil, admin.New(http.StatusConflict, "Google 授權已失效，請重新授權 Google 帳號後再備份。")
+		return 0, nil, admin.New(http.StatusConflict, gdrive.ErrReauthRequired.Error())
 	}
 	if !status.Connected {
 		return 0, nil, admin.New(http.StatusConflict, "請先連接 Google 帳號。")
