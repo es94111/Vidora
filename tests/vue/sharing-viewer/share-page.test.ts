@@ -246,22 +246,35 @@ describe("S12 — opening the page is not a watch", () => {
 
 describe("folder share video URL", () => {
   it("replaces the current URL after successful selections and reopens the chosen video", async () => {
-    stubFetch({}, null, { "video-a": true, "video-b": true, "video-removed": false });
+    stubFetch({}, null, { "video-a": true, "video-b": true, "video-broken": true, "video-removed": false });
     const mountViewer = () => {
       const wrapper = mount(SharePage, { attachTo: document.body, global: { stubs: { teleport: true } } });
       wrappers.push(wrapper);
       return wrapper;
     };
     const first = mountViewer();
-    await vi.waitFor(() => expect(first.findAll('[data-testid="share-video-row"]')).toHaveLength(3));
+    await vi.waitFor(() => expect(first.findAll('[data-testid="share-video-row"]')).toHaveLength(4));
     expect(window.location.search).toBe("");
     const historyLength = window.history.length;
+    const video = first.get<HTMLVideoElement>("video");
+    let previousSearch = "";
     for (const id of ["video-a", "video-b"]) {
       const row = first.get(`[data-shared-video="${id}"]`);
       await row.trigger("click");
-      await vi.waitFor(() => expect(window.location.search).toBe(`?resume=${id}`));
+      await vi.waitFor(() => expect(first.get("#shareTitle").text()).toBe(id));
       expect(row.attributes("aria-current")).toBe("true");
-      expect(first.get("#shareTitle").text()).toBe(id);
+      expect(window.location.search).toBe(previousSearch);
+      if (id === "video-b") {
+        await video.trigger("loadedmetadata");
+        expect(window.location.search).toBe(previousSearch);
+      }
+      Object.defineProperties(video.element, {
+        currentSrc: { configurable: true, value: new URL(`/s/tok-test/videos/${id}/media`, window.location.origin).href },
+        readyState: { configurable: true, value: HTMLMediaElement.HAVE_METADATA },
+      });
+      await video.trigger("loadedmetadata");
+      previousSearch = `?resume=${id}`;
+      expect(window.location.search).toBe(previousSearch);
       expect(window.location.pathname).toBe("/s/tok-test/");
       expect(window.history.length).toBe(historyLength);
     }
@@ -271,6 +284,11 @@ describe("folder share video URL", () => {
     const reopened = mountViewer();
     await vi.waitFor(() => expect(reopened.get("#shareTitle").text()).toBe("video-b"));
     expect(reopened.get('[data-shared-video="video-b"]').attributes("aria-current")).toBe("true");
+
+    await reopened.get('[data-shared-video="video-broken"]').trigger("click");
+    await vi.waitFor(() => expect(reopened.get("#shareTitle").text()).toBe("video-broken"));
+    await reopened.get("video").trigger("error");
+    expect(window.location.search).toBe("?resume=video-b");
 
     await reopened.get('[data-shared-video="video-removed"]').trigger("click");
     await vi.waitFor(() => expect(reopened.get('[data-testid="share-error"]').text()).toBe("影片已移出分享"));

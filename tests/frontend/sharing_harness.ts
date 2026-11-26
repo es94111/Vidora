@@ -1639,7 +1639,7 @@ async function guestGoogleFailures() {
 }
 async function readyVideo(page: SharingPageStub): Promise<Element> {
   const video = page.el("sharedVideo");
-  Object.assign(video, { readyState: 3, videoWidth: 640, videoHeight: 360, duration: 120, currentTime: 12.5 });
+  Object.assign(video, { currentSrc: video.src, readyState: 3, videoWidth: 640, videoHeight: 360, duration: 120, currentTime: 12.5 });
   for (const track of video.querySelectorAll("track")) await track.dispatch("load");
   await page.fire("sharedVideo", "loadedmetadata");
   await page.fire("sharedVideo", "loadeddata");
@@ -2799,10 +2799,11 @@ async function guestFolderLifecycle() {
   assert.equal(page.el("shareWorkspaceToolbar").hidden, false);
   await page.resize(1280);
   assert.equal(page.el("sharedVideo").src, `${origin}/s/external_token/videos/second/media`);
-  assert.equal(page.window.location.search, "?resume=second");
+  assert.equal(page.window.location.search, "", "a video payload alone does not update the address bar");
   assert.equal(page.el("shareChaptersButton").hidden, false);
   assert.ok(page.el("shareChaptersContent").textContent.includes("小節 second"));
   await readyVideo(page);
+  assert.equal(page.window.location.search, "?resume=second");
   assert.equal(page.el("sharePlayerWrap").querySelector(".player-current-chapter")!.textContent, "小節 second");
   assert.equal(page.el("sharePlayerWrap").querySelector(".player-seek")!.disabled, false);
   assert.equal(page.el("sharedVideo").controls, false, "Shared playback uses the same chapter-aware controls");
@@ -2822,6 +2823,9 @@ async function guestFolderLifecycle() {
   await page.el("shareFolderVideos").querySelectorAll("button")[0].dispatch("click");
   await flush();
   assert.equal(page.el("sharedVideo").src, `${origin}/s/external_token/videos/first/media`);
+  await page.fire("sharedVideo", "loadedmetadata");
+  assert.equal(page.window.location.search, "?resume=second", "metadata for the previous source cannot update the address bar");
+  await readyVideo(page);
   assert.equal(page.window.location.search, "?resume=first");
   assert.deepEqual(page.historyReplacements, ["/s/external_token/?resume=second", "/s/external_token/?resume=first"]);
   assert.equal(page.el("shareChaptersButton").hidden, true);
@@ -2865,6 +2869,10 @@ async function guestFolderLifecycle() {
   const reopened = await guest(server, { search });
   assert.equal(reopened.el("sharedVideo").src, `${origin}/s/external_token/videos/first/media`);
   assert.deepEqual(reopened.historyReplacements, []);
+  await reopened.el("shareFolderVideos").querySelectorAll("button")[1].dispatch("click");
+  assert.equal(reopened.el("sharedVideo").src, `${origin}/s/external_token/videos/second/media`);
+  await reopened.fire("sharedVideo", "error");
+  assert.equal(reopened.window.location.search, search, "a media error keeps the last successful video URL");
 
   videos = [{ id: "second", title: "Second" }];
   const removed = await guest(server, { search });
@@ -2885,7 +2893,7 @@ async function guestFolderLifecycle() {
     || key === "vidora:share-caption-last:v1:folder-share"));
   assert.equal(page.el("shareFolderVideos").querySelectorAll("button").length, 1);
   revoked = true;
-  await reopened.el("shareFolderVideos").querySelectorAll("button")[1].dispatch("click");
+  await reopened.el("shareFolderVideos").querySelectorAll("button")[0].dispatch("click");
   assert.equal(reopened.el("shareError").textContent, "影片已移出分享");
   assert.equal(reopened.window.location.search, search, "a failed switch keeps the last successful video URL");
   assert.deepEqual(reopened.historyReplacements, []);

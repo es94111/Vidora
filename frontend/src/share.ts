@@ -313,6 +313,7 @@ interface ShareWebkitVideo {
   let folderMode = false;
   let selectedVideo: string | null = null;
   let currentViewId = "";
+  let pendingResumeVideo: string | null = null;
   let choosingVideo = false;
   let refreshingFolder = false;
   let sharedVideos: ShareVideoItem[] = [];
@@ -376,6 +377,7 @@ interface ShareWebkitVideo {
     $<HTMLInputElement>("shareGuestPassword").value = "";
   }
   function clearMedia() {
+    pendingResumeVideo = null;
     watchActivity.setSource(null);
     clearSharePlayback();
     clearTimeout(progressSaveTimer!);
@@ -1195,6 +1197,18 @@ interface ShareWebkitVideo {
       ? `影片清單（${sharedVideos.length}）${completed ? `· 已看完 ${completed}` : ""}`
       : "影片清單";
   }
+  function syncFolderVideoUrl() {
+    const id = pendingResumeVideo;
+    if (!id || id !== selectedVideo || !/^[A-Za-z0-9-]{1,80}$/.test(id) || video.readyState < 1 || !checkExpiry()) return;
+    const prefix = `${window.location.origin}${base}videos/${encodeURIComponent(id)}/`;
+    if (!video.currentSrc.startsWith(prefix)) return;
+    pendingResumeVideo = null;
+    const target = `${base}?resume=${encodeURIComponent(id)}`;
+    if (target !== window.location.pathname + window.location.search) {
+      window.history.replaceState(window.history.state, "", target);
+    }
+  }
+
   function renderVideoList(items: ShareVideoItem[]) {
     sharedVideos = folderMode ? items.filter((item) => item && /^[A-Za-z0-9-]+$/.test(item.id)) : items;
     sharedVideos.forEach((item) => {
@@ -1210,10 +1224,8 @@ interface ShareWebkitVideo {
         (row as HTMLButtonElement).type = "button";
         row.addEventListener("click", async () => {
           if (!(await selectFolderVideo(item.id))) return;
-          const target = `${base}?resume=${encodeURIComponent(item.id)}`;
-          if (target !== window.location.pathname + window.location.search) {
-            window.history.replaceState(window.history.state, "", target);
-          }
+          pendingResumeVideo = item.id;
+          syncFolderVideoUrl();
         });
       }
       const title = document.createElement("span");
@@ -2365,6 +2377,7 @@ interface ShareWebkitVideo {
     }
   });
   $("shareAskQuestion").addEventListener("input", () => { askPromptIndex = -1; });
+  video.addEventListener("loadedmetadata", syncFolderVideoUrl);
   ["loadedmetadata", "timeupdate", "seeking", "seeked", "emptied"].forEach((event) => {
     video.addEventListener(event, updateAskTime);
   });

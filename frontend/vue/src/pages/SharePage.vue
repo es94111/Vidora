@@ -471,6 +471,20 @@ function onPresentationChange(info: { note: string }): void {
 /* ── media listeners (share.ts:2294-2303) ─────────────────────────────── */
 
 let mediaSource: HTMLVideoElement | null = null;
+let pendingResumeVideo: string | null = null;
+
+function syncFolderVideoUrl(): void {
+  const id = pendingResumeVideo;
+  const video = mediaSource;
+  if (!id || id !== resumeVideoId() || !video || video.readyState < 1 || !state.ensureActive()) return;
+  const prefix = `${window.location.origin}${base}videos/${encodeURIComponent(id)}/`;
+  if (!video.currentSrc.startsWith(prefix)) return;
+  pendingResumeVideo = null;
+  const target = shareResumeHref(base, id);
+  if (target && target !== window.location.pathname + window.location.search) {
+    window.history.replaceState(window.history.state, "", target);
+  }
+}
 
 const mediaHandlers: [string, EventListener][] = [
   ["play", () => {
@@ -491,6 +505,7 @@ const mediaHandlers: [string, EventListener][] = [
   }],
   ["ended", () => state.progress.queue(true)],
   ["loadedmetadata", () => {
+    syncFolderVideoUrl();
     askModel.tickTime();
     askModel.tickPreview(true);
     syncSnapshotAvailability();
@@ -619,10 +634,8 @@ function toggleList(): void {
 
 async function selectListVideo(id: string): Promise<void> {
   if (!(await state.selectFolderVideo(id))) return;
-  const target = shareResumeHref(base, id);
-  if (target && target !== window.location.pathname + window.location.search) {
-    window.history.replaceState(window.history.state, "", target);
-  }
+  pendingResumeVideo = id;
+  syncFolderVideoUrl();
   if (narrow.value) {
     listExpanded.value = false;
     listButton.value?.focus({ preventScroll: true });
