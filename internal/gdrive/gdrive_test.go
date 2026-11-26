@@ -36,6 +36,11 @@ type stubGoogle struct {
 	chunks         []int
 	deleteCalls    int
 	failUpload     bool
+	// tokenRejectStatus makes the token endpoint reject with this status and OAuth error code.
+	tokenRejectStatus int
+	tokenRejectCode   string
+	// unauthorizedLeft makes this many Drive calls answer 401 before succeeding.
+	unauthorizedLeft  int
 	expectedSize   int64
 	received       int64
 	uploadParents  [][]string
@@ -54,8 +59,14 @@ func newStubGoogle(t *testing.T) *stubGoogle {
 		_ = r.ParseForm()
 		stub.mu.Lock()
 		stub.tokenGrants = append(stub.tokenGrants, r.PostForm.Get("grant_type"))
+		status, code := stub.tokenRejectStatus, stub.tokenRejectCode
 		stub.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
+		if status != 0 {
+			w.WriteHeader(status)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": code})
+			return
+		}
 		_, _ = w.Write([]byte(`{"access_token":"access-token","refresh_token":"refresh-token","expires_in":3600}`))
 	})
 	mux.HandleFunc("/userinfo", func(w http.ResponseWriter, r *http.Request) {
@@ -65,6 +76,9 @@ func newStubGoogle(t *testing.T) *stubGoogle {
 	})
 	mux.HandleFunc("/drive/v3/files", func(w http.ResponseWriter, r *http.Request) {
 		stub.recordAuth(r)
+		if stub.rejectUnauthorized(w) {
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		switch r.Method {
 		case http.MethodGet:
@@ -114,6 +128,9 @@ func newStubGoogle(t *testing.T) *stubGoogle {
 	})
 	mux.HandleFunc("/upload/drive/v3/files", func(w http.ResponseWriter, r *http.Request) {
 		stub.recordAuth(r)
+		if stub.rejectUnauthorized(w) {
+			return
+		}
 		var metadata struct {
 			Name    string   `json:"name"`
 			Parents []string `json:"parents"`
@@ -172,6 +189,9 @@ func newStubGoogle(t *testing.T) *stubGoogle {
 	})
 	mux.HandleFunc("/chunk", func(w http.ResponseWriter, r *http.Request) {
 		stub.recordAuth(r)
+		if stub.rejectUnauthorized(w) {
+			return
+		}
 		body, _ := io.ReadAll(r.Body)
 		stub.mu.Lock()
 		stub.chunks = append(stub.chunks, len(body))
@@ -211,6 +231,20 @@ func (s *stubGoogle) recordAuth(r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.authorizations = append(s.authorizations, r.Header.Get("Authorization"))
+}
+
+// rejectUnauthorized answers 401 for the next unauthorizedLeft Drive calls.
+func (s *stubGoogle) rejectUnauthorized(w http.ResponseWriter) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.unauthorizedLeft <= 0 {
+		return false
+	}
+	s.unauthorizedLeft--
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusUnauthorized)
+	_, _ = w.Write([]byte(`{"error":{"code":401,"message":"Request had invalid authentication credentials.","status":"UNAUTHORIZED"}}`))
+	return true
 }
 
 // testService wires a Service against the stub with a transforming cipher so
@@ -671,4 +705,247 @@ func (s *Service) recordFileForTest(ctx context.Context) error {
 	s.recordFile(ctx, SyncFile{MediaKey: "seed.mp4", VideoID: "video-1", Name: "seed.mp4", Size: 1},
 		"file-seed", "synced", s.now().Format(time.RFC3339), "")
 	return nil
+}
+
+
+func TestDeadRefreshGrantMarksReauthRequired(t *testing.T) {
+	stub := newStubGoogle(t)
+	service, clock := testService(t, stub)
+	ctx := context.Background()
+	stub.tokenRejectStatus = http.StatusBadRequest
+	stub.tokenRejectCode = "invalid_grant"
+	stored := settings{Tokens: mustSeal(t, service, tokensJSON(Tokens{
+		AccessToken: "stale", RefreshToken: "dead-refresh", ExpiresAt: clock().Add(-time.Hour),
+	})), Email: "owner@example.test", FolderID: "folder-1"}
+	if err := service.saveSettings(ctx, stored); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+
+	if _, _, err := service.bearerToken(ctx, false); !errors.Is(err, ErrReauthRequired) {
+		t.Fatalf("err = %v, want ErrReauthRequired", err)
+	}
+
+	status, err := service.Status(ctx)
+	if err != nil {
+		t.Fatalf("status: %v", err)
+	}
+	if !status.ReauthRequired || status.Email != "owner@example.test" || status.FolderID != "folder-1" {
+		t.Fatalf("status = %+v, want reauth required with the account kept", status)
+	}
+	var payload string
+	if err := handleOf(service).QueryRowContext(ctx,
+		"SELECT payload FROM gdrive_settings WHERE id = 1").Scan(&payload); err != nil {
+		t.Fatalf("read payload: %v", err)
+	}
+	if strings.Contains(payload, "SEALED(") || !strings.Contains(payload, `"needs_reauth":true`) {
+		t.Fatalf("dead tokens must be dropped and the flag kept: %s", payload)
+	}
+}
+
+func TestTransientRefreshFailureKeepsConnection(t *testing.T) {
+	stub := newStubGoogle(t)
+	service, clock := testService(t, stub)
+	ctx := context.Background()
+	stub.tokenRejectStatus = http.StatusInternalServerError
+	stub.tokenRejectCode = "server_error"
+	stored := settings{Tokens: mustSeal(t, service, tokensJSON(Tokens{
+		AccessToken: "stale", RefreshToken: "refresh-token", ExpiresAt: clock().Add(-time.Hour),
+	})), Email: "owner@example.test", FolderID: "folder-1"}
+	if err := service.saveSettings(ctx, stored); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+
+	_, _, err := service.bearerToken(ctx, false)
+	if err == nil || errors.Is(err, ErrReauthRequired) {
+		t.Fatalf("err = %v, want a transient failure that keeps the connection", err)
+	}
+	status, err := service.Status(ctx)
+	if err != nil {
+		t.Fatalf("status: %v", err)
+	}
+	if status.ReauthRequired || !status.Connected {
+		t.Fatalf("status = %+v, want the connection kept", status)
+	}
+}
+
+func TestExpiredGrantWithoutRefreshTokenMarksReauth(t *testing.T) {
+	stub := newStubGoogle(t)
+	service, clock := testService(t, stub)
+	ctx := context.Background()
+	stored := settings{Tokens: mustSeal(t, service, tokensJSON(Tokens{
+		AccessToken: "stale", ExpiresAt: clock().Add(-time.Hour),
+	})), Email: "owner@example.test"}
+	if err := service.saveSettings(ctx, stored); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+
+	if _, _, err := service.bearerToken(ctx, false); !errors.Is(err, ErrReauthRequired) {
+		t.Fatalf("err = %v, want ErrReauthRequired", err)
+	}
+	status, err := service.Status(ctx)
+	if err != nil {
+		t.Fatalf("status: %v", err)
+	}
+	if !status.ReauthRequired {
+		t.Fatalf("status = %+v, want reauth required", status)
+	}
+	if len(stub.tokenGrants) != 0 {
+		t.Fatalf("no token exchange without a refresh token: %v", stub.tokenGrants)
+	}
+}
+
+func TestConnectClearsReauthFlag(t *testing.T) {
+	stub := newStubGoogle(t)
+	service, _ := testService(t, stub)
+	ctx := context.Background()
+	if err := service.saveSettings(ctx, settings{
+		NeedsReauth: true, Email: "owner@example.test", FolderID: "folder-old",
+	}); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	authorize, err := service.BeginConnect(ctx, "https://x/callback")
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	state := strings.SplitN(strings.SplitN(authorize, "state=", 2)[1], "&", 2)[0]
+
+	status, err := service.Connect(ctx, state, "auth-code", "https://x/callback")
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	if status.ReauthRequired || !status.Connected || status.FolderID != "folder-1" {
+		t.Fatalf("status = %+v, want a fresh connection without the flag", status)
+	}
+}
+
+func TestDisconnectClearsReauthFlag(t *testing.T) {
+	stub := newStubGoogle(t)
+	service, _ := testService(t, stub)
+	ctx := context.Background()
+	if err := service.saveSettings(ctx, settings{
+		NeedsReauth: true, Email: "owner@example.test", FolderID: "folder-1",
+	}); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	if err := service.Disconnect(ctx); err != nil {
+		t.Fatalf("disconnect: %v", err)
+	}
+	status, err := service.Status(ctx)
+	if err != nil {
+		t.Fatalf("status: %v", err)
+	}
+	if status.ReauthRequired || status.Connected || status.Email != "" {
+		t.Fatalf("status = %+v, want a clean disconnect", status)
+	}
+}
+
+func TestSyncRefusesOnceWhenReauthRequired(t *testing.T) {
+	stub := newStubGoogle(t)
+	service, _ := testService(t, stub)
+	ctx := context.Background()
+	if err := service.saveSettings(ctx, settings{
+		NeedsReauth: true, Email: "owner@example.test", FolderID: "folder-1",
+	}); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	files := []SyncFile{
+		{MediaKey: "a.mp4", FolderName: "第一部", Name: "a.mp4", Path: "a.mp4", Size: 1},
+		{MediaKey: "b.mp4", FolderName: "第二部", Name: "b.mp4", Path: "b.mp4", Size: 1},
+	}
+	report, err := service.Sync(ctx, files, nil)
+	if !errors.Is(err, ErrReauthRequired) {
+		t.Fatalf("err = %v, want ErrReauthRequired", err)
+	}
+	if report.Failed != 0 || len(report.Errors) != 0 {
+		t.Fatalf("report = %+v, want one clear refusal without per-file failures", report)
+	}
+	if len(stub.authorizations) != 0 {
+		t.Fatalf("no Google call may happen while reauth is required: %v", stub.authorizations)
+	}
+}
+
+func TestSyncAbortsOnceWhenGrantDiesMidRun(t *testing.T) {
+	stub := newStubGoogle(t)
+	service, clock := testService(t, stub)
+	ctx := context.Background()
+	stub.unauthorizedLeft = 8
+	stub.tokenRejectStatus = http.StatusBadRequest
+	stub.tokenRejectCode = "invalid_grant"
+	stored := settings{Tokens: mustSeal(t, service, tokensJSON(Tokens{
+		AccessToken: "stale", RefreshToken: "dead-refresh", ExpiresAt: clock().Add(-time.Hour),
+	})), Email: "owner@example.test", FolderID: "folder-1"}
+	if err := service.saveSettings(ctx, stored); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	files := []SyncFile{
+		{MediaKey: "a.mp4", FolderName: "第一部", Name: "a.mp4", Path: "a.mp4", Size: 1},
+		{MediaKey: "b.mp4", FolderName: "第二部", Name: "b.mp4", Path: "b.mp4", Size: 1},
+	}
+
+	report, err := service.Sync(ctx, files, nil)
+	if !errors.Is(err, ErrReauthRequired) {
+		t.Fatalf("err = %v, want ErrReauthRequired", err)
+	}
+	if report.Failed != 0 || report.Uploaded != 0 {
+		t.Fatalf("report = %+v, want the run aborted once without per-file failures", report)
+	}
+	status, err := service.Status(ctx)
+	if err != nil {
+		t.Fatalf("status: %v", err)
+	}
+	if !status.ReauthRequired {
+		t.Fatalf("status = %+v, want reauth required", status)
+	}
+}
+
+func TestDoForcesRefreshAfterUnauthorized(t *testing.T) {
+	stub := newStubGoogle(t)
+	service, clock := testService(t, stub)
+	ctx := context.Background()
+	stub.unauthorizedLeft = 1
+	stored := settings{Tokens: mustSeal(t, service, tokensJSON(Tokens{
+		AccessToken: "revoked-but-fresh", RefreshToken: "refresh-token", ExpiresAt: clock().Add(time.Hour),
+	})), Email: "owner@example.test"}
+	if err := service.saveSettings(ctx, stored); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+
+	folderID, err := service.FindOrCreateFolder(ctx, DefaultFolderName)
+	if err != nil || folderID != "folder-1" {
+		t.Fatalf("folder = %q, %v", folderID, err)
+	}
+	if len(stub.tokenGrants) != 1 || stub.tokenGrants[0] != "refresh_token" {
+		t.Fatalf("grants = %v, want one forced refresh", stub.tokenGrants)
+	}
+	status, err := service.Status(ctx)
+	if err != nil {
+		t.Fatalf("status: %v", err)
+	}
+	if status.ReauthRequired {
+		t.Fatalf("status = %+v, a recovered 401 must not mark the connection", status)
+	}
+}
+
+func TestDoMarksReauthWhenFreshTokenStillRefused(t *testing.T) {
+	stub := newStubGoogle(t)
+	service, clock := testService(t, stub)
+	ctx := context.Background()
+	stub.unauthorizedLeft = 4
+	stored := settings{Tokens: mustSeal(t, service, tokensJSON(Tokens{
+		AccessToken: "refused", RefreshToken: "refresh-token", ExpiresAt: clock().Add(time.Hour),
+	})), Email: "owner@example.test"}
+	if err := service.saveSettings(ctx, stored); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+
+	if _, err := service.FindOrCreateFolder(ctx, DefaultFolderName); !errors.Is(err, ErrReauthRequired) {
+		t.Fatalf("err = %v, want ErrReauthRequired", err)
+	}
+	status, err := service.Status(ctx)
+	if err != nil {
+		t.Fatalf("status: %v", err)
+	}
+	if !status.ReauthRequired {
+		t.Fatalf("status = %+v, want reauth required", status)
+	}
 }

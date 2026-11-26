@@ -1528,7 +1528,7 @@ paths:
     get:
       operationId: adminGetGDrive
       summary: Google Drive 設定
-      description: 讀取 Google Drive 備援設定與狀態。
+      description: 讀取 Google Drive 備援設定與狀態（含 `reauth_required`：授權被拒、需重新授權時為真）。
       tags: [admin]
       x-vidora-auth-level: admin
       security: [{ sessionCookie: [] }]
@@ -1563,7 +1563,7 @@ paths:
     post:
       operationId: adminGDriveAction
       summary: Google Drive 操作
-      description: 連線（`connect`）、中斷（`disconnect`）或同步（`sync`）Google Drive。
+      description: 連線或重新授權（`connect`）、中斷（`disconnect`）或同步（`sync`）Google Drive；授權失效時 `sync` 以 409 要求先重新授權。
       tags: [admin]
       x-vidora-auth-level: admin
       security: [{ sessionCookie: [] }]

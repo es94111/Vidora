@@ -1429,6 +1429,8 @@ export interface AdminGDriveProgress {
 
 export interface AdminGDriveStatus {
   connected: boolean;
+  /** Google rejected the grant; only a 重新授權 restores the backup. */
+  reauthRequired: boolean;
   email: string;
   folderId: string;
   folderName: string;
@@ -1457,6 +1459,7 @@ export function decodeGDriveStatus(value: unknown): AdminGDriveStatus | null {
   if (!isRecord(value)) return null;
   return {
     connected: bool(value.connected),
+    reauthRequired: bool(value.reauth_required),
     email: str(value.email),
     folderId: str(value.folder_id),
     folderName: str(value.folder_name),

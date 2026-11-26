@@ -130,11 +130,12 @@ async function connect(): Promise<void> {
     <section class="panel">
       <div class="panel-heading">
         <div>
-          <h2>{{ status.connected ? `已連接：${status.email || 'Google 帳號'}` : '尚未連接 Google 帳號' }}</h2>
+          <h2>{{ status.reauthRequired ? 'Google 授權已失效' : status.connected ? `已連接：${status.email || 'Google 帳號'}` : '尚未連接 Google 帳號' }}</h2>
           <p>備份目的地：{{ status.folderName }}（雲端硬碟資料夾）</p>
         </div>
       </div>
       <p class="panel-copy">「立即備份影片與字幕」會在 Vidora 備份資料夾下為每部影片建立專屬資料夾，內含影片原檔與字幕檔；字幕沿用影片設定的格式與語言。已備份且內容未變的檔案會略過；本機來源移除後，雲端副本保留。新增影片時，直接貼 Google Drive 的「知道連結的人」分享連結即可匯入。</p>
+      <p v-if="status.reauthRequired" class="panel-copy">Google 授權已過期或被撤銷；已備份到雲端硬碟的檔案不受影響，重新授權後可續傳。</p>
       <div class="form-fields">
         <p class="panel-copy">已備份檔案：{{ status.fileCount ? `${status.fileCount} 個` : '尚無' }}</p>
         <p class="panel-copy">上次備份：{{ status.lastSyncAt ? `${clock.format(status.lastSyncAt)}${'\u3000'}${status.lastSync || ''}` : '尚未執行' }}</p>
@@ -157,7 +158,11 @@ async function connect(): Promise<void> {
       </section>
 
       <div class="form-actions">
-        <template v-if="status.connected">
+        <template v-if="status.reauthRequired">
+          <button type="button" class="button primary" :disabled="!canWrite" @click="connect">重新授權 Google 帳號</button>
+          <button type="button" class="button secondary" :disabled="!canWrite || status.syncing" @click="disconnect">中斷連接</button>
+        </template>
+        <template v-else-if="status.connected">
           <button type="button" class="button primary" :disabled="!canWrite || status.syncing" @click="sync">
             {{ status.syncing ? '備份進行中…' : '立即備份影片與字幕' }}
           </button>

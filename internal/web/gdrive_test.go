@@ -27,6 +27,11 @@ type googleStub struct {
 	folders  []googleFolder
 	expected int64
 	received int64
+	// tokenRejectStatus makes the token endpoint reject with this status and OAuth error code.
+	tokenRejectStatus int
+	tokenRejectCode   string
+	// unauthorizedLeft makes this many Drive calls answer 401 before succeeding.
+	unauthorizedLeft int
 }
 
 type googleFolder struct {
@@ -50,8 +55,14 @@ func newGoogleStub(t *testing.T) *googleStub {
 		_ = r.ParseForm()
 		stub.mu.Lock()
 		stub.codes = append(stub.codes, r.PostForm.Get("code"))
+		status, code := stub.tokenRejectStatus, stub.tokenRejectCode
 		stub.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
+		if status != 0 {
+			w.WriteHeader(status)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": code})
+			return
+		}
 		_, _ = w.Write([]byte(`{"access_token":"access","refresh_token":"refresh","expires_in":3600}`))
 	})
 	mux.HandleFunc("/userinfo", func(w http.ResponseWriter, r *http.Request) {
@@ -60,6 +71,9 @@ func newGoogleStub(t *testing.T) *googleStub {
 	})
 	mux.HandleFunc("/drive/v3/files", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		if stub.rejectUnauthorized(w) {
+			return
+		}
 		if r.Method == http.MethodGet {
 			_, _ = w.Write([]byte(`{"files":[]}`))
 			return
@@ -89,6 +103,9 @@ func newGoogleStub(t *testing.T) *googleStub {
 		_ = json.NewEncoder(w).Encode(map[string]string{"id": id})
 	})
 	mux.HandleFunc("/upload/drive/v3/files", func(w http.ResponseWriter, r *http.Request) {
+		if stub.rejectUnauthorized(w) {
+			return
+		}
 		var metadata struct {
 			Name    string   `json:"name"`
 			Parents []string `json:"parents"`
@@ -107,6 +124,9 @@ func newGoogleStub(t *testing.T) *googleStub {
 		w.Header().Set("Location", stub.server.URL+"/chunk")
 	})
 	mux.HandleFunc("/chunk", func(w http.ResponseWriter, r *http.Request) {
+		if stub.rejectUnauthorized(w) {
+			return
+		}
 		body, _ := io.ReadAll(r.Body)
 		stub.mu.Lock()
 		index := len(stub.uploads) - 1
@@ -137,6 +157,19 @@ func parseInt64(value string) int64 {
 }
 
 // gdriveOptions installs the service against the stub.
+// rejectUnauthorized answers 401 for the next unauthorizedLeft Drive calls.
+func (s *googleStub) rejectUnauthorized(w http.ResponseWriter) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.unauthorizedLeft <= 0 {
+		return false
+	}
+	s.unauthorizedLeft--
+	w.WriteHeader(http.StatusUnauthorized)
+	_, _ = w.Write([]byte(`{"error":{"code":401,"message":"Request had invalid authentication credentials."}}`))
+	return true
+}
+
 func gdriveOptions(stub *googleStub, now func() time.Time) func(*Options) {
 	return func(options *Options) {
 		options.Store = store.New(options.DB)
@@ -375,5 +408,105 @@ func TestGDriveSyncCopiesLocalOriginalsAndSubtitles(t *testing.T) {
 	}
 	if _, ok := byName["second.vtt"]; ok {
 		t.Errorf("video without transcript got an empty subtitle: %+v", byName["second.vtt"])
+	}
+}
+
+
+// The reported failure: a dead OAuth grant used to fail every queued file with
+// 「Google 授權失敗（HTTP 400）」 and the panel kept offering only 備份／中斷連接.
+// Now the run stops once with one clear error, the status asks for 重新授權 and
+// another sync is refused with one message until the grant is refreshed.
+func TestGDriveGrantDeathStopsSyncOnceAndRequestsReauth(t *testing.T) {
+	stub := newGoogleStub(t)
+	server, manager, _ := adminTestServerWith(t, gdriveOptions(stub, time.Now))
+	cookie := signedIn(t, manager, adminTestStaff)
+	ctx := context.Background()
+
+	media := filepath.Join(server.dataDir, "media")
+	if err := os.MkdirAll(media, 0o700); err != nil {
+		t.Fatalf("media dir: %v", err)
+	}
+	if _, err := server.db.ExecContext(ctx,
+		"INSERT INTO videos(id, title, translated_title, settings_json, created_at, owner, filename, media_key, media_size_bytes) "+
+			"VALUES ('v1', '第一部', '', '{}', '2026-01-01T00:00:00.000000+00:00', 'owner@example.test', 'first.mp4', 'first.mp4', 12)"); err != nil {
+		t.Fatalf("seed video: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(media, "first.mp4"), []byte("first-content"), 0o600); err != nil {
+		t.Fatalf("write media: %v", err)
+	}
+
+	recorder := adminRequest(t, server, http.MethodPost, "/api/admin/gdrive/connect", cookie, "application/json", map[string]any{})
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("connect = %d", recorder.Code)
+	}
+	var connected map[string]any
+	_ = json.Unmarshal(recorder.Body.Bytes(), &connected)
+	authorize, _ := connected["authorize_url"].(string)
+	state := strings.SplitN(strings.SplitN(authorize, "state=", 2)[1], "&", 2)[0]
+	if recorder = adminRequest(t, server, http.MethodGet,
+		"/api/admin/gdrive/callback?state="+state+"&code=auth-code", cookie, "", nil); recorder.Code != http.StatusFound {
+		t.Fatalf("callback = %d", recorder.Code)
+	}
+
+	// Google revokes the grant mid-deployment: every Drive call answers 401 and
+	// the forced refresh is rejected with invalid_grant.
+	stub.mu.Lock()
+	stub.unauthorizedLeft = 8
+	stub.tokenRejectStatus = http.StatusBadRequest
+	stub.tokenRejectCode = "invalid_grant"
+	stub.mu.Unlock()
+
+	recorder = adminRequest(t, server, http.MethodPost, "/api/admin/gdrive/sync", cookie, "application/json", map[string]any{})
+	if recorder.Code != http.StatusAccepted {
+		t.Fatalf("sync = %d, body = %s", recorder.Code, recorder.Body)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	var status map[string]any
+	for {
+		recorder = adminRequest(t, server, http.MethodGet, "/api/admin/gdrive", cookie, "", nil)
+		status = map[string]any{}
+		_ = json.Unmarshal(recorder.Body.Bytes(), &status)
+		if status["syncing"] == false {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("sync never finished: %v", status)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if status["reauth_required"] != true || status["email"] != "owner@example.test" {
+		t.Fatalf("status = %v, want reauth required with the account kept", status)
+	}
+	if summary, _ := status["last_sync"].(string); !strings.Contains(summary, "備份失敗：Google 授權已失效") {
+		t.Fatalf("summary = %q, want one clear failure", summary)
+	}
+	if progress, _ := status["progress"].(map[string]any); progress["failed"] != float64(0) {
+		t.Fatalf("progress = %v, want no per-file failures", progress)
+	}
+
+	// Another backup must be refused with the same single instruction.
+	recorder = adminRequest(t, server, http.MethodPost, "/api/admin/gdrive/sync", cookie, "application/json", map[string]any{})
+	if recorder.Code != http.StatusConflict || !strings.Contains(recorder.Body.String(), "重新授權") {
+		t.Fatalf("second sync = %d, body = %s", recorder.Code, recorder.Body)
+	}
+
+	// Re-authorization through the same connect flow clears the flag.
+	stub.mu.Lock()
+	stub.tokenRejectStatus = 0
+	stub.unauthorizedLeft = 0
+	stub.mu.Unlock()
+	recorder = adminRequest(t, server, http.MethodPost, "/api/admin/gdrive/connect", cookie, "application/json", map[string]any{})
+	_ = json.Unmarshal(recorder.Body.Bytes(), &connected)
+	authorize, _ = connected["authorize_url"].(string)
+	state = strings.SplitN(strings.SplitN(authorize, "state=", 2)[1], "&", 2)[0]
+	if recorder = adminRequest(t, server, http.MethodGet,
+		"/api/admin/gdrive/callback?state="+state+"&code=auth-code-2", cookie, "", nil); recorder.Code != http.StatusFound {
+		t.Fatalf("re-connect callback = %d", recorder.Code)
+	}
+	recorder = adminRequest(t, server, http.MethodGet, "/api/admin/gdrive", cookie, "", nil)
+	status = map[string]any{}
+	_ = json.Unmarshal(recorder.Body.Bytes(), &status)
+	if status["reauth_required"] != false || status["connected"] != true {
+		t.Fatalf("after re-authorization = %v", status)
 	}
 }

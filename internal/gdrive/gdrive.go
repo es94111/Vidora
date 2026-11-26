@@ -75,6 +75,10 @@ var ErrNotConnected = errors.New("尚未連接 Google 帳號")
 // ErrSyncRunning reports that a backup run already owns the registry flag.
 var ErrSyncRunning = errors.New("備份已在進行中，請稍候再試。")
 
+// ErrReauthRequired reports that Google rejected the stored grant: only an
+// administrator re-authorization can restore the backup.
+var ErrReauthRequired = errors.New("Google 授權已失效，請重新授權 Google 帳號。")
+
 // Tokens is the OAuth token bundle held for the connected account.
 type Tokens struct {
 	AccessToken  string    `json:"access_token"`
@@ -84,28 +88,33 @@ type Tokens struct {
 
 // settings is the gdrive_settings payload.
 type settings struct {
-	Tokens     string       `json:"tokens"`
-	Email      string       `json:"email"`
-	FolderID   string       `json:"folder_id"`
-	ConnectKey string       `json:"connect_key"`
-	ConnectDue time.Time    `json:"connect_due"`
-	LastSyncAt string       `json:"last_sync_at"`
-	LastSync   string       `json:"last_sync"`
-	Syncing    bool         `json:"syncing"`
-	Progress   SyncProgress `json:"progress"`
+	Tokens string `json:"tokens"`
+	// NeedsReauth marks a grant Google rejected: tokens are dropped, the
+	// account and backup folder stay remembered for the re-authorization.
+	NeedsReauth bool         `json:"needs_reauth,omitempty"`
+	Email       string       `json:"email"`
+	FolderID    string       `json:"folder_id"`
+	ConnectKey  string       `json:"connect_key"`
+	ConnectDue  time.Time    `json:"connect_due"`
+	LastSyncAt  string       `json:"last_sync_at"`
+	LastSync    string       `json:"last_sync"`
+	Syncing     bool         `json:"syncing"`
+	Progress    SyncProgress `json:"progress"`
 }
 
 // Status is what GET /api/admin/gdrive reports.
 type Status struct {
-	Connected  bool         `json:"connected"`
-	Email      string       `json:"email"`
-	FolderID   string       `json:"folder_id"`
-	FolderName string       `json:"folder_name"`
-	LastSyncAt string       `json:"last_sync_at"`
-	LastSync   string       `json:"last_sync"`
-	Syncing    bool         `json:"syncing"`
-	Progress   SyncProgress `json:"progress"`
-	FileCount  int          `json:"file_count"`
+	Connected bool `json:"connected"`
+	// ReauthRequired reports a rejected grant awaiting 重新授權.
+	ReauthRequired bool         `json:"reauth_required"`
+	Email          string       `json:"email"`
+	FolderID       string       `json:"folder_id"`
+	FolderName     string       `json:"folder_name"`
+	LastSyncAt     string       `json:"last_sync_at"`
+	LastSync       string       `json:"last_sync"`
+	Syncing        bool         `json:"syncing"`
+	Progress       SyncProgress `json:"progress"`
+	FileCount      int          `json:"file_count"`
 }
 
 // SyncProgress describes completed files and the resumable upload currently in flight.
@@ -244,6 +253,20 @@ func (s *Service) rememberFolderID(ctx context.Context, folderID string) error {
 	return s.updateSettings(ctx, func(st *settings) { st.FolderID = folderID })
 }
 
+// requireReauth records that Google rejected the grant. The dead tokens are
+// dropped while the account and backup folder stay remembered, so a
+// re-authorization resumes where the last run stopped. sealed is the bundle the
+// caller found: a concurrently connected fresh grant is never marked.
+func (s *Service) requireReauth(ctx context.Context, sealed string) error {
+	return s.updateSettings(ctx, func(st *settings) {
+		if st.Tokens != sealed {
+			return
+		}
+		st.Tokens = ""
+		st.NeedsReauth = true
+	})
+}
+
 // BeginConnect mints a one-time state and returns the consent URL for the
 // redirect URI the deployment exposes (…/api/admin/gdrive/callback).
 func (s *Service) BeginConnect(ctx context.Context, redirectURI string) (string, error) {
@@ -314,6 +337,7 @@ func (s *Service) Connect(ctx context.Context, state, code, redirectURI string) 
 		return Status{}, err
 	}
 	stored.Tokens = sealed
+	stored.NeedsReauth = false
 	stored.Email = ""
 	stored.FolderID = ""
 	// Persist before the follow-up calls: accessToken reads the row, not the
@@ -326,6 +350,7 @@ func (s *Service) Connect(ctx context.Context, state, code, redirectURI string) 
 		}
 		st.ConnectKey = ""
 		st.Tokens = sealed
+		st.NeedsReauth = false
 		st.Email = ""
 		st.FolderID = ""
 		consumed = true
@@ -347,6 +372,7 @@ func (s *Service) Connect(ctx context.Context, state, code, redirectURI string) 
 func (s *Service) Disconnect(ctx context.Context) error {
 	return s.updateSettings(ctx, func(st *settings) {
 		st.Tokens = ""
+		st.NeedsReauth = false
 		st.Email = ""
 		st.FolderID = ""
 	})
@@ -404,14 +430,15 @@ func (s *Service) discover(ctx context.Context, stored *settings) (Status, error
 // render turns one settings row plus the registry count into the API payload.
 func (s *Service) render(ctx context.Context, stored settings) (Status, error) {
 	status := Status{
-		Connected:  stored.Tokens != "",
-		Email:      stored.Email,
-		FolderID:   stored.FolderID,
-		FolderName: DefaultFolderName,
-		LastSyncAt: stored.LastSyncAt,
-		LastSync:   stored.LastSync,
-		Syncing:    stored.Syncing,
-		Progress:   stored.Progress,
+		Connected:      stored.Tokens != "",
+		ReauthRequired: stored.NeedsReauth,
+		Email:          stored.Email,
+		FolderID:       stored.FolderID,
+		FolderName:     DefaultFolderName,
+		LastSyncAt:     stored.LastSyncAt,
+		LastSync:       stored.LastSync,
+		Syncing:        stored.Syncing,
+		Progress:       stored.Progress,
 	}
 	if err := s.Handle.QueryRowContext(ctx,
 		"SELECT COUNT(*) FROM gdrive_media WHERE status = 'synced'").Scan(&status.FileCount); err != nil {
@@ -616,6 +643,10 @@ func (s *Service) Sync(ctx context.Context, files []SyncFile, progress func(Sync
 	if err != nil {
 		return report, err
 	}
+	// A rejected grant fails once, clearly, instead of failing every file.
+	if stored.NeedsReauth {
+		return report, ErrReauthRequired
+	}
 	videoFolders := make(map[string]string)
 	for _, file := range files {
 		if err := ctx.Err(); err != nil {
@@ -684,6 +715,9 @@ func (s *Service) Sync(ctx context.Context, files []SyncFile, progress func(Sync
 					folderID, err = s.FindOrCreateChildFolder(ctx, stored.FolderID, file.FolderName)
 				}
 				if err != nil {
+					if errors.Is(err, ErrReauthRequired) {
+						return report, err
+					}
 					failFile(err)
 					continue
 				}
@@ -694,6 +728,9 @@ func (s *Service) Sync(ctx context.Context, files []SyncFile, progress func(Sync
 		if driveID != "" && file.FolderName != "" {
 			if err := s.MoveFileToFolder(ctx, driveID, folderID); err != nil {
 				if !isNotFound(err) {
+					if errors.Is(err, ErrReauthRequired) {
+						return report, err
+					}
 					failFile(err)
 					continue
 				}
@@ -737,6 +774,9 @@ func (s *Service) Sync(ctx context.Context, files []SyncFile, progress func(Sync
 		})
 		rowTime = s.now().Format(time.RFC3339)
 		if err != nil {
+			if errors.Is(err, ErrReauthRequired) {
+				return report, err
+			}
 			failFile(err)
 			continue
 		}
@@ -816,32 +856,41 @@ func (s *Service) MarkSyncing(ctx context.Context, on bool) error {
 	return s.updateSettings(ctx, func(st *settings) { st.Syncing = on })
 }
 
-// accessToken resolves a usable bearer token, refreshing once when expired and
-// re-sealing the bundle afterwards.
-func (s *Service) accessToken(ctx context.Context) (string, error) {
+// bearerToken resolves a usable bearer token and the sealed bundle it came
+// from, refreshing once when expired (or always when forced, e.g. after a 401)
+// and re-sealing the bundle afterwards. A refresh that Google rejects as a dead
+// grant marks the connection for re-authorization instead of letting every
+// later call fail the same way.
+func (s *Service) bearerToken(ctx context.Context, force bool) (string, string, error) {
 	stored, err := s.readSettings(ctx)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if stored.Tokens == "" {
-		return "", ErrNotConnected
+		if stored.NeedsReauth {
+			return "", "", ErrReauthRequired
+		}
+		return "", "", ErrNotConnected
 	}
 	plain, err := s.Open(stored.Tokens)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	var tokens Tokens
 	if err := json.Unmarshal([]byte(plain), &tokens); err != nil {
-		return "", err
+		return "", "", err
 	}
 	if tokens.AccessToken == "" {
-		return "", ErrNotConnected
+		return "", "", ErrNotConnected
 	}
-	if s.now().Before(tokens.ExpiresAt.Add(-30 * time.Second)) {
-		return tokens.AccessToken, nil
+	if !force && s.now().Before(tokens.ExpiresAt.Add(-30*time.Second)) {
+		return tokens.AccessToken, stored.Tokens, nil
 	}
 	if tokens.RefreshToken == "" {
-		return "", errors.New("Google 憑證已過期，請重新連接 Google 帳號。")
+		if err := s.requireReauth(ctx, stored.Tokens); err != nil {
+			return "", "", err
+		}
+		return "", "", ErrReauthRequired
 	}
 	refreshed, err := s.tokenExchange(ctx, url.Values{
 		"grant_type":    {"refresh_token"},
@@ -850,14 +899,21 @@ func (s *Service) accessToken(ctx context.Context) (string, error) {
 		"refresh_token": {tokens.RefreshToken},
 	})
 	if err != nil {
-		return "", err
+		var authErr *AuthError
+		if errors.As(err, &authErr) && authErr.Reauth() {
+			if markErr := s.requireReauth(ctx, stored.Tokens); markErr != nil {
+				return "", "", markErr
+			}
+			return "", "", ErrReauthRequired
+		}
+		return "", "", err
 	}
 	if refreshed.RefreshToken == "" {
 		refreshed.RefreshToken = tokens.RefreshToken
 	}
 	sealed, err := s.Seal(tokensJSON(refreshed))
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	// 只更新 token 欄位，且僅在該列仍是剛才 refresh 的同一份 bundle 時才
 	// 寫入：並行的 Disconnect／Connect 必須生效，不得被這筆過期寫入復活。
@@ -866,9 +922,9 @@ func (s *Service) accessToken(ctx context.Context) (string, error) {
 			st.Tokens = sealed
 		}
 	}); err != nil {
-		return "", err
+		return "", "", err
 	}
-	return refreshed.AccessToken, nil
+	return refreshed.AccessToken, sealed, nil
 }
 
 // tokenExchange performs one token-endpoint form post.
@@ -886,7 +942,11 @@ func (s *Service) tokenExchange(ctx context.Context, form url.Values) (Tokens, e
 	defer response.Body.Close()
 	payload, _ := io.ReadAll(io.LimitReader(response.Body, 4<<20))
 	if response.StatusCode != http.StatusOK {
-		return Tokens{}, fmt.Errorf("Google 授權失敗（HTTP %d）。", response.StatusCode)
+		var wire struct {
+			Error string `json:"error"`
+		}
+		_ = json.Unmarshal(payload, &wire)
+		return Tokens{}, &AuthError{Status: response.StatusCode, Code: wire.Error}
 	}
 	var wire struct {
 		AccessToken  string `json:"access_token"`
@@ -907,17 +967,17 @@ func (s *Service) tokenExchange(ctx context.Context, form url.Values) (Tokens, e
 }
 
 // do sends one authenticated request. Expired tokens are refreshed by
-// accessToken; a 401 with a fresh token fails fast with a clear reconnect
-// message instead of looping. The body factory reopens the payload per attempt.
+// bearerToken; on a 401 the token is force-refreshed once and the request is
+// retried (the old access token may be revoked while the grant lives). A second
+// 401 means Google rejects the grant itself, which is recorded for
+// re-authorization instead of looping. The body factory reopens the payload per
+// attempt.
 func (s *Service) do(ctx context.Context, method, target string, body func() (io.ReadCloser, error),
 	contentType string, headers map[string]string) (*http.Response, error) {
-	attempt := func() (*http.Response, error) {
-		token, err := s.accessToken(ctx)
-		if err != nil {
-			return nil, err
-		}
+	send := func(token string) (*http.Response, error) {
 		var reader io.ReadCloser
 		if body != nil {
+			var err error
 			if reader, err = body(); err != nil {
 				return nil, err
 			}
@@ -935,7 +995,11 @@ func (s *Service) do(ctx context.Context, method, target string, body func() (io
 		}
 		return s.HTTP.Do(request)
 	}
-	response, err := attempt()
+	token, sealed, err := s.bearerToken(ctx, false)
+	if err != nil {
+		return nil, err
+	}
+	response, err := send(token)
 	if err != nil {
 		return nil, err
 	}
@@ -943,7 +1007,46 @@ func (s *Service) do(ctx context.Context, method, target string, body func() (io
 		return response, nil
 	}
 	response.Body.Close()
-	return nil, errors.New("Google 憑證遭拒，請重新連接 Google 帳號。")
+	token, sealed, err = s.bearerToken(ctx, true)
+	if err != nil {
+		return nil, err
+	}
+	response, err = send(token)
+	if err != nil {
+		return nil, err
+	}
+	if response.StatusCode != http.StatusUnauthorized {
+		return response, nil
+	}
+	response.Body.Close()
+	if err := s.requireReauth(ctx, sealed); err != nil {
+		return nil, err
+	}
+	return nil, ErrReauthRequired
+}
+
+// AuthError is one token-endpoint rejection. The code is OAuth's own error
+// string when the body carries one.
+type AuthError struct {
+	Status int
+	Code   string
+}
+
+func (e *AuthError) Error() string {
+	if e.Code != "" {
+		return fmt.Sprintf("Google 授權失敗（HTTP %d：%s）。", e.Status, e.Code)
+	}
+	return fmt.Sprintf("Google 授權失敗（HTTP %d）。", e.Status)
+}
+
+// Reauth reports whether the rejection kills the grant rather than being a
+// transient outage: only an administrator re-authorization can fix the former.
+func (e *AuthError) Reauth() bool {
+	switch e.Code {
+	case "invalid_grant", "invalid_client", "unauthorized_client", "deleted_client":
+		return true
+	}
+	return e.Status == http.StatusBadRequest || e.Status == http.StatusUnauthorized
 }
 
 // APIError is one non-2xx Google Drive response. A 404 means a remembered id
