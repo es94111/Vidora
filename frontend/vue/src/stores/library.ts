@@ -587,11 +587,10 @@ export const useLibraryStore = defineStore("library", () => {
 
   /** app.ts:1451-1460 folderScopeText (delete-confirm scope line). */
   function folderScopeText(folder: FolderListItem): string {
-    const inFolder = videos.value.filter((video) => video.folderId === folder.id);
-    const playable = inFolder.filter((video) => video.hasMedia).length;
+    const playable = folder.playableCount;
     return [
-      `${inFolder.length} 部影片`,
-      playable ? `其中 ${playable} 部有媒體檔案` : "沒有媒體檔案",
+      `${folder.videoCount} 部影片`,
+      playable ? `其中 ${playable} 部有媒體檔案` : playable === 0 ? "沒有媒體檔案" : "",
       folder.totalDurationMs ? `總時長 ${formatDuration(folder.totalDurationMs)}` : "",
       folder.mediaSizeBytes ? `媒體大小 ${formatFileSize(folder.mediaSizeBytes)}` : "",
     ].filter(Boolean).join(" · ");
@@ -643,12 +642,14 @@ export const useLibraryStore = defineStore("library", () => {
 
   /** app.ts:1508-1520 deleteFolder (permanent, archived folders only). */
   async function deleteFolder(folder: FolderListItem, isCurrent?: () => boolean): Promise<boolean> {
+    const { id, archived, libraryRevision } = folder;
+    if (!archived || libraryRevision === undefined) throw new Error("無法確認資料夾版本，請重新整理影片庫。");
     const scope = folderScopeText(folder);
     if (!await confirmFn(LIBRARY_COPY.deleteFolderConfirm(folder.name, scope), {
       title: "永久刪除資料夾？", label: "永久刪除", destructive: true,
     }) || isCurrent?.() === false) return false;
-    const result: FolderDeleteResultInfo = await api().deleteFolder(folder.id);
-    if (currentFolderId.value === folder.id) currentFolderId.value = null;
+    const result: FolderDeleteResultInfo = await api().deleteFolder(id, libraryRevision);
+    if (currentFolderId.value === id) currentFolderId.value = null;
     await runRefresh();
     lastNotice.value = LIBRARY_COPY.folderDeleted(result.name, result.videoCount);
     return true;

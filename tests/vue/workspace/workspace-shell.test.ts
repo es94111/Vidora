@@ -285,6 +285,18 @@ describe("features/workspace/WorkspaceShell — L09 delete / source replace", ()
 });
 
 describe("features/workspace/WorkspaceShell — entries and copy", () => {
+  it("protects the new-folder name while the form is open", async () => {
+    const store = useLibraryStore();
+    store.setClient(clientDouble());
+    const wrapper = mountShell();
+    await wrapper.get("#newFolderButton").trigger("click");
+    expect(store.guardActive()).toBe(false);
+    await wrapper.get("#newFolderName").setValue("尚未建立的資料夾");
+    expect(store.guardActive("draft")).toBe(true);
+    await wrapper.get(".workspace-dialog-form .outline-button").trigger("click");
+    expect(store.guardActive()).toBe(false);
+  });
+
   it("opens the 新增影片 dialog from the upload/import entries (W08)", async () => {
     const store = useLibraryStore();
     store.setClient(clientDouble());

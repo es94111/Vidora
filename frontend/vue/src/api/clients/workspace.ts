@@ -138,7 +138,7 @@ export interface WorkspaceLibraryClient extends WorkspaceClient {
   /** PUT /api/folders/{id} `{ name?, archived? }` (app.ts:1493-1496 updateFolder). */
   updateFolder(folderId: string, values: FolderUpdateValues, signal?: AbortSignal): Promise<void>;
   /** DELETE /api/folders/{id} (app.ts:1512 deleteFolder). */
-  deleteFolder(folderId: string, signal?: AbortSignal): Promise<FolderDeleteResultInfo>;
+  deleteFolder(folderId: string, expectedRevision: number, signal?: AbortSignal): Promise<FolderDeleteResultInfo>;
   /** GET /api/folders/{id}/order (app.ts:1265, :1843). */
   getFolderOrder(folderId: string, signal?: AbortSignal): Promise<FolderOrderInfo>;
   /** PUT /api/folders/{id}/order `{ video_ids, expected_revision }` (app.ts:1609-1612). */
@@ -716,8 +716,8 @@ export function createWorkspaceClient(options: WorkspaceClientOptions = {}): Wor
       });
     },
 
-    deleteFolder: async (folderId, signal) => {
-      const result = await write(`/api/folders/${encodeURIComponent(folderId)}`, {
+    deleteFolder: async (folderId, expectedRevision, signal) => {
+      const result = await write(`/api/folders/${encodeURIComponent(folderId)}?expected_revision=${expectedRevision}`, {
         method: "DELETE",
         decode: decodeFolderDeleteResult,
         signal,

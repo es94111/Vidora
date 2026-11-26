@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, ref, watch } from "vue";
+import { nextTick, onBeforeUnmount, ref, watch } from "vue";
 import BaseDialog from "../../components/BaseDialog.vue";
 import { useToast } from "../../composables/useToast";
 import { LIBRARY_COPY, libraryErrorMessage, useLibraryStore } from "../../stores/library";
@@ -12,6 +12,8 @@ const name = ref("");
 const error = ref("");
 const saving = ref(false);
 const nameInput = ref<HTMLInputElement | null>(null);
+const unregisterGuard = store.registerGuardProbe(Symbol("create-folder"), () => props.open && Boolean(name.value.trim()));
+onBeforeUnmount(unregisterGuard);
 
 watch(() => props.open, (open) => {
   if (!open) return;
@@ -35,6 +37,7 @@ async function submit(): Promise<void> {
   error.value = "";
   try {
     await store.createFolder(trimmed);
+    name.value = "";
     const notice = store.takeNotice();
     if (notice) toast.show("success", notice);
     emit("close");

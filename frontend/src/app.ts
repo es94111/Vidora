@@ -160,6 +160,7 @@ interface AppFolder {
   id: string;
   name: string;
   archived: boolean;
+  library_revision?: number;
   video_count: number;
   playable_count?: number;
   total_duration_ms?: number;
@@ -994,6 +995,11 @@ function closeWorkspaceName() {
   closeDialogById("#workspaceNameDialog");
 }
 
+function hasWorkspaceNameDraft(): boolean {
+  return Boolean(workspaceNameAction && $<HTMLDialogElement>("#workspaceNameDialog").open
+    && $<HTMLInputElement>("#workspaceNameInput").value.trim() !== workspaceNameAction.initialValue.trim());
+}
+
 async function submitWorkspaceName() {
   const action = workspaceNameAction;
   if (!action || workspaceNameSaving) return;
@@ -1431,7 +1437,8 @@ async function loadLibraryVideos(
       if (token !== state.refreshToken) return false;
       if (currentId === preferredId) return isViewingVideo(preferredId);
       if ((currentHashVideoId() || "") !== currentId) return false;
-      return canAutoSelect() && !chapterController.hasDraft() && visibleLibraryVideos().some((video) => video.id === preferredId);
+      return canAutoSelect() && !chapterController.hasDraft() && !hasWorkspaceNameDraft()
+        && visibleLibraryVideos().some((video) => video.id === preferredId);
     });
     return;
   }
@@ -1610,11 +1617,10 @@ async function commitTagInput() {
 }
 
 function folderScopeText(folder: AppFolder) {
-  const videos = state.videos.filter((video: AppVideo) => video.folder_id === folder.id);
-  const playable = videos.filter((video: AppVideo) => video.has_media).length;
+  const playable = folder.playable_count;
   return [
-    `${videos.length} 部影片`,
-    playable ? `其中 ${playable} 部有媒體檔案` : "沒有媒體檔案",
+    `${folder.video_count} 部影片`,
+    playable ? `其中 ${playable} 部有媒體檔案` : playable === 0 ? "沒有媒體檔案" : "",
     folder.total_duration_ms ? `總時長 ${formatDuration(folder.total_duration_ms)}` : "",
     folder.media_size_bytes ? `媒體大小 ${formatFileSize(folder.media_size_bytes)}` : "",
   ].filter(Boolean).join(" · ");
@@ -1668,16 +1674,21 @@ async function updateFolder(folderId: string, values: AppFolderUpdate, message: 
 }
 
 async function deleteFolder(folder: AppFolder) {
+  const { id, archived, library_revision: revision } = folder;
+  if (!archived || revision === undefined) {
+    folderDialogError("無法確認資料夾版本，請重新整理影片庫。");
+    return;
+  }
   const scope = folderScopeText(folder);
   if (!await confirmWorkspaceAction(
     `永久刪除「${folder.name}」？`,
     `刪除範圍：${scope}，以及這些影片的字幕版本、閱讀素材與工作紀錄。磁碟或 S3 中的媒體檔案會一併清除，無法復原。`,
     "永久刪除", true,
-  ) || currentFolderDialogFolder()?.id !== folder.id) return;
+  ) || currentFolderDialogFolder()?.id !== id) return;
   try {
-    const result = await request<AppFolderDeleteResult>(`/api/folders/${folder.id}`, { method: "DELETE" });
+    const result = await request<AppFolderDeleteResult>(`/api/folders/${id}?expected_revision=${revision}`, { method: "DELETE" });
     $<HTMLDialogElement>("#folderDialog").close();
-    if (state.currentFolderId === folder.id) state.currentFolderId = null;
+    if (state.currentFolderId === id) state.currentFolderId = null;
     await refreshVideos();
     notify(`已刪除「${result.name}」與 ${result.video_count} 部影片`);
   } catch (error: unknown) {
@@ -7198,7 +7209,7 @@ window.addEventListener("beforeunload", (event) => {
     skipLogoutUnloadPrompt = false;
     return;
   }
-  if (!chapterController.hasDraft()) return;
+  if (!chapterController.hasDraft() && !hasWorkspaceNameDraft()) return;
   event.preventDefault();
   event.returnValue = "";
 });

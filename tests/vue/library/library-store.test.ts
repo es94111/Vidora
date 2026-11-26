@@ -369,20 +369,22 @@ describe("stores/library — L03 folders", () => {
   it("deletes a folder only behind the scope confirmation (app.ts:1508-1520)", async () => {
     const messages: string[] = [];
     const store = useLibraryStore();
-    store.videos = [listItem(ID_A, { folderId: "f-1", hasMedia: true })];
-    store.setClient(clientDouble({
-      deleteFolder: async () => ({ name: "課程", videoCount: 1 }),
-    }));
+    const deleteFolder = vi.fn(async () => ({ name: "課程", videoCount: 2 }));
+    store.setClient(clientDouble({ deleteFolder }));
     store.setConfirm((message) => {
       messages.push(message);
       return true;
     });
-    await store.deleteFolder(folder("f-1", { name: "課程", totalDurationMs: 90_000, mediaSizeBytes: 2048 }));
+    await store.deleteFolder(folder("f-1", {
+      name: "課程", archived: true, libraryRevision: 8, videoCount: 2, playableCount: 1,
+      totalDurationMs: 90_000, mediaSizeBytes: 2048,
+    }));
     expect(messages).toHaveLength(1);
     expect(messages[0]).toContain("永久刪除「課程」？");
-    expect(messages[0]).toContain("1 部影片");
+    expect(messages[0]).toContain("2 部影片");
     expect(messages[0]).toContain("其中 1 部有媒體檔案");
-    expect(store.takeNotice()).toBe(LIBRARY_COPY.folderDeleted("課程", 1));
+    expect(deleteFolder).toHaveBeenCalledWith("f-1", 8);
+    expect(store.takeNotice()).toBe(LIBRARY_COPY.folderDeleted("課程", 2));
   });
 });
 

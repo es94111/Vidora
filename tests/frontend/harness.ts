@@ -4185,6 +4185,7 @@ sandbox.fetch = async (url, options = {}) => {
 byId("newFolderButton").dispatch("click");
 assert.equal(byId("workspaceNameDialog").open, true);
 byId("workspaceNameInput").value = "驗收資料夾";
+assert.equal(unloadPrevented(), true, "an unfinished folder name protects an actual page exit");
 byId("workspaceNameForm").dispatch("submit", { preventDefault() {} });
 await flush(20);
 assert.equal(byId("workspaceNameDialog").open, true);
@@ -4196,6 +4197,7 @@ byId("workspaceNameForm").dispatch("submit", { preventDefault() {} });
 await flush(30);
 assert.equal(dialogWrites.filter(({ path }) => path === "/api/folders").length, 2);
 assert.equal(byId("workspaceNameDialog").open, false);
+assert.equal(unloadPrevented(), false, "a saved folder name no longer protects an exit");
 
 await context.openVideo(VIDEOS[0].id);
 byId("renameVideoButton").dispatch("click");
