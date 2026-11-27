@@ -193,6 +193,8 @@ async function loadAppVersion(): Promise<void> {
 
 const autoRefreshSeconds = ref(readAutoRefreshSeconds());
 
+const coolifyBackups = computed(() => store.sectionResult?.kind === "backups" && store.sectionResult.data.managedBy === "coolify");
+
 const blockState = computed(() => ({
   editorOpen: store.guards.editorOpen,
   editorBusy: store.guards.editorBusy,
@@ -439,7 +441,7 @@ const updatedAtText: ComputedRef<string> = computed(() =>
               </select>
             </label>
             <button
-              v-if="activeSpec.create && can(store.session, `${store.activeSection}.write`)"
+              v-if="activeSpec.create && !coolifyBackups && can(store.session, `${store.activeSection}.write`)"
               type="button"
               class="button primary"
               :disabled="store.activeSection === 'backups' && store.backupRunning"

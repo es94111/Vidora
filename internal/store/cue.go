@@ -205,7 +205,7 @@ func (s *Store) UpdateSegment(ctx context.Context, videoID string, segmentID int
 		if _, err := tx.Exec(
 			"UPDATE transcript_segments SET start_ms = ?, end_ms = ?, "+
 				"source_text = COALESCE(?, source_text), translated_text = COALESCE(?, translated_text), "+
-				"word_timings_json = CASE WHEN ? OR ? THEN '[]' ELSE word_timings_json END "+
+				"word_timings_json = CASE WHEN ? <> 0 OR ? <> 0 THEN '[]' ELSE word_timings_json END "+
 				"WHERE id = ? AND video_id = ?",
 			start, end, sourceArg, translatedArg, boolInt(sourceChanged), boolInt(timeChanged),
 			segmentID, videoID); err != nil {

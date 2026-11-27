@@ -39,6 +39,10 @@ RUN go mod download
 
 COPY cmd ./cmd
 COPY internal ./internal
+COPY scripts/patch-sqlcipher.sh ./scripts/
+COPY scripts/patches/sqlcipher-64bit-offset.patch ./scripts/patches/
+
+RUN go mod vendor && /bin/sh scripts/patch-sqlcipher.sh
 
 RUN go build -trimpath -tags 'sqlite_fts5 sqlite_json1' \
         -ldflags '-s -w' -o /out/vidora ./cmd/vidora \
@@ -48,6 +52,8 @@ RUN go build -trimpath -tags 'sqlite_fts5 sqlite_json1' \
         -ldflags '-s -w' -o /out/vidora-updater ./cmd/vidora-updater \
     && go build -trimpath -tags 'sqlite_fts5 sqlite_json1' \
         -ldflags '-s -w' -o /out/vidora-archive ./cmd/vidora-archive \
+    && go build -trimpath -tags 'sqlite_fts5 sqlite_json1' \
+        -ldflags '-s -w' -o /out/vidora-db-migrate ./cmd/vidora-db-migrate \
     && go build -trimpath -tags 'sqlite_fts5 sqlite_json1' \
         -ldflags '-s -w' -o /out/vidora-mcp ./cmd/vidora-mcp
 

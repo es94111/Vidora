@@ -456,6 +456,11 @@ function opsCatalogPanel(catalog: AdminOpCatalog) {
 }
 
 function renderOperationList(section: string, data: AdminListData) {
+  if (section === "backups" && data.managed_by === "coolify") {
+    const panel = element("section", "panel");
+    panel.append(panelHeading("Coolify 備份", "在 Coolify 專案的 Backups 分別管理 PostgreSQL 與 /data 影片資料卷。需要還原舊 .vdb 時，請先還原到獨立的 SQLite 環境。"));
+    return panel;
+  }
   const notes: Record<string, string> = {
     alerts: "通知會保留於後台，Webhook 為選用功能。URL 不會回讀，簽章密鑰由部署環境設定；Webhook 採 at-least-once 傳遞，接收端請以 Idempotency-Key 去重。唯讀角色只會看見遮蔽後的內容。",
     backups: "備份在背景執行，完成後自動更新。加密 .vdb 包含 SQLCipher 資料庫與本機媒體，排程預設停用；支援上傳、驗證、下載與安全還原，拒絕舊明碼 ZIP。「完整匯出」會另外產生一份「環境設定與密鑰」清單（vidora-secrets.json，含 VIDORA_DATABASE_KEY 等明文密鑰，伺服器不會保存），讓新機器能完整還原；「完整匯入」逐步上傳、比對密鑰、驗證並完整覆蓋還原。密鑰不會備份到 .vdb，必須另行保存；遺失資料庫金鑰即無法恢復。",

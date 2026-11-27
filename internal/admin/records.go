@@ -108,7 +108,7 @@ func filters(kind string, query map[string]string) ([]string, []any, error) {
 		}[kind]
 		parts := make([]string, 0, len(fields))
 		for _, field := range fields {
-			parts = append(parts, field+" LIKE ? ESCAPE '\\'")
+			parts = append(parts, "lower("+field+") LIKE lower(?) ESCAPE '\\'")
 			args = append(args, Like(needle))
 		}
 		clauses = append(clauses, "("+strings.Join(parts, " OR ")+")")
@@ -148,8 +148,8 @@ func (s *Service) UsageGroups(ctx context.Context, query map[string]string) (map
 		return nil, err
 	}
 	rows, err := queryMaps(ctx, s.Store.DB(),
-		"SELECT video_id, COUNT(*) AS events, SUM(status = 'success') AS successes, "+
-			"SUM(status = 'error') AS errors, MIN(created_at) AS first_at, MAX(created_at) AS last_at, "+
+		"SELECT video_id, COUNT(*) AS events, SUM(CASE WHEN status = 'success' THEN 1 ELSE 0 END) AS successes, "+
+			"SUM(CASE WHEN status = 'error' THEN 1 ELSE 0 END) AS errors, MIN(created_at) AS first_at, MAX(created_at) AS last_at, "+
 			"(SELECT title FROM videos WHERE videos.id = ai_usage.video_id) AS video_title "+
 			"FROM (SELECT * FROM ai_usage"+where+" ORDER BY created_at DESC LIMIT 100000) AS ai_usage GROUP BY video_id "+
 			"ORDER BY last_at DESC, video_id DESC LIMIT ? OFFSET ?",

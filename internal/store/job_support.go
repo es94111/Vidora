@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/es94111/vidora/internal/corrections"
+	"github.com/es94111/vidora/internal/db"
 )
 
 // Store primitives the background pipeline needs: what language the provider
@@ -434,7 +435,7 @@ func (s *Store) AddMediaAsset(ctx context.Context, input MediaAssetInput) (map[s
 func (s *Store) LatestMediaAssetID(ctx context.Context, videoID string) (string, error) {
 	row, err := s.getRow(ctx,
 		"SELECT id FROM media_assets WHERE video_id = ? AND retired_at IS NULL "+
-			"ORDER BY created_at DESC, rowid DESC LIMIT 1", videoID)
+			"ORDER BY created_at DESC, "+db.Ordinal(s.db)+" DESC LIMIT 1", videoID)
 	if err != nil || row == nil {
 		return "", err
 	}

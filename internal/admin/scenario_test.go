@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/es94111/vidora/internal/db"
 	"github.com/es94111/vidora/internal/store"
+	"github.com/es94111/vidora/internal/testpg"
 )
 
 // These scenarios mirror the branches tests/test_admin*.py exercises against
@@ -34,7 +34,7 @@ func adminStore(t *testing.T, environment map[string]string) *Service {
 	if err != nil {
 		t.Fatalf("decode key: %v", err)
 	}
-	handle, err := db.Open(context.Background(), filepath.Join(t.TempDir(), "vidora.sqlite3"), key, db.Options{})
+	handle, err := testpg.OpenForParity(t, context.Background(), filepath.Join(t.TempDir(), "vidora.sqlite3"), key)
 	if err != nil {
 		t.Fatalf("open database: %v", err)
 	}

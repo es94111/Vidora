@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/es94111/vidora/internal/db"
 )
 
 //go:embed migrations.json
@@ -83,6 +85,11 @@ func LatestVersion() int {
 // CurrentVersion reads the applied schema version, or 0 when the database has
 // never been migrated. It mirrors vidora.migrations.current_version.
 func CurrentVersion(ctx context.Context, handle *sql.DB) (int, error) {
+	if db.IsPostgres(handle) {
+		return postgresCurrentVersion(func(query string, fields ...any) error {
+			return handle.QueryRowContext(ctx, query).Scan(fields...)
+		})
+	}
 	var present int
 	err := handle.QueryRowContext(ctx,
 		"SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").Scan(&present)
@@ -108,6 +115,11 @@ func Populated(ctx context.Context, handle *sql.DB) (bool, error) {
 }
 
 func hasUserTables(ctx context.Context, handle *sql.DB) (bool, error) {
+	if db.IsPostgres(handle) {
+		var populated bool
+		err := handle.QueryRowContext(ctx, postgresHasTables).Scan(&populated)
+		return populated, err
+	}
 	var marker int
 	err := handle.QueryRowContext(ctx,
 		"SELECT 1 FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' LIMIT 1").Scan(&marker)
@@ -133,6 +145,9 @@ func hasUserTables(ctx context.Context, handle *sql.DB) (bool, error) {
 // v1.45.0, the last release that carried the Python upgrader (which reaches
 // v43). This refusal keeps a database from being silently left half-migrated.
 func Apply(ctx context.Context, handle *sql.DB) ([]int, error) {
+	if db.IsPostgres(handle) {
+		return applyPostgres(ctx, handle)
+	}
 	manifest, err := LoadManifest()
 	if err != nil {
 		return nil, err

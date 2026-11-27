@@ -5,11 +5,13 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+
 	"math/big"
 	"sort"
 	"strings"
 
 	"github.com/es94111/vidora/internal/admin"
+	"github.com/es94111/vidora/internal/db"
 	"github.com/es94111/vidora/internal/store"
 )
 
@@ -176,7 +178,7 @@ func (s *Service) SavePricing(ctx context.Context, actor string, payload map[str
 			"model=excluded.model, input_usd_per_million=excluded.input_usd_per_million, "+
 			"output_usd_per_million=excluded.output_usd_per_million, updated_at=excluded.updated_at",
 		id, serviceID, model, rates[0], rates[1], s.Now()); err != nil {
-		if strings.Contains(strings.ToLower(err.Error()), "unique constraint") {
+		if db.IsUniqueViolation(err) {
 			return nil, admin.New(409, "Exact service/model pricing already exists")
 		}
 		return nil, err

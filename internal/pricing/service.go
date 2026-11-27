@@ -99,9 +99,12 @@ func (s *Service) RowCount(ctx context.Context) (int, error) {
 
 func (s *Service) saveState(ctx context.Context, exec execer, url string, now string, state State) error {
 	_, err := exec.ExecContext(ctx,
-		"INSERT OR REPLACE INTO ai_pricing_catalog_state"+
+		"INSERT INTO ai_pricing_catalog_state"+
 			"(id, source_url, etag, last_modified, fetched_at, checked_at, status, error, row_count) "+
-			"VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?)",
+			"VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET "+
+			"source_url=excluded.source_url, etag=excluded.etag, last_modified=excluded.last_modified, "+
+			"fetched_at=excluded.fetched_at, checked_at=excluded.checked_at, status=excluded.status, "+
+			"error=excluded.error, row_count=excluded.row_count",
 		url, state.ETag, state.LastModified, state.FetchedAt, now, state.Status, state.Error, state.RowCount)
 	return err
 }
@@ -431,7 +434,7 @@ func (s *Service) ListCatalog(ctx context.Context, filters map[string]any) (map[
 		if len([]rune(search)) > 160 || controlRe.MatchString(search) {
 			return nil, admin.New(400, "q 格式不正確。")
 		}
-		where = append(where, `(model_key LIKE ? ESCAPE '\' OR model LIKE ? ESCAPE '\' OR deployment LIKE ? ESCAPE '\')`)
+		where = append(where, `(lower(model_key) LIKE lower(?) ESCAPE '\' OR lower(model) LIKE lower(?) ESCAPE '\' OR lower(deployment) LIKE lower(?) ESCAPE '\')`)
 		pattern := "%" + strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(search) + "%"
 		args = append(args, pattern, pattern, pattern)
 	}
@@ -581,7 +584,7 @@ func LookupIn(ctx context.Context, db Querier, model string) (*Price, error) {
 		}
 		legacy, err := db.QueryContext(ctx,
 			"SELECT model, input_usd_per_million, output_usd_per_million FROM ai_pricing_catalog "+
-				"WHERE model_key LIKE ? ORDER BY length(model_key), model_key", "%-"+key)
+				"WHERE lower(model_key) LIKE lower(?) ORDER BY length(model_key), model_key", "%-"+key)
 		if err != nil {
 			return nil, err
 		}

@@ -1,0 +1,276 @@
+package db
+
+import (
+	"context"
+	"database/sql"
+	"database/sql/driver"
+	"errors"
+	"io"
+	"strconv"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/stdlib"
+	sqlite3 "github.com/mutecomm/go-sqlcipher/v4"
+)
+
+// OpenPostgres connects to the application database without including credentials
+// or connection parameters in errors. Production deployments use verify-full.
+func OpenPostgres(ctx context.Context, dsn string) (*sql.DB, error) {
+	conf, err := postgresConfig(dsn)
+	if err != nil {
+		return nil, err
+	}
+	handle := sql.OpenDB(postgresConnector{stdlib.GetConnector(*conf)})
+	// Keep the application's existing single-writer read/modify/write boundary
+	// within an instance. Explicit write transactions also serialize across
+	// instances so shared quota and queue checks keep the same semantics.
+	handle.SetMaxOpenConns(1)
+	if err := handle.PingContext(ctx); err != nil {
+		handle.Close()
+		return nil, errors.New("PostgreSQL connection failed; check the address, credentials and TLS configuration")
+	}
+	return handle, nil
+}
+
+// ConnectPostgres gives the offline importer native transaction and COPY APIs.
+func ConnectPostgres(ctx context.Context, dsn string) (*pgx.Conn, error) {
+	conf, err := postgresConfig(dsn)
+	if err != nil {
+		return nil, err
+	}
+	conn, err := pgx.ConnectConfig(ctx, conf)
+	if err != nil {
+		return nil, errors.New("PostgreSQL connection failed; check the address, credentials and TLS configuration")
+	}
+	return conn, nil
+}
+
+func postgresConfig(dsn string) (*pgx.ConnConfig, error) {
+	if !strings.HasPrefix(dsn, "postgresql://") && !strings.HasPrefix(dsn, "postgres://") {
+		return nil, errors.New("VIDORA_DATABASE_URL must be a PostgreSQL connection URL")
+	}
+	conf, err := pgx.ParseConfig(dsn)
+	if err != nil || conf.Database == "" {
+		return nil, errors.New("VIDORA_DATABASE_URL is invalid or has no database name")
+	}
+	conf.RuntimeParams["timezone"] = "UTC"
+	conf.RuntimeParams["search_path"] = "public"
+	conf.RuntimeParams["standard_conforming_strings"] = "on"
+	return conf, nil
+}
+
+// IsPostgres reports which dialect the shared application handle uses.
+func IsPostgres(handle *sql.DB) bool {
+	_, ok := handle.Driver().(postgresDriver)
+	return ok
+}
+
+// TxLock is per database. It serializes schema changes, imports and explicit
+// application writes and is released by commit, rollback or connection loss.
+const TxLock = "SELECT pg_advisory_xact_lock(187347901, 1901)"
+
+type postgresConnector struct{ driver.Connector }
+
+func (c postgresConnector) Connect(ctx context.Context) (driver.Conn, error) {
+	conn, err := c.Connector.Connect(ctx)
+	if err != nil {
+		return nil, PostgresError(err)
+	}
+	return postgresConn{conn.(*stdlib.Conn)}, nil
+}
+
+func (c postgresConnector) Driver() driver.Driver { return postgresDriver{} }
+
+// sql.OpenDB uses Connect exclusively. The driver identifies PostgreSQL to
+// code that also accepts the original *sql.DB for SQLite and offline tools.
+type postgresDriver struct{}
+
+func (postgresDriver) Open(string) (driver.Conn, error) {
+	return nil, errors.New("use OpenPostgres to connect")
+}
+
+type postgresConn struct{ *stdlib.Conn }
+
+func (c postgresConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.Tx, error) {
+	tx, err := c.Conn.BeginTx(ctx, opts)
+	if err != nil {
+		return nil, PostgresError(err)
+	}
+	if !opts.ReadOnly {
+		if _, err := c.Conn.ExecContext(ctx, TxLock, nil); err != nil {
+			_ = tx.Rollback()
+			return nil, PostgresError(err)
+		}
+	}
+	return postgresTx{tx}, nil
+}
+
+func (c postgresConn) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
+	result, err := c.Conn.ExecContext(ctx, postgresBinds(query), args)
+	return result, PostgresError(err)
+}
+
+func (c postgresConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
+	rows, err := c.Conn.QueryContext(ctx, postgresBinds(query), args)
+	if err != nil {
+		return nil, PostgresError(err)
+	}
+	return postgresRows{rows}, nil
+}
+
+func (c postgresConn) PrepareContext(ctx context.Context, query string) (driver.Stmt, error) {
+	stmt, err := c.Conn.PrepareContext(ctx, postgresBinds(query))
+	if err != nil {
+		return nil, PostgresError(err)
+	}
+	return postgresStmt{stmt}, nil
+}
+
+func (c postgresConn) Prepare(query string) (driver.Stmt, error) {
+	return c.PrepareContext(context.Background(), query)
+}
+
+type postgresTx struct{ driver.Tx }
+
+func (t postgresTx) Commit() error   { return PostgresError(t.Tx.Commit()) }
+func (t postgresTx) Rollback() error { return PostgresError(t.Tx.Rollback()) }
+
+type postgresRows struct{ driver.Rows }
+
+func (r postgresRows) Next(values []driver.Value) error {
+	return PostgresError(r.Rows.Next(values))
+}
+
+func (r postgresRows) Close() error { return PostgresError(r.Rows.Close()) }
+
+type postgresStmt struct{ driver.Stmt }
+
+func (s postgresStmt) Exec(args []driver.Value) (driver.Result, error) {
+	result, err := s.Stmt.Exec(args)
+	return result, PostgresError(err)
+}
+
+func (s postgresStmt) Query(args []driver.Value) (driver.Rows, error) {
+	rows, err := s.Stmt.Query(args)
+	if err != nil {
+		return nil, PostgresError(err)
+	}
+	return postgresRows{rows}, nil
+}
+
+func (s postgresStmt) ExecContext(ctx context.Context, args []driver.NamedValue) (driver.Result, error) {
+	result, err := s.Stmt.(driver.StmtExecContext).ExecContext(ctx, args)
+	return result, PostgresError(err)
+}
+
+func (s postgresStmt) QueryContext(ctx context.Context, args []driver.NamedValue) (driver.Rows, error) {
+	rows, err := s.Stmt.(driver.StmtQueryContext).QueryContext(ctx, args)
+	if err != nil {
+		return nil, PostgresError(err)
+	}
+	return postgresRows{rows}, nil
+}
+
+// PostgresError omits Detail, Hint and bound-value encoding errors, which
+// may contain whole rows, credentials, or other private application data.
+func PostgresError(err error) error {
+	if err == nil || errors.Is(err, driver.ErrBadConn) || errors.Is(err, context.Canceled) ||
+		errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.EOF) {
+		return err
+	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		message := "database operation failed"
+		if strings.HasPrefix(pgErr.Code, "42") {
+			message = pgErr.Message // SQL identifiers and syntax, no bound values.
+		}
+		return &pgconn.PgError{Code: pgErr.Code, Message: message, ConstraintName: pgErr.ConstraintName}
+	}
+	return errors.New("PostgreSQL operation failed")
+}
+
+// IsUniqueViolation handles an expected uniqueness race on either engine.
+func IsUniqueViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	var sqliteErr sqlite3.Error
+	return errors.As(err, &pgErr) && pgErr.Code == "23505" ||
+		errors.As(err, &sqliteErr) && (sqliteErr.ExtendedCode == sqlite3.ErrConstraintUnique || sqliteErr.ExtendedCode == sqlite3.ErrConstraintPrimaryKey)
+}
+
+func TableExists(ctx context.Context, handle *sql.DB, name string) (bool, error) {
+	query := "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?)"
+	if IsPostgres(handle) {
+		query = "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_tables WHERE schemaname = 'public' AND tablename = ?)"
+	}
+	var present bool
+	err := handle.QueryRowContext(ctx, query, name).Scan(&present)
+	return present, err
+}
+
+// Ordinal names the stable insertion order used to break ties for rows whose
+// public key is not the insertion order.
+func Ordinal(handle *sql.DB) string {
+	if IsPostgres(handle) {
+		return "vidora_ordinal"
+	}
+	return "rowid"
+}
+
+// postgresBinds rewrites Vidora's shared positional markers and leaves SQL
+// literals, quoted identifiers, comments, and PostgreSQL function bodies intact.
+func postgresBinds(query string) string {
+	if !strings.Contains(query, "?") {
+		return query
+	}
+	var out strings.Builder
+	out.Grow(len(query))
+	position := 0
+	for i := 0; i < len(query); {
+		start := i
+		i++
+		switch {
+		case query[start] == '?':
+			position++
+			out.WriteByte('$')
+			out.WriteString(strconv.Itoa(position))
+			continue
+		case query[start] == '\'' || query[start] == '"':
+			i = endQuoted(query, start)
+		case strings.HasPrefix(query[start:], "--"):
+			i = endDelimited(query, start+2, "\n")
+		case strings.HasPrefix(query[start:], "/*"):
+			i = endDelimited(query, start+2, "*/")
+		case query[start] == '$':
+			for i < len(query) && (query[i] == '_' || query[i] >= 'a' && query[i] <= 'z' || query[i] >= 'A' && query[i] <= 'Z') {
+				i++
+			}
+			if i < len(query) && query[i] == '$' {
+				i = endDelimited(query, i+1, query[start:i+1])
+			}
+		}
+		out.WriteString(query[start:i])
+	}
+	return out.String()
+}
+
+func endQuoted(query string, start int) int {
+	quote := query[start]
+	for i := start + 1; i < len(query); i++ {
+		if query[i] == quote {
+			if i+1 == len(query) || query[i+1] != quote {
+				return i + 1
+			}
+			i++
+		}
+	}
+	return len(query)
+}
+
+func endDelimited(query string, start int, delimiter string) int {
+	if end := strings.Index(query[start:], delimiter); end >= 0 {
+		return start + end + len(delimiter)
+	}
+	return len(query)
+}

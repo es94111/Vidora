@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/es94111/vidora/internal/db"
 	"github.com/es94111/vidora/internal/store"
+	"github.com/es94111/vidora/internal/testpg"
 )
 
 // The fixture was captured from the Python store during the port and is frozen
@@ -44,7 +44,7 @@ func newJobHarness(t *testing.T) *jobHarness {
 		t.Fatalf("decode key: %v", err)
 	}
 	ctx := context.Background()
-	handle, err := db.Open(ctx, filepath.Join(t.TempDir(), "vidora.sqlite3"), key, db.Options{})
+	handle, err := testpg.OpenForParity(t, ctx, filepath.Join(t.TempDir(), "vidora.sqlite3"), key)
 	if err != nil {
 		t.Fatalf("open database: %v", err)
 	}

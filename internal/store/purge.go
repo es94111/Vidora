@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"database/sql"
+
+	"github.com/es94111/vidora/internal/db"
 )
 
 // purgeBatchRows bounds one delete transaction so a retention sweep never
@@ -17,12 +19,12 @@ const purgeRoundsPerTick = 25
 // statement, and stops after purgeRoundRows so one maintenance tick can never
 // hold the connection for the whole backlog. where is a plain boolean SQL
 // fragment over the table's own columns.
-func PurgeBatched(ctx context.Context, exec *sql.DB, table, where string, args ...any) (int, error) {
+func PurgeBatched(ctx context.Context, exec *sql.DB, table, key, where string, args ...any) (int, error) {
 	total := 0
 	for round := 0; round < purgeRoundsPerTick; round++ {
 		callArgs := append(append([]any{}, args...), purgeBatchRows)
 		result, err := exec.ExecContext(ctx,
-			"DELETE FROM "+table+" WHERE rowid IN (SELECT rowid FROM "+table+" WHERE "+where+" LIMIT ?)",
+			db.DeleteBatchSQL(table, key, where, "?"),
 			callArgs...)
 		if err != nil {
 			return total, err

@@ -70,7 +70,7 @@ func casefold(value string) string { return strings.ToLower(value) }
 // GetLexicon reads the account glossary plus the revision used for conflicts.
 func (s *Store) GetLexicon(ctx context.Context, owner string) (map[string]any, error) {
 	rows, err := s.getRows(ctx,
-		"SELECT source, target, note, revision FROM lexicon WHERE owner = ? ORDER BY source COLLATE NOCASE ASC", owner)
+		"SELECT source, target, note, revision FROM lexicon WHERE owner = ? ORDER BY lower(source) ASC", owner)
 	if err != nil {
 		return nil, err
 	}
@@ -113,7 +113,7 @@ func (s *Store) effectiveGlossary(ctx context.Context, owner string, videoGlossa
 // job row is created inside one and the pool holds a single connection.
 func (s *Store) effectiveGlossaryTx(ctx context.Context, tx *sql.Tx, owner string, videoGlossary []any) ([]any, error) {
 	rows, err := txRows(ctx, tx,
-		"SELECT source, target, note FROM lexicon WHERE owner = ? ORDER BY source COLLATE NOCASE ASC", owner)
+		"SELECT source, target, note FROM lexicon WHERE owner = ? ORDER BY lower(source) ASC", owner)
 	if err != nil {
 		return nil, err
 	}

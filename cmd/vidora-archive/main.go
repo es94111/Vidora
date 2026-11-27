@@ -18,6 +18,7 @@ import (
 	"github.com/es94111/vidora/internal/archive"
 	"github.com/es94111/vidora/internal/config"
 	"github.com/es94111/vidora/internal/db"
+
 	"github.com/es94111/vidora/internal/legacy"
 	"github.com/es94111/vidora/internal/version"
 )
@@ -101,6 +102,9 @@ func parse(arguments []string) ([]string, map[string]string) {
 
 // connect opens the data directory and database exactly like the server does.
 func connect(ctx context.Context) (*archive.Service, error) {
+	if strings.TrimSpace(os.Getenv("VIDORA_DATABASE_DRIVER")) == string(config.DatabasePostgres) {
+		return nil, fmt.Errorf("PostgreSQL 使用資料庫備份還原；請在獨立的 SQLite 環境還原 .vdb")
+	}
 	dataDir := strings.TrimSpace(os.Getenv("VIDORA_DATA_DIR"))
 	if dataDir == "" {
 		dataDir = "./data"

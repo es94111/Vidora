@@ -128,7 +128,7 @@ func (s *Service) InstallSchema(ctx context.Context) error {
 			}
 			month := monthOf(item.createdAt)
 			result, err := s.DB.ExecContext(ctx,
-				"INSERT OR IGNORE INTO ai_cost_ledger VALUES (?, ?, ?, NULL, NULL, ?, NULL)",
+				"INSERT INTO ai_cost_ledger VALUES (?, ?, ?, NULL, NULL, ?, NULL) ON CONFLICT DO NOTHING",
 				item.id, item.owner, month, state)
 			if err != nil {
 				return err
@@ -183,7 +183,7 @@ func (d *delta) add(micro *big.Int) {
 // in step with the ledger.
 func (s *Service) adjust(ctx context.Context, exec querier, owner, month string, change delta) error {
 	if _, err := exec.ExecContext(ctx,
-		"INSERT OR IGNORE INTO ai_cost_monthly(owner, month) VALUES (?, ?)", owner, month); err != nil {
+		"INSERT INTO ai_cost_monthly(owner, month) VALUES (?, ?) ON CONFLICT DO NOTHING", owner, month); err != nil {
 		return err
 	}
 	var stored string
@@ -477,7 +477,7 @@ func (s *Service) Reserve(ctx context.Context, tx *sql.Tx, usageID, owner, month
 		inputRate, outputRate = price.Input, price.Output
 	}
 	result, err := tx.ExecContext(ctx,
-		"INSERT OR IGNORE INTO ai_cost_ledger VALUES (?, ?, ?, ?, ?, 'pending', NULL)",
+		"INSERT INTO ai_cost_ledger VALUES (?, ?, ?, ?, ?, 'pending', NULL) ON CONFLICT DO NOTHING",
 		usageID, owner, month, inputRate, outputRate)
 	if err != nil {
 		return err

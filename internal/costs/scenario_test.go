@@ -11,9 +11,9 @@ import (
 	"testing"
 
 	"github.com/es94111/vidora/internal/admin"
-	"github.com/es94111/vidora/internal/db"
 	"github.com/es94111/vidora/internal/pricing"
 	"github.com/es94111/vidora/internal/store"
+	"github.com/es94111/vidora/internal/testpg"
 )
 
 const (
@@ -40,7 +40,7 @@ func newHarness(t *testing.T) *harness {
 		t.Fatalf("decode key: %v", err)
 	}
 	ctx := context.Background()
-	handle, err := db.Open(ctx, filepath.Join(t.TempDir(), "vidora.sqlite3"), key, db.Options{})
+	handle, err := testpg.OpenForParity(t, ctx, filepath.Join(t.TempDir(), "vidora.sqlite3"), key)
 	if err != nil {
 		t.Fatalf("open database: %v", err)
 	}
@@ -319,7 +319,7 @@ func TestScenarioValidationIsAtomicAndAuditCarriesNoPayload(t *testing.T) {
 		t.Fatalf("audit rows = %d, want 1", got)
 	}
 	var detail string
-	if err := h.db.QueryRowContext(h.ctx, "SELECT GROUP_CONCAT(detail) FROM admin_audit").Scan(&detail); err != nil {
+	if err := h.db.QueryRowContext(h.ctx, "SELECT detail FROM admin_audit").Scan(&detail); err != nil {
 		t.Fatalf("read audit: %v", err)
 	}
 	if strings.Contains(detail, "input_usd_per_million") {

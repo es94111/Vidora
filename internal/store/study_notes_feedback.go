@@ -6,6 +6,8 @@ import (
 	"errors"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/es94111/vidora/internal/db"
 )
 
 const (
@@ -91,11 +93,8 @@ func (s *Store) CreateStudyNote(ctx context.Context, videoID, owner string, time
 		if err := s.ensureOwnedVideo(ctx, tx, videoID, owner); err != nil {
 			return err
 		}
-		result, err := tx.ExecContext(ctx, `INSERT INTO video_notes(video_id, owner, timestamp_ms, text, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`, videoID, owner, timestampMS, text, createdAt, createdAt)
-		if err != nil {
-			return err
-		}
-		id, err = result.LastInsertId()
+		var err error
+		id, err = db.InsertID(ctx, s.db, tx, "id", `INSERT INTO video_notes(video_id, owner, timestamp_ms, text, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`, videoID, owner, timestampMS, text, createdAt, createdAt)
 		return err
 	})
 	if err != nil {
@@ -174,11 +173,8 @@ func (s *Store) CreateProblemReport(ctx context.Context, owner, videoID, descrip
 			}
 			report.VideoID = videoID
 		}
-		result, err := tx.ExecContext(ctx, `INSERT INTO problem_reports(owner, video_id, video_title, description, created_at) VALUES (?, ?, ?, ?, ?)`, owner, report.VideoID, report.VideoTitle, description, report.CreatedAt)
-		if err != nil {
-			return err
-		}
-		report.ID, err = result.LastInsertId()
+		var err error
+		report.ID, err = db.InsertID(ctx, s.db, tx, "id", `INSERT INTO problem_reports(owner, video_id, video_title, description, created_at) VALUES (?, ?, ?, ?, ?)`, owner, report.VideoID, report.VideoTitle, description, report.CreatedAt)
 		return err
 	})
 	if err != nil {

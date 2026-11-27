@@ -3,6 +3,7 @@ package share
 import (
 	"context"
 	"database/sql"
+	"strconv"
 	"time"
 
 	"github.com/es94111/vidora/internal/account"
@@ -263,8 +264,8 @@ func (s *Service) Claim(ctx context.Context, tx *sql.Tx, shareID, requestHash, s
 		return false, newError(StatusBadRequest, "分享 AI 計次範圍不正確。")
 	}
 	result, err := tx.ExecContext(ctx,
-		"INSERT OR IGNORE INTO share_ai_requests(share_id, request_hash, scope, owner, month, usage_id, created_at) "+
-			"VALUES (?, ?, ?, ?, ?, ?, ?)", shareID, requestHash, scope, owner, month, usageID, now)
+		"INSERT INTO share_ai_requests(share_id, request_hash, scope, owner, month, usage_id, created_at) "+
+			"VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING", shareID, requestHash, scope, owner, month, usageID, strconv.FormatInt(now, 10))
 	if err != nil {
 		return false, err
 	}

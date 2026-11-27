@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	"github.com/es94111/vidora/internal/db"
 )
 
 // Video reads and the library filter, mirrored from vidora/store.py.
@@ -83,10 +85,10 @@ func libraryFilters(query LibraryQuery) (string, []any, error) {
 	if search != "" {
 		escaped := strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(search)
 		pattern := "%" + escaped + "%"
-		clauses = append(clauses, "(v.title LIKE ? ESCAPE '\\' "+
-			"OR COALESCE(v.translated_title, '') LIKE ? ESCAPE '\\' "+
-			"OR COALESCE(v.filename, '') LIKE ? ESCAPE '\\' "+
-			"OR COALESCE(v.source_url, '') LIKE ? ESCAPE '\\')")
+		clauses = append(clauses, "(lower(v.title) LIKE lower(?) ESCAPE '\\' "+
+			"OR lower(COALESCE(v.translated_title, '')) LIKE lower(?) ESCAPE '\\' "+
+			"OR lower(COALESCE(v.filename, '')) LIKE lower(?) ESCAPE '\\' "+
+			"OR lower(COALESCE(v.source_url, '')) LIKE lower(?) ESCAPE '\\')")
 		args = append(args, pattern, pattern, pattern, pattern)
 	}
 	wanted, err := FilterTags(query.Tags)
@@ -142,6 +144,9 @@ func rowMap(rows *sql.Rows) (map[string]any, error) {
 	}
 	row := make(map[string]any, len(columns))
 	for index, name := range columns {
+		if name == "vidora_ordinal" {
+			continue
+		}
 		value := values[index]
 		if raw, ok := value.([]byte); ok {
 			value = string(raw)
@@ -307,7 +312,7 @@ func (s *Store) ListVideos(ctx context.Context, query LibraryQuery) ([]map[strin
 	if err != nil {
 		return nil, err
 	}
-	order := "v.favorite DESC, v.last_played_ms DESC, v.created_at DESC, v.rowid DESC"
+	order := "v.favorite DESC, v.last_played_ms DESC, v.created_at DESC, v." + db.Ordinal(s.db) + " DESC"
 	if query.FolderID != nil {
 		order = "v.folder_position ASC, v.created_at ASC, v.id ASC"
 	}

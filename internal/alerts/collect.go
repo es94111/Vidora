@@ -67,7 +67,7 @@ func (s *Service) collect(ctx context.Context, q querier, settings Settings,
 		}},
 	}
 	for _, source := range sources {
-		items, err := source.run()
+		items, err := collectSource(ctx, q, source.run)
 		if err != nil {
 			s.logf("Alert source unavailable: %s", source.kind)
 			candidates = append(candidates, candidate{
@@ -84,6 +84,28 @@ func (s *Service) collect(ctx context.Context, q querier, settings Settings,
 		evaluated["diagnostic:"+source.kind] = true
 	}
 	return candidates, evaluated
+}
+
+// Savepoints keep an independent source failure from poisoning the write
+// transaction on PostgreSQL. The diagnostic row still uses the original tx.
+func collectSource(ctx context.Context, q querier, run func() ([]candidate, error)) ([]candidate, error) {
+	tx, transactional := q.(*sql.Tx)
+	if !transactional {
+		return run()
+	}
+	if _, err := tx.ExecContext(ctx, "SAVEPOINT alert_source"); err != nil {
+		return nil, err
+	}
+	items, sourceErr := run()
+	if sourceErr != nil {
+		if _, err := tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT alert_source"); err != nil {
+			return nil, err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, "RELEASE SAVEPOINT alert_source"); err != nil {
+		return nil, err
+	}
+	return items, sourceErr
 }
 
 func (s *Service) logf(format string, args ...any) {
@@ -434,7 +456,7 @@ func (s *Service) upsert(ctx context.Context, transaction *sql.Tx, settings Sett
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(dedup_key) DO UPDATE SET
         title=excluded.title,message=excluded.message,severity=excluded.severity,
         metadata=excluded.metadata,active=1,resolved_at=NULL,updated_at=excluded.updated_at,
-        last_notified_at=excluded.last_notified_at,occurrences=occurrences+1,
+        last_notified_at=excluded.last_notified_at,occurrences=admin_alerts.occurrences+1,
         acknowledged_at=NULL,acknowledged_by=NULL,webhook_state=excluded.webhook_state,
         next_attempt_at=excluded.next_attempt_at,attempts=0,claim_token=NULL,claim_until=NULL,
         delivery_error=NULL,delivered_at=NULL`,

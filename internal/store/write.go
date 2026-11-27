@@ -4,7 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+
 	"strings"
+
+	"github.com/es94111/vidora/internal/db"
 )
 
 // Folder and video writes, mirrored from vidora/store.py.
@@ -236,7 +239,7 @@ func (s *Store) DeleteFolder(ctx context.Context, folderID string, owner *string
 		rows.Close()
 		for {
 			outcome, err := tx.Exec(
-				"DELETE FROM videos WHERE rowid IN (SELECT rowid FROM videos WHERE folder_id = ? LIMIT 500)",
+				db.DeleteBatchSQL("videos", "id", "folder_id = ?", "500"),
 				folderID)
 			if err != nil {
 				return err

@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 	"time"
+
+	"github.com/es94111/vidora/internal/db"
 )
 
 const (
@@ -217,20 +219,24 @@ func askPromptChanged(result sql.Result, err error) error {
 
 func (s *Store) QueueAskPromptRound(ctx context.Context, r AskPromptRound) error {
 	// The unique index serializes enqueues across processes and deployment roles.
-	return askPromptChanged(s.DB().ExecContext(ctx, `INSERT OR IGNORE INTO ask_prompt_rounds
+	return askPromptChanged(s.DB().ExecContext(ctx, `INSERT INTO ask_prompt_rounds
 		(id,actor,baseline_revision,baseline_guidance,provider_fingerprint,model,dataset,parent_id,focus,created_at,updated_at)
 		SELECT ?,?,revision,COALESCE(v.guidance,''),?,?,?,?,?,?,? FROM ask_prompt_active a
-		LEFT JOIN ask_prompt_versions v ON v.id=a.version_id WHERE a.id=1 AND a.revision=?`,
+		LEFT JOIN ask_prompt_versions v ON v.id=a.version_id WHERE a.id=1 AND a.revision=? ON CONFLICT DO NOTHING`,
 		r.ID, r.Actor, r.ProviderFingerprint, r.Model, r.Dataset, r.ParentID, r.Focus, Now(), Now(), r.BaselineRevision))
 }
 
 func (s *Store) QueueAskPromptHoldout(ctx context.Context, id, actor, fingerprint, dataset string) error {
-	return askPromptChanged(s.DB().ExecContext(ctx, `UPDATE OR IGNORE ask_prompt_rounds SET
+	result, err := s.DB().ExecContext(ctx, `UPDATE ask_prompt_rounds SET
 		phase='holdout',status='queued',actor=?,requests=0,error='',updated_at=?
 		WHERE id=? AND candidate<>'' AND provider_fingerprint=? AND dataset=?
 		AND ((phase='development' AND status='ready')
 			OR (phase='holdout' AND status IN ('failed','cancelled') AND requests=0))
-		AND baseline_revision=(SELECT revision FROM ask_prompt_active WHERE id=1)`, actor, Now(), id, fingerprint, dataset))
+		AND baseline_revision=(SELECT revision FROM ask_prompt_active WHERE id=1)`, actor, Now(), id, fingerprint, dataset)
+	if db.IsUniqueViolation(err) {
+		return ErrAskPromptConflict
+	}
+	return askPromptChanged(result, err)
 }
 
 func (s *Store) CancelAskPromptRound(ctx context.Context, id string) error {

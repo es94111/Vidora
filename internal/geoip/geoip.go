@@ -20,6 +20,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/es94111/vidora/internal/db"
 )
 
 // Providers accepted by VIDORA_GEOIP_PROVIDER.
@@ -178,8 +180,8 @@ func (l *Locator) Prune(ctx context.Context, days int) (int64, error) {
 	total := 0
 	for {
 		result, err := l.db.ExecContext(ctx,
-			"DELETE FROM geoip_cache WHERE rowid IN (SELECT rowid FROM geoip_cache WHERE fetched_at < CAST(strftime('%s', 'now', ?) AS INTEGER) LIMIT 2000)",
-			fmt.Sprintf("-%d days", days))
+			db.DeleteBatchSQL("geoip_cache", "ip", "fetched_at < ?", "2000"),
+			strconv.FormatInt(time.Now().UTC().AddDate(0, 0, -days).Unix(), 10))
 		if err != nil {
 			return int64(total), err
 		}

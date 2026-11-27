@@ -13,9 +13,11 @@ import (
 	"github.com/es94111/vidora/internal/admin"
 	"github.com/es94111/vidora/internal/costs"
 	"github.com/es94111/vidora/internal/db"
+
 	"github.com/es94111/vidora/internal/pricing"
 	"github.com/es94111/vidora/internal/share"
 	"github.com/es94111/vidora/internal/store"
+	"github.com/es94111/vidora/internal/testpg"
 )
 
 const (
@@ -45,7 +47,7 @@ func newHarness(t *testing.T) *harness {
 		t.Fatalf("decode key: %v", err)
 	}
 	ctx := context.Background()
-	handle, err := db.Open(ctx, filepath.Join(t.TempDir(), "vidora.sqlite3"), key, db.Options{})
+	handle, err := testpg.OpenForParity(t, ctx, filepath.Join(t.TempDir(), "vidora.sqlite3"), key)
 	if err != nil {
 		t.Fatalf("open database: %v", err)
 	}
@@ -184,7 +186,7 @@ func (h *harness) latest() (string, usageRow) {
 	h.t.Helper()
 	var usageID string
 	if err := h.db.QueryRowContext(h.ctx,
-		"SELECT id FROM ai_usage ORDER BY created_at DESC, rowid DESC LIMIT 1").Scan(&usageID); err != nil {
+		"SELECT id FROM ai_usage ORDER BY created_at DESC, "+db.Ordinal(h.db)+" DESC LIMIT 1").Scan(&usageID); err != nil {
 		h.t.Fatalf("read latest usage: %v", err)
 	}
 	return usageID, h.row(usageID)

@@ -4,11 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+
 	"math"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/es94111/vidora/internal/db"
 )
 
 // Subtitle revisions and transcript versions, mirrored from vidora/store.py.
@@ -498,21 +501,17 @@ func (s *Store) ReplaceSegments(ctx context.Context, videoID string, segments []
 		byExternalID := map[string]int64{}
 		byOrdinal := map[int]int64{}
 		sourceInfo := map[int64]SegmentInput{}
-		segmentInsert, err := tx.Prepare(
-			"INSERT INTO transcript_segments(video_id, ordinal, start_ms, end_ms, source_text, " +
-				"translated_text, word_timings_json, speaker) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+		segmentInsert, err := tx.PrepareContext(ctx, db.ReturningID(s.db, "id",
+			"INSERT INTO transcript_segments(video_id, ordinal, start_ms, end_ms, source_text, "+
+				"translated_text, word_timings_json, speaker) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"))
 		if err != nil {
 			return err
 		}
 		defer segmentInsert.Close()
 		for _, segment := range normalized {
-			result, err := segmentInsert.Exec(
+			segmentID, err := db.PreparedInsertID(ctx, s.db, segmentInsert,
 				videoID, segment.Ordinal, segment.StartMs, segment.EndMs, segment.SourceText,
 				segment.TranslatedText, segment.WordTimings, segment.Speaker)
-			if err != nil {
-				return err
-			}
-			segmentID, err := result.LastInsertId()
 			if err != nil {
 				return err
 			}
@@ -692,7 +691,7 @@ func (s *Store) ListTranscriptVersions(ctx context.Context, videoID string, owne
 		"(SELECT COUNT(*) FROM transcript_version_segments s WHERE s.version_id = v.id) AS segment_count, " +
 		"(SELECT COUNT(*) FROM transcript_version_translation_cues c WHERE c.version_id = v.id) " +
 		"AS translation_cue_count FROM transcript_versions v WHERE v.video_id = ? " +
-		"ORDER BY v.created_at DESC, v.rowid DESC"
+		"ORDER BY v.created_at DESC, v." + db.Ordinal(s.db) + " DESC"
 	versions := make([]map[string]any, 0, 8)
 	err = s.query(ctx, statement, []any{videoID}, func(rows *sql.Rows) error {
 		version, err := rowMap(rows)

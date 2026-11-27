@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -323,6 +324,7 @@ func createAdminTestVideo(t *testing.T, handle *store.Store, owner string) strin
 }
 
 func TestAdminBackupsWithoutService(t *testing.T) {
+	t.Setenv("VIDORA_TEST_POSTGRES_URL", "") // .vdb and Drive backup workflows are SQLite-only.
 	server, manager, _ := adminTestServer(t)
 	cookie := signedIn(t, manager, adminTestStaff)
 
@@ -347,6 +349,7 @@ func TestAdminBackupsWithoutService(t *testing.T) {
 }
 
 func TestAdminBackupRoutes(t *testing.T) {
+	t.Setenv("VIDORA_TEST_POSTGRES_URL", "") // .vdb and Drive backup workflows are SQLite-only.
 	key, err := hex.DecodeString(strings.Repeat("5a", 32))
 	if err != nil {
 		t.Fatalf("decode key: %v", err)
@@ -432,6 +435,7 @@ func TestAdminBackupRoutes(t *testing.T) {
 }
 
 func TestAdminSecretsManifestRoutes(t *testing.T) {
+	t.Setenv("VIDORA_TEST_POSTGRES_URL", "") // .vdb and Drive backup workflows are SQLite-only.
 	server, manager, service := adminTestServer(t)
 	cookie := signedIn(t, manager, adminTestStaff)
 	keKValue := service.Environment["VIDORA_KEY_ENCRYPTION_KEY"]
@@ -675,5 +679,25 @@ func TestAdminUploadHelpers(t *testing.T) {
 		if got := sizeLabel(size); got != want {
 			t.Fatalf("sizeLabel(%d) = %q, want %q", size, got, want)
 		}
+	}
+}
+
+func TestPostgresBackupsAreManagedInCoolify(t *testing.T) {
+	if os.Getenv("VIDORA_TEST_POSTGRES_URL") == "" {
+		t.Skip("requires the PostgreSQL parity database")
+	}
+	server, manager, _ := adminTestServerWith(t, func(options *Options) {
+		backups := archive.New(config.Config{DataDir: t.TempDir()}, nil)
+		backups.Handle = options.DB
+		options.Backups = backups
+	})
+	cookie := signedIn(t, manager, adminTestStaff)
+	list := adminRequest(t, server, http.MethodGet, "/api/admin/backups", cookie, "", nil)
+	if list.Code != http.StatusOK || decodeError(t, list)["managed_by"] != "coolify" {
+		t.Fatalf("backup list = %d %s", list.Code, list.Body.String())
+	}
+	create := adminRequest(t, server, http.MethodPost, "/api/admin/backups", cookie, "application/json", []byte("{}"))
+	if create.Code != http.StatusConflict {
+		t.Fatalf("SQLite archive creation = %d %s", create.Code, create.Body.String())
 	}
 }
