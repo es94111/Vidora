@@ -593,6 +593,27 @@ const server = createServer(async (req: IncomingMessage, res: ServerResponse) =>
       backups.unshift(backup);
       return response(res, { backup }, 201);
     }
+    if (path === "/api/admin/backups/secrets-manifest" && method === "POST") {
+      if (!body || body.confirm !== "EXPORT") return response(res, { error: "請輸入 EXPORT 以確認匯出環境設定與密鑰清單。" }, 400);
+      return response(res, {
+        format: "vidora-secrets", format_version: 1, created_at: "2026-06-15T12:00:00Z", app_version: "1.2.3",
+        kek_check: "sealed-verification-token",
+        required_keys: ["VIDORA_DATABASE_KEY", "VIDORA_KEY_ENCRYPTION_KEY"],
+        recommended_keys: ["VIDORA_SESSION_SECRET"],
+        env: { VIDORA_DATABASE_KEY: "db-key-secret-value", VIDORA_KEY_ENCRYPTION_KEY: "kek-secret-value", VIDORA_SESSION_SECRET: "session-secret-value" },
+        restore_steps: ["步驟一：設定環境變數"],
+      });
+    }
+    if (path === "/api/admin/backups/secrets-manifest/check" && method === "POST") {
+      const manifestEnv = ((body && body.env) || {}) as Record<string, AdminHarnessJsonValue>;
+      const keys = Object.keys(manifestEnv).sort().map((name) => ({ name, status: name === "VIDORA_SESSION_SECRET" ? "missing" : "set" }));
+      return response(res, {
+        ok: false, kek_check: "mismatch", keys,
+        required: [{ name: "VIDORA_DATABASE_KEY", status: "set" }, { name: "VIDORA_KEY_ENCRYPTION_KEY", status: "missing" }],
+        extra_keys: ["AWS_REGION"],
+        warning: "本回應只回報名稱與是否已設定，不比對、不回顯任何密鑰值。",
+      });
+    }
     response(res, fixture(path, url, method, body));
   } catch (error) { response(res, { error: (error as Error).message }, 500); }
 });
@@ -1197,6 +1218,79 @@ try {
   assert.deepEqual(lastMutation("/api/admin/backups/backup-1/restore").body!, {
     confirm: "RESTORE", acknowledge_separate_secrets: true,
   });
+
+  // —— 完整匯出／完整匯入精靈 ——
+  await clickText("完整匯出");
+  await waitFor('document.querySelector("#exportWizardDialog")?.open === true', "export wizard opens");
+  const exportText = await cdp.evaluate('document.querySelector("#exportWizardDialog").textContent');
+  for (const step of ["步驟 1：建立或選擇備份", "步驟 2：下載 .vdb 備份檔", "步驟 3：下載環境設定與密鑰清單", "步驟 4：完成清單"]) {
+    assert.match(exportText, new RegExp(step), `${step} is listed`);
+  }
+  const manifestBefore = requests.filter((row) => row.path === "/api/admin/backups/secrets-manifest").length;
+  await cdp.evaluate('(() => { const dialog = document.querySelector("#exportWizardDialog"); dialog.querySelector("#editor-wizard_export_confirm").value = "export"; [...dialog.querySelectorAll("button")].find((node) => node.textContent.trim() === "下載環境設定與密鑰清單").click(); })()');
+  await waitFor('document.querySelector("#wizardExportManifestStatus").textContent.includes("請輸入大寫 EXPORT")', "manifest refuses a lowercase confirmation");
+  assert.equal(requests.filter((row) => row.path === "/api/admin/backups/secrets-manifest").length, manifestBefore, "no manifest request without the typed confirmation");
+  await cdp.evaluate('(() => { const dialog = document.querySelector("#exportWizardDialog"); dialog.querySelector("#editor-wizard_export_confirm").value = "EXPORT"; [...dialog.querySelectorAll("button")].find((node) => node.textContent.trim() === "下載環境設定與密鑰清單").click(); })()');
+  await waitRequest((row) => row.path === "/api/admin/backups/secrets-manifest" && row.method === "POST");
+  assert.deepEqual(lastMutation("/api/admin/backups/secrets-manifest").body!, { confirm: "EXPORT" });
+  await waitFor('document.querySelector("#wizardExportManifestStatus").textContent.includes("vidora-secrets.json")', "manifest download confirms");
+  await clickText("下載 .vdb 備份檔", "#exportWizardDialog");
+  await waitFor('document.querySelector("#wizardExportDownloadStatus").textContent.includes("已開始下載 backup-uploaded")', "the selected backup is downloaded");
+  await cdp.evaluate('document.querySelector(\'#exportWizardDialog button[aria-label="關閉視窗"]\').click()');
+  await waitFor('!document.querySelector("#exportWizardDialog")', "export wizard closes");
+
+  await clickText("完整匯入");
+  await waitFor('document.querySelector("#importWizardDialog")?.open === true', "import wizard opens");
+  const importText = await cdp.evaluate('document.querySelector("#importWizardDialog").textContent');
+  for (const step of ["步驟 1：上傳 .vdb 備份檔", "步驟 2：（選用）比對環境設定與密鑰清單", "步驟 3：驗證備份完整性", "步驟 4：完整覆蓋還原"]) {
+    assert.match(importText, new RegExp(step), `${step} is listed`);
+  }
+  const uploadsBefore = requests.filter((row) => row.path === "/api/admin/backups/upload").length;
+  await cdp.evaluate(`(() => {
+    const input = document.querySelector("#wizardImportArchive");
+    const transfer = new DataTransfer();
+    transfer.items.add(new File(["zip"], "backup.zip", { type: "application/octet-stream" }));
+    input.files = transfer.files;
+    [...document.querySelectorAll("#importWizardDialog button")].find((node) => node.textContent.trim() === "上傳並登錄").click();
+  })()`);
+  await waitFor('document.querySelector("#wizardImportUploadStatus").textContent.includes("僅支援 .vdb")', "non-.vdb import is refused in the browser");
+  assert.equal(requests.filter((row) => row.path === "/api/admin/backups/upload").length, uploadsBefore);
+  await cdp.evaluate(`(() => {
+    const input = document.querySelector("#wizardImportArchive");
+    const transfer = new DataTransfer();
+    transfer.items.add(new File(["VDBA-wizard-restore-payload"], "wizard.vdb", { type: "application/octet-stream" }));
+    input.files = transfer.files;
+    [...document.querySelectorAll("#importWizardDialog button")].find((node) => node.textContent.trim() === "上傳並登錄").click();
+  })()`);
+  await waitFor('document.querySelector("#wizardImportUploadStatus").textContent.includes("已上傳並通過驗證")', "archive uploads");
+  assert.equal(lastMutation("/api/admin/backups/upload").raw.toString(), "VDBA-wizard-restore-payload");
+  await cdp.evaluate(`(() => {
+    const input = document.querySelector("#wizardImportManifest");
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([JSON.stringify({ format: "vidora-secrets", format_version: 1, kek_check: "token", env: { VIDORA_DATABASE_KEY: "db-key-secret-value", VIDORA_SESSION_SECRET: "session-secret-value" } })], "vidora-secrets.json", { type: "application/json" }));
+    input.files = transfer.files;
+    [...document.querySelectorAll("#importWizardDialog button")].find((node) => node.textContent.trim() === "比對目前環境").click();
+  })()`);
+  await waitFor('document.querySelector("#wizardImportCheckStatus").textContent.includes("比對完成")', "manifest comparison finishes");
+  assert.equal(lastMutation("/api/admin/backups/secrets-manifest/check").body!.format, "vidora-secrets");
+  const checkText = await cdp.evaluate('document.querySelector("#importWizardDialog").textContent');
+  assert.match(checkText, /金鑰不符/, "a key mismatch is flagged");
+  assert.match(checkText, /未設定/, "a missing key is flagged");
+  assert.match(checkText, /AWS_REGION/, "extra environment keys are listed by name");
+  assert.doesNotMatch(checkText, /db-key-secret-value/, "the comparison never renders secret values");
+  await clickText("驗證備份完整性", "#importWizardDialog");
+  await waitFor('document.querySelector("#wizardImportValidateStatus").textContent.includes("備份驗證通過")', "archive validation runs");
+  await cdp.evaluate('(() => { document.querySelector("#editor-wizard_restore_confirm").value = "restore"; document.querySelector("input[name=wizard_restore_ack]").checked = true; [...document.querySelectorAll("#importWizardDialog button")].find((node) => node.textContent.trim() === "執行完整還原").click(); })()');
+  await waitFor('document.querySelector("#wizardImportRestoreStatus").textContent.includes("請輸入大寫 RESTORE")', "restore refuses a lowercase confirmation");
+  await cdp.evaluate('(() => { document.querySelector("#editor-wizard_restore_confirm").value = "RESTORE"; document.querySelector("input[name=wizard_restore_ack]").checked = true; [...document.querySelectorAll("#importWizardDialog button")].find((node) => node.textContent.trim() === "執行完整還原").click(); })()');
+  await confirm();
+  await waitRequest((row) => row.path === "/api/admin/backups/backup-uploaded/restore" && row.method === "POST");
+  assert.deepEqual(lastMutation("/api/admin/backups/backup-uploaded/restore").body!, {
+    confirm: "RESTORE", acknowledge_separate_secrets: true,
+  });
+  await waitFor('document.querySelector("#wizardImportRestoreStatus").textContent.includes("系統已完整還原")', "restore completes");
+  await cdp.evaluate('document.querySelector(\'#importWizardDialog button[aria-label="關閉視窗"]\').click()');
+  await waitFor('!document.querySelector("#importWizardDialog")', "import wizard closes");
 
   await cdp.evaluate("navigate('pricing')");
   assert.match(await text("#pageContent"), /US\$ 0\.150000/);

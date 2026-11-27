@@ -577,3 +577,11 @@ input.limits-value{width:100%}
 @media (max-width:520px){
   .limits-tier-row{grid-template-columns:minmax(0,1fr)}
 }
+
+/* 完整匯出／完整匯入精靈 */
+.ops-wizard-step{padding:var(--sp-3) 0;border-bottom:1px solid var(--line)}
+.ops-wizard-step:last-child{border-bottom:0}
+.ops-wizard-step h3{margin-bottom:var(--sp-2);font-size:var(--fs-15);font-weight:650}
+.ops-wizard-step .button{margin-top:var(--sp-2)}
+.ops-wizard-result{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sp-2);margin-top:var(--sp-2)}
+.ops-wizard-result .inline-note{flex-basis:100%}

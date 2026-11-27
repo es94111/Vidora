@@ -830,6 +830,56 @@ paths:
           $ref: "#/components/responses/Error"
         default:
           $ref: "#/components/responses/Error"
+  /api/admin/backups/secrets-manifest:
+    post:
+      operationId: adminExportSecretsManifest
+      summary: 匯出環境設定與密鑰清單
+      description: 匯出「環境設定與密鑰」清單（vidora-secrets.json，含明文密鑰），需輸入 EXPORT 確認。伺服器只在下載請求當下即時組裝並串流回應，不會保存；稽核只記錄發生過匯出。回應為 JSON 附件下載。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [confirm]
+              properties:
+                confirm: { type: string, const: EXPORT, description: 確認詞，必須是 EXPORT。 }
+      responses:
+        "200":
+          description: 環境設定與密鑰清單（JSON 附件）
+          content:
+            application/json:
+              schema: { type: object, description: 密鑰清單內容（vidora-secrets.json）。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/admin/backups/secrets-manifest/check:
+    post:
+      operationId: adminCheckSecretsManifest
+      summary: 比對環境設定與密鑰清單
+      description: 在記憶體中比對上傳的密鑰清單與目前部署環境：逐鍵只回報「已設定／未設定／清單未含」（set／missing／not_in_manifest），不比對也不回顯任何密鑰值；金鑰相符性只以 kek_check（match／mismatch／missing／absent）驗證 VIDORA_KEY_ENCRYPTION_KEY。回應只有名稱與狀態；上傳內容不會保存。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: 匯出的 vidora-secrets.json 內容。 }
+      responses:
+        "200":
+          description: 比對結果
+          content:
+            application/json:
+              schema: { type: object, description: 比對結果（ok、kek_check、keys、required、extra_keys、warning）。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
   /api/admin/backups/{backupId}/download:
     get:
       operationId: adminDownloadBackup

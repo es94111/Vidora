@@ -43,24 +43,26 @@ const (
 )
 
 var (
-	adminUserPattern         = regexp.MustCompile(`^users/([^/]+)$`)
-	adminUserSessionsPattern = regexp.MustCompile(`^users/([^/]+)/revoke-sessions$`)
-	adminServicePattern      = regexp.MustCompile(`^services/([^/]+)$`)
-	adminServiceTestPattern  = regexp.MustCompile(`^services/([^/]+)/test$`)
-	adminKeyPattern          = regexp.MustCompile(`^keys/([^/]+)$`)
-	adminErrorPattern        = regexp.MustCompile(`^errors/([^/]+)$`)
-	adminJobLogsPattern      = regexp.MustCompile(`^jobs/([^/]+)/logs$`)
-	adminExportPattern       = regexp.MustCompile(`^export/(usage|errors|audit|activity)$`)
-	adminWatchEventsPattern  = regexp.MustCompile(`^activity/watch/([^/]+)/events$`)
-	adminUserSharesPattern   = regexp.MustCompile(`^users/([^/]+)/shares$`)
-	adminShareRevokePattern  = regexp.MustCompile(`^users/([^/]+)/shares/([^/]+)/revoke$`)
-	adminTranscriptionUpload = regexp.MustCompile(`^services/[^/]+/test-transcription$`)
-	adminBackupItemPattern   = regexp.MustCompile(`^backups/([^/]+)$`)
-	adminBackupActionPattern = regexp.MustCompile(`^backups/([^/]+)/(restore|validate)$`)
-	adminBackupDownloadPath  = regexp.MustCompile(`^backups/([^/]+)/download$`)
-	adminJobActionPattern    = regexp.MustCompile(`^jobs/([^/]+)/(retry|cancel)$`)
-	adminAlertPattern        = regexp.MustCompile(`^alerts/([^/]+)$`)
-	adminPricePattern        = regexp.MustCompile(`^pricing/([^/]+)$`)
+	adminUserPattern           = regexp.MustCompile(`^users/([^/]+)$`)
+	adminUserSessionsPattern   = regexp.MustCompile(`^users/([^/]+)/revoke-sessions$`)
+	adminServicePattern        = regexp.MustCompile(`^services/([^/]+)$`)
+	adminServiceTestPattern    = regexp.MustCompile(`^services/([^/]+)/test$`)
+	adminKeyPattern            = regexp.MustCompile(`^keys/([^/]+)$`)
+	adminErrorPattern          = regexp.MustCompile(`^errors/([^/]+)$`)
+	adminJobLogsPattern        = regexp.MustCompile(`^jobs/([^/]+)/logs$`)
+	adminExportPattern         = regexp.MustCompile(`^export/(usage|errors|audit|activity)$`)
+	adminWatchEventsPattern    = regexp.MustCompile(`^activity/watch/([^/]+)/events$`)
+	adminUserSharesPattern     = regexp.MustCompile(`^users/([^/]+)/shares$`)
+	adminShareRevokePattern    = regexp.MustCompile(`^users/([^/]+)/shares/([^/]+)/revoke$`)
+	adminTranscriptionUpload   = regexp.MustCompile(`^services/[^/]+/test-transcription$`)
+	adminBackupItemPattern     = regexp.MustCompile(`^backups/([^/]+)$`)
+	adminBackupActionPattern   = regexp.MustCompile(`^backups/([^/]+)/(restore|validate)$`)
+	adminBackupDownloadPattern = regexp.MustCompile(`^backups/([^/]+)/download$`)
+	adminBackupSecretsPattern  = regexp.MustCompile(`^backups/secrets-manifest$`)
+	adminBackupCheckPattern    = regexp.MustCompile(`^backups/secrets-manifest/check$`)
+	adminJobActionPattern      = regexp.MustCompile(`^jobs/([^/]+)/(retry|cancel)$`)
+	adminAlertPattern          = regexp.MustCompile(`^alerts/([^/]+)$`)
+	adminPricePattern          = regexp.MustCompile(`^pricing/([^/]+)$`)
 )
 
 // adminAPI is the adapter between net/http and the admin service. Every route
@@ -217,6 +219,10 @@ func (s *Server) adminAPI(w http.ResponseWriter, r *http.Request) {
 		writeAdminFile(w, file)
 		return
 	}
+	if manifest, ok := result.(adminManifest); ok {
+		writeAdminManifest(w, manifest)
+		return
+	}
 	writeJSON(w, status, result)
 }
 
@@ -232,6 +238,11 @@ type adminCSV struct {
 // 64 KiB every other mutation uses.
 func adminPayloadLimit(suffix string) int {
 	if suffix == "model-limits" {
+		return adminLimitsDocLimit
+	}
+	// A secrets-manifest check uploads a whole manifest document; the same
+	// roomy ceiling as the limits document applies.
+	if adminBackupCheckPattern.MatchString(suffix) {
 		return adminLimitsDocLimit
 	}
 	return adminJSONLimit
@@ -454,7 +465,7 @@ func (s *Server) adminGet(r *http.Request, suffix string, query map[string]strin
 		}
 		return http.StatusOK, map[string]any{"shares": result}, nil
 	}
-	if match := adminBackupDownloadPath.FindStringSubmatch(suffix); match != nil {
+	if match := adminBackupDownloadPattern.FindStringSubmatch(suffix); match != nil {
 		result, err := s.adminDownloadBackup(r, actor, match[1])
 		return http.StatusOK, result, err
 	}
@@ -660,6 +671,10 @@ func (s *Server) adminWrite(ctx context.Context, method, suffix string,
 			return 0, nil, err
 		}
 		return http.StatusAccepted, map[string]any{"backup": result}, nil
+	case method == http.MethodPost && adminBackupSecretsPattern.MatchString(suffix):
+		return s.adminExportSecretsManifest(ctx, actor, payload)
+	case method == http.MethodPost && adminBackupCheckPattern.MatchString(suffix):
+		return s.adminCheckSecretsManifest(ctx, actor, payload)
 	case method == http.MethodPost && suffix == "pricing/sync":
 		if s.pricing == nil {
 			return 0, nil, admin.New(http.StatusServiceUnavailable, "價格目錄尚未就緒。")

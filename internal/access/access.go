@@ -137,6 +137,8 @@ var (
 	jobLogsPattern        = regexp.MustCompile(`^jobs/[^/]+/logs$`)
 	exportPattern         = regexp.MustCompile(`^export/(usage|errors|audit)$`)
 	backupDownloadPattern = regexp.MustCompile(`^backups/[^/]+/download$`)
+	backupSecretsPattern  = regexp.MustCompile(`^backups/secrets-manifest$`)
+	backupCheckPattern    = regexp.MustCompile(`^backups/secrets-manifest/check$`)
 	shareRevokePattern    = regexp.MustCompile(`^users/[^/]+/shares/[^/]+/revoke$`)
 	revokeSessionsPattern = regexp.MustCompile(`^users/[^/]+/revoke-sessions$`)
 	serviceTestPattern    = regexp.MustCompile(`^services/[^/]+/(test|test-transcription)$`)
@@ -218,6 +220,9 @@ func EndpointCapability(method, suffix string) string {
 			return suffix + ".write"
 		}
 		if suffix == "backups/upload" {
+			return "backups.write"
+		}
+		if backupSecretsPattern.MatchString(suffix) || backupCheckPattern.MatchString(suffix) {
 			return "backups.write"
 		}
 		if suffix == "pricing/sync" {
