@@ -32,7 +32,7 @@ vidora-db-migrate verify --source /staging/vidora.sqlite3
 
 ## 備份及還原
 
-在 Coolify 的 PostgreSQL 資源 **Backups** 選取 Vidora 資料庫，設定每日 `pg_dump` 和保留份數。需要完整備份時，先停止 Vidora 及背景工作寫入。到 Coolify 的 PostgreSQL 資源 **Backups** 選擇 **Back up now**，同時到 Vidora 應用資源 **Backups → Storage backups** 選取 `/data` 並執行備份。在兩筆執行都回報成功後再恢復寫入，並記錄執行 ID、檔案 SHA-256、Vidora 映像和必要機密的儲存位置。配對還原時，在隔離的 PostgreSQL 使用相符版本的 `pg_restore`，並將資料卷壓縮檔解到獨立目錄。以同組備份的檔案 SHA-256、影片清單及資料庫路徑核對還原結果，再裝載資料卷。舊 `.vdb` 以原金鑰還原至隔離的 SQLite，再用匯入工具搬遷。
+在 Coolify 的 PostgreSQL 資源 **Backups** 選取 Vidora 資料庫，設定每日 `pg_dump` 和保留份數。需要完整備份時，先停止 Vidora 及背景工作寫入。到 Coolify 的 PostgreSQL 資源 **Backups** 選擇 **Back up now**，同時到 Vidora 應用資源 **Backups → Storage backups** 選取 `/data` 並執行備份。在兩筆執行都回報成功後再恢復寫入，並記錄執行 ID、檔案 SHA-256、Vidora 映像和必要機密的儲存位置。配對還原時，使用相符版本的 `pg_restore --exit-on-error --single-transaction` 還原至隔離的空資料庫，並將資料卷壓縮檔解到獨立目錄。以同組備份的檔案 SHA-256、影片清單及資料庫路徑核對還原結果，再裝載資料卷。舊 `.vdb` 以原金鑰還原至隔離的 SQLite，再用匯入工具搬遷。
 
 資料庫、備份檔及還原暫存都需要加密儲存。自管 Linux 可使用 LUKS2，雲端 VM 可使用 KMS 加密區塊磁碟。Coolify 備份檔使用專用加密磁碟，在掛載缺失時設定備份失敗。資料庫定期備份與暫存壓縮檔的容量均需納入磁碟規劃。Mac 可透過 Colima 將專用加密磁碟提供給 Coolify。大型資料卷備份前，確認 Docker 對新建容器使用有限的日誌大小，避免壓縮輸出占滿 Docker 磁碟。
 
