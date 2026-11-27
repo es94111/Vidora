@@ -35,6 +35,18 @@ interface AdminOpBackupRow {
   finished_at?: string | null;
   storage_mode?: string | null;
 }
+interface AdminOpManifestKey {
+  name: string;
+  status: string;
+}
+interface AdminOpManifestCheck {
+  ok: boolean;
+  kek_check: string;
+  keys: AdminOpManifestKey[];
+  required: AdminOpManifestKey[];
+  extra_keys: string[];
+  warning: string;
+}
 interface AdminOpPricingRow {
   id: string;
   service_id: string;
@@ -446,7 +458,7 @@ function opsCatalogPanel(catalog: AdminOpCatalog) {
 function renderOperationList(section: string, data: AdminListData) {
   const notes: Record<string, string> = {
     alerts: "通知會保留於後台，Webhook 為選用功能。URL 不會回讀，簽章密鑰由部署環境設定；Webhook 採 at-least-once 傳遞，接收端請以 Idempotency-Key 去重。唯讀角色只會看見遮蔽後的內容。",
-    backups: "備份在背景執行，完成後自動更新。加密 .vdb 包含 SQLCipher 資料庫與本機媒體，排程預設停用；支援上傳、驗證、下載與安全還原，拒絕舊明碼 ZIP。VIDORA_DATABASE_KEY 與其他密鑰不會備份，必須另行保存；遺失資料庫金鑰即無法恢復。",
+    backups: "備份在背景執行，完成後自動更新。加密 .vdb 包含 SQLCipher 資料庫與本機媒體，排程預設停用；支援上傳、驗證、下載與安全還原，拒絕舊明碼 ZIP。「完整匯出」會另外產生一份「環境設定與密鑰」清單（vidora-secrets.json，含 VIDORA_DATABASE_KEY 等明文密鑰，伺服器不會保存），讓新機器能完整還原；「完整匯入」逐步上傳、比對密鑰、驗證並完整覆蓋還原。密鑰不會備份到 .vdb，必須另行保存；遺失資料庫金鑰即無法恢復。",
     pricing: "手動單價以服務 ID＋模型完全匹配並優先使用；未匹配時才以正規化模型名稱查詢自動目錄。目錄定期同步 models.dev（美元／每百萬 token）；快取輸入採 cache_read，批次價格未提供時留空；長內容分級價格目前採基礎級距。變更只影響後續請求，歷史估算保留寫入當下快照，不會追溯重算。沒有匹配單價的請求標示為未知，不視為零。",
   };
   const root = element("div");
@@ -459,10 +471,12 @@ function renderOperationList(section: string, data: AdminListData) {
   if (section === "alerts" && can("settings.write")) actions.push(opsSettingsButton("通知設定", openAlertSettings));
   if (section === "backups") {
     if (can("backups.write")) {
+      const fullExport = opsSettingsButton("完整匯出", openFullExportWizard);
+      const fullImport = opsSettingsButton("完整匯入", openFullImportWizard);
       const upload = opsSettingsButton("上傳備份", openBackupUploadModal);
       const settings = opsSettingsButton("備份設定", openBackupSettings);
-      upload.disabled = settings.disabled = adminState.backupRunning;
-      actions.push(upload, settings);
+      fullExport.disabled = fullImport.disabled = upload.disabled = settings.disabled = adminState.backupRunning;
+      actions.push(fullExport, fullImport, upload, settings);
     }
   }
   if (section === "pricing") panel.append(panelHeading("手動單價", "完全匹配的服務 ID＋模型優先於自動目錄，適合覆寫特定服務的價格。"));
@@ -823,16 +837,7 @@ function openBackupUploadModal() {
 
   showEditor("上傳備份檔案", "上傳已存在的 .vdb 加密備份封存檔。伺服器會串流接收並自動驗證。", [file.node, note], async () => {
     const input = file.input as HTMLInputElement;
-    if (!input.files || input.files.length === 0) {
-      throw new Error("請選擇欲上傳的 .vdb 備份檔案。");
-    }
-    const selected = input.files[0];
-    if (!selected.name.toLowerCase().endsWith(".vdb")) {
-      throw new Error("僅支援 .vdb 格式之備份檔案。");
-    }
-    if (selected.size <= 0) {
-      throw new Error("備份檔案不可為空。");
-    }
+    const selected = requireArchiveFile(input.files && input.files[0]);
     let response;
     try {
       response = await fetch("/api/admin/backups/upload", {
@@ -880,27 +885,7 @@ function openRestoreModal(backup: AdminOpBackupRow) {
   showEditor("線上還原備份", "將系統安全還原至此備份封存點。此操作將覆蓋現有資料庫與媒體檔案。", [
     warning, info, confirmField.node, ackField.node,
   ], async () => {
-    if (confirmField.input.value.trim() !== "RESTORE") {
-      throw new Error("請輸入大寫 RESTORE 以確認執行還原。");
-    }
-    if (!ackField.input.checked) {
-      throw new Error("請勾選確認已了解密鑰獨立管理事項。");
-    }
-    const confirmed = await askConfirm(
-      "確定要執行線上還原？",
-      `還原將以備份 ${backup.id} 覆蓋目前系統資料庫與媒體檔案。還原期間所有讀寫將短暫暫停，此操作無法中途取消。`,
-      "確認執行還原",
-      true
-    );
-    if (!confirmed) return false;
-
-    await api(`/api/admin/backups/${encodeURIComponent(backup.id)}/restore`, {
-      method: "POST",
-      body: {
-        confirm: "RESTORE",
-        acknowledge_separate_secrets: true,
-      },
-    });
+    if (!await confirmAndRestore(backup.id, confirmField.input.value, Boolean(ackField.input.checked))) return false;
     return "系統已成功還原至指定備份。";
   }, {
     saveLabel: "執行線上還原",
@@ -985,4 +970,360 @@ async function createBackup() {
     body: {},
     success: (result) => result.backup?.status === "complete" ? "備份已建立並完成。" : "備份已開始，完成後會自動更新狀態。",
   });
+}
+
+// —— 完整匯出／完整匯入精靈 ——
+// 「完整匯出」把資料庫、影片與所有使用者資料（加密 .vdb）連同一份「環境設定與
+// 密鑰」清單一起交給管理員；清單只在下載當下即時產生，伺服器不會保存。
+// 「完整匯入」以「上傳→比對密鑰→驗證→完整覆蓋還原」四步，把匯出的資料帶回系統。
+
+const MANIFEST_STATUS_LABELS: Record<string, [string, string]> = {
+  set: ["已設定", "ok"],
+  missing: ["未設定", "error"],
+  not_in_manifest: ["清單未含", "warning"],
+};
+const MANIFEST_KEK_LABELS: Record<string, [string, string]> = {
+  match: ["金鑰相符", "ok"],
+  mismatch: ["金鑰不符", "error"],
+  missing: ["金鑰未設定", "error"],
+  absent: ["清單未含驗證標記", "warning"],
+};
+
+// requireArchiveFile applies the shared .vdb upload rules with one wording for
+// every upload entry point.
+function requireArchiveFile(selected: File | null | undefined): File {
+  if (!selected) throw new Error("請選擇欲上傳的 .vdb 備份檔案。");
+  if (!selected.name.toLowerCase().endsWith(".vdb")) throw new Error("僅支援 .vdb 格式之備份檔案。");
+  if (selected.size <= 0) throw new Error("備份檔案不可為空。");
+  return selected;
+}
+
+// confirmAndRestore runs the shared restore ritual for every restore entry
+// point: the typed confirmation, the separate-secrets acknowledgement, one
+// final confirmation dialog, then the online full restore.
+async function confirmAndRestore(id: string, confirmValue: string, acknowledged: boolean): Promise<boolean> {
+  if (confirmValue.trim() !== "RESTORE") throw new Error("請輸入大寫 RESTORE 以確認執行還原。");
+  if (!acknowledged) throw new Error("請勾選確認已了解密鑰獨立管理事項。");
+  const confirmed = await askConfirm("確定要完整覆蓋還原？",
+    `將以備份 ${id} 覆蓋目前系統資料庫與媒體檔案。還原期間所有讀寫將短暫暫停，此操作無法中途取消。`,
+    "確認執行還原", true);
+  if (!confirmed) return false;
+  await api(`/api/admin/backups/${encodeURIComponent(id)}/restore`, {
+    method: "POST",
+    body: { confirm: "RESTORE", acknowledge_separate_secrets: true },
+  });
+  return true;
+}
+
+// opsWizardDialog builds the dialog shell; the caller shows it only after the
+// step content is complete, so an open wizard is always fully rendered.
+function opsWizardDialog(id: string, title: string, description: string) {
+  const dialog = element("dialog", "gdrive-progress-dialog ops-wizard-dialog");
+  dialog.id = id;
+  dialog.setAttribute("aria-label", title);
+  const heading = element("div", "dialog-heading");
+  const close = button("×", () => closeAdminDialog(dialog), "icon-button");
+  close.setAttribute("aria-label", "關閉視窗");
+  heading.append(element("h2", "", title), close);
+  const body = element("div", "dialog-body");
+  body.append(element("p", "dialog-description", description));
+  const footer = element("div", "dialog-footer");
+  footer.append(button("關閉視窗", () => closeAdminDialog(dialog), "button secondary"));
+  dialog.append(heading, body, footer);
+  dialog.addEventListener("close", () => {
+    adminState.dialogOpeners.delete(dialog);
+    dialog.remove();
+  });
+  document.body.append(dialog);
+  return { dialog, body };
+}
+
+function opsWizardStep(heading: string, description: string) {
+  const step = element("div", "ops-wizard-step");
+  step.append(element("h3", "", heading), element("p", "inline-note", description));
+  return step;
+}
+
+function opsWizardStatus(id: string) {
+  const status = element("p", "inline-note");
+  status.id = id;
+  status.textContent = "尚未完成。";
+  return status;
+}
+
+// opsWizardAction runs one wizard step with a busy state and per-step status;
+// failures land in the step's status line instead of a page-level toast.
+function opsWizardAction(status: HTMLElement, run: () => Promise<string>) {
+  return async (event: MouseEvent) => {
+    const trigger = event.currentTarget as HTMLButtonElement;
+    if (trigger.disabled) return;
+    trigger.disabled = true;
+    status.className = "inline-note";
+    status.textContent = "處理中…";
+    try {
+      status.textContent = await run();
+      status.className = "inline-note";
+    } catch (error) {
+      status.textContent = (error as Error).message;
+      status.className = "inline-note field-error";
+    } finally {
+      trigger.disabled = false;
+    }
+  };
+}
+
+function opsWizardSelect(id: string, label: string, help = "") {
+  const node = element("div", "form-field");
+  const labelNode = element("label", "", label);
+  labelNode.htmlFor = id;
+  const select = element("select");
+  select.id = id;
+  node.append(labelNode, select);
+  if (help) node.append(element("p", "field-help", help));
+  return { node, select };
+}
+
+function opsWizardFile(id: string, label: string, accept: string) {
+  const node = element("div", "form-field");
+  const labelNode = element("label", "", label);
+  labelNode.htmlFor = id;
+  const input = element("input");
+  input.type = "file";
+  input.id = id;
+  input.accept = accept;
+  node.append(labelNode, input);
+  return { node, input };
+}
+
+async function opsWizardBackups(): Promise<AdminOpBackupRow[]> {
+  const data = listPayload(await api("/api/admin/backups?limit=50"));
+  return data.items as unknown as AdminOpBackupRow[];
+}
+
+function opsWizardFill(select: HTMLSelectElement, items: AdminOpBackupRow[], chosen = "") {
+  const usable = items.filter((row) => row.status === "complete");
+  select.replaceChildren();
+  if (!usable.length) {
+    const option = element("option", "", "尚無可用備份");
+    option.value = "";
+    select.append(option);
+    select.disabled = true;
+    return;
+  }
+  select.disabled = false;
+  for (const row of usable) {
+    const option = element("option", "", `${opsUnixDate(row.created_at ?? null)} ${timeLabel()} · ${bytes(row.size_bytes ?? null)} · ${row.id}`);
+    option.value = row.id;
+    select.append(option);
+  }
+  if (chosen && usable.some((row) => row.id === chosen)) select.value = chosen;
+}
+
+// opsWizardWaitBackup follows one running backup until it settles; it gives up
+// quietly when the wizard is closed first.
+async function opsWizardWaitBackup(dialog: HTMLDialogElement, id: string, status: HTMLElement): Promise<AdminOpBackupRow | null> {
+  for (let attempt = 0; attempt < 900; attempt++) {
+    if (!dialog.isConnected) return null;
+    const items = await opsWizardBackups();
+    const row = items.find((item) => item.id === id) || null;
+    if (!row || row.status !== "running") return row;
+    status.textContent = "備份進行中，完成後自動更新…";
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+  }
+  return null;
+}
+
+function opsWizardAnchor(url: string, filename: string) {
+  const link = element("a");
+  link.href = url;
+  link.download = filename;
+  document.body.append(link);
+  link.click();
+  link.remove();
+}
+
+// opsWizardDownloadManifest fetches the secrets manifest and hands it over as
+// a browser download; the bytes never touch server storage or this page's DOM.
+async function opsWizardDownloadManifest() {
+  const response = await fetch("/api/admin/backups/secrets-manifest", {
+    method: "POST",
+    credentials: "same-origin",
+    cache: "no-store",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify({ confirm: "EXPORT" }),
+  });
+  if (!response.ok) {
+    let message = `匯出失敗（HTTP ${response.status}）`;
+    try {
+      const payload = await response.json() as { error?: string };
+      if (payload && typeof payload.error === "string") message = payload.error;
+    } catch { /* keep the status message */ }
+    throw new Error(message);
+  }
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  opsWizardAnchor(url, "vidora-secrets.json");
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
+async function openFullExportWizard() {
+  if (!can("backups.write") || !adminState.authorized) return;
+  if (document.getElementById("exportWizardDialog")) return;
+  const { dialog, body } = opsWizardDialog("exportWizardDialog", "完整匯出",
+    "把所有資料帶到另一台機器：加密 .vdb（資料庫＋影片＋所有使用者資料設定）＋一份「環境設定與密鑰」清單。依序完成四個步驟；兩個檔案都要妥善保存，密鑰清單是明文，請離線保存。");
+  let storageMode = "";
+  try {
+    const settings = await api("/api/admin/backups/settings") as unknown as { storage_mode?: string };
+    storageMode = String(settings.storage_mode || "");
+  } catch { /* the wizard still works without the mode hint */ }
+
+  const picker = opsWizardSelect("wizardExportBackup", "要用哪份備份匯出？");
+  const step1 = opsWizardStep("步驟 1：建立或選擇備份", "可直接建立一份新備份，或沿用下方清單中已完成的備份。備份在背景執行，完成後此視窗會自動更新。");
+  const status1 = opsWizardStatus("wizardExportCreateStatus");
+  const create = button("立即建立備份", opsWizardAction(status1, async () => {
+    const result = await api("/api/admin/backups", { method: "POST", body: {} }) as unknown as { backup?: AdminOpBackupRow };
+    const started = result.backup;
+    if (!started) throw new Error("備份未啟動，請稍後再試。");
+    await loadSection();
+    const finished = await opsWizardWaitBackup(dialog, started.id, status1);
+    opsWizardFill(picker.select, await opsWizardBackups(), started.id);
+    if (!finished) return "備份仍在進行，可稍後重新開啟精靈繼續。";
+    return finished.status === "complete" ? `備份 ${finished.id} 已完成，可在步驟 2 下載。` : `備份未成功：${finished.error || finished.status}`;
+  }), "button secondary small");
+  step1.append(picker.node, create, status1);
+
+  const step2 = opsWizardStep("步驟 2：下載 .vdb 備份檔",
+    `內容包含 SQLCipher 資料庫（所有帳號、設定、字幕、筆記與提問）與本機媒體影片。${storageMode === "s3" ? "注意：S3 儲存模式的物件不在 .vdb 內，請另行備份 S3 物件。" : ""}`);
+  const status2 = opsWizardStatus("wizardExportDownloadStatus");
+  const download = button("下載 .vdb 備份檔", opsWizardAction(status2, async () => {
+    const id = picker.select.value;
+    if (!id) throw new Error("請先在步驟 1 建立或選擇一份可用備份。");
+    opsWizardAnchor(`/api/admin/backups/${encodeURIComponent(id)}/download`, `vidora-${id}.vdb`);
+    return `已開始下載 ${id}。`;
+  }), "button secondary small");
+  step2.append(download, status2);
+
+  const step3 = opsWizardStep("步驟 3：下載環境設定與密鑰清單",
+    "清單（vidora-secrets.json）包含 VIDORA_DATABASE_KEY、VIDORA_KEY_ENCRYPTION_KEY 等環境設定與密鑰的明文，讓新機器能完整還原。伺服器只在下載當下產生，不會保存。");
+  const confirmWord = inputField("wizard_export_confirm", "請輸入 EXPORT 以確認下載密鑰清單", "", {
+    required: true, placeholder: "EXPORT", autoComplete: "off",
+    help: "此檔案包含明文密鑰，下載後請離線妥善保存，勿提交到版本控制或上傳到公開位置。",
+  });
+  const status3 = opsWizardStatus("wizardExportManifestStatus");
+  const downloadManifest = button("下載環境設定與密鑰清單", opsWizardAction(status3, async () => {
+    if (confirmWord.input.value.trim() !== "EXPORT") throw new Error("請輸入大寫 EXPORT 以確認下載密鑰清單。");
+    await opsWizardDownloadManifest();
+    return "已開始下載 vidora-secrets.json（含明文密鑰，請妥善保存）。";
+  }), "button secondary small");
+  step3.append(confirmWord.node, downloadManifest, status3);
+
+  const step4 = opsWizardStep("步驟 4：完成清單",
+    "抵達新機器後：先設定密鑰清單中的環境變數 → 啟動服務（schema 自動建立）→ 用「完整匯入」上傳 .vdb、比對密鑰、驗證並還原。請確認 .vdb 與 vidora-secrets.json 都已離線保存；遺失 VIDORA_DATABASE_KEY 將使資料庫與備份完全無法讀取。S3 儲存模式的物件不在 .vdb 內，需另行備份與還原。");
+
+  body.append(step1, step2, step3, step4);
+  opsWizardFill(picker.select, await opsWizardBackups().catch(() => []));
+  showDialog(dialog);
+}
+
+async function openFullImportWizard() {
+  if (!can("backups.write") || !adminState.authorized) return;
+  if (document.getElementById("importWizardDialog")) return;
+  const { dialog, body } = opsWizardDialog("importWizardDialog", "完整匯入",
+    "把「完整匯出」的資料完整帶回系統：上傳 .vdb →（選用）比對環境設定與密鑰清單 → 驗證 → 輸入 RESTORE 執行完整覆蓋還原。還原會取代目前的資料庫與本機媒體，並先自動建立復原點。");
+  const picker = opsWizardSelect("wizardImportBackup", "目標備份",
+    "上傳後自動帶入；步驟 3 驗證與步驟 4 還原都以此份備份為準。");
+  const refresh = async (chosen = "") => opsWizardFill(picker.select, await opsWizardBackups(), chosen);
+  await refresh().catch(() => undefined);
+
+  const file = opsWizardFile("wizardImportArchive", "備份封存檔（.vdb）", ".vdb");
+  const status1 = opsWizardStatus("wizardImportUploadStatus");
+  const upload = button("上傳並登錄", opsWizardAction(status1, async () => {
+    const selected = requireArchiveFile(file.input.files && file.input.files[0]);
+    const response = await fetch("/api/admin/backups/upload", {
+      method: "POST",
+      credentials: "same-origin",
+      cache: "no-store",
+      headers: { "Content-Type": "application/octet-stream", Accept: "application/json" },
+      body: selected,
+    });
+    let payload: { error?: string; backup?: AdminOpBackupRow } | null = null;
+    if ((response.headers.get("content-type") || "").includes("application/json")) {
+      try { payload = await response.json() as { error?: string; backup?: AdminOpBackupRow }; } catch { /* status governs */ }
+    }
+    if (!response.ok) throw new Error((payload && payload.error) || `上傳失敗（HTTP ${response.status}）`);
+    await loadSection();
+    await refresh(payload && payload.backup ? payload.backup.id : "");
+    return `備份檔已上傳並通過驗證${payload && payload.backup ? `（${payload.backup.id}）` : ""}。`;
+  }), "button secondary small");
+  const step1 = opsWizardStep("步驟 1：上傳 .vdb 備份檔",
+    "伺服器會串流接收並以目前部署的 VIDORA_DATABASE_KEY 驗證封存完整性與密鑰相符性；上傳過程不影響現有資料。");
+  step1.append(file.node, upload, status1);
+
+  const manifestFile = opsWizardFile("wizardImportManifest", "環境設定與密鑰清單（選用，vidora-secrets.json）", ".json,application/json");
+  const status2 = opsWizardStatus("wizardImportCheckStatus");
+  const resultBox = element("div", "ops-wizard-result");
+  const check = button("比對目前環境", opsWizardAction(status2, async () => {
+    const selected = manifestFile.input.files && manifestFile.input.files[0];
+    if (!selected) throw new Error("請選擇匯出時取得的 vidora-secrets.json。");
+    let manifest: AdminApiBody;
+    try {
+      manifest = JSON.parse(await selected.text()) as AdminApiBody;
+    } catch {
+      throw new Error("清單不是有效的 JSON 檔，請選擇匯出時取得的 vidora-secrets.json。");
+    }
+    const result = await api("/api/admin/backups/secrets-manifest/check", { method: "POST", body: manifest }) as unknown as AdminOpManifestCheck;
+    resultBox.replaceChildren();
+    const kekLabels: [string, string] = MANIFEST_KEK_LABELS[result.kek_check] || [result.kek_check, "muted"];
+    resultBox.append(element("span", "", "金鑰加密金鑰（kek_check）"), badge(kekLabels[0], kekLabels[1]));
+    for (const entry of result.required) {
+      const labels: [string, string] = MANIFEST_STATUS_LABELS[entry.status] || [entry.status, "muted"];
+      resultBox.append(element("span", "", `必要金鑰 ${entry.name}`), badge(labels[0], labels[1]));
+    }
+    for (const entry of result.keys) {
+      const labels: [string, string] = MANIFEST_STATUS_LABELS[entry.status] || [entry.status, "muted"];
+      resultBox.append(element("span", "", entry.name), badge(labels[0], labels[1]));
+    }
+    if (result.extra_keys.length) {
+      resultBox.append(element("p", "inline-note", `目前環境另有清單未含的設定：${result.extra_keys.join("、")}`));
+    }
+    if (result.warning) resultBox.append(element("p", "inline-note", result.warning));
+    return result.ok ? "比對完成：環境與清單一致，可繼續驗證與還原。" : "比對完成：有項目未設定或清單未含，請先在部署環境補齊後再重新比對。";
+  }), "button secondary small");
+  const step2 = opsWizardStep("步驟 2：（選用）比對環境設定與密鑰清單",
+    "以匯出的清單比對目前部署環境：逐項顯示已設定／未設定（不比對、不回顯任何密鑰值），並以 kek_check 驗證 VIDORA_KEY_ENCRYPTION_KEY 是否相符。比對只在記憶體進行，清單不會保存。");
+  step2.append(manifestFile.node, check, status2, resultBox);
+
+  const status3 = opsWizardStatus("wizardImportValidateStatus");
+  const validate = button("驗證備份完整性", opsWizardAction(status3, async () => {
+    const id = picker.select.value;
+    if (!id) throw new Error("請先在步驟 1 上傳，或選擇一份可用備份。");
+    const result = await api(`/api/admin/backups/${encodeURIComponent(id)}/validate`, { method: "POST", body: {} }) as unknown as AdminActionResult;
+    await loadSection();
+    await refresh(id);
+    return result.backup && result.backup.status === "complete" ? "備份驗證通過。" : "備份驗證失敗，已標示為無效。";
+  }), "button secondary small");
+  const step3 = opsWizardStep("步驟 3：驗證備份完整性",
+    "驗證會檢查整份 .vdb 的認證標記、雜湊、資料庫結構與 SQLCipher 完整性；錯誤金鑰、損壞或舊明碼 ZIP 均會拒絕。");
+  step3.append(validate, status3);
+
+  const confirmField = inputField("wizard_restore_confirm", "請輸入 RESTORE 以確認完整覆蓋還原", "", {
+    required: true, placeholder: "RESTORE", autoComplete: "off",
+    help: "還原會以目標備份取代目前的資料庫與本機媒體檔案，並先自動建立復原點（restore-rollback-*）。",
+  });
+  const ackField = checkboxField("wizard_restore_ack", "我了解資料庫與環境密鑰／AI API 金鑰各自獨立管理", false);
+  const status4 = opsWizardStatus("wizardImportRestoreStatus");
+  const restore = button("執行完整還原", opsWizardAction(status4, async () => {
+    const id = picker.select.value;
+    if (!id) throw new Error("請先在步驟 1 上傳，或選擇一份可用備份。");
+    if (!await confirmAndRestore(id, confirmField.input.value, Boolean(ackField.input.checked))) return "已取消還原。";
+    await loadSection();
+    await refresh(id);
+    return "系統已完整還原至指定備份。";
+  }), "button text small subtle-danger");
+  const step4 = opsWizardStep("步驟 4：完整覆蓋還原",
+    "以步驟 3 驗證過的目標備份整份取代目前系統。若中途服務停止，下次啟動會自動回滾未完成的還原。");
+  step4.append(confirmField.node, ackField.node, restore, status4);
+
+  body.append(picker.node, step1, step2, step3, step4);
+  showDialog(dialog);
 }

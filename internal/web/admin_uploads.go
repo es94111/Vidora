@@ -26,15 +26,21 @@ type adminFile struct {
 	release  func()
 }
 
-func writeAdminFile(w http.ResponseWriter, file adminFile) {
-	defer file.file.Close()
-	defer file.release()
-	w.Header().Set("Content-Type", "application/octet-stream")
-	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", file.filename))
-	w.Header().Set("Content-Length", strconv.FormatInt(file.size, 10))
+// writeAttachmentHeaders sets the standard attachment response headers and
+// writes the status line; callers then stream the body.
+func writeAttachmentHeaders(w http.ResponseWriter, filename, contentType string, size int64) {
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filename))
+	w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(http.StatusOK)
+}
+
+func writeAdminFile(w http.ResponseWriter, file adminFile) {
+	defer file.file.Close()
+	defer file.release()
+	writeAttachmentHeaders(w, file.filename, "application/octet-stream", file.size)
 	_, _ = io.Copy(w, file.file)
 }
 

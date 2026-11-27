@@ -4,8 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
+	"encoding/json"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -425,6 +429,173 @@ func TestAdminBackupRoutes(t *testing.T) {
 	if recorder.Code != http.StatusNotFound {
 		t.Fatalf("download status = %d, body = %s", recorder.Code, recorder.Body)
 	}
+}
+
+func TestAdminSecretsManifestRoutes(t *testing.T) {
+	server, manager, service := adminTestServer(t)
+	cookie := signedIn(t, manager, adminTestStaff)
+	keKValue := service.Environment["VIDORA_KEY_ENCRYPTION_KEY"]
+
+	// The typed EXPORT confirmation gates the download; anything else 400s.
+	recorder := adminRequest(t, server, http.MethodPost, "/api/admin/backups/secrets-manifest",
+		cookie, "application/json", map[string]any{"confirm": "export"})
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, body = %s", recorder.Code, recorder.Body)
+	}
+	if got := decodeError(t, recorder)["error"]; got != adminSecretsConfirmMessage {
+		t.Fatalf("error = %v", got)
+	}
+
+	recorder = adminRequest(t, server, http.MethodPost, "/api/admin/backups/secrets-manifest",
+		cookie, "application/json", map[string]any{"confirm": "EXPORT"})
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", recorder.Code, recorder.Body)
+	}
+	if disposition := recorder.Header().Get("Content-Disposition"); !strings.Contains(disposition, "vidora-secrets.json") {
+		t.Fatalf("content disposition = %q", disposition)
+	}
+	if recorder.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("cache control = %q", recorder.Header().Get("Cache-Control"))
+	}
+	body := recorder.Body.String()
+	var manifest map[string]any
+	if err := json.Unmarshal([]byte(body), &manifest); err != nil {
+		t.Fatalf("manifest must be JSON: %v", err)
+	}
+	if manifest["format"] != "vidora-secrets" || manifest["format_version"] != float64(1) {
+		t.Fatalf("manifest = %v", manifest)
+	}
+	if manifest["kek_check"] == "" || manifest["kek_check"] == nil {
+		t.Fatalf("kek_check missing: %v", manifest["kek_check"])
+	}
+	env, _ := manifest["env"].(map[string]any)
+	if env["VIDORA_KEY_ENCRYPTION_KEY"] != keKValue {
+		t.Fatalf("manifest env must carry the deployment secrets")
+	}
+
+	// The audit records that an export happened, never its contents.
+	var audits int
+	if err := service.Store.DB().QueryRowContext(context.Background(),
+		"SELECT COUNT(*) FROM admin_audit WHERE action = 'backup.secrets-export'").Scan(&audits); err != nil {
+		t.Fatalf("read audit: %v", err)
+	}
+	if audits != 1 {
+		t.Fatalf("audit rows = %d", audits)
+	}
+
+	// The check round-trips the exported manifest: statuses only, no values.
+	filesBefore := dataDirFiles(t, server.dataDir)
+	recorder = adminRequest(t, server, http.MethodPost, "/api/admin/backups/secrets-manifest/check",
+		cookie, "application/json", manifest)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("check status = %d, body = %s", recorder.Code, recorder.Body)
+	}
+	check := decodeError(t, recorder)
+	if check["ok"] != true || check["kek_check"] != "match" {
+		t.Fatalf("check = %v", check)
+	}
+	if strings.Contains(recorder.Body.String(), keKValue) {
+		t.Fatalf("check response leaks the key-encryption key: %s", recorder.Body)
+	}
+
+	// Presence is all the check reports: a key this deployment lacks is flagged
+	// "missing" with no value comparison, while a corrupted kek_check token
+	// fails the key-equality gate — and neither path echoes the secret.
+	const sentinel = "sentinel-value-must-not-persist"
+	tampered := map[string]any{}
+	for name, value := range manifest {
+		tampered[name] = value
+	}
+	tamperedEnv := map[string]any{}
+	for name, value := range env {
+		tamperedEnv[name] = value
+	}
+	tamperedEnv["VIDORA_NOT_ON_THIS_DEPLOYMENT"] = sentinel
+	tampered["env"] = tamperedEnv
+	tampered["kek_check"] = "corrupted-token"
+	recorder = adminRequest(t, server, http.MethodPost, "/api/admin/backups/secrets-manifest/check",
+		cookie, "application/json", tampered)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("tampered status = %d, body = %s", recorder.Code, recorder.Body)
+	}
+	tamperedCheck := decodeError(t, recorder)
+	if tamperedCheck["ok"] != false || tamperedCheck["kek_check"] != "mismatch" {
+		t.Fatalf("tampered check = %v", tamperedCheck)
+	}
+	foundMissing := false
+	if entries, _ := tamperedCheck["keys"].([]any); len(entries) > 0 {
+		for _, entry := range entries {
+			row, _ := entry.(map[string]any)
+			if row["name"] == "VIDORA_NOT_ON_THIS_DEPLOYMENT" && row["status"] == "missing" {
+				foundMissing = true
+			}
+		}
+	}
+	if !foundMissing {
+		t.Fatalf("missing key not reported: %v", tamperedCheck["keys"])
+	}
+	if strings.Contains(recorder.Body.String(), sentinel) {
+		t.Fatalf("check response echoes uploaded secret content: %s", recorder.Body)
+	}
+
+	// A foreign document is refused outright.
+	recorder = adminRequest(t, server, http.MethodPost, "/api/admin/backups/secrets-manifest/check",
+		cookie, "application/json", map[string]any{"format": "other"})
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("foreign status = %d, body = %s", recorder.Code, recorder.Body)
+	}
+
+	// The manifest is admin-only, like the rest of the backup surface.
+	viewer := signedIn(t, manager, adminTestViewer)
+	recorder = adminRequest(t, server, http.MethodPost, "/api/admin/backups/secrets-manifest",
+		viewer, "application/json", map[string]any{"confirm": "EXPORT"})
+	if recorder.Code != http.StatusForbidden {
+		t.Fatalf("viewer status = %d, body = %s", recorder.Code, recorder.Body)
+	}
+
+	// Nothing the check received is stored anywhere: the data directory gains
+	// no file, audit details stay empty, and the uploaded sentinel reaches no
+	// audit row.
+	if after := dataDirFiles(t, server.dataDir); len(after) != len(filesBefore) {
+		t.Fatalf("data dir gained files: %v -> %v", filesBefore, after)
+	}
+	var leaked int
+	if err := service.Store.DB().QueryRowContext(context.Background(),
+		"SELECT COUNT(*) FROM admin_audit WHERE detail LIKE ? OR target LIKE ?",
+		"%"+sentinel+"%", "%"+sentinel+"%").Scan(&leaked); err != nil {
+		t.Fatalf("scan audit: %v", err)
+	}
+	if leaked != 0 {
+		t.Fatal("uploaded manifest content leaked into the audit trail")
+	}
+	var withDetail int
+	if err := service.Store.DB().QueryRowContext(context.Background(),
+		"SELECT COUNT(*) FROM admin_audit WHERE action = 'backup.secrets-check' AND detail != ''").Scan(&withDetail); err != nil {
+		t.Fatalf("scan check audit: %v", err)
+	}
+	if withDetail != 0 {
+		t.Fatal("check audits must keep an empty detail")
+	}
+}
+
+// dataDirFiles lists every regular file under the server's data directory so a
+// test can prove a request left no new artifact behind.
+func dataDirFiles(t *testing.T, root string) []string {
+	t.Helper()
+	names := []string{}
+	if err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !entry.IsDir() {
+			names = append(names, path)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("walk data dir: %v", err)
+	}
+	sort.Strings(names)
+	return names
 }
 
 func TestAdminTranscriptionUploadValidation(t *testing.T) {
