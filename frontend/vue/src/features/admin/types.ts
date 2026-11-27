@@ -83,6 +83,7 @@ export interface AdminListPayload<T> {
   limit: number;
   offset: number;
   running?: boolean;
+  managedBy?: string | null;
   groupedBy?: string | null;
   events?: number;
   /** Pricing list only: the auto price-catalog status (admin-operations.ts:412). */
@@ -113,6 +114,7 @@ export function decodeListPayload<T>(
     limit,
     offset,
     running: bool(value.running),
+    ...(value.managed_by === "coolify" ? { managedBy: "coolify" } : {}),
     groupedBy: optStr(value.grouped_by),
     events: int(value.events) ?? 0,
     catalog: "catalog" in value ? decodeOpCatalog(value.catalog) : null,

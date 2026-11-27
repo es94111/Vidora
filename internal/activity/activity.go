@@ -19,6 +19,7 @@ import (
 
 	"github.com/es94111/vidora/internal/account"
 	"github.com/es94111/vidora/internal/admin"
+	vidoradb "github.com/es94111/vidora/internal/db"
 	"github.com/es94111/vidora/internal/share"
 	"github.com/es94111/vidora/internal/store"
 )
@@ -87,7 +88,13 @@ func (s *Service) retentionStart() string {
 func selectSQL(source string, expressions map[string]string) string {
 	projected := make([]string, 0, len(allFields))
 	for _, field := range allFields {
-		expression := "NULL"
+		expression := "CAST(NULL AS TEXT)"
+		switch field {
+		case "position", "duration", "watch_seconds", "progress":
+			expression = "CAST(NULL AS DOUBLE PRECISION)"
+		case "event_count", "input_tokens", "output_tokens", "total_tokens", "duration_ms", "snapshot_time_ms":
+			expression = "CAST(NULL AS BIGINT)"
+		}
 		if value, ok := expressions[field]; ok {
 			expression = value
 		}
@@ -110,7 +117,7 @@ func sourceSQL() string {
 	watch["type"] = "'watch'"
 	watch["owner"] = "CASE WHEN w.owner = '' THEN 'anonymous' ELSE w.owner END"
 	watch["viewer_type"] = "CASE WHEN w.owner = '' THEN 'anonymous' ELSE 'account' END"
-	watch["progress"] = "min(100, w.position * 100.0 / w.duration)"
+	watch["progress"] = "CASE WHEN w.position >= w.duration THEN 100.0 ELSE w.position * 100.0 / w.duration END"
 	watch["event_count"] = "(SELECT COUNT(*) FROM video_watch_events e WHERE e.activity_id = w.id)"
 
 	login := map[string]string{
@@ -210,7 +217,7 @@ func (s *Service) filters(query map[string]string) ([]string, []any, error) {
 		parts := make([]string, 0, len(filterFields))
 		needle := admin.Like(query["q"])
 		for _, field := range filterFields {
-			parts = append(parts, field+" LIKE ? ESCAPE '\\'")
+			parts = append(parts, vidoradb.LikeText(s.Admin.Store.DB(), field))
 			args = append(args, needle)
 		}
 		clauses = append(clauses, "("+strings.Join(parts, " OR ")+")")
@@ -344,7 +351,7 @@ func (s *Service) ListWatchEvents(ctx context.Context, actor, identifier string,
 	}
 	rows, err := queryMaps(ctx, db,
 		"SELECT id, sequence, created_at, received_at, event, position, duration, watch_seconds "+
-			"FROM video_watch_events WHERE activity_id = ? ORDER BY julianday(created_at), rowid LIMIT ? OFFSET ?",
+			"FROM video_watch_events WHERE activity_id = ? ORDER BY julianday(created_at), "+vidoradb.Ordinal(db)+" LIMIT ? OFFSET ?",
 		identifier, limit, offset)
 	if err != nil {
 		return nil, err
@@ -422,7 +429,7 @@ func (s *Service) Prune(ctx context.Context) (map[string]int, error) {
 		{"watch", "video_watch_activity"},
 		{"ai", "ai_activity"},
 	} {
-		affected, err := store.PurgeBatched(ctx, s.Admin.Store.DB(), table.name,
+		affected, err := store.PurgeBatched(ctx, s.Admin.Store.DB(), table.name, "id",
 			"julianday(created_at) < julianday(?)", s.retentionStart())
 		if err != nil {
 			return nil, err

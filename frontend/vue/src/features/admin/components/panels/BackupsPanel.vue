@@ -327,7 +327,15 @@ defineExpose({ create, discardGuard });
 </script>
 
 <template>
-  <div>
+  <section v-if="data?.managedBy === 'coolify'" class="panel">
+    <div class="panel-heading">
+      <div>
+        <h2>Coolify 備份</h2>
+        <p>在 Coolify 專案的 Backups 分別管理 PostgreSQL 與 /data 影片資料卷。需要還原舊 .vdb 時，請先還原到獨立的 SQLite 環境。</p>
+      </div>
+    </div>
+  </section>
+  <div v-else>
     <p class="inline-note">備份在背景執行，完成後自動更新。加密 .vdb 包含 SQLCipher 資料庫與本機媒體，排程預設停用；支援上傳、驗證、下載與安全還原，拒絕舊明碼 ZIP。VIDORA_DATABASE_KEY 與其他密鑰不會備份，必須另行保存；遺失資料庫金鑰即無法恢復。</p>
     <section class="panel">
       <div class="list-toolbar">

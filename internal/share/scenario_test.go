@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/es94111/vidora/internal/db"
 	"github.com/es94111/vidora/internal/store"
+	"github.com/es94111/vidora/internal/testpg"
 )
 
 const (
@@ -48,7 +48,7 @@ func newHarness(t *testing.T) *harness {
 		t.Fatalf("key: %v", err)
 	}
 	ctx := context.Background()
-	handle, err := db.Open(ctx, path, key, db.Options{})
+	handle, err := testpg.OpenForParity(t, ctx, path, key)
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}

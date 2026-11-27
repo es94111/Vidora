@@ -18,6 +18,7 @@ import (
 	"github.com/es94111/vidora/internal/admin"
 	"github.com/es94111/vidora/internal/config"
 	"github.com/es94111/vidora/internal/db"
+
 	"github.com/es94111/vidora/internal/store"
 	"github.com/es94111/vidora/internal/version"
 )
@@ -158,7 +159,7 @@ func (s *Service) InstallSchema(ctx context.Context) error {
 		return err
 	}
 	_, err = s.Handle.ExecContext(ctx,
-		"INSERT OR IGNORE INTO admin_backup_settings(id,payload) VALUES(1,?)", string(payload))
+		"INSERT INTO admin_backup_settings(id,payload) VALUES(1,?) ON CONFLICT DO NOTHING", string(payload))
 	return err
 }
 

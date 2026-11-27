@@ -451,6 +451,7 @@ interface AdminListData {
   limit: number;
   offset: number;
   running?: boolean;
+  managed_by?: string;
   grouped_by?: string | null;
   events?: number;
   catalog?: AdminOpCatalog | null;
@@ -621,6 +622,7 @@ interface AdminApiPayload {
   limit: number;
   offset: number;
   running: boolean;
+  managed_by?: string;
   grouped_by: string | null;
   events: number;
   catalog: AdminOpCatalog | null;
@@ -1339,7 +1341,9 @@ async function loadSection() {
     let content: HTMLElement;
     if (section === "backups") {
       adminState.backupRunning = data.running === true || data.items?.some((item) => item.status === "running");
-      $admin<HTMLButtonElement>("#createButton").disabled = adminState.backupRunning;
+      const create = $admin<HTMLButtonElement>("#createButton");
+      create.disabled = adminState.backupRunning;
+      if (data.managed_by === "coolify") create.hidden = true;
     }
     if (LIST_SECTIONS.has(section)) {
       listPayload(data);

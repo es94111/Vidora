@@ -162,7 +162,7 @@ func InstallSchema(ctx context.Context, exec Execer) error {
 		return err
 	}
 	_, err = exec.ExecContext(ctx,
-		"INSERT OR IGNORE INTO alert_settings VALUES (1, ?)", string(payload))
+		"INSERT INTO alert_settings VALUES (1, ?) ON CONFLICT DO NOTHING", string(payload))
 	return err
 }
 

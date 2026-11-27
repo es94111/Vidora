@@ -50,8 +50,8 @@ func (s *Service) Overview(ctx context.Context) (map[string]any, error) {
 	var requests, inputTokens, outputTokens int64
 	var successes, finished *int64
 	if err := db.QueryRowContext(ctx,
-		"SELECT COUNT(*) AS requests, SUM(status = 'success') AS successes, "+
-			"SUM(status IN ('success', 'error')) AS finished, COALESCE(SUM(input_tokens), 0) AS input_tokens, "+
+		"SELECT COUNT(*) AS requests, SUM(CASE WHEN status = 'success' THEN 1 ELSE 0 END) AS successes, "+
+			"SUM(CASE WHEN status IN ('success', 'error') THEN 1 ELSE 0 END) AS finished, COALESCE(SUM(input_tokens), 0) AS input_tokens, "+
 			"COALESCE(SUM(output_tokens), 0) AS output_tokens FROM ai_usage WHERE created_at >= ?", start).
 		Scan(&requests, &successes, &finished, &inputTokens, &outputTokens); err != nil {
 		return nil, err

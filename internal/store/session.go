@@ -135,8 +135,8 @@ func (s *Store) insertDevice(ctx context.Context, row DeviceSession, created str
 		return false, nil
 	}
 	result, err := s.db.ExecContext(ctx,
-		"INSERT OR IGNORE INTO user_sessions(jti, email, fingerprint, user_agent, ip_address, "+
-			"created_at, last_active_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+		"INSERT INTO user_sessions(jti, email, fingerprint, user_agent, ip_address, "+
+			"created_at, last_active_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
 		row.JTI, row.Email, row.Fingerprint, CleanUserAgent(row.UserAgent), CleanIP(row.IPAddress),
 		created, created, row.ExpiresAt)
 	if err != nil {
@@ -247,7 +247,7 @@ func (s *Store) ActiveDeviceCount(ctx context.Context, email string) (int, error
 // revokedDays ago.
 func (s *Store) PruneDevices(ctx context.Context, revokedDays int) (int64, error) {
 	window := "-" + strconv.Itoa(revokedDays) + " days"
-	total, err := PurgeBatched(ctx, s.db, "user_sessions",
+	total, err := PurgeBatched(ctx, s.db, "user_sessions", "jti",
 		"julianday(expires_at) < julianday('now', ?) "+
 			"OR (revoked_at IS NOT NULL AND julianday(revoked_at) < julianday('now', ?))",
 		window, window)

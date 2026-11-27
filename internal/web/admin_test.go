@@ -19,13 +19,13 @@ import (
 	"github.com/es94111/vidora/internal/alerts"
 	"github.com/es94111/vidora/internal/auth"
 	"github.com/es94111/vidora/internal/costs"
-	"github.com/es94111/vidora/internal/db"
 	"github.com/es94111/vidora/internal/limits"
 	"github.com/es94111/vidora/internal/pricing"
 	"github.com/es94111/vidora/internal/quality"
 	"github.com/es94111/vidora/internal/search"
 	"github.com/es94111/vidora/internal/share"
 	"github.com/es94111/vidora/internal/store"
+	"github.com/es94111/vidora/internal/testpg"
 	"github.com/es94111/vidora/internal/transport"
 )
 
@@ -61,7 +61,7 @@ func adminTestServerWith(t *testing.T, mutate func(*Options)) (*Server, *auth.Ma
 	if err != nil {
 		t.Fatalf("decode key: %v", err)
 	}
-	handle, err := db.Open(context.Background(), filepath.Join(t.TempDir(), "vidora.sqlite3"), key, db.Options{})
+	handle, err := testpg.OpenForParity(t, context.Background(), filepath.Join(t.TempDir(), "vidora.sqlite3"), key)
 	if err != nil {
 		t.Fatalf("open database: %v", err)
 	}

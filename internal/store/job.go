@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/es94111/vidora/internal/access"
+	"github.com/es94111/vidora/internal/db"
 )
 
 // Job lifecycle constants, kept byte-identical to vidora.store so a mixed
@@ -283,12 +284,12 @@ func (s *Store) CreateJob(ctx context.Context, opts JobOptions) (map[string]any,
 			jobID, opts.VideoID, owner, kind, language, boolInt(opts.AutoProcess), inputRevision,
 			marshalJSON(payload), marshalJSON(glossary), attempt, marshalJSON(checkpoint), now, now)
 		if err != nil {
-			if strings.Contains(err.Error(), "UNIQUE") || strings.Contains(err.Error(), "constraint") {
+			if db.IsUniqueViolation(err) {
 				return jobRule("這部影片已在處理中。")
 			}
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, stageSeedSQL("AND id = ?"), jobID); err != nil {
+		if _, err := tx.ExecContext(ctx, s.stageSeedSQL("AND id = ?"), jobID); err != nil {
 			return err
 		}
 		created = true
@@ -405,7 +406,7 @@ func (s *Store) LatestJob(ctx context.Context, videoID string, owner *string) (m
 		statement += " AND owner = ?"
 		args = append(args, *owner)
 	}
-	statement += " ORDER BY created_at DESC, rowid DESC LIMIT 1"
+	statement += " ORDER BY created_at DESC, " + db.Ordinal(s.db) + " DESC LIMIT 1"
 	row, err := s.getRow(ctx, statement, args...)
 	if err != nil || row == nil {
 		return nil, err
@@ -467,13 +468,9 @@ func (s *Store) AddJobEvent(ctx context.Context, jobID, message, level, stage st
 		if existing == nil {
 			return nil
 		}
-		result, err := tx.ExecContext(ctx,
+		eventID, err = db.InsertID(ctx, s.db, tx, "id",
 			"INSERT INTO job_events(job_id, level, stage, message, created_at) VALUES (?, ?, ?, ?, ?)",
 			jobID, truncateRunes(level, 20), truncateRunes(stage, 120), text, created)
-		if err != nil {
-			return err
-		}
-		eventID, err = result.LastInsertId()
 		return err
 	})
 	if err != nil || eventID == 0 {
@@ -884,7 +881,7 @@ func (s *Store) QueuedJobIDs(ctx context.Context) ([]string, error) {
 }
 
 func (s *Store) queuedJobIDs(ctx context.Context, predicate string, args ...any) ([]string, error) {
-	rows, err := s.getRows(ctx, "SELECT id FROM processing_jobs WHERE status = 'queued'"+predicate+" ORDER BY created_at, rowid", args...)
+	rows, err := s.getRows(ctx, "SELECT id FROM processing_jobs WHERE status = 'queued'"+predicate+" ORDER BY created_at, "+db.Ordinal(s.db), args...)
 	if err != nil {
 		return nil, err
 	}

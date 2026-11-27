@@ -70,6 +70,38 @@ jobs:
       - name: Run race detector on concurrent paths
         run: go test -tags 'sqlite_fts5 sqlite_json1' -race -count=1 -timeout 300s ./internal/web/ ./internal/store/ ./internal/share/
 
+  postgres:
+    name: PostgreSQL 19 and SQLCipher migration
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:19.0-trixie@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e
+        env:
+          POSTGRES_PASSWORD: vidora-ci-local
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd pg_isready --health-interval 5s
+          --health-timeout 3s --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          check-latest: true
+      - name: Apply the SQLCipher large-file fix
+        run: go mod vendor && scripts/patch-sqlcipher.sh
+      - name: Exercise both database engines and the import
+        env:
+          VIDORA_TEST_POSTGRES_URL: postgres://postgres:vidora-ci-local@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/postgres?sslmode=disable
+          VIDORA_TEST_LARGE_SQLITE: "1"
+        run: >
+          go test -tags 'sqlite_fts5 sqlite_json1' -count=1 -timeout 600s -p 4
+          ./cmd/vidora ./internal/{db,dbmigrate,store,share,account,usage,alerts,costs,admin,pricing,auth,activity,web}
+
   frontend:
     name: Frontend
     runs-on: [self-hosted, macOS, ARM64]

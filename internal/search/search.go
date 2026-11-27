@@ -483,7 +483,7 @@ func (s *Service) SaveSettings(ctx context.Context, actor string, payload map[st
 	}
 	defer tx.Rollback()
 	if _, err := tx.ExecContext(ctx,
-		"INSERT OR IGNORE INTO web_search_settings(id, updated_at) VALUES (1, ?)", s.now()); err != nil {
+		"INSERT INTO web_search_settings(id, updated_at) VALUES (1, ?) ON CONFLICT DO NOTHING", s.now()); err != nil {
 		return nil, err
 	}
 	if _, err := tx.ExecContext(ctx,

@@ -34,6 +34,7 @@ import (
 	"github.com/es94111/vidora/internal/config"
 	"github.com/es94111/vidora/internal/costs"
 	"github.com/es94111/vidora/internal/db"
+
 	"github.com/es94111/vidora/internal/gdrive"
 	"github.com/es94111/vidora/internal/geoip"
 	"github.com/es94111/vidora/internal/jobs"
@@ -134,7 +135,7 @@ func run() error {
 	// the database is opened, like restore.recover_pending in server.py. Only the
 	// active role may touch the shared data directory this way; candidate and
 	// draining leave recovery to the current active instance.
-	if conf.DatabaseEnabled() && gates.recoverPending {
+	if conf.DatabaseEnabled() && gates.recoverPending && conf.DatabaseDriver != config.DatabasePostgres {
 		key, err := db.KeyBytes(conf.DatabaseKey)
 		if err != nil {
 			return err
@@ -207,7 +208,7 @@ func run() error {
 		archiveService := archive.New(conf, key)
 		archiveService.Handle = handle
 		archiveService.Store = storeHandle
-		if gates.migrateSchema {
+		if gates.migrateSchema && conf.DatabaseDriver != config.DatabasePostgres {
 			if err := archiveService.InstallSchema(ctx); err != nil {
 				return fmt.Errorf("無法建立備份資料表：%w", err)
 			}
@@ -229,10 +230,13 @@ func run() error {
 		// Google Drive backup reuses the deployment's Google sign-in OAuth
 		// project; the token bundle is sealed with the AI key encryption key
 		// and never leaves the server in a response.
-		googleAuth := auth.Load()
-		options.GDrive = gdrive.New(handle, googleAuth.ClientID, googleAuth.ClientSecret,
-			func(plain string) (string, error) { return adminService.SealSecret(plain, gdrive.TokenLabel) },
-			func(ciphertext string) (string, error) { return adminService.OpenSecret(ciphertext, gdrive.TokenLabel) })
+
+		if conf.DatabaseDriver != config.DatabasePostgres {
+			googleAuth := auth.Load()
+			options.GDrive = gdrive.New(handle, googleAuth.ClientID, googleAuth.ClientSecret,
+				func(plain string) (string, error) { return adminService.SealSecret(plain, gdrive.TokenLabel) },
+				func(ciphertext string) (string, error) { return adminService.OpenSecret(ciphertext, gdrive.TokenLabel) })
+		}
 
 		options.Backups = archiveService
 		options.Shares = share.New(storeHandle)
@@ -424,6 +428,9 @@ func run() error {
 				return err
 			},
 			Backups: func(ctx context.Context) error {
+				if conf.DatabaseDriver == config.DatabasePostgres {
+					return nil // Coolify manages the PostgreSQL backup schedule.
+				}
 				_, err := archiveService.Tick(ctx)
 				return err
 			},
@@ -600,22 +607,28 @@ func openDatabase(ctx context.Context, conf config.Config, logger *slog.Logger) 
 		logger.Warn("未設定資料目錄，這次啟動不會開啟資料庫（骨架模式）")
 		return nil, nil, nil, nil
 	}
-	key, err := db.KeyBytes(conf.DatabaseKey)
+	dbName := conf.DatabasePath()
+	var handle *sql.DB
+	var key []byte
+	var err error
+	if conf.DatabaseDriver == config.DatabasePostgres {
+		dbName = "PostgreSQL"
+		handle, err = db.OpenPostgres(ctx, conf.DatabaseURL)
+	} else {
+		key, err = db.KeyBytes(conf.DatabaseKey)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		handle, err = db.Open(ctx, dbName, key, db.Options{})
+	}
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, fmt.Errorf("無法開啟資料庫 %s：%w", dbName, err)
 	}
-	handle, err := db.Open(ctx, conf.DatabasePath(), key, db.Options{})
-	if err != nil {
-		return nil, nil, nil, fmt.Errorf("無法開啟資料庫 %s：%w", conf.DatabasePath(), err)
-	}
-	if err := db.Verify(ctx, handle); err != nil {
-		handle.Close()
-		return nil, nil, nil, fmt.Errorf("資料庫驗證失敗 %s：%w", conf.DatabasePath(), err)
-	}
+
 	populated, err := store.Populated(ctx, handle)
 	if err != nil {
 		handle.Close()
-		return nil, nil, nil, fmt.Errorf("無法檢查資料庫 %s：%w", conf.DatabasePath(), err)
+		return nil, nil, nil, fmt.Errorf("無法檢查資料庫 %s：%w", dbName, err)
 	}
 	manifest, err := store.LoadManifest()
 	if err != nil {
@@ -627,7 +640,7 @@ func openDatabase(ctx context.Context, conf config.Config, logger *slog.Logger) 
 		version, err := store.CurrentVersion(ctx, handle)
 		if err != nil {
 			handle.Close()
-			return nil, nil, nil, fmt.Errorf("無法讀取資料庫版本 %s：%w", conf.DatabasePath(), err)
+			return nil, nil, nil, fmt.Errorf("無法讀取資料庫版本 %s：%w", dbName, err)
 		}
 		if version > manifest.LatestVersion {
 			handle.Close()
@@ -647,17 +660,17 @@ func openDatabase(ctx context.Context, conf config.Config, logger *slog.Logger) 
 		handle.Close()
 		return nil, nil, nil, fmt.Errorf(
 			"部署角色 %s 不建立新資料庫：資料目錄 %s 沒有既有資料，請確認資料掛載與現役狀態",
-			conf.DeployRole, conf.DatabasePath())
+			conf.DeployRole, dbName)
 	}
 	// Apply creates fresh schemas step by step and brings a populated database
 	// through the pending steps that are safe to replay on existing rows.
 	if gates.migrateSchema {
 		if _, err := store.Apply(ctx, handle); err != nil {
 			handle.Close()
-			return nil, nil, nil, fmt.Errorf("資料庫遷移失敗 %s：%w", conf.DatabasePath(), err)
+			return nil, nil, nil, fmt.Errorf("資料庫遷移失敗 %s：%w", dbName, err)
 		}
 	}
-	logger.Info("已開啟加密資料庫", "path", conf.DatabasePath())
+	logger.Info("已開啟資料庫", "database", dbName)
 	return handle, store.New(handle), key, nil
 }
 

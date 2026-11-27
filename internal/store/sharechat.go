@@ -6,8 +6,11 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+
 	"os"
 	"strings"
+
+	"github.com/es94111/vidora/internal/db"
 )
 
 // Share chat memory: one signed-in viewer's conversation for exactly one
@@ -70,7 +73,7 @@ func (s *Store) ListShareChatMessages(ctx context.Context, shareID, videoID, vie
 	}
 	rows, err := s.getRows(ctx,
 		"SELECT * FROM share_chat_messages WHERE share_id = ? AND video_id = ? AND viewer_key = ? "+
-			"ORDER BY created_at DESC, rowid DESC LIMIT ?",
+			"ORDER BY created_at DESC, "+db.Ordinal(s.db)+" DESC LIMIT ?",
 		shareID, videoID, viewerKey, limit)
 	if err != nil {
 		return nil, err
@@ -146,14 +149,14 @@ func (s *Store) AppendShareChatTurn(ctx context.Context, shareID, videoID, viewe
 		if _, err := tx.ExecContext(ctx,
 			"DELETE FROM share_chat_messages WHERE id IN (SELECT id FROM share_chat_messages "+
 				"WHERE share_id = ? AND video_id = ? AND viewer_key = ? "+
-				"ORDER BY created_at DESC, rowid DESC LIMIT -1 OFFSET ?)",
+				"ORDER BY created_at DESC, "+db.Ordinal(s.db)+" DESC LIMIT "+db.Unlimited(s.db)+" OFFSET ?)",
 			shareID, videoID, viewerKey, MaxShareChatMessages); err != nil {
 			return err
 		}
 		return nil
 	})
 	if err != nil {
-		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
+		if db.IsUniqueViolation(err) {
 			return []map[string]any{}, nil
 		}
 		return nil, err

@@ -3,11 +3,13 @@ package web
 import (
 	"context"
 	"encoding/json"
+
 	"net/http"
 	"strings"
 	"testing"
 
 	"github.com/es94111/vidora/internal/ai"
+	"github.com/es94111/vidora/internal/db"
 	"github.com/es94111/vidora/internal/share"
 )
 
@@ -76,7 +78,7 @@ func TestShareAskRecordsTheQuestionForEveryViewer(t *testing.T) {
 	type activityRow struct{ owner, viewerType, operation, status, kind string }
 	rows := []activityRow{}
 	result, err := fixture.handle.QueryContext(context.Background(),
-		"SELECT owner, viewer_type, operation, status, kind FROM ai_activity ORDER BY created_at, rowid")
+		"SELECT owner, viewer_type, operation, status, kind FROM ai_activity ORDER BY created_at, "+db.Ordinal(fixture.handle))
 	if err != nil {
 		t.Fatalf("query activity: %v", err)
 	}

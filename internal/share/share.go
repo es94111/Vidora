@@ -3,10 +3,12 @@ package share
 import (
 	"context"
 	"database/sql"
+
 	"time"
 
 	"github.com/es94111/vidora/internal/account"
 	"github.com/es94111/vidora/internal/auth"
+	vidoradb "github.com/es94111/vidora/internal/db"
 )
 
 // Link states, in the order Status reports them.
@@ -295,7 +297,7 @@ func (s *Service) payload(ctx context.Context, db *sql.DB, share *Share, now int
 
 	recent, err := queryRows(ctx, db,
 		"SELECT created_at, viewer_email FROM share_views WHERE share_id = ? AND created_at >= ? "+
-			"ORDER BY created_at DESC, rowid DESC LIMIT 20", share.ID, now-int64(HistoryDays)*86400)
+			"ORDER BY created_at DESC, "+vidoradb.Ordinal(db)+" DESC LIMIT 20", share.ID, now-int64(HistoryDays)*86400)
 	if err != nil {
 		return nil, err
 	}

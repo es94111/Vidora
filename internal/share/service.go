@@ -4,11 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+
 	"strings"
 	"time"
 
 	"github.com/es94111/vidora/internal/access"
 	"github.com/es94111/vidora/internal/account"
+	"github.com/es94111/vidora/internal/db"
 	"github.com/es94111/vidora/internal/store"
 )
 
@@ -186,7 +188,7 @@ func (s *Service) List(ctx context.Context, scope Scope, owner string) ([]map[st
 		ownerAllowed = allowed
 	}
 	entries, err := queryRows(ctx, s.store.DB(),
-		SelectShare+"WHERE s."+scope.subject()+" = ? AND s.owner = ? ORDER BY s.created_at DESC, s.rowid DESC",
+		SelectShare+"WHERE s."+scope.subject()+" = ? AND s.owner = ? ORDER BY s.created_at DESC, s."+db.Ordinal(s.store.DB())+" DESC",
 		scope.value(), owner)
 	if err != nil {
 		return nil, err
@@ -298,7 +300,7 @@ func (s *Service) Update(ctx context.Context, scope Scope, shareID, owner string
 		}
 		if changedOutsideLabelAndCapacity(changed) {
 			if _, err := tx.ExecContext(ctx,
-				"UPDATE share_views SET expires_at = MIN(expires_at, ?) WHERE share_id = ?", now, shareID); err != nil {
+				"UPDATE share_views SET expires_at = CASE WHEN expires_at < ? THEN expires_at ELSE ? END WHERE share_id = ?", now, now, shareID); err != nil {
 				return err
 			}
 		}
@@ -463,6 +465,22 @@ func (s *Service) Revoke(ctx context.Context, scope Scope, shareID, owner string
 // TestPermanentDeleteRemovesEveryShareRecord); migration 52's trigger guard
 // keeps a later usage.settle on a surviving row from resurrecting the deleted
 // activity mirror (review 中風險 #4).
+var deleteKeys = map[string]string{
+	"shared_video_history":    "viewer_email, share_id, video_id",
+	"share_ai_requests":       "share_id, request_hash",
+	"share_chat_messages":     "id",
+	"video_watch_events":      "id",
+	"video_watch_activity":    "id",
+	"ai_activity_questions":   "activity_id",
+	"ai_activity":             "id",
+	"folder_share_videos":     "share_id, video_id",
+	"share_change_deliveries": "change_id, recipient",
+	"share_content_changes":   "id",
+	"share_challenges":        "id_hash",
+	"share_daily_views":       "share_id, day",
+	"share_views":             "session_hash",
+}
+
 var deleteStatements = []string{
 	"DELETE FROM shared_video_history WHERE share_id = ?",
 	"DELETE FROM share_ai_requests WHERE share_id = ?",
@@ -510,7 +528,7 @@ func (s *Service) Delete(ctx context.Context, scope Scope, shareID, owner string
 			}
 			for {
 				outcome, err := tx.ExecContext(ctx,
-					"DELETE FROM "+table+" WHERE rowid IN (SELECT rowid FROM "+table+" WHERE "+condition+" LIMIT 2000)",
+					db.DeleteBatchSQL(table, deleteKeys[table], condition, "2000"),
 					shareID)
 				if err != nil {
 					return err

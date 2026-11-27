@@ -48,6 +48,14 @@ const (
 	DeployDraining  DeployRole = "draining"
 )
 
+// DatabaseDriver selects the backend for primary application data.
+type DatabaseDriver string
+
+const (
+	DatabaseSQLite   DatabaseDriver = "sqlite"
+	DatabasePostgres DatabaseDriver = "postgres"
+)
+
 // Config is the resolved, validated backend configuration.
 type Config struct {
 	// Listen is the host:port the server binds to.
@@ -58,7 +66,9 @@ type Config struct {
 	// touch a database at all.
 	DataDir string
 	// DatabaseKey is the hex SQLCipher key; empty when no database is used.
-	DatabaseKey string
+	DatabaseKey    string
+	DatabaseDriver DatabaseDriver
+	DatabaseURL    string
 	// ShutdownTimeout bounds graceful shutdown.
 	ShutdownTimeout time.Duration
 	// ReadHeaderTimeout and IdleTimeout configure the HTTP server.
@@ -143,6 +153,21 @@ func Load(listen, staticDir, dataDir string) (Config, error) {
 	if strings.TrimSpace(dataDir) == "" {
 		dataDir = strings.TrimSpace(os.Getenv("VIDORA_DATA_DIR"))
 	}
+	conf.DatabaseDriver = DatabaseDriver(firstNonEmpty(os.Getenv("VIDORA_DATABASE_DRIVER"), string(DatabaseSQLite)))
+	conf.DatabaseURL = strings.TrimSpace(os.Getenv("VIDORA_DATABASE_URL"))
+	switch conf.DatabaseDriver {
+	case DatabaseSQLite:
+		if conf.DatabaseURL != "" {
+			return Config{}, fmt.Errorf("使用 VIDORA_DATABASE_URL 時請設定 VIDORA_DATABASE_DRIVER=postgres")
+		}
+	case DatabasePostgres:
+		if dataDir == "" || conf.DatabaseURL == "" {
+			return Config{}, fmt.Errorf("PostgreSQL 需要 VIDORA_DATA_DIR 和 VIDORA_DATABASE_URL")
+		}
+	default:
+		return Config{}, fmt.Errorf("VIDORA_DATABASE_DRIVER 必須是 sqlite 或 postgres")
+	}
+
 	key := strings.TrimSpace(os.Getenv("VIDORA_DATABASE_KEY"))
 	if dataDir != "" {
 		absoluteData, err := filepath.Abs(dataDir)
@@ -152,7 +177,7 @@ func Load(listen, staticDir, dataDir string) (Config, error) {
 		if err := os.MkdirAll(absoluteData, 0o700); err != nil {
 			return Config{}, fmt.Errorf("無法建立資料目錄 %q：%w", absoluteData, err)
 		}
-		if key == "" {
+		if key == "" && conf.DatabaseDriver != DatabasePostgres {
 			return Config{}, fmt.Errorf("設定了資料目錄 %q 但沒有提供 VIDORA_DATABASE_KEY", absoluteData)
 		}
 		conf.DataDir = absoluteData

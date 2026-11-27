@@ -21,7 +21,7 @@ const (
 // the key is already reserved for this kind.
 func (s *Store) TryInsertAuthEphemeral(ctx context.Context, key, kind, payload string, expiresAt time.Time) (bool, error) {
 	result, err := s.db.ExecContext(ctx,
-		"INSERT OR IGNORE INTO auth_ephemeral (key, kind, payload, expires_at) VALUES (?, ?, ?, ?)",
+		"INSERT INTO auth_ephemeral (key, kind, payload, expires_at) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING",
 		key, kind, payload, FormatTimestamp(expiresAt))
 	if err != nil {
 		return false, err

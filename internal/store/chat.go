@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"strings"
+
+	"github.com/es94111/vidora/internal/db"
 )
 
 // Chat memory and chat generations.
@@ -63,7 +65,7 @@ func (s *Store) ListChatMessages(ctx context.Context, videoID string, owner *str
 		limit = MaxChatMessages
 	}
 	rows, err := s.getRows(ctx,
-		"SELECT * FROM chat_messages WHERE video_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?",
+		"SELECT * FROM chat_messages WHERE video_id = ? ORDER BY created_at DESC, "+db.Ordinal(s.db)+" DESC LIMIT ?",
 		videoID, limit)
 	if err != nil {
 		return nil, err
@@ -261,7 +263,7 @@ func (s *Store) StartChatGeneration(ctx context.Context, generationID, videoID, 
 		}
 		_, err = tx.ExecContext(ctx,
 			"DELETE FROM chat_generations WHERE video_id = ? AND id NOT IN "+
-				"(SELECT id FROM chat_generations WHERE video_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?)",
+				"(SELECT id FROM chat_generations WHERE video_id = ? ORDER BY created_at DESC, "+db.Ordinal(s.db)+" DESC LIMIT ?)",
 			videoID, videoID, MaxChatGenerations)
 		return err
 	})
@@ -316,7 +318,7 @@ func (s *Store) ListChatGenerations(ctx context.Context, videoID string, owner *
 		limit = MaxChatGenerations
 	}
 	rows, err := s.getRows(ctx,
-		"SELECT * FROM chat_generations WHERE video_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?",
+		"SELECT * FROM chat_generations WHERE video_id = ? ORDER BY created_at DESC, "+db.Ordinal(s.db)+" DESC LIMIT ?",
 		videoID, limit)
 	if err != nil {
 		return nil, err

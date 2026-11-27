@@ -1222,7 +1222,7 @@ try {
   // —— 完整匯出／完整匯入精靈 ——
   await clickText("完整匯出");
   await waitFor('document.querySelector("#exportWizardDialog")?.open === true', "export wizard opens");
-  const exportText = await cdp.evaluate('document.querySelector("#exportWizardDialog").textContent');
+  const exportText = await text("#exportWizardDialog");
   for (const step of ["步驟 1：建立或選擇備份", "步驟 2：下載 .vdb 備份檔", "步驟 3：下載環境設定與密鑰清單", "步驟 4：完成清單"]) {
     assert.match(exportText, new RegExp(step), `${step} is listed`);
   }
@@ -1241,7 +1241,7 @@ try {
 
   await clickText("完整匯入");
   await waitFor('document.querySelector("#importWizardDialog")?.open === true', "import wizard opens");
-  const importText = await cdp.evaluate('document.querySelector("#importWizardDialog").textContent');
+  const importText = await text("#importWizardDialog");
   for (const step of ["步驟 1：上傳 .vdb 備份檔", "步驟 2：（選用）比對環境設定與密鑰清單", "步驟 3：驗證備份完整性", "步驟 4：完整覆蓋還原"]) {
     assert.match(importText, new RegExp(step), `${step} is listed`);
   }
@@ -1273,7 +1273,7 @@ try {
   })()`);
   await waitFor('document.querySelector("#wizardImportCheckStatus").textContent.includes("比對完成")', "manifest comparison finishes");
   assert.equal(lastMutation("/api/admin/backups/secrets-manifest/check").body!.format, "vidora-secrets");
-  const checkText = await cdp.evaluate('document.querySelector("#importWizardDialog").textContent');
+  const checkText = await text("#importWizardDialog");
   assert.match(checkText, /金鑰不符/, "a key mismatch is flagged");
   assert.match(checkText, /未設定/, "a missing key is flagged");
   assert.match(checkText, /AWS_REGION/, "extra environment keys are listed by name");

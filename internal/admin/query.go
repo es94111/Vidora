@@ -43,6 +43,9 @@ func queryMaps(ctx context.Context, queryer Queryer, statement string, args ...a
 		}
 		row := make(map[string]any, len(columns))
 		for index, name := range columns {
+			if name == "vidora_ordinal" {
+				continue
+			}
 			value := values[index]
 			if raw, ok := value.([]byte); ok {
 				value = string(raw)

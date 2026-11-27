@@ -36,7 +36,7 @@ func (s *Store) ListFolders(ctx context.Context, archived *bool, owner *string) 
 	if len(clauses) > 0 {
 		statement += "WHERE " + joinClauses(clauses) + " "
 	}
-	statement += "GROUP BY f.id ORDER BY f.archived ASC, f.name COLLATE NOCASE ASC"
+	statement += "GROUP BY f.id ORDER BY f.archived ASC, lower(f.name) ASC"
 	folders := make([]map[string]any, 0, 8)
 	err := s.query(ctx, statement, args, func(rows *sql.Rows) error {
 		folder, err := rowMap(rows)

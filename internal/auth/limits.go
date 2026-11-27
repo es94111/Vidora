@@ -403,7 +403,7 @@ func (r *RateLimits) record(ctx context.Context, category, actor, peer, path, ou
 
 // Prune keeps the rejected-request trail bounded.
 func (r *RateLimits) Prune(ctx context.Context, days int) (int64, error) {
-	total, err := store.PurgeBatched(ctx, r.handle.DB(), "api_rate_limit_events",
+	total, err := store.PurgeBatched(ctx, r.handle.DB(), "api_rate_limit_events", "id",
 		"julianday(created_at) < julianday('now', ?)", fmt.Sprintf("-%d days", days))
 	return int64(total), err
 }

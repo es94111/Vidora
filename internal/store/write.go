@@ -4,7 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+
 	"strings"
+
+	"github.com/es94111/vidora/internal/db"
 )
 
 // Folder and video writes, mirrored from vidora/store.py.
@@ -73,7 +76,7 @@ func (s *Store) CreateFolder(ctx context.Context, name string, owner string) (ma
 	err := s.tx(ctx, func(tx *sql.Tx) error {
 		var found int
 		err := tx.QueryRow(
-			"SELECT 1 FROM folders WHERE lower(name) = lower(?) AND owner = ?",
+			"SELECT 1 FROM folders WHERE lower(name) = "+db.LowerASCII(s.db, "?")+" AND owner = ?",
 			cleaned, owner).Scan(&found)
 		if err == nil {
 			return validationf("已有同名資料夾。")
@@ -127,7 +130,7 @@ func (s *Store) UpdateFolder(ctx context.Context, folderID string, values map[st
 		if name, present := updates["name"]; present {
 			var found int
 			err := tx.QueryRow(
-				"SELECT 1 FROM folders WHERE lower(name) = lower(?) AND id != ? AND owner = ?",
+				"SELECT 1 FROM folders WHERE lower(name) = "+db.LowerASCII(s.db, "?")+" AND id != ? AND owner = ?",
 				name, folderID, currentOwner).Scan(&found)
 			if err == nil {
 				return validationf("已有同名資料夾。")
@@ -236,7 +239,7 @@ func (s *Store) DeleteFolder(ctx context.Context, folderID string, owner *string
 		rows.Close()
 		for {
 			outcome, err := tx.Exec(
-				"DELETE FROM videos WHERE rowid IN (SELECT rowid FROM videos WHERE folder_id = ? LIMIT 500)",
+				db.DeleteBatchSQL("videos", "id", "folder_id = ?", "500"),
 				folderID)
 			if err != nil {
 				return err

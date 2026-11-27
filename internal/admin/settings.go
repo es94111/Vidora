@@ -4,7 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+
 	"time"
+
+	"github.com/es94111/vidora/internal/db"
 )
 
 // Retention returns the log retention window plus the floor the audit log must
@@ -224,7 +227,7 @@ func purgeBatch(ctx context.Context, s *Service, table, cutoff string) (int, err
 	affected := 0
 	err := s.Store.Transaction(ctx, func(tx *sql.Tx) error {
 		outcome, err := tx.ExecContext(ctx,
-			"DELETE FROM "+table+" WHERE rowid IN (SELECT rowid FROM "+table+" WHERE created_at < ? LIMIT ?)",
+			db.DeleteBatchSQL(table, "id", "created_at < ?", "?"),
 			cutoff, cleanupBatchRows)
 		if err != nil {
 			return err

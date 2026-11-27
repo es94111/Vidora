@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/es94111/vidora/internal/db"
 	"github.com/es94111/vidora/internal/store"
+	"github.com/es94111/vidora/internal/testpg"
 )
 
 type fixtureConstants struct {
@@ -296,8 +296,7 @@ func openTestService(t *testing.T) *Service {
 	if err != nil {
 		t.Fatalf("decode key: %v", err)
 	}
-	handle, err := db.Open(context.Background(),
-		filepath.Join(t.TempDir(), "vidora.sqlite3"), key, db.Options{})
+	handle, err := testpg.OpenForParity(t, context.Background(), filepath.Join(t.TempDir(), "vidora.sqlite3"), key)
 	if err != nil {
 		t.Fatalf("open database: %v", err)
 	}
@@ -335,7 +334,7 @@ func (s *Service) insertState(t *testing.T, state *State) {
 		return
 	}
 	if _, err := s.DB.Exec(
-		"INSERT OR REPLACE INTO ai_pricing_catalog_state"+
+		"INSERT INTO ai_pricing_catalog_state"+
 			"(id, source_url, etag, last_modified, fetched_at, checked_at, status, error, row_count) "+
 			"VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?)",
 		state.SourceURL, state.ETag, state.LastModified, state.FetchedAt, state.CheckedAt,

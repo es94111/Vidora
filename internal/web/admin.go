@@ -18,6 +18,8 @@ import (
 	"github.com/es94111/vidora/internal/alerts"
 	"github.com/es94111/vidora/internal/auth"
 	"github.com/es94111/vidora/internal/costs"
+	"github.com/es94111/vidora/internal/db"
+
 	"github.com/es94111/vidora/internal/share"
 	"github.com/es94111/vidora/internal/store"
 )
@@ -32,10 +34,11 @@ const (
 	adminBodyMessage    = "後台要求格式不正確。"
 	adminJSONMessage    = "後台修改操作只接受 application/json。"
 
-	adminActivityMessage = "只有完整管理員可以檢視使用者活動紀錄。"
-	adminUploadMessage   = "上傳備份檔必須是二進位檔案 (application/octet-stream)。"
-	adminAudioMessage    = "音訊樣本必須以 application/octet-stream 上傳。"
-	adminNotReadyMessage = "管理資料庫尚未就緒。"
+	adminActivityMessage      = "只有完整管理員可以檢視使用者活動紀錄。"
+	adminUploadMessage        = "上傳備份檔必須是二進位檔案 (application/octet-stream)。"
+	adminCoolifyBackupMessage = "PostgreSQL 請在 Coolify 專案的 Backups 管理資料庫與影片資料卷備份。舊 .vdb 可還原到獨立的 SQLite 環境。"
+	adminAudioMessage         = "音訊樣本必須以 application/octet-stream 上傳。"
+	adminNotReadyMessage      = "管理資料庫尚未就緒。"
 
 	// activityPageSize is the page ceiling for the record views; the CSV
 	// exports raise it to 10000 themselves.
@@ -148,6 +151,15 @@ func (s *Server) adminAPI(w http.ResponseWriter, r *http.Request) {
 	if capability == "" {
 		s.writeError(w, http.StatusNotFound, adminPathMessage)
 		return
+	}
+
+	if s.db != nil && db.IsPostgres(s.db) {
+		backup := suffix == "backups" || strings.HasPrefix(suffix, "backups/")
+		drive := suffix == "gdrive" || strings.HasPrefix(suffix, "gdrive/")
+		if (backup || drive) && !(r.Method == http.MethodGet && suffix == "backups") {
+			s.writeError(w, http.StatusConflict, adminCoolifyBackupMessage)
+			return
+		}
 	}
 
 	query := map[string]string{}
@@ -419,6 +431,10 @@ func (s *Server) adminGet(r *http.Request, suffix string, query map[string]strin
 		record, err := recordMap(result)
 		if err != nil {
 			return 0, nil, err
+		}
+		if s.db != nil && db.IsPostgres(s.db) {
+			record["managed_by"] = "coolify"
+			record["running"] = false
 		}
 		return http.StatusOK, access.RedactRecords(record, suffix, actor), nil
 	case "users":

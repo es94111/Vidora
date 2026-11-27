@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+
+	"github.com/es94111/vidora/internal/db"
 )
 
 // JobStage identifies the two independently scheduled media stages.
@@ -47,17 +49,19 @@ const jobStageReady = `NOT EXISTS (
 // joins its queue after the worker confirms the model and source are ready.
 const seedQueuedStages = `INSERT INTO job_stage_queue(stage, job_id)
 	SELECT 'transcribe', id FROM processing_jobs
-	WHERE status = 'queued' AND NOT COALESCE(json_extract(checkpoint_json, '$.transcribe'), 0)
+	WHERE status = 'queued' AND COALESCE(CAST(json_extract(checkpoint_json, '$.transcribe') AS INTEGER), 0) = 0
 	AND NOT EXISTS (SELECT 1 FROM job_stage_queue WHERE job_id = processing_jobs.id)
 	AND (kind = 'transcribe' OR (kind = 'pipeline' AND auto_process = 1 AND (
 		TRIM(COALESCE(json_extract(params_json, '$.source_url'), '')) = ''
-		OR COALESCE(json_extract(checkpoint_json, '$.download'), 0))))
-	%s ORDER BY created_at, rowid`
+		OR COALESCE(CAST(json_extract(checkpoint_json, '$.download') AS INTEGER), 0) <> 0)))
+	%s ORDER BY created_at, %s ON CONFLICT (job_id) DO NOTHING`
 
-func stageSeedSQL(filter string) string { return fmt.Sprintf(seedQueuedStages, filter) }
+func (s *Store) stageSeedSQL(filter string) string {
+	return fmt.Sprintf(seedQueuedStages, filter, db.Ordinal(s.db))
+}
 
 func (s *Store) AdoptQueuedJobStages(ctx context.Context) error {
-	_, err := s.db.ExecContext(ctx, stageSeedSQL(""))
+	_, err := s.db.ExecContext(ctx, s.stageSeedSQL(""))
 	return err
 }
 
@@ -137,19 +141,12 @@ func (s *Store) EnqueueSyncTranscription(ctx context.Context, videoID string) (i
 		if _, err := tx.ExecContext(ctx, "DELETE FROM job_stage_queue WHERE sync_expires_at < ?", now); err != nil {
 			return err
 		}
-		inserted, err := tx.ExecContext(ctx, `INSERT INTO job_stage_queue(stage, sync_video_id, sync_expires_at)
+		var err error
+		position, err = db.InsertID(ctx, s.db, tx, "position", `INSERT INTO job_stage_queue(stage, sync_video_id, sync_expires_at)
 			SELECT 'transcribe', ?, ? WHERE NOT EXISTS (
 				SELECT 1 FROM processing_jobs WHERE video_id = ? AND status IN ('queued', 'running')
 			) AND NOT EXISTS (SELECT 1 FROM job_stage_queue WHERE sync_video_id = ?)`,
 			videoID, s.LeaseExpiry(LeaseSeconds), videoID, videoID)
-		if err != nil {
-			return err
-		}
-		count, err := inserted.RowsAffected()
-		if err != nil || count == 0 {
-			return err
-		}
-		position, err = inserted.LastInsertId()
 		return err
 	})
 	return position, err

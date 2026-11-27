@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	"github.com/es94111/vidora/internal/db"
 )
 
 // Video reads and the library filter, mirrored from vidora/store.py.
@@ -60,7 +62,7 @@ func FilterTags(values []string) ([]string, error) {
 }
 
 // libraryFilters builds the shared WHERE clause and its arguments.
-func libraryFilters(query LibraryQuery) (string, []any, error) {
+func (s *Store) libraryFilters(query LibraryQuery) (string, []any, error) {
 	clauses := make([]string, 0, 5)
 	args := make([]any, 0, 8)
 	if query.Owner != nil {
@@ -83,10 +85,10 @@ func libraryFilters(query LibraryQuery) (string, []any, error) {
 	if search != "" {
 		escaped := strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(search)
 		pattern := "%" + escaped + "%"
-		clauses = append(clauses, "(v.title LIKE ? ESCAPE '\\' "+
-			"OR COALESCE(v.translated_title, '') LIKE ? ESCAPE '\\' "+
-			"OR COALESCE(v.filename, '') LIKE ? ESCAPE '\\' "+
-			"OR COALESCE(v.source_url, '') LIKE ? ESCAPE '\\')")
+		clauses = append(clauses, "("+db.LikeText(s.db, "v.title")+
+			" OR "+db.LikeText(s.db, "COALESCE(v.translated_title, '')")+
+			" OR "+db.LikeText(s.db, "COALESCE(v.filename, '')")+
+			" OR "+db.LikeText(s.db, "COALESCE(v.source_url, '')")+")")
 		args = append(args, pattern, pattern, pattern, pattern)
 	}
 	wanted, err := FilterTags(query.Tags)
@@ -101,19 +103,20 @@ func libraryFilters(query LibraryQuery) (string, []any, error) {
 		if mode != "and" && mode != "or" {
 			return "", nil, validationf("標籤篩選模式不正確。")
 		}
+		foldedTag := db.LowerASCII(s.db, "?")
+		tagTable := "EXISTS (SELECT 1 FROM json_each(v.tags_json) jt WHERE " + db.LowerASCII(s.db, "jt.value")
 		placeholders := make([]string, 0, len(wanted))
 		for _, tag := range wanted {
-			placeholders = append(placeholders, "lower(?)")
+			placeholders = append(placeholders, foldedTag)
 			args = append(args, tag)
 		}
 		var test string
 		if mode == "or" {
-			test = "EXISTS (SELECT 1 FROM json_each(v.tags_json) jt WHERE lower(jt.value) IN (" +
-				strings.Join(placeholders, ", ") + "))"
+			test = tagTable + " IN (" + strings.Join(placeholders, ", ") + "))"
 		} else {
 			tests := make([]string, 0, len(wanted))
 			for range wanted {
-				tests = append(tests, "EXISTS (SELECT 1 FROM json_each(v.tags_json) jt WHERE lower(jt.value) = lower(?))")
+				tests = append(tests, tagTable+" = "+foldedTag+")")
 			}
 			test = strings.Join(tests, " AND ")
 		}
@@ -142,6 +145,9 @@ func rowMap(rows *sql.Rows) (map[string]any, error) {
 	}
 	row := make(map[string]any, len(columns))
 	for index, name := range columns {
+		if name == "vidora_ordinal" {
+			continue
+		}
 		value := values[index]
 		if raw, ok := value.([]byte); ok {
 			value = string(raw)
@@ -282,7 +288,7 @@ func toInt(value any) int64 {
 
 // CountVideos counts the videos a filter selects.
 func (s *Store) CountVideos(ctx context.Context, query LibraryQuery) (int, error) {
-	where, args, err := libraryFilters(query)
+	where, args, err := s.libraryFilters(query)
 	if err != nil {
 		return 0, err
 	}
@@ -303,11 +309,11 @@ func (s *Store) CountVideos(ctx context.Context, query LibraryQuery) (int, error
 // list keeps the recent/favourite order, because those are two different
 // questions and one order cannot answer both.
 func (s *Store) ListVideos(ctx context.Context, query LibraryQuery) ([]map[string]any, error) {
-	where, args, err := libraryFilters(query)
+	where, args, err := s.libraryFilters(query)
 	if err != nil {
 		return nil, err
 	}
-	order := "v.favorite DESC, v.last_played_ms DESC, v.created_at DESC, v.rowid DESC"
+	order := "v.favorite DESC, v.last_played_ms DESC, v.created_at DESC, v." + db.Ordinal(s.db) + " DESC"
 	if query.FolderID != nil {
 		order = "v.folder_position ASC, v.created_at ASC, v.id ASC"
 	}

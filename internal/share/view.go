@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/es94111/vidora/internal/db"
 	"github.com/es94111/vidora/internal/store"
 )
 
@@ -152,22 +153,22 @@ func (s *Service) OpenView(ctx context.Context, token string, payload map[string
 		}
 		if _, err := tx.ExecContext(ctx,
 			"INSERT INTO share_daily_views(share_id, day, views) VALUES (?, ?, 1) "+
-				"ON CONFLICT(share_id, day) DO UPDATE SET views = views + 1", live.ID, dayKey(now)); err != nil {
+				"ON CONFLICT(share_id, day) DO UPDATE SET views = share_daily_views.views + 1", live.ID, dayKey(now)); err != nil {
 			return err
 		}
 		// Retain the audit window the owner UI promises, and nothing older.
 		// 讀取熱路徑上的 sweep 一律分批（第 7 輪爆炸 #2）：單一巨量 DELETE 會
 		// 長時間佔住唯一連線。
 		for _, sweep := range []struct {
-			table, condition string
-			args             []any
+			table, key, condition string
+			args                  []any
 		}{
-			{"share_views", "created_at < ? AND expires_at <= ?", []any{now - int64(HistoryDays)*86400, now}},
-			{"share_daily_views", "day < ?", []any{dayKey(now - int64(HistoryDays-1)*86400)}},
+			{"share_views", "session_hash", "created_at < ? AND expires_at <= ?", []any{now - int64(HistoryDays)*86400, now}},
+			{"share_daily_views", "share_id, day", "day < ?", []any{dayKey(now - int64(HistoryDays-1)*86400)}},
 		} {
 			for {
 				outcome, err := tx.ExecContext(ctx,
-					"DELETE FROM "+sweep.table+" WHERE rowid IN (SELECT rowid FROM "+sweep.table+" WHERE "+sweep.condition+" LIMIT 2000)",
+					db.DeleteBatchSQL(sweep.table, sweep.key, sweep.condition, "2000"),
 					sweep.args...)
 				if err != nil {
 					return err
@@ -524,7 +525,7 @@ func (s *Service) limits(ctx context.Context, entries []rateEntry) error {
 		for index := range entries {
 			if _, err := tx.ExecContext(ctx,
 				"INSERT INTO share_rate_limits(key_hash, count, expires_at) VALUES (?, 1, ?) "+
-					"ON CONFLICT(key_hash) DO UPDATE SET count = count + 1", keys[index], expiries[index]); err != nil {
+					"ON CONFLICT(key_hash) DO UPDATE SET count = share_rate_limits.count + 1", keys[index], expiries[index]); err != nil {
 				return err
 			}
 		}

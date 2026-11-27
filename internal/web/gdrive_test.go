@@ -235,6 +235,7 @@ func TestGDriveRoutesRequireStaff(t *testing.T) {
 }
 
 func TestGDriveConnectCallbackAndDisconnect(t *testing.T) {
+	t.Setenv("VIDORA_TEST_POSTGRES_URL", "") // .vdb and Drive backup workflows are SQLite-only.
 	stub := newGoogleStub(t)
 	server, manager, _ := adminTestServerWith(t, gdriveOptions(stub, time.Now))
 	cookie := signedIn(t, manager, adminTestStaff)
@@ -297,6 +298,7 @@ func TestGDriveConnectCallbackAndDisconnect(t *testing.T) {
 }
 
 func TestGDriveSyncCopiesLocalOriginalsAndSubtitles(t *testing.T) {
+	t.Setenv("VIDORA_TEST_POSTGRES_URL", "") // .vdb and Drive backup workflows are SQLite-only.
 	stub := newGoogleStub(t)
 	server, manager, _ := adminTestServerWith(t, gdriveOptions(stub, time.Now))
 	cookie := signedIn(t, manager, adminTestStaff)
@@ -425,6 +427,7 @@ func TestGDriveSyncCopiesLocalOriginalsAndSubtitles(t *testing.T) {
 // Now the run stops once with one clear error, the status asks for 重新授權 and
 // another sync is refused with one message until the grant is refreshed.
 func TestGDriveGrantDeathStopsSyncOnceAndRequestsReauth(t *testing.T) {
+	t.Setenv("VIDORA_TEST_POSTGRES_URL", "") // .vdb and Drive backup workflows are SQLite-only.
 	stub := newGoogleStub(t)
 	server, manager, _ := adminTestServerWith(t, gdriveOptions(stub, time.Now))
 	cookie := signedIn(t, manager, adminTestStaff)

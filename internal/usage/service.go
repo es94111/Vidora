@@ -252,7 +252,7 @@ func (s *Service) charge(ctx context.Context, tx *sql.Tx, c *Context, provider P
 	if chargeQuestion && !c.Anonymous {
 		if _, err := tx.ExecContext(ctx,
 			"INSERT INTO ai_monthly_usage(owner, month, requests) VALUES (?, ?, 1) "+
-				"ON CONFLICT(owner, month) DO UPDATE SET requests = requests + 1", c.Owner, month); err != nil {
+				"ON CONFLICT(owner, month) DO UPDATE SET requests = ai_monthly_usage.requests + 1", c.Owner, month); err != nil {
 			return err
 		}
 	}

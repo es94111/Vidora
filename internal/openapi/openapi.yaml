@@ -769,7 +769,7 @@ paths:
     get:
       operationId: adminListBackups
       summary: 備份清單
-      description: 列出備份。
+      description: 列出備份。PostgreSQL 回應帶有 managed_by 為 coolify，備份及還原操作由 Coolify 管理。
       tags: [admin]
       x-vidora-auth-level: admin
       security: [{ sessionCookie: [] }]

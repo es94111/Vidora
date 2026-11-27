@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"strings"
+
+	"github.com/es94111/vidora/internal/db"
 )
 
 // PlaybackSource is one stored original that a playback copy may derive from.
@@ -19,7 +21,7 @@ type PlaybackSource struct {
 func (s *Store) PlaybackSources(ctx context.Context) ([]PlaybackSource, error) {
 	rows, err := s.db.QueryContext(ctx,
 		"SELECT id, media_key, COALESCE(current_source_version, 0), COALESCE(media_web_playable, 0) "+
-			"FROM videos WHERE COALESCE(media_key, '') <> '' ORDER BY created_at DESC, rowid DESC")
+			"FROM videos WHERE COALESCE(media_key, '') <> '' ORDER BY created_at DESC, "+db.Ordinal(s.db)+" DESC")
 	if err != nil {
 		return nil, err
 	}

@@ -1,0 +1,12 @@
+--- sqlite3.c
++++ sqlite3.c
+@@ -24053,3 +24053,3 @@
+   for(page = 1; page <= file_sz / ctx->page_sz; page++) {
+-    int offset = (page - 1) * ctx->page_sz;
++    i64 offset = (i64)(page - 1) * ctx->page_sz;
+     int payload_sz = ctx->page_sz - ctx->reserve_sz + ctx->iv_sz;
+@@ -24070,3 +24070,3 @@
+     if(sqlite3OsRead(fd, ctx->buffer, read_sz, offset) != SQLITE_OK) {
+-      result = sqlite3_mprintf("error reading %d bytes from file page %d at offset %d\n", read_sz, page, offset);
++      result = sqlite3_mprintf("error reading %d bytes from file page %d at offset %lld\n", read_sz, page, offset);
+       sqlite3VdbeAddOp4(v, OP_String8, 0, 1, 0, result, P4_DYNAMIC);

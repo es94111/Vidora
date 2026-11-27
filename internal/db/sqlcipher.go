@@ -14,6 +14,7 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 
@@ -105,7 +106,15 @@ func Open(ctx context.Context, path string, key []byte, options Options) (*sql.D
 	// never logged or wrapped into an error.
 	params := url.Values{}
 	params.Set("_pragma_key", `x'`+hex.EncodeToString(key)+`'`)
-	handle, err := sql.Open(driverName, path+"?"+params.Encode())
+	absolutePath, err := filepath.Abs(path)
+	if err != nil {
+		return nil, ErrUnavailable
+	}
+	if options.ReadOnly {
+		params.Set("mode", "ro")
+	}
+	dsn := url.URL{Scheme: "file", Path: filepath.ToSlash(absolutePath), RawQuery: params.Encode()}
+	handle, err := sql.Open(driverName, dsn.String())
 	if err != nil {
 		return nil, ErrUnavailable
 	}

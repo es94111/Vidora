@@ -18,8 +18,8 @@ import (
 
 	"github.com/es94111/vidora/internal/admin"
 	"github.com/es94111/vidora/internal/db"
+
 	"github.com/es94111/vidora/internal/store"
-	sqlite3 "github.com/mutecomm/go-sqlcipher/v4"
 )
 
 // errMediaChanged retries a build whose media files moved while it ran.
@@ -53,51 +53,7 @@ func (s *Service) settings(ctx context.Context) (Settings, error) {
 // snapshot copies the live database into target through SQLite's online backup
 // API, so readers keep working and the copy is transactionally consistent.
 func (s *Service) snapshot(ctx context.Context, target string) error {
-	destination, err := db.Open(ctx, target, s.Key, db.Options{})
-	if err != nil {
-		return err
-	}
-	defer destination.Close()
-	// The backup source is a dedicated read-only connection: holding the app's
-	// single serialized connection for the whole copy would stall every API
-	// request until the copy finishes (審查 B2). A read-only handle cannot
-	// write, so the single-writer check-and-write contract stays intact.
-	reader, err := db.Open(ctx, s.Config.DatabasePath(), s.Key, db.Options{ReadOnly: true})
-	if err != nil {
-		return err
-	}
-	defer reader.Close()
-	source, err := reader.Conn(ctx)
-	if err != nil {
-		return err
-	}
-	defer source.Close()
-	sink, err := destination.Conn(ctx)
-	if err != nil {
-		return err
-	}
-	defer sink.Close()
-	return source.Raw(func(sourceRaw any) error {
-		sourceConn, ok := sourceRaw.(*sqlite3.SQLiteConn)
-		if !ok {
-			return errors.New("unexpected sqlite source connection")
-		}
-		return sink.Raw(func(sinkRaw any) error {
-			sinkConn, ok := sinkRaw.(*sqlite3.SQLiteConn)
-			if !ok {
-				return errors.New("unexpected sqlite destination connection")
-			}
-			backup, err := sinkConn.Backup("main", sourceConn, "main")
-			if err != nil {
-				return err
-			}
-			if _, err := backup.Step(-1); err != nil {
-				backup.Finish()
-				return err
-			}
-			return backup.Finish()
-		})
-	})
+	return db.Snapshot(ctx, s.Config.DatabasePath(), target, s.Key)
 }
 
 func jsonQuote(value string) string {

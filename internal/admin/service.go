@@ -14,6 +14,7 @@ import (
 
 	"github.com/es94111/vidora/internal/access"
 	"github.com/es94111/vidora/internal/account"
+	"github.com/es94111/vidora/internal/db"
 	"github.com/es94111/vidora/internal/limits"
 	"github.com/es94111/vidora/internal/store"
 	"github.com/es94111/vidora/internal/textlayout"
@@ -75,10 +76,8 @@ func (s *Service) IsAdmin(email string) bool {
 // available mirrors admin._available: the admin_users table exists once the
 // database has been migrated.
 func (s *Service) available(ctx context.Context) bool {
-	var name string
-	err := s.Store.DB().QueryRowContext(ctx,
-		"SELECT name FROM sqlite_master WHERE name = 'admin_users'").Scan(&name)
-	return err == nil
+	present, err := db.TableExists(ctx, s.Store.DB(), "admin_users")
+	return err == nil && present
 }
 
 // AccountAllowed mirrors admin.account_allowed.
@@ -217,7 +216,8 @@ func (s *Service) ListUsers(ctx context.Context, query map[string]string) (map[s
 	clauses := []string{}
 	args := []any{}
 	if needle := query["q"]; needle != "" {
-		clauses = append(clauses, "(u.email LIKE ? ESCAPE '\\' OR u.display_name LIKE ? ESCAPE '\\')")
+		handle := s.Store.DB()
+		clauses = append(clauses, "("+db.LikeText(handle, "u.email")+" OR "+db.LikeText(handle, "u.display_name")+")")
 		args = append(args, Like(needle), Like(needle))
 	}
 	membership := query["membership_role"]

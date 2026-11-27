@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/es94111/vidora/internal/admin"
+	"github.com/es94111/vidora/internal/db"
 )
 
 // schema mirrors pricing_catalog.install_schema statement for statement: the
@@ -99,9 +100,12 @@ func (s *Service) RowCount(ctx context.Context) (int, error) {
 
 func (s *Service) saveState(ctx context.Context, exec execer, url string, now string, state State) error {
 	_, err := exec.ExecContext(ctx,
-		"INSERT OR REPLACE INTO ai_pricing_catalog_state"+
+		"INSERT INTO ai_pricing_catalog_state"+
 			"(id, source_url, etag, last_modified, fetched_at, checked_at, status, error, row_count) "+
-			"VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?)",
+			"VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET "+
+			"source_url=excluded.source_url, etag=excluded.etag, last_modified=excluded.last_modified, "+
+			"fetched_at=excluded.fetched_at, checked_at=excluded.checked_at, status=excluded.status, "+
+			"error=excluded.error, row_count=excluded.row_count",
 		url, state.ETag, state.LastModified, state.FetchedAt, now, state.Status, state.Error, state.RowCount)
 	return err
 }
@@ -431,7 +435,8 @@ func (s *Service) ListCatalog(ctx context.Context, filters map[string]any) (map[
 		if len([]rune(search)) > 160 || controlRe.MatchString(search) {
 			return nil, admin.New(400, "q 格式不正確。")
 		}
-		where = append(where, `(model_key LIKE ? ESCAPE '\' OR model LIKE ? ESCAPE '\' OR deployment LIKE ? ESCAPE '\')`)
+		where = append(where, "("+db.LikeText(s.DB, "model_key")+" OR "+
+			db.LikeText(s.DB, "model")+" OR "+db.LikeText(s.DB, "deployment")+")")
 		pattern := "%" + strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(search) + "%"
 		args = append(args, pattern, pattern, pattern)
 	}
@@ -556,21 +561,21 @@ type Querier interface {
 }
 
 // Lookup resolves the price fallback for a model against a whole database.
-func Lookup(ctx context.Context, db *sql.DB, model string) (*Price, error) {
-	return LookupIn(ctx, db, model)
+func Lookup(ctx context.Context, handle *sql.DB, model string) (*Price, error) {
+	return LookupIn(ctx, handle, handle, model)
 }
 
 // LookupIn is Lookup over any querier, including an open transaction. An exact
 // key wins; a catalog written before namespaced IDs were normalized still
 // stores the vendor prefix, so a miss also matches the legacy key; a
 // reasoning-effort suffix is retried without it.
-func LookupIn(ctx context.Context, db Querier, model string) (*Price, error) {
+func LookupIn(ctx context.Context, handle *sql.DB, dbQuery Querier, model string) (*Price, error) {
 	key := ModelKey(model)
 	for {
 		if key == "" {
 			return nil, nil
 		}
-		row := db.QueryRowContext(ctx,
+		row := dbQuery.QueryRowContext(ctx,
 			"SELECT input_usd_per_million, output_usd_per_million FROM ai_pricing_catalog WHERE model_key=?",
 			key)
 		var price Price
@@ -579,9 +584,11 @@ func LookupIn(ctx context.Context, db Querier, model string) (*Price, error) {
 		} else if !errors.Is(err, sql.ErrNoRows) {
 			return nil, err
 		}
-		legacy, err := db.QueryContext(ctx,
+		// The legacy pattern treats backslashes literally.
+		pattern := "%-" + strings.ReplaceAll(key, "\\", "\\\\")
+		legacy, err := dbQuery.QueryContext(ctx,
 			"SELECT model, input_usd_per_million, output_usd_per_million FROM ai_pricing_catalog "+
-				"WHERE model_key LIKE ? ORDER BY length(model_key), model_key", "%-"+key)
+				"WHERE "+db.LikeText(handle, "model_key")+" ORDER BY length(model_key), model_key", pattern)
 		if err != nil {
 			return nil, err
 		}

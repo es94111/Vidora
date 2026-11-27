@@ -17,10 +17,10 @@ import (
 	"github.com/es94111/vidora/internal/activity"
 	"github.com/es94111/vidora/internal/admin"
 	"github.com/es94111/vidora/internal/auth"
-	"github.com/es94111/vidora/internal/db"
 	"github.com/es94111/vidora/internal/media"
 	"github.com/es94111/vidora/internal/share"
 	"github.com/es94111/vidora/internal/store"
+	"github.com/es94111/vidora/internal/testpg"
 	"github.com/es94111/vidora/internal/transport"
 )
 
@@ -73,7 +73,7 @@ func newShareServer(t *testing.T) *shareServer {
 		t.Fatalf("key: %v", err)
 	}
 	ctx := context.Background()
-	handle, err := db.Open(ctx, filepath.Join(data, "vidora.sqlite3"), key, db.Options{})
+	handle, err := testpg.OpenForParity(t, ctx, filepath.Join(data, "vidora.sqlite3"), key)
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}

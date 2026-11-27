@@ -14,8 +14,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/es94111/vidora/internal/db"
 	"github.com/es94111/vidora/internal/store"
+	"github.com/es94111/vidora/internal/testpg"
 )
 
 const fixtureSecret = "s3cret"
@@ -104,7 +104,7 @@ func goldenDB(t *testing.T) *sql.DB {
 		t.Fatalf("decode key: %v", err)
 	}
 	ctx := context.Background()
-	handle, err := db.Open(ctx, filepath.Join(t.TempDir(), "vidora.sqlite3"), key, db.Options{})
+	handle, err := testpg.OpenForParity(t, ctx, filepath.Join(t.TempDir(), "vidora.sqlite3"), key)
 	if err != nil {
 		t.Fatalf("open database: %v", err)
 	}

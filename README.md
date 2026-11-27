@@ -1,5 +1,8 @@
 # Vidora
 
+Vidora 支援加密 SQLite 與 PostgreSQL 19。Coolify 部署、SQLCipher 資料搬遷與備份方式請見 [PostgreSQL 19 部署與遷移](docs/migration/postgresql.md)。
+
+
 Vidora 是一個私密、以逐字稿為優先的影片學習工作區。v1 版本會為語音與匯入的字幕建立索引，讓學習者能檢視雙語字幕、搜尋逐字稿，並提出問題且連結回原影片時間。關鍵影格擷取、視覺分析與視覺檢索則保留至 v2。
 
 ## Vue 工作區工具
@@ -673,7 +676,9 @@ Microsoft Foundry 的 MAI 轉錄可作為轉錄供應商，依模型名稱與 Mi
 | `VIDORA_HOST` | `127.0.0.1` | HTTP 繫結位址 |
 | `VIDORA_PORT` | `8000` | HTTP 連接埠 |
 | `VIDORA_DATA_DIR` | `./data` | SQLCipher 資料庫與本機媒體目錄 |
-| `VIDORA_DATABASE_KEY` | 必填、無預設 | 64 個十六進位字元；資料庫與 .vdb 的外部金鑰，須分開安全保存 |
+| `VIDORA_DATABASE_DRIVER` | 選填，預設 `sqlite` | `sqlite` 或 `postgres` |
+| `VIDORA_DATABASE_URL` | PostgreSQL 必填 | 私有 PostgreSQL 連線 URL，部署時使用驗證主機名稱的 TLS |
+| `VIDORA_DATABASE_KEY` | SQLite 必填，無預設 | 64 個十六進位字元，用於 SQLCipher 與 .vdb，須分開安全保存 |
 | `VIDORA_MAX_UPLOAD_BYTES` | `2147483648` | 最大上傳大小（2 GB） |
 | `VIDORA_UPLOAD_CHUNK_BYTES` | `4194304` | 分塊上傳的區塊大小（4 MiB；範圍 1 MiB–64 MiB） |
 | `VIDORA_UPLOAD_SESSION_TTL_SECONDS` | `86400` | 未完成上傳工作階段的保留時間（60 秒–7 天） |
@@ -846,7 +851,7 @@ Microsoft Foundry 的 MAI 轉錄可作為轉錄供應商，依模型名稱與 Mi
 openssl rand -base64 32
 ```
 
-後台輸入的 API 金鑰以 AES-256-GCM 加密後存入 SQLite，每筆使用獨立 nonce 與識別碼驗證；API 只回傳遮罩與不可逆指紋，不能讀回明文。編輯留白保留原金鑰，輸入新值即可輪替；被服務引用的金鑰不能刪除。環境金鑰僅顯示已設定／未設定，不能由後台讀取、編輯或刪除。不設定 AI 憑證主金鑰 `VIDORA_KEY_ENCRYPTION_KEY` 仍可使用原有環境 AI 設定，但完整資料庫金鑰 `VIDORA_DATABASE_KEY` 永遠必填。
+後台輸入的 API 金鑰以 AES-256-GCM 加密後存入資料庫，每筆使用獨立 nonce 與識別碼驗證；API 只回傳遮罩與不可逆指紋，不能讀回明文。編輯留白保留原金鑰，輸入新值即可輪替；被服務引用的金鑰不能刪除。環境金鑰僅顯示已設定／未設定，不能由後台讀取、編輯或刪除。不設定 AI 憑證主金鑰 `VIDORA_KEY_ENCRYPTION_KEY` 仍可使用原有環境 AI 設定，SQLCipher 模式仍需提供 `VIDORA_DATABASE_KEY`。
 
 **主金鑰必須與資料庫分開安全保存及備份，不要提交至 Git。** 遺失或直接更換主金鑰會使既有儲存金鑰無法解密，需要重新輸入 API 金鑰；不能只還原 SQLite 就恢復服務。主金鑰不是登入工作階段密鑰，不要重用 `VIDORA_SESSION_SECRET`。
 

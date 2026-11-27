@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/es94111/vidora/internal/auth"
 	"github.com/es94111/vidora/internal/geoip"
@@ -50,8 +51,8 @@ func TestUserSessionsDescribeDevice(t *testing.T) {
 	// The auth clock is pinned in May 2026 while ListDevices compares expiry
 	// against the database's 'now'; stretch the row so it reads as live.
 	if _, err := handle.ExecContext(context.Background(),
-		"UPDATE user_sessions SET expires_at = strftime('%Y-%m-%d %H:%M:%S', 'now', '+1 day') "+
-			"WHERE email = ?", strings.ToLower(adminTestViewer)); err != nil {
+		"UPDATE user_sessions SET expires_at = ? WHERE email = ?",
+		store.FormatTimestamp(time.Now().Add(24*time.Hour)), strings.ToLower(adminTestViewer)); err != nil {
 		t.Fatalf("stretch session: %v", err)
 	}
 	recorder := adminRequest(t, server, http.MethodGet, "/api/user/sessions",

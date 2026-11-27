@@ -44,65 +44,13 @@ concurrency:
 jobs:
   scan:
     name: Build and scan image
-    runs-on: [self-hosted, macOS, ARM64]
+    runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      # credential helper 與 Docker 設定產生器（scripts/ci/docker-config-init.ts）都以
-      # TypeScript 提交，由 Node 內建型別剝離直接執行 .ts；固定 setup-node 26，
-      # 不依賴 runner 自行安裝的 node 版本。
-      - name: Set up Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: "26"
-
-      # QEMU、Buildx 與映像檔掃描都需要 Docker daemon；自架 runner 的 Docker Desktop 偶爾
-      # 沒有在執行，先確認 daemon 就緒（必要時啟動），避免到 Set up QEMU 才報連不上。
-      - name: Ensure Docker daemon is running
-        timeout-minutes: 5
-        run: ./scripts/ci/ensure-docker.sh
-
-      # Docker CLI 在 macOS 的預設憑證來源是登入鑰匙圈；由 launchd 啟動的 runner 沒有可互動的
-      # session，鑰匙圈一上鎖，任何 pull 都會失敗（keychain cannot be accessed because the
-      # current session does not allow user interaction）。因此改用 CI 專用的 DOCKER_CONFIG，
-      # 並把 scripts/ci/docker-credential-store.ts 連同以 docker-credential-osxkeychain 為名的
-      # 啟動 wrapper（sh 腳本，以 node 執行該 .ts）放進 PATH 前面：憑證改存該目錄下的 JSON 檔，
-      # pull 走匿名、login 寫檔，全程不碰鑰匙圈。
-      - name: Configure Docker client for CI
-        if: runner.os == 'macOS'
-        shell: bash
-        run: |
-          set -euo pipefail
-          host="$(docker context inspect --format '{{.Endpoints.docker.Host}}')"
-          if [[ "$host" != unix://* || ! -S "${host#unix://}" ]]; then
-            echo "::error::找不到可用的 Docker daemon socket（context host: ${host:-空白}）"
-            exit 1
-          fi
-          cfg="$RUNNER_TEMP/docker-ci"
-          bin="$cfg/bin"
-          mkdir -p "$bin"
-          plugins="$(docker info --format '{{json .ClientInfo.Plugins}}')"
-          node "$GITHUB_WORKSPACE/scripts/ci/docker-config-init.ts" "$plugins" > "$cfg/config.json"
-          install -m 0644 "$GITHUB_WORKSPACE/scripts/ci/docker-credential-store.ts" \
-            "$bin/docker-credential-store.ts"
-          {
-            printf '#!/bin/sh\n'
-            printf 'exec node "%s/docker-credential-store.ts" "$@"\n' "$bin"
-          } > "$bin/docker-credential-osxkeychain"
-          chmod 0755 "$bin/docker-credential-osxkeychain"
-          {
-            echo "DOCKER_CONFIG=$cfg"
-            echo "DOCKER_HOST=$host"
-          } >> "$GITHUB_ENV"
-          echo "$bin" >> "$GITHUB_PATH"
-
-      # 這台自架 runner 是 ARM64，掃描對象仍是 linux/amd64，因此需要 QEMU 模擬。
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -116,7 +64,7 @@ jobs:
           push: false
           tags: vidora:security-scan
           cache-from: type=gha,scope=container-security
-          cache-to: type=gha,mode=max,scope=container-security
+          cache-to: type=gha,mode=max,scope=container-security,timeout=3m,ignore-error=true
 
       - name: Scan image
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
