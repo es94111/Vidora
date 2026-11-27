@@ -96,11 +96,12 @@ WORKDIR /app
 # pip and setuptools are build-time only. yt-dlp does not use them at run time,
 # and pip's vendored copies carry open CVEs, so both are removed afterwards.
 # Disable retries while updating APT, then install its security-fixed package
-# versions. librsvg2-2 (an ffmpeg dependency) is named for the same reason: the
-# build takes the patched candidate at install time (CVE-2026-96889, fixed in
-# 2.54.7+dfsg-1~deb12u2) instead of whatever a cached layer carried.
+# versions, including librsvg2-2 (CVE-2026-96889) and the four preinstalled PAM
+# packages (CVE-2025-6020, fixed in 1.5.2-6+deb12u3).
 RUN apt-get -o Acquire::Retries=0 update \
-    && apt-get -o Acquire::Retries=0 install -y --no-install-recommends apt libapt-pkg6.0 librsvg2-2 ca-certificates ffmpeg python3 python3-venv \
+    && apt-get -o Acquire::Retries=0 install -y --no-install-recommends \
+        apt libapt-pkg6.0 librsvg2-2 libpam-modules libpam-modules-bin libpam-runtime libpam0g \
+        ca-certificates ffmpeg python3 python3-venv \
     && rm -rf /var/lib/apt/lists/* \
     && python3 -m venv /opt/yt-dlp \
     && /opt/yt-dlp/bin/pip install --no-cache-dir --upgrade pip \
