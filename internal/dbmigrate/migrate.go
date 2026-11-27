@@ -78,6 +78,8 @@ func transfer(ctx context.Context, snapshot *sql.DB, conn *pgx.Conn, inserting b
 		if err := finishCopy(ctx, source, target, tables); err != nil {
 			return Result{}, err
 		}
+	} else if err := verifyIdentities(ctx, source, target, tables); err != nil {
+		return Result{}, err
 	}
 	if err := target.Commit(ctx); err != nil {
 		return Result{}, db.PostgresError(err)
@@ -130,6 +132,9 @@ func transferTable(ctx context.Context, source *sql.Tx, target pgx.Tx, table tab
 	defer rows.rows.Close()
 	if inserting {
 		if _, err := target.CopyFrom(ctx, pgx.Identifier{table.name}, table.columnNames(), rows); err != nil {
+			if sourceErr := rows.Err(); sourceErr != nil {
+				return TableCheck{}, sourceErr
+			}
 			return TableCheck{}, db.PostgresError(err)
 		}
 	} else {
@@ -150,16 +155,43 @@ func finishCopy(ctx context.Context, source *sql.Tx, target pgx.Tx, tables []tab
 	if _, err := target.Exec(ctx, "SET CONSTRAINTS ALL IMMEDIATE"); err != nil {
 		return db.PostgresError(err)
 	}
+	if err := visitIdentities(ctx, source, target, tables, func(table table, col column, minimum int64) error {
+		// The first nextval after setval(..., false) returns minimum itself.
+		_, err := target.Exec(ctx, "SELECT setval(pg_get_serial_sequence($1, $2), $3, false)",
+			table.name, col.name, minimum)
+		return db.PostgresError(err)
+	}); err != nil {
+		return err
+	}
 	for _, table := range tables {
-		for _, col := range table.columns {
-			if col.identity {
-				if err := resetIdentity(ctx, source, target, table, col); err != nil {
-					return fmt.Errorf("reset identity of %s.%s: %w", table.name, col.name, err)
-				}
-			}
-		}
 		if _, err := target.Exec(ctx, "ALTER TABLE "+identifier(table.name)+" ENABLE TRIGGER USER"); err != nil {
 			return db.PostgresError(err)
+		}
+	}
+	return nil
+}
+
+func verifyIdentities(ctx context.Context, source *sql.Tx, target pgx.Tx, tables []table) error {
+	return visitIdentities(ctx, source, target, tables, func(table table, col column, minimum int64) error {
+		return verifyIdentity(ctx, target, table, col, minimum)
+	})
+}
+
+func visitIdentities(ctx context.Context, source *sql.Tx, target pgx.Tx, tables []table,
+	visit func(table, column, int64) error,
+) error {
+	for _, table := range tables {
+		for _, col := range table.columns {
+			if !col.identity {
+				continue
+			}
+			minimum, err := minimumNextIdentity(ctx, source, target, table, col)
+			if err != nil {
+				return err
+			}
+			if err := visit(table, col, minimum); err != nil {
+				return fmt.Errorf("%s.%s: %w", table.name, col.name, err)
+			}
 		}
 	}
 	return nil

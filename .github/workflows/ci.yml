@@ -96,7 +96,7 @@ jobs:
         run: go mod vendor && scripts/patch-sqlcipher.sh
       - name: Exercise both database engines and the import
         env:
-          VIDORA_TEST_POSTGRES_URL: postgres://postgres:vidora-ci-local@127.0.0.1:${{ job.services.postgres.ports[5432] }}/postgres?sslmode=disable
+          VIDORA_TEST_POSTGRES_URL: postgres://postgres:vidora-ci-local@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/postgres?sslmode=disable
           VIDORA_TEST_LARGE_SQLITE: "1"
         run: >
           go test -tags 'sqlite_fts5 sqlite_json1' -count=1 -timeout 600s -p 4

@@ -64,3 +64,12 @@ func sqliteInsertedID(result sql.Result, err error) (int64, error) {
 	}
 	return result.LastInsertId()
 }
+
+// OpaqueText binds free-form text to SQLite TEXT or PostgreSQL BYTEA. The
+// latter stores arbitrary bytes, including NUL, for fields queried by key.
+func OpaqueText(handle *sql.DB, text string) any {
+	if IsPostgres(handle) {
+		return []byte(text)
+	}
+	return text
+}

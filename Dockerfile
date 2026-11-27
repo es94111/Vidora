@@ -12,7 +12,7 @@ FROM denoland/deno:bin-${DENO_VERSION} AS deno
 # both bundles and the publish step (legacy tsc + vite build → static/vue/):
 # the COPY below then carries static/*.js and static/vue/ (shells, hashed
 # chunks, manifest) into the runtime together. The runtime needs no Node.
-FROM node:${NODE_VERSION}-bookworm-slim AS frontend
+FROM --platform=$BUILDPLATFORM node:${NODE_VERSION}-bookworm-slim AS frontend
 
 WORKDIR /src
 
@@ -28,7 +28,7 @@ RUN cd frontend \
     && npm run typecheck \
     && npm run build
 
-FROM golang:${GO_VERSION}-bookworm AS backend
+FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-bookworm AS backend
 
 WORKDIR /src
 
@@ -44,18 +44,28 @@ COPY scripts/patches/sqlcipher-64bit-offset.patch ./scripts/patches/
 
 RUN go mod vendor && /bin/sh scripts/patch-sqlcipher.sh
 
-RUN go build -trimpath -tags 'sqlite_fts5 sqlite_json1' \
-        -ldflags '-s -w' -o /out/vidora ./cmd/vidora \
-    && go build -trimpath -tags 'sqlite_fts5 sqlite_json1' \
-        -ldflags '-s -w' -o /out/vidora-ciphercheck ./cmd/vidora-ciphercheck \
-    && go build -trimpath -tags 'sqlite_fts5 sqlite_json1' \
-        -ldflags '-s -w' -o /out/vidora-updater ./cmd/vidora-updater \
-    && go build -trimpath -tags 'sqlite_fts5 sqlite_json1' \
-        -ldflags '-s -w' -o /out/vidora-archive ./cmd/vidora-archive \
-    && go build -trimpath -tags 'sqlite_fts5 sqlite_json1' \
-        -ldflags '-s -w' -o /out/vidora-db-migrate ./cmd/vidora-db-migrate \
-    && go build -trimpath -tags 'sqlite_fts5 sqlite_json1' \
-        -ldflags '-s -w' -o /out/vidora-mcp ./cmd/vidora-mcp
+# Vidora links SQLCipher through CGO. Cross-compile on the builder's
+# architecture to keep Go, GCC and Node out of QEMU during release builds.
+ARG BUILDARCH
+ARG TARGETOS
+ARG TARGETARCH
+RUN set -eu; \
+    if [ "$BUILDARCH" != "$TARGETARCH" ]; then \
+        case "$TARGETARCH" in \
+            amd64) triple=x86_64-linux-gnu ;; \
+            arm64) triple=aarch64-linux-gnu ;; \
+            *) echo "Unsupported cross-build architecture: $TARGETARCH" >&2; exit 1 ;; \
+        esac; \
+        apt-get update; \
+        apt-get install -y --no-install-recommends "gcc-$triple" "libc6-dev-$TARGETARCH-cross"; \
+        rm -rf /var/lib/apt/lists/*; \
+        export CC="$triple-gcc"; \
+    fi; \
+    export GOOS="$TARGETOS" GOARCH="$TARGETARCH"; \
+    for binary in vidora vidora-ciphercheck vidora-updater vidora-archive vidora-db-migrate vidora-mcp; do \
+        go build -p 2 -trimpath -tags 'sqlite_fts5 sqlite_json1' \
+            -ldflags '-s -w' -o "/out/$binary" "./cmd/$binary"; \
+    done
 
 FROM debian:bookworm-slim
 
@@ -110,7 +120,7 @@ COPY --from=frontend --chown=vidora:vidora /src/static ./static
 
 USER vidora
 
-# Executed natively for each target platform, without application data or keys.
+# Exercise the binaries on the target platform without application data or keys.
 RUN VIDORA_DATABASE_KEY="$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')" \
     vidora-ciphercheck selfcheck
 HEALTHCHECK --interval=5s --timeout=5s --start-period=10s --retries=3 \

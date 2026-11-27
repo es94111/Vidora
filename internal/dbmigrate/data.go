@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"hash"
 	"math"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/es94111/vidora/internal/db"
@@ -71,6 +72,7 @@ type sqliteCopy struct {
 	values      []any
 	pointers    []any
 	fingerprint *fingerprint
+	err         error
 }
 
 func openSQLiteCopy(ctx context.Context, source *sql.Tx, table table) (*sqliteCopy, error) {
@@ -89,9 +91,16 @@ func openSQLiteCopy(ctx context.Context, source *sql.Tx, table table) (*sqliteCo
 }
 
 func (s *sqliteCopy) Next() bool { return s.rows.Next() }
-func (s *sqliteCopy) Err() error { return s.rows.Err() }
+func (s *sqliteCopy) Err() error {
+	if s.err != nil {
+		return s.err
+	}
+	return s.rows.Err()
+}
 
-func (s *sqliteCopy) Values() ([]any, error) {
+func (s *sqliteCopy) Values() (values []any, err error) {
+	// COPY may report the server's cancellation instead of the source error.
+	defer func() { s.err = err }()
 	if err := s.rows.Scan(s.pointers...); err != nil {
 		return nil, fmt.Errorf("failed to read row in %s", s.table.name)
 	}
@@ -126,10 +135,14 @@ func normalizeValue(kind string, value any) (any, bool) {
 		}
 	case "text":
 		value, ok := value.(string)
-		return value, ok && utf8.ValidString(value)
+		return value, ok && utf8.ValidString(value) && !strings.ContainsRune(value, 0)
 	case "bytea":
-		value, ok := value.([]byte)
-		return value, ok
+		switch value := value.(type) {
+		case []byte:
+			return value, true
+		case string: // SQLCipher stores free-form text in TEXT columns.
+			return []byte(value), true
+		}
 	}
 	return nil, false
 }
@@ -159,26 +172,61 @@ func verifyPostgresTable(ctx context.Context, target pgx.Tx, table table, want T
 	return nil
 }
 
-func resetIdentity(ctx context.Context, source *sql.Tx, target pgx.Tx, table table, col column) error {
+func minimumNextIdentity(ctx context.Context, source *sql.Tx, target pgx.Tx, table table, col column) (int64, error) {
 	var value int64
 	query := "SELECT COALESCE(MAX(" + identifier(col.name) + "), 0) FROM " + identifier(table.name)
 	if err := target.QueryRow(ctx, query).Scan(&value); err != nil {
-		return db.PostgresError(err)
+		return 0, db.PostgresError(err)
 	}
 	var historic int64
 	if col.name != ordinal {
 		query := "SELECT seq FROM sqlite_sequence WHERE name = ?"
 		err := source.QueryRowContext(ctx, query, table.name).Scan(&historic)
 		if err != nil && err != sql.ErrNoRows {
-			return fmt.Errorf("could not read SQLite sequence for %s", table.name)
+			return 0, fmt.Errorf("could not read SQLite sequence for %s", table.name)
 		}
 	}
 	value = max(value, historic, 0)
 	if value == math.MaxInt64 {
-		return fmt.Errorf("sequence exhausted for %s.%s", table.name, col.name)
+		return 0, fmt.Errorf("sequence exhausted for %s.%s", table.name, col.name)
 	}
-	// The third setval argument is false so the next allocation gets value+1.
-	_, err := target.Exec(ctx, "SELECT setval(pg_get_serial_sequence($1, $2), $3, false)",
-		table.name, col.name, value+1)
-	return db.PostgresError(err)
+	return value + 1, nil
+}
+
+func verifyIdentity(ctx context.Context, target pgx.Tx, table table, col column, minimum int64) error {
+	var schema, name string
+	var increment, maximum int64
+	var cycle bool
+	err := target.QueryRow(ctx, `
+		SELECT n.nspname, c.relname, s.seqincrement, s.seqmax, s.seqcycle
+		FROM pg_catalog.pg_class c
+		JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+		JOIN pg_catalog.pg_sequence s ON s.seqrelid = c.oid
+		WHERE c.oid = pg_get_serial_sequence($1, $2)::regclass`, table.name, col.name).
+		Scan(&schema, &name, &increment, &maximum, &cycle)
+	if err != nil {
+		return fmt.Errorf("could not inspect PostgreSQL identity sequence")
+	}
+	if increment != 1 || maximum < minimum || cycle {
+		return fmt.Errorf("invalid PostgreSQL identity sequence settings")
+	}
+
+	var last int64
+	var called bool
+	query := "SELECT last_value, is_called FROM " + pgx.Identifier{schema, name}.Sanitize()
+	if err := target.QueryRow(ctx, query).Scan(&last, &called); err != nil {
+		return db.PostgresError(err)
+	}
+	// setval(..., false) returns the stored number on the next call.
+	// A larger next value is valid because nextval can advance outside a commit.
+	if called {
+		if last == maximum {
+			return fmt.Errorf("PostgreSQL identity sequence exhausted")
+		}
+		last++
+	}
+	if last < minimum {
+		return fmt.Errorf("PostgreSQL identity next value %d is below the required %d", last, minimum)
+	}
+	return nil
 }

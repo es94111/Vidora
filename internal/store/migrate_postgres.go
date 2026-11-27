@@ -14,6 +14,10 @@ import (
 //go:embed migrations.postgres.json
 var postgresMigrationsJSON []byte
 
+// PostgreSQL was first released with schema v59. The preceding steps only
+// build a fresh schema and include operations that can discard existing data.
+const firstPostgresSchemaVersion = 59
+
 func loadPostgresManifest() (*Manifest, error) {
 	var manifest Manifest
 	if err := json.Unmarshal(postgresMigrationsJSON, &manifest); err != nil {
@@ -59,55 +63,69 @@ func applyPostgres(ctx context.Context, handle *sql.DB) ([]int, error) {
 	}
 	var applied []int
 	for {
-		version, err := applyNextPostgresStep(ctx, handle, manifest)
-		if err != nil || version == 0 {
+		versions, err := applyNextPostgresSteps(ctx, handle, manifest)
+		if err != nil || len(versions) == 0 {
 			return applied, err
 		}
-		applied = append(applied, version)
+		applied = append(applied, versions...)
 	}
 }
 
-func applyNextPostgresStep(ctx context.Context, handle *sql.DB, manifest *Manifest) (int, error) {
+func applyNextPostgresSteps(ctx context.Context, handle *sql.DB, manifest *Manifest) ([]int, error) {
 	// BeginTx holds db.TxLock for the transaction. Check the stored version
 	// after acquiring it so simultaneous starts never replay a step.
 	tx, err := handle.BeginTx(ctx, nil)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	defer tx.Rollback()
 	current, err := postgresCurrentVersion(func(query string, fields ...any) error {
 		return tx.QueryRowContext(ctx, query).Scan(fields...)
 	})
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	if current < 0 || current > manifest.LatestVersion {
-		return 0, fmt.Errorf("不支援 PostgreSQL 資料庫版本 v%d（程式版本 v%d），請檢查 Vidora 版本", current, manifest.LatestVersion)
+		return nil, fmt.Errorf("不支援 PostgreSQL 資料庫版本 v%d（程式版本 v%d），請檢查 Vidora 版本", current, manifest.LatestVersion)
 	}
 	if current == manifest.LatestVersion {
-		return 0, nil
+		return nil, nil
 	}
 	exec := func(query string, args ...any) error {
 		_, err := tx.ExecContext(ctx, query, args...)
 		return err
 	}
+
+	var applied []int
 	if current == 0 {
 		var populated bool
 		if err := tx.QueryRowContext(ctx, postgresHasTables).Scan(&populated); err != nil {
-			return 0, err
+			return nil, err
 		}
 		if populated {
-			return 0, fmt.Errorf("PostgreSQL 資料庫已有資料表且缺少 Vidora schema 版本")
+			return nil, fmt.Errorf("PostgreSQL 資料庫已有資料表且缺少 Vidora schema 版本")
 		}
-		if err := exec(createPostgresVersions); err != nil {
-			return 0, err
+		applied, err = createFreshPostgresSchema(exec, manifest)
+	} else {
+		if current < firstPostgresSchemaVersion {
+			return nil, fmt.Errorf("PostgreSQL v%d 早於 Vidora 首個支援的 v%d，請使用完整備份復原", current, firstPostgresSchemaVersion)
 		}
+		pending := manifest.Steps[current:]
+		for _, step := range pending {
+			if !step.InPlace {
+				return nil, fmt.Errorf("PostgreSQL 升級步驟 v%d（%s）無法在既有資料上安全重放", step.Version, step.Name)
+			}
+		}
+		err = execPostgresStep(exec, pending[0])
+		applied = []int{pending[0].Version}
 	}
-	step := manifest.Steps[current]
-	if err := execPostgresStep(exec, step); err != nil {
-		return 0, err
+	if err != nil {
+		return nil, err
 	}
-	return step.Version, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return applied, nil
 }
 
 // CreatePostgresSchema creates the same versioned schema inside an offline
@@ -131,15 +149,22 @@ func CreatePostgresSchema(ctx context.Context, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, query, args...)
 		return db.PostgresError(err)
 	}
+	_, err = createFreshPostgresSchema(exec, manifest)
+	return err
+}
+
+func createFreshPostgresSchema(exec func(string, ...any) error, manifest *Manifest) ([]int, error) {
 	if err := exec(createPostgresVersions); err != nil {
-		return err
+		return nil, err
 	}
+	applied := make([]int, 0, len(manifest.Steps))
 	for _, step := range manifest.Steps {
 		if err := execPostgresStep(exec, step); err != nil {
-			return err
+			return nil, err
 		}
+		applied = append(applied, step.Version)
 	}
-	return nil
+	return applied, nil
 }
 
 func execPostgresStep(exec func(string, ...any) error, step MigrationStep) error {

@@ -94,7 +94,7 @@ func (s *Store) CreateStudyNote(ctx context.Context, videoID, owner string, time
 			return err
 		}
 		var err error
-		id, err = db.InsertID(ctx, s.db, tx, "id", `INSERT INTO video_notes(video_id, owner, timestamp_ms, text, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`, videoID, owner, timestampMS, text, createdAt, createdAt)
+		id, err = db.InsertID(ctx, s.db, tx, "id", `INSERT INTO video_notes(video_id, owner, timestamp_ms, text, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`, videoID, owner, timestampMS, db.OpaqueText(s.db, text), createdAt, createdAt)
 		return err
 	})
 	if err != nil {
@@ -117,7 +117,7 @@ func (s *Store) UpdateStudyNote(ctx context.Context, videoID, owner string, note
 		if err := s.ensureOwnedVideo(ctx, tx, videoID, owner); err != nil {
 			return err
 		}
-		result, err := tx.ExecContext(ctx, `UPDATE video_notes SET timestamp_ms = ?, text = ?, updated_at = ? WHERE id = ? AND video_id = ? AND owner = ?`, timestampMS, text, updatedAt, noteID, videoID, owner)
+		result, err := tx.ExecContext(ctx, `UPDATE video_notes SET timestamp_ms = ?, text = ?, updated_at = ? WHERE id = ? AND video_id = ? AND owner = ?`, timestampMS, db.OpaqueText(s.db, text), updatedAt, noteID, videoID, owner)
 		if err != nil {
 			return err
 		}
@@ -174,7 +174,7 @@ func (s *Store) CreateProblemReport(ctx context.Context, owner, videoID, descrip
 			report.VideoID = videoID
 		}
 		var err error
-		report.ID, err = db.InsertID(ctx, s.db, tx, "id", `INSERT INTO problem_reports(owner, video_id, video_title, description, created_at) VALUES (?, ?, ?, ?, ?)`, owner, report.VideoID, report.VideoTitle, description, report.CreatedAt)
+		report.ID, err = db.InsertID(ctx, s.db, tx, "id", `INSERT INTO problem_reports(owner, video_id, video_title, description, created_at) VALUES (?, ?, ?, ?, ?)`, owner, report.VideoID, report.VideoTitle, db.OpaqueText(s.db, description), report.CreatedAt)
 		return err
 	})
 	if err != nil {

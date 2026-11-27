@@ -40,14 +40,28 @@ func TestImportPreservesRowsAndOrdinals(t *testing.T) {
 		"INSERT INTO folders(id,name,created_at) VALUES ('folder','目錄','2026')",
 		"INSERT INTO videos(id,title,settings_json,created_at,folder_id,owner) VALUES ('z','原片甲','{}','2026','folder','owner')",
 		"INSERT INTO videos(id,title,settings_json,created_at,folder_id,owner) VALUES ('a','原片乙','{}','2026','folder','owner')",
-		"INSERT INTO video_notes(id,video_id,owner,timestamp_ms,text,created_at,updated_at) VALUES (100,'a','owner',100,'筆記','2026','2026')",
-		"DELETE FROM video_notes WHERE id=100",
 		"INSERT INTO ai_usage(id,owner,kind,model,status,created_at) VALUES ('usage','owner','chat','model','success','2026')",
 	}
 	for _, seed := range seeds {
 		if _, err := source.Exec(seed); err != nil {
 			t.Fatal(err)
 		}
+	}
+	const oldNoteText = "原始\x00筆記"
+	const reportText = "原始\x00回報"
+	legacy := store.New(source)
+	if _, err := legacy.CreateStudyNote(ctx, "a", "owner", 100, oldNoteText); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := legacy.CreateProblemReport(ctx, "owner", "a", reportText); err != nil {
+		t.Fatal(err)
+	}
+	// SQLite remembers IDs even when the corresponding row has been purged.
+	if _, err := source.Exec("INSERT INTO video_notes(id,video_id,owner,timestamp_ms,text,created_at,updated_at) VALUES (100,'a','owner',100,'筆記','2026','2026')"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := source.Exec("DELETE FROM video_notes WHERE id=100"); err != nil {
+		t.Fatal(err)
 	}
 	snapshotPath := filepath.Join(root, "snapshot.sqlite3")
 	if err := db.Snapshot(ctx, livePath, snapshotPath, key); err != nil {
@@ -76,6 +90,19 @@ func TestImportPreservesRowsAndOrdinals(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	if _, err := target.Exec(ctx, "SELECT setval(pg_get_serial_sequence('video_notes','id'), 1, false)"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Verify(ctx, snapshot, target); err == nil || !strings.Contains(err.Error(), "video_notes.id") {
+		t.Fatalf("verification missed a sequence that can reuse IDs: %v", err)
+	}
+	if _, err := target.Exec(ctx, "SELECT setval(pg_get_serial_sequence('video_notes','id'), 100, true)"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Verify(ctx, snapshot, target); err != nil {
+		t.Fatal(err)
+	}
+
 	app, err := db.OpenPostgres(ctx, dsn)
 	if err != nil {
 		t.Fatal(err)
@@ -85,9 +112,26 @@ func TestImportPreservesRowsAndOrdinals(t *testing.T) {
 	if err := app.QueryRow("SELECT id FROM videos ORDER BY " + db.Ordinal(app) + " DESC LIMIT 1").Scan(&videoID); err != nil || videoID != "a" {
 		t.Fatalf("latest video = %q, %v", videoID, err)
 	}
-	note, err := store.New(app).CreateStudyNote(ctx, "a", "owner", 500, "新筆記")
+	updated := store.New(app)
+	notes, err := updated.ListStudyNotes(ctx, "a", "owner")
+	if err != nil || len(notes) != 1 || notes[0].Text != oldNoteText {
+		t.Fatalf("restored note content did not match: %v", err)
+	}
+	reports, total, err := updated.ListProblemReports(ctx, 1, 0)
+	if err != nil || total != 1 || len(reports) != 1 || reports[0].Description != reportText {
+		t.Fatalf("restored report content did not match: %v", err)
+	}
+	note, err := updated.CreateStudyNote(ctx, "a", "owner", 500, "新\x00筆記")
 	if err != nil || note.ID != 101 {
 		t.Fatalf("new note = %#v, %v", note, err)
+	}
+	const changedNote = "改\x00過"
+	if _, err := updated.UpdateStudyNote(ctx, "a", "owner", note.ID, 500, changedNote); err != nil {
+		t.Fatal(err)
+	}
+	notes, err = updated.ListStudyNotes(ctx, "a", "owner")
+	if err != nil || len(notes) != 2 || notes[1].Text != changedNote {
+		t.Fatalf("updated note content did not match: %v", err)
 	}
 	if _, err := app.Exec("INSERT INTO videos(id,title,settings_json,created_at,folder_id,owner) VALUES (?,?,?,?,?,?)", "new", "新片", "{}", "2026", "folder", "owner"); err != nil {
 		t.Fatal(err)
@@ -124,8 +168,8 @@ func TestImportRollsBackInvalidRows(t *testing.T) {
 	if _, err := source.Exec("INSERT INTO videos(id,title,settings_json,created_at) VALUES ('id', '{}', '{}', ?) ", "embedded\x00NUL"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Import(ctx, source, target); err == nil {
-		t.Fatal("invalid PostgreSQL text was accepted")
+	if _, err := Import(ctx, source, target); err == nil || !strings.Contains(err.Error(), "videos.created_at") {
+		t.Fatalf("invalid PostgreSQL text error did not identify its column: %v", err)
 	}
 	var count int
 	if err := target.QueryRow(ctx, "SELECT COUNT(*) FROM pg_tables WHERE schemaname='public'").Scan(&count); err != nil || count != 0 {
