@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"hash"
 	"math"
-	"strings"
 	"unicode/utf8"
 
 	"github.com/es94111/vidora/internal/db"
@@ -114,6 +113,11 @@ func (s *sqliteCopy) Values() (values []any, err error) {
 	if err := s.fingerprint.write(s.values); err != nil {
 		return nil, err
 	}
+	for i, value := range s.values {
+		if text, ok := value.(string); ok {
+			s.values[i] = db.EncodePostgresText(text)
+		}
+	}
 	return s.values, nil
 }
 
@@ -135,14 +139,10 @@ func normalizeValue(kind string, value any) (any, bool) {
 		}
 	case "text":
 		value, ok := value.(string)
-		return value, ok && utf8.ValidString(value) && !strings.ContainsRune(value, 0)
+		return value, ok && utf8.ValidString(value)
 	case "bytea":
-		switch value := value.(type) {
-		case []byte:
-			return value, true
-		case string: // SQLCipher stores free-form text in TEXT columns.
-			return []byte(value), true
-		}
+		value, ok := value.([]byte)
+		return value, ok
 	}
 	return nil, false
 }
@@ -158,6 +158,11 @@ func verifyPostgresTable(ctx context.Context, target pgx.Tx, table table, want T
 		values, err := rows.Values()
 		if err != nil {
 			return db.PostgresError(err)
+		}
+		for i, value := range values {
+			if text, ok := value.(string); ok {
+				values[i] = db.DecodePostgresText(text)
+			}
 		}
 		if err := got.write(values); err != nil {
 			return err

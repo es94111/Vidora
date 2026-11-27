@@ -52,14 +52,14 @@ ARG TARGETARCH
 RUN set -eu; \
     if [ "$BUILDARCH" != "$TARGETARCH" ]; then \
         case "$TARGETARCH" in \
-            amd64) triple=x86_64-linux-gnu ;; \
-            arm64) triple=aarch64-linux-gnu ;; \
+            amd64) compiler=x86_64-linux-gnu-gcc; package=gcc-x86-64-linux-gnu ;; \
+            arm64) compiler=aarch64-linux-gnu-gcc; package=gcc-aarch64-linux-gnu ;; \
             *) echo "Unsupported cross-build architecture: $TARGETARCH" >&2; exit 1 ;; \
         esac; \
         apt-get update; \
-        apt-get install -y --no-install-recommends "gcc-$triple" "libc6-dev-$TARGETARCH-cross"; \
+        apt-get install -y --no-install-recommends "$package" "libc6-dev-$TARGETARCH-cross"; \
         rm -rf /var/lib/apt/lists/*; \
-        export CC="$triple-gcc"; \
+        export CC="$compiler"; \
     fi; \
     export GOOS="$TARGETOS" GOARCH="$TARGETARCH"; \
     for binary in vidora vidora-ciphercheck vidora-updater vidora-archive vidora-db-migrate vidora-mcp; do \

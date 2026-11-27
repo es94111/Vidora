@@ -49,7 +49,24 @@ func TestImportPreservesRowsAndOrdinals(t *testing.T) {
 	}
 	const oldNoteText = "原始\x00筆記"
 	const reportText = "原始\x00回報"
+	const folderName = "資料\x00夾"
+	const videoTitle = "影片\x01\x00乙"
+	const chatText = "聊天\x00內容"
+	const controlTag = "反斜線\\\x00\x01"
+	const literalTag = `literal\u0000`
 	legacy := store.New(source)
+	if _, err := legacy.UpdateFolder(ctx, "folder", map[string]any{"name": folderName}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := legacy.UpdateVideo(ctx, "a", map[string]any{
+		"title": videoTitle,
+		"tags":  []any{controlTag, literalTag},
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := source.Exec("INSERT INTO chat_messages(id,video_id,owner,role,content,created_at) VALUES ('chat','a','owner','user',?,'2026')", chatText); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := legacy.CreateStudyNote(ctx, "a", "owner", 100, oldNoteText); err != nil {
 		t.Fatal(err)
 	}
@@ -113,6 +130,36 @@ func TestImportPreservesRowsAndOrdinals(t *testing.T) {
 		t.Fatalf("latest video = %q, %v", videoID, err)
 	}
 	updated := store.New(app)
+	folders, err := updated.ListFolders(ctx, nil, nil)
+	if err != nil || len(folders) != 1 || folders[0]["name"] != folderName {
+		t.Fatalf("restored folder did not match: %v", err)
+	}
+	for _, tag := range []string{controlTag, literalTag} {
+		videos, err := updated.ListVideos(ctx, store.LibraryQuery{Tags: []string{tag}})
+		if err != nil || len(videos) != 1 || videos[0]["title"] != videoTitle {
+			t.Fatalf("restored video or tag filter did not match: %v", err)
+		}
+	}
+	chats, err := updated.ListChatMessages(ctx, "a", nil, 10)
+	if err != nil || len(chats) != 1 || chats[0]["content"] != chatText {
+		t.Fatalf("restored chat did not match: %v", err)
+	}
+
+	const newTitle = "重新\x00命名"
+	video, err := updated.UpdateVideo(ctx, "a", map[string]any{"title": newTitle}, nil)
+	if err != nil || video["title"] != newTitle {
+		t.Fatalf("PostgreSQL update did not preserve the title: %v", err)
+	}
+	prepared, err := app.PrepareContext(ctx, "SELECT CAST(? AS TEXT)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer prepared.Close()
+	var text string
+	if err := prepared.QueryRowContext(ctx, videoTitle).Scan(&text); err != nil || text != videoTitle {
+		t.Fatalf("prepared PostgreSQL parameter did not round-trip: %v", err)
+	}
+
 	notes, err := updated.ListStudyNotes(ctx, "a", "owner")
 	if err != nil || len(notes) != 1 || notes[0].Text != oldNoteText {
 		t.Fatalf("restored note content did not match: %v", err)
@@ -165,7 +212,7 @@ func TestImportRollsBackInvalidRows(t *testing.T) {
 	if _, err := store.Apply(ctx, source); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := source.Exec("INSERT INTO videos(id,title,settings_json,created_at) VALUES ('id', '{}', '{}', ?) ", "embedded\x00NUL"); err != nil {
+	if _, err := source.Exec("INSERT INTO videos(id,title,settings_json,created_at) VALUES ('id', '{}', '{}', ?) ", string([]byte{0xff})); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := Import(ctx, source, target); err == nil || !strings.Contains(err.Error(), "videos.created_at") {

@@ -93,6 +93,18 @@ func (postgresDriver) Open(string) (driver.Conn, error) {
 
 type postgresConn struct{ *stdlib.Conn }
 
+func (c postgresConn) CheckNamedValue(value *driver.NamedValue) error {
+	converted, err := driver.DefaultParameterConverter.ConvertValue(value.Value)
+	if err != nil {
+		return PostgresError(err)
+	}
+	if text, ok := converted.(string); ok {
+		converted = EncodePostgresText(text)
+	}
+	value.Value = converted
+	return nil
+}
+
 func (c postgresConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.Tx, error) {
 	tx, err := c.Conn.BeginTx(ctx, opts)
 	if err != nil {
@@ -140,7 +152,15 @@ func (t postgresTx) Rollback() error { return PostgresError(t.Tx.Rollback()) }
 type postgresRows struct{ driver.Rows }
 
 func (r postgresRows) Next(values []driver.Value) error {
-	return PostgresError(r.Rows.Next(values))
+	if err := r.Rows.Next(values); err != nil {
+		return PostgresError(err)
+	}
+	for i, value := range values {
+		if text, ok := value.(string); ok {
+			values[i] = DecodePostgresText(text)
+		}
+	}
+	return nil
 }
 
 func (r postgresRows) Close() error { return PostgresError(r.Rows.Close()) }

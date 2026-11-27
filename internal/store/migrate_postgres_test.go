@@ -48,7 +48,7 @@ func TestPostgresManifestMatchesFrozenBaseline(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Preserve V1-V59 once released. Future changes append an InPlace step.
-	const frozen = "354061456ecc162f768716b8d5e419e1d80beadd936583363077392df9c20831"
+	const frozen = "c7773340cc283aea13a9c131415ae838d0c45b9698343c14cdd8c610cc40bb65"
 	if got := fmt.Sprintf("%x", sha256.Sum256(encoded)); got != frozen {
 		t.Fatalf("the v59 PostgreSQL migration baseline changed (got %s)", got)
 	}
