@@ -57,3 +57,62 @@ func TestListVideosSearchesSourceURLWithinOwnerFilter(t *testing.T) {
 		t.Fatalf("title search changed unexpectedly: %#v", videos)
 	}
 }
+
+func TestLibraryFiltersPreserveSQLiteTextMatching(t *testing.T) {
+	library := openMigratedStore(t)
+	ctx := context.Background()
+	const owner = "owner@example.com"
+	original, err := library.CreateFolder(ctx, "École", owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := library.CreateFolder(ctx, "ÉCOLE", owner); err == nil {
+		t.Fatal("allowed an ASCII case variant of an existing folder name")
+	}
+	variant, err := library.CreateFolder(ctx, "école", owner)
+	if err != nil {
+		t.Fatalf("SQLite distinguishes the accented variants: %v", err)
+	}
+	if _, err := library.UpdateFolder(ctx, variant["id"].(string), map[string]any{"name": original["name"]}, nil); err == nil {
+		t.Fatal("renamed a folder to an existing name")
+	}
+
+	video, err := library.CreateVideo(ctx, "Éclair\x01\x00hidden", nil, nil, owner, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	videoID := video["id"].(string)
+	if _, err := library.UpdateVideo(ctx, videoID, map[string]any{"tags": []any{"Étiquette"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, check := range []struct {
+		name  string
+		query store.LibraryQuery
+		match bool
+	}{
+		{"ASCII title case", store.LibraryQuery{Search: "ÉCLAIR"}, true},
+		{"accented title case", store.LibraryQuery{Search: "éclair"}, false},
+		{"text after NUL", store.LibraryQuery{Search: "hidden"}, false},
+		{"encoded SOH", store.LibraryQuery{Search: "\x01"}, true},
+		{"unrelated STX", store.LibraryQuery{Search: "\x02"}, false},
+		{"NUL in pattern", store.LibraryQuery{Search: "Éclair\x01\x00ignored"}, true},
+		{"no trailing wildcard after NUL", store.LibraryQuery{Search: "Éclair\x00ignored"}, false},
+		{"escaped wildcard", store.LibraryQuery{Search: "%"}, false},
+		{"ASCII tag case", store.LibraryQuery{Tags: []string{"ÉTIQUETTE"}}, true},
+		{"accented tag case", store.LibraryQuery{Tags: []string{"étiquette"}, TagMode: "or"}, false},
+	} {
+		t.Run(check.name, func(t *testing.T) {
+			want := 0
+			if check.match {
+				want = 1
+			}
+			videos, err := library.ListVideos(ctx, check.query)
+			if err != nil || len(videos) != want || (want == 1 && videos[0]["id"] != videoID) {
+				t.Fatalf("matched %d videos, want %d: %v", len(videos), want, err)
+			}
+			if count, err := library.CountVideos(ctx, check.query); err != nil || count != want {
+				t.Fatalf("count = %d, want %d: %v", count, want, err)
+			}
+		})
+	}
+}

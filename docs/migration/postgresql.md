@@ -26,7 +26,7 @@ vidora-db-migrate import --source /staging/vidora.sqlite3
 vidora-db-migrate verify --source /staging/vidora.sqlite3
 ```
 
-快照使用 SQLite 線上備份 API，包含已提交但仍在 WAL 的交易。工具需要使用本映像支援的最新 schema。較舊的來源先以對應 Vidora 容器在隔離的 SQLite 副本自動升級。匯入以交易建立 schema 和資料，檢查外鍵及逐表雜湊後才提交。若連線在提交時中斷，先執行 `verify` 確認結果。保留逐表筆數及雜湊報告，並核對影片檔案與資料庫中的路徑。還原搬遷時建立的備份後，可再用原 SQLite 快照執行 `verify`。
+快照使用 SQLite 線上備份 API，包含已提交但仍在 WAL 的交易。工具需要使用本映像支援的最新 schema。較舊的來源先以對應 Vidora 容器在隔離的 SQLite 副本自動升級。匯入以交易建立 schema 和資料，檢查外鍵及逐表雜湊後才提交。若連線在提交時中斷，先執行 `verify` 確認結果。保留逐表筆數及雜湊報告，並核對影片檔案與資料庫中的路徑。還原搬遷時建立的備份後，可再用原 SQLite 快照執行 `verify`，核對資料列、外鍵及下一個可用流水號。
 
 正式切換時停用進站流量並停止 Vidora 及背景寫入。保存原映像、設定與加密的 SQLite 檔案。重做最終快照再匯入空的正式 PostgreSQL。驗證資料、檔案與備份後，使用 PostgreSQL 模式啟動正式容器，檢查 `/readyz` 並用原 HTTPS 網址登入，確認影片與紀錄。放行流量前遇到問題可用原映像、設定及切換前 SQLite 回滾。PostgreSQL 開始接收寫入後，先保存最新 PostgreSQL，再修復或還原 PostgreSQL。
 

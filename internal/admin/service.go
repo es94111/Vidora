@@ -216,7 +216,8 @@ func (s *Service) ListUsers(ctx context.Context, query map[string]string) (map[s
 	clauses := []string{}
 	args := []any{}
 	if needle := query["q"]; needle != "" {
-		clauses = append(clauses, "(lower(u.email) LIKE lower(?) ESCAPE '\\' OR lower(u.display_name) LIKE lower(?) ESCAPE '\\')")
+		handle := s.Store.DB()
+		clauses = append(clauses, "("+db.LikeText(handle, "u.email")+" OR "+db.LikeText(handle, "u.display_name")+")")
 		args = append(args, Like(needle), Like(needle))
 	}
 	membership := query["membership_role"]

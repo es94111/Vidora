@@ -217,7 +217,7 @@ func (s *Service) snapshot(ctx context.Context, q querier, serviceID, model stri
 	if !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
-	listed, err := pricing.LookupIn(ctx, q, model)
+	listed, err := pricing.LookupIn(ctx, s.DB, q, model)
 	if err != nil || listed == nil {
 		return nil, err
 	}

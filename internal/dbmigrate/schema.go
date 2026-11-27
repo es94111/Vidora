@@ -15,6 +15,14 @@ const ordinal = "vidora_ordinal"
 
 var schemaName = regexp.MustCompile("^[a-z_][a-z0-9_]*$")
 
+// These PostgreSQL tables use an identity column for SQLite rowid ordering.
+var ordinalTables = map[string]bool{
+	"ai_activity": true, "ai_usage": true, "chat_generations": true,
+	"chat_messages": true, "media_assets": true, "processing_jobs": true,
+	"share_chat_messages": true, "share_views": true, "video_shares": true,
+	"video_watch_events": true, "videos": true,
+}
+
 type column struct {
 	name, kind string
 	identity   bool
@@ -76,6 +84,9 @@ func schemaPlan(ctx context.Context, source *sql.Tx, target pgx.Tx) ([]table, er
 			return nil, err
 		}
 	}
+	if err := verifyForeignKeys(ctx, source, target); err != nil {
+		return nil, err
+	}
 	return tables, nil
 }
 
@@ -99,20 +110,28 @@ func sqliteTables(ctx context.Context, source *sql.Tx) ([]string, error) {
 }
 
 func (t *table) matchColumns(ctx context.Context, source *sql.Tx) error {
-	rows, err := source.QueryContext(ctx, "SELECT name, pk FROM pragma_table_info(?)", t.name)
+	rows, err := source.QueryContext(ctx, `
+		SELECT col.name, col.pk,
+			col.pk = 1 AND upper(col.type) = 'INTEGER' AND instr(upper(definition.sql), 'AUTOINCREMENT') > 0
+		FROM pragma_table_info(?) col
+		JOIN sqlite_master definition ON definition.type = 'table' AND definition.name = ?`, t.name, t.name)
 	if err != nil {
 		return fmt.Errorf("inspect SQLite columns for %s", t.name)
 	}
 	defer rows.Close()
-	names := map[string]bool{}
+	identities := map[string]bool{}
+	if ordinalTables[t.name] {
+		identities[ordinal] = true
+	}
 	order := map[int]string{}
 	for rows.Next() {
 		var name string
 		var pk int
-		if err := rows.Scan(&name, &pk); err != nil || !schemaName.MatchString(name) {
+		var identity bool
+		if err := rows.Scan(&name, &pk, &identity); err != nil || !schemaName.MatchString(name) {
 			return fmt.Errorf("invalid SQLite column in %s", t.name)
 		}
-		names[name] = true
+		identities[name] = identity
 		if pk > 0 {
 			order[pk] = name
 		}
@@ -121,13 +140,17 @@ func (t *table) matchColumns(ctx context.Context, source *sql.Tx) error {
 		return err
 	}
 	for _, column := range t.columns {
-		if column.name != ordinal && !names[column.name] {
-			return fmt.Errorf("missing SQLite column %s.%s", t.name, column.name)
+		identity, exists := identities[column.name]
+		if !exists {
+			return fmt.Errorf("unexpected PostgreSQL column %s.%s", t.name, column.name)
 		}
-		delete(names, column.name)
+		if column.identity != identity {
+			return fmt.Errorf("PostgreSQL identity differs for %s.%s", t.name, column.name)
+		}
+		delete(identities, column.name)
 	}
-	if len(names) != 0 {
-		return fmt.Errorf("unrecognized SQLite columns in %s", t.name)
+	for name := range identities {
+		return fmt.Errorf("missing PostgreSQL column %s.%s", t.name, name)
 	}
 	for key := 1; key <= len(order); key++ {
 		t.order = append(t.order, order[key])

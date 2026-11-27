@@ -217,7 +217,7 @@ func (s *Service) filters(query map[string]string) ([]string, []any, error) {
 		parts := make([]string, 0, len(filterFields))
 		needle := admin.Like(query["q"])
 		for _, field := range filterFields {
-			parts = append(parts, "lower("+field+") LIKE lower(?) ESCAPE '\\'")
+			parts = append(parts, vidoradb.LikeText(s.Admin.Store.DB(), field))
 			args = append(args, needle)
 		}
 		clauses = append(clauses, "("+strings.Join(parts, " OR ")+")")

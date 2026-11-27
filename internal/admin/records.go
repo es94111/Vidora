@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/es94111/vidora/internal/db"
 	"github.com/es94111/vidora/internal/store"
 )
 
@@ -27,7 +28,7 @@ var jobColumns = "j.id, j.video_id, j.owner, v.title AS video_title, j.kind, j.s
 
 var datePattern = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
 
-func filters(kind string, query map[string]string) ([]string, []any, error) {
+func (s *Service) filters(kind string, query map[string]string) ([]string, []any, error) {
 	columns := map[string][]string{
 		"usage":  {"owner", "kind", "status"},
 		"errors": {"owner", "source"},
@@ -108,7 +109,7 @@ func filters(kind string, query map[string]string) ([]string, []any, error) {
 		}[kind]
 		parts := make([]string, 0, len(fields))
 		for _, field := range fields {
-			parts = append(parts, "lower("+field+") LIKE lower(?) ESCAPE '\\'")
+			parts = append(parts, db.LikeText(s.Store.DB(), field))
 			args = append(args, Like(needle))
 		}
 		clauses = append(clauses, "("+strings.Join(parts, " OR ")+")")
@@ -126,7 +127,7 @@ func pythonISO(value time.Time) string {
 
 // UsageGroups mirrors admin.usage_groups.
 func (s *Service) UsageGroups(ctx context.Context, query map[string]string) (map[string]any, error) {
-	clauses, args, err := filters("usage", query)
+	clauses, args, err := s.filters("usage", query)
 	if err != nil {
 		return nil, err
 	}
@@ -171,7 +172,7 @@ func (s *Service) ListRecords(ctx context.Context, kind string, query map[string
 			return s.UsageGroups(ctx, query)
 		}
 	}
-	clauses, args, err := filters(kind, query)
+	clauses, args, err := s.filters(kind, query)
 	if err != nil {
 		return nil, err
 	}
