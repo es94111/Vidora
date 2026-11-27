@@ -24,8 +24,8 @@ var ordinalTables = map[string]bool{
 }
 
 type column struct {
-	name, kind string
-	identity   bool
+	name, kind, identity string
+	primaryKeyPosition   int
 }
 
 type table struct {
@@ -41,10 +41,14 @@ func identifier(name string) string { return pgx.Identifier{name}.Sanitize() }
 func schemaPlan(ctx context.Context, source *sql.Tx, target pgx.Tx) ([]table, error) {
 	rows, err := target.Query(ctx, `
 		SELECT c.relname, a.attname, pg_catalog.format_type(a.atttypid, a.atttypmod),
-			a.attidentity <> ''
+			a.attidentity::text, COALESCE(key_column.position, 0)
 		FROM pg_catalog.pg_class c
 		JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
 		JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid
+		LEFT JOIN pg_catalog.pg_index pk
+			ON pk.indrelid = c.oid AND pk.indisprimary AND pk.indisvalid AND pk.indimmediate
+		LEFT JOIN LATERAL unnest(pk.indkey::smallint[]) WITH ORDINALITY AS key_column(number, position)
+			ON key_column.number = a.attnum AND key_column.position <= pk.indnkeyatts
 		WHERE n.nspname = 'public' AND c.relkind = 'r' AND a.attnum > 0 AND NOT a.attisdropped
 		ORDER BY c.relname COLLATE "C", a.attnum`)
 	if err != nil {
@@ -55,7 +59,7 @@ func schemaPlan(ctx context.Context, source *sql.Tx, target pgx.Tx) ([]table, er
 	for rows.Next() {
 		var name string
 		var col column
-		if err := rows.Scan(&name, &col.name, &col.kind, &col.identity); err != nil {
+		if err := rows.Scan(&name, &col.name, &col.kind, &col.identity, &col.primaryKeyPosition); err != nil {
 			return nil, db.PostgresError(err)
 		}
 		if len(tables) == 0 || tables[len(tables)-1].name != name {
@@ -119,37 +123,43 @@ func (t *table) matchColumns(ctx context.Context, source *sql.Tx) error {
 		return fmt.Errorf("inspect SQLite columns for %s", t.name)
 	}
 	defer rows.Close()
-	identities := map[string]bool{}
+	expected := map[string]column{}
 	if ordinalTables[t.name] {
-		identities[ordinal] = true
+		expected[ordinal] = column{identity: "d"}
 	}
 	order := map[int]string{}
 	for rows.Next() {
-		var name string
-		var pk int
-		var identity bool
-		if err := rows.Scan(&name, &pk, &identity); err != nil || !schemaName.MatchString(name) {
+		var col column
+		var autoIncrement bool
+		if err := rows.Scan(&col.name, &col.primaryKeyPosition, &autoIncrement); err != nil || !schemaName.MatchString(col.name) {
 			return fmt.Errorf("invalid SQLite column in %s", t.name)
 		}
-		identities[name] = identity
-		if pk > 0 {
-			order[pk] = name
+		if autoIncrement {
+			// BY DEFAULT lets Vidora preserve an explicit ID when rewriting rows.
+			col.identity = "d"
+		}
+		expected[col.name] = col
+		if col.primaryKeyPosition > 0 {
+			order[col.primaryKeyPosition] = col.name
 		}
 	}
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	for _, column := range t.columns {
-		identity, exists := identities[column.name]
+	for _, actual := range t.columns {
+		want, exists := expected[actual.name]
 		if !exists {
-			return fmt.Errorf("unexpected PostgreSQL column %s.%s", t.name, column.name)
+			return fmt.Errorf("unexpected PostgreSQL column %s.%s", t.name, actual.name)
 		}
-		if column.identity != identity {
-			return fmt.Errorf("PostgreSQL identity differs for %s.%s", t.name, column.name)
+		if actual.identity != want.identity {
+			return fmt.Errorf("PostgreSQL identity differs for %s.%s", t.name, actual.name)
 		}
-		delete(identities, column.name)
+		if actual.primaryKeyPosition != want.primaryKeyPosition {
+			return fmt.Errorf("PostgreSQL primary key differs for %s.%s", t.name, actual.name)
+		}
+		delete(expected, actual.name)
 	}
-	for name := range identities {
+	for name := range expected {
 		return fmt.Errorf("missing PostgreSQL column %s.%s", t.name, name)
 	}
 	for key := 1; key <= len(order); key++ {

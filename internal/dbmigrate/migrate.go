@@ -182,7 +182,7 @@ func visitIdentities(ctx context.Context, source *sql.Tx, target pgx.Tx, tables 
 ) error {
 	for _, table := range tables {
 		for _, col := range table.columns {
-			if !col.identity {
+			if col.identity == "" {
 				continue
 			}
 			minimum, err := minimumNextIdentity(ctx, source, target, table, col)

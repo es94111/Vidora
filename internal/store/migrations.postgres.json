@@ -19,11 +19,11 @@
           "params": []
         },
         {
-          "sql": "CREATE FUNCTION json_each(input TEXT) RETURNS TABLE(value TEXT)\n    LANGUAGE SQL IMMUTABLE STRICT AS $vidora$\n        SELECT json_array_elements_text(vidora_encode_json_text(input)::JSON);\n    $vidora$",
+          "sql": "CREATE FUNCTION json_each(input TEXT) RETURNS TABLE(value TEXT)\n    LANGUAGE SQL IMMUTABLE STRICT AS $vidora$\n        -- SQLite JSON1 text extraction stops at a NUL.\n        SELECT split_part(item, chr(1) || chr(1), 1)\n        FROM json_array_elements_text(vidora_encode_json_text(input)::JSON) AS element(item);\n    $vidora$",
           "params": []
         },
         {
-          "sql": "CREATE FUNCTION json_extract(input TEXT, path TEXT) RETURNS TEXT\n    LANGUAGE SQL IMMUTABLE STRICT AS $vidora$\n        SELECT CASE json_typeof(item)\n            WHEN 'boolean' THEN CASE WHEN item::TEXT = 'true' THEN '1' ELSE '0' END\n            ELSE item #>> '{}'\n        END\n        FROM (SELECT vidora_encode_json_text(input)::JSON -> substring(path FROM 3) AS item) AS field;\n    $vidora$",
+          "sql": "CREATE FUNCTION json_extract(input TEXT, path TEXT) RETURNS TEXT\n    LANGUAGE SQL IMMUTABLE STRICT AS $vidora$\n        SELECT CASE json_typeof(item)\n            WHEN 'boolean' THEN CASE WHEN item::TEXT = 'true' THEN '1' ELSE '0' END\n            WHEN 'string' THEN split_part(item #>> '{}', chr(1) || chr(1), 1)\n            ELSE item #>> '{}'\n        END\n        FROM (SELECT vidora_encode_json_text(input)::JSON -> substring(path FROM 3) AS item) AS field;\n    $vidora$",
           "params": []
         },
         {

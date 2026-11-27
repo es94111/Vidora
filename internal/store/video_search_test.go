@@ -2,9 +2,11 @@ package store_test
 
 import (
 	"context"
+	"path/filepath"
 	"testing"
 
 	"github.com/es94111/vidora/internal/store"
+	"github.com/es94111/vidora/internal/testpg"
 )
 
 func TestListVideosSearchesSourceURLWithinOwnerFilter(t *testing.T) {
@@ -59,8 +61,16 @@ func TestListVideosSearchesSourceURLWithinOwnerFilter(t *testing.T) {
 }
 
 func TestLibraryFiltersPreserveSQLiteTextMatching(t *testing.T) {
-	library := openMigratedStore(t)
 	ctx := context.Background()
+	handle, err := testpg.OpenForParity(t, ctx, filepath.Join(t.TempDir(), "library.sqlite3"), testKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { handle.Close() })
+	if _, err := store.Apply(ctx, handle); err != nil {
+		t.Fatal(err)
+	}
+	library := store.New(handle)
 	const owner = "owner@example.com"
 	original, err := library.CreateFolder(ctx, "École", owner)
 	if err != nil {
@@ -82,7 +92,7 @@ func TestLibraryFiltersPreserveSQLiteTextMatching(t *testing.T) {
 		t.Fatal(err)
 	}
 	videoID := video["id"].(string)
-	if _, err := library.UpdateVideo(ctx, videoID, map[string]any{"tags": []any{"Étiquette"}}, nil); err != nil {
+	if _, err := library.UpdateVideo(ctx, videoID, map[string]any{"tags": []any{"Étiquette", "prefix\x00suffix", "\x01"}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	for _, check := range []struct {
@@ -100,6 +110,9 @@ func TestLibraryFiltersPreserveSQLiteTextMatching(t *testing.T) {
 		{"escaped wildcard", store.LibraryQuery{Search: "%"}, false},
 		{"ASCII tag case", store.LibraryQuery{Tags: []string{"ÉTIQUETTE"}}, true},
 		{"accented tag case", store.LibraryQuery{Tags: []string{"étiquette"}, TagMode: "or"}, false},
+		{"JSON tag before NUL", store.LibraryQuery{Tags: []string{"prefix"}}, true},
+		{"JSON tag with NUL", store.LibraryQuery{Tags: []string{"prefix\x00suffix"}}, false},
+		{"literal SOH tag", store.LibraryQuery{Tags: []string{"\x01"}}, true},
 	} {
 		t.Run(check.name, func(t *testing.T) {
 			want := 0
