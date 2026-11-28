@@ -49,6 +49,11 @@ final class AppModel {
         phase != .launching && !isSigningIn && !isChangingServer
     }
 
+    var sessionExpiresAt: Date? {
+        guard authEnabled, phase != .launching, phase != .signedOut else { return nil }
+        return session?.expiresAt
+    }
+
     // MARK: Startup
 
     func bootstrap() async {
@@ -60,9 +65,9 @@ final class AppModel {
             if !info.authEnabled {
                 session = nil
                 client = APIClient(baseURL: serverURL, sessionToken: nil)
-                try await finishSignIn()
+                await finishSignIn()
             } else if info.authenticated == true, session != nil {
-                try await finishSignIn()
+                await finishSignIn()
             } else {
                 dropSession()
                 phase = .signedOut
@@ -96,16 +101,35 @@ final class AppModel {
         }
     }
 
-    private func finishSignIn() async throws {
+    private func finishSignIn() async {
+        let connectingClient = client
+        let workspaceConfig: AppConfig
         do {
-            config = try await client.config()
-        } catch let error as APIError where error.kind == .forbidden {
-            phase = .forbidden("此帳號沒有工作區權限。請聯絡管理員，或改用其他 Google 帳號登入。")
+            workspaceConfig = try await connectingClient.config()
+        } catch {
+            guard client === connectingClient else { return }
+            let apiError = error as? APIError
+            switch apiError?.kind {
+            case .unauthorized where authEnabled && session != nil:
+                expireSession()
+            case .forbidden:
+                phase = .forbidden("此帳號沒有工作區權限。請聯絡管理員，或改用其他 Google 帳號登入。")
+            default:
+                phase = .unreachable(apiError?.message ?? error.localizedDescription)
+            }
             return
         }
+        guard client === connectingClient else { return }
+        if authEnabled, session?.isExpired == true {
+            expireSession()
+            return
+        }
+        config = workspaceConfig
         signInError = nil
         phase = .signedIn
-        languages = (try? await client.languages()) ?? []
+        let supportedLanguages = (try? await connectingClient.languages()) ?? []
+        guard client === connectingClient else { return }
+        languages = supportedLanguages
         await PushManager.shared.syncRegistration()
     }
 
@@ -134,7 +158,7 @@ final class AppModel {
                 session = stored
                 authEnabled = true
                 client = APIClient(baseURL: serverURL, sessionToken: stored.token)
-                try await finishSignIn()
+                await finishSignIn()
             case .failure(let message):
                 signInError = message
             case nil:
@@ -195,7 +219,7 @@ final class AppModel {
 
     /// A 401 ends the app's current sign-in session.
     func expireSession() {
-        guard authEnabled, phase != .signedOut else { return }
+        guard authEnabled, session != nil else { return }
         dropSession()
         signInError = "登入已過期，請重新登入。"
         phase = .signedOut
@@ -213,8 +237,8 @@ final class AppModel {
         return error.localizedDescription
     }
 
-    func becameActive() {
-        if phase != .launching, authEnabled, let session, session.isExpired {
+    func expireSessionIfNeeded() {
+        if let expiresAt = sessionExpiresAt, expiresAt <= Date() {
             expireSession()
         }
     }

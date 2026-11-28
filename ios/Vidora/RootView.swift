@@ -29,8 +29,17 @@ struct RootView: View {
             }
         }
         .task { await app.bootstrap() }
+        .task(id: app.sessionExpiresAt) {
+            guard let expiresAt = app.sessionExpiresAt else { return }
+            do {
+                try await Task.sleep(for: .seconds(max(0, expiresAt.timeIntervalSinceNow)))
+            } catch {
+                return
+            }
+            app.expireSessionIfNeeded()
+        }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { app.becameActive() }
+            if phase == .active { app.expireSessionIfNeeded() }
         }
     }
 }
