@@ -22,7 +22,7 @@ import sys
 
 root = Path(sys.argv[1])
 environment = os.environ.copy()
-for name in ("VIDORA_DOCKER_IMAGE", "VIDORA_CONTAINER_NAME", "VIDORA_UPDATE_IMAGE", "VIDORA_UPDATER_TOKEN"):
+for name in ("VIDORA_DOCKER_IMAGE", "VIDORA_CONTAINER_NAME", "VIDORA_HOST_DATA_DIR", "VIDORA_UPDATE_IMAGE", "VIDORA_UPDATER_TOKEN"):
     environment.pop(name, None)
 
 
@@ -65,6 +65,7 @@ def services(project, *, prepare_data=False):
     check("updater" not in app.get("depends_on", {}), "Vidora must be able to start independently of the updater")
     if prepare_data:
         prepare = project["services"]["prepare-data"]
+        check(updater["environment"]["VIDORA_UPDATE_PROJECT"] == project["name"], "updater must target its Compose project")
         check(prepare["image"] == app["image"], "data preparation must use the application image and its UID")
         check(prepare.get("network_mode") == "none", "data preparation must have no network")
         check(mounts(prepare) == {"/data": mounts(app)["/data"]}, "data preparation must mount only the same data directory")
@@ -95,11 +96,13 @@ boot = f"{mirror}@sha256:{'a' * 64}"
 app, updater = services(config("compose.yaml", variables={
     "VIDORA_DOCKER_IMAGE": boot,
     "VIDORA_CONTAINER_NAME": "vidora-compose-custom",
+    "VIDORA_HOST_DATA_DIR": "./vidora-data-check",
     "VIDORA_UPDATE_IMAGE": f"{mirror}:stable",
     "VIDORA_UPDATER_TOKEN": "legacy-value-must-not-win-in-default-compose",
 }), prepare_data=True)
 check(app["image"] == boot, "explicit startup digest must be preserved")
 check(app["container_name"] == "vidora-compose-custom", "explicit container name")
+check(mounts(app)["/data"]["source"] == str(root / "vidora-data-check"), "custom data path must be shared")
 check(updater["environment"]["VIDORA_UPDATE_IMAGE"] == f"{mirror}:stable", "explicit update tag")
 check(app["environment"]["VIDORA_UPDATER_TOKEN"] == updater["environment"]["VIDORA_UPDATER_TOKEN"] == "",
       "default Compose must ignore a legacy environment token")

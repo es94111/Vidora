@@ -75,14 +75,15 @@ func (e *RequestFailure) Error() string { return e.Message }
 
 // Settings is the updater configuration.
 type Settings struct {
-	Token        string
-	Host         string
-	Port         int
-	Target       string
-	Image        string
-	StateDir     string
-	DockerSocket string
-	SelfHostname string
+	Token         string
+	Host          string
+	Port          int
+	Target        string
+	TargetProject string
+	Image         string
+	StateDir      string
+	DockerSocket  string
+	SelfHostname  string
 }
 
 // SplitImage requires a named, explicitly tagged repository, including
@@ -192,14 +193,15 @@ func fromLookup(lookup func(string) (string, bool), loadToken func(string) (stri
 		port = value
 	}
 	settings := Settings{
-		Token:        lookupOr(lookup, updateauth.TokenEnv, ""),
-		Host:         lookupOr(lookup, "VIDORA_UPDATER_HOST", "0.0.0.0"),
-		Port:         port,
-		Target:       lookupOr(lookup, "VIDORA_UPDATE_CONTAINER", "vidora"),
-		Image:        lookupOr(lookup, "VIDORA_UPDATE_IMAGE", "es94111/vidora:latest"),
-		StateDir:     lookupOr(lookup, "VIDORA_UPDATER_STATE_DIR", "/state"),
-		DockerSocket: lookupOr(lookup, "VIDORA_DOCKER_SOCKET", "/var/run/docker.sock"),
-		SelfHostname: hostname,
+		Token:         lookupOr(lookup, updateauth.TokenEnv, ""),
+		Host:          lookupOr(lookup, "VIDORA_UPDATER_HOST", "0.0.0.0"),
+		Port:          port,
+		Target:        lookupOr(lookup, "VIDORA_UPDATE_CONTAINER", "vidora"),
+		TargetProject: lookupOr(lookup, "VIDORA_UPDATE_PROJECT", ""),
+		Image:         lookupOr(lookup, "VIDORA_UPDATE_IMAGE", "es94111/vidora:latest"),
+		StateDir:      lookupOr(lookup, "VIDORA_UPDATER_STATE_DIR", "/state"),
+		DockerSocket:  lookupOr(lookup, "VIDORA_DOCKER_SOCKET", "/var/run/docker.sock"),
+		SelfHostname:  hostname,
 	}
 	if path, _ := lookup(updateauth.FileEnv); settings.Token == "" && path != "" {
 		token, err := loadToken(path)

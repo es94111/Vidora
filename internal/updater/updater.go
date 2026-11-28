@@ -521,6 +521,12 @@ func (u *Updater) validateTarget(container, image map[string]any) error {
 		return safeFailure("指定的應用程式容器不符合設定，原有服務未變更。")
 	}
 	config := asMap(container["Config"])
+	labels := asMap(config["Labels"])
+	if u.settings.TargetProject != "" &&
+		(asString(labels["com.docker.compose.project"]) != u.settings.TargetProject ||
+			asString(labels["com.docker.compose.service"]) != "vidora") {
+		return safeFailure("指定容器不是此 Compose 專案的 Vidora 主站。請確認 VIDORA_CONTAINER_NAME。")
+	}
 	command := append(append([]any{}, asList(config["Entrypoint"])...), asList(config["Cmd"])...)
 	hostname := u.settings.SelfHostname
 	if hostname != "" && strings.HasPrefix(identifier, hostname) {
@@ -559,7 +565,6 @@ func (u *Updater) validateTarget(container, image map[string]any) error {
 	}
 	if !matchedDigest {
 		references := append([]any{config["Image"]}, asList(image["RepoTags"])...)
-		labels := asMap(config["Labels"])
 		// An updater-created container still runs the approved local image ID
 		// after a newer pull moves the last registry reference off that image.
 		matched := asString(config["Image"]) == asString(image["Id"]) &&

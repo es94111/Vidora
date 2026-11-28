@@ -1,7 +1,7 @@
 x-vidora-image: &vidora-image ${VIDORA_DOCKER_IMAGE:-es94111/vidora:v1.105.0}
 x-vidora-data: &vidora-data
   type: bind
-  source: ./data
+  source: ${VIDORA_HOST_DATA_DIR:-./data}
   target: /data
 x-updater-token-file: &updater-token-file /run/vidora-updater/token
 
@@ -66,6 +66,7 @@ services:
       VIDORA_UPDATER_TOKEN: ""
       VIDORA_UPDATER_TOKEN_FILE: *updater-token-file
       VIDORA_UPDATE_CONTAINER: ${VIDORA_CONTAINER_NAME:-vidora}
+      VIDORA_UPDATE_PROJECT: ${COMPOSE_PROJECT_NAME:?Docker Compose 需要專案名稱}
       VIDORA_UPDATE_IMAGE: ${VIDORA_UPDATE_IMAGE:-es94111/vidora:latest}
       VIDORA_UPDATER_STATE_DIR: /state
       VIDORA_UPDATER_HOST: 0.0.0.0

@@ -29,9 +29,16 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 $composeOptions = @('--env-file', $envFile)
+$composeConfig = docker compose @composeOptions config --format json vidora
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+$target = ($composeConfig -join [Environment]::NewLine | ConvertFrom-Json).services.vidora.container_name
+if ($target -cnotmatch '^[A-Za-z0-9][A-Za-z0-9_.-]*$') {
+    Write-Host '❌ Vidora 服務需要有效的容器名稱。請檢查 Compose 設定。'
+    exit 1
+}
 $existing = docker compose @composeOptions ps --all --quiet
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-$standalone = docker container ls --all --quiet --filter 'name=^/vidora$'
+$standalone = docker container ls --all --quiet --filter ('name=^/{0}$' -f $target.Replace('.', '\.'))
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 if ($existing -or $standalone) {
     Write-Host '❌ 已有 Vidora 部署。請沿用原專案、資料掛載與金鑰，依 README 套用新版 Compose。'

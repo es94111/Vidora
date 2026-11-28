@@ -214,6 +214,31 @@ func TestCheckReportsAvailable(t *testing.T) {
 	}
 }
 
+func TestUpdaterRejectsTargetOutsideConfiguredComposeProject(t *testing.T) {
+	engine, image, _ := newFakeEngine(t)
+	instance := newTestUpdater(t, engine)
+	instance.settings.TargetProject = "vidora-test"
+	container, err := engine.InspectContainer("vidora")
+	if err != nil {
+		t.Fatal(err)
+	}
+	labels := asMap(asMap(container["Config"])["Labels"])
+	labels["com.docker.compose.project"] = "other-project"
+	labels["com.docker.compose.service"] = "vidora"
+	if err := instance.validateTarget(container, image); err == nil {
+		t.Fatal("accepted the application container of another Compose project")
+	}
+	labels["com.docker.compose.project"] = "vidora-test"
+	labels["com.docker.compose.service"] = "proxy"
+	if err := instance.validateTarget(container, image); err == nil {
+		t.Fatal("accepted a non-Vidora service in the same Compose project")
+	}
+	labels["com.docker.compose.service"] = "vidora"
+	if err := instance.validateTarget(container, image); err != nil {
+		t.Fatalf("expected to accept this project's Vidora container: %v", err)
+	}
+}
+
 func TestCheckReportsCurrent(t *testing.T) {
 	engine, current, _ := newFakeEngine(t)
 	engine.images["es94111/vidora:latest"] = deepCopy(current).(map[string]any)

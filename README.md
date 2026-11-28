@@ -526,6 +526,8 @@ gh workflow run docker-publish.yml --ref main -f release_tag=v1.33.0
 
 首次部署請從 `.env.example` 建立 `.env`，設定資料庫、HTTPS 代理與登入。執行 `docker compose up -d`、`./deploy.sh` 或 `./deploy.ps1` 都會啟動 Vidora 與更新器，並套用部署目錄下的 Compose 覆寫設定。官方範本會先準備部署目錄下的空 `./data`。若目錄已存放資料，會保留原目錄權限。部署後請從設定好的 HTTPS 網址存取。
 
+使用官方範本的自訂主機資料路徑時，在 `.env` 設定 `VIDORA_HOST_DATA_DIR`。主站和 `prepare-data` 會共用這個路徑。若透過 Compose 覆寫掛載類型，例如改用具名磁碟區，請讓兩個服務掛載同一個資料來源到 `/data`。自訂容器名稱請透過 `VIDORA_CONTAINER_NAME` 設定，更新器會更新同一個 Compose 專案的 Vidora 主站。
+
 ### 本機建置
 
 要從原始碼在本機建置並執行 Vidora，可透過具名磁碟區保存資料庫與影片。

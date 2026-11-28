@@ -24,8 +24,16 @@ if ! docker compose version >/dev/null 2>&1; then
 fi
 
 compose=(docker compose --env-file "$SCRIPT_DIR/.env")
+target="$("${compose[@]}" config vidora | awk '
+  /^  [^ ]/ { vidora = ($0 == "  vidora:") }
+  vidora && /^    container_name:/ { gsub(/"/, "", $2); print $2 }
+')"
+if [[ ! "$target" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]]; then
+  echo "❌ Vidora 服務需要有效的容器名稱。請檢查 Compose 設定。"
+  exit 1
+fi
 existing="$("${compose[@]}" ps --all --quiet)"
-standalone="$(docker container ls --all --quiet --filter 'name=^/vidora$')"
+standalone="$(docker container ls --all --quiet --filter "name=^/${target//./\\.}$")"
 if [ -n "$existing" ] || [ -n "$standalone" ]; then
   echo "❌ 已有 Vidora 部署。請沿用原專案、資料掛載與金鑰，依 README 套用新版 Compose。"
   exit 1
