@@ -10,7 +10,9 @@ package deploy
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -70,12 +72,18 @@ func start(t *testing.T, dataDir string, extra map[string]string) *instance {
 		"VIDORA_PORT":         "0",
 		"VIDORA_DEPLOY_ROLE":  "active",
 	}, extra))
+	return startCommand(t, command)
+}
+
+func startCommand(t *testing.T, command *exec.Cmd) *instance {
+	t.Helper()
 	output := &strings.Builder{}
-	command.Stderr = output
 	stdout, err := command.StdoutPipe()
 	if err != nil {
 		t.Fatalf("stdout pipe: %v", err)
 	}
+	// Capture both streams through the same pipe so only one goroutine writes the log.
+	command.Stderr = command.Stdout
 	if err := command.Start(); err != nil {
 		t.Fatalf("start vidora: %v", err)
 	}
@@ -359,6 +367,87 @@ func TestCandidateRefusesEmptyDataDir(t *testing.T) {
 	}
 }
 
+func TestStartupRequiresPublicOAuth(t *testing.T) {
+	const publicOrigin = "https://vidora.example.test"
+	public := map[string]string{
+		"VIDORA_PUBLIC_ORIGIN":   publicOrigin,
+		"VIDORA_TRUSTED_PROXIES": "127.0.0.1/32",
+	}
+	oauth := map[string]string{
+		"VIDORA_GOOGLE_CLIENT_ID":     "test-client",
+		"VIDORA_GOOGLE_CLIENT_SECRET": "test-client-secret",
+		"VIDORA_GOOGLE_REDIRECT_URI":  publicOrigin + "/auth/callback",
+		"VIDORA_SESSION_SECRET":       strings.Repeat("s", 32),
+		"VIDORA_AUTH_ALLOWED_EMAILS":  "owner@example.test",
+	}
+	ready := merge(public, oauth)
+	cases := []struct {
+		name     string
+		settings map[string]string
+		withData bool
+		wantErr  string
+	}{
+		{name: "local without OAuth", withData: true},
+		{name: "public with OAuth", settings: ready, withData: true},
+		{name: "public without OAuth", settings: public, withData: true,
+			wantErr: "public deployment requires Google OAuth"},
+		{name: "public with incomplete OAuth", withData: true,
+			settings: merge(public, map[string]string{"VIDORA_GOOGLE_CLIENT_ID": "test-client"}),
+			wantErr:  "Google 登入設定不完整"},
+		{name: "public with mismatched callback", withData: true,
+			settings: merge(ready, map[string]string{"VIDORA_GOOGLE_REDIRECT_URI": "https://other.example.test/auth/callback"}),
+			wantErr:  "Google callback must be VIDORA_PUBLIC_ORIGIN/auth/callback"},
+		{name: "public callback with user info", withData: true,
+			settings: merge(ready, map[string]string{"VIDORA_GOOGLE_REDIRECT_URI": "https://test-user@vidora.example.test/auth/callback"}),
+			wantErr:  "Google callback must be VIDORA_PUBLIC_ORIGIN/auth/callback"},
+		{name: "public callback with escaped path", withData: true,
+			settings: merge(ready, map[string]string{"VIDORA_GOOGLE_REDIRECT_URI": publicOrigin + "/%61uth/callback"}),
+			wantErr:  "Google callback must be VIDORA_PUBLIC_ORIGIN/auth/callback"},
+		{name: "public callback with empty query", withData: true,
+			settings: merge(ready, map[string]string{"VIDORA_GOOGLE_REDIRECT_URI": publicOrigin + "/auth/callback?"}),
+			wantErr:  "Google callback must be VIDORA_PUBLIC_ORIGIN/auth/callback"},
+		{name: "public callback with empty fragment", withData: true,
+			settings: merge(ready, map[string]string{"VIDORA_GOOGLE_REDIRECT_URI": publicOrigin + "/auth/callback#"}),
+			wantErr:  "Google callback must be VIDORA_PUBLIC_ORIGIN/auth/callback"},
+		{name: "public without database", settings: ready,
+			wantErr: "公開部署需要設定 VIDORA_DATA_DIR"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			t.Cleanup(cancel)
+			command := exec.CommandContext(ctx, binaryPath, "-static", "../../static")
+			settings := merge(map[string]string{"VIDORA_HOST": "127.0.0.1", "VIDORA_PORT": "0"}, tc.settings)
+			if tc.withData {
+				settings["VIDORA_DATA_DIR"] = t.TempDir()
+				settings["VIDORA_DATABASE_KEY"] = strings.Repeat("ab", 32)
+			}
+			for key, value := range settings {
+				command.Env = append(command.Env, key+"="+value)
+			}
+			if tc.wantErr == "" {
+				server := startCommand(t, command)
+				if status, body, _ := server.request(t, http.MethodGet, "/healthz", nil, nil); status != http.StatusOK {
+					t.Fatalf("healthz = %d: %s", status, body)
+				}
+				return
+			}
+			output, err := command.CombinedOutput()
+			var exit *exec.ExitError
+			if ctx.Err() != nil || !errors.As(err, &exit) || exit.ExitCode() != 1 ||
+				listeningPattern.Match(output) || !strings.Contains(string(output), tc.wantErr) {
+				t.Fatalf("want startup refusal %q, got %v:\n%s", tc.wantErr, err, output)
+			}
+			if tc.withData {
+				_, err := os.Stat(filepath.Join(settings["VIDORA_DATA_DIR"], "vidora.sqlite3"))
+				if !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("database must not be opened before validation: %v", err)
+				}
+			}
+		})
+	}
+}
+
 // TestOAuthStateConsumesExactlyOnceAcrossProcesses verifies the real login
 // wiring consumes OAuth state once across processes and rejects replays.
 func TestOAuthStateConsumesExactlyOnceAcrossProcesses(t *testing.T) {
@@ -366,7 +455,7 @@ func TestOAuthStateConsumesExactlyOnceAcrossProcesses(t *testing.T) {
 	google := map[string]string{
 		"VIDORA_GOOGLE_CLIENT_ID":     "fake-client",
 		"VIDORA_GOOGLE_CLIENT_SECRET": "fake-secret",
-		"VIDORA_GOOGLE_REDIRECT_URI":  "https://vidora.test/auth/callback",
+		"VIDORA_GOOGLE_REDIRECT_URI":  "http://127.0.0.1/auth/callback",
 		"VIDORA_SESSION_SECRET":       strings.Repeat("s", 32),
 	}
 	first := start(t, dataDir, google)
@@ -392,19 +481,18 @@ func TestOAuthStateConsumesExactlyOnceAcrossProcesses(t *testing.T) {
 	}
 
 	second := start(t, dataDir, merge(google, map[string]string{"VIDORA_DEPLOY_ROLE": "candidate"}))
-	callback := "/auth/callback?state=" + state + "&code=fake-code"
+	callback := "/auth/callback?state=" + url.QueryEscape(state)
 	authHeaders := map[string]string{"Cookie": "vidora_oauth_state=" + cookie}
 
-	// The cross-process consume succeeds: the request gets past the state gate
-	// and fails later (no real Google exchange outcome is asserted).
-	_, firstBody, _ := second.request(t, http.MethodGet, callback, nil, authHeaders)
-	if strings.Contains(firstBody, "登入狀態驗證失敗") {
-		t.Fatalf("cross-process state was not consumed: %s", firstBody)
+	// The missing-code redirect is reached only after consuming state, without
+	// contacting the OAuth provider.
+	status, body, headers = second.request(t, http.MethodGet, callback, nil, authHeaders)
+	if status != http.StatusFound || headers.Get("Location") != "/login?auth_error=missing_code" {
+		t.Fatalf("cross-process state was not consumed: %d %s headers=%v", status, body, headers)
 	}
-	// The replay is rejected before anything else — one-shot semantics hold.
-	_, secondBody, _ := second.request(t, http.MethodGet, callback, nil, authHeaders)
-	if !strings.Contains(secondBody, "登入狀態驗證失敗") {
-		t.Fatalf("replayed state was accepted: %s", secondBody)
+	status, body, _ = second.request(t, http.MethodGet, callback, nil, authHeaders)
+	if status != http.StatusBadRequest || !strings.Contains(body, "登入狀態驗證失敗") {
+		t.Fatalf("replayed state was accepted: %d %s", status, body)
 	}
 }
 

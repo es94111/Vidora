@@ -108,8 +108,20 @@ func run() error {
 	// Refuse to start on weak sign-in material: a brute-forceable session
 	// secret lets anyone mint an admin cookie (README 承諾啟動時會拒絕不完整的
 	// OAuth 設定，此處兌現；完全未設定登入仍是合法的本機模式）。
-	if _, err := auth.Load().Validate(); err != nil {
+	oauthConfig := auth.Load()
+	oauthEnabled, err := oauthConfig.Validate()
+	if err != nil {
 		return fmt.Errorf("登入設定無效：%w", err)
+	}
+	policy, err := transport.FromEnv()
+	if err != nil {
+		return err
+	}
+	if err := policy.ValidatePublicOAuth(oauthEnabled, oauthConfig.RedirectURI); err != nil {
+		return err
+	}
+	if policy.Secure() && !conf.DatabaseEnabled() {
+		return errors.New("公開部署需要設定 VIDORA_DATA_DIR 才能建立 Google 登入工作階段")
 	}
 	// The optional share-link secret gets the same strength bar: it MACs share
 	// tokens and viewer cookies (審查 C3-4).
@@ -455,10 +467,6 @@ func run() error {
 
 	// The refresher and the server must share one Policy so a Cloudflare range
 	// update is visible to request handling without a restart.
-	policy, err := transport.FromEnv()
-	if err != nil {
-		return err
-	}
 	policy.StartCloudflareRefresh(ctx, logger)
 	options.Policy = &policy
 

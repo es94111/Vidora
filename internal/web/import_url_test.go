@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -31,6 +32,96 @@ func importTestServer(t *testing.T) (*Server, *auth.Manager) {
 		},
 	}
 	return server, manager
+}
+
+func TestImportRateLimitIsPerAccount(t *testing.T) {
+	server, manager := importTestServer(t)
+	owner := signedIn(t, manager, adminTestStaff)
+	other := signedIn(t, manager, adminTestViewer)
+	const importPath = "/api/videos/import-url"
+	actions := []string{importPath, importPath + "/confirm", importPath + "/cancel"}
+	post := func(path string, cookie *http.Cookie) *httptest.ResponseRecorder {
+		return adminRequest(t, server, http.MethodPost, path, cookie, "application/json", `{}`)
+	}
+	policies, err := server.rateLimits.Policies(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The missing fields yield 400 after admission without fetching a URL.
+	for i := range policies["import"].Attempts {
+		path := actions[i%len(actions)]
+		if response := post(path, owner); response.Code != http.StatusBadRequest {
+			t.Fatalf("admitted %s returned %d: %s", path, response.Code, response.Body)
+		}
+	}
+	for _, path := range actions {
+		if response := post(path, owner); response.Code != http.StatusTooManyRequests || response.Header().Get("Retry-After") == "" {
+			t.Fatalf("%s must honor the account's shared cooldown: %d %s", path, response.Code, response.Body)
+		}
+		if response := post(path, other); response.Code != http.StatusBadRequest {
+			t.Fatalf("second account's %s returned %d: %s", path, response.Code, response.Body)
+		}
+	}
+	if response := post(importPath+"/resolutions", owner); response.Code != http.StatusBadRequest {
+		t.Fatalf("resolution lookup must have its own allowance: %d %s", response.Code, response.Body)
+	}
+}
+
+func TestImportConcurrencyIsPerAccountAndReleased(t *testing.T) {
+	server, manager := importTestServer(t)
+	owner := signedIn(t, manager, adminTestStaff)
+	other := signedIn(t, manager, adminTestViewer)
+	const importPath = "/api/videos/import-url"
+	now := time.Unix(1_700_000_000, 0)
+	server.rateLimits = auth.NewRateLimits(server.store, func() time.Time { return now })
+	started, finish, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	server.importGuardOverride.Resolve = func(ctx context.Context, _ string) ([]string, error) {
+		close(started)
+		select {
+		case <-finish:
+			return []string{"93.184.216.34"}, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	request := httptest.NewRequestWithContext(ctx, http.MethodPost, importPath,
+		strings.NewReader(`{"url":"https://source.example.test/video.mp4"}`))
+	request.Host = "localhost"
+	request.RemoteAddr = "127.0.0.1:43210"
+	request.AddCookie(owner)
+	inFlight := httptest.NewRecorder()
+	go func() {
+		defer close(done)
+		server.Handler().ServeHTTP(inFlight, request)
+	}()
+	t.Cleanup(func() { <-done })
+	select {
+	case <-started:
+	case <-done:
+		t.Fatalf("import did not reach the fake resolver: %d %s", inFlight.Code, inFlight.Body)
+	case <-ctx.Done():
+		t.Fatal("import did not reach the fake resolver in time")
+	}
+
+	if response := adminRequest(t, server, http.MethodPost, importPath+"/cancel", other, "application/json", `{}`); response.Code != http.StatusBadRequest {
+		t.Fatalf("second account could not use its own slot: %d %s", response.Code, response.Body)
+	}
+	blocked := adminRequest(t, server, http.MethodPost, importPath+"/confirm", owner, "application/json", `{}`)
+	wait, err := strconv.Atoi(blocked.Header().Get("Retry-After"))
+	if blocked.Code != http.StatusTooManyRequests || err != nil || wait <= 0 {
+		t.Fatalf("same account must wait for its slot: %d %s", blocked.Code, blocked.Body)
+	}
+	close(finish)
+	<-done
+	if inFlight.Code != http.StatusAccepted {
+		t.Fatalf("first import did not finish: %d %s", inFlight.Code, inFlight.Body)
+	}
+	now = now.Add(time.Duration(wait) * time.Second)
+	if response := adminRequest(t, server, http.MethodPost, importPath+"/confirm", owner, "application/json", `{}`); response.Code != http.StatusBadRequest {
+		t.Fatalf("completed import did not release its slot: %d %s", response.Code, response.Body)
+	}
 }
 
 func TestImportURLRefusesBadInput(t *testing.T) {
