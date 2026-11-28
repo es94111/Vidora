@@ -40,7 +40,7 @@ function statusWire(overrides: Record<string, unknown> = {}): Record<string, unk
   };
 }
 
-function mountUpdates(phase = "available"): { wrapper: VueWrapper; store: ReturnType<typeof useAdminStore>; ui: AdminUiBundle } {
+function mountUpdates(phase = "available", overrides: Record<string, unknown> = {}): { wrapper: VueWrapper; store: ReturnType<typeof useAdminStore>; ui: AdminUiBundle } {
   const pinia = createPinia();
   setActivePinia(pinia);
   const store = useAdminStore();
@@ -56,7 +56,7 @@ function mountUpdates(phase = "available"): { wrapper: VueWrapper; store: Return
   store.authorized = true;
   store.session = { authenticated: true, adminRole: "admin", adminCapabilities: ["updates.read", "updates.write"], email: "admin@vidora.test" };
   store.setActiveSection("updates");
-  const decoded = decodeUpdateStatus(statusWire({ phase }));
+  const decoded = decodeUpdateStatus(statusWire({ phase, ...overrides }));
   store.sectionResult = decoded ? { kind: "updates", data: decoded } : null;
   const wrapper = mount(UpdatesPanel, {
     global: {
@@ -154,6 +154,52 @@ describe("update operations (M11/X29)", () => {
   });
 });
 
+describe("updater startup", () => {
+  it("re-reads status and enables checking when the updater is ready", async () => {
+    vi.useFakeTimers();
+    try {
+      const { wrapper } = mountUpdates("unavailable", { reachable: false, can_update: false });
+      const check = wrapper.findAll("button").find((button) => button.text() === "檢查最新版");
+      expect(check?.attributes()).toHaveProperty("disabled");
+      expect(wrapper.text()).toContain("正在重新讀取更新器狀態");
+      routes["/api/admin/updates"] = jsonResponse(200, statusWire({ phase: "idle", can_update: false }));
+      await vi.advanceTimersByTimeAsync(2100);
+      expect(check?.attributes()).not.toHaveProperty("disabled");
+      expect(fetchCalls.map((entry) => entry.url)).toEqual(["/api/admin/updates"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("ends the startup wait and allows a manual status retry", async () => {
+    vi.useFakeTimers();
+    try {
+      const waiting = { reachable: false, can_update: false };
+      routes["/api/admin/updates"] = jsonResponse(200, statusWire({ phase: "unavailable", ...waiting }));
+      const { wrapper } = mountUpdates("unavailable", waiting);
+      await vi.advanceTimersByTimeAsync(31_000);
+      const reads = fetchCalls.length;
+      expect(reads).toBeGreaterThan(0);
+      await vi.advanceTimersByTimeAsync(4000);
+      expect(fetchCalls).toHaveLength(reads);
+      expect(wrapper.text()).not.toContain("正在重新讀取更新器狀態");
+      const retry = wrapper.findAll("button").find((button) => button.text() === "重新讀取狀態");
+      await retry?.trigger("click");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(fetchCalls).toHaveLength(reads + 1);
+      expect(fetchCalls.at(-1)?.url).toBe("/api/admin/updates");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("links to deployment steps when the project has no updater configured", () => {
+    const { wrapper } = mountUpdates("unavailable", { configured: false, reachable: false, can_update: false });
+    expect(wrapper.get("a").text()).toBe("查看新版 Compose 部署方式");
+    expect(wrapper.text()).not.toContain("正在重新讀取更新器狀態");
+  });
+});
+
 describe("update deadline + reconnect wait (M11)", () => {
   it("arms and expires the 15-minute deadline reactively", async () => {
     vi.useFakeTimers();
@@ -196,6 +242,24 @@ describe("update deadline + reconnect wait (M11)", () => {
       const settled = fetchCalls.filter((call) => call.url.endsWith("/api/admin/updates")).length;
       await vi.advanceTimersByTimeAsync(6000);
       expect(fetchCalls.filter((call) => call.url.endsWith("/api/admin/updates")).length).toBe(settled);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops status re-reads after the operation deadline", async () => {
+    vi.useFakeTimers();
+    try {
+      routes["/api/admin/updates/install"] = jsonResponse(503, {});
+      routes["/api/admin/updates"] = jsonResponse(200, statusWire({ phase: "unavailable", reachable: false }));
+      const { wrapper } = mountUpdates("available");
+      const install = wrapper.findAll("button").find((button) => button.text() === "更新至最新版");
+      await install?.trigger("click");
+      await vi.advanceTimersByTimeAsync(15 * 60 * 1000 + 1);
+      expect(wrapper.text()).toContain("等待更新已超過 15 分鐘");
+      const reads = fetchCalls.filter((call) => call.url.endsWith("/api/admin/updates")).length;
+      await vi.advanceTimersByTimeAsync(6000);
+      expect(fetchCalls.filter((call) => call.url.endsWith("/api/admin/updates"))).toHaveLength(reads);
     } finally {
       vi.useRealTimers();
     }

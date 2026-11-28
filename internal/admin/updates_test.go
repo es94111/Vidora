@@ -6,9 +6,13 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/es94111/vidora/internal/updateauth"
 )
 
 const updateTestToken = "0123456789abcdef0123456789abcdef"
@@ -107,7 +111,7 @@ func TestUpdatesStatusUnavailableMessages(t *testing.T) {
 	if result["configured"] != false || result["reachable"] != false || result["phase"] != "unavailable" {
 		t.Fatalf("unconfigured status = %v", result)
 	}
-	if result["message"] != "尚未啟用網頁更新；請先依 README 設定 Docker Compose 的獨立更新服務。" {
+	if result["message"] != "尚未啟用網頁更新。請在原部署主機套用新版 Compose。" {
 		t.Fatalf("message = %v", result["message"])
 	}
 
@@ -121,6 +125,74 @@ func TestUpdatesStatusUnavailableMessages(t *testing.T) {
 	}
 	if result["message"] != "更新服務設定不完整或無效；請檢查部署環境的 URL 與共用權杖。" {
 		t.Fatalf("invalid message = %v", result["message"])
+	}
+}
+
+func TestUpdatesUseTokenProvisionedAfterStartup(t *testing.T) {
+	tokenFile := filepath.Join(t.TempDir(), "token")
+	var wanted atomic.Pointer[string]
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		expected := wanted.Load()
+		if expected == nil || r.Header.Get("Authorization") != "Bearer "+*expected {
+			t.Error("missing generated token")
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"phase":"idle"}`)
+	}))
+	defer server.Close()
+	service := adminStore(t, map[string]string{
+		"VIDORA_UPDATER_URL": server.URL,
+		updateauth.FileEnv:   tokenFile,
+	})
+	ctx := context.Background()
+	result := service.UpdatesStatus(ctx)
+	if result["configured"] != true || result["reachable"] != false || result["phase"] != "unavailable" ||
+		!strings.Contains(result["message"].(string), "建立通訊權杖") {
+		t.Fatalf("unprovisioned status = %v", result)
+	}
+	token, err := updateauth.EnsureToken(tokenFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wanted.Store(&token)
+	result = service.UpdatesStatus(ctx)
+	if result["reachable"] != true || result["phase"] != "idle" {
+		t.Fatalf("initialized status = %v", result)
+	}
+	if result, err = service.RequestUpdateOperation(ctx, "admin@vidora.test", "check", map[string]any{}); err != nil ||
+		result["reachable"] != true {
+		t.Fatalf("check with initialized token = %v, %v", result, err)
+	}
+
+	invalid := "invalid-secret"
+	if err := os.WriteFile(tokenFile, []byte(invalid), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	result = service.UpdatesStatus(ctx)
+	if result["reachable"] != false || !strings.Contains(result["message"].(string), "無法讀取更新器權杖") ||
+		strings.Contains(result["message"].(string), invalid) {
+		t.Fatalf("invalid credential response = %v", result)
+	}
+}
+
+func TestExplicitUpdaterTokenStillTakesPrecedence(t *testing.T) {
+	service := adminStore(t, map[string]string{
+		"VIDORA_UPDATER_URL": "http://updater:8080",
+		updateauth.TokenEnv:  updateTestToken,
+		updateauth.FileEnv:   filepath.Join(t.TempDir(), "missing"),
+	})
+	configuration, err := service.updateConfig()
+	if err != nil || configuration.token != updateTestToken {
+		t.Fatalf("legacy token configuration: %v", err)
+	}
+}
+
+func TestUpdaterClientBypassesEnvironmentProxy(t *testing.T) {
+	transport, ok := UpdateHTTPClient().Transport.(*http.Transport)
+	if !ok || transport.Proxy != nil {
+		t.Fatal("updater client must connect directly")
 	}
 }
 

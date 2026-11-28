@@ -73,6 +73,7 @@ Docker，只透過私有網路與共用權杖呼叫它。
 - **排序**：Go `encoding/json` 對 map 一律排序 key；Python `json.dumps` 保留插入序。
   journal 與 HTTP JSON 的物件語意相同，只有位元組順序不同。需要跨語言相等的
   `TargetFingerprint` 另外使用排序後的緊湊 JSON，且有 fixture 鎖住。
+  掛載以容器內目的地排序，Docker inspect 改變回報順序時仍視為同一份設定。
 - **HTTP 連線重用**：Python 每個操作開一條 `HTTPConnection`；Go 也每次建立
   `http.Client` 並停用 keep-alive，避免把狀態帶到下一次 Docker 呼叫。
 - **Pull 的讀取逾時**：Python 的 socket timeout 是 300 秒、整體 deadline 1800 秒；

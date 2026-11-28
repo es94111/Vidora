@@ -25,7 +25,7 @@ func main() {
 		}
 		return
 	}
-	settings, err := updater.FromEnvironment()
+	settings, err := updater.PrepareFromEnvironment()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "Docker 更新服務無法啟動；請檢查權杖、設定與狀態儲存空間。")
 		os.Exit(1)

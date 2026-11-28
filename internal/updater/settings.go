@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/es94111/vidora/internal/updateauth"
 )
 
 const (
@@ -22,8 +24,9 @@ const (
 	HealthTimeout  = 300
 	HealthInterval = 2
 
-	OperationLabel  = "io.vidora.updater.operation"
-	RecoveryMessage = "無法自動還原容器，請管理者登入伺服器恢復服務；請勿刪除備份容器。"
+	OperationLabel       = "io.vidora.updater.operation"
+	ImageRepositoryLabel = "io.vidora.updater.image-repository"
+	RecoveryMessage      = "無法自動還原容器，請管理者登入伺服器恢復服務；請勿刪除備份容器。"
 )
 
 var (
@@ -33,7 +36,6 @@ var (
 	tagPattern           = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$`)
 	registryPattern      = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$`)
 	repositoryPattern    = regexp.MustCompile(`^[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*$`)
-	tokenPattern         = regexp.MustCompile(`^[A-Za-z0-9_-]{32,256}$`)
 	versionPattern       = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+\-]{0,127}$`)
 	platformPattern      = regexp.MustCompile(`^linux/[a-z0-9_]+(?:/[A-Za-z0-9_.-]+)?$`)
 	volumeNamePattern    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
@@ -151,7 +153,7 @@ func CanonicalRepository(repository string) string {
 
 // Validate checks the same invariants as Settings.__post_init__.
 func (s Settings) Validate() error {
-	if !tokenPattern.MatchString(s.Token) {
+	if !updateauth.ValidToken(s.Token) {
 		return errors.New("invalid updater token")
 	}
 	if s.Port < 1 || s.Port > 65535 {
@@ -169,15 +171,17 @@ func (s Settings) Validate() error {
 	return nil
 }
 
-// FromEnvironment reads VIDORA_UPDATER_* variables, defaulting like Python.
+// FromEnvironment reads existing settings without creating credentials.
 func FromEnvironment() (Settings, error) {
-	return fromLookup(os.LookupEnv)
+	return fromLookup(os.LookupEnv, updateauth.ReadToken)
 }
 
-// fromLookup distinguishes unset variables from variables set to an empty
-// string: Python treats a present-but-empty value as invalid rather than as a
-// request for the default.
-func fromLookup(lookup func(string) (string, bool)) (Settings, error) {
+// PrepareFromEnvironment also creates the file credential for a fresh deployment.
+func PrepareFromEnvironment() (Settings, error) {
+	return fromLookup(os.LookupEnv, updateauth.EnsureToken)
+}
+
+func fromLookup(lookup func(string) (string, bool), loadToken func(string) (string, error)) (Settings, error) {
 	hostname, _ := os.Hostname()
 	port := 8080
 	if raw, present := lookup("VIDORA_UPDATER_PORT"); present {
@@ -188,7 +192,7 @@ func fromLookup(lookup func(string) (string, bool)) (Settings, error) {
 		port = value
 	}
 	settings := Settings{
-		Token:        lookupOr(lookup, "VIDORA_UPDATER_TOKEN", ""),
+		Token:        lookupOr(lookup, updateauth.TokenEnv, ""),
 		Host:         lookupOr(lookup, "VIDORA_UPDATER_HOST", "0.0.0.0"),
 		Port:         port,
 		Target:       lookupOr(lookup, "VIDORA_UPDATE_CONTAINER", "vidora"),
@@ -196,6 +200,13 @@ func fromLookup(lookup func(string) (string, bool)) (Settings, error) {
 		StateDir:     lookupOr(lookup, "VIDORA_UPDATER_STATE_DIR", "/state"),
 		DockerSocket: lookupOr(lookup, "VIDORA_DOCKER_SOCKET", "/var/run/docker.sock"),
 		SelfHostname: hostname,
+	}
+	if path, _ := lookup(updateauth.FileEnv); settings.Token == "" && path != "" {
+		token, err := loadToken(path)
+		if err != nil {
+			return Settings{}, err
+		}
+		settings.Token = token
 	}
 	return settings, settings.Validate()
 }

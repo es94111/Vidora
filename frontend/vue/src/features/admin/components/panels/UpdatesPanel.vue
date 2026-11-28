@@ -44,54 +44,38 @@ const UPDATE_DEADLINE_MS = 15 * 60 * 1000;
 /** Set after a failed check/install: drives the 2 s re-read wait
  *  (admin-updates.ts:178-183) without ever resending the request (X29). */
 const awaitingReconnect = ref(false);
+const waitingForUpdater = ref(false);
+const UPDATE_STARTUP_WAIT_MS = 30_000;
+const updateGuide = "https://github.com/es94111/Vidora#從網頁更新-docker-compose";
 
 function heading(): [string, string] {
-  return ["Vidora Docker 更新", "更新部署環境指定的 latest 映像；不會更新 Docker 引擎，也不會修改其他服務。"];
+  return ["Vidora Docker 更新", "檢查並安裝部署環境指定的 Vidora 映像。"];
 }
 
 const caution: ComputedRef<string> = computed(() =>
   "更新時服務會短暫重連，但不會強制重新整理使用者畫面；更新完成後可自行決定何時刷新，並嘗試保留播放位置與速度。進行中的背景工作仍可能中斷，請先儲存編輯並建立備份；保留資料卷與設定，但切回舊容器不會還原資料庫。");
 
-const unreachable: ComputedRef<string> = computed(() => {
-  const status = data.value;
-  if (!status || status.reachable) return "";
-  return status.configured
-    ? "若正在重啟，頁面會等待重新連線。否則請確認 updater 已啟動、共用權杖一致且沒有對外發佈更新服務連接埠。"
-    : "需要一次性部署設定：依 README「從網頁更新 Docker Compose」加入獨立 updater 服務，設定 VIDORA_UPDATER_URL 與 VIDORA_UPDATER_TOKEN。不要把 Docker socket 掛入 Vidora 網頁容器。";
-});
+const updaterUnavailable = computed(() => data.value?.configured === true && !data.value.reachable);
+watch(updaterUnavailable, (unavailable, _, onCleanup) => {
+  waitingForUpdater.value = unavailable;
+  if (!unavailable) return;
+  const timer = setTimeout(() => { waitingForUpdater.value = false; }, UPDATE_STARTUP_WAIT_MS);
+  onCleanup(() => clearTimeout(timer));
+}, { immediate: true });
 
-/** admin-updates.ts:116-133 scheduleUpdatePoll — 2s status polling while busy
- *  or while the reconnect wait (deadline-armed unreachable / failed request) runs. */
+const shouldPoll = computed(() => store.authorized && store.activeSection === "updates" && !overDeadline.value
+  && (busy.value || awaitingReconnect.value || waitingForUpdater.value
+    || Boolean(deadline.value && data.value && !data.value.reachable)));
+
 const poller = usePoller(async () => {
-  const status = data.value;
-  if (!store.authorized || store.activeSection !== "updates") return;
-  if (!status && !awaitingReconnect.value) return;
-  if (status && !UPDATE_BUSY_PHASES.has(status.phase) && !awaitingReconnect.value
-    && !(deadline.value && !status.reachable)) return;
-  try {
-    await store.loadSection();
-  } catch {
-    // Keep the reconnect wait alive across transient load failures.
-  }
+  if (shouldPoll.value && store.loadStatus !== "loading") await store.loadSection();
 }, { intervalMs: 2000, immediate: false });
 
-// The legacy timer exists only while a busy phase (or the reconnect wait)
-// needs it (admin-updates.ts:116-119); the loop never accumulates (G13).
-watch(
-  () => {
-    const status = data.value;
-    return store.authorized && store.activeSection === "updates"
-      && (awaitingReconnect.value
-        || (status !== null
-          && (UPDATE_BUSY_PHASES.has(status.phase) || Boolean(deadline.value && !status.reachable))));
-  },
-  (active) => {
-    store.updatePolling = active;
-    if (active) poller.start();
-    else poller.stop();
-  },
-  { immediate: true },
-);
+watch(shouldPoll, (active) => {
+  store.updatePolling = active;
+  if (active) poller.start();
+  else poller.stop();
+}, { immediate: true });
 
 // A reachable, non-busy status ends the reconnect wait and resets the
 // deadline (admin-updates.ts:42-45); a busy phase keeps the deadline armed.
@@ -205,13 +189,23 @@ defineExpose({});
           <dd>{{ field.value ?? '—' }}</dd>
         </div>
       </dl>
-      <p v-if="unreachable" class="inline-note">{{ unreachable }}</p>
+      <p v-if="!data.configured && !data.reachable" class="inline-note">
+        <a :href="updateGuide" target="_blank" rel="noopener noreferrer">查看新版 Compose 部署方式</a>
+      </p>
+      <p v-else-if="waitingForUpdater && !data.reachable" class="inline-note">正在重新讀取更新器狀態。</p>
       <p class="inline-note">{{ caution }}</p>
       <div class="row-actions update-actions">
         <button type="button" class="button secondary" :disabled="checkDisabled" @click="request('check')">檢查最新版</button>
         <button type="button" class="button primary" :disabled="installDisabled" @click="request('install')">
           更新至最新版
         </button>
+        <button
+          v-if="!data.reachable"
+          type="button"
+          class="button secondary"
+          :disabled="store.loadStatus === 'loading'"
+          @click="store.refresh()"
+        >重新讀取狀態</button>
         <button
           v-if="data.phase === 'succeeded'"
           type="button"

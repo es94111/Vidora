@@ -4,15 +4,18 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
 	"unicode"
 
+	"github.com/es94111/vidora/internal/updateauth"
 	"github.com/es94111/vidora/internal/version"
 )
 
@@ -22,14 +25,20 @@ const MaxUpdateResponse = 16384
 var (
 	updatePhasePattern = regexp.MustCompile(`^(idle|checking|current|available|updating|restarting|succeeded|rolled_back|failed)$`)
 	updateImagePattern = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
-	updateTokenPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{32,256}$`)
 )
 
-// UpdateHTTPClient returns a client that never follows redirects: a redirect
-// could forward the shared bearer token to another host.
+var updaterTransport = func() *http.Transport {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil
+	return transport
+}()
+
+// UpdateHTTPClient connects directly and refuses redirects so the private
+// updater credential is sent only to the configured endpoint.
 func UpdateHTTPClient() *http.Client {
 	return &http.Client{
-		Timeout: 5 * time.Second,
+		Transport: updaterTransport,
+		Timeout:   5 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
@@ -42,14 +51,23 @@ type updateConfiguration struct {
 	token  string
 }
 
-// updateConfig mirrors updates._configuration, including the exact error
-// classes the administrator API exposes.
 func (s *Service) updateConfig() (updateConfiguration, error) {
 	raw := strings.TrimSpace(s.env("VIDORA_UPDATER_URL"))
-	token := strings.TrimSpace(s.env("VIDORA_UPDATER_TOKEN"))
 	if raw == "" {
 		return updateConfiguration{}, New(503,
-			"尚未啟用網頁更新；請先依 README 設定 Docker Compose 的獨立更新服務。")
+			"尚未啟用網頁更新。請在原部署主機套用新版 Compose。")
+	}
+	legacyToken := s.env(updateauth.TokenEnv)
+	token := strings.TrimSpace(legacyToken)
+	if path := s.env(updateauth.FileEnv); legacyToken == "" && path != "" {
+		var err error
+		token, err = updateauth.ReadToken(path)
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+			return updateConfiguration{}, New(503, "正在等待更新器建立通訊權杖。請確認 Compose 的 updater 已啟動。")
+		case err != nil:
+			return updateConfiguration{}, New(503, "無法讀取更新器權杖。請檢查 updater 的通訊權杖磁碟區。")
+		}
 	}
 	configuration, err := parseUpdateURL(raw, token)
 	if err != nil {
@@ -91,7 +109,7 @@ func parseUpdateURL(raw, token string) (updateConfiguration, error) {
 			return updateConfiguration{}, errInvalidUpdateConfiguration
 		}
 	}
-	if !updateTokenPattern.MatchString(token) {
+	if !updateauth.ValidToken(token) {
 		return updateConfiguration{}, errInvalidUpdateConfiguration
 	}
 	return updateConfiguration{scheme: scheme, host: parsed.Host, token: token}, nil
@@ -137,11 +155,7 @@ func publicUpdateStatus(payload any) (map[string]any, error) {
 
 var errInvalidUpdateResponse = &Error{Status: 503, Message: "invalid updater response"}
 
-func (s *Service) updateRequest(ctx context.Context, path string, payload any) (map[string]any, error) {
-	configuration, err := s.updateConfig()
-	if err != nil {
-		return nil, err
-	}
+func (s *Service) updateRequest(ctx context.Context, configuration updateConfiguration, path string, payload any) (map[string]any, error) {
 	var body io.Reader
 	method := http.MethodGet
 	if payload != nil {
@@ -228,9 +242,13 @@ func (s *Service) requireUpdateExecutor(actor string) error {
 
 // UpdatesStatus is the administrator-facing, never-throwing status read.
 func (s *Service) UpdatesStatus(ctx context.Context) map[string]any {
-	result, err := s.updateRequest(ctx, "/status", nil)
+	configuration, err := s.updateConfig()
 	if err == nil {
-		return result
+		var result map[string]any
+		result, err = s.updateRequest(ctx, configuration, "/status", nil)
+		if err == nil {
+			return result
+		}
 	}
 	message := "無法連線至更新服務或回應無效；請確認 Compose 的 updater 已啟動且位於相同私有網路。"
 	if failure, ok := err.(*Error); ok {
@@ -276,7 +294,8 @@ func (s *Service) RequestUpdateOperation(ctx context.Context, actor, operation s
 	default:
 		return nil, New(404, "找不到更新操作。")
 	}
-	if _, err := s.updateConfig(); err != nil {
+	configuration, err := s.updateConfig()
+	if err != nil {
 		return nil, err
 	}
 	if err := Audit(ctx, s.Store.DB(), actor, "update."+operation+".requested", target, ""); err != nil {
@@ -286,5 +305,5 @@ func (s *Service) RequestUpdateOperation(ctx context.Context, actor, operation s
 	if operation == "install" {
 		path = "/update"
 	}
-	return s.updateRequest(ctx, path, object)
+	return s.updateRequest(ctx, configuration, path, object)
 }
