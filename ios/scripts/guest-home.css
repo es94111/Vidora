@@ -1,0 +1,34 @@
+/* Leave the artwork full-bleed and keep the controls inside the iPhone safe area. */
+.home-stage {
+  padding: env(safe-area-inset-top) env(safe-area-inset-right)
+           env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+.home-skip-link {
+  top: calc(12px + env(safe-area-inset-top));
+  left: calc(16px + env(safe-area-inset-left));
+  transform: translateY(calc(-240% - env(safe-area-inset-top)));
+}
+
+html { -webkit-text-size-adjust: var(--guest-home-text-size, 100%); }
+
+/* Larger iOS text sizes can add lines. Let the stage grow and scroll with them. */
+[data-large-text] .home-stage { grid-template-rows: auto minmax(min-content, 1fr) auto; }
+[data-large-text] .home-nav,
+[data-large-text] .home-nav-end { flex-wrap: wrap; }
+[data-large-text] .home-page .brand-mark { -webkit-text-size-adjust: 100%; }
+[data-large-text] .home-eyebrow-dot { flex-shrink: 0; }
+[data-large-text] .home-keep,
+[data-large-text] .home-page .home-nav-cta,
+[data-large-text] .home-page .home-primary,
+[data-large-text] .home-bar-top,
+[data-large-text] .home-marks li { white-space: normal; }
+/* The four chapter timestamps share a fixed-width row on narrow screens. */
+[data-large-text] .home-mark-time { -webkit-text-size-adjust: var(--guest-home-chapter-text-size); }
+
+@media (orientation: landscape) {
+  [data-large-text] .home-hero {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto 1rem auto;
+  }
+  [data-large-text] .home-reel { grid-area: 3 / 1; }
+}

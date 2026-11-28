@@ -12,25 +12,34 @@ struct RootView: View {
 
     var body: some View {
         Group {
-            switch app.phase {
-            case .launching:
+            switch (app.phase, app.session) {
+            case (.signedOut, _), (.launching, nil), (.unreachable, nil):
+                GuestHomeView()
+            case (.launching, _):
                 ProgressView("正在連線到 \(ServerAddress.display(app.serverURL))…")
-            case .signedOut:
-                LoginView()
-            case .signedIn:
+            case (.signedIn, _):
                 MainTabs()
-            case .forbidden(let message):
+            case (.forbidden(let message), _):
                 ProblemView(title: "沒有工作區權限", systemImage: "person.crop.circle.badge.xmark",
                             message: message, showReviews: true, retry: nil)
-            case .unreachable(let message):
+            case (.unreachable(let message), _):
                 ProblemView(title: "無法連線", systemImage: "wifi.exclamationmark", message: message) {
-                    await app.bootstrap()
+                    await app.retryConnection()
                 }
             }
         }
         .task { await app.bootstrap() }
+        .task(id: app.sessionExpiresAt) {
+            guard let expiresAt = app.sessionExpiresAt else { return }
+            do {
+                try await Task.sleep(for: .seconds(max(0, expiresAt.timeIntervalSinceNow)))
+            } catch {
+                return
+            }
+            app.expireSessionIfNeeded()
+        }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { app.becameActive() }
+            if phase == .active { app.expireSessionIfNeeded() }
         }
     }
 }
@@ -61,44 +70,66 @@ struct LoginView: View {
     @State private var showServer = false
 
     var body: some View {
-        VStack(spacing: 20) {
-            Spacer()
-            VidoraMark()
-            Text("Vidora").font(.largeTitle.bold())
-            Text("以逐字稿為主的影片學習工作區")
-                .foregroundStyle(.secondary)
-            Spacer()
-            if let error = app.signInError {
-                Label(error, systemImage: "exclamationmark.triangle.fill")
-                    .font(.callout)
-                    .foregroundStyle(.red)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal)
-            }
-            Button {
-                Task {
-                    await app.signIn { url, scheme in
-                        try await webAuthenticationSession.authenticate(
-                            using: url, callback: .customScheme(scheme),
-                            preferredBrowserSession: .shared, additionalHeaderFields: [:])
+        ScrollView {
+            VStack(spacing: 20) {
+                VidoraMark()
+                Text("Vidora").font(.largeTitle.bold())
+                Text("以逐字稿為主的影片學習工作區")
+                    .foregroundStyle(.secondary)
+
+                connectionStatus
+
+                Button {
+                    Task {
+                        await app.signIn { url, scheme in
+                            try await webAuthenticationSession.authenticate(
+                                using: url, callback: .customScheme(scheme),
+                                preferredBrowserSession: .shared, additionalHeaderFields: [:])
+                        }
                     }
+                } label: {
+                    HStack {
+                        if app.isSigningIn { ProgressView().tint(.white) }
+                        Text(app.isSigningIn ? "登入中…" : "使用 Google 登入")
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
                 }
-            } label: {
-                HStack {
-                    if app.isSigningIn { ProgressView().tint(.white) }
-                    Text(app.isSigningIn ? "登入中…" : "使用 Google 登入")
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 6)
+                .buttonStyle(.borderedProminent)
+                .disabled(!app.canSignIn)
+
+                Button("伺服器：\(ServerAddress.display(app.serverURL))") { showServer = true }
+                    .disabled(app.isSigningIn)
+                    .font(.footnote)
             }
-            .buttonStyle(.borderedProminent)
-            .disabled(app.isSigningIn)
+            .multilineTextAlignment(.center)
             .padding(.horizontal, 32)
-            Button("伺服器：\(ServerAddress.display(app.serverURL))") { showServer = true }
-                .font(.footnote)
-                .padding(.bottom, 24)
+            .padding(.vertical, 24)
+            .frame(maxWidth: 440)
+            .frame(maxWidth: .infinity)
         }
+        .defaultScrollAnchor(.center, for: .alignment)
         .sheet(isPresented: $showServer) { ServerSheet() }
+    }
+
+    @ViewBuilder
+    private var connectionStatus: some View {
+        switch app.phase {
+        case .launching:
+            ProgressView("正在連線到 \(ServerAddress.display(app.serverURL))…")
+        case .unreachable(let message):
+            errorLabel(message)
+            Button("重試") { Task { await app.retryConnection() } }
+                .disabled(app.isChangingServer)
+        default:
+            if let error = app.signInError { errorLabel(error) }
+        }
+    }
+
+    private func errorLabel(_ message: String) -> some View {
+        Label(message, systemImage: "exclamationmark.triangle.fill")
+            .font(.callout)
+            .foregroundStyle(.red)
     }
 }
 
@@ -107,7 +138,6 @@ struct ServerSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var address = ""
     @State private var error: String?
-    @State private var saving = false
 
     var body: some View {
         NavigationStack {
@@ -134,12 +164,13 @@ struct ServerSheet: View {
             .navigationTitle("伺服器")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                        .disabled(app.isChangingServer)
+                }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(saving ? "檢查中…" : "儲存") {
+                    Button(app.isChangingServer ? "檢查中…" : "儲存") {
                         Task {
-                            saving = true
-                            defer { saving = false }
                             do {
                                 try await app.changeServer(to: address)
                                 dismiss()
@@ -148,11 +179,12 @@ struct ServerSheet: View {
                             }
                         }
                     }
-                    .disabled(saving || address.trimmingCharacters(in: .whitespaces).isEmpty)
+                    .disabled(!app.canChangeServer || address.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
             .onAppear { address = app.serverURL.absoluteString }
         }
+        .interactiveDismissDisabled(app.isChangingServer)
     }
 }
 

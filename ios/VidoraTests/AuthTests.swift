@@ -37,6 +37,20 @@ struct MobileLoginTests {
     }
 }
 
+struct GuestHomeResourceTests {
+    @Test func bundlesWebsiteHomeWithBothNativeLoginEntrances() throws {
+        let page = try #require(Bundle.main.url(forResource: "home", withExtension: "html", subdirectory: "GuestHome"))
+        let html = try String(contentsOf: page, encoding: .utf8)
+        #expect(html.components(separatedBy: "href=\"vidora-home://sign-in\"").count == 3)
+        #expect(!html.contains("<script"))
+        for asset in ["app.css", "home.css", "theme.css", "guest-home.css", "favicon.svg"] {
+            #expect(html.contains("href=\"\(asset)\""))
+            let url = page.deletingLastPathComponent().appending(path: asset)
+            #expect(FileManager.default.isReadableFile(atPath: url.path()))
+        }
+    }
+}
+
 struct ServerAddressTests {
     @Test func defaultsToTheProjectServer() {
         #expect(AppConstants.defaultServer.absoluteString == "https://tt.shao.one")
