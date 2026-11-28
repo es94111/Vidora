@@ -40,11 +40,23 @@ func (s *Server) readImportURL(w http.ResponseWriter, body map[string]any) (stri
 	return raw, true
 }
 
-// apiImportURLResolutions reads just the source metadata for a single video.
-func (s *Server) apiImportURLResolutions(w http.ResponseWriter, r *http.Request) {
+func (s *Server) importOwner(w http.ResponseWriter, r *http.Request) (string, bool) {
 	owner, err := s.owner(r)
 	if err != nil {
 		s.writeError(w, http.StatusInternalServerError, MessageInternal)
+		return "", false
+	}
+	if owner == noOwner || owner == "" {
+		s.writeError(w, http.StatusUnauthorized, messageSignInRequired)
+		return "", false
+	}
+	return owner, true
+}
+
+// apiImportURLResolutions reads just the source metadata for a single video.
+func (s *Server) apiImportURLResolutions(w http.ResponseWriter, r *http.Request) {
+	owner, ok := s.importOwner(w, r)
+	if !ok {
 		return
 	}
 	// A format lookup uses the import policy without consuming a slot in the
@@ -101,7 +113,11 @@ func (s *Server) apiImportURLResolutions(w http.ResponseWriter, r *http.Request)
 // apiImportURL is POST /api/import-url: one URL becomes a library entry plus a
 // queued pipeline job, or a playlist preview the interface confirms.
 func (s *Server) apiImportURL(w http.ResponseWriter, r *http.Request) {
-	decision, allowed := s.admitRequest(w, r, "import", "")
+	owner, ok := s.importOwner(w, r)
+	if !ok {
+		return
+	}
+	decision, allowed := s.admitRequest(w, r, "import", owner)
 	if !allowed {
 		return
 	}
@@ -137,11 +153,6 @@ func (s *Server) apiImportURL(w http.ResponseWriter, r *http.Request) {
 	selection, err := selectionPayload(body, nil)
 	if err != nil {
 		s.writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	owner, err := s.owner(r)
-	if err != nil {
-		s.writeError(w, http.StatusInternalServerError, MessageInternal)
 		return
 	}
 	importMode := textOf(body["import_mode"])
@@ -209,7 +220,11 @@ func (s *Server) apiImportURL(w http.ResponseWriter, r *http.Request) {
 
 // apiConfirmPlaylistImport is POST /api/import-url/confirm.
 func (s *Server) apiConfirmPlaylistImport(w http.ResponseWriter, r *http.Request) {
-	decision, allowed := s.admitRequest(w, r, "import", "")
+	owner, ok := s.importOwner(w, r)
+	if !ok {
+		return
+	}
+	decision, allowed := s.admitRequest(w, r, "import", owner)
 	if !allowed {
 		return
 	}
@@ -222,11 +237,6 @@ func (s *Server) apiConfirmPlaylistImport(w http.ResponseWriter, r *http.Request
 	previewID := textOf(body["preview_id"])
 	if previewID == "" {
 		s.writeError(w, http.StatusBadRequest, messageMissingPreview)
-		return
-	}
-	owner, err := s.owner(r)
-	if err != nil {
-		s.writeError(w, http.StatusInternalServerError, MessageInternal)
 		return
 	}
 	resolution, ok := s.importResolution(w, body)
@@ -297,7 +307,11 @@ func (s *Server) importResolution(w http.ResponseWriter, body map[string]any) (d
 
 // apiCancelPlaylistImport is POST /api/import-url/cancel.
 func (s *Server) apiCancelPlaylistImport(w http.ResponseWriter, r *http.Request) {
-	decision, allowed := s.admitRequest(w, r, "import", "")
+	owner, ok := s.importOwner(w, r)
+	if !ok {
+		return
+	}
+	decision, allowed := s.admitRequest(w, r, "import", owner)
 	if !allowed {
 		return
 	}
@@ -309,11 +323,6 @@ func (s *Server) apiCancelPlaylistImport(w http.ResponseWriter, r *http.Request)
 	previewID := textOf(body["preview_id"])
 	if previewID == "" {
 		s.writeError(w, http.StatusBadRequest, messageMissingPreview)
-		return
-	}
-	owner, err := s.owner(r)
-	if err != nil {
-		s.writeError(w, http.StatusInternalServerError, MessageInternal)
 		return
 	}
 	result, err := s.store.CancelPlaylistImportPreview(r.Context(), previewID, owner)

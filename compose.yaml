@@ -1,4 +1,4 @@
-x-vidora-image: &vidora-image ${VIDORA_DOCKER_IMAGE:-es94111/vidora:v1.105.0}
+x-vidora-image: &vidora-image ${VIDORA_DOCKER_IMAGE:-es94111/vidora:v1.105.1}
 x-vidora-data: &vidora-data
   type: bind
   source: ${VIDORA_HOST_DATA_DIR:-./data}

@@ -297,28 +297,45 @@ func ValidateConfig(host string, authEnabled, turnstileEnabled bool) (Policy, er
 	if err != nil {
 		return Policy{}, err
 	}
-	if configured.Origin == "" && !LoopbackHosts[host] {
+	redirectURI := strings.TrimSpace(os.Getenv("VIDORA_GOOGLE_REDIRECT_URI"))
+	if configured.Origin != "" {
+		if err := configured.ValidatePublicOAuth(authEnabled, redirectURI); err != nil {
+			return Policy{}, err
+		}
+		return configured, nil
+	}
+	if !LoopbackHosts[host] {
 		return Policy{}, errors.New("non-loopback binds require the trusted HTTPS proxy deployment configuration")
 	}
-	callback, err := url.Parse(strings.TrimSpace(os.Getenv("VIDORA_GOOGLE_REDIRECT_URI")))
+	callback, err := url.Parse(redirectURI)
 	if err != nil {
 		return Policy{}, errors.New("VIDORA_GOOGLE_REDIRECT_URI 格式不正確。")
 	}
-	if configured.Origin == "" && authEnabled &&
-		(callback.Scheme != "http" || !LoopbackHosts[callback.Hostname()]) {
+	if authEnabled && (callback.Scheme != "http" || !LoopbackHosts[callback.Hostname()]) {
 		return Policy{}, errors.New("external or HTTPS callbacks require the trusted HTTPS proxy deployment configuration")
 	}
-	if configured.Origin != "" {
-		if !authEnabled {
-			return Policy{}, errors.New("public deployment requires Google OAuth")
-		}
-		callbackOrigin, err := Origin(callback.Scheme + "://" + callback.Host)
-		if err != nil || callback.Path != "/auth/callback" || callback.RawQuery != "" ||
-			callback.Fragment != "" || callbackOrigin != configured.Origin {
-			return Policy{}, errors.New("Google callback must be VIDORA_PUBLIC_ORIGIN/auth/callback")
-		}
-	}
 	return configured, nil
+}
+
+// ValidatePublicOAuth requires Google sign-in and its canonical callback when a
+// public origin is configured.
+func (p Policy) ValidatePublicOAuth(authEnabled bool, redirectURI string) error {
+	if p.Origin == "" {
+		return nil
+	}
+	if !authEnabled {
+		return errors.New("public deployment requires Google OAuth")
+	}
+	callback, err := url.Parse(redirectURI)
+	if err != nil {
+		return errors.New("VIDORA_GOOGLE_REDIRECT_URI 格式不正確。")
+	}
+	callbackOrigin, err := Origin(callback.Scheme + "://" + callback.Host)
+	if err != nil || callbackOrigin != p.Origin || callback.User != nil ||
+		callback.EscapedPath() != "/auth/callback" || strings.ContainsAny(redirectURI, "?#") {
+		return errors.New("Google callback must be VIDORA_PUBLIC_ORIGIN/auth/callback")
+	}
+	return nil
 }
 
 func (p Policy) trustedPeer(peer net.IP) bool {
