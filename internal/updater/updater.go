@@ -521,6 +521,12 @@ func (u *Updater) validateTarget(container, image map[string]any) error {
 		return safeFailure("指定的應用程式容器不符合設定，原有服務未變更。")
 	}
 	config := asMap(container["Config"])
+	labels := asMap(config["Labels"])
+	if u.settings.TargetProject != "" &&
+		(asString(labels["com.docker.compose.project"]) != u.settings.TargetProject ||
+			asString(labels["com.docker.compose.service"]) != "vidora") {
+		return safeFailure("指定容器不是此 Compose 專案的 Vidora 主站。請確認 VIDORA_CONTAINER_NAME。")
+	}
 	command := append(append([]any{}, asList(config["Entrypoint"])...), asList(config["Cmd"])...)
 	hostname := u.settings.SelfHostname
 	if hostname != "" && strings.HasPrefix(identifier, hostname) {
@@ -559,7 +565,11 @@ func (u *Updater) validateTarget(container, image map[string]any) error {
 	}
 	if !matchedDigest {
 		references := append([]any{config["Image"]}, asList(image["RepoTags"])...)
-		matched := false
+		// An updater-created container still runs the approved local image ID
+		// after a newer pull moves the last registry reference off that image.
+		matched := asString(config["Image"]) == asString(image["Id"]) &&
+			asString(labels[ImageRepositoryLabel]) == expectedRepository &&
+			uuidPattern.MatchString(asString(labels[OperationLabel]))
 		for _, raw := range references {
 			referenceRepository, _, splitErr := SplitImage(asString(raw))
 			if splitErr == nil && CanonicalRepository(referenceRepository) == expectedRepository {
@@ -595,8 +605,9 @@ func (u *Updater) check() error {
 	if err != nil {
 		return err
 	}
+	currentVersion := ImageVersion(current)
 	if err := u.publish(map[string]any{
-		"current_image_id": asString(current["Id"]), "current_version": ImageVersion(current),
+		"current_image_id": asString(current["Id"]), "current_version": currentVersion,
 		"latest_image_id": nil, "latest_version": nil,
 	}); err != nil {
 		return err
@@ -636,20 +647,25 @@ func (u *Updater) check() error {
 		afterFingerprint != beforeFingerprint {
 		return safeFailure("檢查期間容器設定已變更，請重新檢查更新。")
 	}
-	different := asString(current["Id"]) != latestID
-	u.lock.Lock()
-	u.checked = map[string]any{
-		"container_id": asString(container["Id"]), "current_image_id": asString(current["Id"]),
-		"latest_image_id": latestID, "fingerprint": asString(beforeFingerprint), "platform": platform,
-	}
-	u.lock.Unlock()
+	latestVersion := ImageVersion(latest)
+	older := olderRelease(asString(latestVersion), asString(currentVersion))
+	available := !older && asString(current["Id"]) != latestID
 	phase, message := "current", "目前已是最新 Docker 映像檔。"
-	if different {
+	if older {
+		message = olderReleaseMessage
+	}
+	if available {
+		u.lock.Lock()
+		u.checked = map[string]any{
+			"container_id": asString(container["Id"]), "current_image_id": asString(current["Id"]),
+			"latest_image_id": latestID, "fingerprint": asString(beforeFingerprint), "platform": platform,
+		}
+		u.lock.Unlock()
 		phase, message = "available", "已有新版 Docker 映像檔可供更新。"
 	}
 	u.finish(phase, message, map[string]any{
-		"latest_image_id": latestID, "latest_version": ImageVersion(latest),
-		"checked_at": utcNow(), "can_update": different,
+		"latest_image_id": latestID, "latest_version": latestVersion,
+		"checked_at": utcNow(), "can_update": available,
 	})
 	return nil
 }
@@ -660,6 +676,8 @@ func (u *Updater) stage(stage string) error {
 	u.transaction["stage"] = stage
 	return u.save()
 }
+
+const olderReleaseMessage = "更新來源的映像版本低於目前版本。請確認部署的更新來源。"
 
 func (u *Updater) update(expectedImageID string) error {
 	container, current, err := u.current()
@@ -695,11 +713,16 @@ func (u *Updater) update(expectedImageID string) error {
 		latestPlatform != asString(checked["platform"]) || currentPlatform != asString(checked["platform"]) {
 		return safeFailure("映像檔或容器已變更，原有服務未變更；請重新檢查更新。")
 	}
+	if olderRelease(asString(ImageVersion(latest)), asString(ImageVersion(current))) {
+		return safeFailure(olderReleaseMessage)
+	}
 	operation := asString(u.status["operation_id"])
 	specification, err := ReplacementSpecification(container, expectedImageID, operation, latest)
 	if err != nil {
 		return err
 	}
+	repository, _, _ := SplitImage(u.settings.Image)
+	asMap(specification["Labels"])[ImageRepositoryLabel] = CanonicalRepository(repository)
 	endpoints, err := NetworkEndpoints(container)
 	if err != nil {
 		return err

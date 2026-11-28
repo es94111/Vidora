@@ -19,6 +19,9 @@ type AdminUpdateOperation = "check" | "install";
 
 
 const UPDATE_BUSY_PHASES = new Set(["checking", "updating", "restarting"]);
+const UPDATE_STARTUP_WAIT_MS = 30_000;
+let updaterWaitGeneration = -1;
+let updaterWaitUntil = 0;
 const UPDATE_PHASE_LABELS: Record<string, [string, string]> = {
   idle: ["尚未檢查", "muted"], checking: ["正在下載並檢查", "teal"], current: ["已是最新版", "ok"],
   available: ["有可用更新", "warning"], updating: ["正在更新", "teal"], restarting: ["等待新版啟動", "teal"],
@@ -30,8 +33,15 @@ function renderUpdates(data: AdminUpdateStatus) {
   const busy = UPDATE_BUSY_PHASES.has(data.phase);
   if (busy && !adminState.updateDeadline) adminState.updateDeadline = Date.now() + 15 * 60 * 1000;
   if (data.reachable && !busy) adminState.updateDeadline = 0;
+  if (data.reachable || !data.configured) {
+    updaterWaitUntil = 0;
+  } else if (updaterWaitGeneration !== adminState.generation) {
+    updaterWaitGeneration = adminState.generation;
+    updaterWaitUntil = Date.now() + UPDATE_STARTUP_WAIT_MS;
+  }
+  const waitingForUpdater = updaterWaitUntil > Date.now();
   const panel = element("section", "panel");
-  panel.append(panelHeading("Vidora Docker 更新", "更新部署環境指定的 latest 映像；不會更新 Docker 引擎，也不會修改其他服務。"));
+  panel.append(panelHeading("Vidora Docker 更新", "檢查並安裝部署環境指定的 Vidora 映像。"));
   const state = element("div", "update-status");
   state.setAttribute("role", "status");
   state.setAttribute("aria-live", "polite");
@@ -45,10 +55,16 @@ function renderUpdates(data: AdminUpdateStatus) {
     ["最後檢查（UTC）", utcDate(data.checked_at)], ["操作完成（UTC）", utcDate(data.finished_at)],
   ];
   panel.append(state, fieldDetails(fields));
-  if (!data.reachable) {
-    panel.append(element("p", "inline-note", data.configured
-      ? "若正在重啟，頁面會等待重新連線。否則請確認 updater 已啟動、共用權杖一致且沒有對外發佈更新服務連接埠。"
-      : "需要一次性部署設定：依 README「從網頁更新 Docker Compose」加入獨立 updater 服務，設定 VIDORA_UPDATER_URL 與 VIDORA_UPDATER_TOKEN。不要把 Docker socket 掛入 Vidora 網頁容器。"));
+  if (!data.configured && !data.reachable) {
+    const guide = element("a", "", "查看新版 Compose 部署方式");
+    guide.href = "https://github.com/es94111/Vidora#從網頁更新-docker-compose";
+    guide.target = "_blank";
+    guide.rel = "noopener noreferrer";
+    const note = element("p", "inline-note");
+    note.append(guide);
+    panel.append(note);
+  } else if (waitingForUpdater) {
+    panel.append(element("p", "inline-note", "正在重新讀取更新器狀態。"));
   }
   panel.append(element("p", "inline-note",
     "更新時服務會短暫重連，但不會強制重新整理使用者畫面；更新完成後可自行決定何時刷新，並嘗試保留播放位置與速度。進行中的背景工作仍可能中斷，請先儲存編輯並建立備份；保留資料卷與設定，但切回舊容器不會還原資料庫。"));
@@ -60,20 +76,21 @@ function renderUpdates(data: AdminUpdateStatus) {
   install.disabled = check.disabled || data.can_update !== true;
   const actions = actionGroup(check, install);
   actions.classList.add("update-actions");
+  if (!data.reachable) actions.append(button("重新讀取狀態", () => loadSection(), "button secondary"));
   if (data.phase === "succeeded") actions.append(button("重新載入新版頁面", () => window.VidoraUpdates
     ? window.VidoraUpdates.refresh() : window.location.reload(), "button secondary"));
   panel.append(actions);
   if (adminState.updateDeadline && Date.now() >= adminState.updateDeadline) {
     adminState.updateDeadline = 0;
     panel.append(element("p", "inline-note", "等待更新已超過 15 分鐘，尚未確認完成。請稍後重新整理狀態，不要重複送出更新要求。"));
-  } else scheduleUpdatePoll(data);
+  } else scheduleUpdatePoll(data, waitingForUpdater);
   return panel;
 }
 
-function scheduleUpdatePoll(previous: AdminUpdateStatus) {
+function scheduleUpdatePoll(previous: AdminUpdateStatus, waitingForUpdater: boolean) {
   clearTimeout(adminState.updateTimer!);
   if (!adminState.authorized || adminState.active !== "updates"
-    || !UPDATE_BUSY_PHASES.has(previous.phase) && !(adminState.updateDeadline && !previous.reachable)) return;
+    || !UPDATE_BUSY_PHASES.has(previous.phase) && !waitingForUpdater && !(adminState.updateDeadline && !previous.reachable)) return;
   const generation = adminState.generation;
   adminState.updateTimer = setTimeout(async () => {
     if (!adminState.authorized || adminState.active !== "updates" || generation !== adminState.generation) return;

@@ -281,7 +281,9 @@ done <<<"$(inspect '{{range .Config.Env}}{{println .}}{{end}}')"
 # shellcheck disable=SC2016 # Go template 的 $key/$value 不做 shell 展開
 while IFS= read -r entry; do
   [ -z "$entry" ] && continue
-  [ "${entry%%=*}" = "io.vidora.updater.operation" ] && continue
+  case "${entry%%=*}" in
+    io.vidora.updater.operation|io.vidora.updater.image-repository) continue ;;
+  esac
   CREATE+=(--label "$entry")
 done <<<"$(inspect '{{range $key, $value := .Config.Labels}}{{printf "%s=%s\n" $key $value}}{{end}}')"
 

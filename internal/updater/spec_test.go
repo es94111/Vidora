@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/es94111/vidora/internal/updateauth"
 )
 
 type crossFixture struct {
@@ -266,7 +268,7 @@ func TestFromLookupDistinguishesEmptyFromUnset(t *testing.T) {
 			return value, present
 		}
 	}
-	settings, err := fromLookup(lookup(base))
+	settings, err := fromLookup(lookup(base), updateauth.ReadToken)
 	if err != nil {
 		t.Fatalf("defaults: %v", err)
 	}
@@ -275,18 +277,37 @@ func TestFromLookupDistinguishesEmptyFromUnset(t *testing.T) {
 	}
 	emptyImage := map[string]string{"VIDORA_UPDATER_TOKEN": strings.Repeat("a", 32),
 		"VIDORA_UPDATE_IMAGE": ""}
-	if _, err := fromLookup(lookup(emptyImage)); err == nil {
+	if _, err := fromLookup(lookup(emptyImage), updateauth.ReadToken); err == nil {
 		t.Fatal("explicitly empty image must not fall back to the default")
 	}
 	emptyHost := map[string]string{"VIDORA_UPDATER_TOKEN": strings.Repeat("a", 32),
 		"VIDORA_UPDATE_IMAGE": "es94111/vidora:latest", "VIDORA_UPDATER_HOST": ""}
-	if _, err := fromLookup(lookup(emptyHost)); err == nil {
+	if _, err := fromLookup(lookup(emptyHost), updateauth.ReadToken); err == nil {
 		t.Fatal("explicitly empty host must be rejected")
 	}
 	emptyPort := map[string]string{"VIDORA_UPDATER_TOKEN": strings.Repeat("a", 32),
 		"VIDORA_UPDATER_PORT": ""}
-	if _, err := fromLookup(lookup(emptyPort)); err == nil {
+	if _, err := fromLookup(lookup(emptyPort), updateauth.ReadToken); err == nil {
 		t.Fatal("explicitly empty port must be rejected")
+	}
+}
+
+func TestTargetFingerprintIgnoresReportedMountOrder(t *testing.T) {
+	container := crossContainer()
+	before, err := TargetFingerprint(container)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mounts := asList(container["Mounts"])
+	mounts[0], mounts[1] = mounts[1], mounts[0]
+	reordered, err := TargetFingerprint(container)
+	if err != nil || reordered != before {
+		t.Fatalf("mount order changed the fingerprint: %v", err)
+	}
+	asMap(mounts[0])["RW"] = true
+	changed, err := TargetFingerprint(container)
+	if err != nil || changed == before {
+		t.Fatalf("mount permissions did not change the fingerprint: %v", err)
 	}
 }
 

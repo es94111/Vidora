@@ -1052,10 +1052,14 @@ try {
 
   updateStatus = { ...updateBase, configured: false, reachable: false, phase: "unavailable", message: "尚未啟用網頁更新" };
   await cdp.evaluate("navigate('updates')");
-  assert.match(await text("#pageContent"), /一次性部署設定/);
-  assert.equal(await cdp.evaluate('[...document.querySelectorAll("#pageContent button")].every(node => node.disabled)'), true);
+  await waitFor('document.querySelector("#pageContent").textContent.includes("查看新版 Compose 部署方式")');
+  const checkUpdateButton = '[...document.querySelectorAll("#pageContent button")].find(node => node.textContent.trim() === "檢查最新版")';
+  assert.equal(await cdp.evaluate(`${checkUpdateButton}.disabled`), true);
+  updateStatus = { ...updateBase, reachable: false, phase: "unavailable", message: "正在等待更新器建立通訊權杖" };
+  await clickText("重新讀取狀態");
+  await waitFor('document.querySelector("#pageContent").textContent.includes("正在重新讀取更新器狀態")');
   updateStatus = { ...updateBase };
-  await cdp.evaluate("loadSection()");
+  await waitFor(`!${checkUpdateButton}.disabled`, "startup status polling enables the check button");
   await clickText("檢查最新版");
   await waitRequest((row) => row.path === "/api/admin/updates/check");
   await waitFor('document.querySelector(".update-status").textContent.includes("正在檢查更新")');

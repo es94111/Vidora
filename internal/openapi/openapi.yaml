@@ -1172,7 +1172,7 @@ paths:
     get:
       operationId: adminGetUpdates
       summary: 更新狀態
-      description: 讀取系統更新狀態。
+      description: 讀取系統更新狀態。等待 Docker 更新器初始化或無法連線時，回應會提供未就緒狀態及處理提示。
       tags: [admin]
       x-vidora-auth-level: admin
       security: [{ sessionCookie: [] }]

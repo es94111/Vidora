@@ -7,8 +7,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
+
+	"golang.org/x/mod/semver"
 )
 
 var configFields = fieldSet(`
@@ -194,9 +197,18 @@ func TargetFingerprint(container map[string]any) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	mounts := container["Mounts"]
+	if reported, ok := mounts.([]any); ok {
+		ordered := slices.Clone(reported)
+		// Docker can change inspect's mount order between calls for the same container.
+		sort.SliceStable(ordered, func(i, j int) bool {
+			return asString(asMap(ordered[i])["Destination"]) < asString(asMap(ordered[j])["Destination"])
+		})
+		mounts = ordered
+	}
 	material := map[string]any{
 		"Config": container["Config"], "HostConfig": container["HostConfig"],
-		"Mounts": container["Mounts"], "Networks": endpoints,
+		"Mounts": mounts, "Networks": endpoints,
 	}
 	encoded, err := marshalASCII(material)
 	if err != nil {
@@ -225,6 +237,13 @@ func ImageVersion(image map[string]any) any {
 		return value
 	}
 	return nil
+}
+
+// olderRelease only compares known release versions, including prereleases.
+func olderRelease(candidate, current string) bool {
+	candidate = "v" + strings.TrimPrefix(candidate, "v")
+	current = "v" + strings.TrimPrefix(current, "v")
+	return semver.IsValid(candidate) && semver.IsValid(current) && semver.Compare(candidate, current) < 0
 }
 
 // ImagePlatform returns the linux/<arch>[/variant] platform a replacement may

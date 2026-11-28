@@ -214,6 +214,31 @@ func TestCheckReportsAvailable(t *testing.T) {
 	}
 }
 
+func TestUpdaterRejectsTargetOutsideConfiguredComposeProject(t *testing.T) {
+	engine, image, _ := newFakeEngine(t)
+	instance := newTestUpdater(t, engine)
+	instance.settings.TargetProject = "vidora-test"
+	container, err := engine.InspectContainer("vidora")
+	if err != nil {
+		t.Fatal(err)
+	}
+	labels := asMap(asMap(container["Config"])["Labels"])
+	labels["com.docker.compose.project"] = "other-project"
+	labels["com.docker.compose.service"] = "vidora"
+	if err := instance.validateTarget(container, image); err == nil {
+		t.Fatal("accepted the application container of another Compose project")
+	}
+	labels["com.docker.compose.project"] = "vidora-test"
+	labels["com.docker.compose.service"] = "proxy"
+	if err := instance.validateTarget(container, image); err == nil {
+		t.Fatal("accepted a non-Vidora service in the same Compose project")
+	}
+	labels["com.docker.compose.service"] = "vidora"
+	if err := instance.validateTarget(container, image); err != nil {
+		t.Fatalf("expected to accept this project's Vidora container: %v", err)
+	}
+}
+
 func TestCheckReportsCurrent(t *testing.T) {
 	engine, current, _ := newFakeEngine(t)
 	engine.images["es94111/vidora:latest"] = deepCopy(current).(map[string]any)
@@ -226,6 +251,38 @@ func TestCheckReportsCurrent(t *testing.T) {
 	status := instance.Status()
 	if status["phase"] != "current" || status["can_update"] != false {
 		t.Fatalf("status = %#v", status)
+	}
+}
+
+func TestCheckIgnoresOlderReleaseAndOffersSameVersionRebuild(t *testing.T) {
+	for _, test := range []struct {
+		current string
+		latest  string
+		want    bool
+	}{
+		{"1.2.3", "v1.2.2", false},
+		{"1.2.3", "1.2.3+rebuild", true},
+		{"1.2.3", "1.2.3-rc.1", false},
+		{"1.2.3-rc.10", "1.2.3-rc.2", false},
+		{"1.2.3-rc.10", "1.2.3", true},
+	} {
+		t.Run(test.latest, func(t *testing.T) {
+			engine, current, latest := newFakeEngine(t)
+			asMap(current["Config"])["Env"] = []any{"VIDORA_VERSION=" + test.current}
+			asMap(latest["Config"])["Env"] = []any{"VIDORA_VERSION=" + test.latest}
+			instance := newTestUpdater(t, engine)
+			if _, err := instance.BeginCheck(); err != nil {
+				t.Fatal(err)
+			}
+			instance.wait()
+			status := instance.Status()
+			if status["can_update"] != test.want || status["latest_version"] != test.latest {
+				t.Fatalf("status = %#v", status)
+			}
+			if !test.want && status["message"] != olderReleaseMessage {
+				t.Fatalf("expected older release message, got %#v", status)
+			}
+		})
 	}
 }
 
@@ -250,6 +307,10 @@ func TestUpdateSucceedsAndRemovesBackup(t *testing.T) {
 	for _, container := range engine.containers {
 		if asString(container["Name"]) == "/vidora" {
 			found = true
+			labels := asMap(asMap(container["Config"])["Labels"])
+			if labels[ImageRepositoryLabel] != "docker.io/es94111/vidora" {
+				t.Error("replacement must identify the repository supplying the approved image")
+			}
 		}
 	}
 	createIndex, stopIndex := -1, -1
@@ -281,6 +342,34 @@ func TestUpdateSucceedsAndRemovesBackup(t *testing.T) {
 	instance.lock.Unlock()
 	if transaction != nil {
 		t.Fatalf("transaction = %#v", transaction)
+	}
+}
+
+func TestUpdaterRecognizesReplacementAfterRegistryTagMoves(t *testing.T) {
+	engine, image, _ := newFakeEngine(t)
+	instance := newTestUpdater(t, engine)
+	container, err := engine.InspectContainer("vidora")
+	if err != nil {
+		t.Fatal(err)
+	}
+	image["RepoTags"] = []any{}
+	config := asMap(container["Config"])
+	config["Image"] = image["Id"]
+	labels := asMap(config["Labels"])
+	labels[OperationLabel] = "11111111-2222-4333-8444-555555555555"
+	labels[ImageRepositoryLabel] = "docker.io/es94111/vidora"
+
+	if err := instance.validateTarget(container, image); err != nil {
+		t.Fatalf("rejects a previously approved untagged image: %v", err)
+	}
+	labels[ImageRepositoryLabel] = "docker.io/example/vidora"
+	if err := instance.validateTarget(container, image); err == nil {
+		t.Fatal("accepted a previous update from another repository")
+	}
+	labels[ImageRepositoryLabel] = "docker.io/es94111/vidora"
+	delete(labels, OperationLabel)
+	if err := instance.validateTarget(container, image); err == nil {
+		t.Fatal("accepted an untagged image with no updater operation")
 	}
 }
 
