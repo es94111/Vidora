@@ -9,8 +9,9 @@ import (
 	"regexp"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
+
+	"golang.org/x/mod/semver"
 )
 
 var configFields = fieldSet(`
@@ -238,29 +239,11 @@ func ImageVersion(image map[string]any) any {
 	return nil
 }
 
-// olderRelease guards the official stable update channel when both images
-// identify a comparable release. Same-version rebuilds can still be installed.
+// olderRelease only compares known release versions, including prereleases.
 func olderRelease(candidate, current string) bool {
-	latest, latestOK := releaseNumbers(candidate)
-	running, runningOK := releaseNumbers(current)
-	return latestOK && runningOK && slices.Compare(latest[:], running[:]) < 0
-}
-
-func releaseNumbers(version string) ([3]uint64, bool) {
-	var numbers [3]uint64
-	release, _, _ := strings.Cut(strings.TrimPrefix(version, "v"), "+")
-	parts := strings.Split(release, ".")
-	if len(parts) != len(numbers) {
-		return numbers, false
-	}
-	for i, part := range parts {
-		value, err := strconv.ParseUint(part, 10, 64)
-		if err != nil {
-			return numbers, false
-		}
-		numbers[i] = value
-	}
-	return numbers, true
+	candidate = "v" + strings.TrimPrefix(candidate, "v")
+	current = "v" + strings.TrimPrefix(current, "v")
+	return semver.IsValid(candidate) && semver.IsValid(current) && semver.Compare(candidate, current) < 0
 }
 
 // ImagePlatform returns the linux/<arch>[/variant] platform a replacement may

@@ -231,14 +231,19 @@ func TestCheckReportsCurrent(t *testing.T) {
 
 func TestCheckIgnoresOlderReleaseAndOffersSameVersionRebuild(t *testing.T) {
 	for _, test := range []struct {
-		latest string
-		want   bool
+		current string
+		latest  string
+		want    bool
 	}{
-		{"v1.2.2", false},
-		{"1.2.3+rebuild", true},
+		{"1.2.3", "v1.2.2", false},
+		{"1.2.3", "1.2.3+rebuild", true},
+		{"1.2.3", "1.2.3-rc.1", false},
+		{"1.2.3-rc.10", "1.2.3-rc.2", false},
+		{"1.2.3-rc.10", "1.2.3", true},
 	} {
 		t.Run(test.latest, func(t *testing.T) {
-			engine, _, latest := newFakeEngine(t)
+			engine, current, latest := newFakeEngine(t)
+			asMap(current["Config"])["Env"] = []any{"VIDORA_VERSION=" + test.current}
 			asMap(latest["Config"])["Env"] = []any{"VIDORA_VERSION=" + test.latest}
 			instance := newTestUpdater(t, engine)
 			if _, err := instance.BeginCheck(); err != nil {

@@ -524,7 +524,7 @@ gh workflow run docker-publish.yml --ref main -f release_tag=v1.33.0
 
 ## 以 Docker 執行
 
-首次部署請從 `.env.example` 建立 `.env`，設定資料庫、HTTPS 代理與登入。執行 `docker compose up -d`、`./deploy.sh` 或 `./deploy.ps1` 都會啟動 Vidora 與更新器。官方範本會先準備部署目錄下的空 `./data`。若目錄已存放資料，會保留原目錄權限。部署後請從設定好的 HTTPS 網址存取。
+首次部署請從 `.env.example` 建立 `.env`，設定資料庫、HTTPS 代理與登入。執行 `docker compose up -d`、`./deploy.sh` 或 `./deploy.ps1` 都會啟動 Vidora 與更新器，並套用部署目錄下的 Compose 覆寫設定。官方範本會先準備部署目錄下的空 `./data`。若目錄已存放資料，會保留原目錄權限。部署後請從設定好的 HTTPS 網址存取。
 
 ### 本機建置
 
@@ -572,7 +572,7 @@ docker buildx build --platform linux/amd64,linux/arm64 -t YOUR_DOCKERHUB_USERNAM
 - **既有官方 Compose 專案**先備份資料，再於原部署目錄和原專案名稱套用新版 `compose.yaml` 並執行 `docker compose up -d`。保留原容器名稱、資料掛載、代理網路和 `.env` 裡的金鑰及登入設定。若 `.env` 有舊版映像的固定標籤，將其改為支援新版範本的固定發行映像。使用新版範本時，從 Compose 指令移除舊的 `-f compose.updates.yaml`。
 - **已有更新器的自訂 Compose 專案**可繼續使用原 Compose 檔、`compose.updates.yaml` 與既有權杖。保留原資料卷與更新器狀態卷。
 
-以 `VIDORA_ADMIN_EMAILS` 中的 Google 帳號登入 `/admin#updates`，按 **檢查最新版**。映像下載期間目前服務繼續運作。確認頁面顯示的版本、備份與短暫重連提示後，按 **更新至最新版**。若更新來源的正式版本較舊，頁面會提示檢查更新來源。重啟期間頁面只重讀狀態，完成後可按 **重新載入新版頁面**。安裝權限限完整管理員，並受已設定的 `VIDORA_DEPLOY_EXECUTORS` 名單約束。
+以 `VIDORA_ADMIN_EMAILS` 中的 Google 帳號登入 `/admin#updates`，按 **檢查最新版**。映像下載期間目前服務繼續運作。確認頁面顯示的版本、備份與短暫重連提示後，按 **更新至最新版**。若更新來源的版本較舊，頁面會提示檢查更新來源。重啟期間頁面只重讀狀態，完成後可按 **重新載入新版頁面**。安裝權限限完整管理員，並受已設定的 `VIDORA_DEPLOY_EXECUTORS` 名單約束。
 
 日常重啟可用 `docker compose restart`，沿用上次從網站安裝的容器。若要重建容器，先將 `.env` 的 `VIDORA_DOCKER_IMAGE` 設為已安裝的固定標籤或 digest，Compose 會依此重建。可用 `docker image inspect "$(docker container inspect --format '{{.Image}}' vidora)" --format '{{json .RepoDigests}}'` 查詢執行中映像的 digest，將 `vidora` 改為目前的容器名稱。
 

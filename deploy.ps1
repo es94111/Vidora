@@ -13,6 +13,10 @@ if (-not (Test-Path $envFile -PathType Leaf)) {
     Write-Host '❌ 請先建立 .env，設定原始 VIDORA_DATABASE_KEY、VIDORA_PUBLIC_ORIGIN 與 VIDORA_TRUSTED_PROXIES。'
     exit 1
 }
+if (-not (Test-Path (Join-Path $ScriptDir 'compose.yaml') -PathType Leaf)) {
+    Write-Host '❌ 找不到官方 compose.yaml。請從部署目錄執行此腳本。'
+    exit 1
+}
 docker info *> $null
 if ($LASTEXITCODE -ne 0) {
     Write-Host '❌ 無法連線至 Docker，原有服務未變更。'
@@ -24,11 +28,12 @@ if ($LASTEXITCODE -ne 0) {
     exit 1
 }
 
-$composeOptions = @('--env-file', $envFile, '-f', (Join-Path $ScriptDir 'compose.yaml'))
+$composeOptions = @('--env-file', $envFile)
 $existing = docker compose @composeOptions ps --all --quiet
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-docker container inspect vidora *> $null
-if ($existing -or $LASTEXITCODE -eq 0) {
+$standalone = docker container ls --all --quiet --filter 'name=^/vidora$'
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+if ($existing -or $standalone) {
     Write-Host '❌ 已有 Vidora 部署。請沿用原專案、資料掛載與金鑰，依 README 套用新版 Compose。'
     exit 1
 }
