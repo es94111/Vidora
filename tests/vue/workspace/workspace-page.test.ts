@@ -193,8 +193,9 @@ describe("pages/WorkspacePage — boot order (app.ts:6784-6830)", () => {
 
     const confirmation = wrapper.get(".workspace-confirm-dialog");
     expect(confirmation.attributes("aria-label")).toBe("放棄編輯變更？");
-    expect(confirmation.get("[data-dialog-autofocus]").element).toBe(document.activeElement);
-    await confirmation.trigger("keydown", { key: "Escape", bubbles: true });
+    const focusedControl = confirmation.get("[data-dialog-autofocus]").element;
+    expect(focusedControl).toBe(document.activeElement);
+    focusedControl.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     await flushPromises();
     expect(window.location.hash).toBe(`#video=${ID_A}`);
     expect(useLibraryStore().currentVideo?.id).toBe(ID_A);
