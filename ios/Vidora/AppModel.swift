@@ -24,6 +24,7 @@ final class AppModel {
     private(set) var client: APIClient
     let playbackProgress = PlaybackProgressWriter()
     private(set) var isSigningIn = false
+    private(set) var isChangingServer = false
     var signInError: String?
 
     init() {
@@ -38,6 +39,14 @@ final class AppModel {
     var accountLabel: String {
         if !authEnabled { return "本機模式（伺服器未啟用登入）" }
         return session?.email ?? "未登入"
+    }
+
+    var canSignIn: Bool {
+        phase == .signedOut && !isSigningIn && !isChangingServer
+    }
+
+    var canChangeServer: Bool {
+        phase != .launching && !isSigningIn && !isChangingServer
     }
 
     // MARK: Startup
@@ -67,6 +76,11 @@ final class AppModel {
         } catch {
             phase = .unreachable(error.localizedDescription)
         }
+    }
+
+    func retryConnection() async {
+        guard case .unreachable = phase, !isChangingServer else { return }
+        await bootstrap()
     }
 
     /// The app needs the mobile login exchange and push API (1.87.0+).
@@ -100,7 +114,7 @@ final class AppModel {
     /// Runs the system-browser Google login and trades the returned code for
     /// this app's own session.
     func signIn(authenticate: (URL, String) async throws -> URL) async {
-        guard !isSigningIn else { return }
+        guard canSignIn else { return }
         signInError = nil
         isSigningIn = true
         defer { isSigningIn = false }
@@ -149,6 +163,11 @@ final class AppModel {
     }
 
     func changeServer(to input: String) async throws {
+        guard canChangeServer else {
+            throw APIError(kind: .unavailable, status: 0, message: "正在連線，請稍後再試。")
+        }
+        isChangingServer = true
+        defer { isChangingServer = false }
         let url = try ServerAddress.normalize(input)
         let probe = APIClient(baseURL: url, sessionToken: nil)
         do {
@@ -163,6 +182,7 @@ final class AppModel {
         }
         SharedDefaults.serverURL = url
         serverURL = url
+        signInError = nil
         client = APIClient(baseURL: url, sessionToken: session?.token)
         await bootstrap()
     }
@@ -194,7 +214,7 @@ final class AppModel {
     }
 
     func becameActive() {
-        if phase == .signedIn, authEnabled, let session, session.isExpired {
+        if phase != .launching, authEnabled, let session, session.isExpired {
             expireSession()
         }
     }

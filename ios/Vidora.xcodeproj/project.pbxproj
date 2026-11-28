@@ -132,6 +132,7 @@
 				5A1D0A00000000000000000F /* Sources */,
 				5A1D0A000000000000000010 /* Frameworks */,
 				5A1D0A000000000000000011 /* Resources */,
+				5A1D0A00000000000000002A /* Bundle Guest Homepage */,
 				5A1D0A000000000000000012 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
@@ -262,6 +263,31 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		5A1D0A00000000000000002A /* Bundle Guest Homepage */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+				"$(SRCROOT)/scripts/bundle-guest-home.sh",
+				"$(SRCROOT)/scripts/guest-home.css",
+				"$(SRCROOT)/../static/home.html",
+				"$(SRCROOT)/../static/app.css",
+				"$(SRCROOT)/../static/home.css",
+				"$(SRCROOT)/../static/theme.css",
+				"$(SRCROOT)/../static/favicon.svg",
+			);
+			name = "Bundle Guest Homepage";
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/GuestHome",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "/bin/sh \"$SCRIPT_INPUT_FILE_0\" \"$SRCROOT/../static\" \"$SCRIPT_INPUT_FILE_1\" \"$SCRIPT_OUTPUT_FILE_0\"\n";
+		};
+/* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		5A1D0A00000000000000000F /* Sources */ = {
