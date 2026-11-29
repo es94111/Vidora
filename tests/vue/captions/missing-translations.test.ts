@@ -12,6 +12,7 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { createPinia, type Pinia } from "pinia";
 import "../../../frontend/src/captions";
 import SubtitleEditor from "@/features/captions/SubtitleEditor.vue";
+import { createWorkspaceClient } from "@/api/clients/workspace";
 import { setCaptionsApiLoader } from "@/features/captions/captionsApi";
 import {
   AUTO_TRANSLATE_MARKER_PREFIX,
@@ -142,6 +143,27 @@ describe("missingTranslationSegments", () => {
 });
 
 describe("automatic fill on opening a video", () => {
+  it("waits for late configuration and fills only the video still open", async () => {
+    const store = setup();
+    let resolveConfig!: (config: AppConfigInfo) => void;
+    const config = new Promise<AppConfigInfo>((resolve) => { resolveConfig = resolve; });
+    const session = useSessionStore(pinia);
+    await session.load({
+      ...createWorkspaceClient(),
+      getSession: async () => ({ authenticated: true, email: "owner@vidora.test", displayName: null, authEnabled: true, adminRole: false }),
+      getConfig: () => config,
+    }, { waitForCapabilities: false });
+    store.attach(detailFor());
+    await flushPromises();
+    expect(fillRequests()).toHaveLength(0);
+    store.attach(detailFor({ id: "B" }));
+    await flushPromises();
+    resolveConfig(CONFIG_OK);
+    await flushPromises();
+    expect(requests.filter((entry) => entry.path.endsWith("/jobs?kind=translate")).map((entry) => entry.path))
+      .toEqual(["/api/videos/B/jobs?kind=translate"]);
+  });
+
   it("queues one missing-scope translate job per subtitle revision", async () => {
     const store = setup();
     store.attach(detailFor());

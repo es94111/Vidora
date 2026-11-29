@@ -17,7 +17,7 @@ const mounted = ref(false);
 onMounted(() => { mounted.value = true; });
 
 const mode = computed<ThemeMode>(() => mounted.value ? theme?.mode.value ?? "auto" : "auto");
-const label = computed(() => themeToggleLabel(mode.value));
+const label = computed(() => mounted.value ? themeToggleLabel(mode.value) : "切換顯示主題");
 </script>
 
 <template>

@@ -2,7 +2,7 @@ import { readFile, writeFile } from "node:fs/promises";
 
 const staging = new URL("../../frontend/.build/", import.meta.url);
 const manifest = JSON.parse(await readFile(new URL("vue/.vite/manifest.json", staging), "utf8"));
-const themeBoot = manifest["../src/theme-boot.ts"]?.file;
+const themeBoot = manifest["src/entries/publicBoot.ts"]?.file;
 if (typeof themeBoot !== "string" || !/^assets\/theme-boot-[\w-]{8}\.js$/.test(themeBoot)) {
   throw new Error("Missing hashed theme boot script in the Vue build");
 }
@@ -10,13 +10,14 @@ if (typeof themeBoot !== "string" || !/^assets\/theme-boot-[\w-]{8}\.js$/.test(t
 const { renderPublicPages } = await import(new URL("prerender/render-public-pages.mjs", staging).href);
 
 function prioritizeStyles(shell, name, beforeStyles = "") {
+  const normalized = shell.replace(/\r\n/g, "\n");
   const styles = /^ +<link rel="stylesheet"[^>\n]*>\n/gm;
   const titleEnd = "</title>\n";
-  const styleLinks = shell.match(styles)?.join("");
-  if (!shell.includes(titleEnd) || !styleLinks) {
+  const styleLinks = normalized.match(styles)?.join("");
+  if (!normalized.includes(titleEnd) || !styleLinks) {
     throw new Error(`Missing title or styles in ${name}.html`);
   }
-  return shell.replace(styles, "").replace(titleEnd, () => titleEnd + beforeStyles + styleLinks);
+  return normalized.replace(styles, "").replace(titleEnd, () => titleEnd + beforeStyles + styleLinks);
 }
 
 const prePaintScript = `    <script src="/static/vue/${themeBoot}" fetchpriority="high"></script>\n`;

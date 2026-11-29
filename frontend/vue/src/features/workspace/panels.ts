@@ -19,11 +19,11 @@
  */
 import {
   computed,
-  defineAsyncComponent,
   shallowRef,
   type Component,
   type ComputedRef,
 } from "vue";
+import { loadOnDemand } from "../../components/loadOnDemand";
 
 export type WorkspacePanelPlacement = "sidebar" | "stage" | "tool";
 export type WorkspacePanelLoadMethod = "eager" | "lazy";
@@ -84,9 +84,10 @@ export function getWorkspacePanel(id: string): WorkspacePanelDescriptor | null {
 export function resolveWorkspacePanelComponent(descriptor: WorkspacePanelDescriptor): Component {
   const cached = resolvedCache.get(descriptor.id);
   if (cached) return cached;
-  const resolved: Component = descriptor.source.load === "eager"
-    ? descriptor.source.component
-    : defineAsyncComponent(descriptor.source.component);
+  const source = descriptor.source;
+  const resolved: Component = source.load === "eager"
+    ? source.component
+    : loadOnDemand(async () => ({ default: await source.component() }));
   resolvedCache.set(descriptor.id, resolved);
   return resolved;
 }

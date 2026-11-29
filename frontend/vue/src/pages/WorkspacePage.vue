@@ -86,12 +86,6 @@ function onBeforeUnload(event: BeforeUnloadEvent): void {
   event.returnValue = "";
 }
 
-function isTypingTarget(target: EventTarget | null): boolean {
-  return target instanceof HTMLElement
-    && (target.isContentEditable
-      || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
-}
-
 /**
  * update-notice.ts:104-124 + :298-318 — the workspace player's pre-reload
  * capture seam for UpdateNoticeBanner: the same-origin `data-playback-source`
@@ -119,18 +113,9 @@ async function collectPositions(): Promise<ResumePosition[]> {
   }];
 }
 
-function onKeydown(event: KeyboardEvent): void {
-  // app.ts:5945 — "/" jumps to the library search outside any text field (G20).
-  if (event.key !== "/" || event.isComposing || isTypingTarget(event.target)) return;
-  event.preventDefault();
-  const search = document.getElementById("librarySearch");
-  if (search instanceof HTMLInputElement) search.focus();
-}
-
 onMounted(async () => {
   window.addEventListener("hashchange", onHashChange);
   window.addEventListener("beforeunload", onBeforeUnload);
-  document.addEventListener("keydown", onKeydown);
   await session.load(undefined, { waitForCapabilities: false });
   if (session.status === "idle") return; // the page unmounted during the request
   if (session.status === "error") {
@@ -162,7 +147,6 @@ onBeforeUnmount(() => {
   library.setConfirm(null);
   window.removeEventListener("hashchange", onHashChange);
   window.removeEventListener("beforeunload", onBeforeUnload);
-  document.removeEventListener("keydown", onKeydown);
 });
 </script>
 

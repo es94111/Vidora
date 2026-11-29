@@ -14,7 +14,7 @@
  * §5.1 boundary: this component never touches the media element. The share
  * dialog is owner-side management state only (never the viewer share app).
  */
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { loadDialogOnDemand } from "../../components/loadDialogOnDemand";
 import { mountOnFirstUse } from "../../components/loadOnDemand";
 import { useLibraryStore } from "../../stores/library";
@@ -33,8 +33,8 @@ const MAX_VISIBLE_TAG_FILTERS = 3;
 const visibleTagFilters = computed(() => store.tags.slice(0, MAX_VISIBLE_TAG_FILTERS));
 const overflowTagFilters = computed(() => store.tags.slice(MAX_VISIBLE_TAG_FILTERS));
 
-const shareOpen = ref(false);
-const shareMounted = mountOnFirstUse(() => shareOpen.value);
+const shareTarget = ref<ShareManagerTarget | null>(null);
+const shareMounted = mountOnFirstUse(() => shareTarget.value !== null);
 const shareMode = ref<ShareTargetKind>("video");
 
 /** Legacy targets (share-manager.ts:1013-1023): current video / current folder. */
@@ -52,22 +52,27 @@ const folderTarget = computed<ShareManagerTarget | null>(() => {
   return folder ? { id: folder.id, name: folder.name } : null;
 });
 
-const shareTarget = computed<ShareManagerTarget | null>(() =>
-  (shareMode.value === "folder" ? folderTarget.value : videoTarget.value));
+function targetFor(mode: ShareTargetKind): ShareManagerTarget | null {
+  return mode === "folder" ? folderTarget.value : videoTarget.value;
+}
+
+watch(() => targetFor(shareMode.value)?.id, (id) => {
+  if (shareTarget.value && shareTarget.value.id !== id) closeShare();
+});
 
 /** app.ts:1556-1557 — folder sharing follows the active folder + mutation state. */
 const folderShareHidden = computed<boolean>(() => store.archived || !store.currentFolderId);
 
 function openShare(mode: ShareTargetKind, trigger?: EventTarget | null): void {
-  const target = mode === "folder" ? folderTarget.value : videoTarget.value;
+  const target = targetFor(mode);
   if (!target) return; // legacy open() bails silently without a target
   if (trigger instanceof HTMLElement) trigger.focus();
   shareMode.value = mode;
-  shareOpen.value = true;
+  shareTarget.value = target;
 }
 
 function closeShare(): void {
-  shareOpen.value = false;
+  shareTarget.value = null;
 }
 
 function onInput(event: Event): void {
@@ -151,7 +156,7 @@ function reload(): void {
     </div>
     <ShareManagerDialog
       v-if="shareMounted"
-      :open="shareOpen"
+      :open="shareTarget !== null"
       :mode="shareMode"
       :target="shareTarget"
       @close="closeShare"

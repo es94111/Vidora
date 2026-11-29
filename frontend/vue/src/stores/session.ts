@@ -24,6 +24,7 @@ export const useSessionStore = defineStore("session", () => {
   const status: Ref<SessionStatus> = ref("idle");
   const error: Ref<ApiError | null> = ref(null);
   let request: AbortController | null = null;
+  let capabilitiesRequest: Promise<void> | null = null;
 
   const isAuthenticated = computed(() => info.value?.authenticated === true);
   const isAdmin = computed(() => info.value?.adminRole === true);
@@ -48,6 +49,10 @@ export const useSessionStore = defineStore("session", () => {
     }
   }
 
+  async function whenCapabilitiesReady(): Promise<void> {
+    await capabilitiesRequest;
+  }
+
   async function load(
     client: WorkspaceClient = createWorkspaceClient(),
     { waitForCapabilities = true } = {},
@@ -62,8 +67,10 @@ export const useSessionStore = defineStore("session", () => {
       const session = await client.getSession(signal);
       if (signal.aborted) return;
       info.value = session;
-      if (waitForCapabilities) await loadCapabilities(client, signal);
-      else if (session.authenticated) void loadCapabilities(client, signal);
+      if (waitForCapabilities || session.authenticated) {
+        capabilitiesRequest = loadCapabilities(client, signal);
+        if (waitForCapabilities) await capabilitiesRequest;
+      }
       if (!signal.aborted) status.value = "ready";
     } catch (cause) {
       if (signal.aborted) return;
@@ -76,6 +83,7 @@ export const useSessionStore = defineStore("session", () => {
   function clear(): void {
     request?.abort();
     request = null;
+    capabilitiesRequest = null;
     info.value = null;
     capabilities.value = null;
     loadingCapabilities.value = false;
@@ -98,6 +106,7 @@ export const useSessionStore = defineStore("session", () => {
     isAdmin,
     accountLabel,
     load,
+    whenCapabilitiesReady,
     clear,
     markUnauthorized,
   };

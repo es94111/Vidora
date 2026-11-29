@@ -76,8 +76,7 @@ describe("components/BaseDialog focus management (U04)", () => {
     await nextTick();
     expect(document.activeElement).toBe(opener.element);
 
-    const module = { default: ToolDialog, [Symbol.toStringTag]: "Module" };
-    finishLoad(module);
+    finishLoad({ default: ToolDialog });
     await flushPromises();
     expect(document.querySelector('[role="dialog"]')).toBeNull();
 

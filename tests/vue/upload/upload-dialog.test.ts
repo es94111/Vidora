@@ -217,6 +217,21 @@ afterEach(() => {
 });
 
 describe("features/upload/UploadDialog — legacy dialog copy and gates (F06)", () => {
+  it("keeps the deep-linked folder selected when folder options arrive", async () => {
+    const library = useLibraryStore();
+    library.status = "loading";
+    library.currentFolderId = "f-2";
+    const { wrapper } = mountDialog();
+    expect(wrapper.get("#submitUrlImportButton").attributes("disabled")).toBeDefined();
+
+    const first = await libraryDouble().createFolder("first");
+    library.activeFolders = [first, { ...first, id: "f-2", name: "目前資料夾" }];
+    await flushPromises();
+    expect((wrapper.get("#uploadFolderSelect").element as HTMLSelectElement).value).toBe("f-2");
+    expect((wrapper.get("#urlImportFolderSelect").element as HTMLSelectElement).value).toBe("f-2");
+    expect(wrapper.get("#submitUrlImportButton").attributes("disabled")).toBeUndefined();
+  });
+
   it("renders the legacy add-video dialog chrome verbatim", async () => {
     const { wrapper } = mountDialog();
     await flushPromises();

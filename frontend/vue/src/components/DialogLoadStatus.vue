@@ -3,7 +3,7 @@ import BaseDialog from "./BaseDialog.vue";
 
 defineOptions({ inheritAttrs: false });
 defineProps<{ open: boolean; loading?: boolean }>();
-const emit = defineEmits<{ close: []; "request-close": [] }>();
+const emit = defineEmits<{ close: []; "request-close": []; "close-pointerdown": [event: PointerEvent] }>();
 
 function close(): void {
   emit("close");
@@ -12,7 +12,12 @@ function close(): void {
 </script>
 
 <template>
-  <BaseDialog :open="open" :label="loading ? '功能載入中' : '功能載入失敗'" @request-close="close">
+  <BaseDialog
+    :open="open"
+    :label="loading ? '功能載入中' : '功能載入失敗'"
+    @close-pointerdown="emit('close-pointerdown', $event)"
+    @request-close="close"
+  >
     <p v-if="!loading" role="alert">請重新整理頁面後再試。</p>
   </BaseDialog>
 </template>

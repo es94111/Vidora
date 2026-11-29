@@ -49,7 +49,7 @@ export default defineConfig(({ isSsrBuild }) => ({
       output: { entryFileNames: "render-public-pages.mjs" },
     } : {
       input: {
-        "theme-boot": fromFrontend("./src/theme-boot.ts"),
+        "theme-boot": fromFrontend("./vue/src/entries/publicBoot.ts"),
         home: fromFrontend("./vue/pages/home.html"),
         index: fromFrontend("./vue/pages/index.html"),
         login: fromFrontend("./vue/pages/login.html"),

@@ -359,6 +359,8 @@ export const useLibraryStore = defineStore("library", () => {
         // Invalid/missing folder ids fall back safely (X32/5.6).
         currentFolderId.value = folders.value[0]?.id ?? null;
       }
+      const visibleIds = new Set(visibleVideos.value.map((video) => video.id));
+      selectedIds.value = new Set([...selectedIds.value].filter((id) => visibleIds.has(id)));
       const folderId = currentFolderId.value;
       // Show the rows while ordering and undo controls catch up.
       const orderRequest = folderId
@@ -376,8 +378,6 @@ export const useLibraryStore = defineStore("library", () => {
         }),
       ]);
       if (generation !== refreshGeneration) return;
-      const visibleIds = new Set(visibleVideos.value.map((video) => video.id));
-      selectedIds.value = new Set([...selectedIds.value].filter((id) => visibleIds.has(id)));
       status.value = "ready";
       errorMessage.value = "";
     } catch (cause) {

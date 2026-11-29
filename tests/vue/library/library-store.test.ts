@@ -425,6 +425,31 @@ describe("stores/library — L04 favourite + finished markers (X31)", () => {
 });
 
 describe("stores/library — L05 selection / order / move / undo", () => {
+  it("drops selections hidden by a search before its move undo request finishes", async () => {
+    const pendingUndos = deferred<MoveUndoInfo[]>();
+    const moveVideos = vi.fn(async () => undefined);
+    const store = useLibraryStore();
+    store.setClient(clientDouble({
+      listFolders: async (archived) => ({ folders: archived ? [] : [folder("f-1"), folder("f-2")] }),
+      listAllVideos: async (query) => ({ videos: query.search ? [listItem(ID_B)] : [listItem(ID_A), listItem(ID_B)], total: 2 }),
+      listMoveUndos: () => store.search ? pendingUndos.promise : Promise.resolve([]),
+      moveVideos,
+    }));
+    await store.refresh(null);
+    store.toggleVideoSelection(ID_A);
+    store.search = "second video";
+    const refresh = store.refresh(null);
+    await flush();
+    const visible = store.visibleVideos.map((video) => video.id);
+    const selection = [...store.selectedIds];
+    const move = store.moveSelectedVideos("f-2");
+    pendingUndos.resolve([]);
+    await Promise.all([refresh, move]);
+    expect(visible).toEqual([ID_B]);
+    expect(selection).toEqual([]);
+    expect(moveVideos).not.toHaveBeenCalled();
+  });
+
   it("keeps the selected folder order when an older sidebar refresh finishes", async () => {
     const oldOrder = deferred<FolderOrderInfo>();
     const moveUndos = deferred<MoveUndoInfo[]>();

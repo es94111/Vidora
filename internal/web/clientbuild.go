@@ -20,8 +20,9 @@ type ClientBuild struct {
 // clientFile is one fingerprint input: a stable path relative to the static
 // root plus the resolved file to read.
 type clientFile struct {
-	name     string
-	resolved string
+	name          string
+	resolved      string
+	manifestAsset bool
 }
 
 // ComputeClientBuild hashes the version, the commit, the frontend page

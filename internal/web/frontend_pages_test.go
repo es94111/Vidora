@@ -801,6 +801,7 @@ func TestVueShellAndAssetCacheContractR03(t *testing.T) {
 func TestOnlyPublishedHashedVueAssetsAreImmutable(t *testing.T) {
 	fixture := newFrontendFixture(t)
 	const asset = "vue/assets/home-Bp9L_q8Z.css"
+	const shellOnly = "vue/assets/runtime-settings.js"
 	const orphan = "vue/assets/orphan-Bp9L_q8Z.js"
 	const legacy = "legacy-Bp9L_q8Z.js"
 	shell := filepath.Join(fixture.root, "vue", "pages", "home.html")
@@ -808,12 +809,18 @@ func TestOnlyPublishedHashedVueAssetsAreImmutable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	manifest, err := os.ReadFile(filepath.Join(fixture.root, filepath.FromSlash(vueManifestRel)))
+	if err != nil {
+		t.Fatal(err)
+	}
 	writeFixture(t, fixture.root, map[string]string{
-		"vue/pages/home.html": strings.Replace(string(body), "</head>",
-			`<link rel="stylesheet" href="/static/`+asset+`"></head>`, 1),
-		asset:  strings.Repeat("body{color:red}\n", 80),
-		orphan: "export const old = 1;",
-		legacy: "console.log('legacy');",
+		"vue/pages/home.html": strings.Replace(strings.ReplaceAll(string(body), "vue/assets/home-c55.css", asset), "</body>",
+			`<script src="/static/`+shellOnly+`"></script></body>`, 1),
+		vueManifestRel: strings.ReplaceAll(string(manifest), "assets/home-c55.css", strings.TrimPrefix(asset, "vue/")),
+		asset:          strings.Repeat("body{color:red}\n", 80),
+		shellOnly:      "window.runtimeSettings = {};",
+		orphan:         "export const old = 1;",
+		legacy:         "console.log('legacy');",
 	}, false)
 	server := fixture.server("home")
 	const immutable = "public, max-age=31536000, immutable"
@@ -822,6 +829,7 @@ func TestOnlyPublishedHashedVueAssetsAreImmutable(t *testing.T) {
 		{http.MethodGet, "/api/app-version", "no-store"},
 		{http.MethodGet, "/static/" + asset, immutable},
 		{http.MethodHead, "/static/" + asset, immutable},
+		{http.MethodGet, "/static/" + shellOnly, "no-cache"},
 		{http.MethodGet, "/static/" + orphan, "no-cache"},
 		{http.MethodGet, "/static/" + legacy, "no-cache"},
 	} {

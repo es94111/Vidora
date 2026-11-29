@@ -20,7 +20,6 @@
 import { defineWorkspacePanel, registerWorkspacePanel } from "./panels";
 import LibrarySidebar from "../library/LibrarySidebar.vue";
 import PlayerStagePanel from "./PlayerStagePanel.vue";
-import JobCenterPanel from "./JobCenterPanel.vue";
 
 registerWorkspacePanel(defineWorkspacePanel({
   id: "library",
@@ -52,5 +51,5 @@ registerWorkspacePanel(defineWorkspacePanel({
   placement: "tool",
   order: 10,
   // Lazy: the W08 batch owns this real job-center panel module.
-  source: { load: "lazy", component: () => Promise.resolve(JobCenterPanel) },
+  source: { load: "lazy", component: () => import("./JobCenterPanel.vue").then((module) => module.default) },
 }));

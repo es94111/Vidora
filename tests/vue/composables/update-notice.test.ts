@@ -88,6 +88,27 @@ describe("composables/useUpdateNotice revision bootstrap (§4.4, never currentSc
 });
 
 describe("composables/useUpdateNotice version check (§1.4.6 斷線不清畫面)", () => {
+  it("checks on a back-forward cache restore without duplicating the initial version check", async () => {
+    const calls: string[] = [];
+    const service = createUpdateNoticeService({
+      fetchImpl: async (input) => {
+        calls.push(input);
+        return json({ revision: REVISION_A, version: "1.0.0" });
+      },
+      events: window,
+      documentRef: documentWithRevision(REVISION_A),
+    });
+    try {
+      window.dispatchEvent(new Event("pageshow"));
+      expect(calls).toEqual([]);
+      await service.checkNow();
+      window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }));
+      expect(calls).toEqual(["/api/app-version", "/api/app-version"]);
+    } finally {
+      service.dispose();
+    }
+  });
+
   function setup(response: () => ResponseLike) {
     let nowMs = Date.parse("2026-01-01T00:00:00Z");
     const calls: string[] = [];

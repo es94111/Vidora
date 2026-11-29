@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { createPinia } from "pinia";
 import WorkspacePage from "@/pages/WorkspacePage.vue";
+import { WORKSPACE_SIDEBAR_COLLAPSED_KEY } from "@/features/workspace/layoutPreferences";
 import { useLibraryStore, LIBRARY_SELECTION_KEY, LIBRARY_COPY } from "@/stores/library";
 import { useToast, type ToastKind } from "@/composables/useToast";
 import type { ResponseLike } from "@/api/transport";
@@ -250,8 +251,13 @@ describe("pages/WorkspacePage — gate, fallback copy and navigation", () => {
   });
 
   it('"/" jumps to the library search outside text fields (app.ts:5945)', async () => {
+    window.localStorage.setItem(WORKSPACE_SIDEBAR_COLLAPSED_KEY, "1");
     const wrapper = await mountPage();
+    const shell = wrapper.get("#appShell");
+    expect(shell.classes()).toContain("sidebar-collapsed");
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "/", bubbles: true, cancelable: true }));
+    await flushPromises();
+    expect(shell.classes()).not.toContain("sidebar-collapsed");
     expect(document.activeElement?.id).toBe("librarySearch");
     // Inside the field the keystroke belongs to the field (G20).
     const input = wrapper.get("#librarySearch").element as HTMLInputElement;

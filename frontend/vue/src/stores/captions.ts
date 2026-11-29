@@ -757,7 +757,12 @@ export const useCaptionsStore = defineStore("captions", () => {
 
   /** Opening a video: the automatic cut runs first, then the fill reads its result. */
   async function runAutomaticSubtitleWork(): Promise<void> {
+    const forVideoId = videoId.value;
+    const token = generation;
+    const configuration = useSessionStore().whenCapabilitiesReady();
     await autoSplitExistingSubtitles();
+    await configuration;
+    if (!isCurrent(token, forVideoId)) return;
     await autoFillMissingTranslations();
   }
 

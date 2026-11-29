@@ -76,6 +76,7 @@ import {
   type WorkspacePanelDescriptor,
 } from "./panels";
 import type { UnavailableNoticer } from "../player/playback";
+import type { ShareManagerTarget } from "../sharing/shareState";
 
 const FolderDialog = loadDialogOnDemand(() => import("../library/FolderDialog.vue"));
 const VideoTagsDialog = loadDialogOnDemand(() => import("../library/VideoTagsDialog.vue"));
@@ -492,11 +493,8 @@ const currentFolder = computed(() => {
   const folderId = currentVideo.value?.folderId;
   return folderId ? store.folders.find((folder) => folder.id === folderId) ?? null : null;
 });
-const shareManagerOpen = ref(false);
 const reportProblemOpen = ref(false);
-const shareTarget = computed(() => currentVideo.value
-  ? { id: currentVideo.value.id, name: titleShown.value }
-  : null);
+const shareTarget = ref<ShareManagerTarget | null>(null);
 const renameTarget = ref<{ id: string; title: string } | null>(null);
 const tagsTargetId = ref("");
 const tagsDialogOpen = ref(false);
@@ -552,9 +550,10 @@ function openCurrentFolderDialog(): void {
 }
 
 function openShareManager(): void {
-  if (!currentVideo.value) return;
+  const video = currentVideo.value;
+  if (!video) return;
   closeMoreMenu(true);
-  shareManagerOpen.value = true;
+  shareTarget.value = { id: video.id, name: titleShown.value };
 }
 
 function openAppearanceDialog(): void {
@@ -582,6 +581,7 @@ function onWorkspaceShortcutKeydown(event: KeyboardEvent): void {
   const isLibrarySearch = event.key === "/";
   if ((!isHelp && !isLibrarySearch) || event.isComposing || event.defaultPrevented
     || event.metaKey || event.ctrlKey || event.altKey
+    || document.fullscreenElement
     || (mobileViewport.value && askPanelOpen.value)
     || (mobileViewport.value && mobileLibraryOpen.value && isHelp)
     || document.querySelector(".vidora-dialog-backdrop")) return;
@@ -592,7 +592,10 @@ function onWorkspaceShortcutKeydown(event: KeyboardEvent): void {
   else openShortcutsDialog();
 }
 
-watch(() => currentVideo.value?.id ?? "", () => closeMoreMenu());
+watch(() => currentVideo.value?.id ?? "", (id) => {
+  closeMoreMenu();
+  if (shareTarget.value && shareTarget.value.id !== id) shareTarget.value = null;
+});
 
 function toggleFavorite(): void {
   void runLibraryAction(() => store.toggleFavorite());
@@ -820,7 +823,7 @@ const tagsDialogMounted = mountOnFirstUse(() => tagsDialogOpen.value);
 const audioExportMounted = mountOnFirstUse(() => audioExportOpen.value);
 const reportProblemMounted = mountOnFirstUse(() => reportProblemOpen.value);
 const renameDialogMounted = mountOnFirstUse(() => renameTarget.value !== null);
-const shareManagerMounted = mountOnFirstUse(() => shareManagerOpen.value);
+const shareManagerMounted = mountOnFirstUse(() => shareTarget.value !== null);
 const appearanceMounted = mountOnFirstUse(() => appearanceOpen.value);
 const shortcutsMounted = mountOnFirstUse(() => shortcutsOpen.value);
 const uploadDialogMounted = mountOnFirstUse(() => addVideoOpen.value);
@@ -1305,10 +1308,10 @@ async function logout(): Promise<void> {
     />
     <ShareManagerDialog
       v-if="shareManagerMounted"
-      :open="shareManagerOpen"
+      :open="shareTarget !== null"
       mode="video"
       :target="shareTarget"
-      @close="shareManagerOpen = false"
+      @close="shareTarget = null"
     />
     <WorkspaceAppearanceDialog v-if="appearanceMounted" :open="appearanceOpen" @request-close="appearanceOpen = false" />
     <WorkspaceShortcutsDialog v-if="shortcutsMounted" :open="shortcutsOpen" @request-close="shortcutsOpen = false" />

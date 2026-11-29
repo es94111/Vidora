@@ -63,6 +63,7 @@ const props = defineProps({
   maxCandidates: { type: Number, default: DEFAULT_MAX_CANDIDATES },
   /** app.ts:2717 — both folder selects open on the active folder. */
   initialFolderId: { type: String, default: "" },
+  foldersPending: { type: Boolean, default: false },
   /** Test seam; production uses the shared workspace client. */
   client: { type: Object as PropType<WorkspaceImportApi | null>, default: null },
 });
@@ -85,7 +86,7 @@ let previewRequestUrl = "";
 /* ── form state ─────────────────────────────────────────────────────────── */
 const urlInput = ref("");
 const modeSelect = ref<"playlist" | "single">("playlist");
-const urlFolderId = ref(props.initialFolderId);
+const folderPreference = ref<string | null>(props.initialFolderId);
 const statusText = ref("");
 const submitDisabled = ref(false);
 const submitHidden = ref(false);
@@ -116,12 +117,15 @@ watch(() => props.active, (active) => {
 const choices = computed(() => youtubeImportChoices(urlInput.value.trim()));
 const modeChoiceVisible = computed(() => choices.value.single);
 const folderOptions = computed(() => folderSelectOptions(library.activeFolders));
+const urlFolderId = computed({
+  get: () => resolveActiveFolderId(folderOptions.value, folderPreference.value),
+  set: (id: string | null) => { folderPreference.value = id; },
+});
 const languageSelection = computed<LanguageChoice>(() =>
   languageChoiceOf(props.languageMode, props.languageIds));
 const confirmationNote = computed(() => {
   if (!preview.value) return "";
-  const folderId = resolveActiveFolderId(library.activeFolders, urlFolderId.value);
-  const folder = library.activeFolders.find((item) => item.id === folderId);
+  const folder = folderOptions.value.find((item) => item.id === urlFolderId.value);
   return confirmationOptionsText(
     folder?.name ?? null,
     languageChoiceSummary(props.catalogue, languageSelection.value),
@@ -320,7 +324,7 @@ async function readSourceResolutions(input: UrlImportInput): Promise<void> {
     statusText.value = "";
     resolutionRequest.value = {
       kind: "video",
-      input: { ...input, folderId: resolveActiveFolderId(library.activeFolders, urlFolderId.value), languageSelection: selection },
+      input: { ...input, folderId: urlFolderId.value, languageSelection: selection },
       shortEdges,
     };
   } catch (cause) {
@@ -337,14 +341,14 @@ async function readSourceResolutions(input: UrlImportInput): Promise<void> {
 
 function onSubmit(): void {
   const url = urlInput.value.trim();
-  if (!props.active || !url || submitDisabled.value || pending.value || preview.value || resolutionRequest.value) return;
+  if (!props.active || props.foldersPending || !url || submitDisabled.value || pending.value || preview.value || resolutionRequest.value) return;
   const selection = checkedSelection();
   if (!selection) return;
   const currentChoices = youtubeImportChoices(url);
   const importMode = currentChoices.single && modeSelect.value === "single" ? "single" : "playlist";
   const input: UrlImportInput = {
     url,
-    folderId: resolveActiveFolderId(library.activeFolders, urlFolderId.value),
+    folderId: urlFolderId.value,
     languageSelection: selection,
     ...(currentChoices.playlist ? { importMode } : {}),
   };
@@ -357,13 +361,13 @@ function onSubmit(): void {
 
 function selectPlaylistResolution(): void {
   const previewId = preview.value?.previewId;
-  if (!props.active || !previewId || selectedIds.value.length === 0 || pending.value || resolutionRequest.value) return;
+  if (!props.active || props.foldersPending || !previewId || selectedIds.value.length === 0 || pending.value || resolutionRequest.value) return;
   const selection = checkedSelection();
   if (!selection) return;
   const input: PlaylistImportInput = {
     previewId,
     selectedIds: [...selectedIds.value],
-    folderId: resolveActiveFolderId(library.activeFolders, urlFolderId.value),
+    folderId: urlFolderId.value,
     languageSelection: selection,
   };
   const retry = failedPlaylistConfirmation;
@@ -423,7 +427,7 @@ onBeforeUnmount(() => {
       </div>
       <p class="processing-language-note">播放清單僅讀取中繼資料，不會下載或執行 AI；勾選後確認才開始匯入。其他網址一次匯入一部。</p>
       <label for="urlImportFolderSelect">儲存到資料夾</label>
-      <select id="urlImportFolderSelect" v-model="urlFolderId" :disabled="pending">
+      <select id="urlImportFolderSelect" v-model="urlFolderId" :disabled="pending || foldersPending">
         <option v-for="folder in folderOptions" :key="folder.id" :value="folder.id">{{ folder.name }}</option>
       </select>
       <div class="url-import-status" id="urlImportStatus" role="status" :hidden="!statusText">{{ statusText }}</div>
@@ -432,7 +436,7 @@ onBeforeUnmount(() => {
         class="small-primary"
         type="submit"
         :hidden="submitHidden"
-        :disabled="submitDisabled || pending"
+        :disabled="submitDisabled || pending || foldersPending"
       >{{ submitLabel }}</button>
     </form>
     <ImportPlaylistDialog

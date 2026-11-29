@@ -197,7 +197,7 @@ describe("viewer copy dynamic check — workspace page with open panels (W07)", 
     // Open the folder management dialog and the 處理工作 entry panel.
     const manage = wrapper.get(".folder-actions");
     await manage.trigger("click");
-    await vi.waitFor(() => expect(wrapper.find(".vidora-dialog-close").exists()).toBe(true));
+    await vi.waitFor(() => expect(wrapper.find("#folderDialogMeta").exists()).toBe(true));
     const folderCopy = collectedText(document.body);
     await wrapper.get(".vidora-dialog-close").trigger("click");
     await wrapper.get("#moreMenuButton").trigger("click");

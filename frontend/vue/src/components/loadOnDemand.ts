@@ -17,7 +17,7 @@ export function loadOnDemand<C extends Component>(
     // Resolve to the local view on an import failure. Vue forwards the panel's
     // attributes and listeners to it, and the page-level error handler never
     // replaces a live workspace because an optional chunk is unavailable.
-    loader: () => load().catch(() => unavailable as C),
+    loader: () => load().then((module) => module.default).catch(() => unavailable as C),
   });
 }
 
