@@ -600,22 +600,16 @@ func acceptsGzip(r *http.Request) bool {
 	return false
 }
 
-// matchesETag reports whether an If-None-Match header names one of the etags
+// matchesETag reports whether an If-None-Match header names the selected etag
 // using the weak comparison RFC 9110 prescribes for If-None-Match.
-func matchesETag(header string, etags ...string) bool {
+func matchesETag(header, etag string) bool {
 	if header == "" {
 		return false
 	}
 	for _, candidate := range strings.Split(header, ",") {
 		candidate = strings.TrimSpace(candidate)
-		if candidate == "*" {
+		if candidate == "*" || strings.TrimPrefix(candidate, "W/") == etag {
 			return true
-		}
-		candidate = strings.TrimPrefix(candidate, "W/")
-		for _, etag := range etags {
-			if candidate == etag {
-				return true
-			}
 		}
 	}
 	return false
@@ -684,7 +678,7 @@ func (s *Server) serveFile(w http.ResponseWriter, r *http.Request, candidate str
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Cache-Control", cacheControl)
 	w.Header().Set("ETag", etag)
-	if matchesETag(r.Header.Get("If-None-Match"), asset.etag, asset.etagGzip) {
+	if matchesETag(r.Header.Get("If-None-Match"), etag) {
 		// The body is unchanged; headers alone finish the revalidation.
 		w.WriteHeader(http.StatusNotModified)
 		return

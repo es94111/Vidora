@@ -12,6 +12,7 @@ import { createHttpError } from "@/api/errors";
 import type {
   AppConfigInfo,
   FolderListItem,
+  FolderOrderInfo,
   MoveUndoInfo,
   SessionInfo,
   VideoDetailInfo,
@@ -424,6 +425,50 @@ describe("stores/library — L04 favourite + finished markers (X31)", () => {
 });
 
 describe("stores/library — L05 selection / order / move / undo", () => {
+  it("keeps the selected folder order when an older sidebar refresh finishes", async () => {
+    const oldOrder = deferred<FolderOrderInfo>();
+    const moveUndos = deferred<MoveUndoInfo[]>();
+    const store = useLibraryStore();
+    store.setClient(clientDouble({
+      listFolders: async (archived) => ({ folders: archived ? [] : [folder("f-1"), folder("f-2")] }),
+      listAllVideos: async () => ({ videos: [listItem(ID_A), listItem(ID_B, { folderId: "f-2" })], total: 2 }),
+      getVideo: async (id) => detail(id, { folderId: "f-2" }),
+      getFolderOrder: async (id) => id === "f-1" ? oldOrder.promise : { videos: [ID_B], revision: 4 },
+      listMoveUndos: () => moveUndos.promise,
+    }));
+    const refresh = store.refresh(null);
+    await flush();
+    await store.openVideo(ID_B);
+    await flush();
+    expect(store.folderOrderFolderId).toBe("f-2");
+
+    oldOrder.resolve({ videos: [ID_A], revision: 2 });
+    moveUndos.resolve([undo("u-live")]);
+    await refresh;
+    expect(store.folderOrderFolderId).toBe("f-2");
+    expect(store.folderOrder).toEqual([ID_B]);
+    expect(store.folderOrderRevision).toBe(4);
+    expect(store.canReorder).toBe(true);
+    expect(store.activeMoveUndos.map((entry) => entry.id)).toEqual(["u-live"]);
+  });
+
+  it("applies the folder order while move undo controls are still loading", async () => {
+    const moveUndos = deferred<MoveUndoInfo[]>();
+    const store = useLibraryStore();
+    store.setClient(clientDouble({
+      listFolders: async (archived) => ({ folders: archived ? [] : [folder("f-1")] }),
+      listAllVideos: async () => ({ videos: [listItem(ID_A), listItem(ID_B)], total: 2 }),
+      getFolderOrder: async () => ({ videos: [ID_B, ID_A], revision: 2 }),
+      listMoveUndos: () => moveUndos.promise,
+    }));
+    const refresh = store.refresh(null);
+    await flush();
+    const visibleIds = store.visibleVideos.map((video) => video.id);
+    moveUndos.resolve([]);
+    await refresh;
+    expect(visibleIds).toEqual([ID_B, ID_A]);
+  });
+
   it("batch-selects and bulk-moves with the legacy notice (app.ts:1629-1644)", async () => {
     const moves: Array<{ ids: string[]; folderId: string }> = [];
     const store = useLibraryStore();

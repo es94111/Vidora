@@ -238,7 +238,7 @@ export const useLibraryStore = defineStore("library", () => {
     if (libraryFilterActive.value) return videos.value;
     const inFolder = videos.value.filter(
       (video) => !currentFolderId.value || video.folderId === currentFolderId.value);
-    if (!currentFolderId.value) return inFolder;
+    if (!currentFolderId.value || folderOrderFolderId.value !== currentFolderId.value) return inFolder;
     const positions = new Map<string, number>(folderOrder.value.map((id, index) => [id, index]));
     return [...inFolder].sort((a, b) =>
       (positions.get(a.id) ?? Number.POSITIVE_INFINITY) - (positions.get(b.id) ?? Number.POSITIVE_INFINITY));
@@ -361,15 +361,21 @@ export const useLibraryStore = defineStore("library", () => {
       }
       const folderId = currentFolderId.value;
       // Show the rows while ordering and undo controls catch up.
-      const [ordered, undoPayload] = await Promise.all([
-        folderId ? api().getFolderOrder(folderId, controller.signal) : { videos: [], revision: null },
-        api().listMoveUndos(controller.signal),
+      const orderRequest = folderId
+        ? api().getFolderOrder(folderId, controller.signal)
+        : Promise.resolve({ videos: [], revision: null });
+      await Promise.all([
+        orderRequest.then((ordered) => {
+          if (generation !== refreshGeneration || currentFolderId.value !== folderId) return;
+          folderOrder.value = ordered.videos;
+          folderOrderRevision.value = ordered.revision;
+          folderOrderFolderId.value = folderId;
+        }),
+        api().listMoveUndos(controller.signal).then((undos) => {
+          if (generation === refreshGeneration) moveUndos.value = undos;
+        }),
       ]);
       if (generation !== refreshGeneration) return;
-      folderOrder.value = ordered.videos;
-      folderOrderRevision.value = ordered.revision;
-      folderOrderFolderId.value = folderId;
-      moveUndos.value = undoPayload;
       const visibleIds = new Set(visibleVideos.value.map((video) => video.id));
       selectedIds.value = new Set([...selectedIds.value].filter((id) => visibleIds.has(id)));
       status.value = "ready";
