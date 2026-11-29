@@ -44,6 +44,21 @@ const (
 	vueManifestRel = "vue/.vite/manifest.json"
 )
 
+// Vite emits public assets with an eight-character content hash. The current
+// build inventory also includes shell references, such as the favicon.
+var hashedVueAssetName = regexp.MustCompile(`-[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+$`)
+
+func immutableVueAssets(root string, files []clientFile) map[string]struct{} {
+	assets := make(map[string]struct{})
+	for _, file := range files {
+		if strings.HasPrefix(file.name, vueDirName+"/assets/") && hashedVueAssetName.MatchString(path.Base(file.name)) &&
+			filepath.Join(root, filepath.FromSlash(file.name)) == file.resolved {
+			assets[file.name] = struct{}{}
+		}
+	}
+	return assets
+}
+
 // pageShells maps each fixed page key to its fixed shell file name. The table
 // is a whitelist: no route ever builds a file name from request input.
 var pageShells = map[string]string{

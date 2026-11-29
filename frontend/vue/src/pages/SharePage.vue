@@ -15,7 +15,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import PlayerShell from "../features/player/PlayerShell.vue";
 import ThemeToggle from "../components/ThemeToggle.vue";
-import TimezoneToggle from "../components/TimezoneToggle.vue";
+import { loadOnDemand, mountOnFirstUse } from "../components/loadOnDemand";
 import { createShareClient, type ShareClient } from "../api/clients/share";
 import { readClassicEngine, isCaptionsGlobalApi, type ChapterEntry } from "../adapters/classicEngines";
 import { createUpdateNoticeService, type UpdateNoticeService } from "../composables/useUpdateNotice";
@@ -30,11 +30,13 @@ import { parseShareBase, shareResumeHref } from "../features/sharing/viewer/shar
 import ShareAccessBlock from "../features/sharing/viewer/ShareAccessBlock.vue";
 import ShareFolderSidebar from "../features/sharing/viewer/ShareFolderSidebar.vue";
 import ShareSnapshotPanel from "../features/sharing/viewer/ShareSnapshotPanel.vue";
-import ShareAskPanel from "../features/sharing/viewer/ShareAskPanel.vue";
 import ShareCaptionBar from "../features/sharing/viewer/ShareCaptionBar.vue";
 import ShareCaptionStylePanel from "../features/sharing/viewer/ShareCaptionStylePanel.vue";
-import ShareReadingPanel from "../features/sharing/viewer/ShareReadingPanel.vue";
 import ShareUpdateNotice from "../features/sharing/viewer/ShareUpdateNotice.vue";
+
+const TimezoneToggle = loadOnDemand(() => import("../components/TimezoneToggle.vue"));
+const ShareAskPanel = loadOnDemand(() => import("../features/sharing/viewer/ShareAskPanel.vue"));
+const ShareReadingPanel = loadOnDemand(() => import("../features/sharing/viewer/ShareReadingPanel.vue"));
 
 /* ── page seams (one page instance = one share scope) ─────────────────── */
 
@@ -229,6 +231,9 @@ const dockRef = ref<HTMLElement | null>(null);
 let dockOpener: HTMLElement | null = null;
 const theater = ref(false);
 const actionsOpen = ref(false);
+const timezoneMounted = mountOnFirstUse(() => actionsOpen.value);
+const askMounted = mountOnFirstUse(() => dockOpen.value && dockTab.value === "ask");
+const readingMounted = mountOnFirstUse(() => dockOpen.value && dockTab.value === "reading");
 const actionsButton = ref<HTMLButtonElement | null>(null);
 const actionsWrap = ref<HTMLElement | null>(null);
 const listButton = ref<HTMLButtonElement | null>(null);
@@ -648,8 +653,7 @@ async function selectListVideo(id: string): Promise<void> {
 onMounted(() => {
   for (const [type, handler] of documentHandlers) document.addEventListener(type, handler);
   listViewport?.addEventListener?.("change", onListViewportChange);
-  void state.initialize();
-  void updates?.checkNow();
+  void state.initialize().finally(() => { void updates?.checkNow(); });
 });
 
 onBeforeUnmount(() => {
@@ -770,7 +774,7 @@ const viewLabel = computed(() => state.viewTitle.value || SHARE_PAGE_TITLE);
                       <h2 class="menu-heading">{{ SHARE_VIEWER_COPY.displayGroup }}</h2>
                       <div class="share-action-row share-preference-row">
                         <div class="share-theme-setting"><span>主題</span><ThemeToggle /></div>
-                        <TimezoneToggle />
+                        <TimezoneToggle v-if="timezoneMounted" />
                       </div>
                     </section>
                     <details v-if="viewing" class="share-shortcuts"><summary>{{ SHARE_VIEWER_COPY.shortcutsSummary }}</summary><p>{{ SHARE_VIEWER_COPY.shortcuts }}</p></details>
@@ -846,9 +850,10 @@ const viewLabel = computed(() => state.viewTitle.value || SHARE_PAGE_TITLE);
                     <svg class="icon" aria-hidden="true"><use href="#i-close"/></svg>
                   </button>
                 </div>
-                <!-- Panels stay mounted like the legacy dock (hidden toggles):
-                     switching tabs never re-creates the engine hosts. -->
+                <!-- Deferred panels stay mounted after first use. The chapter
+                     host also serves the player timeline, so it mounts eagerly. -->
                 <ShareAskPanel
+                  v-if="askMounted"
                   :model="askModel"
                   :duration-ms="durationMs"
                   :visible="dockTab === 'ask'"
@@ -876,6 +881,7 @@ const viewLabel = computed(() => state.viewTitle.value || SHARE_PAGE_TITLE);
                   @reset="resetCaptionSettings"
                 />
                 <ShareReadingPanel
+                  v-if="readingMounted"
                   :visible="dockTab === 'reading'"
                   :reading="state.view.value?.reading ?? null"
                 />

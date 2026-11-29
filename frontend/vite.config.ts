@@ -24,7 +24,7 @@ const fromFrontend = (relativePath: string): string =>
  * - No `publicDir: ../static`: copying output back over its own sources is
  *   forbidden (計畫 4.2). No public files are needed by the Vue MPA.
  */
-export default defineConfig({
+export default defineConfig(({ isSsrBuild }) => ({
   root: fromFrontend("./vue"),
   base: "/static/vue/",
   publicDir: false,
@@ -33,20 +33,23 @@ export default defineConfig({
     alias: { "@": fromFrontend("./vue/src") },
   },
   build: {
-    // Staging directory (relative resolution kept absolute for clarity).
-    outDir: fromFrontend("./.build/vue"),
-    // Safe: clears only the staging dir above, never static/.
+    // The build-only renderer never goes into the published directory.
+    outDir: fromFrontend(isSsrBuild ? "./.build/prerender" : "./.build/vue"),
+    // Safe: clears only the selected staging dir, never static/.
     emptyOutDir: true,
     // Emit .vite/manifest.json for the Go-side asset inventory (計畫 4.2).
-    manifest: true,
+    manifest: !isSsrBuild,
     // Conservative browser target per 計畫 14.2 — do not silently drop older
     // browsers via Vite's default (`baseline-widely-available` = Chrome/Edge
     // 111+, Firefox 114+, Safari 16.4+). Syntax transpilation only; Web APIs
     // are not polyfilled.
     target: ["es2020", "edge88", "firefox78", "chrome87", "safari14"],
     // modulepreload polyfill: keep Vite's default (build.modulePreload = true).
-    rolldownOptions: {
+    rolldownOptions: isSsrBuild ? {
+      output: { entryFileNames: "render-public-pages.mjs" },
+    } : {
       input: {
+        "theme-boot": fromFrontend("./src/theme-boot.ts"),
         home: fromFrontend("./vue/pages/home.html"),
         index: fromFrontend("./vue/pages/index.html"),
         login: fromFrontend("./vue/pages/login.html"),
@@ -57,4 +60,4 @@ export default defineConfig({
       },
     },
   },
-});
+}));

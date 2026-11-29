@@ -344,11 +344,10 @@ export const useLibraryStore = defineStore("library", () => {
     };
     status.value = "loading";
     try {
-      const [activeFolderPayload, archivedFolderPayload, videoPayload, undoPayload] = await Promise.all([
+      const [activeFolderPayload, archivedFolderPayload, videoPayload] = await Promise.all([
         api().listFolders(false, controller.signal),
         api().listFolders(true, controller.signal),
         api().listAllVideos(query, controller.signal),
-        api().listMoveUndos(controller.signal),
       ]);
       if (generation !== refreshGeneration) return; // a newer refresh already won
       activeFolders.value = activeFolderPayload.folders;
@@ -361,9 +360,11 @@ export const useLibraryStore = defineStore("library", () => {
         currentFolderId.value = folders.value[0]?.id ?? null;
       }
       const folderId = currentFolderId.value;
-      const ordered = folderId
-        ? await api().getFolderOrder(folderId, controller.signal)
-        : { videos: [], revision: null };
+      // Show the rows while ordering and undo controls catch up.
+      const [ordered, undoPayload] = await Promise.all([
+        folderId ? api().getFolderOrder(folderId, controller.signal) : { videos: [], revision: null },
+        api().listMoveUndos(controller.signal),
+      ]);
       if (generation !== refreshGeneration) return;
       folderOrder.value = ordered.videos;
       folderOrderRevision.value = ordered.revision;
@@ -486,19 +487,35 @@ export const useLibraryStore = defineStore("library", () => {
   async function openFromHash(): Promise<boolean> {
     const videoId = currentHashVideoId();
     if (!videoId) return false;
+    openAbort?.abort();
+    const controller = new AbortController();
+    openAbort = controller;
+    const generation = ++openGeneration;
+    const isCurrent = () => generation === openGeneration && currentHashVideoId() === videoId;
+    let opened = false;
     try {
-      const video = await api().getVideo(videoId);
-      archived.value = Boolean(video.folderArchived);
-      currentFolderId.value = video.folderId || null;
-      await runRefresh(video.id, { saveProgress: false });
-      return true;
+      const video = await api().getVideo(videoId, controller.signal);
+      if (isCurrent()) {
+        archived.value = Boolean(video.folderArchived);
+        currentFolderId.value = video.folderId || null;
+        currentVideo.value = video;
+        saveLibrarySelection();
+        opened = true;
+      }
     } catch (cause) {
-      if (isTransientFailure(cause)) throw cause;
-      // Unknown, deleted or someone else's video: say nothing about which one.
-      lastError.value = LIBRARY_COPY.hashVideoMissing;
-      showVideoInAddressBar("");
-      return false;
+      if (isCurrent()) {
+        if (isTransientFailure(cause)) throw cause;
+        // Unknown, deleted or someone else's video: say nothing about which one.
+        lastError.value = LIBRARY_COPY.hashVideoMissing;
+        showVideoInAddressBar("");
+        return false;
+      }
     }
+    if (!opened && generation === openGeneration) return false;
+    // Load the sidebar independently. A newer selection wins, and a sidebar
+    // failure leaves the already-authorized player available.
+    if (opened || status.value === "idle") await runRefresh(undefined, { listOnly: true });
+    return true;
   }
 
   /** app.ts:6776-6780 — back/forward and manual hash edits reselect. */

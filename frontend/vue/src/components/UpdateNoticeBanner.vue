@@ -34,7 +34,7 @@ const props = defineProps<{
 const service: UpdateNoticeService | null =
   props.service !== undefined
     ? props.service
-    : (typeof globalThis.fetch === "function" ? createUpdateNoticeService() : null);
+    : (typeof window !== "undefined" && typeof globalThis.fetch === "function" ? createUpdateNoticeService() : null);
 
 const dismissedRevision: Ref<string> = ref("");
 const dismissedOffline: Ref<boolean> = ref(false);

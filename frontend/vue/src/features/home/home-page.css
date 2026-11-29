@@ -1,9 +1,7 @@
 /*
  * Homepage styles for the Vue shell. The page has one stylesheet,
  * static/home.css, shared with the legacy shell (static/home.html links it);
- * it is imported here so the two shells cannot drift apart. HomePage.vue lists
- * the shared base (page-base.css, i.e. static/app.css) first, but the build
- * emits that shared sheet after this one, so every rule in static/home.css
- * wins by specificity, not by load order (specs/002-homepage-redesign R9).
+ * it is imported here so the two shells cannot drift apart. Its rules win
+ * over the shared shell styles by specificity (specs/002-homepage-redesign R9).
  */
 @import "../../../../../static/home.css";

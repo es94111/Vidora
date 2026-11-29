@@ -420,7 +420,7 @@ describe("features/library/LibrarySidebar", () => {
     expect(wrapper.emitted("add-video")).toHaveLength(1);
 
     await wrapper.get("#editCurrentVideoTags").trigger("click");
-    expect(wrapper.find("#videoTagInput").exists()).toBe(true);
+    await vi.waitFor(() => expect(wrapper.find("#videoTagInput").exists()).toBe(true));
     expect(wrapper.findAll(".video-tags-chip").map((chip) => chip.text().replace("×", "").trim())).toEqual(["current"]);
   });
 });

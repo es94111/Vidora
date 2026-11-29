@@ -24,21 +24,15 @@
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type PropType } from "vue";
 import BaseDialog from "../../components/BaseDialog.vue";
-import FolderDialog from "../library/FolderDialog.vue";
-import VideoTagsDialog from "../library/VideoTagsDialog.vue";
+import UnavailableDialog from "../../components/UnavailableDialog.vue";
+import { loadOnDemand, mountOnFirstUse } from "../../components/loadOnDemand";
 import { runLibraryAction, useLibraryNotifier } from "../library/notify";
 import { collapseSpaces, videoTitleText } from "../library/labels";
 import AddVideoEntry from "../upload-placeholder/AddVideoEntry.vue";
-import UploadDialog from "../upload/UploadDialog.vue";
 import UploadProgress from "../upload/UploadProgress.vue";
-import AudioExportDialog from "../audio/AudioExportDialog.vue";
 import { createAudioExportClient } from "../audio/audioExport";
 import StudyNotesShelf from "../notes/StudyNotesShelf.vue";
-import ReportProblemDialog from "../feedback/ReportProblemDialog.vue";
-import AskPromptReviewEntry from "../ask/AskPromptReviewEntry.vue";
 import AccountSecurityPanel from "../account/components/AccountSecurityPanel.vue";
-import TranslationPreviewDialog from "../captions/TranslationPreviewDialog.vue";
-import VideoDownloadOptions from "../jobs/VideoDownloadOptions.vue";
 import { videoDownloadPath } from "../jobs/download";
 import {
   libraryErrorMessage,
@@ -60,10 +54,6 @@ import "../chapters/chapterPanels";
 import "../reading/readingPanels";
 // W10 Ask AI registration (askPanels.ts — same self-registering pattern).
 import "../ask/askPanels";
-import ShareManagerDialog from "../sharing/ShareManagerDialog.vue";
-import RenameVideoDialog from "./RenameVideoDialog.vue";
-import WorkspaceAppearanceDialog from "./WorkspaceAppearanceDialog.vue";
-import WorkspaceShortcutsDialog from "./WorkspaceShortcutsDialog.vue";
 import { WORKSPACE_LOGOUT_DRAFT_WARNING, useWorkspaceConfirm } from "./confirmation";
 import {
   ASSISTANT_WIDTH_MAX,
@@ -86,6 +76,19 @@ import {
   type WorkspacePanelDescriptor,
 } from "./panels";
 import type { UnavailableNoticer } from "../player/playback";
+
+const FolderDialog = loadOnDemand(() => import("../library/FolderDialog.vue"), UnavailableDialog);
+const VideoTagsDialog = loadOnDemand(() => import("../library/VideoTagsDialog.vue"), UnavailableDialog);
+const UploadDialog = loadOnDemand(() => import("../upload/UploadDialog.vue"), UnavailableDialog);
+const AudioExportDialog = loadOnDemand(() => import("../audio/AudioExportDialog.vue"), UnavailableDialog);
+const ReportProblemDialog = loadOnDemand(() => import("../feedback/ReportProblemDialog.vue"), UnavailableDialog);
+const TranslationPreviewDialog = loadOnDemand(() => import("../captions/TranslationPreviewDialog.vue"), UnavailableDialog);
+const ShareManagerDialog = loadOnDemand(() => import("../sharing/ShareManagerDialog.vue"), UnavailableDialog);
+const RenameVideoDialog = loadOnDemand(() => import("./RenameVideoDialog.vue"), UnavailableDialog);
+const WorkspaceAppearanceDialog = loadOnDemand(() => import("./WorkspaceAppearanceDialog.vue"), UnavailableDialog);
+const WorkspaceShortcutsDialog = loadOnDemand(() => import("./WorkspaceShortcutsDialog.vue"), UnavailableDialog);
+const VideoDownloadOptions = loadOnDemand(() => import("../jobs/VideoDownloadOptions.vue"));
+const AskPromptReviewEntry = loadOnDemand(() => import("../ask/AskPromptReviewEntry.vue"));
 
 const props = defineProps({
   /** Engine-loader seam forwarded to the stage panel (P4 contract). */
@@ -810,6 +813,18 @@ const sessionName = computed(() => session.info?.displayName ?? "");
 const sessionEmail = computed(() => session.info?.email ?? "");
 const sessionVisible = computed(() => session.info?.authEnabled === true);
 const adminVisible = computed(() => session.isAuthenticated && session.info?.adminRole === true);
+const libraryLoaded = mountOnFirstUse(() => store.status === "ready" || store.status === "error");
+
+const folderDialogMounted = mountOnFirstUse(() => folderDialogOpen.value);
+const tagsDialogMounted = mountOnFirstUse(() => tagsDialogOpen.value);
+const audioExportMounted = mountOnFirstUse(() => audioExportOpen.value);
+const reportProblemMounted = mountOnFirstUse(() => reportProblemOpen.value);
+const renameDialogMounted = mountOnFirstUse(() => renameTarget.value !== null);
+const shareManagerMounted = mountOnFirstUse(() => shareManagerOpen.value);
+const appearanceMounted = mountOnFirstUse(() => appearanceOpen.value);
+const shortcutsMounted = mountOnFirstUse(() => shortcutsOpen.value);
+const uploadDialogMounted = mountOnFirstUse(() => addVideoOpen.value);
+const translationPreviewMounted = mountOnFirstUse(() => translationPreviewOpen.value);
 
 let signingOut = false;
 
@@ -931,7 +946,7 @@ async function logout(): Promise<void> {
           </span>
           <nav class="session-actions" aria-label="帳號選項">
             <AccountSecurityPanel :after-logout="props.afterLogout" :has-workspace-draft="store.guardActive" />
-            <AskPromptReviewEntry />
+            <AskPromptReviewEntry v-if="sessionVisible && libraryLoaded" />
             <a class="session-action" href="/history" title="查看觀看紀錄">
               <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-clock"/></svg><span>觀看紀錄</span>
             </a>
@@ -1260,24 +1275,28 @@ async function logout(): Promise<void> {
       </section>
     </main>
 
-    <FolderDialog :open="folderDialogOpen" :folder="managedFolder" @close="closeFolderDialog" />
+    <FolderDialog v-if="folderDialogMounted" :open="folderDialogOpen" :folder="managedFolder" @close="closeFolderDialog" />
     <VideoTagsDialog
+      v-if="tagsDialogMounted"
       :open="tagsDialogOpen"
       :video-id="tagsTargetId"
       @request-close="closeTagsDialog"
     />
     <AudioExportDialog
+      v-if="audioExportMounted"
       :open="audioExportOpen"
       :video-id="audioExportTargetId"
       :client="audioExportClient"
       @request-close="closeAudioExportDialog"
     />
     <ReportProblemDialog
+      v-if="reportProblemMounted"
       :open="reportProblemOpen"
       @request-close="reportProblemOpen = false"
       @submitted="toast.show('success', '已收到回報，謝謝你提供資訊。')"
     />
     <RenameVideoDialog
+      v-if="renameDialogMounted"
       :open="renameTarget !== null"
       :video-id="renameTarget?.id ?? ''"
       :video-title="renameTarget?.title ?? ''"
@@ -1285,14 +1304,16 @@ async function logout(): Promise<void> {
       @saved="closeRenameDialog"
     />
     <ShareManagerDialog
+      v-if="shareManagerMounted"
       :open="shareManagerOpen"
       mode="video"
       :target="shareTarget"
       @close="shareManagerOpen = false"
     />
-    <WorkspaceAppearanceDialog :open="appearanceOpen" @request-close="appearanceOpen = false" />
-    <WorkspaceShortcutsDialog :open="shortcutsOpen" @request-close="shortcutsOpen = false" />
+    <WorkspaceAppearanceDialog v-if="appearanceMounted" :open="appearanceOpen" @request-close="appearanceOpen = false" />
+    <WorkspaceShortcutsDialog v-if="shortcutsMounted" :open="shortcutsOpen" @request-close="shortcutsOpen = false" />
     <UploadDialog
+      v-if="uploadDialogMounted"
       :open="addVideoOpen"
       :tab="addVideoTab"
       :target-video-id="addVideoTargetId"
@@ -1300,6 +1321,7 @@ async function logout(): Promise<void> {
     />
     <!-- P6 留白③: 候選字幕翻譯比較／套用 (translationPreviewOpener seam). -->
     <TranslationPreviewDialog
+      v-if="translationPreviewMounted"
       :open="translationPreviewOpen"
       :video-id="translationPreviewTarget?.videoId ?? ''"
       :preview-id="translationPreviewTarget?.previewId ?? ''"

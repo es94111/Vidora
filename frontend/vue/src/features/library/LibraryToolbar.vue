@@ -15,11 +15,14 @@
  * dialog is owner-side management state only (never the viewer share app).
  */
 import { computed, ref } from "vue";
+import UnavailableDialog from "../../components/UnavailableDialog.vue";
+import { loadOnDemand, mountOnFirstUse } from "../../components/loadOnDemand";
 import { useLibraryStore } from "../../stores/library";
-import ShareManagerDialog from "../sharing/ShareManagerDialog.vue";
 import type { ShareManagerTarget } from "../sharing/shareState";
 import type { ShareTargetKind } from "../../api/clients/sharing";
 import { runLibraryAction } from "./notify";
+
+const ShareManagerDialog = loadOnDemand(() => import("../sharing/ShareManagerDialog.vue"), UnavailableDialog);
 
 const emit = defineEmits<{
   "add-video": [];
@@ -31,6 +34,7 @@ const visibleTagFilters = computed(() => store.tags.slice(0, MAX_VISIBLE_TAG_FIL
 const overflowTagFilters = computed(() => store.tags.slice(MAX_VISIBLE_TAG_FILTERS));
 
 const shareOpen = ref(false);
+const shareMounted = mountOnFirstUse(() => shareOpen.value);
 const shareMode = ref<ShareTargetKind>("video");
 
 /** Legacy targets (share-manager.ts:1013-1023): current video / current folder. */
@@ -146,6 +150,7 @@ function reload(): void {
       >分享資料夾</button>
     </div>
     <ShareManagerDialog
+      v-if="shareMounted"
       :open="shareOpen"
       :mode="shareMode"
       :target="shareTarget"

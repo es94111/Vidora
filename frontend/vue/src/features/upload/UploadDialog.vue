@@ -110,7 +110,7 @@ const statusText = computed(() => {
   return fileCheck.value.error ?? fileCheck.value.hint ?? "";
 });
 const uploadDisabled = computed(() =>
-  !selectedFile.value || fileCheck.value.error !== null || taskActive.value);
+  !selectedFile.value || fileCheck.value.error !== null || taskActive.value || session.capabilitiesPending);
 const uploadButtonLabel = computed(() =>
   taskActive.value ? `正在上傳 ${currentTask.value?.progressPercent ?? 0}%…` : "上傳並開始處理");
 
@@ -190,9 +190,7 @@ function pickFile(): void {
 
 function submitUpload(): void {
   const file = selectedFile.value;
-  if (!file || taskActive.value) return;
-  // F06 prompts come first; the server stays the final validator.
-  if (fileCheck.value.error) return;
+  if (!file || uploadDisabled.value) return;
   let selection: LanguageChoice | null = null;
   if (autoProcess.value) {
     // app.ts:2304: an invalid language choice never leaves the page.

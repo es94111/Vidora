@@ -11,14 +11,17 @@
  * sharing (L05).
  */
 import { computed, ref } from "vue";
+import UnavailableDialog from "../../components/UnavailableDialog.vue";
+import { loadOnDemand, mountOnFirstUse } from "../../components/loadOnDemand";
 import { useLibraryStore } from "../../stores/library";
 import { useTimezone } from "../../composables/useTimezone";
 import LibraryToolbar from "./LibraryToolbar.vue";
 import FolderList from "./FolderList.vue";
 import VideoList from "./VideoList.vue";
-import VideoTagsDialog from "./VideoTagsDialog.vue";
 import { runLibraryAction } from "./notify";
 import type { FolderListItem } from "../../api/types";
+
+const VideoTagsDialog = loadOnDemand(() => import("./VideoTagsDialog.vue"), UnavailableDialog);
 
 const emit = defineEmits<{
   "manage-folder": [folder: FolderListItem];
@@ -29,6 +32,7 @@ const store = useLibraryStore();
 const time = useTimezone();
 const bulkTarget = ref("");
 const tagsDialogOpen = ref(false);
+const tagsDialogMounted = mountOnFirstUse(() => tagsDialogOpen.value);
 const tagsVideoId = ref("");
 
 /** app.ts:1540-1545 — the select keeps the previous choice when still valid. */
@@ -154,6 +158,7 @@ function closeVideoTags(): void {
       </div>
     </section>
     <VideoTagsDialog
+      v-if="tagsDialogMounted"
       :open="tagsDialogOpen"
       :video-id="tagsVideoId"
       @request-close="closeVideoTags"

@@ -125,6 +125,11 @@ func (s *Server) publicShare(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodGet && action == "" {
+		if s.frontend.usesVue(pageShare) {
+			// Read the requirements alongside the player bundle. The client
+			// still requests a viewing grant only after processing this read.
+			w.Header().Add("Link", `<./info>; rel=preload; as=fetch; crossorigin=anonymous`)
+		}
 		s.servePage(w, r, pageShare)
 		return
 	}
@@ -262,6 +267,9 @@ func (s *Server) shareLogin(w http.ResponseWriter, r *http.Request, token, actio
 		return nil
 	}
 	requestDeviceHints(w)
+	if s.frontend.usesVue(pageShareLogin) {
+		w.Header().Add("Link", loginConfigPreload)
+	}
 	s.servePage(w, r, pageShareLogin)
 	return nil
 }

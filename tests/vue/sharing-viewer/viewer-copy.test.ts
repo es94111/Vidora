@@ -13,7 +13,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
+import { mount, type VueWrapper } from "@vue/test-utils";
 import SharePage from "@/pages/SharePage.vue";
 import type { ResponseLike } from "@/api/transport";
 
@@ -194,25 +194,29 @@ describe("viewer copy — mounted SharePage with every panel open (S15)", () => 
     });
     const wrapper = mount(SharePage, { attachTo: document.body, global: { stubs: { teleport: true } } });
     wrappers.push(wrapper);
-    await flushPromises();
-    await new Promise((resolve) => setTimeout(resolve, 700));
-    await flushPromises();
+    const unlock = wrapper.get('[data-testid="share-unlock"]');
+    await vi.waitFor(() => expect(unlock.isVisible()).toBe(true));
+    const lockedCopy = collectedText(document.body);
+    await unlock.get("#shareGuestPassword").setValue("fixture-password");
+    await unlock.trigger("submit");
+    await vi.waitFor(() => expect(wrapper.get("#shareTitle").text()).toBe("翻譯標題"));
 
-    // Open every dock tab and the actions menu so all copy renders.
-    for (const tool of ["ask", "chapters", "style", "reading"]) {
-      const button = wrapper.find(`[data-testid="share-tool-${tool}"]`);
-      if (button.exists()) await button.trigger("click");
-      await flushPromises();
+    await wrapper.get('[data-testid="share-tool-ask"]').trigger("click");
+    await vi.waitFor(() => expect(wrapper.find('[data-testid="share-ask-panel"]').isVisible()).toBe(true));
+    for (const [tool, panel] of [["chapters", "share-chapters-panel"], ["style", "share-caption-settings"], ["reading", "share-reading-panel"]]) {
+      await wrapper.get(`[data-testid="share-dock-tab-${tool}"]`).trigger("click");
+      await vi.waitFor(() => expect(wrapper.find(`[data-testid="${panel}"]`).isVisible()).toBe(true));
     }
     await wrapper.get('[data-testid="share-more-actions"]').trigger("click");
-    await flushPromises();
+    await vi.waitFor(() => expect(wrapper.find(".timezone-toggle").isVisible()).toBe(true));
 
-    const rendered = collectedText(document.body);
+    const rendered = lockedCopy + collectedText(document.body);
     for (const token of FORBIDDEN) {
       expect(rendered).not.toContain(token);
     }
     // Positive controls: the legacy viewer copy *does* render.
     expect(rendered).toContain("影片學習助理");
     expect(rendered).toContain("恢復分享者預設");
+    expect(rendered).toContain("重點整理");
   });
 });

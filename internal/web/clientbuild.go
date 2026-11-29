@@ -37,9 +37,14 @@ type clientFile struct {
 // The optional page keys are the validated VIDORA_FRONTEND_PAGES values; an
 // empty selection keeps the digest byte-identical to the legacy contract.
 func ComputeClientBuild(staticDir, version, commit string, pages ...string) (ClientBuild, error) {
+	build, _, err := computeClientBuild(staticDir, version, commit, pages)
+	return build, err
+}
+
+func computeClientBuild(staticDir, version, commit string, pages []string) (ClientBuild, []clientFile, error) {
 	selection, err := canonicalPageSelection(pages)
 	if err != nil {
-		return ClientBuild{}, err
+		return ClientBuild{}, nil, err
 	}
 	digest := sha256.New()
 	digest.Write([]byte(version + "\x00" + commit))
@@ -49,7 +54,7 @@ func ComputeClientBuild(staticDir, version, commit string, pages ...string) (Cli
 	}
 	entries, err := os.ReadDir(staticDir)
 	if err != nil {
-		return ClientBuild{}, fmt.Errorf("無法讀取靜態檔案目錄 %q：%w", staticDir, err)
+		return ClientBuild{}, nil, fmt.Errorf("無法讀取靜態檔案目錄 %q：%w", staticDir, err)
 	}
 	names := make([]string, 0, len(entries))
 	for _, entry := range entries {
@@ -65,7 +70,7 @@ func ComputeClientBuild(staticDir, version, commit string, pages ...string) (Cli
 		}
 		info, err := os.Lstat(filepath.Join(staticDir, name))
 		if err != nil {
-			return ClientBuild{}, err
+			return ClientBuild{}, nil, err
 		}
 		if !info.Mode().IsRegular() {
 			continue
@@ -74,7 +79,7 @@ func ComputeClientBuild(staticDir, version, commit string, pages ...string) (Cli
 	}
 	vueFiles, err := vueFingerprintFiles(staticDir)
 	if err != nil {
-		return ClientBuild{}, err
+		return ClientBuild{}, nil, err
 	}
 	files = append(files, vueFiles...)
 	sort.Slice(files, func(i, j int) bool { return files[i].name < files[j].name })
@@ -86,7 +91,7 @@ func ComputeClientBuild(staticDir, version, commit string, pages ...string) (Cli
 		previous = file.name
 		body, err := os.ReadFile(file.resolved)
 		if err != nil {
-			return ClientBuild{}, err
+			return ClientBuild{}, nil, err
 		}
 		digest.Write([]byte(file.name))
 		digest.Write([]byte{0})
@@ -96,5 +101,5 @@ func ComputeClientBuild(staticDir, version, commit string, pages ...string) (Cli
 		Version:     version,
 		BuildCommit: commit,
 		Revision:    hex.EncodeToString(digest.Sum(nil)),
-	}, nil
+	}, vueFiles, nil
 }

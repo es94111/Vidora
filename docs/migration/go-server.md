@@ -33,9 +33,9 @@ PR-02 只建立「可以啟動、可以接受 HTTP、可以正常關閉、且碰
 | 其他 | 任意 | `404 {"error":"找不到這個路徑。"}` | 相同 |
 | 非 GET | 已註冊路徑 | `405 {"error":"不支援的 HTTP 方法。"}` + `Allow: GET, HEAD` | 相同 |
 
-靜態檔案的行為與 Python 對齊：
+靜態檔案的回應規則
 
-- HTML 使用 `Cache-Control: no-store`，其他資產使用 `no-cache`。
+- HTML 使用 `Cache-Control: no-store`。目前前端建置中帶內容雜湊的公開 `/static/vue/assets/` 產物使用 `public, max-age=31536000, immutable`，其他靜態資產使用 `no-cache`。建置以新的內容雜湊網址更新資產，兩類靜態資產都支援 ETag 重新驗證。
 - `text/*`、`application/javascript`、`application/json` 加上 `; charset=utf-8`。
 - `index.html` 的 `__VIDORA_VERSION__`、所有 HTML 的 `__VIDORA_APP_REVISION__` 於回應時置換。
 - `revision` = `sha256(version + NUL + commit + 每個靜態 html/js/css 的 name + NUL + bytes)`，

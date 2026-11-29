@@ -163,9 +163,8 @@ describe("viewer copy dynamic check — workspace page with open panels (W07)", 
       global: { plugins: [createPinia()], stubs: { teleport: true } },
     });
     mounted.push(wrapper);
-    await nextTick();
-
     const store = useLibraryStore();
+    await vi.waitFor(() => expect(store.status).toBe("ready"));
     store.currentVideo = {
       id: "aaaaaaaa-1111-4222-8333-aaaaaaaaaaaa",
       title: "原文標題",
@@ -198,14 +197,15 @@ describe("viewer copy dynamic check — workspace page with open panels (W07)", 
     // Open the folder management dialog and the 處理工作 entry panel.
     const manage = wrapper.get(".folder-actions");
     await manage.trigger("click");
-    await nextTick();
+    await vi.waitFor(() => expect(wrapper.find(".vidora-dialog-close").exists()).toBe(true));
+    const folderCopy = collectedText(document.body);
+    await wrapper.get(".vidora-dialog-close").trigger("click");
     await wrapper.get("#moreMenuButton").trigger("click");
     const jobsMenuButton = wrapper.get('[data-panel-id="jobs"]');
     await jobsMenuButton.trigger("click");
-    await nextTick();
-    await nextTick();
+    await vi.waitFor(() => expect(wrapper.find('[data-testid="job-center-panel"]').exists()).toBe(true));
 
-    const rendered = collectedText(document.body);
+    const rendered = folderCopy + collectedText(document.body);
     for (const token of FORBIDDEN) {
       expect(rendered).not.toContain(token);
     }
@@ -243,27 +243,26 @@ describe("viewer copy dynamic check — W08 upload/import/job panels (W08)", () 
       global: { plugins: [createPinia()], stubs: { teleport: true } },
     });
     mounted.push(wrapper);
-    await nextTick();
+    await vi.waitFor(() => expect(wrapper.find("#newVideoButton").exists()).toBe(true));
 
     // Open the shared 新增影片 dialog (URL tab + language settings + import).
     await wrapper.get("#newVideoButton").trigger("click");
-    await nextTick();
-    expect(wrapper.find("#videoUrlInput").exists()).toBe(true);
+    await vi.waitFor(() => expect(wrapper.find("#videoUrlInput").exists()).toBe(true));
 
     // Switch to the upload tab (dropzone, limit note, submit copy).
     await wrapper.get("#fileUploadTab").trigger("click");
     await nextTick();
     expect(wrapper.find("#chooseUploadFileButton").exists()).toBe(true);
+    const uploadCopy = collectedText(document.body);
+    await wrapper.get(".vidora-dialog-close").trigger("click");
 
     // And the 處理工作 panel (list/note/empty copy).
     await wrapper.get("#workspaceEmptyMoreButton").trigger("click");
     const jobsMenuButton = wrapper.get('[data-panel-id="jobs"]');
     await jobsMenuButton.trigger("click");
-    await nextTick();
-    await nextTick();
-    expect(wrapper.find('[data-testid="job-center-panel"]').exists()).toBe(true);
+    await vi.waitFor(() => expect(wrapper.find('[data-testid="job-center-panel"]').exists()).toBe(true));
 
-    const rendered = collectedText(document.body);
+    const rendered = uploadCopy + collectedText(document.body);
     for (const token of FORBIDDEN) {
       expect(rendered).not.toContain(token);
     }

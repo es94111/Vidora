@@ -18,8 +18,8 @@ let challenge: TurnstileController | null = null;
 
 const flow = createLoginFlow({
   fetchImpl: (input, init) => globalThis.fetch(input, init),
-  pathname: window.location.pathname,
-  search: window.location.search,
+  pathname: typeof window === "undefined" ? "/login" : window.location.pathname,
+  search: typeof window === "undefined" ? "" : window.location.search,
   getFormFields: () => {
     const form = formRef.value;
     if (!form) return {};
@@ -85,4 +85,4 @@ onBeforeUnmount(() => {
   </main>
 </template>
 
-<style src="../components/page-base.css"></style>
+<style src="../components/shell.css"></style>

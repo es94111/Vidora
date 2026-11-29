@@ -9,7 +9,7 @@
   "scripts": {
     "build": "npm run build:legacy && npm run build:vue && npm run check:assets && npm run publish:assets",
     "build:legacy": "tsc -p tsconfig.json",
-    "build:vue": "vite build",
+    "build:vue": "vite build && vite build --ssr src/renderPublicPages.ts && node ../scripts/frontend/prerender-vue.mjs",
     "check:assets": "node ../scripts/frontend/check-assets.mjs",
     "publish:assets": "node ../scripts/frontend/publish-assets.mjs",
     "typecheck": "npm run typecheck:legacy",

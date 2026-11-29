@@ -25,7 +25,7 @@ import HomeScene from "../features/home/HomeScene.vue";
 import { applyLegacyVideoRedirect } from "../features/home/homeRedirect";
 import { usePointerScene } from "../features/home/usePointerScene";
 
-applyLegacyVideoRedirect(window.location);
+if (typeof window !== "undefined") applyLegacyVideoRedirect(window.location);
 
 const stage = ref<HTMLElement | null>(null);
 usePointerScene(stage);
@@ -102,5 +102,5 @@ usePointerScene(stage);
   </div>
 </template>
 
-<style src="../components/page-base.css"></style>
+<style src="../components/shell.css"></style>
 <style src="../features/home/home-page.css"></style>
