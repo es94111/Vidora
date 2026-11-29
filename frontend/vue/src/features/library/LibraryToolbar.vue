@@ -15,14 +15,14 @@
  * dialog is owner-side management state only (never the viewer share app).
  */
 import { computed, ref } from "vue";
-import UnavailableDialog from "../../components/UnavailableDialog.vue";
-import { loadOnDemand, mountOnFirstUse } from "../../components/loadOnDemand";
+import { loadDialogOnDemand } from "../../components/loadDialogOnDemand";
+import { mountOnFirstUse } from "../../components/loadOnDemand";
 import { useLibraryStore } from "../../stores/library";
 import type { ShareManagerTarget } from "../sharing/shareState";
 import type { ShareTargetKind } from "../../api/clients/sharing";
 import { runLibraryAction } from "./notify";
 
-const ShareManagerDialog = loadOnDemand(() => import("../sharing/ShareManagerDialog.vue"), UnavailableDialog);
+const ShareManagerDialog = loadDialogOnDemand(() => import("../sharing/ShareManagerDialog.vue"));
 
 const emit = defineEmits<{
   "add-video": [];

@@ -24,7 +24,7 @@
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type PropType } from "vue";
 import BaseDialog from "../../components/BaseDialog.vue";
-import UnavailableDialog from "../../components/UnavailableDialog.vue";
+import { loadDialogOnDemand } from "../../components/loadDialogOnDemand";
 import { loadOnDemand, mountOnFirstUse } from "../../components/loadOnDemand";
 import { runLibraryAction, useLibraryNotifier } from "../library/notify";
 import { collapseSpaces, videoTitleText } from "../library/labels";
@@ -77,16 +77,16 @@ import {
 } from "./panels";
 import type { UnavailableNoticer } from "../player/playback";
 
-const FolderDialog = loadOnDemand(() => import("../library/FolderDialog.vue"), UnavailableDialog);
-const VideoTagsDialog = loadOnDemand(() => import("../library/VideoTagsDialog.vue"), UnavailableDialog);
-const UploadDialog = loadOnDemand(() => import("../upload/UploadDialog.vue"), UnavailableDialog);
-const AudioExportDialog = loadOnDemand(() => import("../audio/AudioExportDialog.vue"), UnavailableDialog);
-const ReportProblemDialog = loadOnDemand(() => import("../feedback/ReportProblemDialog.vue"), UnavailableDialog);
-const TranslationPreviewDialog = loadOnDemand(() => import("../captions/TranslationPreviewDialog.vue"), UnavailableDialog);
-const ShareManagerDialog = loadOnDemand(() => import("../sharing/ShareManagerDialog.vue"), UnavailableDialog);
-const RenameVideoDialog = loadOnDemand(() => import("./RenameVideoDialog.vue"), UnavailableDialog);
-const WorkspaceAppearanceDialog = loadOnDemand(() => import("./WorkspaceAppearanceDialog.vue"), UnavailableDialog);
-const WorkspaceShortcutsDialog = loadOnDemand(() => import("./WorkspaceShortcutsDialog.vue"), UnavailableDialog);
+const FolderDialog = loadDialogOnDemand(() => import("../library/FolderDialog.vue"));
+const VideoTagsDialog = loadDialogOnDemand(() => import("../library/VideoTagsDialog.vue"));
+const UploadDialog = loadDialogOnDemand(() => import("../upload/UploadDialog.vue"));
+const AudioExportDialog = loadDialogOnDemand(() => import("../audio/AudioExportDialog.vue"));
+const ReportProblemDialog = loadDialogOnDemand(() => import("../feedback/ReportProblemDialog.vue"));
+const TranslationPreviewDialog = loadDialogOnDemand(() => import("../captions/TranslationPreviewDialog.vue"));
+const ShareManagerDialog = loadDialogOnDemand(() => import("../sharing/ShareManagerDialog.vue"));
+const RenameVideoDialog = loadDialogOnDemand(() => import("./RenameVideoDialog.vue"));
+const WorkspaceAppearanceDialog = loadDialogOnDemand(() => import("./WorkspaceAppearanceDialog.vue"));
+const WorkspaceShortcutsDialog = loadDialogOnDemand(() => import("./WorkspaceShortcutsDialog.vue"));
 const VideoDownloadOptions = loadOnDemand(() => import("../jobs/VideoDownloadOptions.vue"));
 const AskPromptReviewEntry = loadOnDemand(() => import("../ask/AskPromptReviewEntry.vue"));
 

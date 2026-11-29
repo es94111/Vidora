@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { h, nextTick } from "vue";
-import { mount } from "@vue/test-utils";
+import { defineComponent, h, nextTick, ref } from "vue";
+import { flushPromises, mount } from "@vue/test-utils";
 import BaseDialog from "@/components/BaseDialog.vue";
+import { loadDialogOnDemand } from "@/components/loadDialogOnDemand";
+import { mountOnFirstUse } from "@/components/loadOnDemand";
 
 // 計畫 U04/G19: focus enters the dialog, Tab/Shift+Tab cycle inside it, Esc
 // requests close (the parent decides — dirty guard), focus returns to the
@@ -41,6 +43,49 @@ afterEach(() => {
 });
 
 describe("components/BaseDialog focus management (U04)", () => {
+  it("cancels a dialog during its first download and restores focus to the opener", async () => {
+    const ToolDialog = defineComponent({
+      props: { open: Boolean },
+      emits: ["request-close"],
+      setup: (props, { emit }) => () => h(BaseDialog, {
+        open: props.open,
+        label: "影片工具",
+        onRequestClose: () => emit("request-close"),
+      }),
+    });
+    let finishLoad!: (module: { default: typeof ToolDialog }) => void;
+    const chunk = new Promise<{ default: typeof ToolDialog }>((resolve) => { finishLoad = resolve; });
+    const DeferredDialog = loadDialogOnDemand(() => chunk);
+    const host = defineComponent({
+      setup() {
+        const open = ref(false);
+        const used = mountOnFirstUse(() => open.value);
+        return () => h("main", [
+          h("button", { onClick: () => { open.value = true; } }, "開啟工具"),
+          used.value ? h(DeferredDialog, { open: open.value, onRequestClose: () => { open.value = false; } }) : null,
+        ]);
+      },
+    });
+    mounted = mount(host, { attachTo: document.body });
+    const opener = mounted.get("button");
+    opener.element.focus();
+    await opener.trigger("click");
+    await nextTick();
+    expect(document.querySelector('[role="dialog"]')?.getAttribute("aria-label")).toBe("功能載入中");
+    pressKey(document.activeElement ?? document.body, "Escape");
+    await nextTick();
+    expect(document.activeElement).toBe(opener.element);
+
+    const module = { default: ToolDialog, [Symbol.toStringTag]: "Module" };
+    finishLoad(module);
+    await flushPromises();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+
+    await opener.trigger("click");
+    await nextTick();
+    expect(document.querySelector('[role="dialog"]')?.getAttribute("aria-label")).toBe("影片工具");
+  });
+
   it("moves focus inside on open and restores the opener on close", async () => {
     const opener = document.createElement("button");
     opener.id = "opener";

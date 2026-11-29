@@ -11,8 +11,8 @@
  * sharing (L05).
  */
 import { computed, ref } from "vue";
-import UnavailableDialog from "../../components/UnavailableDialog.vue";
-import { loadOnDemand, mountOnFirstUse } from "../../components/loadOnDemand";
+import { loadDialogOnDemand } from "../../components/loadDialogOnDemand";
+import { mountOnFirstUse } from "../../components/loadOnDemand";
 import { useLibraryStore } from "../../stores/library";
 import { useTimezone } from "../../composables/useTimezone";
 import LibraryToolbar from "./LibraryToolbar.vue";
@@ -21,7 +21,7 @@ import VideoList from "./VideoList.vue";
 import { runLibraryAction } from "./notify";
 import type { FolderListItem } from "../../api/types";
 
-const VideoTagsDialog = loadOnDemand(() => import("./VideoTagsDialog.vue"), UnavailableDialog);
+const VideoTagsDialog = loadDialogOnDemand(() => import("./VideoTagsDialog.vue"));
 
 const emit = defineEmits<{
   "manage-folder": [folder: FolderListItem];

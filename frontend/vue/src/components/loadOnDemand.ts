@@ -8,10 +8,12 @@ const PanelUnavailable = defineComponent({
 
 export function loadOnDemand<C extends Component>(
   load: () => Promise<{ default: C }>,
-  unavailable: Component = PanelUnavailable,
+  { loading, unavailable = PanelUnavailable }: { loading?: Component; unavailable?: Component } = {},
 ): C {
   return defineAsyncComponent<C>({
     suspensible: false,
+    loadingComponent: loading,
+    delay: 0,
     // Resolve to the local view on an import failure. Vue forwards the panel's
     // attributes and listeners to it, and the page-level error handler never
     // replaces a live workspace because an optional chunk is unavailable.
