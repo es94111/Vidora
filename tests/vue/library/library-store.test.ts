@@ -638,6 +638,35 @@ describe("stores/library — hash + open races (L06/L07) and L09 guards", () => 
     expect(window.location.hash).toBe(videoLocationHash(ID_C));
   });
 
+  it("loads the new archived folder if the deep link changes during startup", async () => {
+    window.history.replaceState(null, "", videoLocationHash(ID_A));
+    const firstDetail = deferred<VideoDetailInfo>();
+    const archivedVideo = detail(ID_C, { folderId: "f-arch", folderArchived: true });
+    const getVideo = vi.fn(async (id: string) => id === ID_A ? firstDetail.promise : archivedVideo);
+    const listAllVideos = vi.fn<WorkspaceLibraryClient["listAllVideos"]>(async (query) => query.archived
+      ? { videos: [archivedVideo], total: 1 }
+      : { videos: [listItem(ID_A)], total: 1 });
+    const store = useLibraryStore();
+    store.setClient(clientDouble({
+      getVideo,
+      listAllVideos,
+      listFolders: async (archived) => ({ folders: archived ? [folder("f-arch", { archived })] : [folder("f-1")] }),
+    }));
+    const startup = store.bootstrap();
+    window.history.replaceState(null, "", videoLocationHash(ID_C));
+    store.handleHashChange();
+    await flush();
+    firstDetail.resolve(detail(ID_A));
+    await startup;
+
+    expect(getVideo.mock.calls.map(([id]) => id)).toEqual([ID_A, ID_C]);
+    expect(listAllVideos).toHaveBeenCalledTimes(1);
+    expect(listAllVideos.mock.calls[0][0].archived).toBe(true);
+    expect(store.currentFolderId).toBe("f-arch");
+    expect(store.visibleVideos.map((video) => video.id)).toEqual([ID_C]);
+    expect(store.currentVideo?.id).toBe(ID_C);
+  });
+
   it("keeps encoded/foreign hashes out and reports a missing target quietly (L06)", async () => {
     window.history.replaceState(null, "", "/workspace#video=not-a-uuid%2F../x");
     const store = useLibraryStore();

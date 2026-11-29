@@ -517,10 +517,9 @@ export const useLibraryStore = defineStore("library", () => {
         return false;
       }
     }
-    if (!opened && generation === openGeneration) return false;
-    // Load the sidebar independently. A newer selection wins, and a sidebar
-    // failure leaves the already-authorized player available.
-    if (opened || status.value === "idle") await runRefresh(undefined, { listOnly: true });
+    if (!opened) return generation !== openGeneration;
+    // Load the sidebar independently so a sidebar failure leaves the player available.
+    await runRefresh(undefined, { listOnly: true });
     return true;
   }
 
@@ -528,9 +527,9 @@ export const useLibraryStore = defineStore("library", () => {
   function handleHashChange(): void {
     const videoId = currentHashVideoId();
     if (!videoId || videoId === currentVideo.value?.id) return;
-    void openVideo(videoId).catch((cause: unknown) => {
-      if (!isCancelled(cause)) lastError.value = libraryErrorMessage(cause);
-    });
+    // A replacement deep link still defines the opening folder context.
+    const open = status.value === "idle" && !currentVideo.value ? bootstrap() : openVideo(videoId);
+    void open.catch(parkError);
   }
 
   /** app.ts:6818 boot order: hash → saved selection → plain refresh. */
