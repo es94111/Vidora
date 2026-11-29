@@ -382,12 +382,13 @@ describe("features/library/LibrarySidebar", () => {
     const store = useLibraryStore();
     store.setClient(clientDouble({
       listFolders: async () => ({ folders: [folder("f-1"), folder("f-2", { name: "目標" })] }),
+      listAllVideos: async () => ({ videos: [listItem(ID_A)], total: 1 }),
       moveVideos: async (ids) => {
         moves.push([...ids]);
       },
     }));
     await store.refresh(null);
-    store.selectedIds = new Set([ID_A]);
+    store.toggleVideoSelection(ID_A);
     const wrapper = mountWith(LibrarySidebar);
 
     expect(wrapper.get("#librarySelectionCount").text()).toBe("已選 1 部");

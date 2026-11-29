@@ -3,18 +3,18 @@ import DialogLoadStatus from "./DialogLoadStatus.vue";
 import { loadOnDemand } from "./loadOnDemand";
 
 export function loadDialogOnDemand<C extends Component>(load: () => Promise<{ default: C }>): C {
-  let pendingCloseClick: Promise<void> | null = null;
+  let pendingDismissClick: Promise<void> | null = null;
 
-  function holdCloseButton(event: PointerEvent): void {
-    if (event.button !== 0 || pendingCloseClick) return;
-    pendingCloseClick = new Promise((resolve) => {
+  function holdDismissTarget(event: PointerEvent): void {
+    if (event.button !== 0 || pendingDismissClick) return;
+    pendingDismissClick = new Promise((resolve) => {
       const finish = (): void => {
         window.removeEventListener("pointerup", release, true);
         window.removeEventListener("pointercancel", release, true);
         window.removeEventListener("blur", finish);
-        // Let the browser dispatch the click on the original button first.
+        // Let the browser dispatch the click on the original target first.
         setTimeout(() => {
-          pendingCloseClick = null;
+          pendingDismissClick = null;
           resolve();
         }, 0);
       };
@@ -34,7 +34,7 @@ export function loadDialogOnDemand<C extends Component>(load: () => Promise<{ de
       ...attrs,
       open: props.open,
       loading: true,
-      onClosePointerdown: holdCloseButton,
+      onDismissPointerdown: holdDismissTarget,
     }),
   });
 
@@ -42,7 +42,7 @@ export function loadDialogOnDemand<C extends Component>(load: () => Promise<{ de
     try {
       return await load();
     } finally {
-      await pendingCloseClick;
+      await pendingDismissClick;
     }
   }, { loading: LoadingDialog, unavailable: DialogLoadStatus });
 }

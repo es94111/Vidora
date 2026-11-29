@@ -425,6 +425,26 @@ describe("stores/library — L04 favourite + finished markers (X31)", () => {
 });
 
 describe("stores/library — L05 selection / order / move / undo", () => {
+  it("moves only the still visible selection when clearing search", async () => {
+    const moveVideos = vi.fn(async () => undefined);
+    const store = useLibraryStore();
+    store.setClient(clientDouble({
+      listFolders: async (archived) => ({ folders: archived ? [] : [folder("f-1"), folder("f-2")] }),
+      listAllVideos: async () => ({ videos: [listItem(ID_A), listItem(ID_B, { folderId: "f-2" })], total: 2 }),
+      moveVideos,
+    }));
+    store.search = "both folders";
+    await store.refresh(null);
+    store.toggleVideoSelection(ID_A);
+    store.toggleVideoSelection(ID_B);
+    expect(store.selectionCount).toBe(2);
+
+    store.search = "";
+    expect(store.selectionCount).toBe(1);
+    await store.moveSelectedVideos("f-2");
+    expect(moveVideos).toHaveBeenCalledWith([ID_A], "f-2");
+  });
+
   it("drops selections hidden by a search before its move undo request finishes", async () => {
     const pendingUndos = deferred<MoveUndoInfo[]>();
     const moveVideos = vi.fn(async () => undefined);

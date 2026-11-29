@@ -40,7 +40,7 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{
   "request-close": [reason: CloseReason];
-  "close-pointerdown": [event: PointerEvent];
+  "dismiss-pointerdown": [event: PointerEvent];
   opened: [];
   closed: [];
 }>();
@@ -216,6 +216,7 @@ watch(() => props.to, async () => {
       v-if="open"
       ref="rootRef"
       class="vidora-dialog-backdrop"
+      @pointerdown.self="emit('dismiss-pointerdown', $event)"
       @click="onBackdropClick"
       @keydown="onKeydown"
     >
@@ -236,7 +237,7 @@ watch(() => props.to, async () => {
             type="button"
             class="vidora-dialog-close"
             aria-label="關閉對話框"
-            @pointerdown="emit('close-pointerdown', $event)"
+            @pointerdown="emit('dismiss-pointerdown', $event)"
             @click="requestClose('button')"
           >
             ×

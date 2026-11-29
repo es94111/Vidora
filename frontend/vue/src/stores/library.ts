@@ -259,7 +259,12 @@ export const useLibraryStore = defineStore("library", () => {
     });
   });
 
-  const selectionCount: ComputedRef<number> = computed(() => selectedIds.value.size);
+  const visibleSelection = computed(() => {
+    if (!selectedIds.value.size) return [];
+    const visibleIds = new Set(visibleVideos.value.map((video) => video.id));
+    return [...selectedIds.value].filter((id) => visibleIds.has(id));
+  });
+  const selectionCount: ComputedRef<number> = computed(() => visibleSelection.value.length);
 
   /** app.ts:1717-1722 via core/state — position ≠ watch time (X31/L04). */
   function isCompleted(video: VideoListItem): boolean {
@@ -359,8 +364,7 @@ export const useLibraryStore = defineStore("library", () => {
         // Invalid/missing folder ids fall back safely (X32/5.6).
         currentFolderId.value = folders.value[0]?.id ?? null;
       }
-      const visibleIds = new Set(visibleVideos.value.map((video) => video.id));
-      selectedIds.value = new Set([...selectedIds.value].filter((id) => visibleIds.has(id)));
+      selectedIds.value = new Set(visibleSelection.value);
       const folderId = currentFolderId.value;
       // Show the rows while ordering and undo controls catch up.
       const orderRequest = folderId
@@ -704,11 +708,12 @@ export const useLibraryStore = defineStore("library", () => {
 
   /** app.ts:1629-1644 moveSelectedVideos (cross-folder batch move). */
   async function moveSelectedVideos(folderId: string): Promise<void> {
-    if (mutating.value || !selectedIds.value.size
+    const ids = visibleSelection.value;
+    if (mutating.value || !ids.length
       || !activeFolders.value.some((folder) => folder.id === folderId && !folder.archived)) return;
     mutating.value = true;
     try {
-      await api().moveVideos([...selectedIds.value], folderId);
+      await api().moveVideos(ids, folderId);
       selectedIds.value = new Set();
       await runRefresh(undefined, { saveProgress: false });
       lastNotice.value = LIBRARY_COPY.videoMoved;
