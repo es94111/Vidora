@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { createPinia, setActivePinia, type Pinia } from "pinia";
 import TranslationPreviewDialog from "@/features/captions/TranslationPreviewDialog.vue";
@@ -301,23 +301,20 @@ describe("features/workspace — translationPreviewOpener seam 掛到 JobCenterP
     await flushPromises();
     await wrapper.get("#workspaceEmptyMoreButton").trigger("click");
     await wrapper.get('[data-panel-id="jobs"]').trigger("click");
-    await flushPromises();
-    await flushPromises();
-    // usePoller 的首輪排在 setTimeout(0)（real timers）：跨一個 macrotask。
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    await flushPromises();
+    // The lazy panel and its first poll must both finish before the action appears.
+    const review = await vi.waitFor(() => {
+      const button = wrapper.findAll("button").find((candidate) => candidate.text() === "檢視候選譯文");
+      if (!button) throw new Error("Expected the translation preview action");
+      return button;
+    });
 
-    // seam 掛上後動作鈕由隱藏→可用（JobCenterPanel prop 契約）。
-    const review = wrapper.findAll("button").find((button) => button.text() === "檢視候選譯文");
-    expect(review).toBeTruthy();
-
-    await review?.trigger("click");
-    await flushPromises();
-    await flushPromises();
+    await review.trigger("click");
 
     // app.ts:5455-5461：開影片後開啟比較對話框，候選列已渲染。
-    const rows = wrapper.findAll(".translation-preview-row");
-    expect(rows).toHaveLength(1);
-    expect(rows[0].text()).toContain("哈囉");
+    await vi.waitFor(() => {
+      const rows = wrapper.findAll(".translation-preview-row");
+      expect(rows).toHaveLength(1);
+      expect(rows[0].text()).toContain("哈囉");
+    });
   });
 });

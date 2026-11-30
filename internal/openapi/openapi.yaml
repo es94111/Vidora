@@ -5981,7 +5981,12 @@ paths:
             schema:
               type: object
               description: 匯入需求（url 等）。
-              not: { required: [download_resolution, download_short_edge] }
+              not:
+                # 此處只檢查欄位是否同時出現，欄位型別由外層驗證。
+                properties:
+                  download_resolution: {}
+                  download_short_edge: {}
+                required: [download_resolution, download_short_edge]
               properties:
                 download_resolution:
                   $ref: "#/components/schemas/ImportDownloadResolution"

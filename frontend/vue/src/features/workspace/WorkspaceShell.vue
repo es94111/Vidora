@@ -444,7 +444,7 @@ function onMoreMenuKeydown(event: KeyboardEvent): void {
   ) ?? []).filter((item) => !item.closest("[hidden]"));
   if (items.length === 0) return;
   const activeIndex = items.indexOf(document.activeElement as HTMLElement);
-  let nextIndex = activeIndex;
+  let nextIndex: number;
   if (event.key === "Home") nextIndex = 0;
   else if (event.key === "End") nextIndex = items.length - 1;
   else if (event.key === "ArrowDown") nextIndex = activeIndex < 0 ? 0 : (activeIndex + 1) % items.length;

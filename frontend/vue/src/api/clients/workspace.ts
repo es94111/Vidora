@@ -679,7 +679,7 @@ export function createWorkspaceClient(options: WorkspaceClientOptions = {}): Wor
       // app.ts:1233-1247 fetchLibraryVideos: paged walk, and an empty page
       // short of the reported total is an error — never a silent partial list.
       const videos: VideoListItem[] = [];
-      let total = 0;
+      let total: number;
       do {
         const page = await read(
           `/api/videos?${videoListQueryString({

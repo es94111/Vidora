@@ -136,7 +136,7 @@ export function createSharingClient(options: SharingClientOptions = {}): Sharing
       // share-manager.ts:862-873: page with limit=200 until `total` is covered;
       // an empty page before the total means the listing is incomplete.
       const videos: ShareFolderVideo[] = [];
-      let total: number | null = null;
+      let total: number;
       do {
         const page = await send(
           `/api/videos?folder_id=${encodeURIComponent(folderId)}&limit=200&offset=${videos.length}`,

@@ -402,7 +402,7 @@ export function createAdminApi(options: AdminApiOptions): AdminApi {
         return { membership };
       }
       // The model-limits catalog is best-effort (admin.ts:1325-1328 .catch → null).
-      let catalog: AdminLimitsCatalog | null = null;
+      let catalog: AdminLimitsCatalog | null;
       try {
         catalog = await read("/api/admin/model-limits", decodeLimitsCatalog, signal);
       } catch {

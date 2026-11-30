@@ -67,7 +67,7 @@ RUN set -eu; \
             -ldflags '-s -w' -o "/out/$binary" "./cmd/$binary"; \
     done
 
-FROM debian:bookworm-slim
+FROM debian:bookworm-slim AS runtime
 
 COPY --from=deno /deno /usr/local/bin/deno
 
@@ -95,12 +95,12 @@ WORKDIR /app
 
 # pip and setuptools are build-time only. yt-dlp does not use them at run time,
 # and pip's vendored copies carry open CVEs, so both are removed afterwards.
-# Disable retries while updating APT, then install its security-fixed package
-# versions, including librsvg2-2 (CVE-2026-96889), libzstd1 (CVE-2026-124851),
-# and the four preinstalled PAM packages (CVE-2025-6020, fixed in 1.5.2-6+deb12u3).
+# Refresh installed Bookworm packages as well as new dependencies. The slim
+# base can retain older packages even when APT provides fixes (for example,
+# zlib1g for CVE-2026-85091).
 RUN apt-get -o Acquire::Retries=0 update \
+    && apt-get -o Acquire::Retries=0 upgrade -y --with-new-pkgs --no-install-recommends \
     && apt-get -o Acquire::Retries=0 install -y --no-install-recommends \
-        apt libapt-pkg6.0 librsvg2-2 libzstd1 libpam-modules libpam-modules-bin libpam-runtime libpam0g \
         ca-certificates ffmpeg python3 python3-venv \
     && rm -rf /var/lib/apt/lists/* \
     && python3 -m venv /opt/yt-dlp \

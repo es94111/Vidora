@@ -11,37 +11,16 @@
  * script): ESLint then uses the cwd as the flat-config base path, so both
  * `frontend/vue` and `tests/vue` are inside it. Patterns below are relative
  * to that base path.
- *
- * ── Classic-TypeScript runtime for the lint chain (vue/VERSION-MATRIX.md) ──
- * The pinned project compiler `typescript@7.0.2` is the Go-native compiler:
- * `require("typescript")` exports only `version`, and the classic compiler API
- * used by `@typescript-eslint/typescript-estree` / `ts-api-utils` is not part
- * of it (their load fails on `ts.TypeFlags`). The separately installed
- * `typescript-6` alias (npm:typescript@6.0.3 — inside every declared peer
- * range of the lint chain) provides that classic parser runtime. Node's CJS
- * module cache is seeded below so the lint chain's `require("typescript")`
- * resolves to it.
- *
- * This redirect affects the lint process only:
- *   - tsc / vue-tsc / Vite / Vitest keep using typescript@7.0.2 untouched;
- *   - no dependency is downgraded and nothing is installed with --force;
- *   - only syntactic (non type-aware) typescript-eslint rule sets are enabled,
- *     so lint verdicts do not depend on the parser runtime's TS version.
  */
-import { createRequire } from "node:module";
+import js from "@eslint/js";
+import { defineConfig } from "eslint/config";
+import pluginVue from "eslint-plugin-vue";
+import tseslint from "typescript-eslint";
+import vueParser from "vue-eslint-parser";
 
-const require = createRequire(import.meta.url);
-
-require("typescript-6"); // populate the classic runtime in the CJS cache
-require.cache[require.resolve("typescript")] =
-  require.cache[require.resolve("typescript-6")];
-
-const js = require("@eslint/js");
-const tseslint = require("typescript-eslint");
-const pluginVue = require("eslint-plugin-vue");
-const vueParser = require("vue-eslint-parser");
-
-export default tseslint.config(
+// These syntactic rules use the classic TypeScript API provided by the
+// TypeScript 6 peer. Project compiler commands explicitly run TypeScript 7.
+export default defineConfig(
   {
     ignores: [
       "**/node_modules/**",

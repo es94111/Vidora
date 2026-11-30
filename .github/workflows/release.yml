@@ -10,7 +10,7 @@ permissions:
 
 concurrency:
   group: release-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: false
+  queue: max
 
 jobs:
   tests:
@@ -55,80 +55,96 @@ jobs:
       - name: Run frontend harnesses
         run: node tests/frontend/run-all.ts
 
-  publish:
-    name: Tag and publish release
+  prepare:
+    name: Prepare the release tag
     needs: tests
     runs-on: [self-hosted, macOS, ARM64]
     timeout-minutes: 10
     permissions:
       contents: write
-      actions: write
+    outputs:
+      release: ${{ steps.tag.outputs.release }}
+      tag: ${{ steps.tag.outputs.tag }}
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
 
-      - name: Read the version from VERSION
-        id: version
+      - name: Create or validate the release tag
+        id: tag
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           version="$(tr -d '[:space:]' < VERSION)"
           if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$ ]]; then
             echo "::error::Expected a semantic version like 1.24.5; got: $version"
             exit 1
           fi
-          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
-          printf 'tag=v%s\n' "$version" >> "$GITHUB_OUTPUT"
-
-      - name: Check what still needs publishing
-        id: check
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.version.outputs.tag }}
-        run: |
-          if gh release view "$TAG" >/dev/null 2>&1; then
+          tag="v$version"
+          printf 'tag=%s\n' "$tag" >> "$GITHUB_OUTPUT"
+          if gh release view "$tag" >/dev/null 2>&1; then
             echo "release=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::$TAG is already released; nothing to publish."
+            echo "::notice::$tag is already released; nothing to publish."
             exit 0
           fi
-          echo "release=true" >> "$GITHUB_OUTPUT"
-          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" >/dev/null 2>&1; then
-            echo "tag=false" >> "$GITHUB_OUTPUT"
+          if git show-ref --verify --quiet "refs/tags/$tag"; then
+            if [[ "$(git rev-parse "refs/tags/$tag^{commit}")" != "$GITHUB_SHA" ]]; then
+              echo "::error::$tag points to a different commit; rerun the release for the tagged revision"
+              exit 1
+            fi
           else
-            echo "tag=true" >> "$GITHUB_OUTPUT"
+            tagged="$(gh api --method POST "repos/$GITHUB_REPOSITORY/git/tags" \
+              -f tag="$tag" -f message="Vidora $tag" -f object="$GITHUB_SHA" -f type=commit --jq .sha)"
+            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
+              -f ref="refs/tags/$tag" -f sha="$tagged" >/dev/null
           fi
+          echo "release=true" >> "$GITHUB_OUTPUT"
 
-      - name: Create the annotated tag
-        if: steps.check.outputs.release == 'true' && steps.check.outputs.tag == 'true'
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.version.outputs.tag }}
-        run: |
-          tagged="$(gh api --method POST "repos/$GITHUB_REPOSITORY/git/tags" \
-            -f tag="$TAG" -f message="Vidora $TAG" -f object="$GITHUB_SHA" -f type=commit --jq .sha)"
-          gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
-            -f ref="refs/tags/$TAG" -f sha="$tagged" >/dev/null
+  docker:
+    name: Build and scan the release images
+    needs: prepare
+    if: needs.prepare.outputs.release == 'true'
+    uses: ./.github/workflows/docker-publish.yml
+    with:
+      release_tag: ${{ needs.prepare.outputs.tag }}
+      expected_revision: ${{ github.sha }}
+    secrets:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+
+  publish:
+    name: Publish the GitHub release
+    needs: [prepare, docker]
+    runs-on: [self-hosted, macOS, ARM64]
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Check out the release tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ needs.prepare.outputs.tag }}
+          persist-credentials: false
 
       - name: Publish the GitHub release
-        if: steps.check.outputs.release == 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.version.outputs.tag }}
+          TAG: ${{ needs.prepare.outputs.tag }}
         run: |
-          if [[ -f "docs/releases/$TAG.md" ]]; then
+          set -euo pipefail
+          if [[ "$(git rev-parse HEAD)" != "$GITHUB_SHA" ]]; then
+            echo "::error::Release tag does not point to the tested revision"
+            exit 1
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::notice::$TAG is already released; nothing to publish."
+          elif [[ -f "docs/releases/$TAG.md" ]]; then
             gh release create "$TAG" --verify-tag --title "Vidora $TAG" --notes-file "docs/releases/$TAG.md"
           else
             gh release create "$TAG" --verify-tag --title "Vidora $TAG" --generate-notes
           fi
-
-      - name: Build the release image
-        if: steps.check.outputs.release == 'true'
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.version.outputs.tag }}
-        run: gh workflow run docker-publish.yml --ref "$TAG"
