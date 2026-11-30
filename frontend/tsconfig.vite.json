@@ -12,5 +12,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["vite.config.ts", "vitest.config.mts"]
+  "include": ["vite.config.mts", "vitest.config.mts"]
 }

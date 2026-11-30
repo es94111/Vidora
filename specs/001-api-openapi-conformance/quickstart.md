@@ -11,7 +11,7 @@
 
 ```bash
 # 關卡 (a1) 語意 lint——pin 版本以本檔為唯一來源（升版只改此行）
-npx @redocly/cli@2.83.0 lint internal/openapi/openapi.yaml
+npx @redocly/cli@2.85.0 lint internal/openapi/openapi.yaml
 
 # 關卡 (a2) 官方 OAS v3.2.1 schema 結構驗證（vendored schema，離線可重現）
 go test ./internal/openapi/

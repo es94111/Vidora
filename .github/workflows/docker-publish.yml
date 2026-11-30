@@ -12,12 +12,26 @@ on:
         type: string
         default: ""
 
+  workflow_call:
+    inputs:
+      release_tag:
+        required: true
+        type: string
+      expected_revision:
+        required: true
+        type: string
+    secrets:
+      DOCKERHUB_USERNAME:
+        required: true
+      DOCKERHUB_TOKEN:
+        required: true
+
 permissions:
   contents: read
 
 concurrency:
   group: docker-publish-${{ inputs.release_tag && format('refs/tags/{0}', inputs.release_tag) || github.ref }}
-  cancel-in-progress: true
+  queue: max
 
 jobs:
   prepare:
@@ -26,6 +40,8 @@ jobs:
       version: ${{ steps.version.outputs.version }}
       tag: ${{ steps.version.outputs.tag }}
       revision: ${{ steps.version.outputs.revision }}
+      runtime_stage: ${{ steps.version.outputs.runtime_stage }}
+      stale: ${{ steps.version.outputs.stale }}
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -39,6 +55,9 @@ jobs:
         shell: bash
         env:
           RELEASE_TAG: ${{ inputs.release_tag }}
+          EXPECTED_REVISION: ${{ inputs.expected_revision }}
+          PUBLISH_MAIN: ${{ github.ref == 'refs/heads/main' && inputs.release_tag == '' }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           tag="${RELEASE_TAG:-}"
@@ -55,7 +74,21 @@ jobs:
             exit 1
           fi
           revision="$(git rev-parse HEAD)"
+          if [[ -n "$EXPECTED_REVISION" && "$revision" != "$EXPECTED_REVISION" ]]; then
+            echo "::error::Release tag does not point to the tested revision"
+            exit 1
+          fi
+          if [[ "$PUBLISH_MAIN" == true ]]; then
+            main_revision="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
+            if [[ "$main_revision" != "$revision" ]]; then
+              echo 'stale=true' >> "$GITHUB_OUTPUT"
+              echo "::notice::This revision is no longer the head of main; skipping the build."
+              exit 0
+            fi
+          fi
+          runtime_stage="$(awk 'tolower($1) == "from" && tolower($(NF - 1)) == "as" && tolower($NF) == "runtime" { print "runtime"; exit }' Dockerfile)"
           {
+            printf 'runtime_stage=%s\n' "$runtime_stage"
             printf 'version=%s\n' "$version"
             printf 'tag=%s\n' "$tag"
             printf 'revision=%s\n' "$revision"
@@ -64,13 +97,14 @@ jobs:
   build:
     name: Build linux/${{ matrix.arch }}
     needs: prepare
+    if: needs.prepare.outputs.stale != 'true'
     strategy:
       matrix:
         include:
           - arch: amd64
             runner: [ubuntu-latest]
           - arch: arm64
-            runner: [self-hosted, macOS, ARM64]
+            runner: [ubuntu-24.04-arm]
     runs-on: ${{ matrix.runner }}
     steps:
       - name: Check out the selected revision
@@ -79,56 +113,11 @@ jobs:
           ref: ${{ needs.prepare.outputs.revision }}
           persist-credentials: false
 
-      # macOS 的 Docker 憑證輔助程式以 Node 直接執行 TypeScript。
-      - name: Set up Node
-        if: runner.os == 'macOS'
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: "26"
-          package-manager-cache: false
-
-      - name: Ensure Docker daemon is running
-        if: runner.os == 'macOS'
-        timeout-minutes: 5
-        run: ./scripts/ci/ensure-docker.sh
-
-      # Docker CLI 在 macOS 的預設憑證來源是登入鑰匙圈；由 launchd 啟動的 runner 沒有可互動的
-      # session，鑰匙圈一上鎖，任何 pull 都會失敗（keychain cannot be accessed because the
-      # current session does not allow user interaction）。因此改用 CI 專用的 DOCKER_CONFIG，
-      # 並把 scripts/ci/docker-credential-store.ts 連同以 docker-credential-osxkeychain 為名的
-      # 啟動 wrapper（sh 腳本，以 node 執行該 .ts）放進 PATH 前面：憑證改存該目錄下的 JSON 檔，
-      # pull 走匿名、login 寫檔，全程不碰鑰匙圈。
-      - name: Configure Docker client for CI
-        if: runner.os == 'macOS'
-        shell: bash
-        run: |
-          set -euo pipefail
-          host="$(docker context inspect --format '{{.Endpoints.docker.Host}}')"
-          if [[ "$host" != unix://* || ! -S "${host#unix://}" ]]; then
-            echo "::error::找不到可用的 Docker daemon socket（context host: ${host:-空白}）"
-            exit 1
-          fi
-          cfg="$RUNNER_TEMP/docker-ci"
-          bin="$cfg/bin"
-          mkdir -p "$bin"
-          plugins="$(docker info --format '{{json .ClientInfo.Plugins}}')"
-          node "$GITHUB_WORKSPACE/scripts/ci/docker-config-init.ts" "$plugins" > "$cfg/config.json"
-          install -m 0644 "$GITHUB_WORKSPACE/scripts/ci/docker-credential-store.ts" \
-            "$bin/docker-credential-store.ts"
-          {
-            printf '#!/bin/sh\n'
-            printf 'exec node "%s/docker-credential-store.ts" "$@"\n' "$bin"
-          } > "$bin/docker-credential-osxkeychain"
-          chmod 0755 "$bin/docker-credential-osxkeychain"
-          {
-            echo "DOCKER_CONFIG=$cfg"
-            echo "DOCKER_HOST=$host"
-          } >> "$GITHUB_ENV"
-          echo "$bin" >> "$GITHUB_PATH"
-
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
+          version: v0.39.1
+          cache-binary: false
           buildkitd-config-inline: |
             [worker.oci]
               max-parallelism = 1
@@ -145,7 +134,7 @@ jobs:
         with: &image-metadata
           images: ${{ secrets.DOCKERHUB_USERNAME }}/vidora
           flavor: |
-            latest=${{ inputs.release_tag == '' && 'auto' || 'false' }}
+            latest=false
           tags: |
             type=ref,event=branch,enable=${{ inputs.release_tag == '' }}
             type=ref,event=tag,enable=${{ inputs.release_tag == '' }}
@@ -164,12 +153,17 @@ jobs:
             BUILD_VERSION=${{ needs.prepare.outputs.version }}
             BUILD_COMMIT=${{ needs.prepare.outputs.revision }}
           platforms: linux/${{ matrix.arch }}
+          pull: true
+          # Rebuild just the runtime when named, or the full image for older Dockerfiles.
+          no-cache: ${{ needs.prepare.outputs.runtime_stage == '' }}
+          no-cache-filters: ${{ needs.prepare.outputs.runtime_stage }}
           outputs: type=image,name=${{ secrets.DOCKERHUB_USERNAME }}/vidora,push-by-digest=true,name-canonical=true,push=true
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=vidora-${{ matrix.arch }}
           cache-to: type=gha,mode=max,scope=vidora-${{ matrix.arch }},timeout=3m,ignore-error=true
 
       - name: Record the platform digest
+        id: digest
         shell: bash
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
@@ -180,8 +174,33 @@ jobs:
             echo "::error::Build did not return an image digest"
             exit 1
           fi
+          printf 'digest=%s\n' "$DIGEST" >> "$GITHUB_OUTPUT"
           mkdir -p "$RUNNER_TEMP/vidora-digests"
           printf '%s\n' "$DIGEST" > "$RUNNER_TEMP/vidora-digests/$ARCH"
+
+      # Replays use the policy shipped with this workflow, even for older source tags.
+      - name: Check out the scan policy
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .vidora-scan-policy
+          sparse-checkout: .trivyignore.yaml
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Scan the pushed platform digest
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_PLATFORM: linux/${{ matrix.arch }}
+          TRIVY_IMAGE_SRC: remote
+        with:
+          image-ref: ${{ secrets.DOCKERHUB_USERNAME }}/vidora@${{ steps.digest.outputs.digest }}
+          version: v0.76.2
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          trivyignores: .vidora-scan-policy/.trivyignore.yaml
+          exit-code: "1"
+          format: table
 
       - name: Upload the platform digest
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -205,6 +224,9 @@ jobs:
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          version: v0.39.1
+          cache-binary: false
 
       - name: Log in to Docker Hub
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -222,8 +244,18 @@ jobs:
         env:
           IMAGE: ${{ secrets.DOCKERHUB_USERNAME }}/vidora
           TAGS: ${{ steps.meta.outputs.tags }}
+          PUBLISH_MAIN: ${{ github.ref == 'refs/heads/main' && inputs.release_tag == '' }}
+          REVISION: ${{ needs.prepare.outputs.revision }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          if [[ "$PUBLISH_MAIN" == true ]]; then
+            main_revision="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
+            if [[ "$main_revision" != "$REVISION" ]]; then
+              echo "::notice::This revision is no longer the head of main; skipping image tags."
+              exit 0
+            fi
+          fi
           images=()
           for arch in amd64 arm64; do
             digest="$(cat "$RUNNER_TEMP/vidora-digests/$arch")"
@@ -238,6 +270,10 @@ jobs:
             [[ -n "$tag" ]] || continue
             if [[ "$tag" != "$IMAGE:"* ]]; then
               echo "::error::Unexpected image tag"
+              exit 1
+            fi
+            if [[ ( "$tag" == "$IMAGE:main" || "$tag" == "$IMAGE:latest" ) && "$PUBLISH_MAIN" != true ]]; then
+              echo "::error::The main and latest image tags may only be published from main"
               exit 1
             fi
             tags+=(--tag "$tag")

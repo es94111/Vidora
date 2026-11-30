@@ -200,7 +200,6 @@ describe("CaptionSettings — 伺服器 schema 驅動表單（C02, X19）", () =
       else if (field.type === "colour") await input.setValue("#123456");
       else if (field.type === "choice") await input.setValue((field.choices ?? [])[0][0]);
       else await input.setValue("edited");
-      await input.trigger(field.type === "bool" || field.type === "choice" ? "change" : "input");
     }
     await store.flushSettingsSave();
     const saved = requests.filter((entry) => entry.method === "PUT" && entry.path === "/api/videos/vid-1").pop();

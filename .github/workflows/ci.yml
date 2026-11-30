@@ -131,6 +131,18 @@ jobs:
         run: npm run typecheck:node
         working-directory: frontend
 
+      - name: Typecheck Vue and build tooling
+        run: npm run typecheck:vue && npm run typecheck:tools
+        working-directory: frontend
+
+      - name: Lint Vue and tests
+        run: npm run lint
+        working-directory: frontend
+
+      - name: Run Vue unit tests
+        run: npm run test:unit -- --run --maxWorkers=4
+        working-directory: frontend
+
       # tsc 無法禁止明示 any（noExplicitAny 不是 tsc 選項），改以檢查腳本守住
       # 遷移計畫書 §2.1 rule 9：程式中不得再出現 any 型別。
       - name: Ban explicit any
@@ -150,4 +162,4 @@ jobs:
       # 關卡 (a1)：OAD 語意 lint（OpenAPI Specification v3.2.1）。
       # pin 版本唯一來源：specs/001-api-openapi-conformance/quickstart.md
       - name: Lint OpenAPI Description (OAS v3.2.1)
-        run: npx --yes @redocly/cli@2.83.0 lint internal/openapi/openapi.yaml
+        run: npx --yes @redocly/cli@2.85.0 lint internal/openapi/openapi.yaml

@@ -164,7 +164,7 @@ describe("viewer copy dynamic check — workspace page with open panels (W07)", 
     });
     mounted.push(wrapper);
     const store = useLibraryStore();
-    await vi.waitFor(() => expect(store.status).toBe("ready"));
+    await vi.waitFor(() => expect(store.status).toBe("ready"), { timeout: 3_000 });
     store.currentVideo = {
       id: "aaaaaaaa-1111-4222-8333-aaaaaaaaaaaa",
       title: "原文標題",

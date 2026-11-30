@@ -442,15 +442,15 @@ node tests/frontend/markup-contract.ts    # 只跑靜態頁面與文案契約
 
 | 工作流程 | 觸發條件 | 檢查 |
 | --- | --- | --- |
-| `.github/workflows/ci.yml` | 對 `main` 的 Pull Request 與推送 | Go 工作（`gofmt`、`go vet`、建置 `vidora`／`vidora-archive`／`vidora-ciphercheck`／`vidora-updater`／`vidora-mcp`、`go test -tags 'sqlite_fts5 sqlite_json1'`，以及 `internal/web`、`internal/store`、`internal/share` 的 `-race`）與前端工作（`npm ci`、型別檢查（前端原始碼與 `tests/`／`scripts/` 的 Node 端 TypeScript）、禁止明示 `any`（`npm run check:no-any`，見 `scripts/ci/check-no-any.ts`）、建置（`static/*.js` 編譯產物不入版控，建置後直接供 harness 與映像使用），並執行 `node tests/frontend/run-all.ts`）。 |
-| `.github/workflows/security.yml` | Pull Request、對 `main` 的推送，以及每週排程 | `govulncheck`（只回報實際被呼叫到的漏洞）、`npm audit --audit-level=high`、對完整 Git 歷史執行 Gitleaks、Semgrep `p/golang` 規則，以及對工作流程檔案執行 zizmor。 |
-| `.github/workflows/container-security.yml` | `Dockerfile`、`go.mod`／`go.sum`、`frontend/package*.json` 或 `.trivyignore.yaml` 變更、對 `main` 的推送，以及每週排程 | 建置唯一的映像檔並以 Trivy 掃描其作業系統與 Go／npm 套件。 |
+| `.github/workflows/ci.yml` | 對 `main` 的 Pull Request、推送與手動執行 | Go 格式、`vet`、建置、測試、指定套件的競態檢查與 PostgreSQL 整合測試。前端檢查包含 legacy、Node、Vue 與建置工具的型別檢查、ESLint、Vitest、禁止明示 `any`、建置及 18 項 harness，另以 Redocly 驗證 OpenAPI 規格。 |
+| `.github/workflows/security.yml` | Pull Request、對 `main` 的推送、每週排程與手動執行 | `govulncheck`、`npm audit --audit-level=moderate`、對完整 Git 歷史執行 Gitleaks、Semgrep `p/golang` 和 GitHub Actions 的 zizmor 檢查。 |
+| `.github/workflows/container-security.yml` | Dockerfile、Go、前端、靜態資產、建置指令碼或掃描設定異動時的 Pull Request／`main` 推送，以及每週排程與手動執行 | 拉取最新基底映像，重建執行階段，再以 Trivy 檢查 `linux/amd64` 映像。 |
 
-每次掃描都會將報告寫入工作流程執行摘要，並上傳為成品保留 30 天。符合設定門檻的發現（Trivy 為 HIGH/CRITICAL，Semgrep 為 ERROR）會使工作失敗，因此必要的檢查會阻擋有弱點的變更。
+Go／npm 依賴與容器 CI 的掃描報告會寫入工作流程摘要，並上傳成品保留 30 天。Semgrep 另提供 SARIF 成品，zizmor 將結果標註在工作流程中。符合設定門檻的發現（npm 為 moderate 以上，Trivy 為 HIGH/CRITICAL，Semgrep 為 ERROR）會使工作失敗，因此必要的檢查會阻擋有弱點的變更。
 
 Dependabot 設定於 `.github/dependabot.yml`，每週分組更新 Go modules、前端 npm 套件、GitHub Actions 與 Docker 基礎映像檔。儲存庫已啟用 Dependabot 警示與自動安全性修正，因此一旦發佈安全公告就會提出安全性更新；請在 CI 與安全性檢查通過後合併。
 
-GitHub 原生的程式碼掃描、相依性審查與機密掃描需要私人儲存庫具備 GitHub Code Security。上述工作流程使用不需要該授權的工具。若要在安全性分頁查看發現、上傳 SARIF 與使用推送保護，請一併啟用 Code Security。Gitleaks Action 對個人帳號免費；組織需要免費的 `GITLEAKS_LICENSE` 機密。
+私人儲存庫的 GitHub 原生程式碼掃描與相依性審查需要 GitHub Code Security，原生機密掃描則使用 GitHub Secret Protection。上述工作流程可獨立執行。Gitleaks Action 對個人帳號免費，組織需要免費的 `GITLEAKS_LICENSE` 機密。
 
 為使閘門有效，請在 **Settings → Branches** 中要求 `main` 上的 CI 與安全性工作，並保持預設分支受保護。
 
@@ -459,20 +459,19 @@ GitHub 原生的程式碼掃描、相依性審查與機密掃描需要私人儲�
 ```sh
 go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
 "$(go env GOPATH)/bin/govulncheck" -tags 'sqlite_fts5 sqlite_json1' ./...
-(cd frontend && npm audit --audit-level=high)
+(cd frontend && npm audit --audit-level=moderate)
 uvx semgrep==1.187.0 scan --config p/golang --severity ERROR --error --metrics=off
-gitleaks detect --source . --config .gitleaks.toml
-docker build -t vidora:scan .
-docker run --rm -v "$PWD:/work" aquasec/trivy:0.76.2 image \
-  --severity HIGH,CRITICAL --ignore-unfixed \
-  --ignorefile /work/.trivyignore.yaml vidora:scan
+gitleaks git --redact=100 --config .gitleaks.toml
+docker buildx build --load --pull --no-cache-filter runtime -t vidora:scan .
+trivy image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 \
+  --ignorefile .trivyignore.yaml vidora:scan
 ```
 
 `.trivyignore.yaml` 只列出經過評估的個別檔案，並在 `statement` 寫明理由（目前只有上游 yt-dlp 內建的範例金鑰）；`paths` 讓規則在其他檔案維持生效，不會掩蓋自家的洩漏。
 
 ### 自架 macOS runner
 
-上述五個工作流程（CI、安全性掃描、容器掃描、Docker 映像檔發佈、發版）都跑在自架的 macOS runner 上，每個工作都使用 `runs-on: [self-hosted, macOS, ARM64]`。改用自架 runner 的原因是不受 GitHub 代管 runner 的帳號計費限制影響，工作流程本身其餘內容不變；`container-security.yml` 因為是在 ARM64 主機上建置 `linux/amd64` 映像檔，額外註冊了 QEMU 來模擬。
+Go 與前端 CI、Security 掃描、GitHub Release 工作使用自架 macOS ARM64 runner。PostgreSQL 整合測試、容器掃描與 Docker 映像檔發佈使用 GitHub 代管 Linux runner。Docker 發佈分別在原生 x64、ARM64 runner 建置平台映像，使用私人儲存庫的 GitHub Actions 用量。
 
 安裝（每台機器只需一次；`TOKEN` 以 `gh api -X POST repos/es94111/Vidora/actions/runners/registration-token --jq .token` 取得）：
 
@@ -493,17 +492,12 @@ tar xzf runner.tar.gz
 
 `actions/setup-python` 在 macOS 上會固定把工具目錄指到 `/Users/runner/hostedtoolcache`（上游 `v7.1.0` 仍是如此），自架 runner 沒有 root 權限建立該目錄而失敗，因此工作流程改用 `astral-sh/setup-uv` 取得 `uv`，以 `uvx semgrep==1.187.0` 執行 Semgrep，不需要預先在這台 Mac 安裝 Python 或 pip 套件。Go 與前端版本分別由 `actions/setup-go`（讀 `go.mod`）與 `actions/setup-node` 提供；三處 `setup-go` 都設了 `check-latest: true`，會取得該次要版本的最新修補版，不會沿用 runner 工具快取裡較舊的修補版，否則 `govulncheck` 會回報已在新修補版修正的標準函式庫弱點（例如 GO-2026-6859）。這一步需要連得到 Go 的版本清單。
 
-CI、安全性掃描與發版共用固定的 uv `0.13.10`（與 `.github/workflows/security.yml` 的 `version` 釘版同步，升版時兩處一起更新；以 CI 驗證通過的版本為準）。不要省略版本或改為 `latest`：解析最新版會在檢查工具快取前下載版本清單，清單連線失敗時連已快取的工具都無法使用。固定完整版本可直接重用對應的工具快取；全新 runner 或快取清空後仍需要正常的 HTTPS 下載連線與可信任的憑證，不可關閉 TLS 或下載檔案的校驗驗證。
+Security 工作使用固定的 uv `0.13.10`（與 `.github/workflows/security.yml` 的 `version` 釘版同步，升版時兩處一起更新；以 CI 驗證通過的版本為準）。不要省略版本或改為 `latest`：解析最新版會在檢查工具快取前下載版本清單，清單連線失敗時連已快取的工具都無法使用。固定完整版本可直接重用對應的工具快取；全新 runner 或快取清空後仍需要正常的 HTTPS 下載連線與可信任的憑證，不可關閉 TLS 或下載檔案的校驗驗證。
 
 服務是由最小環境啟動，工作需要的工具必須位於 runner 目錄 `.path` 檔案所列的 `PATH` 中（`gh`、`docker`、`git` 等；Homebrew 的 `/opt/homebrew/bin` 與 Docker CLI 所在的 `~/.docker/bin` 都不在預設 `PATH`）。修改 `.path` 或 `.env` 後要 `./svc.sh stop && ./svc.sh start` 才會生效。`gh` 由工作流程提供的 `GH_TOKEN` 認證，不需要在 runner 上登入。
 
-從 launchd 啟動的 runner 沒有可互動的登入 session，Docker CLI 在 macOS 的預設憑證來源又是登入鑰匙圈，鑰匙圈一旦上鎖，任何 `docker pull` 都會失敗於 `keychain cannot be accessed because the current session does not allow user interaction`。只在 `DOCKER_CONFIG` 裡留空的 `credsStore` 沒有用：CLI 找不到設定時會退回 darwin 內建的 `osxkeychain`，實測仍會呼叫 `docker-credential-osxkeychain`。因此 `docker-publish.yml` 與 `container-security.yml` 會先執行「Configure Docker client for CI」，用 `$RUNNER_TEMP` 建立 CI 專用的 `DOCKER_CONFIG` 與 `DOCKER_HOST`，再把 `scripts/ci/docker-credential-store.ts` 連同以 `docker-credential-osxkeychain` 為名的啟動 wrapper（sh 腳本，以 Node 26 直接執行該 .ts）放進 `PATH` 前面。這個檔案版 helper 遵守 Docker 的 helper 協定，查無憑證時回報 `credentials not found in native keychain` 讓 CLI 退回匿名拉取，`docker login` 則把憑證寫進 `$RUNNER_TEMP` 下的 `credentials.json`（權限 600），發佈時再從同一個檔案讀回。不會讀寫使用者的登入憑證或鑰匙圈，也不會修改原有 Docker 設定。
-
-隔離 `DOCKER_CONFIG` 也會改變 CLI 外掛的搜尋路徑，因此這兩個工作流程會在切換設定前，從 `docker info` 的本機 CLI 外掛資訊取得已安裝 Buildx 的目錄，僅透過 `cliPluginsExtraDirs` 保留該搜尋路徑，不複製原設定的認證資訊。如此 `setup-buildx-action` 可直接使用 Docker Desktop 提供的 Buildx，不會因找不到外掛而額外下載版本清單。僅固定 Buildx 版本不足以避免這次問題：安裝動作在檢查二進位快取之前仍會查詢 release 資料。runner 應先確認 `docker buildx version` 可用；未預裝 Buildx 時，安裝動作仍需要正常的 HTTPS 下載連線，不能關閉憑證驗證。
-
-多架構建置還必須考慮 Docker VM 的記憶體，而非僅看主機 CPU 數。`docker-publish.yml` 對該工作建立的 BuildKit builder 設定 `[worker.oci] max-parallelism = 1`，避免 `amd64` 與 `arm64` 的套件安裝階段同時執行而耗盡記憶體；仍會建置並發布兩種架構，只是改為依序處理。不會調整主機或 Docker Desktop 的全域資源設定。
-
-Docker Desktop 也可能在 runner 運作期間被關閉（例如重新開機或登出後沒有跟著啟動）。需要 Docker daemon 的映像建置與安全掃描工作會先執行 `scripts/ci/ensure-docker.sh`，以 `docker info --format '{{.ServerVersion}}'` 確認 daemon 有回應；沒有回應時，在 macOS 上啟動 Docker Desktop 並等待，預設最多 180 秒，可用 `DOCKER_READY_TIMEOUT` 調整。Compose 設定檢查只展開一般服務與更新 overlay，不會啟動容器或連線 daemon。這需要 Mac 已登入圖形介面；建議在 Docker Desktop 設定中開啟「Start Docker Desktop when you sign in」。
+Compose 設定檢查只展開一般服務與更新 overlay，不會啟動容器或連線 Docker daemon。Docker 映像檔發佈的兩個平台工作各自使用一個 BuildKit builder，並將每個 builder 的工作平行度限制為 1。兩個平台的確切映像 digest 都通過 Trivy 後，才合併多架構 manifest。
+`main` 建置負責更新 `main` 和 `latest` 映像標籤，版本建置發布對應的版本標籤。GitHub Release 在版本映像完成後建立。
 
 若已發布版本的 Docker 工作流程失敗，不要移動 Tag，也不要只重跑仍使用舊 YAML 的工作。將修正合併到 `main` 後，可用新版工作流程重建既有版本：
 
@@ -518,9 +512,9 @@ gh workflow run docker-publish.yml --ref main -f release_tag=v1.33.0
 注意事項：
 
 - Mac 必須保持開機、已登入且不睡眠（例如 `sudo pmset -a sleep 0 disksleep 0`），否則排入的工作會空等，超過工作的 `timeout-minutes` 就失敗。
-- CI 的 Go 工作、`container-security.yml` 與 `docker-publish.yml` 需要 Docker Desktop；daemon 沒有執行時，這些工作會先嘗試自動啟動（見上），仍起不來才失敗。建置 `linux/amd64` 映像檔靠 QEMU 模擬，會比 GitHub 代管 runner 慢。
-- 只有一台 runner 時，9 個工作會依序執行，同時推送多個分支後面的工作就得排隊。
-- 自架 runner 直接在自己的檔案系統上執行儲存庫的程式碼，只適合私人儲存庫，也不要允許來自 fork 的工作自動執行。要改回 GitHub 代管 runner 時，把各工作的 `runs-on` 改回 `ubuntu-latest`，並移除 `container-security.yml` 的 QEMU 步驟即可。
+- 自架 Go CI 需要 Docker Compose CLI 來展開組態。映像建置、容器掃描與發佈都在 GitHub 代管 Linux runner 執行。
+- 只有一台自架 runner 時，分派給它的工作會依序執行。
+- 自架 runner 會直接執行儲存庫的程式碼，應限制使用者及來源儲存庫的工作權限。
 
 ## 以 Docker 執行
 
@@ -564,7 +558,7 @@ Vidora 把伺服器日誌（含請求記錄、啟動與關閉訊息）寫到容�
 docker buildx build --platform linux/amd64,linux/arm64 -t YOUR_DOCKERHUB_USERNAME/vidora:latest --push .
 ```
 
-`container-security.yml` 會建置並掃描這個映像檔。`linux/amd64` 映像在 ARM64 runner 上透過 QEMU 執行完整的編譯與 `selfcheck`，因此「可以建置」同時代表該架構的 SQLCipher 函式庫可用。
+`container-security.yml` 在 GitHub 代管 x64 runner 建置並掃描 `linux/amd64` 映像。發佈工作會分別建置兩種架構，Dockerfile 在各架構建置時都會執行 SQLCipher `selfcheck`。
 
 ### 從網頁更新 Docker Compose
 

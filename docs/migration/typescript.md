@@ -163,16 +163,15 @@ TypeScript。型別政策與 PR-05 相同：只加會被抹除的標註、動態
   `.ts`；CI 與文件固定 Node 26。TypeScript 仍只負責型別檢查與瀏覽器端編譯，
   不引入 bundler 或 runtime 依賴。
 - **型別檢查**：`npm run typecheck:node`（`frontend/tsconfig.node.json`，`strict` +
-  `noEmit`）。沿用 `frontend/` 單一 npm 安裝；`typescript` 固定 `7.0.2`（npm
-  `latest`），`@types/node` 固定完整版本。
+  `noEmit`）。沿用 `frontend/` 單一 npm 安裝，命令透過 `typescript-7` 別名執行
+  TypeScript 7。Vue SFC 檢查與 lint 所用的 TypeScript 版本見 [工具鏈版本矩陣](../../frontend/vue/VERSION-MATRIX.md)。
 - **語法限制**：只使用可抹除語法（型別註解、`as`、泛型參數、`!`）。禁止 `enum`、
   `namespace`、參數預設值、參數屬性；不得以 `@ts-ignore`／`@ts-nocheck` 繞過檢查。
   參數原本沒有預設值就不要補預設值（同 PR-05 原則）。這條限制只適用於
   Node 型別剝離直接執行的檔案（`tests/frontend/` 與 `scripts/ci/`）；`tests/vue/`
   由 Vitest 轉譯並以 `typecheck:vue` 檢查，沿用一般 TypeScript 語法。
-- **`run-all.ts` 仍是唯一測試入口**，逐支 spawn `node <harness>.ts`，成功時印出
-  `FRONTEND_HARNESS_SUITE_OK 18`；CI 以 `npm run typecheck:node` 加在建置之前守門。
-- **Docker credential helper**：工作流程把 `docker-credential-store.ts` 與一個名為
-  `docker-credential-osxkeychain` 的 sh 啟動 wrapper（`exec node docker-credential-store.ts "$@"`）
-  一起放進 PATH；`actions/setup-node` 固定 Node 26，確保執行環境具備型別剝離能力，
-  不依賴 runner 自裝的舊版 node。
+- **前端 harness** 由 `node tests/frontend/run-all.ts` 逐支執行，成功時印出
+  `FRONTEND_HARNESS_SUITE_OK 18`。Vue 單元測試另由 `npm run test:unit -- --run` 執行，
+  兩組測試都納入 CI。
+- **Docker 憑證輔助程式** `docker-credential-store.ts` 是先前 macOS 建置環境使用的工具。
+  現行映像發布在 GitHub 代管 Linux runner 執行。

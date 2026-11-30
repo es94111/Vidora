@@ -11,7 +11,7 @@ const fromFrontend = (relativePath: string): string =>
  *
  * - jsdom environment: DOM-level tests only; media decode/layout capability
  *   claims belong to real-browser tests (計畫 G25 note).
- * - `@` alias mirrors vite.config.ts so imports resolve identically.
+ * - `@` alias mirrors vite.config.mts so imports resolve identically.
  * - Root is the repo root so `tests/vue` is inside the module root. Tests live
  *   outside `frontend/`, whose `node_modules` holds the toolchain; the exact-
  *   name aliases below route their bare imports into it. New runtime deps

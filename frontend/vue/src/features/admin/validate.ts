@@ -86,7 +86,7 @@ export function validateApiEndpoint(value: string): void {
   if (parsed.username || parsed.password || authority.includes("@") || /[%\\\\]/.test(authority)
     || value.includes("?") || value.includes("#")) throw new Error(unsafeMessage);
   let host: string;
-  let port = "";
+  let port: string;
   if (authority.startsWith("[")) {
     const end = authority.indexOf("]");
     if (end < 0) throw new Error("請輸入有效的 HTTPS API 端點。");

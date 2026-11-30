@@ -120,7 +120,6 @@ describe("composables/usePoller restart during in-flight work (G13)", () => {
     expect(maxActive).toBe(1); // the new chain must wait for the stale tick
     expect(calls).toBe(1);
     release?.();
-    release = null;
     await vi.advanceTimersByTimeAsync(0);
     expect(calls).toBe(2); // exactly one continuation after the stale tick
     await vi.advanceTimersByTimeAsync(3000);
