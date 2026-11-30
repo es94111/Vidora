@@ -44,6 +44,21 @@ const (
 	vueManifestRel = "vue/.vite/manifest.json"
 )
 
+// Vite emits public assets with an eight-character content hash. Membership in
+// its manifest distinguishes generated assets from arbitrary shell references.
+var hashedVueAssetName = regexp.MustCompile(`-[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+$`)
+
+func immutableVueAssets(root string, files []clientFile) map[string]struct{} {
+	assets := make(map[string]struct{})
+	for _, file := range files {
+		if file.manifestAsset && strings.HasPrefix(file.name, vueDirName+"/assets/") && hashedVueAssetName.MatchString(path.Base(file.name)) &&
+			filepath.Join(root, filepath.FromSlash(file.name)) == file.resolved {
+			assets[file.name] = struct{}{}
+		}
+	}
+	return assets
+}
+
 // pageShells maps each fixed page key to its fixed shell file name. The table
 // is a whitelist: no route ever builds a file name from request input.
 var pageShells = map[string]string{
@@ -624,6 +639,7 @@ func vueFingerprintFiles(staticDir string) ([]clientFile, error) {
 	if build == nil {
 		return nil, nil
 	}
+	// A true value means this file came from the manifest graph.
 	required := map[string]bool{}
 	start := make([]string, 0, len(build.manifest))
 	for key := range build.manifest {
@@ -638,7 +654,9 @@ func vueFingerprintFiles(staticDir string) ([]clientFile, error) {
 		required[rel] = true
 	}
 	for _, shell := range build.shells {
-		required[shell] = true
+		if _, exists := required[shell]; !exists {
+			required[shell] = false
+		}
 		body, err := os.ReadFile(filepath.Join(staticDir, filepath.FromSlash(shell)))
 		if err != nil {
 			if os.IsNotExist(err) {
@@ -651,7 +669,10 @@ func vueFingerprintFiles(staticDir string) ([]clientFile, error) {
 			return nil, err
 		}
 		for _, ref := range refs {
-			required[vueDirName+"/"+ref] = true
+			rel := vueDirName + "/" + ref
+			if _, exists := required[rel]; !exists {
+				required[rel] = false
+			}
 		}
 	}
 	var files []clientFile
@@ -671,7 +692,7 @@ func vueFingerprintFiles(staticDir string) ([]clientFile, error) {
 		if !info.Mode().IsRegular() {
 			continue
 		}
-		files = append(files, clientFile{name: rel, resolved: resolved})
+		files = append(files, clientFile{name: rel, resolved: resolved, manifestAsset: required[rel]})
 	}
 	return files, nil
 }

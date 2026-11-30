@@ -160,7 +160,10 @@ html[data-theme="light"]{
 .theme-toggle:focus-visible{outline:2px solid var(--focus,#19d3d8);outline-offset:2px}
 .theme-toggle-icon{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
 .theme-glyph{display:none}
-.theme-toggle[data-mode=auto] .theme-glyph-auto,
-.theme-toggle[data-mode=light] .theme-glyph-light,
-.theme-toggle[data-mode=dark] .theme-glyph-dark{display:inline}
+:root[data-theme-mode=auto] .theme-toggle .theme-glyph-auto,
+:root[data-theme-mode=light] .theme-toggle .theme-glyph-light,
+:root[data-theme-mode=dark] .theme-toggle .theme-glyph-dark,
+:root:not([data-theme-mode]) .theme-toggle[data-mode=auto] .theme-glyph-auto,
+:root:not([data-theme-mode]) .theme-toggle[data-mode=light] .theme-glyph-light,
+:root:not([data-theme-mode]) .theme-toggle[data-mode=dark] .theme-glyph-dark{display:inline}
 .auth-card .theme-toggle{margin-top:var(--sp-4,16px)}

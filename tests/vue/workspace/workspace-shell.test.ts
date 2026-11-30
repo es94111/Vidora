@@ -193,6 +193,7 @@ describe("features/workspace/WorkspaceShell — player node stability (P03/X09)"
     // 3) theme change
     await wrapper.get("#moreMenuButton").trigger("click");
     await wrapper.get("#workspaceAppearanceButton").trigger("click");
+    await vi.waitFor(() => expect(wrapper.find(".workspace-choice-button").exists()).toBe(true));
     await wrapper.get('.workspace-choice-button[aria-pressed="false"]').trigger("click");
     await wrapper.get(".timezone-toggle select").setValue("UTC");
     await wrapper.get(".vidora-dialog-close").trigger("click");
@@ -312,8 +313,7 @@ describe("features/workspace/WorkspaceShell — entries and copy", () => {
     }
 
     await newVideo.trigger("click");
-    await flushPromises();
-    expect(wrapper.find("#videoUrlInput").exists()).toBe(true);
+    await vi.waitFor(() => expect(wrapper.find("#videoUrlInput").exists()).toBe(true));
   });
 
   it("keeps global tools and account actions available without a selected video", async () => {
@@ -515,7 +515,7 @@ describe("features/workspace/WorkspaceShell — workspace shell integrations", (
     expect(wrapper.get("#audioExportButton").text()).toContain("MP3/M4A");
     await wrapper.get("#audioExportButton").trigger("click");
     store.currentVideo = detail(ID_B);
-    await flushPromises();
+    await vi.waitFor(() => expect(wrapper.findComponent(AudioExportDialog).exists()).toBe(true));
 
     const dialog = wrapper.findComponent(AudioExportDialog);
     expect(dialog.props()).toMatchObject({ open: true, videoId: ID_A });
@@ -531,6 +531,7 @@ describe("features/workspace/WorkspaceShell — workspace shell integrations", (
 
     await wrapper.get("#moreMenuButton").trigger("click");
     await wrapper.get("#reportProblemButton").trigger("click");
+    await vi.waitFor(() => expect(wrapper.findComponent(ReportProblemDialog).exists()).toBe(true));
     const dialog = wrapper.findComponent(ReportProblemDialog);
     expect(dialog.props("open")).toBe(true);
     expect(wrapper.get("#moreMenuButton").attributes("aria-expanded")).toBe("false");
@@ -597,6 +598,7 @@ describe("features/workspace/WorkspaceShell — workspace shell integrations", (
     const wrapper = mountShell();
     await wrapper.get("#moreMenuButton").trigger("click");
     await wrapper.get("#renameVideoButton").trigger("click");
+    await vi.waitFor(() => expect(wrapper.find("#renameVideoTitle").exists()).toBe(true));
     await wrapper.get("#renameVideoTitle").setValue("新名稱");
     store.currentVideo = detail(ID_B, { title: "另一部影片" });
 
@@ -734,8 +736,7 @@ describe("features/workspace/WorkspaceShell — workspace shell integrations", (
 
     const help = new KeyboardEvent("keydown", { key: "?", bubbles: true, cancelable: true });
     document.dispatchEvent(help);
-    await flushPromises();
-    expect(desktop.find(".vidora-dialog-backdrop").exists()).toBe(true);
+    await vi.waitFor(() => expect(desktop.find(".vidora-dialog-backdrop").exists()).toBe(true));
     const blockedByDialog = new KeyboardEvent("keydown", { key: "/", bubbles: true, cancelable: true });
     document.dispatchEvent(blockedByDialog);
     expect(blockedByDialog.defaultPrevented).toBe(false);
@@ -860,6 +861,9 @@ describe("features/workspace/WorkspaceShell — workspace shell integrations", (
     store.currentVideo = detail(ID_A);
     const wrapper = mountShell(true);
 
+    await wrapper.get("#moreMenuButton").trigger("click");
+    await wrapper.get("#reportProblemButton").trigger("click");
+    await vi.waitFor(() => expect(wrapper.findComponent(ReportProblemDialog).exists()).toBe(true));
     wrapper.findComponent(ReportProblemDialog).vm.$emit("submitted", { id: "report-1" });
     await flushPromises();
     expect(useToast().toasts.value.map((item) => item.message)).toContain("已收到回報，謝謝你提供資訊。");

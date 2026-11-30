@@ -29,6 +29,7 @@ const manifestPath = join(stagingDir, ".vite", "manifest.json");
 export const ASSET_URL_PREFIX = "/static/vue/";
 const ALLOWED_PLACEHOLDERS = ["__VIDORA_APP_REVISION__", "__VIDORA_VERSION__"];
 const PAGE_NAMES = ["home", "index", "login", "share-login", "history", "share", "admin"];
+const PRERENDERED_HEADINGS = new Map([["home", "hero-title"], ["login", "loginTitle"], ["share-login", "loginTitle"]]);
 const FAVICON_SOURCE = join(root, "static", "favicon.svg");
 const ALLOWED_TOP_LEVEL = new Set(["pages", "assets", ".vite"]);
 const DEV_MARKERS = [
@@ -195,20 +196,36 @@ export function validateStaging() {
         }
       }
 
-      for (const match of text.matchAll(/(?:src|href)="([^"]+)"/g)) {
-        const url = match[1];
-        if (/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(url)) {
-          errors.push(`${rel}: non-local asset URL in production shell: ${url}`);
-          continue;
+      for (const [tag, element] of text.matchAll(/<([a-z][\w:-]*)\b[^>]*>/gi)) {
+        for (const [, attribute, , url] of tag.matchAll(/\s(src|href)\s*=\s*(["'])([^"']+)\2/gi)) {
+          // Prerendered markup also has navigation links and local SVG symbol references.
+          if (attribute === "href" && (element === "a" && /^(?:\/(?!\/)|\.\/|#)/.test(url)
+            || element === "use" && url.startsWith("#"))) continue;
+          if (!url.startsWith(ASSET_URL_PREFIX)) {
+            errors.push(`${rel}: asset URL must use the ${ASSET_URL_PREFIX} prefix: ${url}`);
+            continue;
+          }
+          const target = url.slice(ASSET_URL_PREFIX.length).split(/[?#]/)[0];
+          const normalized = safeStagingPath(target, errors, rel);
+          if (normalized !== null && !existsSync(join(stagingDir, ...normalized.split("/")))) {
+            errors.push(`${rel}: asset URL does not resolve in staging: ${url}`);
+          }
         }
-        if (!url.startsWith(ASSET_URL_PREFIX)) {
-          errors.push(`${rel}: asset URL must use the ${ASSET_URL_PREFIX} prefix: ${url}`);
-          continue;
+      }
+
+      const heading = PRERENDERED_HEADINGS.get(pageName);
+      if (heading) {
+        if (!text.includes('<div id="app" data-prerendered>') || !text.includes(`<h1 id="${heading}">`)) {
+          errors.push(`${rel}: missing prerendered main heading`);
         }
-        const target = url.slice(ASSET_URL_PREFIX.length).split(/[?#]/)[0];
-        const normalized = safeStagingPath(target, errors, rel);
-        if (normalized !== null && !existsSync(join(stagingDir, ...normalized.split("/")))) {
-          errors.push(`${rel}: asset URL does not resolve in staging: ${url}`);
+        if (!/<script src="\/static\/vue\/assets\/theme-boot-[\w-]{8}\.js"[^>]*><\/script>/.test(text)) {
+          errors.push(`${rel}: missing the pre-paint theme script`);
+        }
+        if (pageName === "home" && !text.includes('href="/workspace"')) {
+          errors.push(`${rel}: missing the workspace link in prerendered HTML`);
+        }
+        if (pageName !== "home" && !/<button\b[^>]*\bid="googleLoginButton"[^>]*\sdisabled(?=\s|>)/.test(text)) {
+          errors.push(`${rel}: prerendered sign-in control must start disabled`);
         }
       }
     }

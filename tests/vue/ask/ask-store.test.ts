@@ -500,6 +500,25 @@ describe("Q10 — 缺能力時降級如舊，不虛構模型與用量", () => {
     expect(capable.ask.webSearchLabel).toBe("站內");
   });
 
+  it("arms automatic frames after delayed config and preserves an explicit choice for the current video", () => {
+    const { ask, session } = setup();
+    session.capabilities = null;
+    ask.attach({ id: "B", hasMedia: true, durationMs: 600_000 });
+    expect(ask.frameControlDisabled).toBe(true);
+    expect(ask.includeFrame).toBe(false);
+
+    session.capabilities = appConfig({ visionAvailable: true });
+    expect(ask.frameControlDisabled).toBe(false);
+    expect(ask.includeFrame).toBe(true);
+
+    ask.includeFrame = false;
+    session.capabilities = null;
+    session.capabilities = appConfig({ visionAvailable: true });
+    expect(ask.includeFrame).toBe(false);
+    ask.attach({ id: "C", hasMedia: true, durationMs: 600_000 });
+    expect(ask.includeFrame).toBe(true);
+  });
+
   it("without subtitles only a frame/search question may go out (app.ts:3715)", async () => {
     const { ask, requests } = setup({ withSegments: false });
     expect(await ask.ask("沒有字幕的問題")).toBe(false);

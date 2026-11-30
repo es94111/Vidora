@@ -9,8 +9,6 @@
  * two) and both use one stylesheet, static/home.css (home-page.css imports it).
  *
  * Behaviour hooks only:
- * - `#video=<uuid>` legacy deep links keep redirecting to the workspace with
- *   the hash appended verbatim via location.replace (homeRedirect.ts);
  * - usePointerScene lets the stage follow a mouse or pen; touch, reduced
  *   motion and script-less visitors keep the resting frame of the markup;
  * - the version/connection notice runs on useUpdateNotice and never clears
@@ -22,10 +20,7 @@ import { ref } from "vue";
 import ThemeToggle from "../components/ThemeToggle.vue";
 import UpdateNoticeBanner from "../components/UpdateNoticeBanner.vue";
 import HomeScene from "../features/home/HomeScene.vue";
-import { applyLegacyVideoRedirect } from "../features/home/homeRedirect";
 import { usePointerScene } from "../features/home/usePointerScene";
-
-applyLegacyVideoRedirect(window.location);
 
 const stage = ref<HTMLElement | null>(null);
 usePointerScene(stage);
@@ -102,5 +97,5 @@ usePointerScene(stage);
   </div>
 </template>
 
-<style src="../components/page-base.css"></style>
+<style src="../components/shell.css"></style>
 <style src="../features/home/home-page.css"></style>

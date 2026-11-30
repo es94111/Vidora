@@ -68,7 +68,7 @@ const activeTab = ref<"url" | "file">("url");
 const selectedFile = ref<File | null>(null);
 const currentTaskId = ref<string | null>(null);
 const targetId = ref<string | null>(null);
-const uploadFolderId = ref("");
+const folderPreference = ref<string | null>(null);
 const importPending = ref(false);
 const languageMode = ref<"auto" | "fixed" | "candidates">("auto");
 const languageIds = ref<string[]>([]);
@@ -90,6 +90,11 @@ const languageNote = computed(() =>
     ? "候選模式會請供應商自動偵測，再核對結果是否落在候選清單內。"
     : "");
 const folderOptions = computed(() => folderSelectOptions(library.activeFolders));
+const foldersPending = computed(() => library.status === "loading" && folderOptions.value.length === 0);
+const uploadFolderId = computed({
+  get: () => resolveActiveFolderId(folderOptions.value, folderPreference.value),
+  set: (id: string | null) => { folderPreference.value = id; },
+});
 const languageSelectDisabled = computed(() =>
   importPending.value || languageMode.value === "auto");
 
@@ -110,7 +115,8 @@ const statusText = computed(() => {
   return fileCheck.value.error ?? fileCheck.value.hint ?? "";
 });
 const uploadDisabled = computed(() =>
-  !selectedFile.value || fileCheck.value.error !== null || taskActive.value);
+  !selectedFile.value || fileCheck.value.error !== null || taskActive.value || session.capabilitiesPending
+  || (!targetId.value && foldersPending.value));
 const uploadButtonLabel = computed(() =>
   taskActive.value ? `正在上傳 ${currentTask.value?.progressPercent ?? 0}%…` : "上傳並開始處理");
 
@@ -190,9 +196,7 @@ function pickFile(): void {
 
 function submitUpload(): void {
   const file = selectedFile.value;
-  if (!file || taskActive.value) return;
-  // F06 prompts come first; the server stays the final validator.
-  if (fileCheck.value.error) return;
+  if (!file || uploadDisabled.value) return;
   let selection: LanguageChoice | null = null;
   if (autoProcess.value) {
     // app.ts:2304: an invalid language choice never leaves the page.
@@ -209,7 +213,7 @@ function submitUpload(): void {
   const task = upload.enqueue({
     file,
     targetVideoId: targetId.value,
-    folderId: resolveActiveFolderId(library.activeFolders, uploadFolderId.value),
+    folderId: uploadFolderId.value,
     autoProcess: autoProcess.value,
     languageSelection: selection,
     fallbackChunkSize: resolveFallbackChunkSize(session.capabilities?.uploadChunkBytes),
@@ -237,7 +241,7 @@ watch(() => props.open, (open) => {
   selectedFile.value = null;
   currentTaskId.value = null;
   targetId.value = props.targetVideoId || null;
-  uploadFolderId.value = resolveActiveFolderId(library.activeFolders, library.currentFolderId) ?? "";
+  folderPreference.value = library.currentFolderId;
   importPending.value = false;
   // A new import starts from automatic detection, not from the last video.
   languageMode.value = "auto";
@@ -335,7 +339,8 @@ function onRequestClose(): void {
       :language-ids="languageIds"
       :catalogue="catalogue"
       :max-candidates="maxCandidates"
-      :initial-folder-id="uploadFolderId"
+      :initial-folder-id="folderPreference ?? ''"
+      :folders-pending="foldersPending"
       :client="props.client"
       @pending-change="importPending = $event"
       @close-request="emit('close')"
@@ -356,7 +361,7 @@ function onRequestClose(): void {
           <small id="selectedFileName">{{ selectedFileLabel(selectedFile) }}</small>
         </button>
         <label for="uploadFolderSelect">儲存到資料夾</label>
-        <select id="uploadFolderSelect" v-model="uploadFolderId" :disabled="taskActive">
+        <select id="uploadFolderSelect" v-model="uploadFolderId" :disabled="taskActive || foldersPending">
           <option v-for="folder in folderOptions" :key="folder.id" :value="folder.id">{{ folder.name }}</option>
         </select>
         <p class="upload-limit-note">檔案上限 2 GB，影片長度不設上限。若已設定 AI，完成後會接續轉錄、翻譯、摘要與小節生成。</p>

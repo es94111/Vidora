@@ -2,11 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { createPinia } from "pinia";
 import WorkspacePage from "@/pages/WorkspacePage.vue";
+import { WORKSPACE_SIDEBAR_COLLAPSED_KEY } from "@/features/workspace/layoutPreferences";
 import { useLibraryStore, LIBRARY_SELECTION_KEY, LIBRARY_COPY } from "@/stores/library";
 import { useToast, type ToastKind } from "@/composables/useToast";
 import type { ResponseLike } from "@/api/transport";
 
-// W07 page-level integration: the legacy bootstrap order (app.ts:6784-6830),
+// W07 page-level integration: the session and library bootstrap,
 // the auth gate + no-JS fallback copy (static/index.html), `#video=` /
 // `vidora:library-selection` boot restore (L06/5.6) and the window listeners
 // (hashchange app.ts:6776-6780, beforeunload app.ts:6771-6775, "/" app.ts:5945).
@@ -22,6 +23,8 @@ let sessionBody: Record<string, unknown>;
 let videoDetail: Record<string, unknown> | null;
 let listRows: Array<Record<string, unknown>>;
 let failSession: boolean;
+let configResponse: ResponseLike | Promise<ResponseLike>;
+let undoResponse: ResponseLike | Promise<ResponseLike>;
 
 function jsonResponse(status: number, body: unknown): ResponseLike {
   return {
@@ -34,15 +37,15 @@ function jsonResponse(status: number, body: unknown): ResponseLike {
   };
 }
 
-function route(url: string): ResponseLike {
+function route(url: string): ResponseLike | Promise<ResponseLike> {
   calls.push(url);
   const parsed = new URL(url, "http://localhost/workspace");
   const path = parsed.pathname;
   if (failSession && path === "/api/session") throw new Error("network down");
   if (path === "/api/session") return jsonResponse(200, sessionBody);
-  if (path === "/api/config") return jsonResponse(200, {});
+  if (path === "/api/config") return configResponse;
   if (path === "/api/app-version") return jsonResponse(200, { revision: "a".repeat(64), version: "1.0.0" });
-  if (path === "/api/videos/move-undos") return jsonResponse(200, { undos: [] });
+  if (path === "/api/videos/move-undos") return undoResponse;
   if (path === "/api/folders") return jsonResponse(200, { folders: [{ id: "f-1", name: "課程", archived: parsed.searchParams.get("archived") === "1", video_count: 1 }] });
   if (/^\/api\/folders\/[^/]+\/order$/.test(path)) return jsonResponse(200, { videos: [], revision: 1 });
   if (/^\/api\/videos\/[^/]+$/.test(path)) {
@@ -108,6 +111,8 @@ beforeEach(() => {
   videoDetail = detailBody(ID_A);
   listRows = [listRow(ID_A), listRow(ID_C)];
   failSession = false;
+  configResponse = jsonResponse(200, {});
+  undoResponse = jsonResponse(200, { undos: [] });
   useToast().clear();
   // Toasts auto-dismiss after ~3s, which the fake-time bootstrap advance would
   // swallow — record `show` calls instead of asserting live toast state.
@@ -135,18 +140,24 @@ afterEach(() => {
   window.history.replaceState(null, "", "/workspace");
 });
 
-describe("pages/WorkspacePage — boot order (app.ts:6784-6830)", () => {
-  it("loads session+config first, then the plain library refresh", async () => {
+describe("pages/WorkspacePage — boot order", () => {
+  it("shows library rows while the feature config and move undos are pending", async () => {
+    let finishConfig: (value: ResponseLike) => void = () => undefined;
+    let finishUndos: (value: ResponseLike) => void = () => undefined;
+    configResponse = new Promise((resolve) => { finishConfig = resolve; });
+    undoResponse = new Promise((resolve) => { finishUndos = resolve; });
     const wrapper = await mountPage();
     const sessionIndex = calls.findIndex((url) => url === "/api/session");
     const configIndex = calls.findIndex((url) => url === "/api/config");
     const listIndex = calls.findIndex((url) => url.startsWith("/api/videos?"));
     expect(sessionIndex).toBeGreaterThanOrEqual(0);
     expect(configIndex).toBeGreaterThan(sessionIndex);
-    expect(listIndex).toBeGreaterThan(configIndex);
+    expect(listIndex).toBeGreaterThan(sessionIndex);
     expect(wrapper.get("#appShell, [data-testid='workspace-shell']").attributes("hidden")).toBeUndefined();
     expect(wrapper.get("#authGate").attributes("hidden")).toBeDefined();
-    expect(wrapper.text()).toContain("你的影片");
+    expect(wrapper.get(".library-video-row").text()).toContain("影片 aaaa");
+    finishConfig(jsonResponse(200, {}));
+    finishUndos(jsonResponse(200, { undos: [] }));
   });
 
   it("opens a direct #video deep link before the plain refresh (L06)", async () => {
@@ -156,6 +167,7 @@ describe("pages/WorkspacePage — boot order (app.ts:6784-6830)", () => {
     const detailIndex = calls.findIndex((url) => url === `/api/videos/${ID_C}`);
     const listIndex = calls.findIndex((url) => url.startsWith("/api/videos?"));
     expect(detailIndex).toBeGreaterThanOrEqual(0);
+    expect(calls.filter((url) => url === `/api/videos/${ID_C}`)).toHaveLength(1);
     expect(listIndex).toBeGreaterThan(detailIndex);
     expect(window.location.hash).toBe(`#video=${ID_C}`);
     expect(wrapper.get("#videoTitle").text()).toContain("影片 cccc");
@@ -213,7 +225,8 @@ describe("pages/WorkspacePage — gate, fallback copy and navigation", () => {
     expect(wrapper.get("#authGate").attributes("hidden")).toBeUndefined();
     expect(wrapper.get("#authMessage").text()).toBe("請使用 Google 帳號登入；新帳號依站台註冊政策加入。");
     expect(wrapper.get("#googleLoginButton").attributes("href")).toBe("/login");
-    expect(wrapper.get("[data-testid='workspace-shell']").attributes("hidden")).toBeDefined();
+    expect(wrapper.find("[data-testid='workspace-shell']").exists()).toBe(false);
+    expect(calls.some((url) => url.startsWith("/api/videos") || url.startsWith("/api/jobs"))).toBe(false);
   });
 
   it("keeps the connection-failure gate readable (app.ts:6828-6832)", async () => {
@@ -238,8 +251,13 @@ describe("pages/WorkspacePage — gate, fallback copy and navigation", () => {
   });
 
   it('"/" jumps to the library search outside text fields (app.ts:5945)', async () => {
+    window.localStorage.setItem(WORKSPACE_SIDEBAR_COLLAPSED_KEY, "1");
     const wrapper = await mountPage();
+    const shell = wrapper.get("#appShell");
+    expect(shell.classes()).toContain("sidebar-collapsed");
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "/", bubbles: true, cancelable: true }));
+    await flushPromises();
+    expect(shell.classes()).not.toContain("sidebar-collapsed");
     expect(document.activeElement?.id).toBe("librarySearch");
     // Inside the field the keystroke belongs to the field (G20).
     const input = wrapper.get("#librarySearch").element as HTMLInputElement;

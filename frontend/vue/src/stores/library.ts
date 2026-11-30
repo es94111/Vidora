@@ -238,7 +238,7 @@ export const useLibraryStore = defineStore("library", () => {
     if (libraryFilterActive.value) return videos.value;
     const inFolder = videos.value.filter(
       (video) => !currentFolderId.value || video.folderId === currentFolderId.value);
-    if (!currentFolderId.value) return inFolder;
+    if (!currentFolderId.value || folderOrderFolderId.value !== currentFolderId.value) return inFolder;
     const positions = new Map<string, number>(folderOrder.value.map((id, index) => [id, index]));
     return [...inFolder].sort((a, b) =>
       (positions.get(a.id) ?? Number.POSITIVE_INFINITY) - (positions.get(b.id) ?? Number.POSITIVE_INFINITY));
@@ -259,7 +259,12 @@ export const useLibraryStore = defineStore("library", () => {
     });
   });
 
-  const selectionCount: ComputedRef<number> = computed(() => selectedIds.value.size);
+  const visibleSelection = computed(() => {
+    if (!selectedIds.value.size) return [];
+    const visibleIds = new Set(visibleVideos.value.map((video) => video.id));
+    return [...selectedIds.value].filter((id) => visibleIds.has(id));
+  });
+  const selectionCount: ComputedRef<number> = computed(() => visibleSelection.value.length);
 
   /** app.ts:1717-1722 via core/state — position ≠ watch time (X31/L04). */
   function isCompleted(video: VideoListItem): boolean {
@@ -344,11 +349,10 @@ export const useLibraryStore = defineStore("library", () => {
     };
     status.value = "loading";
     try {
-      const [activeFolderPayload, archivedFolderPayload, videoPayload, undoPayload] = await Promise.all([
+      const [activeFolderPayload, archivedFolderPayload, videoPayload] = await Promise.all([
         api().listFolders(false, controller.signal),
         api().listFolders(true, controller.signal),
         api().listAllVideos(query, controller.signal),
-        api().listMoveUndos(controller.signal),
       ]);
       if (generation !== refreshGeneration) return; // a newer refresh already won
       activeFolders.value = activeFolderPayload.folders;
@@ -360,17 +364,24 @@ export const useLibraryStore = defineStore("library", () => {
         // Invalid/missing folder ids fall back safely (X32/5.6).
         currentFolderId.value = folders.value[0]?.id ?? null;
       }
+      selectedIds.value = new Set(visibleSelection.value);
       const folderId = currentFolderId.value;
-      const ordered = folderId
-        ? await api().getFolderOrder(folderId, controller.signal)
-        : { videos: [], revision: null };
+      // Show the rows while ordering and undo controls catch up.
+      const orderRequest = folderId
+        ? api().getFolderOrder(folderId, controller.signal)
+        : Promise.resolve({ videos: [], revision: null });
+      await Promise.all([
+        orderRequest.then((ordered) => {
+          if (generation !== refreshGeneration || currentFolderId.value !== folderId) return;
+          folderOrder.value = ordered.videos;
+          folderOrderRevision.value = ordered.revision;
+          folderOrderFolderId.value = folderId;
+        }),
+        api().listMoveUndos(controller.signal).then((undos) => {
+          if (generation === refreshGeneration) moveUndos.value = undos;
+        }),
+      ]);
       if (generation !== refreshGeneration) return;
-      folderOrder.value = ordered.videos;
-      folderOrderRevision.value = ordered.revision;
-      folderOrderFolderId.value = folderId;
-      moveUndos.value = undoPayload;
-      const visibleIds = new Set(visibleVideos.value.map((video) => video.id));
-      selectedIds.value = new Set([...selectedIds.value].filter((id) => visibleIds.has(id)));
       status.value = "ready";
       errorMessage.value = "";
     } catch (cause) {
@@ -486,28 +497,43 @@ export const useLibraryStore = defineStore("library", () => {
   async function openFromHash(): Promise<boolean> {
     const videoId = currentHashVideoId();
     if (!videoId) return false;
+    openAbort?.abort();
+    const controller = new AbortController();
+    openAbort = controller;
+    const generation = ++openGeneration;
+    const isCurrent = () => generation === openGeneration && currentHashVideoId() === videoId;
+    let opened = false;
     try {
-      const video = await api().getVideo(videoId);
-      archived.value = Boolean(video.folderArchived);
-      currentFolderId.value = video.folderId || null;
-      await runRefresh(video.id, { saveProgress: false });
-      return true;
+      const video = await api().getVideo(videoId, controller.signal);
+      if (isCurrent()) {
+        archived.value = Boolean(video.folderArchived);
+        currentFolderId.value = video.folderId || null;
+        currentVideo.value = video;
+        saveLibrarySelection();
+        opened = true;
+      }
     } catch (cause) {
-      if (isTransientFailure(cause)) throw cause;
-      // Unknown, deleted or someone else's video: say nothing about which one.
-      lastError.value = LIBRARY_COPY.hashVideoMissing;
-      showVideoInAddressBar("");
-      return false;
+      if (isCurrent()) {
+        if (isTransientFailure(cause)) throw cause;
+        // Unknown, deleted or someone else's video: say nothing about which one.
+        lastError.value = LIBRARY_COPY.hashVideoMissing;
+        showVideoInAddressBar("");
+        return false;
+      }
     }
+    if (!opened) return generation !== openGeneration;
+    // Load the sidebar independently so a sidebar failure leaves the player available.
+    await runRefresh(undefined, { listOnly: true });
+    return true;
   }
 
   /** app.ts:6776-6780 — back/forward and manual hash edits reselect. */
   function handleHashChange(): void {
     const videoId = currentHashVideoId();
     if (!videoId || videoId === currentVideo.value?.id) return;
-    void openVideo(videoId).catch((cause: unknown) => {
-      if (!isCancelled(cause)) lastError.value = libraryErrorMessage(cause);
-    });
+    // A replacement deep link still defines the opening folder context.
+    const open = status.value === "idle" && !currentVideo.value ? bootstrap() : openVideo(videoId);
+    void open.catch(parkError);
   }
 
   /** app.ts:6818 boot order: hash → saved selection → plain refresh. */
@@ -682,11 +708,12 @@ export const useLibraryStore = defineStore("library", () => {
 
   /** app.ts:1629-1644 moveSelectedVideos (cross-folder batch move). */
   async function moveSelectedVideos(folderId: string): Promise<void> {
-    if (mutating.value || !selectedIds.value.size
+    const ids = visibleSelection.value;
+    if (mutating.value || !ids.length
       || !activeFolders.value.some((folder) => folder.id === folderId && !folder.archived)) return;
     mutating.value = true;
     try {
-      await api().moveVideos([...selectedIds.value], folderId);
+      await api().moveVideos(ids, folderId);
       selectedIds.value = new Set();
       await runRefresh(undefined, { saveProgress: false });
       lastNotice.value = LIBRARY_COPY.videoMoved;

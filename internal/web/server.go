@@ -205,6 +205,7 @@ type Server struct {
 	handler                http.Handler
 	assetMu                sync.Mutex
 	assets                 map[string]*cachedAsset
+	immutableAssets        map[string]struct{}
 
 	askPromptLearningActive atomic.Bool
 }
@@ -295,7 +296,7 @@ func New(options Options) (*Server, error) {
 	if server.version == "" {
 		server.version = version.Version
 	}
-	build, err := ComputeClientBuild(resolved, server.version, strings.TrimSpace(options.BuildCommit), frontend.keys()...)
+	build, vueFiles, err := computeClientBuild(resolved, server.version, strings.TrimSpace(options.BuildCommit), frontend.keys())
 	if err != nil {
 		return nil, err
 	}
@@ -304,6 +305,7 @@ func New(options Options) (*Server, error) {
 	}
 	build.Revision = server.revision
 	server.build = build
+	server.immutableAssets = immutableVueAssets(resolved, vueFiles)
 	// Before the first response: selected pages need their complete Vue
 	// artifact set, or the candidate must not boot at all.
 	if err := checkVueArtifacts(resolved, frontend); err != nil {
@@ -407,6 +409,8 @@ func (s *Server) historyPage(w http.ResponseWriter, r *http.Request) {
 	s.servePage(w, r, pageHistory)
 }
 
+const loginConfigPreload = `</api/auth/config>; rel=preload; as=fetch; crossorigin=anonymous`
+
 func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
 	session, err := s.sessionOf(r)
 	if err != nil {
@@ -420,6 +424,9 @@ func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	requestDeviceHints(w)
+	if s.frontend.usesVue(pageLogin) {
+		w.Header().Add("Link", loginConfigPreload)
+	}
 	s.servePage(w, r, pageLogin)
 }
 
@@ -593,22 +600,16 @@ func acceptsGzip(r *http.Request) bool {
 	return false
 }
 
-// matchesETag reports whether an If-None-Match header names one of the etags
+// matchesETag reports whether an If-None-Match header names the selected etag
 // using the weak comparison RFC 9110 prescribes for If-None-Match.
-func matchesETag(header string, etags ...string) bool {
+func matchesETag(header, etag string) bool {
 	if header == "" {
 		return false
 	}
 	for _, candidate := range strings.Split(header, ",") {
 		candidate = strings.TrimSpace(candidate)
-		if candidate == "*" {
+		if candidate == "*" || strings.TrimPrefix(candidate, "W/") == etag {
 			return true
-		}
-		candidate = strings.TrimPrefix(candidate, "W/")
-		for _, etag := range etags {
-			if candidate == etag {
-				return true
-			}
 		}
 	}
 	return false
@@ -624,8 +625,8 @@ func (s *Server) serveFile(w http.ResponseWriter, r *http.Request, candidate str
 	// resolve to a real file: the routing decisions above match on the literal
 	// path, so a case-variant alias would otherwise bypass the page-engine
 	// switch and the workspace login/guest redirects.
-	if rel, relErr := filepath.Rel(s.staticDir, candidate); relErr != nil ||
-		!hasExactCase(s.staticDir, rel) {
+	rel, err := filepath.Rel(s.staticDir, candidate)
+	if err != nil || !hasExactCase(s.staticDir, rel) {
 		s.writeError(w, http.StatusNotFound, MessageStaticNotFound)
 		return
 	}
@@ -660,6 +661,8 @@ func (s *Server) serveFile(w http.ResponseWriter, r *http.Request, candidate str
 	cacheControl := "no-cache"
 	if extension == ".html" {
 		cacheControl = "no-store"
+	} else if _, immutable := s.immutableAssets[filepath.ToSlash(rel)]; immutable && resolved == candidate {
+		cacheControl = "public, max-age=31536000, immutable"
 	}
 	body := asset.body
 	etag := asset.etag
@@ -675,7 +678,7 @@ func (s *Server) serveFile(w http.ResponseWriter, r *http.Request, candidate str
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Cache-Control", cacheControl)
 	w.Header().Set("ETag", etag)
-	if matchesETag(r.Header.Get("If-None-Match"), asset.etag, asset.etagGzip) {
+	if matchesETag(r.Header.Get("If-None-Match"), etag) {
 		// The body is unchanged; headers alone finish the revalidation.
 		w.WriteHeader(http.StatusNotModified)
 		return

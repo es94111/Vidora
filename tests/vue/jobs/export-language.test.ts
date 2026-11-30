@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { flushPromises } from "@vue/test-utils";
+import { flushPromises, type VueWrapper } from "@vue/test-utils";
 import {
   CAPTION_EXPORT_LANGUAGE_OPTIONS,
   captionExportLanguage,
@@ -16,6 +16,11 @@ import { ID_A, createShellHarness, detail, type ShellHarness } from "../workspac
 let harness: ShellHarness;
 let clickedAnchors: HTMLAnchorElement[] = [];
 let anchorSpy: ReturnType<typeof vi.spyOn> | null = null;
+
+async function openExportMenu(wrapper: VueWrapper): Promise<void> {
+  await wrapper.get("#exportMenuButton").trigger("click");
+  await vi.waitFor(() => expect(wrapper.find("[data-testid='export-language-select']").exists()).toBe(true));
+}
 
 beforeEach(() => {
   harness = createShellHarness();
@@ -47,7 +52,7 @@ describe("features/jobs/download — downloadExport 版面語言選單", () => {
 
     const wrapper = harness.mountShell();
     await flushPromises();
-    await wrapper.get("#exportMenuButton").trigger("click");
+    await openExportMenu(wrapper);
 
     const select = wrapper.get("[data-testid='export-language-select']");
     const labels = select.findAll("option").map((option) => option.text());
@@ -64,7 +69,7 @@ describe("features/jobs/download — downloadExport 版面語言選單", () => {
     // 播放偏好：畫面字幕模式改為中文/無，都不影響輸出預設。
     captions.settings.captionMode = "translated";
     captions.settings.captionLanguageOverride = "zh";
-    await wrapper.get("#exportMenuButton").trigger("click");
+    await openExportMenu(wrapper);
     expect(
       (wrapper.get("[data-testid='export-language-select']").element as HTMLSelectElement).value,
     ).toBe("bilingual");
@@ -73,7 +78,7 @@ describe("features/jobs/download — downloadExport 版面語言選單", () => {
   it("the chosen language feeds the download URL and filename", async () => {
     const wrapper = harness.mountShell();
     await flushPromises();
-    await wrapper.get("#exportMenuButton").trigger("click");
+    await openExportMenu(wrapper);
 
     const select = wrapper.get("[data-testid='export-language-select']");
     await select.setValue("original");
@@ -90,7 +95,7 @@ describe("features/jobs/download — downloadExport 版面語言選單", () => {
   it("updates a single ZIP link for each bundle choice", async () => {
     const wrapper = harness.mountShell();
     await flushPromises();
-    await wrapper.get("#exportMenuButton").trigger("click");
+    await openExportMenu(wrapper);
     const select = wrapper.get("[data-testid='bundle-kind-select']");
     for (const kind of ["all", "text", "captions"]) {
       await select.setValue(kind);

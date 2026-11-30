@@ -12,6 +12,7 @@ import { createHttpError } from "@/api/errors";
 import type {
   AppConfigInfo,
   FolderListItem,
+  FolderOrderInfo,
   MoveUndoInfo,
   SessionInfo,
   VideoDetailInfo,
@@ -424,6 +425,95 @@ describe("stores/library — L04 favourite + finished markers (X31)", () => {
 });
 
 describe("stores/library — L05 selection / order / move / undo", () => {
+  it("moves only the still visible selection when clearing search", async () => {
+    const moveVideos = vi.fn(async () => undefined);
+    const store = useLibraryStore();
+    store.setClient(clientDouble({
+      listFolders: async (archived) => ({ folders: archived ? [] : [folder("f-1"), folder("f-2")] }),
+      listAllVideos: async () => ({ videos: [listItem(ID_A), listItem(ID_B, { folderId: "f-2" })], total: 2 }),
+      moveVideos,
+    }));
+    store.search = "both folders";
+    await store.refresh(null);
+    store.toggleVideoSelection(ID_A);
+    store.toggleVideoSelection(ID_B);
+    expect(store.selectionCount).toBe(2);
+
+    store.search = "";
+    expect(store.selectionCount).toBe(1);
+    await store.moveSelectedVideos("f-2");
+    expect(moveVideos).toHaveBeenCalledWith([ID_A], "f-2");
+  });
+
+  it("drops selections hidden by a search before its move undo request finishes", async () => {
+    const pendingUndos = deferred<MoveUndoInfo[]>();
+    const moveVideos = vi.fn(async () => undefined);
+    const store = useLibraryStore();
+    store.setClient(clientDouble({
+      listFolders: async (archived) => ({ folders: archived ? [] : [folder("f-1"), folder("f-2")] }),
+      listAllVideos: async (query) => ({ videos: query.search ? [listItem(ID_B)] : [listItem(ID_A), listItem(ID_B)], total: 2 }),
+      listMoveUndos: () => store.search ? pendingUndos.promise : Promise.resolve([]),
+      moveVideos,
+    }));
+    await store.refresh(null);
+    store.toggleVideoSelection(ID_A);
+    store.search = "second video";
+    const refresh = store.refresh(null);
+    await flush();
+    const visible = store.visibleVideos.map((video) => video.id);
+    const selection = [...store.selectedIds];
+    const move = store.moveSelectedVideos("f-2");
+    pendingUndos.resolve([]);
+    await Promise.all([refresh, move]);
+    expect(visible).toEqual([ID_B]);
+    expect(selection).toEqual([]);
+    expect(moveVideos).not.toHaveBeenCalled();
+  });
+
+  it("keeps the selected folder order when an older sidebar refresh finishes", async () => {
+    const oldOrder = deferred<FolderOrderInfo>();
+    const moveUndos = deferred<MoveUndoInfo[]>();
+    const store = useLibraryStore();
+    store.setClient(clientDouble({
+      listFolders: async (archived) => ({ folders: archived ? [] : [folder("f-1"), folder("f-2")] }),
+      listAllVideos: async () => ({ videos: [listItem(ID_A), listItem(ID_B, { folderId: "f-2" })], total: 2 }),
+      getVideo: async (id) => detail(id, { folderId: "f-2" }),
+      getFolderOrder: async (id) => id === "f-1" ? oldOrder.promise : { videos: [ID_B], revision: 4 },
+      listMoveUndos: () => moveUndos.promise,
+    }));
+    const refresh = store.refresh(null);
+    await flush();
+    await store.openVideo(ID_B);
+    await flush();
+    expect(store.folderOrderFolderId).toBe("f-2");
+
+    oldOrder.resolve({ videos: [ID_A], revision: 2 });
+    moveUndos.resolve([undo("u-live")]);
+    await refresh;
+    expect(store.folderOrderFolderId).toBe("f-2");
+    expect(store.folderOrder).toEqual([ID_B]);
+    expect(store.folderOrderRevision).toBe(4);
+    expect(store.canReorder).toBe(true);
+    expect(store.activeMoveUndos.map((entry) => entry.id)).toEqual(["u-live"]);
+  });
+
+  it("applies the folder order while move undo controls are still loading", async () => {
+    const moveUndos = deferred<MoveUndoInfo[]>();
+    const store = useLibraryStore();
+    store.setClient(clientDouble({
+      listFolders: async (archived) => ({ folders: archived ? [] : [folder("f-1")] }),
+      listAllVideos: async () => ({ videos: [listItem(ID_A), listItem(ID_B)], total: 2 }),
+      getFolderOrder: async () => ({ videos: [ID_B, ID_A], revision: 2 }),
+      listMoveUndos: () => moveUndos.promise,
+    }));
+    const refresh = store.refresh(null);
+    await flush();
+    const visibleIds = store.visibleVideos.map((video) => video.id);
+    moveUndos.resolve([]);
+    await refresh;
+    expect(visibleIds).toEqual([ID_B, ID_A]);
+  });
+
   it("batch-selects and bulk-moves with the legacy notice (app.ts:1629-1644)", async () => {
     const moves: Array<{ ids: string[]; folderId: string }> = [];
     const store = useLibraryStore();
@@ -591,6 +681,35 @@ describe("stores/library — hash + open races (L06/L07) and L09 guards", () => 
     expect(store.currentFolderId).toBe("f-arch");
     expect(store.currentVideo?.id).toBe(ID_C);
     expect(window.location.hash).toBe(videoLocationHash(ID_C));
+  });
+
+  it("loads the new archived folder if the deep link changes during startup", async () => {
+    window.history.replaceState(null, "", videoLocationHash(ID_A));
+    const firstDetail = deferred<VideoDetailInfo>();
+    const archivedVideo = detail(ID_C, { folderId: "f-arch", folderArchived: true });
+    const getVideo = vi.fn(async (id: string) => id === ID_A ? firstDetail.promise : archivedVideo);
+    const listAllVideos = vi.fn<WorkspaceLibraryClient["listAllVideos"]>(async (query) => query.archived
+      ? { videos: [archivedVideo], total: 1 }
+      : { videos: [listItem(ID_A)], total: 1 });
+    const store = useLibraryStore();
+    store.setClient(clientDouble({
+      getVideo,
+      listAllVideos,
+      listFolders: async (archived) => ({ folders: archived ? [folder("f-arch", { archived })] : [folder("f-1")] }),
+    }));
+    const startup = store.bootstrap();
+    window.history.replaceState(null, "", videoLocationHash(ID_C));
+    store.handleHashChange();
+    await flush();
+    firstDetail.resolve(detail(ID_A));
+    await startup;
+
+    expect(getVideo.mock.calls.map(([id]) => id)).toEqual([ID_A, ID_C]);
+    expect(listAllVideos).toHaveBeenCalledTimes(1);
+    expect(listAllVideos.mock.calls[0][0].archived).toBe(true);
+    expect(store.currentFolderId).toBe("f-arch");
+    expect(store.visibleVideos.map((video) => video.id)).toEqual([ID_C]);
+    expect(store.currentVideo?.id).toBe(ID_C);
   });
 
   it("keeps encoded/foreign hashes out and reports a missing target quietly (L06)", async () => {

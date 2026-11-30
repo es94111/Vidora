@@ -19,8 +19,12 @@ export type SessionStatus = "idle" | "loading" | "ready" | "error";
 export const useSessionStore = defineStore("session", () => {
   const info: Ref<SessionInfo | null> = ref(null);
   const capabilities: Ref<AppConfigInfo | null> = ref(null);
+  const loadingCapabilities = ref(false);
+  const capabilitiesPending = computed(() => loadingCapabilities.value);
   const status: Ref<SessionStatus> = ref("idle");
   const error: Ref<ApiError | null> = ref(null);
+  let request: AbortController | null = null;
+  let capabilitiesRequest: Promise<void> | null = null;
 
   const isAuthenticated = computed(() => info.value?.authenticated === true);
   const isAdmin = computed(() => info.value?.adminRole === true);
@@ -32,23 +36,44 @@ export const useSessionStore = defineStore("session", () => {
       : session.email ?? session.displayName ?? "";
   });
 
-  async function load(client: WorkspaceClient = createWorkspaceClient()): Promise<void> {
+  async function loadCapabilities(client: WorkspaceClient, signal: AbortSignal): Promise<void> {
+    loadingCapabilities.value = true;
+    try {
+      const config = await client.getConfig(signal);
+      if (!signal.aborted) capabilities.value = config;
+    } catch {
+      // The session response remains the verdict if auxiliary config fails.
+      if (!signal.aborted) capabilities.value = null;
+    } finally {
+      if (!signal.aborted) loadingCapabilities.value = false;
+    }
+  }
+
+  async function whenCapabilitiesReady(): Promise<void> {
+    await capabilitiesRequest;
+  }
+
+  async function load(
+    client: WorkspaceClient = createWorkspaceClient(),
+    { waitForCapabilities = true } = {},
+  ): Promise<void> {
+    clear();
+    request = new AbortController();
+    const { signal } = request;
     status.value = "loading";
-    error.value = null;
     try {
       // The session reply is the verdict (A01/history.ts:41-52 gates only on
       // /api/session): 401 flows through the workspace client's login handling.
-      const session = await client.getSession();
+      const session = await client.getSession(signal);
+      if (signal.aborted) return;
       info.value = session;
-      try {
-        capabilities.value = await client.getConfig();
-      } catch {
-        // Capability config is auxiliary (legacy history never loads it); a
-        // broken config endpoint must not look like an authentication failure.
-        capabilities.value = null;
+      if (waitForCapabilities || session.authenticated) {
+        capabilitiesRequest = loadCapabilities(client, signal);
+        if (waitForCapabilities) await capabilitiesRequest;
       }
-      status.value = "ready";
+      if (!signal.aborted) status.value = "ready";
     } catch (cause) {
+      if (signal.aborted) return;
       clear();
       error.value = isApiError(cause) ? cause : null;
       status.value = "error";
@@ -56,8 +81,12 @@ export const useSessionStore = defineStore("session", () => {
   }
 
   function clear(): void {
+    request?.abort();
+    request = null;
+    capabilitiesRequest = null;
     info.value = null;
     capabilities.value = null;
+    loadingCapabilities.value = false;
     error.value = null;
     status.value = "idle";
   }
@@ -70,12 +99,14 @@ export const useSessionStore = defineStore("session", () => {
   return {
     info,
     capabilities,
+    capabilitiesPending,
     status,
     error,
     isAuthenticated,
     isAdmin,
     accountLabel,
     load,
+    whenCapabilitiesReady,
     clear,
     markUnauthorized,
   };

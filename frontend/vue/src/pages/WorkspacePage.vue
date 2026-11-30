@@ -6,9 +6,9 @@
  * window-level listeners. The skeleton lives in features/workspace/
  * WorkspaceShell.vue and all data in stores/library.ts.
  *
- * Boot order is the legacy bootstrap verbatim (app.ts:6784-6830): session →
- * config (via the session store) → `#video=` deep link → saved
- * `vidora:library-selection` → plain refresh. Unauthenticated/guest handling
+ * After session verification, the player/library can load in parallel with
+ * feature configuration. `#video=` takes precedence over saved selection.
+ * Unauthenticated/guest handling
  * is Go's contract (1.4.2): this page only presents the legacy gate copy, it
  * never re-implements authorization. `hashchange` reselects like
  * app.ts:6776-6780 (no router exists or may rewrite the hash — X08/L06), and
@@ -58,6 +58,7 @@ const bootState = ref<BootState>("loading");
 const gateMessage = ref("請使用 Google 帳號登入；新帳號依站台註冊政策加入。");
 
 function onHashChange(): void {
+  if (bootState.value !== "ready") return;
   confirmation.settle(false);
   library.handleHashChange();
 }
@@ -83,12 +84,6 @@ function onBeforeUnload(event: BeforeUnloadEvent): void {
   if (!library.guardActive()) return;
   event.preventDefault();
   event.returnValue = "";
-}
-
-function isTypingTarget(target: EventTarget | null): boolean {
-  return target instanceof HTMLElement
-    && (target.isContentEditable
-      || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
 }
 
 /**
@@ -118,19 +113,11 @@ async function collectPositions(): Promise<ResumePosition[]> {
   }];
 }
 
-function onKeydown(event: KeyboardEvent): void {
-  // app.ts:5945 — "/" jumps to the library search outside any text field (G20).
-  if (event.key !== "/" || event.isComposing || isTypingTarget(event.target)) return;
-  event.preventDefault();
-  const search = document.getElementById("librarySearch");
-  if (search instanceof HTMLInputElement) search.focus();
-}
-
 onMounted(async () => {
   window.addEventListener("hashchange", onHashChange);
   window.addEventListener("beforeunload", onBeforeUnload);
-  document.addEventListener("keydown", onKeydown);
-  await session.load();
+  await session.load(undefined, { waitForCapabilities: false });
+  if (session.status === "idle") return; // the page unmounted during the request
   if (session.status === "error") {
     // app.ts:6828-6832 — connection failure keeps the gate readable.
     bootState.value = "offline";
@@ -155,11 +142,11 @@ onMounted(async () => {
 });
 
 onBeforeUnmount(() => {
+  session.clear();
   confirmation.settle(false);
   library.setConfirm(null);
   window.removeEventListener("hashchange", onHashChange);
   window.removeEventListener("beforeunload", onBeforeUnload);
-  document.removeEventListener("keydown", onKeydown);
 });
 </script>
 
@@ -185,7 +172,7 @@ onBeforeUnmount(() => {
       </div>
     </section>
 
-    <WorkspaceShell :hidden="bootState !== 'ready'" :update-notice="playerUpdateNotice" :after-logout="reloadAfterLogout" />
+    <WorkspaceShell v-if="bootState === 'ready'" :update-notice="playerUpdateNotice" :after-logout="reloadAfterLogout" />
     <WorkspaceConfirmDialog :controller="confirmation" />
     <BaseToast />
     <UpdateNoticeBanner :collect-positions="collectPositions" :service="updates" />

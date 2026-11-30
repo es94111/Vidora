@@ -798,6 +798,78 @@ func TestVueShellAndAssetCacheContractR03(t *testing.T) {
 	}
 }
 
+func TestOnlyPublishedHashedVueAssetsAreImmutable(t *testing.T) {
+	fixture := newFrontendFixture(t)
+	const asset = "vue/assets/home-Bp9L_q8Z.css"
+	const shellOnly = "vue/assets/runtime-settings.js"
+	const orphan = "vue/assets/orphan-Bp9L_q8Z.js"
+	const legacy = "legacy-Bp9L_q8Z.js"
+	shell := filepath.Join(fixture.root, "vue", "pages", "home.html")
+	body, err := os.ReadFile(shell)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := os.ReadFile(filepath.Join(fixture.root, filepath.FromSlash(vueManifestRel)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFixture(t, fixture.root, map[string]string{
+		"vue/pages/home.html": strings.Replace(strings.ReplaceAll(string(body), "vue/assets/home-c55.css", asset), "</body>",
+			`<script src="/static/`+shellOnly+`"></script></body>`, 1),
+		vueManifestRel: strings.ReplaceAll(string(manifest), "assets/home-c55.css", strings.TrimPrefix(asset, "vue/")),
+		asset:          strings.Repeat("body{color:red}\n", 80),
+		shellOnly:      "window.runtimeSettings = {};",
+		orphan:         "export const old = 1;",
+		legacy:         "console.log('legacy');",
+	}, false)
+	server := fixture.server("home")
+	const immutable = "public, max-age=31536000, immutable"
+	for _, tc := range []struct{ method, path, cache string }{
+		{http.MethodGet, "/", "no-store"},
+		{http.MethodGet, "/api/app-version", "no-store"},
+		{http.MethodGet, "/static/" + asset, immutable},
+		{http.MethodHead, "/static/" + asset, immutable},
+		{http.MethodGet, "/static/" + shellOnly, "no-cache"},
+		{http.MethodGet, "/static/" + orphan, "no-cache"},
+		{http.MethodGet, "/static/" + legacy, "no-cache"},
+	} {
+		rec := call(t, server, tc.method, tc.path, nil)
+		if got := rec.Header().Get("Cache-Control"); rec.Code != http.StatusOK || got != tc.cache {
+			t.Errorf("%s %s = %d, Cache-Control %q; want 200 and %q", tc.method, tc.path, rec.Code, got, tc.cache)
+		}
+	}
+	gzip := assetRequest(t, server, "/static/"+asset, map[string]string{"Accept-Encoding": "gzip"})
+	vary, etag := gzip.Header().Get("Vary"), gzip.Header().Get("ETag")
+	if gzip.Header().Get("Content-Encoding") != "gzip" || !strings.Contains(vary, "Accept-Encoding") || etag == "" {
+		t.Fatalf("gzip asset headers: %v", gzip.Header())
+	}
+	validated := assetRequest(t, server, "/static/"+asset, map[string]string{
+		"Accept-Encoding": "gzip", "If-None-Match": etag,
+	})
+	if validated.Code != http.StatusNotModified || validated.Header().Get("Cache-Control") != immutable {
+		t.Fatalf("conditional gzip response = %d %v", validated.Code, validated.Header())
+	}
+}
+
+func TestVueAuthPreloadsOnlyReadBootstrapEndpoints(t *testing.T) {
+	fixture := newFrontendFixture(t)
+	server := fixture.server("login,share,share-login")
+	for _, tc := range []struct{ path, link string }{
+		{"/login", `</api/auth/config>; rel=preload; as=fetch; crossorigin=anonymous`},
+		{"/s/" + fixture.token + "/login", `</api/auth/config>; rel=preload; as=fetch; crossorigin=anonymous`},
+		{"/s/" + fixture.token + "/", `<./info>; rel=preload; as=fetch; crossorigin=anonymous`},
+		{"/static/share.html", ""},
+		{"/static/share-login.html", ""},
+		{"/s/" + fixture.token + "/info", ""},
+		{"/api/auth/config", ""},
+	} {
+		r := call(t, server, http.MethodGet, tc.path, nil)
+		if r.Code != http.StatusOK || r.Header().Get("Cache-Control") != "no-store" || r.Header().Get("Link") != tc.link {
+			t.Errorf("%s = %d, Cache-Control %q, Link %q", tc.path, r.Code, r.Header().Get("Cache-Control"), r.Header().Get("Link"))
+		}
+	}
+}
+
 // ---------------------------------------------------------------------------
 // R04：固定 version／commit 只變 lazy chunk → revision 改變
 // ---------------------------------------------------------------------------

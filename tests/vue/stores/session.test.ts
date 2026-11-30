@@ -81,6 +81,22 @@ describe("stores/session", () => {
     expect(store.error?.kind).toBe("http");
   });
 
+  it("discards background capabilities if the session is cleared in flight", async () => {
+    const store = useSessionStore();
+    let finish: (value: AppConfigInfo) => void = () => undefined;
+    const pending = new Promise<AppConfigInfo>((resolve) => { finish = resolve; });
+    await store.load(clientDouble({ getConfig: () => pending }), { waitForCapabilities: false });
+    expect(store.status).toBe("ready");
+    expect(store.capabilitiesPending).toBe(true);
+
+    store.clear();
+    finish(CONFIG);
+    await pending;
+    expect(store.status).toBe("idle");
+    expect(store.capabilitiesPending).toBe(false);
+    expect(store.capabilities).toBeNull();
+  });
+
   it("never infers member state from share authorization (5.2)", () => {
     const store = useSessionStore();
     // No share-facing action exists on this store at all; an untouched store is

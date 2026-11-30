@@ -144,8 +144,9 @@ describe("Q01/V03 — the viewer Ask panel DOM", () => {
     const wrapper = mount(SharePage, { attachTo: document.body, global: { stubs: { teleport: true } } });
     wrappers.push(wrapper);
     await settle();
+    expect(wrapper.findComponent(ShareAskPanel).exists()).toBe(false);
     await wrapper.get('[data-testid="share-tool-ask"]').trigger("click");
-    await flushPromises();
+    await vi.waitFor(() => expect(wrapper.findComponent(ShareAskPanel).exists()).toBe(true));
     return {
       wrapper,
       asks: () => REQUESTS.filter((entry) => entry.path === "/s/tok-test/ai" && entry.method === "POST").length,

@@ -116,7 +116,8 @@ func TestStaticAssetGzipNegotiation(t *testing.T) {
 		t.Fatalf("identity body = %q", plain.Body.String())
 	}
 	// Each representation must carry its own validator.
-	if plain.Header().Get("ETag") == gzipETag {
+	plainETag := plain.Header().Get("ETag")
+	if plainETag == gzipETag {
 		t.Fatal("gzip and identity representations share one ETag")
 	}
 
@@ -127,6 +128,18 @@ func TestStaticAssetGzipNegotiation(t *testing.T) {
 	})
 	if revalidate.Code != http.StatusNotModified {
 		t.Fatalf("revalidation status = %d", revalidate.Code)
+	}
+	for _, tc := range []struct{ encoding, otherETag string }{
+		{"gzip", plainETag},
+		{"identity", gzipETag},
+	} {
+		changedEncoding := assetRequest(t, server, "/static/app.css", map[string]string{
+			"Accept-Encoding": tc.encoding,
+			"If-None-Match":   tc.otherETag,
+		})
+		if changedEncoding.Code != http.StatusOK || changedEncoding.Body.Len() == 0 {
+			t.Errorf("%s request with the other ETag = %d, want 200 with a body", tc.encoding, changedEncoding.Code)
+		}
 	}
 
 	rejected := assetRequest(t, server, "/static/app.css", map[string]string{"Accept-Encoding": "gzip;q=0"})

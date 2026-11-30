@@ -94,7 +94,7 @@ export function createLoginFlow(options: LoginFlowOptions): LoginFlow {
   const cooldownRemaining = ref(0);
   const errorText = ref("");
   const errorVisible = ref(false);
-  const formAction = ref(endpoint);
+  const formAction = ref(options.requireShare ? "" : endpoint);
   const shareBackHref = ref("./");
   const invalidShare = options.requireShare && !shareBase;
 

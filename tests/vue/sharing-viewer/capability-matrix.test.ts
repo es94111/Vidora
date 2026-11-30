@@ -159,8 +159,7 @@ describe("S08 capability matrix — only published capabilities render", () => {
 
     // Opening the Ask dock shows the quota line and the four generic starters.
     await wrapper.get('[data-testid="share-tool-ask"]').trigger("click");
-    await flushPromises();
-    expect(wrapper.find('[data-testid="share-ask-panel"]').isVisible()).toBe(true);
+    await vi.waitFor(() => expect(wrapper.find('[data-testid="share-ask-panel"]').isVisible()).toBe(true));
     expect(wrapper.get('[data-testid="share-ask-quota"]').text()).toContain("匿名提問剩餘 3 次");
     expect(wrapper.findAll('[data-testid="share-ask-suggestion"]')).toHaveLength(4);
   });
@@ -172,9 +171,7 @@ describe("S08 capability matrix — only published capabilities render", () => {
     expect(wrapper.find('[data-testid="share-tool-ask"]').exists()).toBe(false);
     expect(wrapper.find('[data-testid="share-tool-reading"]').exists()).toBe(false);
     expect(wrapper.find('[data-testid="share-dock"]').isVisible()).toBe(false);
-    // The panels stay mounted like the legacy dock (hidden toggles) — what the
-    // capability gates is their visibility, never a late-initialized fetch.
-    expect(wrapper.find('[data-testid="share-ask-panel"]').isVisible()).toBe(false);
+    expect(wrapper.find('[data-testid="share-ask-panel"]').exists()).toBe(false);
     expect(wrapper.find('[data-testid="share-chapters-panel"]').isVisible()).toBe(false);
     expect(wrapper.find('[data-testid="share-caption-settings"]').isVisible()).toBe(false);
     expect(wrapper.find('[data-testid="share-caption-bar"]').exists()).toBe(false);
@@ -196,8 +193,7 @@ describe("S08 capability matrix — only published capabilities render", () => {
     expect(wrapper.find('[data-testid="share-tool-reading"]').exists()).toBe(true);
     await wrapper.get('[data-testid="share-more-actions"]').trigger("click");
     await wrapper.get('[data-testid="share-tool-reading"]').trigger("click");
-    await flushPromises();
-    expect(wrapper.find('[data-testid="share-reading-panel"]').isVisible()).toBe(true);
+    await vi.waitFor(() => expect(wrapper.find('[data-testid="share-reading-panel"]').isVisible()).toBe(true));
     expect(wrapper.find('[data-testid="share-reading-body"]').text()).toContain("重點整理");
     // Read-only: no generate/edit control exists in the viewer panel.
     expect(wrapper.text()).not.toContain("生成摘要");
@@ -210,7 +206,7 @@ describe("S08 capability matrix — only published capabilities render", () => {
     await more.trigger("click");
     const menu = wrapper.get('[data-testid="share-actions-menu"]');
     expect(menu.findAll("h2").map((heading) => heading.text())).toEqual(["頁面顯示"]);
-    expect(menu.get(".timezone-toggle").isVisible()).toBe(true);
+    await vi.waitFor(() => expect(menu.find(".timezone-toggle").isVisible()).toBe(true));
     await menu.get(".theme-toggle").trigger("keydown", { key: "Escape" });
     expect(menu.isVisible()).toBe(false);
     expect(document.activeElement).toBe(more.element);
@@ -226,6 +222,7 @@ describe("S08 capability matrix — only published capabilities render", () => {
     vi.spyOn(player.element, "videoWidth", "get").mockReturnValue(320);
     vi.spyOn(player.element, "videoHeight", "get").mockReturnValue(180);
     await wrapper.get('[data-testid="share-tool-ask"]').trigger("click");
+    await vi.waitFor(() => expect(wrapper.find('[data-testid="share-ask-capture"]').exists()).toBe(true));
     const capture = wrapper.get<HTMLButtonElement>('[data-testid="share-ask-capture"]');
     expect(capture.element.disabled).toBe(true);
 

@@ -212,7 +212,7 @@ export const useAskStore = defineStore("ask", () => {
   const snapshot: Ref<AskFrameSnapshot | null> = ref(null);
   const fixedTimeMs: Ref<number | null> = ref(null);
   const fixedTimeVideoId = ref("");
-  const includeFrame = ref(false);
+  const includeFrameChoice = ref<boolean | null>(null);
   const webSearch = ref(false);
   /** timeupdate mirror for the badge; capture reads the player directly. */
   const playheadMs = ref(0);
@@ -317,6 +317,12 @@ export const useAskStore = defineStore("ask", () => {
     Boolean(session.capabilities?.visionAvailable));
   const frameControlDisabled: ComputedRef<boolean> = computed(() =>
     !visionAvailable.value || !videoHasMedia.value);
+  // Configuration can arrive after the video. An explicit choice lasts until
+  // the next video opens.
+  const includeFrame = computed({
+    get: () => includeFrameChoice.value ?? !frameControlDisabled.value,
+    set: (value: boolean) => { includeFrameChoice.value = value; },
+  });
   /** app.ts:2109 `web_search_available ?? google_search_available` (both keys
    * ship together from /api/config, so the decoded form reads as OR). */
   const webSearchAvailable: ComputedRef<boolean> = computed(() =>
@@ -665,7 +671,7 @@ export const useAskStore = defineStore("ask", () => {
     promptDraft.value = "";
     compose.value = "";
     // app.ts:2121 — the auto-frame toggle re-arms per video from capability.
-    includeFrame.value = visionAvailable.value && videoHasMedia.value;
+    includeFrameChoice.value = null;
   }
 
   function detach(): void {
@@ -691,7 +697,7 @@ export const useAskStore = defineStore("ask", () => {
     videoId.value = "";
     durationMs.value = 0;
     videoHasMedia.value = false;
-    includeFrame.value = false;
+    includeFrameChoice.value = null;
     webSearch.value = false;
   }
 

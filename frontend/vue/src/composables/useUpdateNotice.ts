@@ -285,6 +285,9 @@ export function createUpdateNoticeService(deps: UpdateNoticeDeps = {}): UpdateNo
     resumeOutageClock();
     void checkNow();
   };
+  const onPageShow = (event?: PageTransitionEvent): void => {
+    if (event?.persisted) onOnline();
+  };
   const onVisibility = (): void => {
     if (documentRef?.hidden !== true) {
       resumeOutageClock();
@@ -297,7 +300,7 @@ export function createUpdateNoticeService(deps: UpdateNoticeDeps = {}): UpdateNo
   };
 
   events?.addEventListener("online", onOnline);
-  events?.addEventListener("pageshow", onOnline);
+  events?.addEventListener("pageshow", onPageShow);
   events?.addEventListener("visibilitychange", onVisibility);
   events?.addEventListener("pagehide", onPageHide);
 
@@ -306,7 +309,7 @@ export function createUpdateNoticeService(deps: UpdateNoticeDeps = {}): UpdateNo
     clearTimeout(timer);
     clearTimeout(retractTimer);
     events?.removeEventListener("online", onOnline);
-    events?.removeEventListener("pageshow", onOnline);
+    events?.removeEventListener("pageshow", onPageShow);
     events?.removeEventListener("visibilitychange", onVisibility);
     events?.removeEventListener("pagehide", onPageHide);
   };
