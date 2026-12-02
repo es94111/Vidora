@@ -76,6 +76,7 @@ def services(project, *, prepare_data=False):
 
 
 app, updater = services(config("compose.yaml"), prepare_data=True)
+check(updater.get("scale", 1) == 1, "default must start one updater")
 check(re.fullmatch(r"es94111/vidora:v\d+\.\d+\.\d+", app["image"]), "default boot image must be a release tag")
 check(updater["environment"]["VIDORA_UPDATE_IMAGE"] == "es94111/vidora:latest", "default update channel")
 check(app["image"] != updater["environment"]["VIDORA_UPDATE_IMAGE"], "boot image and update tag must be separate")
@@ -106,6 +107,15 @@ check(mounts(app)["/data"]["source"] == str(root / "vidora-data-check"), "custom
 check(updater["environment"]["VIDORA_UPDATE_IMAGE"] == f"{mirror}:stable", "explicit update tag")
 check(app["environment"]["VIDORA_UPDATER_TOKEN"] == updater["environment"]["VIDORA_UPDATER_TOKEN"] == "",
       "default Compose must ignore a legacy environment token")
+
+no_updater = config("compose.yaml", "compose.manual-updates.yaml")
+check(no_updater["services"]["updater"].get("scale") == 0, "explicit opt-out must run no updater")
+manual_app = no_updater["services"]["vidora"]
+check(manual_app["environment"]["VIDORA_UPDATER_URL"] == "", "explicit opt-out must disable web updates")
+check(manual_app["environment"]["VIDORA_UPDATER_TOKEN_FILE"] == "", "manual updates need no updater credential")
+check("/var/run/docker.sock" not in mounts(manual_app), "manual updates must not expose the Docker socket")
+check(mounts(manual_app)["/data"] == mounts(no_updater["services"]["prepare-data"])["/data"],
+      "manual updates must preserve the data directory")
 
 legacy_token = "0123456789abcdef0123456789abcdef"
 legacy_image = "es94111/vidora:legacy-test"

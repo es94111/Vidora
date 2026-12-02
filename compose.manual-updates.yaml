@@ -1,0 +1,8 @@
+# Overlay for official Compose projects that only update from the host.
+services:
+  vidora:
+    environment:
+      VIDORA_UPDATER_URL: ""
+      VIDORA_UPDATER_TOKEN_FILE: ""
+  updater:
+    scale: 0

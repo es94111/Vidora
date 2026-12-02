@@ -1,9 +1,35 @@
-.git
+**/.git
 .github
-.env
-.DS_Store
+**/.DS_Store
 data
 **/node_modules
+
+# Local configuration and credentials are never part of the build context.
+**/.env
+**/.env.*
+**/*.env
+**/.envrc
+**/.npmrc
+**/.netrc
+**/.aws
+**/.ssh
+**/*.pem
+**/*.key
+**/*.p8
+**/*.p12
+**/*.pfx
+
+# Local editor state, logs and test output.
+**/.vscode
+**/.idea
+**/*.log
+**/logs
+**/coverage
+**/*.out
+**/*.test
+**/test-results
+**/playwright-report
+
 # Build outputs never travel into the image: the frontend stage compiles both
 # bundles (legacy tsc + Vite publish) in a clean context.
 **/.build
