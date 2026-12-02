@@ -444,11 +444,11 @@ node tests/frontend/markup-contract.ts    # 只跑靜態頁面與文案契約
 | --- | --- | --- |
 | `.github/workflows/ci.yml` | 對 `main` 的 Pull Request、推送與手動執行 | Go 格式、`vet`、建置、測試、指定套件的競態檢查與 PostgreSQL 整合測試。前端檢查包含 legacy、Node、Vue 與建置工具的型別檢查、ESLint、Vitest、禁止明示 `any`、建置及 18 項 harness，另以 Redocly 驗證 OpenAPI 規格。 |
 | `.github/workflows/security.yml` | Pull Request、對 `main` 的推送、每週排程與手動執行 | `govulncheck`、`npm audit --audit-level=moderate`、對完整 Git 歷史執行 Gitleaks、Semgrep `p/golang` 和 GitHub Actions 的 zizmor 檢查。 |
-| `.github/workflows/container-security.yml` | Dockerfile、Go、前端、靜態資產、建置指令碼或掃描設定異動時的 Pull Request／`main` 推送，以及每週排程與手動執行 | 拉取最新基底映像，重建執行階段，再以 Trivy 檢查 `linux/amd64` 映像。 |
+| `.github/workflows/container-security.yml` | Dockerfile、Go、前端、靜態資產、Python 鎖檔、建置指令碼或掃描設定異動時的 Pull Request／`main` 推送，以及每週排程與手動執行 | 使用固定的基底 digest 重建執行階段，在 AMD64、ARM64 各執行容器測試與 Trivy 掃描。兩個架構都通過才會通過 `Build and scan image` 檢查。 |
 
 Go／npm 依賴與容器 CI 的掃描報告會寫入工作流程摘要，並上傳成品保留 30 天。Semgrep 另提供 SARIF 成品，zizmor 將結果標註在工作流程中。符合設定門檻的發現（npm 為 moderate 以上，Trivy 為 HIGH/CRITICAL，Semgrep 為 ERROR）會使工作失敗，因此必要的檢查會阻擋有弱點的變更。
 
-Dependabot 設定於 `.github/dependabot.yml`，每週分組更新 Go modules、前端 npm 套件、GitHub Actions 與 Docker 基礎映像檔。儲存庫已啟用 Dependabot 警示與自動安全性修正，因此一旦發佈安全公告就會提出安全性更新；請在 CI 與安全性檢查通過後合併。
+Dependabot 設定於 `.github/dependabot.yml`，每週分組更新 Go modules、前端 npm 套件、GitHub Actions、Docker 基底映像與 yt-dlp 的 Python 套件。儲存庫已啟用 Dependabot 警示與自動安全性修正，因此一旦發佈安全公告就會提出安全性更新；請在 CI 與安全性檢查通過後合併。
 
 私人儲存庫的 GitHub 原生程式碼掃描與相依性審查需要 GitHub Code Security，原生機密掃描則使用 GitHub Secret Protection。上述工作流程可獨立執行。Gitleaks Action 對個人帳號免費，組織需要免費的 `GITLEAKS_LICENSE` 機密。
 
@@ -463,6 +463,7 @@ go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
 uvx semgrep==1.187.0 scan --config p/golang --severity ERROR --error --metrics=off
 gitleaks git --redact=100 --config .gitleaks.toml
 docker buildx build --load --pull --no-cache-filter runtime -t vidora:scan .
+sh scripts/check-container.sh vidora:scan
 trivy image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 \
   --ignorefile .trivyignore.yaml vidora:scan
 ```
@@ -518,7 +519,7 @@ gh workflow run docker-publish.yml --ref main -f release_tag=v1.33.0
 
 ## 以 Docker 執行
 
-首次部署請從 `.env.example` 建立 `.env`，設定資料庫、HTTPS 代理與登入。執行 `docker compose up -d`、`./deploy.sh` 或 `./deploy.ps1` 都會啟動 Vidora 與更新器，並套用部署目錄下的 Compose 覆寫設定。官方範本會先準備部署目錄下的空 `./data`。若目錄已存放資料，會保留原目錄權限。部署後請從設定好的 HTTPS 網址存取。
+首次部署請從 `.env.example` 建立 `.env`，設定資料庫、HTTPS 代理與登入。預設執行 `docker compose up -d`、`./deploy.sh` 或 `./deploy.ps1` 都會啟動 Vidora 與更新器，並套用部署目錄下的 Compose 覆寫設定。官方範本會先準備部署目錄下的空 `./data`。若目錄已存放資料，會保留原目錄權限。部署後請從設定好的 HTTPS 網址存取。
 
 使用官方範本的自訂主機資料路徑時，在 `.env` 設定 `VIDORA_HOST_DATA_DIR`。主站和 `prepare-data` 會共用這個路徑。若透過 Compose 覆寫掛載類型，例如改用具名磁碟區，請讓兩個服務掛載同一個資料來源到 `/data`。自訂容器名稱請透過 `VIDORA_CONTAINER_NAME` 設定，更新器會更新同一個 Compose 專案的 Vidora 主站。
 
@@ -535,7 +536,7 @@ docker run --name vidora --env-file .env -e VIDORA_HOST=0.0.0.0 -e VIDORA_DATA_D
   -p 127.0.0.1:8000:8000 -v vidora-data:/data vidora:latest
 ```
 
-請透過 `VIDORA_PUBLIC_ORIGIN=https://你的主機` 的 HTTPS 代理網址存取，不要改成公開的 `-p 8000:8000`。容器內監聽 `0.0.0.0`，即使主機只發佈至回送位址，仍必須設定 `VIDORA_PUBLIC_ORIGIN` 與精確的 `VIDORA_TRUSTED_PROXIES`（應用程式實際看到的代理 peer IP／CIDR；若 peer 直接是 Cloudflare 邊緣，則改設 `VIDORA_TRUST_CLOUDFLARE_IPS=1`，見「選用：信任 Cloudflare 邊緣網段與 JA4」）；代理保留公開 Host 並覆寫 `X-Forwarded-Proto=https`，沒有不安全 LAN 例外。代理的讀取逾時（如 nginx 的 `proxy_read_timeout`）請設為至少 300 秒：Ask AI 與測試轉錄等單一請求最長等待 300 秒，被代理切斷會在介面顯示 HTTP 502／504。Google OAuth 不要求 Turnstile；未設定 Turnstile 時不啟用，若選擇啟用則需完整 site／secret key，也可用 `VIDORA_TURNSTILE_ENABLED=0` 在公開模式明確停用人機驗證。Docker healthcheck 僅使用容器內 `http://127.0.0.1:8000/healthz` 的直接回送靜態存活探針，不透過代理、也不代表登入／資料庫／AI 已就緒。`--env-file` 會傳入上述設定及資料庫金鑰；`.env` 不可放進資料磁碟區或備份。映像檔內含 FFmpeg、Deno 與靜態連結的 SQLCipher，支援兩種 Linux 架構。
+請透過 `VIDORA_PUBLIC_ORIGIN=https://你的主機` 的 HTTPS 代理網址存取，不要改成公開的 `-p 8000:8000`。容器內監聽 `0.0.0.0`，即使主機只發佈至回送位址，仍必須設定 `VIDORA_PUBLIC_ORIGIN` 與精確的 `VIDORA_TRUSTED_PROXIES`（應用程式實際看到的代理 peer IP／CIDR；若 peer 直接是 Cloudflare 邊緣，則改設 `VIDORA_TRUST_CLOUDFLARE_IPS=1`，見「選用：信任 Cloudflare 邊緣網段與 JA4」）；代理保留公開 Host 並覆寫 `X-Forwarded-Proto=https`，沒有不安全 LAN 例外。代理的讀取逾時（如 nginx 的 `proxy_read_timeout`）請設為至少 300 秒：Ask AI 與測試轉錄等單一請求最長等待 300 秒，被代理切斷會在介面顯示 HTTP 502／504。Google OAuth 不要求 Turnstile；未設定 Turnstile 時不啟用，若選擇啟用則需完整 site／secret key，也可用 `VIDORA_TURNSTILE_ENABLED=0` 在公開模式明確停用人機驗證。Docker healthcheck 直接請求容器內的 `http://127.0.0.1:8000/healthz`，不透過代理、也不代表登入／資料庫／AI 已就緒。`--env-file` 會傳入上述設定及資料庫金鑰；`.env` 不可放進資料磁碟區或備份。映像檔內含 FFmpeg、Deno 與靜態連結的 SQLCipher，支援兩種 Linux 架構。
 
 ### 容器日誌
 
@@ -550,7 +551,15 @@ Vidora 把伺服器日誌（含請求記錄、啟動與關閉訊息）寫到容�
 
 疑難排解：Container Manager 的「日誌」頁籤顯示的是容器 stdout；若頁籤空白，請確認（1）看的是 `vidora` 容器本體而非 `vidora-updater`；（2）容器正在執行且已過啟動期；（3）重新整理頁籤——它不會即時滾動；（4）Docker 的 logging driver 不是 `none`（`docker inspect --format '{{.HostConfig.LogConfig.Type}}' vidora` 應顯示 `json-file` 或 `local`；Compose 若設了 `logging: driver: none` 會吃掉所有容器輸出）。以 SSH 執行 `docker logs --tail 100 vidora` 可看到同一份輸出；`docker logs` 合併 stdout 與 stderr，是最終的確認方式。
 
-建置分成三個階段：Node 26 執行 `npm ci`、型別檢查與 `tsc` 產生前端產物；Go 階段以 `CGO_ENABLED=1` 與 `-tags 'sqlite_fts5 sqlite_json1'` 編譯 `vidora`、`vidora-archive`、`vidora-ciphercheck`、`vidora-updater` 與 `vidora-mcp`；執行階段保留這些執行檔、前端產物、FFmpeg、Deno，以及 yt-dlp 專用的 Python 虛擬環境（`yt-dlp` 本身仍需 Python，見「明碼資料的停機轉換」）。虛擬環境裝好 yt-dlp 後會移除 `pip` 與 `setuptools`：執行階段用不到它們，而 pip 內附的 `msgpack`、`urllib3` 與 `setuptools` 版本帶著未修補的 CVE，留著只會讓映像掃描永遠失敗；需要 `pip` 時請在該層之前使用。SQLCipher 由 CGO 靜態連結進執行檔，執行階段不需要額外的 libsqlcipher；建置時以隨機測試金鑰執行 `vidora-ciphercheck selfcheck`，確認 FTS5、JSON1、WAL 與明碼拒絕。容器以非 root 使用者 `vidora` 執行、資料目錄為 `/data`、連接埠 8000，healthcheck 以映像內的 Deno 執行 `fetch('http://127.0.0.1:8000/healthz')`（Deno 仍需保留給 yt-dlp 使用）；`vidora-updater -healthcheck` 用於更新服務探測自己的 `/status`。
+Dockerfile 固定了 Deno、Node 26、Go 及 Debian Bookworm slim 的多架構索引 digest。Node 階段執行 `npm ci`、型別檢查和前端建置。Go 階段透過 CGO 靜態連結 SQLCipher，以 `-tags 'sqlite_fts5 sqlite_json1'` 編譯主程式與管理命令。執行階段包含 FFmpeg、Deno 和 yt-dlp，並以一次性測試金鑰驗證 SQLCipher 的 FTS5、JSON1、WAL 與明碼拒絕。容器以非 root 使用者 `vidora` 執行，持久資料存於 `/data`，靜態資源由 root 持有供主程式讀取。
+
+yt-dlp 與其執行期套件由 `docker/requirements.txt` 固定版本及 SHA-256。更新 `docker/requirements.in` 後，可從 repo 根目錄重新產生鎖檔。AMD64 和 ARM64 的 CI 都會驗證可安裝的 wheel。
+
+```sh
+uv pip compile --python-version 3.11 --python-platform x86_64-manylinux_2_28 \
+  --generate-hashes --only-binary :all: --no-strip-extras --upgrade \
+  --output-file docker/requirements.txt docker/requirements.in
+```
 
 多架構建置：
 
@@ -558,11 +567,13 @@ Vidora 把伺服器日誌（含請求記錄、啟動與關閉訊息）寫到容�
 docker buildx build --platform linux/amd64,linux/arm64 -t YOUR_DOCKERHUB_USERNAME/vidora:latest --push .
 ```
 
-`container-security.yml` 在 GitHub 代管 x64 runner 建置並掃描 `linux/amd64` 映像。發佈工作會分別建置兩種架構，Dockerfile 在各架構建置時都會執行 SQLCipher `selfcheck`。
+`container-security.yml` 使用 GitHub 代管的 AMD64 與 ARM64 runner，各自建置、執行容器測試並用 Trivy 掃描。發布流程在建立映像標籤之前，也會驗證兩種架構的發布 digest。
 
 ### 從網頁更新 Docker Compose
 
-官方 `compose.yaml` 內建網頁更新。從 **v1.105.0** 起，`docker compose up -d` 一起啟動主站和更新器，更新器會自行建立並保存通訊權杖。需要 Docker Engine 20.10 以上。
+官方 `compose.yaml` 內建網頁更新。從 **v1.105.0** 起，`docker compose up -d` 預設一起啟動主站和更新器，更新器會自行建立並保存通訊權杖。需要 Docker Engine 20.10 以上。
+
+只需手動更新的官方 Compose 專案可使用 [`compose.manual-updates.yaml`](compose.manual-updates.yaml)。把設定放入部署目錄的 `compose.override.yaml`，已有覆寫檔時請合併設定。等進行中的網頁更新結束，再執行 `docker compose up -d`。Compose 會停止並移除更新器容器，保留具名狀態卷與資料。要恢復網頁更新時，移除這份覆寫的設定並重新執行同一指令。
 
 - **新部署**沿用一般的 `.env`。範本使用固定發行映像啟動，管理後台預設檢查 `es94111/vidora:latest`。如需指定啟動映像，以 `VIDORA_DOCKER_IMAGE` 指定 v1.105.0 以上的固定標籤或 digest。自訂更新來源可用 `VIDORA_UPDATE_IMAGE` 指定同一儲存庫的可更新標籤。
 - **既有官方 Compose 專案**先備份資料，再於原部署目錄和原專案名稱套用新版 `compose.yaml` 並執行 `docker compose up -d`。保留原容器名稱、資料掛載、代理網路和 `.env` 裡的金鑰及登入設定。若 `.env` 有舊版映像的固定標籤，將其改為支援新版範本的固定發行映像。使用新版範本時，從 Compose 指令移除舊的 `-f compose.updates.yaml`。
