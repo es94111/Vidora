@@ -22,11 +22,66 @@ for package in python3-venv python3.11-venv python3-pip-whl python3-setuptools-w
 done
 python -c "from importlib.util import find_spec; assert find_spec('pip') is None and find_spec('setuptools') is None"
 yt-dlp --version
-deno --version
-ffmpeg -nostdin -loglevel error -f lavfi -i testsrc2=size=32x32:rate=2 \
-    -t 1 -c:v libx264 -threads 1 /tmp/vidora-smoke.mp4
-test "$(ffprobe -v error -select_streams v:0 -show_entries stream=codec_name \
-    -of csv=p=0 /tmp/vidora-smoke.mp4)" = h264
+qjs --version
+test ! -x /usr/local/bin/vidora-ciphercheck
+test -z "$(find /usr/lib -type f \( -path '*/dri/*' -o -name 'libLLVM-15.so*' -o -name 'libz3.so*' \) -print -quit)"
+
+scratch=$(mktemp -d)
+cat > "$scratch/isolation.js" <<'JS'
+if (["fetch", "loadScript", "std", "os"].some(name => name in globalThis))
+  throw new Error("unexpected host API");
+Promise.all([import("qjs:os"), import("qjs:std")].map(
+  result => result.then(() => false, () => true)
+)).then(results => console.log(results.every(result => result) ? "isolated" : "available"));
+JS
+test "$(qjs --script "$scratch/isolation.js")" = isolated
+python - <<'PY'
+import json
+from logging import getLogger
+
+from yt_dlp import YoutubeDL
+from yt_dlp.extractor.youtube import YoutubeIE
+from yt_dlp.extractor.youtube.jsc import provider
+from yt_dlp.extractor.youtube.jsc._builtin.quickjs import QuickJSJCP
+
+settings = {"js_runtimes": {"quickjs": {"path": "/usr/local/bin/qjs"}}, "cachedir": False}
+with YoutubeDL(settings, auto_init=False) as downloader:
+    solver = QuickJSJCP(YoutubeIE(downloader), getLogger("vidora-smoke"), {})
+    assert solver.is_available() and solver.runtime_info.name == "quickjs-ng"
+    player_url = "https://www.youtube.com/s/player/vidora-smoke/base.js"
+    requests = [
+        provider.JsChallengeRequest(provider.JsChallengeType.SIG, provider.SigChallengeInput(player_url, ["abc"])),
+        provider.JsChallengeRequest(provider.JsChallengeType.N, provider.NChallengeInput(player_url, ["abc"])),
+    ]
+    # Use both official EJS bundles and the provider's actual invocation with synthetic challenges.
+    fixture = '_result.sig = s => [...s].reverse().join(""); _result.n = s => s.slice(1) + s[0];'
+    answer = json.loads(solver._run_js_runtime(solver._construct_stdin(fixture, True, requests)))
+assert answer == {
+    "type": "result",
+    "responses": [{"type": "result", "data": {"abc": "cba"}}, {"type": "result", "data": {"abc": "bca"}}],
+}
+print("EJS_CHALLENGES_OK")
+PY
+
+ffmpeg -nostdin -loglevel error -f lavfi -i testsrc2=size=64x64:rate=4 \
+    -f lavfi -i sine=frequency=440:sample_rate=48000 -t 1 \
+    -c:v libvpx-vp9 -c:a libopus -threads 1 "$scratch/input.webm"
+ffmpeg -nostdin -loglevel error -i "$scratch/input.webm" \
+    -c:v libx264 -c:a aac -threads 1 "$scratch/playback.mp4"
+ffmpeg -nostdin -loglevel error -i "$scratch/playback.mp4" \
+    -vn -c:a libmp3lame "$scratch/audio.mp3"
+ffmpeg -nostdin -loglevel error -i "$scratch/playback.mp4" \
+    -vn -ar 16000 -ac 1 -c:a pcm_s16le "$scratch/transcription.wav"
+ffmpeg -nostdin -loglevel error -i "$scratch/playback.mp4" \
+    -frames:v 1 "$scratch/thumbnail.jpg"
+codec() {
+    ffprobe -v error -select_streams "$1" -show_entries stream=codec_name -of csv=p=0 "$2"
+}
+test "$(codec v:0 "$scratch/playback.mp4")" = h264
+test "$(codec a:0 "$scratch/playback.mp4")" = aac
+test "$(codec a:0 "$scratch/audio.mp3")" = mp3
+test "$(codec a:0 "$scratch/transcription.wav")" = pcm_s16le
+test "$(codec v:0 "$scratch/thumbnail.jpg")" = mjpeg
 CONTAINER
 
 # Exercise the exec-form healthcheck after the server initializes a fresh database.

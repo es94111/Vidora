@@ -84,6 +84,8 @@ docker inspect --format '{{.Config.Image}} {{index .Config.Labels "org.openconta
 
 ### 5. 確認資料庫完整性與版本
 
+下列指令使用當時的 `v1.46.0` 映像內附的工具。新版可從原始碼執行 `go run -tags 'sqlite_fts5 sqlite_json1' ./cmd/vidora-ciphercheck verify /data/vidora.sqlite3`，以當前版本的 schema 為準。
+
 ```sh
 VIDORA_DATABASE_KEY=... vidora-ciphercheck verify /data/vidora.sqlite3
 ```

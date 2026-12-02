@@ -1,0 +1,5 @@
+# Vidora uses FFmpeg's software codecs and filters. Omit Mesa's DRI drivers
+# and their LLVM/Z3 payloads while keeping Debian's FFmpeg packages and metadata.
+path-exclude=/usr/lib/*/dri/*
+path-exclude=/usr/lib/*/libLLVM-15.so*
+path-exclude=/usr/lib/*/libz3.so*
