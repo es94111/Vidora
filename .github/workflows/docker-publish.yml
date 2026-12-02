@@ -11,6 +11,10 @@ on:
         required: false
         type: string
         default: ""
+      publish_zstd:
+        description: "Also publish the zstd variant of the selected version tag"
+        type: boolean
+        default: false
 
   workflow_call:
     inputs:
@@ -20,6 +24,9 @@ on:
       expected_revision:
         required: true
         type: string
+      publish_zstd:
+        type: boolean
+        default: false
     secrets:
       DOCKERHUB_USERNAME:
         required: true
@@ -42,6 +49,7 @@ jobs:
       revision: ${{ steps.version.outputs.revision }}
       runtime_stage: ${{ steps.version.outputs.runtime_stage }}
       stale: ${{ steps.version.outputs.stale }}
+      publish_zstd: ${{ steps.version.outputs.publish_zstd }}
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -57,6 +65,7 @@ jobs:
           RELEASE_TAG: ${{ inputs.release_tag }}
           EXPECTED_REVISION: ${{ inputs.expected_revision }}
           PUBLISH_MAIN: ${{ github.ref == 'refs/heads/main' && inputs.release_tag == '' }}
+          PUBLISH_ZSTD: ${{ inputs.publish_zstd || (github.event_name == 'push' && github.ref_type == 'tag') }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
@@ -71,6 +80,10 @@ jobs:
           fi
           if [[ -n "$tag" && "$tag" != "v$version" ]]; then
             echo "::error::Release tag does not match the checked-out application version"
+            exit 1
+          fi
+          if [[ "$PUBLISH_ZSTD" == true && -z "$tag" ]]; then
+            echo "::error::A version tag is required to publish a zstd variant"
             exit 1
           fi
           revision="$(git rev-parse HEAD)"
@@ -92,6 +105,7 @@ jobs:
             printf 'version=%s\n' "$version"
             printf 'tag=%s\n' "$tag"
             printf 'revision=%s\n' "$revision"
+            printf 'publish_zstd=%s\n' "$PUBLISH_ZSTD"
           } >> "$GITHUB_OUTPUT"
 
   build:
@@ -178,6 +192,20 @@ jobs:
           mkdir -p "$RUNNER_TEMP/vidora-digests"
           printf '%s\n' "$DIGEST" > "$RUNNER_TEMP/vidora-digests/$ARCH"
 
+      - name: Smoke-test the pushed platform image
+        shell: bash
+        env:
+          IMAGE: ${{ secrets.DOCKERHUB_USERNAME }}/vidora
+          DIGEST: ${{ steps.digest.outputs.digest }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          # Historical tags may predate container smoke tests.
+          if [[ ! -f scripts/check-container.sh ]]; then exit 0; fi
+          ref="$IMAGE@$DIGEST"
+          docker pull --quiet --platform "linux/$ARCH" "$ref" > /dev/null
+          sh scripts/check-container.sh "$ref"
+
       # Replays use the policy shipped with this workflow, even for older source tags.
       - name: Check out the scan policy
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -203,7 +231,7 @@ jobs:
           format: table
 
       - name: Recompress the checked platform image as zstd
-        if: needs.prepare.outputs.tag != ''
+        if: needs.prepare.outputs.publish_zstd == 'true'
         id: zstd
         shell: bash
         env:
@@ -252,7 +280,7 @@ jobs:
           printf '%s\n' "$digest" > "$RUNNER_TEMP/vidora-digests/$ARCH.zstd"
 
       - name: Scan the zstd platform digest
-        if: needs.prepare.outputs.tag != ''
+        if: needs.prepare.outputs.publish_zstd == 'true'
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         env:
           TRIVY_PLATFORM: linux/${{ matrix.arch }}
@@ -309,7 +337,7 @@ jobs:
           IMAGE: ${{ secrets.DOCKERHUB_USERNAME }}/vidora
           TAGS: ${{ steps.meta.outputs.tags }}
           PUBLISH_MAIN: ${{ github.ref == 'refs/heads/main' && inputs.release_tag == '' }}
-          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+          PUBLISH_ZSTD: ${{ needs.prepare.outputs.publish_zstd }}
           REVISION: ${{ needs.prepare.outputs.revision }}
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -330,7 +358,7 @@ jobs:
               exit 1
             fi
             images+=("$IMAGE@$digest")
-            if [[ -n "$RELEASE_TAG" ]]; then
+            if [[ "$PUBLISH_ZSTD" == true ]]; then
               digest="$(cat "$RUNNER_TEMP/vidora-digests/$arch.zstd")"
               if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
                 echo "::error::Invalid zstd image digest for $arch"
@@ -352,13 +380,13 @@ jobs:
               exit 1
             fi
             tags+=(--tag "$tag")
-            if [[ -n "$RELEASE_TAG" ]]; then zstd_tags+=(--tag "$tag-zstd"); fi
+            if [[ "$PUBLISH_ZSTD" == true ]]; then zstd_tags+=(--tag "$tag-zstd"); fi
           done <<< "$TAGS"
           if (( ${#tags[@]} == 0 )); then
             echo "::error::Missing image tags"
             exit 1
           fi
           docker buildx imagetools create "${tags[@]}" "${images[@]}"
-          if [[ -n "$RELEASE_TAG" ]]; then
+          if [[ "$PUBLISH_ZSTD" == true ]]; then
             docker buildx imagetools create "${zstd_tags[@]}" "${zstd_images[@]}"
           fi

@@ -624,6 +624,7 @@ const profile = mkdtempSync(join(tmpdir(), "vidora-admin-browser-"));
 const downloads = join(profile, "downloads");
 mkdirSync(downloads);
 let processHandle!: ReturnType<typeof spawn>;
+let browserExited!: Promise<true>;
 let cdp!: CDP;
 let browserCDP!: CDP;
 
@@ -805,11 +806,12 @@ function layoutAudit() {
   return problems;
 }
 
-try {
+browserTest: try {
   processHandle = spawn(browser, ["--headless=new", "--disable-gpu", "--disable-extensions", "--disable-background-networking", "--disable-sync", "--disable-component-update", "--no-first-run", "--no-default-browser-check", "--no-sandbox", "--disable-dev-shm-usage", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "about:blank"], {
     stdio: ["ignore", "ignore", "pipe"],
     env: { ...process.env, TEMP: profile, TMP: profile, TMPDIR: profile },
   });
+  browserExited = new Promise((resolve) => processHandle.once("exit", () => resolve(true)));
   let endpoint!: string;
   try {
     endpoint = await new Promise<string>((resolve, reject) => {
@@ -825,7 +827,7 @@ try {
     });
   } catch (error) {
     console.log(`ADMIN_BROWSER_UNAVAILABLE: ${browser} could not start: ${(error as Error).message}`);
-    process.exit(0);
+    break browserTest;
   }
   const debuggerBase = endpoint.replace(/^ws:/, "http:").split("/devtools/")[0];
   const targets = await (await fetch(`${debuggerBase}/json/list`)).json() as AdminHarnessCdpTarget[];
@@ -1847,14 +1849,17 @@ try {
   console.log(`ADMIN_FRONTEND_HARNESS_OK (${requests.length} requests; auth, all sections, forms, filters, paging, keys, actions, races, mobile, expiry)`);
 } finally {
   if (browserCDP) {
-    try { await Promise.race([browserCDP.send("Browser.close"), sleep(1000)]); }
+    try { await Promise.race([browserCDP.send("Browser.close"), sleep(1000, undefined, { ref: false })]); }
     catch (_) { /* Closing can disconnect before the acknowledgement. */ }
     browserCDP.socket.close();
   }
   cdp?.socket.close();
-  if (processHandle && processHandle.exitCode === null) {
-    await Promise.race([new Promise((resolve) => processHandle.once("exit", resolve)), sleep(3000)]);
-    if (processHandle.exitCode === null) processHandle.kill();
+  if (processHandle?.pid) {
+    if (!browserCDP) processHandle.kill();
+    if (!(await Promise.race([browserExited, sleep(3000, false, { ref: false })]))) {
+      processHandle.kill("SIGKILL");
+      await browserExited;
+    }
   }
   server.closeAllConnections();
   await new Promise((resolve) => server.close(resolve));

@@ -9,6 +9,7 @@ data
 **/.env.*
 **/*.env
 **/.envrc
+**/vidora-secrets*.json
 **/.npmrc
 **/.netrc
 **/.aws

@@ -35,31 +35,28 @@ Promise.all([import("qjs:os"), import("qjs:std")].map(
 )).then(results => console.log(results.every(result => result) ? "isolated" : "available"));
 JS
 test "$(qjs --script "$scratch/isolation.js")" = isolated
-python - "$scratch/challenge.js" <<'PY'
+python - <<'PY'
 import json
-import subprocess
-import sys
-from pathlib import Path
+from logging import getLogger
 
-from yt_dlp.utils._jsruntime import QuickJsRuntime
-from yt_dlp_ejs.yt import solver
+from yt_dlp import YoutubeDL
+from yt_dlp.extractor.youtube import YoutubeIE
+from yt_dlp.extractor.youtube.jsc import provider
+from yt_dlp.extractor.youtube.jsc._builtin.quickjs import QuickJSJCP
 
-runtime = QuickJsRuntime("/usr/local/bin/qjs").info
-assert runtime and runtime.supported and runtime.name == "quickjs-ng"
-fixture = {
-    "type": "preprocessed",
-    "preprocessed_player": '_result.sig = s => [...s].reverse().join(""); _result.n = s => s.slice(1) + s[0];',
-    "requests": [{"type": "sig", "challenges": ["abc"]}, {"type": "n", "challenges": ["abc"]}],
-}
-script = Path(sys.argv[1])
-script.write_text(
-    solver.lib() + "\nObject.assign(globalThis, lib);\n" + solver.core()
-    + "\nconsole.log(JSON.stringify(jsc(" + json.dumps(fixture) + ")));",
-    encoding="utf-8",
-)
-answer = subprocess.run([runtime.path, "--script", str(script)], capture_output=True, text=True, check=True, timeout=10)
-assert not answer.stderr, answer.stderr
-assert json.loads(answer.stdout) == {
+settings = {"js_runtimes": {"quickjs": {"path": "/usr/local/bin/qjs"}}, "cachedir": False}
+with YoutubeDL(settings, auto_init=False) as downloader:
+    solver = QuickJSJCP(YoutubeIE(downloader), getLogger("vidora-smoke"), {})
+    assert solver.is_available() and solver.runtime_info.name == "quickjs-ng"
+    player_url = "https://www.youtube.com/s/player/vidora-smoke/base.js"
+    requests = [
+        provider.JsChallengeRequest(provider.JsChallengeType.SIG, provider.SigChallengeInput(player_url, ["abc"])),
+        provider.JsChallengeRequest(provider.JsChallengeType.N, provider.NChallengeInput(player_url, ["abc"])),
+    ]
+    # Use both official EJS bundles and the provider's actual invocation with synthetic challenges.
+    fixture = '_result.sig = s => [...s].reverse().join(""); _result.n = s => s.slice(1) + s[0];'
+    answer = json.loads(solver._run_js_runtime(solver._construct_stdin(fixture, True, requests)))
+assert answer == {
     "type": "result",
     "responses": [{"type": "result", "data": {"abc": "cba"}}, {"type": "result", "data": {"abc": "bca"}}],
 }

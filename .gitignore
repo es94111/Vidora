@@ -1,4 +1,5 @@
 .env
+vidora-secrets*.json
 data/*
 !data/.gitkeep
 .DS_Store
