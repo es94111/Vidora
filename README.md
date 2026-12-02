@@ -116,7 +116,7 @@ API 使用 `POST /api/videos/import-url` 建立預覽（`import_mode: "playlist"
 
 ## 在本機執行
 
-需求：Go 1.27 或更新版本，以及可用的 C 工具鏈（macOS 的 Xcode Command Line Tools 或 Linux 的 `build-essential`），因為 SQLCipher 以 CGO 靜態連結。自動轉錄需要 FFmpeg 與 ffprobe；FFmpeg 也用於 MP4 播放副本（需支援 `libx264` 與內建 `aac` 編碼器），以及在網址匯入時合併分開的視訊與音訊串流。只有在設定 S3 儲存時才需要 AWS 認證。網址影片匯入使用 `yt-dlp`，這是應用程式唯一的外部 Python 工具（`pipx install yt-dlp`），請確認它在 `PATH` 中。YouTube 匯入還需要在 `PATH` 中有 Deno 2.3 或更新版本；請依[官方說明](https://docs.deno.com/runtime/getting_started/installation/)安裝。Docker 映像檔已包含 yt-dlp、Deno 與 FFmpeg。
+需求：Go 1.27 或更新版本，以及可用的 C 工具鏈（macOS 的 Xcode Command Line Tools 或 Linux 的 `build-essential`），因為 SQLCipher 以 CGO 靜態連結。自動轉錄需要 FFmpeg 與 ffprobe；FFmpeg 也用於 MP4 播放副本（需支援 `libx264` 與內建 `aac` 編碼器），以及在網址匯入時合併分開的視訊與音訊串流。只有在設定 S3 儲存時才需要 AWS 認證。網址影片匯入使用 `yt-dlp`，這是應用程式唯一的外部 Python 工具（`pipx install yt-dlp`），請確認它在 `PATH` 中。YouTube 匯入還需要在 `PATH` 中有 Deno 2.3 或更新版本；請依[官方說明](https://docs.deno.com/runtime/getting_started/installation/)安裝。Docker 映像檔已包含 yt-dlp、執行 EJS 的受限 QuickJS-NG 與 FFmpeg。
 
 ```sh
 # 產生一次並安全保存：兩個變數只放在環境或機密管理工具，不要提交
@@ -536,7 +536,7 @@ docker run --name vidora --env-file .env -e VIDORA_HOST=0.0.0.0 -e VIDORA_DATA_D
   -p 127.0.0.1:8000:8000 -v vidora-data:/data vidora:latest
 ```
 
-請透過 `VIDORA_PUBLIC_ORIGIN=https://你的主機` 的 HTTPS 代理網址存取，不要改成公開的 `-p 8000:8000`。容器內監聽 `0.0.0.0`，即使主機只發佈至回送位址，仍必須設定 `VIDORA_PUBLIC_ORIGIN` 與精確的 `VIDORA_TRUSTED_PROXIES`（應用程式實際看到的代理 peer IP／CIDR；若 peer 直接是 Cloudflare 邊緣，則改設 `VIDORA_TRUST_CLOUDFLARE_IPS=1`，見「選用：信任 Cloudflare 邊緣網段與 JA4」）；代理保留公開 Host 並覆寫 `X-Forwarded-Proto=https`，沒有不安全 LAN 例外。代理的讀取逾時（如 nginx 的 `proxy_read_timeout`）請設為至少 300 秒：Ask AI 與測試轉錄等單一請求最長等待 300 秒，被代理切斷會在介面顯示 HTTP 502／504。Google OAuth 不要求 Turnstile；未設定 Turnstile 時不啟用，若選擇啟用則需完整 site／secret key，也可用 `VIDORA_TURNSTILE_ENABLED=0` 在公開模式明確停用人機驗證。Docker healthcheck 直接請求容器內的 `http://127.0.0.1:8000/healthz`，不透過代理、也不代表登入／資料庫／AI 已就緒。`--env-file` 會傳入上述設定及資料庫金鑰；`.env` 不可放進資料磁碟區或備份。映像檔內含 FFmpeg、Deno 與靜態連結的 SQLCipher，支援兩種 Linux 架構。
+請透過 `VIDORA_PUBLIC_ORIGIN=https://你的主機` 的 HTTPS 代理網址存取，不要改成公開的 `-p 8000:8000`。容器內監聽 `0.0.0.0`，即使主機只發佈至回送位址，仍必須設定 `VIDORA_PUBLIC_ORIGIN` 與精確的 `VIDORA_TRUSTED_PROXIES`（應用程式實際看到的代理 peer IP／CIDR；若 peer 直接是 Cloudflare 邊緣，則改設 `VIDORA_TRUST_CLOUDFLARE_IPS=1`，見「選用：信任 Cloudflare 邊緣網段與 JA4」）；代理保留公開 Host 並覆寫 `X-Forwarded-Proto=https`，沒有不安全 LAN 例外。代理的讀取逾時（如 nginx 的 `proxy_read_timeout`）請設為至少 300 秒：Ask AI 與測試轉錄等單一請求最長等待 300 秒，被代理切斷會在介面顯示 HTTP 502／504。Google OAuth 不要求 Turnstile；未設定 Turnstile 時不啟用，若選擇啟用則需完整 site／secret key，也可用 `VIDORA_TURNSTILE_ENABLED=0` 在公開模式明確停用人機驗證。Docker healthcheck 直接請求容器內的 `http://127.0.0.1:8000/healthz`，不透過代理、也不代表登入／資料庫／AI 已就緒。`--env-file` 會傳入上述設定及資料庫金鑰；`.env` 不可放進資料磁碟區或備份。映像檔內含 FFmpeg、yt-dlp、QuickJS-NG 與靜態連結的 SQLCipher，支援兩種 Linux 架構。
 
 ### 容器日誌
 
@@ -551,7 +551,9 @@ Vidora 把伺服器日誌（含請求記錄、啟動與關閉訊息）寫到容�
 
 疑難排解：Container Manager 的「日誌」頁籤顯示的是容器 stdout；若頁籤空白，請確認（1）看的是 `vidora` 容器本體而非 `vidora-updater`；（2）容器正在執行且已過啟動期；（3）重新整理頁籤——它不會即時滾動；（4）Docker 的 logging driver 不是 `none`（`docker inspect --format '{{.HostConfig.LogConfig.Type}}' vidora` 應顯示 `json-file` 或 `local`；Compose 若設了 `logging: driver: none` 會吃掉所有容器輸出）。以 SSH 執行 `docker logs --tail 100 vidora` 可看到同一份輸出；`docker logs` 合併 stdout 與 stderr，是最終的確認方式。
 
-Dockerfile 固定了 Deno、Node 26、Go 及 Debian Bookworm slim 的多架構索引 digest。Node 階段執行 `npm ci`、型別檢查和前端建置。Go 階段透過 CGO 靜態連結 SQLCipher，以 `-tags 'sqlite_fts5 sqlite_json1'` 編譯主程式與管理命令。執行階段包含 FFmpeg、Deno 和 yt-dlp，並以一次性測試金鑰驗證 SQLCipher 的 FTS5、JSON1、WAL 與明碼拒絕。容器以非 root 使用者 `vidora` 執行，持久資料存於 `/data`，靜態資源由 root 持有供主程式讀取。
+Dockerfile 固定 Node 26、Go 及 Debian Bookworm slim 的多架構索引 digest。Go 階段透過 CGO 靜態連結 SQLCipher。建置時用一次性測試金鑰檢查 FTS5、JSON1、WAL 與明碼拒絕，自檢工具透過建置掛載執行。容器以非 root 使用者 `vidora` 執行，持久資料存於 `/data`。
+
+影片處理使用 Debian 的 FFmpeg 與 FFprobe，保留軟體編解碼器和 Debian 套件資訊。桌面 Mesa DRI 驅動及其 LLVM／Z3 檔案於安裝時排除。Docker 內的 yt-dlp 使用 QuickJS-NG 執行內建 EJS，宿主程式只提供腳本輸入與 `console.log`。QuickJS-NG 原始碼固定 Git commit 與 SHA-256，更新時需同步修改 Dockerfile，並重跑兩種架構的 EJS 與媒體測試。
 
 yt-dlp 與其執行期套件由 `docker/requirements.txt` 固定版本及 SHA-256。更新 `docker/requirements.in` 後，可從 repo 根目錄重新產生鎖檔。AMD64 和 ARM64 的 CI 都會驗證可安裝的 wheel。
 
@@ -628,7 +630,7 @@ VIDORA_DOCKER_IMAGE=es94111/vidora:v1.72.0 ./upgrade.sh
 - `DOCKERHUB_USERNAME`：你的 Docker Hub 使用者名稱
 - `DOCKERHUB_TOKEN`：具有讀取與寫入權限的 Docker Hub 存取權杖
 
-`.github/workflows/docker-publish.yml` 中的工作流程會在程式碼推送到 `main` 時建置並發佈 `YOUR_DOCKERHUB_USERNAME/vidora:latest`。推送 `v1.0.0` 之類的 Git 標籤也會發佈該標籤的映像檔。每次執行都會發佈涵蓋 `linux/amd64` 與 `linux/arm64` 的多架構映像 manifest，因此相同標籤可在 Intel/AMD 主機，以及 Apple Silicon 與 ARM 伺服器等 ARM64 主機上使用。只有一個映像：`latest`、`<sha>` 與標籤版本的 `vX.Y.Z` 都由同一個 `Dockerfile` 建置。Docker Hub 認證會儲存為 GitHub Actions 機密，不應提交到儲存庫。
+`.github/workflows/docker-publish.yml` 中的工作流程會在程式碼推送到 `main` 時建置並發佈 `YOUR_DOCKERHUB_USERNAME/vidora:latest`。推送 `v1.0.0` 之類的 Git 標籤也會發佈該標籤的映像檔。每次執行都會發佈涵蓋 `linux/amd64` 與 `linux/arm64` 的多架構映像 manifest，因此相同標籤可在 Intel/AMD 主機，以及 Apple Silicon 與 ARM 伺服器等 ARM64 主機上使用。一般版本標籤 `vX.Y.Z` 與 `latest` 使用 gzip。版本發行也提供 `vX.Y.Z-zstd`，其解壓檔案與容器設定會逐架構核對，並各自通過 Trivy。拉取 zstd 需要 Docker Engine 23 以上。Docker Hub 認證會儲存為 GitHub Actions 機密，不應提交到儲存庫。
 
 若要在本機建置相同的多架構映像檔，請建立支援兩種平台的建置器，並將結果直接推送到登錄檔：
 
@@ -641,7 +643,7 @@ docker buildx build --platform linux/amd64,linux/arm64 -t YOUR_DOCKERHUB_USERNAM
 
 ### 自動發版
 
-根目錄的 `VERSION` 檔（由 `internal/version` 讀取）是唯一的版本來源。變更版號的提交合併到 `main` 後，`.github/workflows/release.yml` 會先執行完整測試，通過後才建立 `vX.Y.Z` 的 annotated tag，並以 `docs/releases/vX.Y.Z.md` 作為發佈說明建立 GitHub Release，最後觸發 `docker-publish.yml` 建置該版本的映像檔。已存在的 tag 或 Release 會自動跳過，重跑不會重複發版；若只有 tag 而沒有 Release，會補上 Release。網頁右下角的版號由伺服器以執行中的版本注入，因此一定與 GitHub Release 一致。
+根目錄的 `VERSION` 檔（由 `internal/version` 讀取）是唯一的版本來源。變更版號的提交合併到 `main` 後，`.github/workflows/release.yml` 會先執行完整測試，通過後會建立 `vX.Y.Z` 的附註 Tag，並由 `docker-publish.yml` 建置、掃描及發布該版本的兩種壓縮映像。映像發布完成後，再使用 `docs/releases/vX.Y.Z.md` 建立 GitHub Release。已存在的 tag 或 Release 會自動跳過，重跑不會重複發版；若只有 tag 而沒有 Release，會補上 Release。網頁右下角的版號由伺服器以執行中的版本注入，因此一定與 GitHub Release 一致。
 
 Ask AI 每次送出提問時，會自動使用目前影片的整部逐字稿（含原文、譯文與時間碼）、目前播放時間及即時截圖；支援影像且影片可播放時預設附圖，可自行取消。自動截圖不會固定時間，下一題會重新擷取；手動按「擷取畫面」則固定該畫面與時間，主工作區可解除固定，固定時提問欄位會顯示附件預覽。分享頁的提問欄位也會顯示要附上的畫面（勾選附圖時為即時預覽），其「擷取畫面」不再顯示於影片下方，移除附件即停止附圖。畫面擷取失敗或模型不支援影像時，仍可使用逐字稿與時間提問。全文、相關字幕、摘要、對話及選用搜尋預設不設長度上限，整部逐字稿全文送出；模型回應長度超限時，自動改以 8000 token 預算（保留 1500 給回答）縮短內容重試一次，縮短或略過的部分在介面與模型提示都會明確標示，不會宣稱已送出全文。可設定 `VIDORA_ASK_BUDGET_TOKENS` 為固定 token 上限（至少 2000）讓每次提問全程限量，0 或未設定表示不設上限。
 

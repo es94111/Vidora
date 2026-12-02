@@ -1,8 +1,6 @@
 # Vidora production image: the Go server from ./cmd/vidora plus the compiled
 # TypeScript frontend. The Python image that shipped until v1.45.0 was removed
 # by the PR-13 cutover; see docs/migration/cutover.md.
-FROM denoland/deno:bin-2.9.8@sha256:b507583d3c68ba69f3ed2ce5969ae5b8b70f43421c781279c7aea06435263543 AS deno
-
 # TypeScript sources are compiled into static/ so the runtime image ships the
 # same browser assets the application serves. `npm run build` must keep running
 # both bundles and the publish step (legacy tsc + vite build → static/vue/):
@@ -25,11 +23,9 @@ RUN cd frontend \
     && npm run typecheck \
     && npm run build
 
-FROM --platform=$BUILDPLATFORM golang:1.27-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS backend
+FROM --platform=$BUILDPLATFORM golang:1.27-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS toolchain
 
 WORKDIR /src
-
-ENV CGO_ENABLED=1
 
 # Vidora links SQLCipher through CGO. Cross-compile on the builder's
 # architecture to keep Go, GCC and Node out of QEMU during release builds.
@@ -49,6 +45,25 @@ RUN set -eu; \
         rm -rf /var/lib/apt/lists/*; \
         printf '%s\n' "$compiler" > /tmp/vidora-cc; \
     fi
+
+FROM toolchain AS quickjs
+
+# QuickJS-NG v0.18.0, built without quickjs-libc or a module loader.
+ADD --checksum=sha256:a49defe70cbcae9226d9fac025af116e87ebae2440dcff1ca3c80b79e1cdef0b \
+    https://codeload.github.com/quickjs-ng/quickjs/tar.gz/d7215b0ad3fc2c562e8317fd9bca058fd4863804 /tmp/quickjs.tar.gz
+RUN --mount=type=bind,source=docker/qjs.c,target=/tmp/vidora-qjs.c \
+    mkdir -p /tmp/quickjs /out \
+    && tar -xf /tmp/quickjs.tar.gz --strip-components=1 -C /tmp/quickjs \
+    && cd /tmp/quickjs \
+    && "$(cat /tmp/vidora-cc)" -std=c11 -O2 -s -D_GNU_SOURCE -D_FORTIFY_SOURCE=2 \
+        -fstack-protector-strong -fPIE -pie -Wl,-z,relro,-z,now \
+        -I. /tmp/vidora-qjs.c dtoa.c libregexp.c libunicode.c quickjs.c \
+        -lm -ldl -pthread -o /out/qjs \
+    && cp LICENSE /out/quickjs-ng.LICENSE
+
+FROM toolchain AS backend
+
+ENV CGO_ENABLED=1
 
 COPY go.mod go.sum ./
 RUN go mod download
@@ -81,6 +96,7 @@ WORKDIR /app
 # base can retain older packages even when APT provides fixes (for example,
 # zlib1g for CVE-2026-85091).
 RUN --mount=type=bind,source=docker/requirements.txt,target=/tmp/yt-dlp-requirements.txt \
+    --mount=type=bind,source=docker/headless-ffmpeg.dpkg,target=/etc/dpkg/dpkg.cfg.d/99-vidora-headless \
     apt-get -o Acquire::Retries=0 update \
     && apt-get -o Acquire::Retries=0 upgrade -y --with-new-pkgs --no-install-recommends \
     && apt-get -o Acquire::Retries=0 install -y --no-install-recommends \
@@ -101,15 +117,18 @@ RUN --mount=type=bind,source=docker/requirements.txt,target=/tmp/yt-dlp-requirem
     && mkdir -p /data \
     && chown vidora:vidora /data
 
-COPY --from=deno /deno /usr/local/bin/deno
-COPY --from=backend /out/ /usr/local/bin/
+COPY --from=quickjs /out/qjs /usr/local/bin/qjs
+COPY --from=quickjs /out/quickjs-ng.LICENSE /usr/local/share/licenses/quickjs-ng/LICENSE
+COPY --chmod=755 docker/yt-dlp /opt/yt-dlp/bin/yt-dlp
+COPY --from=backend /out/vidora /out/vidora-updater /out/vidora-archive /out/vidora-db-migrate /out/vidora-mcp /usr/local/bin/
 COPY --from=frontend /src/static ./static
 
 USER vidora
 
 # Exercise the binaries on the target platform without application data or keys.
-RUN VIDORA_DATABASE_KEY="$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')" \
-    vidora-ciphercheck selfcheck
+RUN --mount=type=bind,from=backend,source=/out/vidora-ciphercheck,target=/tmp/vidora-ciphercheck \
+    VIDORA_DATABASE_KEY="$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')" \
+    /tmp/vidora-ciphercheck selfcheck
 
 # Apply release metadata after the expensive layers so build arguments do not
 # invalidate dependency installation or the SQLCipher selfcheck.
@@ -125,7 +144,7 @@ ENV VIDORA_HOST=0.0.0.0 \
     PATH=/opt/yt-dlp/bin:$PATH
 
 HEALTHCHECK --interval=5s --timeout=5s --start-period=10s --retries=3 \
-    CMD ["deno", "eval", "-q", "const r = await fetch('http://127.0.0.1:8000/healthz').catch(() => null); if (!r?.ok) Deno.exit(1)"]
+    CMD ["/usr/bin/python3", "-c", "from http.client import HTTPConnection; conn = HTTPConnection('127.0.0.1', 8000, timeout=4); conn.request('GET', '/healthz'); raise SystemExit(not 200 <= conn.getresponse().status < 300)"]
 
 EXPOSE 8000
 VOLUME ["/data"]

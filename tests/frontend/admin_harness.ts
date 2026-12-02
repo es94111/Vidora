@@ -1,9 +1,10 @@
 /** Exercises the real administrator page in an installed Chromium browser, without npm dependencies. */
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -619,10 +620,12 @@ const server = createServer(async (req: IncomingMessage, res: ServerResponse) =>
 });
 await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-const profile = join(ROOT, "tests", "frontend", `.admin-browser-${process.pid}`);
-mkdirSync(profile);
+const profile = mkdtempSync(join(tmpdir(), "vidora-admin-browser-"));
+const downloads = join(profile, "downloads");
+mkdirSync(downloads);
 let processHandle!: ReturnType<typeof spawn>;
 let cdp!: CDP;
+let browserCDP!: CDP;
 
 class CDP {
   declare socket: WebSocket;
@@ -648,6 +651,9 @@ class CDP {
     });
   }
   send(method: string, params: AdminHarnessCdpParams = {}) {
+    if (this.socket.readyState !== WebSocket.OPEN) {
+      return Promise.reject(new Error(`Browser disconnected before ${method}`));
+    }
     const id = this.nextId++;
     return new Promise<AdminHarnessCdpResult>((resolve, reject) => {
       this.pending.set(id, { resolve, reject });
@@ -659,6 +665,15 @@ class CDP {
     if (result.exceptionDetails) throw new Error(JSON.stringify(result.exceptionDetails));
     return result.result!.value as T;
   }
+}
+
+async function connectCDP(endpoint: string) {
+  const socket = new WebSocket(endpoint);
+  await new Promise((resolve, reject) => {
+    socket.addEventListener("open", resolve, { once: true });
+    socket.addEventListener("error", reject, { once: true });
+  });
+  return new CDP(socket);
 }
 
 async function waitFor(expression: string, label: string = expression, timeout: number = 6000) {
@@ -815,9 +830,9 @@ try {
   const debuggerBase = endpoint.replace(/^ws:/, "http:").split("/devtools/")[0];
   const targets = await (await fetch(`${debuggerBase}/json/list`)).json() as AdminHarnessCdpTarget[];
   const page = targets.find((target) => target.type === "page")!;
-  const socket = new WebSocket(page.webSocketDebuggerUrl);
-  await new Promise((resolve, reject) => { socket.addEventListener("open", resolve, { once: true }); socket.addEventListener("error", reject, { once: true }); });
-  cdp = new CDP(socket);
+  browserCDP = await connectCDP(endpoint);
+  await browserCDP.send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: downloads });
+  cdp = await connectCDP(page.webSocketDebuggerUrl);
   await cdp.send("Runtime.enable");
   await cdp.send("Page.enable");
 
@@ -1238,6 +1253,11 @@ try {
   await waitRequest((row) => row.path === "/api/admin/backups/secrets-manifest" && row.method === "POST");
   assert.deepEqual(lastMutation("/api/admin/backups/secrets-manifest").body!, { confirm: "EXPORT" });
   await waitFor('document.querySelector("#wizardExportManifestStatus").textContent.includes("vidora-secrets.json")', "manifest download confirms");
+  const downloadedManifest = join(downloads, "vidora-secrets.json");
+  for (let attempt = 0; attempt < 100 && !existsSync(downloadedManifest); attempt++) await sleep(50);
+  assert.ok(existsSync(downloadedManifest), "mock secrets manifest must stay in the temporary download directory");
+  const manifest = JSON.parse(readFileSync(downloadedManifest, "utf8")) as { format?: string };
+  assert.equal(manifest.format, "vidora-secrets");
   await clickText("下載 .vdb 備份檔", "#exportWizardDialog");
   await waitFor('document.querySelector("#wizardExportDownloadStatus").textContent.includes("已開始下載 backup-uploaded")', "the selected backup is downloaded");
   await cdp.evaluate('document.querySelector(\'#exportWizardDialog button[aria-label="關閉視窗"]\').click()');
@@ -1826,14 +1846,17 @@ try {
   assert.deepEqual(runtimeErrors, [], "no browser runtime exceptions");
   console.log(`ADMIN_FRONTEND_HARNESS_OK (${requests.length} requests; auth, all sections, forms, filters, paging, keys, actions, races, mobile, expiry)`);
 } finally {
-  if (cdp) {
-    try { await cdp.send("Browser.close"); } catch (_) { /* Closing can disconnect before the acknowledgement. */ }
-    cdp.socket.close();
+  if (browserCDP) {
+    try { await Promise.race([browserCDP.send("Browser.close"), sleep(1000)]); }
+    catch (_) { /* Closing can disconnect before the acknowledgement. */ }
+    browserCDP.socket.close();
   }
+  cdp?.socket.close();
   if (processHandle && processHandle.exitCode === null) {
     await Promise.race([new Promise((resolve) => processHandle.once("exit", resolve)), sleep(3000)]);
     if (processHandle.exitCode === null) processHandle.kill();
   }
+  server.closeAllConnections();
   await new Promise((resolve) => server.close(resolve));
   for (let attempt = 0; attempt < 8; attempt++) {
     try { rmSync(profile, { recursive: true, force: true }); break; }

@@ -1,0 +1,3 @@
+#!/bin/sh
+exec /opt/yt-dlp/bin/python -m yt_dlp \
+    --no-js-runtimes --js-runtimes quickjs:/usr/local/bin/qjs "$@"
