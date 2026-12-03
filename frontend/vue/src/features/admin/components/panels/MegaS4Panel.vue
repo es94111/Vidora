@@ -129,7 +129,7 @@ watch(data, (value) => {
 
 const migrateRunning = computed(() => migrateView.status === "running");
 const migrateStartable = computed(() =>
-  Boolean(data.value?.enabled && data.value?.configured && data.value?.migrateBackendActive) && !migrateRunning.value);
+  Boolean(data.value?.enabled && data.value?.configured && data.value?.migrateBackendActive && !data.value?.migrateDestinationChanged) && !migrateRunning.value);
 
 async function pollMigrate(): Promise<void> {
   try {
@@ -299,6 +299,7 @@ onBeforeUnmount(() => {
       </div>
       <p v-if="!data.enabled || !data.configured" class="field-help">需先啟用 MEGA S4 並補齊連線設定（endpoint、bucket 與金鑰）才能搬移。</p>
       <p v-else-if="!data.migrateBackendActive" class="field-help">MEGA S4 尚未成為目前啟用中的儲存後端：請先儲存設定並重啟服務，確認新上傳影片已寫入 MEGA S4 後再執行搬移。</p>
+      <p v-else-if="data.migrateDestinationChanged" class="field-help">MEGA S4 的 endpoint、bucket 或 Access Key 已在啟動後變更，請先重啟服務使目前設定生效後再執行搬移。</p>
       <div v-if="migrateView.status" class="form-fields">
         <p v-if="migrateRunning" class="panel-copy">搬移中：{{ migrateView.done }} / {{ migrateView.total }} 支（已搬 {{ bytes(migrateView.bytes) }}），進度每 3 秒自動更新。</p>
         <template v-else>

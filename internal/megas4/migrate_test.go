@@ -41,6 +41,19 @@ func writeLocalMedia(t *testing.T, root, key, content string) string {
 	return path
 }
 
+// bootWithStoredSettings simulates the main.go startup path: Storage()
+// builds this process's backend client from the stored settings — which
+// records the boot destination the migration gate compares against —
+// and the process is flagged as running on the MEGA S4 backend. The
+// settings must already be seeded.
+func bootWithStoredSettings(t *testing.T, service *Service) {
+	t.Helper()
+	if _, wanted, err := service.Storage(context.Background()); err != nil || !wanted {
+		t.Fatalf("boot storage: wanted=%v err=%v", wanted, err)
+	}
+	service.BackendActive = true
+}
+
 // waitForMigrate polls the status until the background run lands.
 func waitForMigrate(t *testing.T, service *Service) Status {
 	t.Helper()
@@ -66,7 +79,7 @@ func TestMigrateMovesLocalVideosToBucket(t *testing.T) {
 	seedSettings(t, service, fake)
 	root := t.TempDir()
 	service.MediaRoot = root
-	service.BackendActive = true
+	bootWithStoredSettings(t, service)
 	ctx := context.Background()
 
 	// Key A is already in the bucket at the same size; key B is new;
@@ -120,7 +133,7 @@ func TestMigrateFailureKeepsLocalCopyAndRerunResumes(t *testing.T) {
 	seedSettings(t, service, fake)
 	root := t.TempDir()
 	service.MediaRoot = root
-	service.BackendActive = true
+	bootWithStoredSettings(t, service)
 	ctx := context.Background()
 
 	seedMediaRows(t, service, "v-a", "v-a/original.mp4")
@@ -186,7 +199,7 @@ func TestStartMigratePreconditionsAndConflict(t *testing.T) {
 
 	fake := newFakeS4(t)
 	seedSettings(t, service, fake)
-	service.BackendActive = true
+	bootWithStoredSettings(t, service)
 	// Enabled and complete, but no media root injected.
 	if _, err := service.StartMigrate(ctx); err == nil {
 		t.Fatal("migrate without a media root succeeded")
@@ -261,7 +274,7 @@ func TestStartMigrateRefusesUntilBackendActive(t *testing.T) {
 	}
 
 	// Flip the gate and the same call starts a run.
-	service.BackendActive = true
+	bootWithStoredSettings(t, service)
 	started, err := service.StartMigrate(ctx)
 	if err != nil {
 		t.Fatalf("start migrate with active backend: %v", err)
@@ -283,7 +296,7 @@ func TestMigrateReadBackMatchesOriginalBytes(t *testing.T) {
 	seedSettings(t, service, fake)
 	root := t.TempDir()
 	service.MediaRoot = root
-	service.BackendActive = true
+	bootWithStoredSettings(t, service)
 	ctx := context.Background()
 
 	original := []byte("video-bytes-\x00\x01\x02-that-must-survive-the-move")
@@ -315,6 +328,122 @@ func TestMigrateReadBackMatchesOriginalBytes(t *testing.T) {
 	}
 	if size != int64(len(original)) || string(got) != string(original) {
 		t.Fatalf("read back = %d bytes %q, want the original %d bytes", size, got, len(original))
+	}
+}
+
+// The destination gate: BackendActive only proves this process booted
+// with SOME MEGA S4 destination. If the administrator then edits the
+// endpoint, bucket or access key and saves without restarting, the
+// migration would build its client from the new row — uploading to a
+// bucket this process does not read from, then deleting the verified
+// local files while playback keeps using the boot bucket. The run must
+// refuse and touch nothing until a restart applies the stored
+// destination.
+func TestStartMigrateRefusesWhenDestinationChangedAfterBoot(t *testing.T) {
+	service := testService(t)
+	fake := newFakeS4(t)
+	seedSettings(t, service, fake)
+	root := t.TempDir()
+	service.MediaRoot = root
+	bootWithStoredSettings(t, service)
+	ctx := context.Background()
+
+	seedMediaRows(t, service, "v-a", "v-a/original.mp4")
+	path := writeLocalMedia(t, root, "v-a/original.mp4", "aaaaaaaaaa")
+
+	// Before any edit the status reports no destination change.
+	status, err := service.Get(ctx)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if status.MigrateDestinationChanged {
+		t.Fatalf("status before edit = %+v, want no destination change", status)
+	}
+
+	// Repoint the stored settings at another bucket, as a saved panel
+	// edit would, without restarting this process.
+	if err := service.updateSettings(ctx, func(st *settings) error {
+		st.Bucket = "another-bucket"
+		return nil
+	}); err != nil {
+		t.Fatalf("edit bucket: %v", err)
+	}
+
+	if _, err := service.StartMigrate(ctx); err == nil {
+		t.Fatal("migrate started after the destination changed")
+	} else {
+		var invalid *InvalidError
+		if !errors.As(err, &invalid) {
+			t.Fatalf("error = %v, want InvalidError", err)
+		}
+		if !strings.Contains(invalid.Message, "已在啟動後變更") ||
+			!strings.Contains(invalid.Message, "請先重啟服務使目前設定生效後再執行搬移") {
+			t.Fatalf("error message = %q, want the restart guidance", invalid.Message)
+		}
+	}
+	// Nothing moved: the local file is intact, the bucket received
+	// nothing and no run was recorded.
+	if content, err := os.ReadFile(path); err != nil || string(content) != "aaaaaaaaaa" {
+		t.Fatalf("local file after refusal = %q, %v", content, err)
+	}
+	if _, ok := fake.object("v-a/original.mp4"); ok {
+		t.Fatal("bucket received an object from a refused migration")
+	}
+	status, err = service.Get(ctx)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if !status.MigrateDestinationChanged {
+		t.Fatalf("status after edit = %+v, want the destination change reported", status)
+	}
+	if status.MigrateStatus == "running" {
+		t.Fatalf("status after refusal = %+v, want no running run", status)
+	}
+}
+
+// Rotating only the secret does not move the destination: the
+// migration still uploads to the same bucket this process booted
+// with, just with fresh credentials, so it stays allowed.
+func TestStartMigrateAllowsSecretRotationAfterBoot(t *testing.T) {
+	service := testService(t)
+	fake := newFakeS4(t)
+	seedSettings(t, service, fake)
+	root := t.TempDir()
+	service.MediaRoot = root
+	bootWithStoredSettings(t, service)
+	ctx := context.Background()
+
+	seedMediaRows(t, service, "v-a", "v-a/original.mp4")
+	path := writeLocalMedia(t, root, "v-a/original.mp4", "aaaaaaaaaa")
+
+	rotated, err := fakeSeal("rotated-secret-key")
+	if err != nil {
+		t.Fatalf("seal rotated secret: %v", err)
+	}
+	if err := service.updateSettings(ctx, func(st *settings) error {
+		st.SecretKey = rotated
+		return nil
+	}); err != nil {
+		t.Fatalf("rotate secret: %v", err)
+	}
+	status, err := service.Get(ctx)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if status.MigrateDestinationChanged {
+		t.Fatalf("status after rotation = %+v, want no destination change", status)
+	}
+	if _, err := service.StartMigrate(ctx); err != nil {
+		t.Fatalf("start migrate after secret rotation: %v", err)
+	}
+	if final := waitForMigrate(t, service); final.MigrateStatus != "completed" {
+		t.Fatalf("final status = %+v, want completed", final)
+	}
+	if got, ok := fake.object("v-a/original.mp4"); !ok || string(got) != "aaaaaaaaaa" {
+		t.Fatalf("bucket A = %q, %v", got, ok)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("local copy still exists after migrate (err=%v)", err)
 	}
 }
 

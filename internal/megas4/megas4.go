@@ -115,6 +115,11 @@ type Status struct {
 	// process already runs with MEGA S4 as its storage backend, the
 	// precondition the migration gate enforces (see migrate.go).
 	MigrateBackendActive bool `json:"migrate_backend_active"`
+	// MigrateDestinationChanged reports whether the stored endpoint,
+	// bucket or access key no longer matches the destination this
+	// process booted with; the migration refuses to run until a
+	// restart applies the stored destination (see migrate.go).
+	MigrateDestinationChanged bool `json:"migrate_destination_changed"`
 }
 
 // Update is one settings edit. An empty SecretKey keeps the stored key;
@@ -150,6 +155,17 @@ type Service struct {
 	// instance it hands to the web layer, and the migration refuses to
 	// start while it is false.
 	BackendActive bool
+
+	// bootDestination is the destinationID of the settings row that
+	// Storage() successfully built this process's backend client from
+	// at startup; it stays empty when MEGA S4 never became this
+	// process's backend. The migration compares it against the
+	// currently stored settings: an administrator who edits the
+	// endpoint, bucket or access key after startup (without
+	// restarting) must not redirect the migration's uploads — and its
+	// local-file deletions — to a bucket this process does not read
+	// from.
+	bootDestination string
 
 	// settingsMu 保證每一輪 read-modify-write 都是臨界區（比照 gdrive）：
 	// 所有寫入者都要經 updateSettings，避免以過期的整列快照回寫。
@@ -244,6 +260,20 @@ func (st settings) complete() (bool, string) {
 	return true, ""
 }
 
+// destinationID identifies the place a settings row points at: the
+// endpoint, bucket and access key, in a stable comparable form. The
+// secret is deliberately NOT part of the identity: rotating the secret
+// for the same bucket keeps the destination, and a migration uploading
+// with the fresh secret still lands in the bucket this process reads
+// from. Only an endpoint, bucket or access-key change can move the
+// destination out from under a running process, so only those three
+// are compared.
+func (st settings) destinationID() string {
+	return strings.TrimSpace(st.Endpoint) + "\n" +
+		strings.TrimSpace(st.Bucket) + "\n" +
+		strings.TrimSpace(st.AccessKeyID)
+}
+
 // validateEndpoint enforces the https rule for a non-empty endpoint.
 func validateEndpoint(endpoint string) error {
 	parsed, err := url.Parse(endpoint)
@@ -272,30 +302,32 @@ func (s *Service) Get(ctx context.Context) (Status, error) {
 	if failedKeys == nil {
 		failedKeys = []string{}
 	}
+	destinationChanged := s.bootDestination != "" && stored.destinationID() != s.bootDestination
 	return Status{
-		Enabled:              stored.Enabled,
-		Endpoint:             stored.Endpoint,
-		Bucket:               stored.Bucket,
-		Region:               regionOrDefault(stored.Region),
-		AccessKeyID:          stored.AccessKeyID,
-		HasSecret:            stored.SecretKey != "",
-		Configured:           configured,
-		UpdatedAt:            stored.UpdatedAt,
-		LastBackupAt:         stored.LastBackupAt,
-		LastBackupKey:        stored.LastBackupKey,
-		LastBackupError:      stored.LastBackupError,
-		MigrateStatus:        migrate.Status,
-		MigrateTotal:         migrate.Total,
-		MigrateDone:          migrate.Done,
-		MigrateSkipped:       migrate.Skipped,
-		MigrateMissing:       migrate.Missing,
-		MigrateFailed:        migrate.Failed,
-		MigrateBytes:         migrate.Bytes,
-		MigrateStartedAt:     migrate.StartedAt,
-		MigrateFinishedAt:    migrate.FinishedAt,
-		MigrateError:         migrate.Error,
-		MigrateFailedKeys:    failedKeys,
-		MigrateBackendActive: s.BackendActive,
+		Enabled:                   stored.Enabled,
+		Endpoint:                  stored.Endpoint,
+		Bucket:                    stored.Bucket,
+		Region:                    regionOrDefault(stored.Region),
+		AccessKeyID:               stored.AccessKeyID,
+		HasSecret:                 stored.SecretKey != "",
+		Configured:                configured,
+		UpdatedAt:                 stored.UpdatedAt,
+		LastBackupAt:              stored.LastBackupAt,
+		LastBackupKey:             stored.LastBackupKey,
+		LastBackupError:           stored.LastBackupError,
+		MigrateStatus:             migrate.Status,
+		MigrateTotal:              migrate.Total,
+		MigrateDone:               migrate.Done,
+		MigrateSkipped:            migrate.Skipped,
+		MigrateMissing:            migrate.Missing,
+		MigrateFailed:             migrate.Failed,
+		MigrateBytes:              migrate.Bytes,
+		MigrateStartedAt:          migrate.StartedAt,
+		MigrateFinishedAt:         migrate.FinishedAt,
+		MigrateError:              migrate.Error,
+		MigrateFailedKeys:         failedKeys,
+		MigrateBackendActive:      s.BackendActive,
+		MigrateDestinationChanged: destinationChanged,
 	}, nil
 }
 
@@ -391,12 +423,19 @@ func (s *Service) Storage(ctx context.Context) (media.Storage, bool, error) {
 		return nil, false, err
 	}
 	if !stored.Enabled {
+		s.bootDestination = ""
 		return nil, false, nil
 	}
 	storage, err := s.storageFrom(stored)
 	if err != nil {
 		return nil, true, err
 	}
+	// This process now serves from the stored destination; remember
+	// which one, so the migration can refuse to run if the settings
+	// are later edited towards a different destination (see
+	// migrate.go). Storage()'s only production caller is the main.go
+	// startup path; the other callers are tests exercising that path.
+	s.bootDestination = stored.destinationID()
 	return storage, true, nil
 }
 

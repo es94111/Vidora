@@ -120,6 +120,20 @@ func (s *Service) StartMigrate(ctx context.Context) (Status, error) {
 		// itself reads from the bucket.
 		return fail(invalid("MEGA S4 尚未成為目前啟用中的儲存後端：請先儲存設定並重啟服務，確認新上傳影片已寫入 MEGA S4 後再執行搬移。"))
 	}
+	if s.bootDestination == "" || s.bootDestination != stored.destinationID() {
+		// BackendActive only proves this process booted with SOME
+		// MEGA S4 destination. The migration builds its client from
+		// the stored row, so if the endpoint, bucket or access key
+		// was edited after startup (and saved without a restart), the
+		// run would upload to the new bucket and delete the verified
+		// local files while this process keeps playing and uploading
+		// through the boot bucket — the objects would land in the
+		// wrong place and the running backend would never see them.
+		// Refuse until a restart makes the stored destination the
+		// running one. A secret-only rotation keeps the destination
+		// (see destinationID) and stays allowed.
+		return fail(invalid("MEGA S4 的 endpoint、bucket 或 Access Key 已在啟動後變更，請先重啟服務使目前設定生效後再執行搬移。"))
+	}
 	if complete, missing := stored.complete(); !complete {
 		return fail(invalid("MEGA S4 設定不完整，缺少 %s，請先補齊並儲存。", missing))
 	}

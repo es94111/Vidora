@@ -37,6 +37,7 @@ function statusWire(overrides: Record<string, unknown> = {}): Record<string, unk
     migrate_missing: 0, migrate_failed: 0, migrate_bytes: 0,
     migrate_started_at: "", migrate_finished_at: "", migrate_error: "", migrate_failed_keys: [],
     migrate_backend_active: true,
+    migrate_destination_changed: false,
     ...overrides,
   };
 }
@@ -190,6 +191,14 @@ describe("MegaS4Panel", () => {
     expect(migrateButton?.attributes("disabled")).toBeDefined();
     expect(wrapper.text()).toContain("MEGA S4 尚未成為目前啟用中的儲存後端");
     expect(wrapper.text()).toContain("請先儲存設定並重啟服務");
+  });
+
+  it("disables migration with restart guidance when the destination changed after boot", () => {
+    const { wrapper } = mountPanel(statusWire({ migrate_destination_changed: true }));
+    const migrateButton = wrapper.findAll("button").find((button) => button.text() === "開始搬移");
+    expect(migrateButton?.attributes("disabled")).toBeDefined();
+    expect(wrapper.text()).toContain("MEGA S4 的 endpoint、bucket 或 Access Key 已在啟動後變更");
+    expect(wrapper.text()).toContain("請先重啟服務使目前設定生效後再執行搬移");
   });
 
   it("shows live progress and disables the button while a migration runs", () => {
