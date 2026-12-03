@@ -84,11 +84,53 @@ test "$(codec a:0 "$scratch/transcription.wav")" = pcm_s16le
 test "$(codec v:0 "$scratch/thumbnail.jpg")" = mjpeg
 CONTAINER
 
-# Exercise the exec-form healthcheck after the server initializes a fresh database.
-database_key=$(openssl rand -hex 32)
-container=$(docker run -d --pull=never --platform "$platform" --network none -e VIDORA_HOST=127.0.0.1 \
-    -e "VIDORA_DATABASE_KEY=$database_key" "$image")
-trap 'docker rm -fv "$container" >/dev/null 2>&1 || true' EXIT
+# Exercise the exec-form healthcheck after the server initializes a fresh
+# database. PostgreSQL is the only runtime backend, so boot a throwaway
+# PostgreSQL container on a private network next to the app.
+database_password=$(openssl rand -hex 16)
+network="vidora-smoke-$$"
+docker network create "$network" >/dev/null
+db_container=$(docker run -d --network "$network" --network-alias db \
+    -e "POSTGRES_PASSWORD=$database_password" \
+    postgres:19.0-trixie@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e)
+container=""
+cleanup() {
+    if [ -n "$container" ]; then
+        docker rm -fv "$container" >/dev/null 2>&1 || true
+    fi
+    docker rm -fv "$db_container" >/dev/null 2>&1 || true
+    docker network rm "$network" >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+
+# Wait for PostgreSQL to finish its entrypoint init, not just to answer
+# pg_isready: the temporary init server also accepts connections, and the
+# app would race its restart into the final server. The entrypoint prints
+# "init process complete" only after the temporary server is done; require
+# that marker plus two consecutive real queries against the final server.
+db_attempt=0
+db_ready_streak=0
+while [ "$db_attempt" -lt 45 ]; do
+    if docker logs "$db_container" 2>&1 | grep -q "PostgreSQL init process complete" &&
+        docker exec "$db_container" psql -U postgres -tAc 'SELECT 1' >/dev/null 2>&1; then
+        db_ready_streak=$((db_ready_streak + 1))
+        if [ "$db_ready_streak" -ge 2 ]; then
+            break
+        fi
+    else
+        db_ready_streak=0
+    fi
+    db_attempt=$((db_attempt + 1))
+    sleep 2
+done
+if [ "$db_ready_streak" -lt 2 ]; then
+    echo "PostgreSQL container did not become ready" >&2
+    docker logs "$db_container" >&2
+    exit 1
+fi
+
+container=$(docker run -d --pull=never --platform "$platform" --network "$network" -e VIDORA_HOST=127.0.0.1 \
+    -e "VIDORA_DATABASE_URL=postgres://postgres:$database_password@db:5432/postgres?sslmode=disable" "$image")
 
 attempt=0
 while [ "$attempt" -lt 25 ]; do
@@ -108,5 +150,6 @@ while [ "$attempt" -lt 25 ]; do
 done
 
 docker logs "$container" >&2
+docker logs "$db_container" >&2
 docker inspect --format '{{json .State.Health}}' "$container" >&2
 exit 1

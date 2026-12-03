@@ -615,20 +615,12 @@ func openDatabase(ctx context.Context, conf config.Config, logger *slog.Logger) 
 		logger.Warn("未設定資料目錄，這次啟動不會開啟資料庫（骨架模式）")
 		return nil, nil, nil, nil
 	}
-	dbName := conf.DatabasePath()
-	var handle *sql.DB
-	var key []byte
-	var err error
-	if conf.DatabaseDriver == config.DatabasePostgres {
-		dbName = "PostgreSQL"
-		handle, err = db.OpenPostgres(ctx, conf.DatabaseURL)
-	} else {
-		key, err = db.KeyBytes(conf.DatabaseKey)
-		if err != nil {
-			return nil, nil, nil, err
-		}
-		handle, err = db.Open(ctx, dbName, key, db.Options{})
-	}
+	// PostgreSQL is the only runtime backend; config.Load has already
+	// rejected every other driver. The returned key stays nil: it only ever
+	// unlocked the legacy SQLCipher file, and the archive service uses it
+	// solely for .vdb file handling, which PostgreSQL deployments skip.
+	dbName := "PostgreSQL"
+	handle, err := db.OpenPostgres(ctx, conf.DatabaseURL)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("無法開啟資料庫 %s：%w", dbName, err)
 	}
@@ -679,7 +671,7 @@ func openDatabase(ctx context.Context, conf config.Config, logger *slog.Logger) 
 		}
 	}
 	logger.Info("已開啟資料庫", "database", dbName)
-	return handle, store.New(handle), key, nil
+	return handle, store.New(handle), nil, nil
 }
 
 // environment reads the process environment into the map the provider

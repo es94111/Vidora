@@ -2,10 +2,12 @@ package db
 
 import (
 	"context"
+	"crypto/tls"
 	"database/sql"
 	"database/sql/driver"
 	"errors"
 	"io"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -58,7 +60,105 @@ func postgresConfig(dsn string) (*pgx.ConnConfig, error) {
 	conf.RuntimeParams["timezone"] = "UTC"
 	conf.RuntimeParams["search_path"] = "public"
 	conf.RuntimeParams["standard_conforming_strings"] = "on"
+	applySupabaseDefaults(dsn, conf)
 	return conf, nil
+}
+
+// normalizeHost lowercases a hostname and strips one terminal DNS root
+// dot, so the absolute-FQDN form "db.<ref>.supabase.co." matches the same
+// suffix checks as "db.<ref>.supabase.co". Without this, a trailing dot
+// would silently skip the Supabase TLS defaults below and leave the
+// connection on pgx's unverified prefer mode.
+func normalizeHost(host string) string {
+	return strings.TrimSuffix(strings.ToLower(host), ".")
+}
+
+// isSupabaseHost reports whether host is a Supabase endpoint: a project
+// direct host (*.supabase.co) or a Supavisor pooler host
+// (*.pooler.supabase.com). The leading dot in the suffix checks keeps
+// lookalike names such as "evilsupabase.co" from matching.
+func isSupabaseHost(host string) bool {
+	host = normalizeHost(host)
+	return host == "supabase.co" || strings.HasSuffix(host, ".supabase.co") ||
+		host == "pooler.supabase.com" || strings.HasSuffix(host, ".pooler.supabase.com")
+}
+
+func isSupabasePoolerHost(host string) bool {
+	host = normalizeHost(host)
+	return host == "pooler.supabase.com" || strings.HasSuffix(host, ".pooler.supabase.com")
+}
+
+// dsnHasParam reports whether the query string of a URL DSN explicitly sets
+// the named parameter. Keys are compared per &-separated pair (after percent
+// decoding) so a value that merely contains the name does not count.
+func dsnHasParam(dsn, name string) bool {
+	query := dsn
+	if i := strings.Index(query, "?"); i >= 0 {
+		query = query[i+1:]
+	} else {
+		return false
+	}
+	if i := strings.Index(query, "#"); i >= 0 {
+		query = query[:i]
+	}
+	for _, pair := range strings.Split(query, "&") {
+		key, _, _ := strings.Cut(pair, "=")
+		if decoded, err := url.QueryUnescape(key); err == nil {
+			key = decoded
+		}
+		if key == name {
+			return true
+		}
+	}
+	return false
+}
+
+// applySupabaseDefaults adapts a parsed config for Supabase's hosted
+// Postgres endpoints. Non-Supabase hosts keep pgx defaults untouched, and an
+// explicit sslmode or default_query_exec_mode in the DSN always wins.
+func applySupabaseDefaults(dsn string, conf *pgx.ConnConfig) {
+	if !isSupabaseHost(conf.Host) {
+		return
+	}
+	// pgx defaults to sslmode=prefer, which neither verifies the server
+	// certificate nor refuses a plaintext fallback. Supabase serves public
+	// CA certificates and requires TLS, so when the DSN does not say
+	// otherwise require verified TLS at the same level as verify-full and
+	// drop the plaintext fallback pgx added for prefer mode.
+	//
+	// Adjust the TLS config pgx parsed in place instead of replacing it:
+	// the DSN may carry sslrootcert/sslcert/sslkey (for example a project
+	// CA bundle), and pgx has already loaded those into RootCAs and
+	// Certificates. Swapping in a fresh tls.Config would silently discard
+	// them and break exactly the deployments that verify against a
+	// non-system CA.
+	if !dsnHasParam(dsn, "sslmode") {
+		if conf.TLSConfig == nil {
+			conf.TLSConfig = &tls.Config{}
+		}
+		conf.TLSConfig.InsecureSkipVerify = false
+		// pgx pre-fills ServerName with the DSN host verbatim, terminal dot
+		// included; normalize whatever is there (or the host, when empty)
+		// so SNI and certificate verification use the canonical name.
+		serverName := conf.TLSConfig.ServerName
+		if serverName == "" {
+			serverName = conf.Host
+		}
+		conf.TLSConfig.ServerName = normalizeHost(serverName)
+		if conf.TLSConfig.MinVersion < tls.VersionTLS12 {
+			conf.TLSConfig.MinVersion = tls.VersionTLS12
+		}
+		conf.Fallbacks = nil
+	}
+	// The transaction pooler (port 6543) routes each transaction to a
+	// different server connection, so server-side prepared statements cannot
+	// survive between queries. Use the simple protocol unless the DSN picks
+	// an exec mode itself. Session pooler and direct connections keep the
+	// pgx default.
+	if isSupabasePoolerHost(conf.Host) && conf.Port == 6543 &&
+		!dsnHasParam(dsn, "default_query_exec_mode") {
+		conf.DefaultQueryExecMode = pgx.QueryExecModeSimpleProtocol
+	}
 }
 
 // IsPostgres reports which dialect the shared application handle uses.

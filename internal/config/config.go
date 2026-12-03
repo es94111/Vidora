@@ -52,6 +52,10 @@ const (
 type DatabaseDriver string
 
 const (
+	// DatabaseSQLite is retained only so offline tooling (vidora-archive,
+	// vidora-db-migrate) and the .vdb archive code can still name the legacy
+	// SQLCipher format. The server no longer runs on it: Load rejects this
+	// driver, and PostgreSQL is the only runtime backend.
 	DatabaseSQLite   DatabaseDriver = "sqlite"
 	DatabasePostgres DatabaseDriver = "postgres"
 )
@@ -65,7 +69,10 @@ type Config struct {
 	// DataDir is the absolute data directory, or "" when the process must not
 	// touch a database at all.
 	DataDir string
-	// DatabaseKey is the hex SQLCipher key; empty when no database is used.
+	// DatabaseKey is the hex SQLCipher key. The primary PostgreSQL database
+	// does not use it; it is still read because the offline archive tooling
+	// (.vdb backup/restore) and the MCP service-error sidecar open legacy
+	// SQLCipher files with it.
 	DatabaseKey    string
 	DatabaseDriver DatabaseDriver
 	DatabaseURL    string
@@ -87,7 +94,10 @@ type Config struct {
 // DatabaseEnabled reports whether this process should open a database.
 func (c Config) DatabaseEnabled() bool { return c.DataDir != "" }
 
-// DatabasePath is the SQLite file inside DataDir.
+// DatabasePath is the legacy SQLite file inside DataDir. The server opens
+// PostgreSQL, not this file; the path remains for the archive tooling, which
+// snapshots and restores SQLCipher database files (.vdb backups) at this
+// location.
 func (c Config) DatabasePath() string { return filepath.Join(c.DataDir, "vidora.sqlite3") }
 
 // Load builds a Config from explicit values (flags) and the environment.
@@ -153,21 +163,35 @@ func Load(listen, staticDir, dataDir string) (Config, error) {
 	if strings.TrimSpace(dataDir) == "" {
 		dataDir = strings.TrimSpace(os.Getenv("VIDORA_DATA_DIR"))
 	}
-	conf.DatabaseDriver = DatabaseDriver(firstNonEmpty(os.Getenv("VIDORA_DATABASE_DRIVER"), string(DatabaseSQLite)))
+	// PostgreSQL is the only runtime database backend. The SQLite (SQLCipher)
+	// runtime was removed; its files remain readable by the offline tools
+	// (vidora-db-migrate imports them into PostgreSQL, vidora-archive handles
+	// .vdb backups), so an explicit sqlite selection fails loudly with the
+	// migration path instead of silently starting on the wrong backend.
+	conf.DatabaseDriver = DatabaseDriver(firstNonEmpty(os.Getenv("VIDORA_DATABASE_DRIVER"), string(DatabasePostgres)))
 	conf.DatabaseURL = strings.TrimSpace(os.Getenv("VIDORA_DATABASE_URL"))
 	switch conf.DatabaseDriver {
 	case DatabaseSQLite:
-		if conf.DatabaseURL != "" {
-			return Config{}, fmt.Errorf("使用 VIDORA_DATABASE_URL 時請設定 VIDORA_DATABASE_DRIVER=postgres")
-		}
+		return Config{}, fmt.Errorf("SQLite 資料庫後端已移除，Vidora 伺服器只支援 PostgreSQL：" +
+			"請先用 vidora-db-migrate 將既有 SQLCipher 資料搬移到 PostgreSQL（見 docs/migration/postgresql.md），" +
+			"再設定 VIDORA_DATABASE_DRIVER=postgres 與 VIDORA_DATABASE_URL 啟動；託管 PostgreSQL 可用 Supabase（見 docs/supabase.md）")
 	case DatabasePostgres:
-		if dataDir == "" || conf.DatabaseURL == "" {
+		// A data directory opts into the database, and PostgreSQL mode needs
+		// both halves together. With no data directory the process stays in
+		// skeleton mode and no URL is required.
+		if dataDir != "" && conf.DatabaseURL == "" {
+			return Config{}, fmt.Errorf("PostgreSQL 需要 VIDORA_DATA_DIR 和 VIDORA_DATABASE_URL")
+		}
+		if dataDir == "" && conf.DatabaseURL != "" {
 			return Config{}, fmt.Errorf("PostgreSQL 需要 VIDORA_DATA_DIR 和 VIDORA_DATABASE_URL")
 		}
 	default:
-		return Config{}, fmt.Errorf("VIDORA_DATABASE_DRIVER 必須是 sqlite 或 postgres")
+		return Config{}, fmt.Errorf("VIDORA_DATABASE_DRIVER 必須是 postgres（SQLite 後端已移除）")
 	}
 
+	// VIDORA_DATABASE_KEY no longer unlocks the primary database (PostgreSQL
+	// does not use it). It is still captured for the features that open legacy
+	// SQLCipher files: .vdb archive restore and the MCP service-error sidecar.
 	key := strings.TrimSpace(os.Getenv("VIDORA_DATABASE_KEY"))
 	if dataDir != "" {
 		absoluteData, err := filepath.Abs(dataDir)
@@ -176,9 +200,6 @@ func Load(listen, staticDir, dataDir string) (Config, error) {
 		}
 		if err := os.MkdirAll(absoluteData, 0o700); err != nil {
 			return Config{}, fmt.Errorf("無法建立資料目錄 %q：%w", absoluteData, err)
-		}
-		if key == "" && conf.DatabaseDriver != DatabasePostgres {
-			return Config{}, fmt.Errorf("設定了資料目錄 %q 但沒有提供 VIDORA_DATABASE_KEY", absoluteData)
 		}
 		conf.DataDir = absoluteData
 		conf.DatabaseKey = key
