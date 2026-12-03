@@ -111,6 +111,15 @@ func (s *Service) StartMigrate(ctx context.Context) (Status, error) {
 	if !stored.Enabled {
 		return fail(invalid("搬移前請先啟用 MEGA S4 作為影片儲存後端。"))
 	}
+	if !s.BackendActive {
+		// The migration deletes each verified local file. If this
+		// process still serves playback from the local backend (the
+		// settings were saved but the service not yet restarted), a
+		// migrated video would be unplayable until the restart lands.
+		// Refuse outright: migration is only safe once this process
+		// itself reads from the bucket.
+		return fail(invalid("MEGA S4 尚未成為目前啟用中的儲存後端：請先儲存設定並重啟服務，確認新上傳影片已寫入 MEGA S4 後再執行搬移。"))
+	}
 	if complete, missing := stored.complete(); !complete {
 		return fail(invalid("MEGA S4 設定不完整，缺少 %s，請先補齊並儲存。", missing))
 	}

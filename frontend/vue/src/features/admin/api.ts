@@ -244,6 +244,8 @@ export interface AdminApi {
   /** POST /api/admin/gdrive/disconnect (admin.ts:3155). */
   disconnectGDrive(): Promise<AdminActionResult>;
 
+  /** GET /api/admin/megas4 — 只讀狀態（搬移進度輪詢用，不經 section 載入路徑）。 */
+  getMegaS4(signal?: AbortSignal): Promise<AdminMegaS4Status>;
   /** PUT /api/admin/megas4 — secret_key 留空表示不變更。 */
   saveMegaS4(body: Record<string, unknown>): Promise<AdminActionResult>;
   /** POST /api/admin/megas4/test — 以表單候選值測試連線。 */
@@ -528,6 +530,7 @@ export function createAdminApi(options: AdminApiOptions): AdminApi {
     syncGDrive: () => mutate("/api/admin/gdrive/sync", "POST"),
     disconnectGDrive: () => mutate("/api/admin/gdrive/disconnect", "POST"),
 
+    getMegaS4: (signal) => read("/api/admin/megas4", decodeMegaS4Status, signal),
     saveMegaS4: (body) => mutate("/api/admin/megas4", "PUT", body),
     testMegaS4: (body) => mutate("/api/admin/megas4/test", "POST", body),
     backupMegaS4: () => mutate("/api/admin/megas4/backup", "POST", {}),

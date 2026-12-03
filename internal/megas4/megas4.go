@@ -111,6 +111,10 @@ type Status struct {
 	MigrateFinishedAt string   `json:"migrate_finished_at"`
 	MigrateError      string   `json:"migrate_error"`
 	MigrateFailedKeys []string `json:"migrate_failed_keys"`
+	// MigrateBackendActive mirrors Service.BackendActive: whether this
+	// process already runs with MEGA S4 as its storage backend, the
+	// precondition the migration gate enforces (see migrate.go).
+	MigrateBackendActive bool `json:"migrate_backend_active"`
 }
 
 // Update is one settings edit. An empty SecretKey keeps the stored key;
@@ -137,6 +141,15 @@ type Service struct {
 	// migration reads pre-existing videos from. main.go injects it after
 	// New; the migration refuses to start while it is unset or missing.
 	MediaRoot string
+
+	// BackendActive reports whether this process actually started with
+	// MEGA S4 as its video storage backend (the Storage() override was
+	// applied in main.go). The migration deletes each local file once
+	// its bucket copy verifies, so it may only run when playback
+	// already reads from the bucket; main.go sets this on the same
+	// instance it hands to the web layer, and the migration refuses to
+	// start while it is false.
+	BackendActive bool
 
 	// settingsMu 保證每一輪 read-modify-write 都是臨界區（比照 gdrive）：
 	// 所有寫入者都要經 updateSettings，避免以過期的整列快照回寫。
@@ -260,28 +273,29 @@ func (s *Service) Get(ctx context.Context) (Status, error) {
 		failedKeys = []string{}
 	}
 	return Status{
-		Enabled:           stored.Enabled,
-		Endpoint:          stored.Endpoint,
-		Bucket:            stored.Bucket,
-		Region:            regionOrDefault(stored.Region),
-		AccessKeyID:       stored.AccessKeyID,
-		HasSecret:         stored.SecretKey != "",
-		Configured:        configured,
-		UpdatedAt:         stored.UpdatedAt,
-		LastBackupAt:      stored.LastBackupAt,
-		LastBackupKey:     stored.LastBackupKey,
-		LastBackupError:   stored.LastBackupError,
-		MigrateStatus:     migrate.Status,
-		MigrateTotal:      migrate.Total,
-		MigrateDone:       migrate.Done,
-		MigrateSkipped:    migrate.Skipped,
-		MigrateMissing:    migrate.Missing,
-		MigrateFailed:     migrate.Failed,
-		MigrateBytes:      migrate.Bytes,
-		MigrateStartedAt:  migrate.StartedAt,
-		MigrateFinishedAt: migrate.FinishedAt,
-		MigrateError:      migrate.Error,
-		MigrateFailedKeys: failedKeys,
+		Enabled:              stored.Enabled,
+		Endpoint:             stored.Endpoint,
+		Bucket:               stored.Bucket,
+		Region:               regionOrDefault(stored.Region),
+		AccessKeyID:          stored.AccessKeyID,
+		HasSecret:            stored.SecretKey != "",
+		Configured:           configured,
+		UpdatedAt:            stored.UpdatedAt,
+		LastBackupAt:         stored.LastBackupAt,
+		LastBackupKey:        stored.LastBackupKey,
+		LastBackupError:      stored.LastBackupError,
+		MigrateStatus:        migrate.Status,
+		MigrateTotal:         migrate.Total,
+		MigrateDone:          migrate.Done,
+		MigrateSkipped:       migrate.Skipped,
+		MigrateMissing:       migrate.Missing,
+		MigrateFailed:        migrate.Failed,
+		MigrateBytes:         migrate.Bytes,
+		MigrateStartedAt:     migrate.StartedAt,
+		MigrateFinishedAt:    migrate.FinishedAt,
+		MigrateError:         migrate.Error,
+		MigrateFailedKeys:    failedKeys,
+		MigrateBackendActive: s.BackendActive,
 	}, nil
 }
 

@@ -222,11 +222,14 @@ func TestPostgresMegaS4BackupIsRefused(t *testing.T) {
 }
 
 // seedMegaS4Media registers one local video (row + file) for the
-// migration route tests and points the service at the media root.
+// migration route tests and points the service at the media root. The
+// migration gate also needs the backend flagged active, as a restarted
+// process with the override applied would report it.
 func seedMegaS4Media(t *testing.T, server *Server, mega *megas4.Service, dataDir, videoID, key, content string) string {
 	t.Helper()
 	root := filepath.Join(dataDir, "media")
 	mega.MediaRoot = root
+	mega.BackendActive = true
 	path := filepath.Join(root, filepath.FromSlash(key))
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatalf("mkdir media: %v", err)

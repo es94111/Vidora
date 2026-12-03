@@ -36,6 +36,7 @@ function statusWire(overrides: Record<string, unknown> = {}): Record<string, unk
     migrate_status: "", migrate_total: 0, migrate_done: 0, migrate_skipped: 0,
     migrate_missing: 0, migrate_failed: 0, migrate_bytes: 0,
     migrate_started_at: "", migrate_finished_at: "", migrate_error: "", migrate_failed_keys: [],
+    migrate_backend_active: true,
     ...overrides,
   };
 }
@@ -81,6 +82,7 @@ beforeEach(() => {
 afterEach(() => {
   for (const wrapper of wrappers) wrapper.unmount();
   wrappers = [];
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -182,6 +184,14 @@ describe("MegaS4Panel", () => {
     expect(wrapper.text()).toContain("需先啟用 MEGA S4");
   });
 
+  it("disables migration with restart guidance until the backend is active in this process", () => {
+    const { wrapper } = mountPanel(statusWire({ migrate_backend_active: false }));
+    const migrateButton = wrapper.findAll("button").find((button) => button.text() === "開始搬移");
+    expect(migrateButton?.attributes("disabled")).toBeDefined();
+    expect(wrapper.text()).toContain("MEGA S4 尚未成為目前啟用中的儲存後端");
+    expect(wrapper.text()).toContain("請先儲存設定並重啟服務");
+  });
+
   it("shows live progress and disables the button while a migration runs", () => {
     const { wrapper } = mountPanel(statusWire({
       migrate_status: "running", migrate_total: 5, migrate_done: 2, migrate_bytes: 4096,
@@ -190,6 +200,31 @@ describe("MegaS4Panel", () => {
     expect(wrapper.text()).toContain("搬移中：2 / 5");
     const migrateButton = wrapper.findAll("button").find((button) => button.text() === "開始搬移");
     expect(migrateButton?.attributes("disabled")).toBeDefined();
+  });
+
+  it("polls migration progress without resetting the form being edited", async () => {
+    vi.useFakeTimers();
+    routes["/api/admin/megas4"] = jsonResponse(200, statusWire({
+      migrate_status: "running", migrate_total: 5, migrate_done: 3, migrate_bytes: 8192,
+      migrate_started_at: "2026-01-01T00:00:00Z",
+    }));
+    const { wrapper } = mountPanel(statusWire({
+      migrate_status: "running", migrate_total: 5, migrate_done: 1, migrate_bytes: 1024,
+      migrate_started_at: "2026-01-01T00:00:00Z",
+    }));
+    expect(wrapper.text()).toContain("搬移中：1 / 5");
+
+    // The admin edits settings and types a new secret mid-migration.
+    const secret = wrapper.get("#megas4-secret-key");
+    await secret.setValue("typed-during-migration");
+    await wrapper.get("#megas4-bucket").setValue("edited-bucket");
+
+    // One 3-second poll tick: progress advances, the form must survive.
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(fetchCalls.some((call) => call.method === "GET" && call.url.includes("/api/admin/megas4"))).toBe(true);
+    expect(wrapper.text()).toContain("搬移中：3 / 5");
+    expect((secret.element as HTMLInputElement).value).toBe("typed-during-migration");
+    expect((wrapper.get("#megas4-bucket").element as HTMLInputElement).value).toBe("edited-bucket");
   });
 
   it("shows the finished migration result, including failures kept locally", () => {

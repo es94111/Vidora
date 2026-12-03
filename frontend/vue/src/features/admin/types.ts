@@ -1500,6 +1500,8 @@ export interface AdminMegaS4Status {
   migrateFinishedAt: string;
   migrateError: string;
   migrateFailedKeys: string[];
+  /** 目前 process 是否已實際以 MEGA S4 為儲存後端（搬移的安全閘門） */
+  migrateBackendActive: boolean;
 }
 
 export function decodeMegaS4Status(value: unknown): AdminMegaS4Status | null {
@@ -1530,6 +1532,7 @@ export function decodeMegaS4Status(value: unknown): AdminMegaS4Status | null {
     migrateFailedKeys: Array.isArray(value.migrate_failed_keys)
       ? value.migrate_failed_keys.filter((key): key is string => typeof key === "string")
       : [],
+    migrateBackendActive: bool(value.migrate_backend_active),
   };
 }
 

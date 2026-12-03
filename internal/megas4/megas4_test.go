@@ -93,6 +93,17 @@ func (f *fakeS4) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	key := parts[1]
 	switch r.Method {
+	case http.MethodGet:
+		f.mu.Lock()
+		content, ok := f.objects[key]
+		f.mu.Unlock()
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Length", fmt.Sprintf("%d", len(content)))
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(content)
 	case http.MethodPut:
 		f.mu.Lock()
 		failStatus := f.failKeys[key]

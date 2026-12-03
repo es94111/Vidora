@@ -3,8 +3,10 @@ package megas4
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -64,6 +66,7 @@ func TestMigrateMovesLocalVideosToBucket(t *testing.T) {
 	seedSettings(t, service, fake)
 	root := t.TempDir()
 	service.MediaRoot = root
+	service.BackendActive = true
 	ctx := context.Background()
 
 	// Key A is already in the bucket at the same size; key B is new;
@@ -117,6 +120,7 @@ func TestMigrateFailureKeepsLocalCopyAndRerunResumes(t *testing.T) {
 	seedSettings(t, service, fake)
 	root := t.TempDir()
 	service.MediaRoot = root
+	service.BackendActive = true
 	ctx := context.Background()
 
 	seedMediaRows(t, service, "v-a", "v-a/original.mp4")
@@ -182,6 +186,7 @@ func TestStartMigratePreconditionsAndConflict(t *testing.T) {
 
 	fake := newFakeS4(t)
 	seedSettings(t, service, fake)
+	service.BackendActive = true
 	// Enabled and complete, but no media root injected.
 	if _, err := service.StartMigrate(ctx); err == nil {
 		t.Fatal("migrate without a media root succeeded")
@@ -207,6 +212,110 @@ func TestStartMigratePreconditionsAndConflict(t *testing.T) {
 	service.migrateMu.Lock()
 	service.migrateRunning = false
 	service.migrateMu.Unlock()
+}
+
+// The safety gate: while this process has not itself switched to the
+// MEGA S4 backend (settings saved, service not yet restarted), the
+// migration must refuse — and touch nothing — because it deletes each
+// verified local file and playback would have nowhere to read from.
+func TestStartMigrateRefusesUntilBackendActive(t *testing.T) {
+	service := testService(t)
+	fake := newFakeS4(t)
+	seedSettings(t, service, fake)
+	root := t.TempDir()
+	service.MediaRoot = root
+	// BackendActive deliberately left false.
+	ctx := context.Background()
+
+	seedMediaRows(t, service, "v-a", "v-a/original.mp4")
+	path := writeLocalMedia(t, root, "v-a/original.mp4", "aaaaaaaaaa")
+
+	if _, err := service.StartMigrate(ctx); err == nil {
+		t.Fatal("migrate started while the backend was not active")
+	} else {
+		var invalid *InvalidError
+		if !errors.As(err, &invalid) {
+			t.Fatalf("error = %v, want InvalidError", err)
+		}
+		if !strings.Contains(invalid.Message, "重啟服務") {
+			t.Fatalf("error message = %q, want the restart guidance", invalid.Message)
+		}
+	}
+	// Nothing moved: the local file is intact, the bucket is empty and
+	// no run was recorded.
+	if content, err := os.ReadFile(path); err != nil || string(content) != "aaaaaaaaaa" {
+		t.Fatalf("local file after refusal = %q, %v", content, err)
+	}
+	if _, ok := fake.object("v-a/original.mp4"); ok {
+		t.Fatal("bucket received an object from a refused migration")
+	}
+	status, err := service.Get(ctx)
+	if err != nil {
+		t.Fatalf("get status: %v", err)
+	}
+	if status.MigrateStatus == "running" {
+		t.Fatalf("status after refusal = %+v, want no running run", status)
+	}
+	if status.MigrateBackendActive {
+		t.Fatalf("status reports backend active: %+v", status)
+	}
+
+	// Flip the gate and the same call starts a run.
+	service.BackendActive = true
+	started, err := service.StartMigrate(ctx)
+	if err != nil {
+		t.Fatalf("start migrate with active backend: %v", err)
+	}
+	if !started.MigrateBackendActive {
+		t.Fatalf("started status = %+v, want backend active reported", started)
+	}
+	if final := waitForMigrate(t, service); final.MigrateStatus != "completed" {
+		t.Fatalf("final status = %+v, want completed", final)
+	}
+}
+
+// After a migration the video must read back through the very client
+// playback uses, byte for byte: same key, same content, no record
+// changes involved.
+func TestMigrateReadBackMatchesOriginalBytes(t *testing.T) {
+	service := testService(t)
+	fake := newFakeS4(t)
+	seedSettings(t, service, fake)
+	root := t.TempDir()
+	service.MediaRoot = root
+	service.BackendActive = true
+	ctx := context.Background()
+
+	original := []byte("video-bytes-\x00\x01\x02-that-must-survive-the-move")
+	seedMediaRows(t, service, "v-read", "v-read/original.mp4")
+	path := writeLocalMedia(t, root, "v-read/original.mp4", string(original))
+
+	if _, err := service.StartMigrate(ctx); err != nil {
+		t.Fatalf("start migrate: %v", err)
+	}
+	if status := waitForMigrate(t, service); status.MigrateStatus != "completed" {
+		t.Fatalf("final status = %+v, want completed", status)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("local copy still exists after migrate (err=%v)", err)
+	}
+
+	storage, wanted, err := service.Storage(ctx)
+	if err != nil || !wanted {
+		t.Fatalf("storage = %v, %v, %v", storage, wanted, err)
+	}
+	reader, size, err := storage.OpenRange("v-read/original.mp4", 0, -1)
+	if err != nil {
+		t.Fatalf("open range: %v", err)
+	}
+	got, err := io.ReadAll(reader)
+	_ = reader.Close()
+	if err != nil {
+		t.Fatalf("read back: %v", err)
+	}
+	if size != int64(len(original)) || string(got) != string(original) {
+		t.Fatalf("read back = %d bytes %q, want the original %d bytes", size, got, len(original))
+	}
 }
 
 // A payload left at "running" by a process that exited mid-run reads
