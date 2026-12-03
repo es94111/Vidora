@@ -23,8 +23,11 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/es94111/vidora/internal/testpg"
 )
 
 var binaryPath string
@@ -56,6 +59,24 @@ type instance struct {
 	output *strings.Builder
 }
 
+// databaseURLs maps a shared data directory to the one PostgreSQL database
+// its processes share, mirroring the single database file they used before
+// PostgreSQL became the only backend.
+var databaseURLs sync.Map
+
+// databaseURL returns the isolated PostgreSQL DSN bound to dataDir,
+// creating the database on first use. It skips the test when
+// VIDORA_TEST_POSTGRES_URL is unset (see internal/testpg).
+func databaseURL(t *testing.T, dataDir string) string {
+	t.Helper()
+	if dsn, ok := databaseURLs.Load(dataDir); ok {
+		return dsn.(string)
+	}
+	dsn := testpg.URL(t)
+	actual, _ := databaseURLs.LoadOrStore(dataDir, dsn)
+	return actual.(string)
+}
+
 // start boots one vidora process against the shared data directory and waits
 // for its listening line. t.Cleanup tears the process down.
 func start(t *testing.T, dataDir string, extra map[string]string) *instance {
@@ -66,7 +87,7 @@ func start(t *testing.T, dataDir string, extra map[string]string) *instance {
 	}
 	command := exec.Command(binaryPath, "-static", staticDir)
 	command.Env = environment(merge(map[string]string{
-		"VIDORA_DATABASE_KEY": strings.Repeat("ab", 32),
+		"VIDORA_DATABASE_URL": databaseURL(t, dataDir),
 		"VIDORA_DATA_DIR":     dataDir,
 		"VIDORA_HOST":         "127.0.0.1",
 		"VIDORA_PORT":         "0",
@@ -352,7 +373,7 @@ func TestCandidateRefusesEmptyDataDir(t *testing.T) {
 	}
 	command := exec.Command(binaryPath, "-static", staticDir)
 	command.Env = environment(map[string]string{
-		"VIDORA_DATABASE_KEY": strings.Repeat("cd", 32),
+		"VIDORA_DATABASE_URL": testpg.URL(t),
 		"VIDORA_DATA_DIR":     t.TempDir(),
 		"VIDORA_HOST":         "127.0.0.1",
 		"VIDORA_PORT":         "0",
@@ -420,7 +441,7 @@ func TestStartupRequiresPublicOAuth(t *testing.T) {
 			settings := merge(map[string]string{"VIDORA_HOST": "127.0.0.1", "VIDORA_PORT": "0"}, tc.settings)
 			if tc.withData {
 				settings["VIDORA_DATA_DIR"] = t.TempDir()
-				settings["VIDORA_DATABASE_KEY"] = strings.Repeat("ab", 32)
+				settings["VIDORA_DATABASE_URL"] = testpg.URL(t)
 			}
 			for key, value := range settings {
 				command.Env = append(command.Env, key+"="+value)
@@ -439,9 +460,12 @@ func TestStartupRequiresPublicOAuth(t *testing.T) {
 				t.Fatalf("want startup refusal %q, got %v:\n%s", tc.wantErr, err, output)
 			}
 			if tc.withData {
-				_, err := os.Stat(filepath.Join(settings["VIDORA_DATA_DIR"], "vidora.sqlite3"))
-				if !errors.Is(err, os.ErrNotExist) {
-					t.Fatalf("database must not be opened before validation: %v", err)
+				// Validation must refuse before anything is written to the
+				// data directory (the database itself is PostgreSQL now and
+				// leaves no local file to stat for).
+				entries, err := os.ReadDir(settings["VIDORA_DATA_DIR"])
+				if err != nil || len(entries) != 0 {
+					t.Fatalf("data dir must stay untouched before validation: entries=%v err=%v", entries, err)
 				}
 			}
 		})

@@ -84,11 +84,27 @@ test "$(codec a:0 "$scratch/transcription.wav")" = pcm_s16le
 test "$(codec v:0 "$scratch/thumbnail.jpg")" = mjpeg
 CONTAINER
 
-# Exercise the exec-form healthcheck after the server initializes a fresh database.
-database_key=$(openssl rand -hex 32)
-container=$(docker run -d --pull=never --platform "$platform" --network none -e VIDORA_HOST=127.0.0.1 \
-    -e "VIDORA_DATABASE_KEY=$database_key" "$image")
-trap 'docker rm -fv "$container" >/dev/null 2>&1 || true' EXIT
+# Exercise the exec-form healthcheck after the server initializes a fresh
+# database. PostgreSQL is the only runtime backend, so boot a throwaway
+# PostgreSQL container on a private network next to the app.
+database_password=$(openssl rand -hex 16)
+network="vidora-smoke-$$"
+docker network create "$network" >/dev/null
+db_container=$(docker run -d --network "$network" --network-alias db \
+    -e "POSTGRES_PASSWORD=$database_password" \
+    postgres:19.0-trixie@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e)
+container=$(docker run -d --pull=never --platform "$platform" --network "$network" -e VIDORA_HOST=127.0.0.1 \
+    -e "VIDORA_DATABASE_URL=postgres://postgres:$database_password@db:5432/postgres?sslmode=disable" "$image")
+trap 'docker rm -fv "$container" "$db_container" >/dev/null 2>&1 || true; docker network rm "$network" >/dev/null 2>&1 || true' EXIT
+
+db_attempt=0
+while [ "$db_attempt" -lt 30 ]; do
+    if docker exec "$db_container" pg_isready -U postgres >/dev/null 2>&1; then
+        break
+    fi
+    db_attempt=$((db_attempt + 1))
+    sleep 2
+done
 
 attempt=0
 while [ "$attempt" -lt 25 ]; do
