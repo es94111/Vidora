@@ -2,6 +2,7 @@ package megas4
 
 import (
 	"context"
+	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -115,12 +116,13 @@ func seedSettings(t *testing.T, service *Service, fake *fakeS4) {
 	if err != nil {
 		t.Fatalf("seal: %v", err)
 	}
-	err = service.updateSettings(context.Background(), func(st *settings) {
+	err = service.updateSettings(context.Background(), func(st *settings) error {
 		st.Enabled = true
 		st.Endpoint = fake.server.URL
 		st.Bucket = "vidora-media"
 		st.AccessKeyID = "AKIA-TEST"
 		st.SecretKey = sealed
+		return nil
 	})
 	if err != nil {
 		t.Fatalf("seed settings: %v", err)
@@ -194,6 +196,71 @@ func TestUpdateValidation(t *testing.T) {
 				t.Fatalf("update %+v error = %v, want InvalidError", input, err)
 			}
 		}
+	}
+}
+
+// A rejected Update must leave the stored row byte-for-byte untouched:
+// enabling without any secret (neither supplied nor stored) used to write
+// Enabled=true first and only then fail, so the next start would try an
+// incomplete backend.
+func TestFailedUpdateLeavesStoredSettingsUntouched(t *testing.T) {
+	service := testService(t)
+	ctx := context.Background()
+	readPayload := func() string {
+		t.Helper()
+		var payload string
+		err := service.Handle.QueryRowContext(ctx,
+			"SELECT payload FROM megas4_settings WHERE id = 1").Scan(&payload)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ""
+		}
+		if err != nil {
+			t.Fatalf("read payload: %v", err)
+		}
+		return payload
+	}
+
+	enabling := Update{
+		Enabled: true, Endpoint: "https://ap-tokyo-1.megas4.com", Bucket: "vidora-media",
+		AccessKeyID: "AKIA-TEST",
+	}
+	// On a fresh service the rejected edit must not even create the row.
+	if _, err := service.Update(ctx, enabling); err == nil {
+		t.Fatal("enabling without a secret succeeded")
+	} else {
+		var invalid *InvalidError
+		if !errors.As(err, &invalid) {
+			t.Fatalf("error = %v, want InvalidError", err)
+		}
+	}
+	if payload := readPayload(); payload != "" {
+		t.Fatalf("rejected update created a settings row: %s", payload)
+	}
+
+	// Store a disabled, secret-less row, then retry the same rejected
+	// edit: the payload must stay exactly as it was.
+	if _, err := service.Update(ctx, Update{
+		Enabled: false, Endpoint: "https://ap-tokyo-1.megas4.com", Bucket: "vidora-media",
+		AccessKeyID: "AKIA-TEST",
+	}); err != nil {
+		t.Fatalf("store disabled settings: %v", err)
+	}
+	before := readPayload()
+	if before == "" {
+		t.Fatal("disabled settings were not stored")
+	}
+	if _, err := service.Update(ctx, enabling); err == nil {
+		t.Fatal("enabling without a secret succeeded")
+	}
+	if after := readPayload(); after != before {
+		t.Fatalf("rejected update changed the stored payload:\nbefore: %s\nafter:  %s", before, after)
+	}
+	status, err := service.Get(ctx)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if status.Enabled || status.HasSecret {
+		t.Fatalf("status after rejected update = %+v, want disabled without secret", status)
 	}
 }
 

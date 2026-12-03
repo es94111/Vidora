@@ -7,7 +7,7 @@
  *
  * 留待真實瀏覽器／Go E2E：真實 401 導向、Cookie 同源行為與 Go 端參數驗證矩陣。
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createTransport, type FetchLike, type ResponseLike } from "@/api/transport";
 import { createRetryGate, type SleepFn } from "@/api/retry";
 import { createSharingClient, shareCollectionPath, shareItemPath } from "@/api/clients/sharing";
@@ -289,29 +289,43 @@ describe("api/clients/sharing retry + error policy (計畫 5.3, X16)", () => {
   });
 
   it("honours the 429 cooldown delay on reads", async () => {
+    // One deterministic virtual clock drives everything: the gate reads
+    // it through its injected now/sleep, and Date.now — which runSafeRead
+    // uses to set the shared cooldown deadline — is stubbed to the same
+    // clock. The fake sleep advances virtual time synchronously, so the
+    // recorded waits are exact. On a wall clock this flaked on CI: 1ms of
+    // real time between the 429 and the next gate.acquire shaved the
+    // shared-cooldown wait to 999ms.
+    let virtualNow = 1_700_000_000_000;
     const delays: number[] = [];
     const sleep: SleepFn = async (ms) => {
       delays.push(ms);
+      virtualNow += ms;
     };
-    let attempts = 0;
-    const log = recorder(() => {
-      attempts += 1;
-      return attempts === 1
-        ? json({ error: "操作過於頻繁。", retry_after: 1 }, 429)
-        : json({ shares: [] });
-    });
-    const client = createSharingClient({
-      transport: createTransport({ fetchImpl: log.fetchImpl }),
-      gate: createRetryGate({ sleep }),
-      sleep,
-      random: () => 0.5,
-    });
-    await client.listShares("video", "v1");
-    // rateLimitDelayMs: clamp(1s, 1s, 60s) = 1s with zero jitter at random=0.5;
-    // every wait (backoff + shared-gate cooldown) honours the 1s server demand.
-    expect(delays.length).toBeGreaterThanOrEqual(1);
-    expect(delays[0]).toBe(1000);
-    for (const delay of delays) expect(delay).toBeGreaterThanOrEqual(1000);
+    const dateNow = vi.spyOn(Date, "now").mockImplementation(() => virtualNow);
+    try {
+      let attempts = 0;
+      const log = recorder(() => {
+        attempts += 1;
+        return attempts === 1
+          ? json({ error: "操作過於頻繁。", retry_after: 1 }, 429)
+          : json({ shares: [] });
+      });
+      const client = createSharingClient({
+        transport: createTransport({ fetchImpl: log.fetchImpl }),
+        gate: createRetryGate({ now: () => virtualNow, sleep }),
+        sleep,
+        random: () => 0.5,
+      });
+      await client.listShares("video", "v1");
+    } finally {
+      dateNow.mockRestore();
+    }
+    // rateLimitDelayMs: clamp(1s, 1s, 60s) = 1s with zero jitter at
+    // random=0.5. The backoff sleep lands virtual time exactly on the
+    // gate's cooldown deadline, so the second attempt waits no longer:
+    // the only recorded delay is the 1s the server demanded.
+    expect(delays).toEqual([1000]);
   });
 
   it("classifies 409/410 with their status intact and reports 401 once", async () => {

@@ -40,6 +40,13 @@ S3 儲存實作（SigV4 簽名、path-style），不需要額外的用戶端程�
 
 ## 備份上傳
 
+> **PostgreSQL 部署不適用**：PostgreSQL 是唯一的執行期後端，而 in-app
+> `.vdb` 備份在 PostgreSQL 模式下刻意停用——備份由 Coolify 管理
+> （pg_dump 與資料卷備份，見 `docs/migration/postgresql.md`）。因此
+> PostgreSQL 部署中「上傳最新備份」會停用，`GET /api/admin/megas4`
+> 回應的 `backup_available` 為 `false`，直接呼叫上傳 API 會得到 409。
+> 以下說明僅適用於仍有 `.vdb` 本機備份來源的舊版（SQLite）環境。
+
 管理介面的「上傳最新備份」會把「備份與復原」中**最新一份已完成的本機備份**
 （`.vdb` 檔）串流上傳到 bucket 的 `backups/<檔名>`：
 

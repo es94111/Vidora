@@ -11,8 +11,28 @@ import (
 	"strings"
 
 	"github.com/es94111/vidora/internal/admin"
+	"github.com/es94111/vidora/internal/db"
 	"github.com/es94111/vidora/internal/megas4"
 )
+
+// megaS4StatusResponse is the GET /api/admin/megas4 body: the service
+// status plus whether an in-app backup source can exist at all.
+type megaS4StatusResponse struct {
+	megas4.Status
+	BackupAvailable bool `json:"backup_available"`
+}
+
+// megaS4BackupUnavailableMessage explains why the backup upload is
+// disabled on PostgreSQL deployments, mirroring adminCoolifyBackupMessage.
+const megaS4BackupUnavailableMessage = "PostgreSQL 部署的備份由 Coolify 管理（pg_dump 與資料卷備份），此上傳僅支援舊版 .vdb 本機備份來源。"
+
+// megaS4BackupAvailable reports whether the local .vdb backup registry
+// can hold anything: the in-app backup writer is deliberately disabled
+// on PostgreSQL (Coolify owns pg_dump and volume backups there), so on
+// a PostgreSQL handle the upload would only ever find stale archives.
+func (s *Server) megaS4BackupAvailable() bool {
+	return s.db == nil || !db.IsPostgres(s.db)
+}
 
 // adminMegaS4 serves GET|PUT megas4, POST megas4/test|backup.
 func (s *Server) adminMegaS4(r *http.Request, method, suffix string) (int, any, error) {
@@ -26,7 +46,10 @@ func (s *Server) adminMegaS4(r *http.Request, method, suffix string) (int, any, 
 		if err != nil {
 			return 0, nil, err
 		}
-		return http.StatusOK, status, nil
+		return http.StatusOK, megaS4StatusResponse{
+			Status:          status,
+			BackupAvailable: s.megaS4BackupAvailable(),
+		}, nil
 	case method == http.MethodPut && suffix == "megas4":
 		payload, err := readAdminPayload(r, adminJSONLimit)
 		if err != nil {
@@ -87,8 +110,13 @@ func megas4Error(err error) error {
 
 // adminMegaS4Backup uploads the newest completed local backup archive to
 // the MEGA S4 bucket. The registry is the archive service's; the upload
-// streams the file and leaves it in place.
+// streams the file and leaves it in place. On PostgreSQL there is no
+// in-app backup source at all, so refuse up front instead of answering
+// a misleading "create a backup first" 404.
 func (s *Server) adminMegaS4Backup(r *http.Request) (int, any, error) {
+	if !s.megaS4BackupAvailable() {
+		return 0, nil, admin.New(http.StatusConflict, megaS4BackupUnavailableMessage)
+	}
 	if s.backups == nil {
 		return 0, nil, admin.New(http.StatusServiceUnavailable, adminNotReadyMessage)
 	}

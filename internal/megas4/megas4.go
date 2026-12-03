@@ -154,15 +154,20 @@ func (s *Service) saveSettings(ctx context.Context, stored settings) error {
 }
 
 // updateSettings runs one read-modify-write cycle on the single settings
-// row under settingsMu and applies only the fields mutate touches.
-func (s *Service) updateSettings(ctx context.Context, mutate func(*settings)) error {
+// row under settingsMu and applies only the fields mutate touches. A
+// mutate error aborts the cycle before anything is written, so a caller
+// can validate against the stored row (for example the effective secret)
+// without a rejected edit leaking into the database.
+func (s *Service) updateSettings(ctx context.Context, mutate func(*settings) error) error {
 	s.settingsMu.Lock()
 	defer s.settingsMu.Unlock()
 	stored, err := s.readSettings(ctx)
 	if err != nil {
 		return err
 	}
-	mutate(&stored)
+	if err := mutate(&stored); err != nil {
+		return err
+	}
 	return s.saveSettings(ctx, stored)
 }
 
@@ -255,28 +260,31 @@ func (s *Service) Update(ctx context.Context, input Update) (Status, error) {
 			return Status{}, err
 		}
 	}
-	err := s.updateSettings(ctx, func(st *settings) {
+	// The secret check has to happen inside the read-modify-write cycle,
+	// before the write: the effective secret is the newly supplied one
+	// when given, otherwise the stored one, and an enabled backend
+	// without either must be rejected with the row left untouched —
+	// otherwise a refused edit would still flip Enabled on disk and the
+	// next start would try to use an incomplete backend.
+	err := s.updateSettings(ctx, func(st *settings) error {
+		effective := st.SecretKey
+		if sealed != "" {
+			effective = sealed
+		}
+		if input.Enabled && effective == "" {
+			return invalid("啟用 MEGA S4 前請先填寫 secret key。")
+		}
 		st.Enabled = input.Enabled
 		st.Endpoint = endpoint
 		st.Bucket = bucket
 		st.Region = strings.TrimSpace(input.Region)
 		st.AccessKeyID = strings.TrimSpace(input.AccessKeyID)
-		if sealed != "" {
-			st.SecretKey = sealed
-		}
+		st.SecretKey = effective
 		st.UpdatedAt = s.now().Format(time.RFC3339)
+		return nil
 	})
 	if err != nil {
 		return Status{}, err
-	}
-	if input.Enabled {
-		stored, err := s.readSettings(ctx)
-		if err != nil {
-			return Status{}, err
-		}
-		if stored.SecretKey == "" {
-			return Status{}, invalid("啟用 MEGA S4 前請先填寫 secret key。")
-		}
 	}
 	return s.Get(ctx)
 }
@@ -417,7 +425,7 @@ func (s *Service) UploadBackup(ctx context.Context, sourcePath string) (BackupRe
 	defer file.Close()
 	uploadErr := storage.Upload(ctx, key, file, info.Size(), "application/octet-stream")
 	result := BackupResult{Key: key, SizeBytes: info.Size(), UploadedAt: s.now().Format(time.RFC3339)}
-	recordErr := s.updateSettings(ctx, func(st *settings) {
+	recordErr := s.updateSettings(ctx, func(st *settings) error {
 		if uploadErr == nil {
 			st.LastBackupAt = result.UploadedAt
 			st.LastBackupKey = key
@@ -425,6 +433,7 @@ func (s *Service) UploadBackup(ctx context.Context, sourcePath string) (BackupRe
 		} else {
 			st.LastBackupError = uploadErr.Error()
 		}
+		return nil
 	})
 	if recordErr != nil {
 		return BackupResult{}, recordErr

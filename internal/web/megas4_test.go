@@ -17,6 +17,7 @@ import (
 	"github.com/es94111/vidora/internal/archive"
 	"github.com/es94111/vidora/internal/auth"
 	"github.com/es94111/vidora/internal/config"
+	"github.com/es94111/vidora/internal/db"
 	"github.com/es94111/vidora/internal/megas4"
 )
 
@@ -147,6 +148,55 @@ func TestAdminMegaS4SettingsRoutes(t *testing.T) {
 	}
 }
 
+// The GET status advertises whether an in-app backup source can exist:
+// true on SQLite, false on PostgreSQL (Coolify manages backups there).
+func TestAdminMegaS4BackupAvailabilityMatchesDialect(t *testing.T) {
+	server, manager, _, _ := megaS4TestServer(t)
+	cookie := signedIn(t, manager, adminTestStaff)
+	recorder := adminRequest(t, server, http.MethodGet, "/api/admin/megas4", cookie, "", nil)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("GET status = %d, body = %s", recorder.Code, recorder.Body)
+	}
+	var status map[string]any
+	if err := json.Unmarshal(recorder.Body.Bytes(), &status); err != nil {
+		t.Fatalf("decode GET: %v", err)
+	}
+	want := !db.IsPostgres(server.db)
+	if status["backup_available"] != want {
+		t.Fatalf("backup_available = %v, want %v", status["backup_available"], want)
+	}
+}
+
+// On PostgreSQL the backup upload is refused with a conflict that points
+// at the Coolify backup path, and GET says the source is unavailable.
+func TestPostgresMegaS4BackupIsRefused(t *testing.T) {
+	if len(os.Getenv("VIDORA_TEST_POSTGRES_URL")) == 0 {
+		t.Skip("requires the PostgreSQL parity database")
+	}
+	server, manager, _, _ := megaS4TestServer(t)
+	cookie := signedIn(t, manager, adminTestStaff)
+
+	recorder := adminRequest(t, server, http.MethodGet, "/api/admin/megas4", cookie, "", nil)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("GET status = %d, body = %s", recorder.Code, recorder.Body)
+	}
+	var status map[string]any
+	if err := json.Unmarshal(recorder.Body.Bytes(), &status); err != nil {
+		t.Fatalf("decode GET: %v", err)
+	}
+	if status["backup_available"] != false {
+		t.Fatalf("backup_available = %v, want false on PostgreSQL", status["backup_available"])
+	}
+
+	recorder = adminRequest(t, server, http.MethodPost, "/api/admin/megas4/backup", cookie, "application/json", map[string]any{})
+	if recorder.Code != http.StatusConflict {
+		t.Fatalf("backup status = %d, body = %s", recorder.Code, recorder.Body)
+	}
+	if !strings.Contains(recorder.Body.String(), "Coolify") {
+		t.Fatalf("backup refusal does not name the Coolify backup path: %s", recorder.Body)
+	}
+}
+
 func TestAdminMegaS4TestAndBackupRoutes(t *testing.T) {
 	server, manager, _, dataDir := megaS4TestServer(t)
 	cookie := signedIn(t, manager, adminTestStaff)
@@ -156,6 +206,17 @@ func TestAdminMegaS4TestAndBackupRoutes(t *testing.T) {
 	recorder := adminRequest(t, server, http.MethodPost, "/api/admin/megas4/test", cookie, "application/json", map[string]any{})
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("test status = %d, body = %s", recorder.Code, recorder.Body)
+	}
+
+	// On PostgreSQL the in-app backup writer is disabled (Coolify owns
+	// pg_dump and volume backups), so the upload refuses with a conflict
+	// instead of reading the .vdb registry; the flow below is SQLite-only.
+	if db.IsPostgres(server.db) {
+		recorder = adminRequest(t, server, http.MethodPost, "/api/admin/megas4/backup", cookie, "application/json", map[string]any{})
+		if recorder.Code != http.StatusConflict {
+			t.Fatalf("backup on PostgreSQL status = %d, body = %s", recorder.Code, recorder.Body)
+		}
+		return
 	}
 
 	// Without any completed backup the upload route says so.

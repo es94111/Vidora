@@ -1483,6 +1483,7 @@ export interface AdminMegaS4Status {
   accessKeyId: string;
   hasSecret: boolean;
   configured: boolean;
+  backupAvailable: boolean;
   updatedAt: string;
   lastBackupAt: string;
   lastBackupKey: string;
@@ -1499,6 +1500,7 @@ export function decodeMegaS4Status(value: unknown): AdminMegaS4Status | null {
     accessKeyId: str(value.access_key_id),
     hasSecret: bool(value.has_secret),
     configured: bool(value.configured),
+    backupAvailable: bool(value.backup_available),
     updatedAt: str(value.updated_at),
     lastBackupAt: str(value.last_backup_at),
     lastBackupKey: str(value.last_backup_key),

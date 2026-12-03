@@ -31,6 +31,7 @@ function statusWire(overrides: Record<string, unknown> = {}): Record<string, unk
   return {
     enabled: true, endpoint: "https://ap-tokyo-1.megas4.com", bucket: "vidora-media",
     region: "us-east-1", access_key_id: "AKIA-TEST", has_secret: true, configured: true,
+    backup_available: true,
     updated_at: "", last_backup_at: "", last_backup_key: "", last_backup_error: "",
     ...overrides,
   };
@@ -125,6 +126,37 @@ describe("MegaS4Panel", () => {
     await backupButton?.trigger("click");
     await flushPromises();
     expect(fetchCalls.some((call) => call.method === "POST" && call.url.includes("/api/admin/megas4/backup"))).toBe(true);
+  });
+
+  it("keeps a typed secret after testing the connection so the save that follows persists it", async () => {
+    routes["/api/admin/megas4"] = jsonResponse(200, statusWire());
+    const { wrapper } = mountPanel(statusWire());
+    const secret = wrapper.get("#megas4-secret-key");
+    await secret.setValue("just-verified-secret");
+
+    const testButton = wrapper.findAll("button").find((button) => button.text() === "測試連線");
+    await testButton?.trigger("click");
+    await flushPromises();
+    const probe = fetchCalls.find((call) => call.method === "POST" && call.url.includes("/api/admin/megas4/test"));
+    expect(JSON.parse(probe?.body ?? "{}").secret_key).toBe("just-verified-secret");
+    // Test persists nothing: clearing the field here would make the
+    // following save drop the key it just verified.
+    expect((secret.element as HTMLInputElement).value).toBe("just-verified-secret");
+
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+    const puts = fetchCalls.filter((call) => call.method === "PUT");
+    expect(JSON.parse(puts[puts.length - 1]?.body ?? "{}").secret_key).toBe("just-verified-secret");
+    expect((secret.element as HTMLInputElement).value).toBe("");
+  });
+
+  it("disables the backup upload and explains why when no in-app backup source exists", () => {
+    const { wrapper } = mountPanel(statusWire({ backup_available: false }));
+    const backupButton = wrapper.findAll("button").find((button) => button.text() === "上傳最新備份");
+    expect(backupButton).toBeTruthy();
+    expect(backupButton?.attributes("disabled")).toBeDefined();
+    expect(wrapper.text()).toContain("PostgreSQL 部署的備份由 Coolify 管理");
+    expect(wrapper.text()).not.toContain("串流上傳到 bucket 的 backups/ 資料夾");
   });
 
   it("shows the last backup outcome from the status", () => {

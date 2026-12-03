@@ -3,8 +3,10 @@
  * MegaS4Panel — MEGA S4 儲存設定。
  *
  * 比照 WebSearchPanel 的金鑰處理：secret key 是 write-only（「留空以保留
- * 現有金鑰」），只顯示是否已設定，儲存／取消／卸載時都清掉輸入值，絕不
- * 持久化到瀏覽器。儲存後端（影片存放位置）的切換在伺服器啟動時決定，
+ * 現有金鑰」），只顯示是否已設定，絕不持久化到瀏覽器。輸入值只在儲存
+ * 成功後與面板卸載時清除；測試連線不清除——它不寫入任何設定，清掉會
+ * 讓接著按儲存時遺失剛測好的金鑰（初次設定誤報缺 secret、輪替時默默
+ * 沿用舊金鑰）。儲存後端（影片存放位置）的切換在伺服器啟動時決定，
  * 因此儲存只更新設定，重啟後才生效；測試連線與備份上傳則立即使用表單
  * 或已儲存的值。
  */
@@ -70,7 +72,6 @@ async function save(): Promise<void> {
   } catch (cause) {
     store.showNotice(failure(cause), true);
   } finally {
-    clearSecret();
     busy.value = false;
   }
 }
@@ -84,7 +85,8 @@ async function testConnection(): Promise<void> {
   } catch (cause) {
     store.showNotice(failure(cause), true);
   } finally {
-    clearSecret();
+    // The secret stays in the form on purpose: Test persists nothing, so
+    // clearing here would drop the just-verified key before the save.
     busy.value = false;
   }
 }
@@ -185,15 +187,16 @@ onBeforeUnmount(() => {
         <div class="form-actions">
           <button type="submit" class="button primary" :disabled="!canWrite || busy">儲存設定</button>
           <button type="button" class="button secondary" :disabled="!canWrite || busy" @click="testConnection">測試連線</button>
-          <button type="button" class="button secondary" :disabled="!canWrite || busy" @click="uploadBackup">上傳最新備份</button>
+          <button type="button" class="button secondary" :disabled="!canWrite || busy || !data.backupAvailable" @click="uploadBackup">上傳最新備份</button>
         </div>
+        <p v-if="!data.backupAvailable" class="field-help">PostgreSQL 部署的備份由 Coolify 管理（pg_dump 與資料卷備份），此上傳僅支援舊版 .vdb 本機備份來源，因此目前無法使用。</p>
       </form>
       <div class="form-fields">
         <p class="panel-copy">上次備份上傳：{{ data.lastBackupAt ? `${clock.format(data.lastBackupAt)}｜${data.lastBackupKey}` : '尚未執行' }}</p>
         <p v-if="data.lastBackupError" class="form-error">上次備份上傳失敗：{{ data.lastBackupError }}</p>
         <p v-if="data.updatedAt" class="panel-copy">設定最後更新：{{ clock.format(data.updatedAt) }}</p>
       </div>
-      <p class="inline-note">備份上傳會把「備份與復原」中最新一份已完成的本機備份，串流上傳到 bucket 的 backups/ 資料夾，本機檔案保留不刪。</p>
+      <p v-if="data.backupAvailable" class="inline-note">備份上傳會把「備份與復原」中最新一份已完成的本機備份，串流上傳到 bucket 的 backups/ 資料夾，本機檔案保留不刪。</p>
     </section>
   </div>
   <p v-else class="inline-note">正在載入資料…</p>
