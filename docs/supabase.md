@@ -1,0 +1,72 @@
+# Vidora 使用 Supabase 作為資料庫
+
+Vidora 的 PostgreSQL 後端是通用實作，因此 Supabase（託管 PostgreSQL）可以直接作為可選的資料庫後端，不需要額外的程式或手動遷移步驟。本指南說明啟用方式、從 SQLite 搬移資料的方法與免費方案的限制。既有的加密 SQLite 與自架 PostgreSQL 部署不受影響，行為完全不變。
+
+## 前提
+
+- 一個 Supabase 專案（免費方案即可，限制見下節）。
+- Vidora 部署環境能對外連線到 Supabase 的 pooler 主機（IPv4 即可）。
+- 資料庫密碼只放在部署的 secrets／環境變數中，不要提交到 Git。
+
+## 免費方案限制（Supabase Free）
+
+- 同時最多 **2 個 active 專案**（以帳號計算，跨所有組織）。
+- 每個專案資料庫上限 **500 MB**；Vidora 的逐字稿與索引會持續成長，請留意用量，接近上限時 Supabase 會將資料庫切為唯讀。
+- 免費專案約 **1 週無活動會自動暫停**；暫停後第一個連線會觸發喚醒，可能有數秒到數十秒延遲，Vidora 啟動時的連線檢查可能因此逾時，重啟一次通常即可。
+- **無自動備份**（含 point-in-time recovery）。請自行以 `pg_dump` 定期備份，或升級付費方案。
+
+## 建立 Supabase 專案
+
+1. 在 Supabase Dashboard 建立專案，記下建立時設定的資料庫密碼（只會在部署 secrets 中使用）。
+2. 到專案的 **Connect** 頁面取得連線字串。Vidora 需要的是 **Session pooler**（port 5432）那一條：
+   - 主機形如 `aws-0-<region>.pooler.supabase.com`
+   - 使用者為 `postgres.<project-ref>`，資料庫名固定為 `postgres`
+3. 不要用 Direct 連線（`db.<project-ref>.supabase.co`）作為預設：免費方案的 direct 主機預設僅提供 IPv6，IPv4-only 的部署環境連不上。Session pooler 同時支援 IPv4 與 IPv6。
+
+## 設定環境變數
+
+在部署 secrets 中設定（其餘設定與一般 PostgreSQL 部署相同）：
+
+```dotenv
+VIDORA_DATABASE_DRIVER=postgres
+VIDORA_DATABASE_URL=postgres://postgres.<project-ref>:<password>@aws-0-<region>.pooler.supabase.com:5432/postgres?sslmode=verify-full
+```
+
+- `sslmode=verify-full` 是建議值。不寫 `sslmode` 也可以：程式偵測到 Supabase 主機時會自動套用同等級的驗證 TLS（TLS 1.2 以上、驗證憑證與主機名），並移除 pgx 預設 prefer 模式的明文 fallback。
+- Transaction pooler（port 6543）也能用：程式會自動改用 simple protocol 以避開 transaction pooling 不支援 prepared statements 的限制。但 Vidora 是長駐伺服器、應用程式只開一條連線，且離線匯入工具使用 COPY API，**建議統一使用 Session pooler（5432）**。
+
+## 啟動與 schema
+
+直接啟動 Vidora 即可。程式會沿用既有的啟動自動遷移路徑：在 Supabase 的空資料庫逐版建立 schema、既有資料庫套用尚未套用的步驟，並以 `schema_migrations` 記錄，不需要、也沒有任何手動遷移指令或開關。`candidate`／`draining` 部署角色不執行遷移等既有安全閘門維持不變。
+
+## 從 SQLite 搬移資料
+
+使用映像內既有的 `vidora-db-migrate` 工具，流程與搬到自架 PostgreSQL 相同（見 [PostgreSQL 部署與遷移](migration/postgresql.md)）：
+
+```sh
+vidora-db-migrate snapshot --source /source/vidora.sqlite3 --target /staging/vidora.sqlite3
+vidora-db-migrate import --source /staging/vidora.sqlite3
+vidora-db-migrate verify --source /staging/vidora.sqlite3
+```
+
+**匯入時 `VIDORA_DATABASE_URL` 必須指向 Session pooler（5432）或 Direct 連線，不可使用 Transaction pooler（6543）**：匯入工具使用 pgx 原生 COPY API 與交易，transaction pooling 會在交易之間切換後端連線，COPY 與 prepared statements 都無法運作。搬移完成後，應用程式本身仍建議用 Session pooler；若應用程式要改用 6543，請在搬移完成後再切換。
+
+## 安全
+
+- 資料庫密碼只放部署 secrets／環境變數，不要寫入 repo、文件或日誌；程式的連線錯誤訊息也不會帶出連線字串或密碼。
+- 本整合只使用 Supabase 的 Postgres 資料庫本身：**不使用** Supabase Auth、Storage、Realtime，也不需要 `service_role` key 或 anon key，不要為了 Vidora 把這些金鑰加入部署設定。
+- Vidora 的使用者登入、權限與欄位加密維持原有設計，資料表不依賴 Supabase 的 Row Level Security。
+
+## 切回 SQLite 或自架 PostgreSQL
+
+隨時可切回，程式不需要改：
+
+- 切回 SQLite：將 `VIDORA_DATABASE_DRIVER` 改回 `sqlite`（並確保 `VIDORA_DATABASE_KEY` 與 `VIDORA_DATA_DIR` 指向原有資料）。注意 Supabase 期間新增的資料不會自動同步回 SQLite；如需搬回，先用 `pg_dump` 匯出並另行評估匯入方式。
+- 改用自架 PostgreSQL：把 `VIDORA_DATABASE_URL` 換成自架伺服器的連線字串即可（Supabase 專屬預設只依主機名判斷，其他主機完全套用 pgx 預設與既有行為）。
+
+## 疑難排解
+
+- **連線逾時或 DNS 解析後連不上**：多半是用了 Direct 連線主機（`db.<ref>.supabase.co`）但部署環境只有 IPv4。改用 Session pooler 主機（`*.pooler.supabase.com`）。
+- **啟動時連線失敗、重試後正常**：免費專案可能處於暫停狀態，第一個連線正在喚醒它。等幾十秒後重啟 Vidora；若部署不能容忍喚醒延遲，考慮升級付費方案（付費專案不自動暫停）。
+- **資料庫突然變唯讀**：通常是超過免費方案 500 MB 上限。清理資料或升級方案後恢復寫入。
+- **匯入工具在 COPY 階段失敗**：確認 `VIDORA_DATABASE_URL` 用的是 5432（Session pooler 或 Direct），不是 6543。

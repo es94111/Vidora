@@ -1,6 +1,6 @@
 # Vidora
 
-Vidora 支援加密 SQLite 與 PostgreSQL 19。Coolify 部署、SQLCipher 資料搬遷與備份方式請見 [PostgreSQL 19 部署與遷移](docs/migration/postgresql.md)。
+Vidora 支援加密 SQLite 與 PostgreSQL 19。Coolify 部署、SQLCipher 資料搬遷與備份方式請見 [PostgreSQL 19 部署與遷移](docs/migration/postgresql.md)；也可使用託管的 Supabase 作為 PostgreSQL 後端，設定方式請見 [使用 Supabase 作為資料庫](docs/supabase.md)。
 
 
 Vidora 是一個私密、以逐字稿為優先的影片學習工作區。v1 版本會為語音與匯入的字幕建立索引，讓學習者能檢視雙語字幕、搜尋逐字稿，並提出問題且連結回原影片時間。關鍵影格擷取、視覺分析與視覺檢索則保留至 v2。
