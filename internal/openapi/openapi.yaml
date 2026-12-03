@@ -1678,12 +1678,12 @@ paths:
     post:
       operationId: adminMegaS4Action
       summary: MEGA S4 操作
-      description: 測試連線（`test`，可用請求內容帶入候選設定）或把最新一份本機備份上傳到 bucket（`backup`）。
+      description: 測試連線（`test`，可用請求內容帶入候選設定）、把最新一份本機備份上傳到 bucket（`backup`），或啟動既有本機影片搬移到 bucket 的背景作業（`migrate`，回 202 與搬移狀態，進度經 `GET /api/admin/megas4` 的 `migrate_*` 欄位輪詢；已有作業進行中回 409）。
       tags: [admin]
       x-vidora-auth-level: admin
       security: [{ sessionCookie: [] }]
       parameters:
-        - { name: action, in: path, required: true, schema: { type: string, enum: [test, backup] }, description: 操作類型。 }
+        - { name: action, in: path, required: true, schema: { type: string, enum: [test, backup, migrate] }, description: 操作類型。 }
       requestBody:
         required: false
         content:
@@ -1695,6 +1695,11 @@ paths:
           content:
             application/json:
               schema: { type: object, description: 操作結果。 }
+        "202":
+          description: 搬移作業已啟動（僅 `migrate`）
+          content:
+            application/json:
+              schema: { type: object, description: MEGA S4 狀態，含 migrate_* 搬移進度欄位。 }
         "4XX":
           $ref: "#/components/responses/Error"
         default:

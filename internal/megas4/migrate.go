@@ -1,0 +1,330 @@
+package megas4
+
+// Migration of pre-existing local videos into the MEGA S4 bucket.
+//
+// Local and S3 storage share one key space: a video's objects live under
+// media_assets.storage_key (and videos.media_key) no matter which backend
+// holds them. Moving a video therefore needs no record changes at all —
+// upload the local file (<media root>/<key>) to the bucket under the
+// same key, verify the stored size, and only then delete the local copy.
+// A run is resumable by construction: keys whose bucket copy already
+// matches are recognised on the next run, counted as skipped, and their
+// local copy is removed then.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/es94111/vidora/internal/media"
+)
+
+// ErrMigrateRunning reports a StartMigrate call while another migration
+// is still in flight; the admin route maps it to a 409.
+var ErrMigrateRunning = errors.New("megas4: a migration is already running")
+
+// migrateFailedKeySample caps how many failed keys the status keeps for
+// display; the failed count itself is exact.
+const migrateFailedKeySample = 10
+
+// migrateState is one migration run's bookkeeping, mirrored into the
+// settings payload so the panel can poll it across requests (and so a
+// restart leaves a visible, interrupted run behind instead of a phantom
+// "running" one).
+type migrateState struct {
+	Status     string
+	Total      int
+	Done       int
+	Skipped    int
+	Missing    int
+	Failed     int
+	Bytes      int64
+	StartedAt  string
+	FinishedAt string
+	Error      string
+	FailedKeys []string
+}
+
+func (state migrateState) apply(st *settings) {
+	st.MigrateStatus = state.Status
+	st.MigrateTotal = state.Total
+	st.MigrateDone = state.Done
+	st.MigrateSkipped = state.Skipped
+	st.MigrateMissing = state.Missing
+	st.MigrateFailed = state.Failed
+	st.MigrateBytes = state.Bytes
+	st.MigrateStartedAt = state.StartedAt
+	st.MigrateFinishedAt = state.FinishedAt
+	st.MigrateError = state.Error
+	st.MigrateFailedKeys = state.FailedKeys
+}
+
+func migrateStateOf(stored settings) migrateState {
+	return migrateState{
+		Status:     stored.MigrateStatus,
+		Total:      stored.MigrateTotal,
+		Done:       stored.MigrateDone,
+		Skipped:    stored.MigrateSkipped,
+		Missing:    stored.MigrateMissing,
+		Failed:     stored.MigrateFailed,
+		Bytes:      stored.MigrateBytes,
+		StartedAt:  stored.MigrateStartedAt,
+		FinishedAt: stored.MigrateFinishedAt,
+		Error:      stored.MigrateError,
+		FailedKeys: stored.MigrateFailedKeys,
+	}
+}
+
+func (s *Service) migrateActive() bool {
+	s.migrateMu.Lock()
+	defer s.migrateMu.Unlock()
+	return s.migrateRunning
+}
+
+// StartMigrate validates the preconditions and launches one background
+// migration run, returning the status with the run marked running. Only
+// one run may be in flight at a time.
+func (s *Service) StartMigrate(ctx context.Context) (Status, error) {
+	s.migrateMu.Lock()
+	if s.migrateRunning {
+		s.migrateMu.Unlock()
+		return Status{}, ErrMigrateRunning
+	}
+	s.migrateRunning = true
+	s.migrateMu.Unlock()
+
+	fail := func(err error) (Status, error) {
+		s.migrateMu.Lock()
+		s.migrateRunning = false
+		s.migrateMu.Unlock()
+		return Status{}, err
+	}
+
+	stored, err := s.readSettings(ctx)
+	if err != nil {
+		return fail(err)
+	}
+	if !stored.Enabled {
+		return fail(invalid("搬移前請先啟用 MEGA S4 作為影片儲存後端。"))
+	}
+	if complete, missing := stored.complete(); !complete {
+		return fail(invalid("MEGA S4 設定不完整，缺少 %s，請先補齊並儲存。", missing))
+	}
+	root := strings.TrimSpace(s.MediaRoot)
+	if root == "" {
+		return fail(errors.New("megas4: media root is not configured"))
+	}
+	info, err := os.Stat(root)
+	if err != nil {
+		return fail(invalid("本機媒體目錄不存在（%s），無法搬移。", root))
+	}
+	if !info.IsDir() {
+		return fail(invalid("本機媒體路徑不是目錄（%s），無法搬移。", root))
+	}
+	storage, err := s.storageFrom(stored)
+	if err != nil {
+		return fail(err)
+	}
+	state := migrateState{Status: "running", StartedAt: s.now().Format(time.RFC3339)}
+	if err := s.updateSettings(ctx, func(st *settings) error {
+		state.apply(st)
+		return nil
+	}); err != nil {
+		return fail(err)
+	}
+	go s.runMigrate(storage, root)
+	return s.Get(ctx)
+}
+
+// runMigrate is the background worker. It owns the migrateRunning flag
+// and always lands the final state on the settings row before clearing
+// it, so a poller never sees "running" with no worker behind it.
+func (s *Service) runMigrate(storage *media.S3Storage, root string) {
+	ctx := context.Background()
+	defer func() {
+		s.migrateMu.Lock()
+		s.migrateRunning = false
+		s.migrateMu.Unlock()
+	}()
+	finish := func(state migrateState) {
+		state.FinishedAt = s.now().Format(time.RFC3339)
+		_ = s.updateSettings(ctx, func(st *settings) error {
+			state.apply(st)
+			return nil
+		})
+	}
+
+	stored, err := s.readSettings(ctx)
+	if err != nil {
+		finish(migrateState{Status: "failed", Error: err.Error()})
+		return
+	}
+	state := migrateStateOf(stored)
+	keys, err := s.listMediaKeys(ctx)
+	if err != nil {
+		state.Status = "failed"
+		state.Error = err.Error()
+		finish(state)
+		return
+	}
+	state.Total = len(keys)
+	_ = s.updateSettings(ctx, func(st *settings) error {
+		state.apply(st)
+		return nil
+	})
+	for _, key := range keys {
+		s.migrateOne(ctx, storage, root, key, &state)
+		_ = s.updateSettings(ctx, func(st *settings) error {
+			state.apply(st)
+			return nil
+		})
+	}
+	switch {
+	case state.Failed == 0:
+		state.Status = "completed"
+	case state.Done > 0:
+		state.Status = "partial"
+	default:
+		state.Status = "failed"
+	}
+	finish(state)
+}
+
+// listMediaKeys enumerates every live object key: the assets table is
+// the authority for derived files, videos.media_key covers the primary
+// originals. UNION keeps each key once.
+func (s *Service) listMediaKeys(ctx context.Context) ([]string, error) {
+	rows, err := s.Handle.QueryContext(ctx, `
+		SELECT storage_key FROM (
+			SELECT DISTINCT storage_key AS storage_key FROM media_assets WHERE retired_at IS NULL
+			UNION
+			SELECT media_key AS storage_key FROM videos
+			WHERE media_key IS NOT NULL AND media_key <> ''
+		) ORDER BY storage_key`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var keys []string
+	for rows.Next() {
+		var key string
+		if err := rows.Scan(&key); err != nil {
+			return nil, err
+		}
+		if strings.TrimSpace(key) != "" {
+			keys = append(keys, key)
+		}
+	}
+	return keys, rows.Err()
+}
+
+// migrateOne moves a single key. Outcomes land on the shared counters:
+//   - local file gone (or the key escapes the root): Missing.
+//   - bucket already holds the same size: Skipped, local copy removed.
+//   - uploaded and size-verified: Done, local copy removed.
+//   - anything else: Failed, local copy kept, key sampled.
+func (s *Service) migrateOne(ctx context.Context, storage *media.S3Storage, root, key string, state *migrateState) {
+	fail := func(err error) {
+		state.Failed++
+		state.Error = err.Error()
+		if len(state.FailedKeys) < migrateFailedKeySample {
+			state.FailedKeys = append(state.FailedKeys, key)
+		}
+	}
+	path, err := localMediaPath(root, key)
+	if err != nil {
+		state.Missing++
+		return
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			state.Missing++
+			return
+		}
+		fail(err)
+		return
+	}
+	if !info.Mode().IsRegular() {
+		state.Missing++
+		return
+	}
+	localSize := info.Size()
+	if remoteSize, err := storage.Size(key); err == nil && remoteSize == localSize {
+		state.Skipped++
+		state.Done++
+		state.Bytes += localSize
+		removeLocalCopy(root, path)
+		return
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		fail(err)
+		return
+	}
+	uploadErr := storage.Upload(ctx, key, file, localSize, media.ContentTypeFor(key))
+	_ = file.Close()
+	if uploadErr != nil {
+		fail(uploadErr)
+		return
+	}
+	remoteSize, err := storage.Size(key)
+	if err != nil {
+		fail(err)
+		return
+	}
+	if remoteSize != localSize {
+		fail(fmt.Errorf("上傳後大小不一致（本機 %d、bucket %d）", localSize, remoteSize))
+		return
+	}
+	state.Done++
+	state.Bytes += localSize
+	removeLocalCopy(root, path)
+}
+
+// localMediaPath resolves key under root, refusing anything that would
+// escape it (same rule as media.LocalStorage).
+func localMediaPath(root, key string) (string, error) {
+	absoluteRoot, err := filepath.Abs(root)
+	if err != nil {
+		return "", err
+	}
+	resolved, err := filepath.Abs(filepath.Join(absoluteRoot, filepath.FromSlash(key)))
+	if err != nil {
+		return "", err
+	}
+	relative, err := filepath.Rel(absoluteRoot, resolved)
+	if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+		return "", media.ErrInvalidKey
+	}
+	return resolved, nil
+}
+
+// removeLocalCopy deletes the migrated file and prunes parent
+// directories that became empty, stopping at the media root. Failures
+// are ignored: a leftover empty directory is harmless, and a failed
+// delete simply leaves a copy the next run recognises as migrated.
+func removeLocalCopy(root, path string) {
+	if err := os.Remove(path); err != nil {
+		return
+	}
+	absoluteRoot, err := filepath.Abs(root)
+	if err != nil {
+		return
+	}
+	dir := filepath.Dir(path)
+	for dir != absoluteRoot {
+		if err := os.Remove(dir); err != nil {
+			return
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return
+		}
+		dir = parent
+	}
+}

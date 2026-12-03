@@ -33,6 +33,9 @@ function statusWire(overrides: Record<string, unknown> = {}): Record<string, unk
     region: "us-east-1", access_key_id: "AKIA-TEST", has_secret: true, configured: true,
     backup_available: true,
     updated_at: "", last_backup_at: "", last_backup_key: "", last_backup_error: "",
+    migrate_status: "", migrate_total: 0, migrate_done: 0, migrate_skipped: 0,
+    migrate_missing: 0, migrate_failed: 0, migrate_bytes: 0,
+    migrate_started_at: "", migrate_finished_at: "", migrate_error: "", migrate_failed_keys: [],
     ...overrides,
   };
 }
@@ -157,6 +160,49 @@ describe("MegaS4Panel", () => {
     expect(backupButton?.attributes("disabled")).toBeDefined();
     expect(wrapper.text()).toContain("PostgreSQL 部署的備份由 Coolify 管理");
     expect(wrapper.text()).not.toContain("串流上傳到 bucket 的 backups/ 資料夾");
+  });
+
+  it("starts a migration through its route", async () => {
+    routes["/api/admin/megas4"] = jsonResponse(200, statusWire());
+    const { wrapper } = mountPanel(statusWire());
+    const migrateButton = wrapper.findAll("button").find((button) => button.text() === "開始搬移");
+    expect(migrateButton).toBeTruthy();
+    expect(migrateButton?.attributes("disabled")).toBeUndefined();
+    expect(wrapper.text()).toContain("重新執行即可續傳");
+
+    await migrateButton?.trigger("click");
+    await flushPromises();
+    expect(fetchCalls.some((call) => call.method === "POST" && call.url.includes("/api/admin/megas4/migrate"))).toBe(true);
+  });
+
+  it("disables migration until MEGA S4 is enabled and configured", () => {
+    const { wrapper } = mountPanel(statusWire({ enabled: false, configured: false }));
+    const migrateButton = wrapper.findAll("button").find((button) => button.text() === "開始搬移");
+    expect(migrateButton?.attributes("disabled")).toBeDefined();
+    expect(wrapper.text()).toContain("需先啟用 MEGA S4");
+  });
+
+  it("shows live progress and disables the button while a migration runs", () => {
+    const { wrapper } = mountPanel(statusWire({
+      migrate_status: "running", migrate_total: 5, migrate_done: 2, migrate_bytes: 4096,
+      migrate_started_at: "2026-01-01T00:00:00Z",
+    }));
+    expect(wrapper.text()).toContain("搬移中：2 / 5");
+    const migrateButton = wrapper.findAll("button").find((button) => button.text() === "開始搬移");
+    expect(migrateButton?.attributes("disabled")).toBeDefined();
+  });
+
+  it("shows the finished migration result, including failures kept locally", () => {
+    const { wrapper } = mountPanel(statusWire({
+      migrate_status: "partial", migrate_total: 5, migrate_done: 4, migrate_skipped: 1,
+      migrate_missing: 1, migrate_failed: 1, migrate_error: "S3 PUT 失敗：500",
+      migrate_failed_keys: ["v-x/original.mp4"], migrate_finished_at: "2026-01-01T00:00:00Z",
+    }));
+    expect(wrapper.text()).toContain("部分完成");
+    expect(wrapper.text()).toContain("完成 4 支");
+    expect(wrapper.text()).toContain("搬移失敗：1 支");
+    expect(wrapper.text()).toContain("v-x/original.mp4");
+    expect(wrapper.text()).toContain("本機檔案不存在而略過：1 支");
   });
 
   it("shows the last backup outcome from the status", () => {

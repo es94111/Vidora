@@ -12,6 +12,7 @@
  */
 import { computed, onBeforeUnmount, reactive, ref, watch, type ComputedRef } from "vue";
 import { payloadOf, usePanelContext } from "../../panel";
+import { bytes } from "../../format";
 import { can } from "../../sections";
 import type { AdminMegaS4Status } from "../../types";
 
@@ -91,6 +92,47 @@ async function testConnection(): Promise<void> {
   }
 }
 
+const migrateBusy = ref(false);
+const migrateRunning = computed(() => data.value?.migrateStatus === "running");
+const migrateStartable = computed(() =>
+  Boolean(data.value?.enabled && data.value?.configured) && !migrateRunning.value);
+
+let migratePoll: number | undefined;
+watch(migrateRunning, (running) => {
+  if (running && migratePoll === undefined) {
+    migratePoll = window.setInterval(() => {
+      if (!document.hidden) void store.loadSection();
+    }, 3000);
+  } else if (!running && migratePoll !== undefined) {
+    window.clearInterval(migratePoll);
+    migratePoll = undefined;
+  }
+}, { immediate: true });
+
+const migrateResultLabel = computed(() => {
+  switch (data.value?.migrateStatus) {
+    case "completed": return "已完成";
+    case "partial": return "部分完成";
+    case "failed": return "失敗";
+    case "interrupted": return "已中斷（服務重啟）";
+    default: return "";
+  }
+});
+
+async function startMigrate(): Promise<void> {
+  if (migrateBusy.value || !canWrite.value || !data.value || !migrateStartable.value) return;
+  migrateBusy.value = true;
+  try {
+    await ui.api.migrateMegaS4();
+    store.showNotice("搬移作業已啟動，進度會自動更新。");
+    await store.loadSection();
+  } catch (cause) {
+    store.showNotice(failure(cause), true);
+  } finally {
+    migrateBusy.value = false;
+  }
+}
+
 async function uploadBackup(): Promise<void> {
   if (busy.value || !canWrite.value || !data.value) return;
   busy.value = true;
@@ -107,6 +149,10 @@ async function uploadBackup(): Promise<void> {
 
 onBeforeUnmount(() => {
   clearSecret();
+  if (migratePoll !== undefined) {
+    window.clearInterval(migratePoll);
+    migratePoll = undefined;
+  }
 });
 </script>
 
@@ -197,6 +243,28 @@ onBeforeUnmount(() => {
         <p v-if="data.updatedAt" class="panel-copy">設定最後更新：{{ clock.format(data.updatedAt) }}</p>
       </div>
       <p v-if="data.backupAvailable" class="inline-note">備份上傳會把「備份與復原」中最新一份已完成的本機備份，串流上傳到 bucket 的 backups/ 資料夾，本機檔案保留不刪。</p>
+    </section>
+    <section class="panel">
+      <div class="panel-heading">
+        <div>
+          <h2>搬移既有影片</h2>
+          <p>把切換前留在本機的影片原檔搬到 MEGA S4 bucket。</p>
+        </div>
+      </div>
+      <p class="panel-copy">搬移會把本機影片以相同的 key 上傳到 bucket，上傳後驗證大小一致才刪除本機檔案；bucket 已有相同大小的物件會直接視為已搬移。失敗的影片保留本機檔案，重新執行即可續傳未完成的部分。搬移在背景執行，完成後重啟 Vidora 即全部改走 MEGA S4。</p>
+      <div class="form-actions">
+        <button type="button" class="button primary" :disabled="!canWrite || migrateBusy || !migrateStartable" @click="startMigrate">開始搬移</button>
+      </div>
+      <p v-if="!data.enabled || !data.configured" class="field-help">需先啟用 MEGA S4 並補齊連線設定（endpoint、bucket 與金鑰）才能搬移。</p>
+      <div v-if="data.migrateStatus" class="form-fields">
+        <p v-if="migrateRunning" class="panel-copy">搬移中：{{ data.migrateDone }} / {{ data.migrateTotal }} 支（已搬 {{ bytes(data.migrateBytes) }}），進度每 3 秒自動更新。</p>
+        <template v-else>
+          <p class="panel-copy">上次搬移{{ migrateResultLabel }}：共 {{ data.migrateTotal }} 支，完成 {{ data.migrateDone }} 支（其中 {{ data.migrateSkipped }} 支 bucket 已有相同大小）<span v-if="data.migrateFinishedAt">｜{{ clock.format(data.migrateFinishedAt) }}</span></p>
+          <p v-if="data.migrateMissing" class="panel-copy">本機檔案不存在而略過：{{ data.migrateMissing }} 支。</p>
+          <p v-if="data.migrateFailed" class="form-error">搬移失敗：{{ data.migrateFailed }} 支（本機檔案保留，重新執行可續傳）<span v-if="data.migrateError">｜最後錯誤：{{ data.migrateError }}</span></p>
+          <p v-if="data.migrateFailedKeys.length" class="field-help">失敗 key（最多 10 個）：{{ data.migrateFailedKeys.join("、") }}</p>
+        </template>
+      </div>
     </section>
   </div>
   <p v-else class="inline-note">正在載入資料…</p>

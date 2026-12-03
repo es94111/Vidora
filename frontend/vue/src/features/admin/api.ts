@@ -250,6 +250,8 @@ export interface AdminApi {
   testMegaS4(body: Record<string, unknown>): Promise<AdminActionResult>;
   /** POST /api/admin/megas4/backup — 上傳最新一份本機備份。 */
   backupMegaS4(): Promise<AdminActionResult>;
+  /** POST /api/admin/megas4/migrate — 啟動既有本機影片搬移到 bucket 的背景作業。 */
+  migrateMegaS4(): Promise<AdminActionResult>;
 
   /** POST /api/admin/updates/check (admin-updates.ts:177). */
   checkUpdates(): Promise<AdminUpdateStatus>;
@@ -529,6 +531,7 @@ export function createAdminApi(options: AdminApiOptions): AdminApi {
     saveMegaS4: (body) => mutate("/api/admin/megas4", "PUT", body),
     testMegaS4: (body) => mutate("/api/admin/megas4/test", "POST", body),
     backupMegaS4: () => mutate("/api/admin/megas4/backup", "POST", {}),
+    migrateMegaS4: () => mutate("/api/admin/megas4/migrate", "POST", {}),
 
     checkUpdates: () => client.mutate("/api/admin/updates/check", { method: "POST", body: {} }, decodeUpdateStatus).then(requireUpdateStatus),
     installUpdate: (body, signal) =>

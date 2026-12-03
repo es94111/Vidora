@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -22,11 +23,15 @@ import (
 )
 
 // megaS4Stub is the path-style S3 surface the route tests point the
-// settings at: bucket listings for the probe, PUT for backup uploads.
+// settings at: bucket listings for the probe, PUT for backup uploads
+// and migration, HEAD for the migration's size checks. gate, when set,
+// holds every PUT until the test closes it (the migrate-conflict test
+// keeps a run in flight with it).
 type megaS4Stub struct {
 	server  *httptest.Server
 	mu      sync.Mutex
 	objects map[string][]byte
+	gate    chan struct{}
 }
 
 func newMegaS4Stub(t *testing.T) *megaS4Stub {
@@ -39,7 +44,26 @@ func newMegaS4Stub(t *testing.T) *megaS4Stub {
 			_, _ = w.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?><ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"></ListBucketResult>`))
 			return
 		}
+		if len(parts) == 2 && r.Method == http.MethodHead {
+			stub.mu.Lock()
+			content, ok := stub.objects[parts[1]]
+			stub.mu.Unlock()
+			if !ok {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			w.Header().Set("Content-Length", fmt.Sprintf("%d", len(content)))
+			w.WriteHeader(http.StatusOK)
+			return
+		}
 		if len(parts) == 2 && r.Method == http.MethodPut {
+			if stub.gate != nil {
+				select {
+				case <-stub.gate:
+				case <-r.Context().Done():
+					return
+				}
+			}
 			body, _ := io.ReadAll(r.Body)
 			stub.mu.Lock()
 			stub.objects[parts[1]] = body
@@ -194,6 +218,114 @@ func TestPostgresMegaS4BackupIsRefused(t *testing.T) {
 	}
 	if !strings.Contains(recorder.Body.String(), "Coolify") {
 		t.Fatalf("backup refusal does not name the Coolify backup path: %s", recorder.Body)
+	}
+}
+
+// seedMegaS4Media registers one local video (row + file) for the
+// migration route tests and points the service at the media root.
+func seedMegaS4Media(t *testing.T, server *Server, mega *megas4.Service, dataDir, videoID, key, content string) string {
+	t.Helper()
+	root := filepath.Join(dataDir, "media")
+	mega.MediaRoot = root
+	path := filepath.Join(root, filepath.FromSlash(key))
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatalf("mkdir media: %v", err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatalf("write media: %v", err)
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	if _, err := server.db.ExecContext(context.Background(),
+		"INSERT INTO videos(id, title, media_key, settings_json, created_at) VALUES(?, ?, ?, '{}', ?)",
+		videoID, "video "+videoID, key, now); err != nil {
+		t.Fatalf("insert video: %v", err)
+	}
+	if _, err := server.db.ExecContext(context.Background(),
+		"INSERT INTO media_assets(id, video_id, owner, storage_key, created_at) VALUES(?, ?, 'owner', ?, ?)",
+		videoID+"-asset", videoID, key, now); err != nil {
+		t.Fatalf("insert media asset: %v", err)
+	}
+	return path
+}
+
+// waitMegaS4Migrate polls GET until the background run lands.
+func waitMegaS4Migrate(t *testing.T, server *Server, cookie *http.Cookie) map[string]any {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		recorder := adminRequest(t, server, http.MethodGet, "/api/admin/megas4", cookie, "", nil)
+		if recorder.Code != http.StatusOK {
+			t.Fatalf("GET status = %d, body = %s", recorder.Code, recorder.Body)
+		}
+		var status map[string]any
+		if err := json.Unmarshal(recorder.Body.Bytes(), &status); err != nil {
+			t.Fatalf("decode GET: %v", err)
+		}
+		if state, _ := status["migrate_status"].(string); state != "" && state != "running" {
+			return status
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("migration did not finish; status = %v", status)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func TestAdminMegaS4MigrateRoute(t *testing.T) {
+	server, manager, mega, dataDir := megaS4TestServer(t)
+	cookie := signedIn(t, manager, adminTestStaff)
+	stub := newMegaS4Stub(t)
+	seedMegaS4Settings(t, server, stub)
+	path := seedMegaS4Media(t, server, mega, dataDir, "v-mig", "v-mig/original.mp4", "migration-bytes")
+
+	recorder := adminRequest(t, server, http.MethodPost, "/api/admin/megas4/migrate", cookie, "application/json", map[string]any{})
+	if recorder.Code != http.StatusAccepted {
+		t.Fatalf("migrate status = %d, body = %s", recorder.Code, recorder.Body)
+	}
+	var started map[string]any
+	if err := json.Unmarshal(recorder.Body.Bytes(), &started); err != nil {
+		t.Fatalf("decode migrate response: %v", err)
+	}
+	if started["migrate_status"] != "running" {
+		t.Fatalf("migrate response = %v, want a running run", started)
+	}
+
+	status := waitMegaS4Migrate(t, server, cookie)
+	if status["migrate_status"] != "completed" || status["migrate_done"] != float64(1) || status["migrate_failed"] != float64(0) {
+		t.Fatalf("status after migrate = %v", status)
+	}
+	stub.mu.Lock()
+	uploaded := string(stub.objects["v-mig/original.mp4"])
+	stub.mu.Unlock()
+	if uploaded != "migration-bytes" {
+		t.Fatalf("uploaded object = %q", uploaded)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("local copy still exists after migrate (err=%v)", err)
+	}
+}
+
+func TestAdminMegaS4MigrateConflictWhileRunning(t *testing.T) {
+	server, manager, mega, dataDir := megaS4TestServer(t)
+	cookie := signedIn(t, manager, adminTestStaff)
+	stub := newMegaS4Stub(t)
+	stub.gate = make(chan struct{})
+	seedMegaS4Settings(t, server, stub)
+	seedMegaS4Media(t, server, mega, dataDir, "v-slow", "v-slow/original.mp4", "slow-bytes")
+
+	recorder := adminRequest(t, server, http.MethodPost, "/api/admin/megas4/migrate", cookie, "application/json", map[string]any{})
+	if recorder.Code != http.StatusAccepted {
+		t.Fatalf("first migrate status = %d, body = %s", recorder.Code, recorder.Body)
+	}
+	// The gated PUT keeps the run in flight, so a second start conflicts.
+	recorder = adminRequest(t, server, http.MethodPost, "/api/admin/megas4/migrate", cookie, "application/json", map[string]any{})
+	if recorder.Code != http.StatusConflict {
+		t.Fatalf("second migrate status = %d, body = %s", recorder.Code, recorder.Body)
+	}
+	close(stub.gate)
+	status := waitMegaS4Migrate(t, server, cookie)
+	if status["migrate_status"] != "completed" {
+		t.Fatalf("status after gated migrate = %v", status)
 	}
 }
 

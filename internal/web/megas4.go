@@ -34,7 +34,7 @@ func (s *Server) megaS4BackupAvailable() bool {
 	return s.db == nil || !db.IsPostgres(s.db)
 }
 
-// adminMegaS4 serves GET|PUT megas4, POST megas4/test|backup.
+// adminMegaS4 serves GET|PUT megas4, POST megas4/test|backup|migrate.
 func (s *Server) adminMegaS4(r *http.Request, method, suffix string) (int, any, error) {
 	if s.megas4 == nil {
 		return 0, nil, admin.New(http.StatusServiceUnavailable, adminNotReadyMessage)
@@ -76,6 +76,15 @@ func (s *Server) adminMegaS4(r *http.Request, method, suffix string) (int, any, 
 		return http.StatusOK, map[string]any{"ok": true}, nil
 	case method == http.MethodPost && suffix == "megas4/backup":
 		return s.adminMegaS4Backup(r)
+	case method == http.MethodPost && suffix == "megas4/migrate":
+		status, err := s.megas4.StartMigrate(ctx)
+		if err != nil {
+			if errors.Is(err, megas4.ErrMigrateRunning) {
+				return 0, nil, admin.New(http.StatusConflict, "已有搬移作業進行中，請等它完成後再重試。")
+			}
+			return 0, nil, megas4Error(err)
+		}
+		return http.StatusAccepted, status, nil
 	}
 	return 0, nil, admin.New(http.StatusNotFound, adminPathMessage)
 }

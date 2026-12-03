@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -52,18 +53,20 @@ func testService(t *testing.T) *Service {
 	return New(handle, fakeSeal, fakeOpen)
 }
 
-// fakeS4 is a path-style S3 stub: PUT/GET on /<bucket>/<key>, plus the
-// bucket listing the connection probe uses.
+// fakeS4 is a path-style S3 stub: PUT/GET/HEAD on /<bucket>/<key>, plus
+// the bucket listing the connection probe uses. failKeys forces a status
+// for one object's PUT (the migration failure tests).
 type fakeS4 struct {
 	mu       sync.Mutex
 	objects  map[string][]byte
 	failWith int
+	failKeys map[string]int
 	server   *httptest.Server
 }
 
 func newFakeS4(t *testing.T) *fakeS4 {
 	t.Helper()
-	fake := &fakeS4{objects: map[string][]byte{}}
+	fake := &fakeS4{objects: map[string][]byte{}, failKeys: map[string]int{}}
 	fake.server = httptest.NewServer(fake)
 	t.Cleanup(fake.server.Close)
 	return fake
@@ -91,10 +94,27 @@ func (f *fakeS4) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	key := parts[1]
 	switch r.Method {
 	case http.MethodPut:
+		f.mu.Lock()
+		failStatus := f.failKeys[key]
+		f.mu.Unlock()
+		if failStatus != 0 {
+			w.WriteHeader(failStatus)
+			return
+		}
 		body, _ := io.ReadAll(r.Body)
 		f.mu.Lock()
 		f.objects[key] = body
 		f.mu.Unlock()
+		w.WriteHeader(http.StatusOK)
+	case http.MethodHead:
+		f.mu.Lock()
+		content, ok := f.objects[key]
+		f.mu.Unlock()
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Length", fmt.Sprintf("%d", len(content)))
 		w.WriteHeader(http.StatusOK)
 	default:
 		w.WriteHeader(http.StatusMethodNotAllowed)

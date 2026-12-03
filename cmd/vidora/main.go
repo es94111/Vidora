@@ -260,6 +260,9 @@ func run() error {
 			func(ciphertext string) (string, error) {
 				return adminService.OpenSecret(ciphertext, megas4.SecretLabel)
 			})
+		// The migration of pre-existing videos reads the local media
+		// tree (the same root BuildStorage uses for the local backend).
+		megas4Service.MediaRoot = filepath.Join(conf.DataDir, "media")
 		options.MegaS4 = megas4Service
 
 		options.Backups = archiveService

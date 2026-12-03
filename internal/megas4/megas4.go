@@ -66,7 +66,22 @@ type settings struct {
 	LastBackupAt    string `json:"last_backup_at"`
 	LastBackupKey   string `json:"last_backup_key"`
 	LastBackupError string `json:"last_backup_error,omitempty"`
-	UpdatedAt       string `json:"updated_at"`
+	// Migrate* records the most recent local-to-bucket migration run
+	// (see migrate.go). Status is one of idle/running/completed/
+	// partial/failed as written by the worker; a payload left at
+	// "running" by a process exit is reported as interrupted by Get.
+	MigrateStatus     string   `json:"migrate_status,omitempty"`
+	MigrateTotal      int      `json:"migrate_total"`
+	MigrateDone       int      `json:"migrate_done"`
+	MigrateSkipped    int      `json:"migrate_skipped"`
+	MigrateMissing    int      `json:"migrate_missing"`
+	MigrateFailed     int      `json:"migrate_failed"`
+	MigrateBytes      int64    `json:"migrate_bytes"`
+	MigrateStartedAt  string   `json:"migrate_started_at,omitempty"`
+	MigrateFinishedAt string   `json:"migrate_finished_at,omitempty"`
+	MigrateError      string   `json:"migrate_error,omitempty"`
+	MigrateFailedKeys []string `json:"migrate_failed_keys,omitempty"`
+	UpdatedAt         string   `json:"updated_at"`
 }
 
 // Status is what GET /api/admin/megas4 reports. It deliberately has no
@@ -83,6 +98,19 @@ type Status struct {
 	LastBackupAt    string `json:"last_backup_at"`
 	LastBackupKey   string `json:"last_backup_key"`
 	LastBackupError string `json:"last_backup_error"`
+	// Migrate* mirrors the last migration run's bookkeeping (see
+	// migrate.go); MigrateStatus is "" before the first run.
+	MigrateStatus     string   `json:"migrate_status"`
+	MigrateTotal      int      `json:"migrate_total"`
+	MigrateDone       int      `json:"migrate_done"`
+	MigrateSkipped    int      `json:"migrate_skipped"`
+	MigrateMissing    int      `json:"migrate_missing"`
+	MigrateFailed     int      `json:"migrate_failed"`
+	MigrateBytes      int64    `json:"migrate_bytes"`
+	MigrateStartedAt  string   `json:"migrate_started_at"`
+	MigrateFinishedAt string   `json:"migrate_finished_at"`
+	MigrateError      string   `json:"migrate_error"`
+	MigrateFailedKeys []string `json:"migrate_failed_keys"`
 }
 
 // Update is one settings edit. An empty SecretKey keeps the stored key;
@@ -105,9 +133,18 @@ type Service struct {
 	Open func(ciphertext string) (string, error)
 	Now  func() time.Time
 
+	// MediaRoot is the local media directory (<data dir>/media) the
+	// migration reads pre-existing videos from. main.go injects it after
+	// New; the migration refuses to start while it is unset or missing.
+	MediaRoot string
+
 	// settingsMu 保證每一輪 read-modify-write 都是臨界區（比照 gdrive）：
 	// 所有寫入者都要經 updateSettings，避免以過期的整列快照回寫。
 	settingsMu sync.Mutex
+
+	// migrateMu guards migrateRunning, the one-migration-at-a-time flag.
+	migrateMu      sync.Mutex
+	migrateRunning bool
 }
 
 // New builds a service over the management database.
@@ -210,18 +247,41 @@ func (s *Service) Get(ctx context.Context) (Status, error) {
 		return Status{}, err
 	}
 	configured, _ := stored.complete()
+	migrate := migrateStateOf(stored)
+	if migrate.Status == "running" && !s.migrateActive() {
+		// The payload says a run is in flight but this process has no
+		// worker: the previous process exited mid-run. Report it as
+		// interrupted (the stored row is left untouched; a new run
+		// overwrites it) instead of claiming progress that never comes.
+		migrate.Status = "interrupted"
+	}
+	failedKeys := migrate.FailedKeys
+	if failedKeys == nil {
+		failedKeys = []string{}
+	}
 	return Status{
-		Enabled:         stored.Enabled,
-		Endpoint:        stored.Endpoint,
-		Bucket:          stored.Bucket,
-		Region:          regionOrDefault(stored.Region),
-		AccessKeyID:     stored.AccessKeyID,
-		HasSecret:       stored.SecretKey != "",
-		Configured:      configured,
-		UpdatedAt:       stored.UpdatedAt,
-		LastBackupAt:    stored.LastBackupAt,
-		LastBackupKey:   stored.LastBackupKey,
-		LastBackupError: stored.LastBackupError,
+		Enabled:           stored.Enabled,
+		Endpoint:          stored.Endpoint,
+		Bucket:            stored.Bucket,
+		Region:            regionOrDefault(stored.Region),
+		AccessKeyID:       stored.AccessKeyID,
+		HasSecret:         stored.SecretKey != "",
+		Configured:        configured,
+		UpdatedAt:         stored.UpdatedAt,
+		LastBackupAt:      stored.LastBackupAt,
+		LastBackupKey:     stored.LastBackupKey,
+		LastBackupError:   stored.LastBackupError,
+		MigrateStatus:     migrate.Status,
+		MigrateTotal:      migrate.Total,
+		MigrateDone:       migrate.Done,
+		MigrateSkipped:    migrate.Skipped,
+		MigrateMissing:    migrate.Missing,
+		MigrateFailed:     migrate.Failed,
+		MigrateBytes:      migrate.Bytes,
+		MigrateStartedAt:  migrate.StartedAt,
+		MigrateFinishedAt: migrate.FinishedAt,
+		MigrateError:      migrate.Error,
+		MigrateFailedKeys: failedKeys,
 	}, nil
 }
 
