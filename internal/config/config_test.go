@@ -13,6 +13,7 @@ func clearEnvironment(t *testing.T) {
 	t.Helper()
 	for _, name := range []string{
 		"VIDORA_HOST", "VIDORA_PORT", "VIDORA_DATA_DIR", "VIDORA_DATABASE_KEY",
+		"VIDORA_DATABASE_DRIVER", "VIDORA_DATABASE_URL",
 		"VIDORA_VERSION", "VIDORA_REVISION", "VIDORA_BUILD_COMMIT", "VIDORA_DEPLOY_ROLE",
 	} {
 		t.Setenv(name, "")
@@ -139,11 +140,11 @@ func TestInvalidInputIsRejected(t *testing.T) {
 		dataDir string
 		key     string
 	}{
-		"port is not a number": {port: "http"},
-		"port out of range":    {port: "70000"},
-		"listen without port":  {listen: "127.0.0.1"},
-		"data dir without key": {dataDir: "data"},
-		"key without data dir": {key: "aa" + "bb"},
+		"port is not a number":          {port: "http"},
+		"port out of range":             {port: "70000"},
+		"listen without port":           {listen: "127.0.0.1"},
+		"data dir without database URL": {dataDir: "data"},
+		"key without data dir":          {key: "aa" + "bb"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -169,11 +170,10 @@ func TestInvalidInputIsRejected(t *testing.T) {
 
 func TestDataDirectoryIsCreatedAndResolved(t *testing.T) {
 	clearEnvironment(t)
-	key := "a1"
-	for range 31 {
-		key += "a1"
-	}
-	t.Setenv("VIDORA_DATABASE_KEY", key)
+	// PostgreSQL is the only backend and the primary database no longer
+	// needs VIDORA_DATABASE_KEY: a data directory plus a database URL is
+	// enough to enable the database.
+	t.Setenv("VIDORA_DATABASE_URL", "postgresql://vidora:secret@db.internal:5432/vidora?sslmode=verify-full")
 	dataDir := filepath.Join(t.TempDir(), "nested", "data")
 
 	conf, err := Load("", staticDir(t), dataDir)
@@ -183,14 +183,61 @@ func TestDataDirectoryIsCreatedAndResolved(t *testing.T) {
 	if !conf.DatabaseEnabled() {
 		t.Fatal("database should be enabled")
 	}
+	if conf.DatabaseDriver != DatabasePostgres {
+		t.Fatalf("database driver = %q, want postgres", conf.DatabaseDriver)
+	}
 	if info, err := os.Stat(conf.DataDir); err != nil || !info.IsDir() {
 		t.Fatalf("data dir was not created: %v", err)
 	}
+	// DatabasePath remains for the offline archive tooling (.vdb files).
 	if filepath.Base(conf.DatabasePath()) != "vidora.sqlite3" {
 		t.Fatalf("database path = %q", conf.DatabasePath())
 	}
 	if conf.DataDir != mustAbs(t, dataDir) {
 		t.Fatalf("data dir = %q, want absolute", conf.DataDir)
+	}
+}
+
+func TestDatabaseDriverDefaultsToPostgres(t *testing.T) {
+	clearEnvironment(t)
+	conf, err := Load("", staticDir(t), "")
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if conf.DatabaseDriver != DatabasePostgres {
+		t.Fatalf("database driver = %q, want postgres by default", conf.DatabaseDriver)
+	}
+}
+
+func TestSQLiteDriverIsRejectedWithMigrationGuidance(t *testing.T) {
+	clearEnvironment(t)
+	t.Setenv("VIDORA_DATABASE_DRIVER", "sqlite")
+	_, err := Load("", staticDir(t), "")
+	if err == nil {
+		t.Fatal("expected the removed sqlite driver to be rejected")
+	}
+	for _, want := range []string{"SQLite", "PostgreSQL", "vidora-db-migrate"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("error %q does not mention %q", err, want)
+		}
+	}
+}
+
+func TestUnknownDatabaseDriverIsRejected(t *testing.T) {
+	clearEnvironment(t)
+	t.Setenv("VIDORA_DATABASE_DRIVER", "mysql")
+	if _, err := Load("", staticDir(t), ""); err == nil ||
+		!strings.Contains(err.Error(), "VIDORA_DATABASE_DRIVER") {
+		t.Fatalf("Load error = %v, want VIDORA_DATABASE_DRIVER complaint", err)
+	}
+}
+
+func TestPostgresDataDirectoryWithoutURLIsRejected(t *testing.T) {
+	clearEnvironment(t)
+	dataDir := filepath.Join(t.TempDir(), "data")
+	if _, err := Load("", staticDir(t), dataDir); err == nil ||
+		!strings.Contains(err.Error(), "VIDORA_DATABASE_URL") {
+		t.Fatalf("Load error = %v, want VIDORA_DATABASE_URL complaint", err)
 	}
 }
 

@@ -1,6 +1,6 @@
 # Vidora
 
-Vidora 支援加密 SQLite 與 PostgreSQL 19。Coolify 部署、SQLCipher 資料搬遷與備份方式請見 [PostgreSQL 19 部署與遷移](docs/migration/postgresql.md)；也可使用託管的 Supabase 作為 PostgreSQL 後端，設定方式請見 [使用 Supabase 作為資料庫](docs/supabase.md)。
+Vidora 伺服器只使用 PostgreSQL 19 作為資料庫後端（本機 SQLCipher/SQLite 執行期後端已移除；舊 SQLCipher 資料先以 `vidora-db-migrate` 搬移，離線封存工具仍可讀取）。Coolify 部署、SQLCipher 資料搬遷與備份方式請見 [PostgreSQL 19 部署與遷移](docs/migration/postgresql.md)；也可使用託管的 Supabase 作為 PostgreSQL 後端，設定方式請見 [使用 Supabase 作為資料庫](docs/supabase.md)。
 
 
 Vidora 是一個私密、以逐字稿為優先的影片學習工作區。v1 版本會為語音與匯入的字幕建立索引，讓學習者能檢視雙語字幕、搜尋逐字稿，並提出問題且連結回原影片時間。關鍵影格擷取、視覺分析與視覺檢索則保留至 v2。
@@ -683,10 +683,10 @@ Microsoft Foundry 的 MAI 轉錄可作為轉錄供應商，依模型名稱與 Mi
 | --- | --- | --- |
 | `VIDORA_HOST` | `127.0.0.1` | HTTP 繫結位址 |
 | `VIDORA_PORT` | `8000` | HTTP 連接埠 |
-| `VIDORA_DATA_DIR` | `./data` | SQLCipher 資料庫與本機媒體目錄 |
-| `VIDORA_DATABASE_DRIVER` | 選填，預設 `sqlite` | `sqlite` 或 `postgres` |
-| `VIDORA_DATABASE_URL` | PostgreSQL 必填 | 私有 PostgreSQL 連線 URL，部署時使用驗證主機名稱的 TLS |
-| `VIDORA_DATABASE_KEY` | SQLite 必填，無預設 | 64 個十六進位字元，用於 SQLCipher 與 .vdb，須分開安全保存 |
+| `VIDORA_DATA_DIR` | `./data` | 資料目錄（本機媒體與封存檔；主資料庫在 PostgreSQL） |
+| `VIDORA_DATABASE_DRIVER` | 選填，預設 `postgres` | 僅 `postgres`（SQLite 後端已移除，設定 `sqlite` 會拒絕啟動） |
+| `VIDORA_DATABASE_URL` | 必填（設定資料目錄時） | 私有 PostgreSQL 連線 URL，部署時使用驗證主機名稱的 TLS |
+| `VIDORA_DATABASE_KEY` | 選填，無預設 | 64 個十六進位字元，主資料庫已不使用；僅供舊 SQLCipher 快照與 .vdb 封存工具，須分開安全保存 |
 | `VIDORA_MAX_UPLOAD_BYTES` | `2147483648` | 最大上傳大小（2 GB） |
 | `VIDORA_UPLOAD_CHUNK_BYTES` | `4194304` | 分塊上傳的區塊大小（4 MiB；範圍 1 MiB–64 MiB） |
 | `VIDORA_UPLOAD_SESSION_TTL_SECONDS` | `86400` | 未完成上傳工作階段的保留時間（60 秒–7 天） |

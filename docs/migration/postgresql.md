@@ -1,6 +1,8 @@
 # Vidora PostgreSQL 19 部署與遷移
 
-Vidora 預設使用加密 SQLite。選用 PostgreSQL 時，Vidora 在啟動新容器時自動套用 schema 升級。首次從 SQLite 改用 PostgreSQL 時，使用映像內的 `vidora-db-migrate` 搬移資料。
+Vidora 伺服器只支援 PostgreSQL（自架或託管如 Supabase），在啟動新容器時自動套用 schema 升級。從 SQLite 改用 PostgreSQL 時，使用映像內的 `vidora-db-migrate` 搬移資料。
+
+> **升級順序警告（重要）**：新版 Vidora 已移除 SQLite 執行期後端，`VIDORA_DATABASE_DRIVER=sqlite` 會直接拒絕啟動。既有 SQLCipher 部署**必須先**（在仍使用舊版或本映像的離線工具時）用下方流程以 `vidora-db-migrate` 把資料搬入 PostgreSQL、驗證完成，**再**升級映像並以 PostgreSQL 模式啟動；順序顛倒會讓新版伺服器無資料庫可用。離線工具（`vidora-db-migrate`、`vidora-archive`、`.vdb` 還原）仍可讀取 SQLCipher 檔案，不受影響。
 
 ## 設定 Coolify
 

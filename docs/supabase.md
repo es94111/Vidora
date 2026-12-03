@@ -1,6 +1,12 @@
 # Vidora 使用 Supabase 作為資料庫
 
-Vidora 的 PostgreSQL 後端是通用實作，因此 Supabase（託管 PostgreSQL）可以直接作為可選的資料庫後端，不需要額外的程式或手動遷移步驟。本指南說明啟用方式、從 SQLite 搬移資料的方法與免費方案的限制。既有的加密 SQLite 與自架 PostgreSQL 部署不受影響，行為完全不變。
+Vidora 的 PostgreSQL 後端是通用實作，因此 Supabase（託管 PostgreSQL）可以直接作為資料庫後端，不需要額外的程式或手動遷移步驟。本指南說明啟用方式、從 SQLite 搬移資料的方法與免費方案的限制。
+
+## SQLite 後端已移除
+
+Vidora 伺服器執行期的本機 SQLCipher（SQLite）後端已移除，**PostgreSQL 是唯一後端**（自架或 Supabase 皆可）。`VIDORA_DATABASE_DRIVER=sqlite`（或任何非 `postgres` 的值）會讓伺服器拒絕啟動並顯示遷移指引。既有 SQLCipher 資料請先用映像內的 `vidora-db-migrate` 搬移到 PostgreSQL 再升級（順序見 [PostgreSQL 部署與遷移](migration/postgresql.md) 與下方「從 SQLite 搬移資料」）。
+
+保留未刪的只有離線能力：`vidora-db-migrate`（SQLCipher → PostgreSQL 匯入）、`vidora-archive`／`vidora-ciphercheck` 與 `.vdb` 封存備份還原——它們處理的是離線封存檔，不是執行期後端。
 
 ## 前提
 
@@ -63,28 +69,33 @@ vidora-db-migrate verify --source /staging/vidora.sqlite3
 
 Vidora 的資料表建在 Supabase 的 `public` schema，而 Supabase 會把 `public` schema 透過 Data API（PostgREST）對外暴露，且預設權限讓 `anon`／`authenticated` 這兩個 API 角色可以存取新建的資料表。只要專案的 anon／publishable key 外流（例如同一個 Supabase 專案又被拿去做前端網站，金鑰必然會出現在瀏覽器裡），攻擊者就能繞過 Vidora 自己的登入與權限，直接用 Data API 讀寫 Vidora 的資料表。「Vidora 不使用那些 key」並不能關閉這個端點，必須明確撤銷權限。
 
-**執行時機**：第一次啟動 Vidora、資料表建立完成之後，在 Supabase Dashboard → **SQL Editor** 以 postgres 身分執行一次（可重複執行）。完整 SQL 已存成 [supabase-hardening.sql](supabase-hardening.sql)，內容如下：
+執行分成兩個時機，順序不能顛倒（完整 SQL 已存成 [supabase-hardening.sql](supabase-hardening.sql)，在 Supabase Dashboard → **SQL Editor** 以 postgres 身分執行，可重複執行）：
+
+**步驟 A（第一次啟動 Vidora 之前，先跑這三行）**：先把預設權限改掉，讓 Vidora 之後建的每一張表從出生就不給 API 角色。若等到建表之後才處理，新表在空窗期會帶著預設的 `anon`／`authenticated` 權限，anon key 已外流時即可被 Data API 存取。
 
 ```sql
-revoke all on all tables in schema public from anon, authenticated;
-revoke all on all sequences in schema public from anon, authenticated;
-revoke all on all functions in schema public from anon, authenticated;
-
 alter default privileges in schema public revoke all on tables from anon, authenticated;
 alter default privileges in schema public revoke all on sequences from anon, authenticated;
 alter default privileges in schema public revoke all on functions from anon, authenticated;
 ```
 
-- 前三行撤銷現有資料表、序列與函數對 `anon`／`authenticated` 的全部權限。Vidora 本身以資料庫使用者 `postgres` 連線，不受影響。
-- 後三行修改預設權限，讓之後新建的資料表、序列與函數也自動不給這兩個角色（Vidora 升級時會新增資料表）。注意 `alter default privileges` 只對「執行此 SQL 的角色未來建立的物件」生效，因此務必在 SQL Editor 以 postgres 執行——Vidora 正是以 postgres 連線建表，兩邊角色一致才有效。
-- 加碼選項：也可以在 Supabase Dashboard 直接停用該專案的 Data API；且不要把同一個 Supabase 專案給任何前端專案使用、不要外流 anon key。兩者與上面的 revoke 並行不悖。
+注意 `alter default privileges` 只對「執行此 SQL 的角色未來建立的物件」生效，因此務必在 SQL Editor 以 postgres 執行——Vidora 正是以 postgres 連線建表，兩邊角色一致才有效。Vidora 升級時會新增資料表，也同樣受這三行保護，不必再跑。
 
-## 切回 SQLite 或自架 PostgreSQL
+**步驟 B（專案已經啟動過、已有資料表時，再補跑這三行）**：清理在步驟 A 之前就已建立的既有物件。全新專案只跑步驟 A 即可，這三行對空 schema 執行也無副作用。
 
-隨時可切回，程式不需要改：
+```sql
+revoke all on all tables in schema public from anon, authenticated;
+revoke all on all sequences in schema public from anon, authenticated;
+revoke all on all functions in schema public from anon, authenticated;
+```
 
-- 切回 SQLite：將 `VIDORA_DATABASE_DRIVER` 改回 `sqlite`（並確保 `VIDORA_DATABASE_KEY` 與 `VIDORA_DATA_DIR` 指向原有資料）。注意 Supabase 期間新增的資料不會自動同步回 SQLite；如需搬回，先用 `pg_dump` 匯出並另行評估匯入方式。
-- 改用自架 PostgreSQL：把 `VIDORA_DATABASE_URL` 換成自架伺服器的連線字串即可（Supabase 專屬預設只依主機名判斷，其他主機完全套用 pgx 預設與既有行為）。
+- Vidora 本身以資料庫使用者 `postgres` 連線，兩步驟都不受影響。
+- 替代方案：在第一次啟動 Vidora 之前，先在 Supabase Dashboard 停用該專案的 Data API，同樣能關閉空窗期（之後也不必為了 Vidora 再開啟）。
+- 其他加碼：不要把同一個 Supabase 專案給任何前端專案使用、不要外流 anon key。兩者與上面的 revoke 並行不悖。
+
+## 改用自架 PostgreSQL
+
+把 `VIDORA_DATABASE_URL` 換成自架伺服器的連線字串即可（Supabase 專屬預設只依主機名判斷，其他主機完全套用 pgx 預設與既有行為）。SQLite 後端已移除，不能再切回 SQLite 執行；舊 SQLCipher 檔案僅供離線工具讀取與匯入。
 
 ## 疑難排解
 
