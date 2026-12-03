@@ -12,7 +12,7 @@ Vidora 的 PostgreSQL 後端是通用實作，因此 Supabase（託管 PostgreSQ
 
 - 同時最多 **2 個 active 專案**（以帳號計算，跨所有組織）。
 - 每個專案資料庫上限 **500 MB**；Vidora 的逐字稿與索引會持續成長，請留意用量，接近上限時 Supabase 會將資料庫切為唯讀。
-- 免費專案約 **1 週無活動會自動暫停**；暫停後第一個連線會觸發喚醒，可能有數秒到數十秒延遲，Vidora 啟動時的連線檢查可能因此逾時，重啟一次通常即可。
+- 免費專案約 **1 週無活動會自動暫停**；暫停後**不會**因連線自動喚醒，必須到 Supabase Dashboard 對該專案按 **Resume project** 手動恢復（或用 Management API 的 restore 端點），等專案回到運行狀態後再啟動／重啟 Vidora。重啟 Vidora 本身無法喚醒已暫停的專案。
 - **無自動備份**（含 point-in-time recovery）。請自行以 `pg_dump` 定期備份，或升級付費方案。
 
 ## 建立 Supabase 專案
@@ -89,6 +89,6 @@ alter default privileges in schema public revoke all on functions from anon, aut
 ## 疑難排解
 
 - **連線逾時或 DNS 解析後連不上**：多半是用了 Direct 連線主機（`db.<ref>.supabase.co`）但部署環境只有 IPv4。改用 Session pooler 主機（`*.pooler.supabase.com`）。
-- **啟動時連線失敗、重試後正常**：免費專案可能處於暫停狀態，第一個連線正在喚醒它。等幾十秒後重啟 Vidora；若部署不能容忍喚醒延遲，考慮升級付費方案（付費專案不自動暫停）。
+- **啟動時連線失敗且持續失敗**：免費專案可能已因無活動自動暫停，暫停中的專案不會被連線喚醒，重試或重啟 Vidora 都沒有用。先到 Supabase Dashboard 開啟該專案並按 **Resume project**（或呼叫 Management API 的 restore 端點），等專案恢復運行（通常數分鐘）後再重啟 Vidora。若部署不能容忍這種手動恢復與等待，考慮升級付費方案（付費專案不自動暫停）。
 - **資料庫突然變唯讀**：通常是超過免費方案 500 MB 上限。清理資料或升級方案後恢復寫入。
 - **匯入工具在 COPY 階段失敗**：確認 `VIDORA_DATABASE_URL` 用的是 5432（Session pooler 或 Direct），不是 6543。
