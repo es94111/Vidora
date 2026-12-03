@@ -116,8 +116,24 @@ func applySupabaseDefaults(dsn string, conf *pgx.ConnConfig) {
 	// CA certificates and requires TLS, so when the DSN does not say
 	// otherwise require verified TLS at the same level as verify-full and
 	// drop the plaintext fallback pgx added for prefer mode.
+	//
+	// Adjust the TLS config pgx parsed in place instead of replacing it:
+	// the DSN may carry sslrootcert/sslcert/sslkey (for example a project
+	// CA bundle), and pgx has already loaded those into RootCAs and
+	// Certificates. Swapping in a fresh tls.Config would silently discard
+	// them and break exactly the deployments that verify against a
+	// non-system CA.
 	if !dsnHasParam(dsn, "sslmode") {
-		conf.TLSConfig = &tls.Config{ServerName: conf.Host, MinVersion: tls.VersionTLS12}
+		if conf.TLSConfig == nil {
+			conf.TLSConfig = &tls.Config{}
+		}
+		conf.TLSConfig.InsecureSkipVerify = false
+		if conf.TLSConfig.ServerName == "" {
+			conf.TLSConfig.ServerName = conf.Host
+		}
+		if conf.TLSConfig.MinVersion < tls.VersionTLS12 {
+			conf.TLSConfig.MinVersion = tls.VersionTLS12
+		}
 		conf.Fallbacks = nil
 	}
 	// The transaction pooler (port 6543) routes each transaction to a

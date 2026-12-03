@@ -57,6 +57,27 @@ vidora-db-migrate verify --source /staging/vidora.sqlite3
 - 本整合只使用 Supabase 的 Postgres 資料庫本身：**不使用** Supabase Auth、Storage、Realtime，也不需要 `service_role` key 或 anon key，不要為了 Vidora 把這些金鑰加入部署設定。
 - Vidora 的使用者登入、權限與欄位加密維持原有設計，資料表不依賴 Supabase 的 Row Level Security。
 
+### 必要加固：關閉 Data API 對 Vidora 資料表的存取
+
+這一步是啟用 Supabase 時的**必要步驟**，不是可選項。
+
+Vidora 的資料表建在 Supabase 的 `public` schema，而 Supabase 會把 `public` schema 透過 Data API（PostgREST）對外暴露，且預設權限讓 `anon`／`authenticated` 這兩個 API 角色可以存取新建的資料表。只要專案的 anon／publishable key 外流（例如同一個 Supabase 專案又被拿去做前端網站，金鑰必然會出現在瀏覽器裡），攻擊者就能繞過 Vidora 自己的登入與權限，直接用 Data API 讀寫 Vidora 的資料表。「Vidora 不使用那些 key」並不能關閉這個端點，必須明確撤銷權限。
+
+**執行時機**：第一次啟動 Vidora、資料表建立完成之後，在 Supabase Dashboard → **SQL Editor** 以 postgres 身分執行一次（可重複執行）。完整 SQL 已存成 [supabase-hardening.sql](supabase-hardening.sql)，內容如下：
+
+```sql
+revoke all on all tables in schema public from anon, authenticated;
+revoke all on all sequences in schema public from anon, authenticated;
+revoke all on all functions in schema public from anon, authenticated;
+
+alter default privileges in schema public revoke all on tables from anon, authenticated;
+alter default privileges in schema public revoke all on sequences from anon, authenticated;
+```
+
+- 前三行撤銷現有資料表、序列與函數對 `anon`／`authenticated` 的全部權限。Vidora 本身以資料庫使用者 `postgres` 連線，不受影響。
+- 後兩行修改預設權限，讓之後新建的資料表與序列也自動不給這兩個角色（Vidora 升級時會新增資料表）。注意 `alter default privileges` 只對「執行此 SQL 的角色未來建立的物件」生效，因此務必在 SQL Editor 以 postgres 執行——Vidora 正是以 postgres 連線建表，兩邊角色一致才有效。
+- 加碼選項：也可以在 Supabase Dashboard 直接停用該專案的 Data API；且不要把同一個 Supabase 專案給任何前端專案使用、不要外流 anon key。兩者與上面的 revoke 並行不悖。
+
 ## 切回 SQLite 或自架 PostgreSQL
 
 隨時可切回，程式不需要改：
