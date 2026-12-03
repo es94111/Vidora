@@ -1,6 +1,7 @@
 package media
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -49,13 +50,22 @@ func CredentialsFromEnv() Credentials {
 // NewS3Storage builds a bucket client. An empty endpoint means real AWS;
 // a non-empty endpoint is used for tests and path-style compatible servers.
 func NewS3Storage(bucket, region, endpoint string) (*S3Storage, error) {
+	return NewS3StorageWithCredentials(bucket, region, endpoint, CredentialsFromEnv())
+}
+
+// NewS3StorageWithCredentials builds a bucket client with explicit
+// credentials instead of the AWS environment variables, for S3-compatible
+// services whose keys live elsewhere (MEGA S4 keeps its keys sealed in the
+// settings database). The not-configured rule is unchanged: real AWS
+// (empty endpoint) requires a full key pair, while a custom endpoint may
+// run unauthenticated in tests.
+func NewS3StorageWithCredentials(bucket, region, endpoint string, credentials Credentials) (*S3Storage, error) {
 	if strings.TrimSpace(bucket) == "" {
 		return nil, errors.New("S3 儲存需要 VIDORA_S3_BUCKET。")
 	}
 	if strings.TrimSpace(region) == "" {
 		region = "us-east-1"
 	}
-	credentials := CredentialsFromEnv()
 	if endpoint == "" && (credentials.AccessKey == "" || credentials.SecretKey == "") {
 		return nil, ErrS3NotConfigured
 	}
@@ -77,6 +87,15 @@ func (s *S3Storage) objectURL(key string) string {
 		return s.Endpoint + "/" + s.Bucket + "/" + encoded
 	}
 	return fmt.Sprintf("https://%s.s3.%s.amazonaws.com/%s", s.Bucket, s.Region, encoded)
+}
+
+// bucketURL addresses the bucket itself (list and probe requests), matching
+// the addressing style objectURL uses for objects.
+func (s *S3Storage) bucketURL() string {
+	if s.Endpoint != "" {
+		return s.Endpoint + "/" + s.Bucket
+	}
+	return fmt.Sprintf("https://%s.s3.%s.amazonaws.com", s.Bucket, s.Region)
 }
 
 // encodePath percent-encodes every byte outside the RFC 3986 unreserved set,
@@ -252,6 +271,46 @@ func (s *S3Storage) Save(key, sourcePath, contentType string) (string, error) {
 		return "", err
 	}
 	return key, nil
+}
+
+// Upload streams body to the object at key without touching any local
+// file, unlike Save (which moves a source file into the bucket). Callers
+// that keep their source — backups above all — use this path.
+func (s *S3Storage) Upload(ctx context.Context, key string, body io.Reader, size int64, contentType string) error {
+	request, err := http.NewRequestWithContext(ctx, http.MethodPut, s.objectURL(key), body)
+	if err != nil {
+		return err
+	}
+	request.ContentLength = size
+	if contentType == "" {
+		contentType = "application/octet-stream"
+	}
+	request.Header.Set("Content-Type", contentType)
+	response, err := s.do(request)
+	if err != nil {
+		return err
+	}
+	io.Copy(io.Discard, response.Body)
+	response.Body.Close()
+	return nil
+}
+
+// CheckBucket probes the bucket with a one-object listing: it proves the
+// endpoint answers, the signature verifies and the credentials may read
+// the bucket, without creating or modifying anything.
+func (s *S3Storage) CheckBucket(ctx context.Context) error {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet,
+		s.bucketURL()+"?list-type=2&max-keys=1", nil)
+	if err != nil {
+		return err
+	}
+	response, err := s.do(request)
+	if err != nil {
+		return err
+	}
+	io.Copy(io.Discard, io.LimitReader(response.Body, 1<<20))
+	response.Body.Close()
+	return nil
 }
 
 // OpenRange reads the requested range and reports the object size. The size

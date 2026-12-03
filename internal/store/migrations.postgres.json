@@ -1,6 +1,6 @@
 {
   "generated_by": "PostgreSQL 19 port of the frozen Vidora schema steps",
-  "latest_version": 59,
+  "latest_version": 60,
   "placeholders": {
     "now": "{{now}}",
     "uuid": "{{uuid}}"
@@ -1627,6 +1627,16 @@
         },
         {
           "sql": "CREATE TRIGGER job_stage_queue_wait AFTER INSERT ON job_stage_queue FOR EACH ROW WHEN (NEW.job_id IS NOT NULL) EXECUTE FUNCTION vidora_job_stage_queue_wait()",
+          "params": []
+        }
+      ]
+    },
+    {
+      "version": 60,
+      "name": "mega_s4_storage",
+      "statements": [
+        {
+          "sql": "CREATE TABLE IF NOT EXISTS megas4_settings (\n        id BIGINT PRIMARY KEY CHECK(id=1),\n        payload TEXT COLLATE \"C\" NOT NULL DEFAULT '{}',\n        updated_at TEXT COLLATE \"C\" NOT NULL DEFAULT ''\n    )",
           "params": []
         }
       ]

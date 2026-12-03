@@ -1,6 +1,7 @@
 package media
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net/http"
@@ -54,6 +55,14 @@ func (f *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Unlock()
 	if failWith != 0 {
 		w.WriteHeader(failWith)
+		return
+	}
+	if r.Method == http.MethodGet && r.URL.Query().Get("list-type") == "2" {
+		// Bucket listing (the CheckBucket probe): the path is the bucket
+		// itself, with no object key.
+		f.record(r)
+		w.Header().Set("Content-Type", "application/xml")
+		_, _ = w.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?><ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"></ListBucketResult>`))
 		return
 	}
 	key := f.record(r)
@@ -290,5 +299,57 @@ func TestS3SessionTokenIsSigned(t *testing.T) {
 	}
 	if !strings.Contains(request.Header.Get("Authorization"), "x-amz-security-token") {
 		t.Fatalf("token header was not signed: %q", request.Header.Get("Authorization"))
+	}
+}
+
+func TestS3StorageWithCredentialsUsesGivenKeys(t *testing.T) {
+	storage, err := NewS3StorageWithCredentials("bucket", "", "https://example.megas4.com",
+		Credentials{AccessKey: "given-access", SecretKey: "given-secret"})
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	if storage.Credentials.AccessKey != "given-access" || storage.Credentials.SecretKey != "given-secret" {
+		t.Fatalf("credentials = %+v", storage.Credentials)
+	}
+	if storage.Region != "us-east-1" {
+		t.Fatalf("region = %q, want the us-east-1 default", storage.Region)
+	}
+	if _, err := NewS3StorageWithCredentials("bucket", "", "", Credentials{}); !errors.Is(err, ErrS3NotConfigured) {
+		t.Fatalf("real AWS without keys = %v, want ErrS3NotConfigured", err)
+	}
+}
+
+func TestS3UploadStreamsWithoutLocalFile(t *testing.T) {
+	store, storage := newFakeS3(t)
+	body := strings.NewReader("archive-bytes")
+	if err := storage.Upload(context.Background(), "backups/a.vdb", body, int64(len("archive-bytes")), "application/octet-stream"); err != nil {
+		t.Fatalf("upload: %v", err)
+	}
+	store.mu.Lock()
+	stored := string(store.objects["backups/a.vdb"])
+	store.mu.Unlock()
+	if stored != "archive-bytes" {
+		t.Fatalf("stored = %q", stored)
+	}
+	request := store.lastRequest(t, http.MethodPut)
+	if request.Header.Get("Authorization") == "" {
+		t.Fatal("upload request was not signed")
+	}
+}
+
+func TestS3CheckBucket(t *testing.T) {
+	store, storage := newFakeS3(t)
+	if err := storage.CheckBucket(context.Background()); err != nil {
+		t.Fatalf("check bucket: %v", err)
+	}
+	request := store.lastRequest(t, http.MethodGet)
+	if request.URL.Query().Get("list-type") != "2" {
+		t.Fatalf("probe query = %q", request.URL.RawQuery)
+	}
+	store.mu.Lock()
+	store.failWith = http.StatusForbidden
+	store.mu.Unlock()
+	if err := storage.CheckBucket(context.Background()); err == nil {
+		t.Fatal("check bucket against a rejecting server succeeded")
 	}
 }

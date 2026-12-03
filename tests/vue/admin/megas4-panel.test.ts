@@ -1,0 +1,137 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
+import { createPinia, setActivePinia } from "pinia";
+import type { ResponseLike } from "@/api/transport";
+import MegaS4Panel from "@/features/admin/components/panels/MegaS4Panel.vue";
+import { createAdminApi, createAdminSessionReader } from "@/features/admin/api";
+import { createAdminClient } from "@/api/clients/admin";
+import { createConfirmController, createDetailController, ADMIN_UI_KEY, type AdminUiBundle } from "@/features/admin/ui";
+import { useAdminStore } from "@/stores/admin";
+import { decodeMegaS4Status } from "@/features/admin/types";
+
+// MEGA S4 面板：secret key 是 write-only（留空保留、儲存後清除），儲存
+// 後端需重啟的提示要在畫面上；測試連線與備份上傳走各自的 POST 路由。
+
+let wrappers: VueWrapper[] = [];
+let fetchCalls: Array<{ url: string; method: string; body: string | null }> = [];
+let routes: Record<string, ResponseLike> = {};
+
+function jsonResponse(status: number, body: unknown): ResponseLike {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    headers: { get: (name: string) => (name.toLowerCase() === "content-type" ? "application/json" : null) },
+    text: async () => JSON.stringify(body),
+    blob: async () => new Blob(),
+    json: async () => body,
+  };
+}
+
+function statusWire(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    enabled: true, endpoint: "https://ap-tokyo-1.megas4.com", bucket: "vidora-media",
+    region: "us-east-1", access_key_id: "AKIA-TEST", has_secret: true, configured: true,
+    updated_at: "", last_backup_at: "", last_backup_key: "", last_backup_error: "",
+    ...overrides,
+  };
+}
+
+function mountPanel(wire: Record<string, unknown>): { wrapper: VueWrapper; store: ReturnType<typeof useAdminStore> } {
+  const pinia = createPinia();
+  setActivePinia(pinia);
+  const store = useAdminStore();
+  const client = createAdminClient();
+  const ui: AdminUiBundle = {
+    api: createAdminApi({ client }),
+    clock: { format: () => "T", label: () => "UTC" },
+    confirm: createConfirmController(),
+    detail: createDetailController(),
+  };
+  store.useDeps({ api: ui.api, readSession: createAdminSessionReader(client) });
+  store.authorized = true;
+  store.session = { authenticated: true, adminRole: "admin", adminCapabilities: ["settings.read", "settings.write"], email: "admin@vidora.test" };
+  store.setActiveSection("mega-s4");
+  const decoded = decodeMegaS4Status(wire);
+  store.sectionResult = decoded ? { kind: "mega-s4", data: decoded } : null;
+  const wrapper = mount(MegaS4Panel, {
+    global: {
+      plugins: [pinia],
+      provide: { [ADMIN_UI_KEY as unknown as symbol]: ui },
+    },
+    attachTo: document.body,
+  });
+  wrappers.push(wrapper);
+  return { wrapper, store };
+}
+
+beforeEach(() => {
+  fetchCalls = [];
+  routes = {};
+  vi.stubGlobal("fetch", (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input);
+    fetchCalls.push({ url, method: init?.method || "GET", body: init?.body ? String(init.body) : null });
+    return Promise.resolve(routes[url.split("?")[0]] ?? jsonResponse(200, {}));
+  });
+});
+
+afterEach(() => {
+  for (const wrapper of wrappers) wrapper.unmount();
+  wrappers = [];
+  vi.unstubAllGlobals();
+});
+
+describe("MegaS4Panel", () => {
+  it("renders the stored settings without ever filling the secret", () => {
+    const { wrapper } = mountPanel(statusWire());
+    const secret = wrapper.get("#megas4-secret-key");
+    expect((secret.element as HTMLInputElement).value).toBe("");
+    expect(secret.attributes("placeholder")).toContain("留空以保留現有金鑰");
+    expect(wrapper.text()).toContain("已設定（加密保存）");
+    expect(wrapper.text()).toContain("需重啟 Vidora 才會生效");
+    expect((wrapper.get("#megas4-endpoint").element as HTMLInputElement).value).toBe("https://ap-tokyo-1.megas4.com");
+  });
+
+  it("saves without a secret when the field is left blank, and clears a typed one", async () => {
+    routes["/api/admin/megas4"] = jsonResponse(200, statusWire());
+    const { wrapper } = mountPanel(statusWire());
+
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+    const put = fetchCalls.find((call) => call.method === "PUT" && call.url.includes("/api/admin/megas4"));
+    expect(put).toBeTruthy();
+    expect(JSON.parse(put?.body ?? "{}")).not.toHaveProperty("secret_key");
+
+    await wrapper.get("#megas4-secret-key").setValue("brand-new-secret");
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+    const puts = fetchCalls.filter((call) => call.method === "PUT");
+    expect(JSON.parse(puts[puts.length - 1]?.body ?? "{}").secret_key).toBe("brand-new-secret");
+    expect((wrapper.get("#megas4-secret-key").element as HTMLInputElement).value).toBe("");
+  });
+
+  it("tests the connection and uploads a backup through their routes", async () => {
+    routes["/api/admin/megas4"] = jsonResponse(200, statusWire());
+    const { wrapper } = mountPanel(statusWire());
+    const buttons = wrapper.findAll("button");
+    const testButton = buttons.find((button) => button.text() === "測試連線");
+    const backupButton = buttons.find((button) => button.text() === "上傳最新備份");
+    expect(testButton).toBeTruthy();
+    expect(backupButton).toBeTruthy();
+
+    await testButton?.trigger("click");
+    await flushPromises();
+    expect(fetchCalls.some((call) => call.method === "POST" && call.url.includes("/api/admin/megas4/test"))).toBe(true);
+
+    await backupButton?.trigger("click");
+    await flushPromises();
+    expect(fetchCalls.some((call) => call.method === "POST" && call.url.includes("/api/admin/megas4/backup"))).toBe(true);
+  });
+
+  it("shows the last backup outcome from the status", () => {
+    const { wrapper } = mountPanel(statusWire({
+      last_backup_at: "2026-01-01T00:00:00Z", last_backup_key: "backups/a.vdb", last_backup_error: "S3 PUT 失敗：403",
+    }));
+    expect(wrapper.text()).toContain("backups/a.vdb");
+    expect(wrapper.text()).toContain("上次備份上傳失敗");
+  });
+});

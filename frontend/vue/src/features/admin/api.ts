@@ -30,6 +30,7 @@ import {
   decodeErrorRow,
   decodeFeedbackRow,
   decodeGDriveStatus,
+  decodeMegaS4Status,
   decodeHealthData,
   decodeJobLogRow,
   decodeJobRow,
@@ -66,6 +67,7 @@ import {
   type AdminFeedbackRow,
   type AdminGDriveStatus,
   type AdminHealthData,
+  type AdminMegaS4Status,
   type AdminJobLogRow,
   type AdminJobRow,
   type AdminKeyRow,
@@ -242,6 +244,13 @@ export interface AdminApi {
   /** POST /api/admin/gdrive/disconnect (admin.ts:3155). */
   disconnectGDrive(): Promise<AdminActionResult>;
 
+  /** PUT /api/admin/megas4 — secret_key 留空表示不變更。 */
+  saveMegaS4(body: Record<string, unknown>): Promise<AdminActionResult>;
+  /** POST /api/admin/megas4/test — 以表單候選值測試連線。 */
+  testMegaS4(body: Record<string, unknown>): Promise<AdminActionResult>;
+  /** POST /api/admin/megas4/backup — 上傳最新一份本機備份。 */
+  backupMegaS4(): Promise<AdminActionResult>;
+
   /** POST /api/admin/updates/check (admin-updates.ts:177). */
   checkUpdates(): Promise<AdminUpdateStatus>;
   /** POST /api/admin/updates/install (admin-updates.ts:170-177). */
@@ -292,6 +301,7 @@ export type AdminSectionResult =
   | { kind: "api-rate-limits"; data: AdminApiRateLimitsData }
   | { kind: "web-search"; data: AdminWebSearchData }
   | { kind: "google-drive"; data: AdminGDriveStatus }
+  | { kind: "mega-s4"; data: AdminMegaS4Status }
   | { kind: "roles"; data: null }
   | { kind: "ask-prompts"; data: PromptOverview };
 
@@ -389,6 +399,8 @@ export function createAdminApi(options: AdminApiOptions): AdminApi {
       case "google-drive":
         // Section id is google-drive but the backend route is gdrive (admin.ts:1331-1335).
         return { kind: "google-drive", data: await read("/api/admin/gdrive", decodeGDriveStatus, signal) };
+      case "mega-s4":
+        return { kind: "mega-s4", data: await read("/api/admin/megas4", decodeMegaS4Status, signal) };
     }
   }
 
@@ -513,6 +525,10 @@ export function createAdminApi(options: AdminApiOptions): AdminApi {
     connectGDrive: () => mutate("/api/admin/gdrive/connect", "POST", {}),
     syncGDrive: () => mutate("/api/admin/gdrive/sync", "POST"),
     disconnectGDrive: () => mutate("/api/admin/gdrive/disconnect", "POST"),
+
+    saveMegaS4: (body) => mutate("/api/admin/megas4", "PUT", body),
+    testMegaS4: (body) => mutate("/api/admin/megas4/test", "POST", body),
+    backupMegaS4: () => mutate("/api/admin/megas4/backup", "POST", {}),
 
     checkUpdates: () => client.mutate("/api/admin/updates/check", { method: "POST", body: {} }, decodeUpdateStatus).then(requireUpdateStatus),
     installUpdate: (body, signal) =>

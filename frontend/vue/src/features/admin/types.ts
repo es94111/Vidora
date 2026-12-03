@@ -1473,6 +1473,39 @@ export function decodeGDriveStatus(value: unknown): AdminGDriveStatus | null {
   };
 }
 
+/* ── mega-s4 (MEGA S4 儲存設定；secret key 只回報 has_secret) ─────────── */
+
+export interface AdminMegaS4Status {
+  enabled: boolean;
+  endpoint: string;
+  bucket: string;
+  region: string;
+  accessKeyId: string;
+  hasSecret: boolean;
+  configured: boolean;
+  updatedAt: string;
+  lastBackupAt: string;
+  lastBackupKey: string;
+  lastBackupError: string;
+}
+
+export function decodeMegaS4Status(value: unknown): AdminMegaS4Status | null {
+  if (!isRecord(value)) return null;
+  return {
+    enabled: bool(value.enabled),
+    endpoint: str(value.endpoint),
+    bucket: str(value.bucket),
+    region: str(value.region),
+    accessKeyId: str(value.access_key_id),
+    hasSecret: bool(value.has_secret),
+    configured: bool(value.configured),
+    updatedAt: str(value.updated_at),
+    lastBackupAt: str(value.last_backup_at),
+    lastBackupKey: str(value.last_backup_key),
+    lastBackupError: str(value.last_backup_error),
+  };
+}
+
 /* ── updates (M11/X29: the server state machine is the verdict) ───────── */
 
 export interface AdminUpdateStatus {

@@ -80,7 +80,7 @@ describe("admin grouped navigation", () => {
 
     await wrapper.get('.admin-topic-nav a[href="#backups"]').trigger("click");
     await flushPromises();
-    expect(wrapper.findAll(".admin-view-nav a").map((link) => link.attributes("href"))).toEqual(["#backups", "#google-drive"]);
+    expect(wrapper.findAll(".admin-view-nav a").map((link) => link.attributes("href"))).toEqual(["#backups", "#google-drive", "#mega-s4"]);
     expect(fetchCalls).toContain("GET /api/admin/backups");
     expect(fetchCalls).not.toContain("GET /api/admin/gdrive");
 

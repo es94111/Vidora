@@ -67,13 +67,13 @@ func TestInPlaceUpgradeFromPythonCeiling(t *testing.T) {
 	if err != nil {
 		t.Fatalf("in-place upgrade must apply the hand-written steps: %v", err)
 	}
-	want := []int{44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59}
+	want := []int{44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60}
 	if !slices.Equal(applied, want) {
 		t.Fatalf("applied %v, want %v", applied, want)
 	}
 	version, err = CurrentVersion(ctx, handle)
-	if err != nil || version != 59 {
-		t.Fatalf("upgraded version = %d (%v), want 59", version, err)
+	if err != nil || version != 60 {
+		t.Fatalf("upgraded version = %d (%v), want 60", version, err)
 	}
 
 	upgraded, err := SchemaFingerprint(ctx, handle)
@@ -112,8 +112,8 @@ func TestPushDevicesUpgradeFromV55(t *testing.T) {
 	if err != nil {
 		t.Fatalf("upgrade v55: %v", err)
 	}
-	if !slices.Equal(applied, []int{56, 57, 58, 59}) {
-		t.Fatalf("applied %v, want exactly [56 57 58 59]", applied)
+	if !slices.Equal(applied, []int{56, 57, 58, 59, 60}) {
+		t.Fatalf("applied %v, want exactly [56 57 58 59 60]", applied)
 	}
 	var kept int
 	if err := handle.QueryRowContext(ctx, "SELECT COUNT(*) FROM caption_defaults").Scan(&kept); err != nil || kept != 1 {
@@ -152,8 +152,8 @@ func TestMediaWebPlayableUpgradeFromV56(t *testing.T) {
 	if err != nil {
 		t.Fatalf("upgrade v56: %v", err)
 	}
-	if !slices.Equal(applied, []int{57, 58, 59}) {
-		t.Fatalf("applied %v, want exactly [57 58 59]", applied)
+	if !slices.Equal(applied, []int{57, 58, 59, 60}) {
+		t.Fatalf("applied %v, want exactly [57 58 59 60]", applied)
 	}
 	var title, key string
 	var playable int
@@ -179,8 +179,8 @@ func TestAskPromptLearningUpgradeFromV57(t *testing.T) {
 		t.Fatal(err)
 	}
 	applied, err := Apply(ctx, handle)
-	if err != nil || !slices.Equal(applied, []int{58, 59}) {
-		t.Fatalf("upgrade v57 = %v (%v), want [58 59]", applied, err)
+	if err != nil || !slices.Equal(applied, []int{58, 59, 60}) {
+		t.Fatalf("upgrade v57 = %v (%v), want [58 59 60]", applied, err)
 	}
 	active, err := New(handle).AskPromptActive(ctx)
 	if err != nil || active.Revision != 0 || active.ID != "" || active.Guidance != "" {
@@ -214,8 +214,8 @@ func TestMediaStageQueuesUpgradeFromV58(t *testing.T) {
 		t.Fatal(err)
 	}
 	applied, err := Apply(ctx, handle)
-	if err != nil || !slices.Equal(applied, []int{59}) {
-		t.Fatalf("upgrade v58 = %v (%v), want [59]", applied, err)
+	if err != nil || !slices.Equal(applied, []int{59, 60}) {
+		t.Fatalf("upgrade v58 = %v (%v), want [59 60]", applied, err)
 	}
 	records := New(handle)
 	for range 2 {
