@@ -64,18 +64,27 @@ func postgresConfig(dsn string) (*pgx.ConnConfig, error) {
 	return conf, nil
 }
 
+// normalizeHost lowercases a hostname and strips one terminal DNS root
+// dot, so the absolute-FQDN form "db.<ref>.supabase.co." matches the same
+// suffix checks as "db.<ref>.supabase.co". Without this, a trailing dot
+// would silently skip the Supabase TLS defaults below and leave the
+// connection on pgx's unverified prefer mode.
+func normalizeHost(host string) string {
+	return strings.TrimSuffix(strings.ToLower(host), ".")
+}
+
 // isSupabaseHost reports whether host is a Supabase endpoint: a project
 // direct host (*.supabase.co) or a Supavisor pooler host
 // (*.pooler.supabase.com). The leading dot in the suffix checks keeps
 // lookalike names such as "evilsupabase.co" from matching.
 func isSupabaseHost(host string) bool {
-	host = strings.ToLower(host)
+	host = normalizeHost(host)
 	return host == "supabase.co" || strings.HasSuffix(host, ".supabase.co") ||
 		host == "pooler.supabase.com" || strings.HasSuffix(host, ".pooler.supabase.com")
 }
 
 func isSupabasePoolerHost(host string) bool {
-	host = strings.ToLower(host)
+	host = normalizeHost(host)
 	return host == "pooler.supabase.com" || strings.HasSuffix(host, ".pooler.supabase.com")
 }
 
@@ -128,9 +137,14 @@ func applySupabaseDefaults(dsn string, conf *pgx.ConnConfig) {
 			conf.TLSConfig = &tls.Config{}
 		}
 		conf.TLSConfig.InsecureSkipVerify = false
-		if conf.TLSConfig.ServerName == "" {
-			conf.TLSConfig.ServerName = conf.Host
+		// pgx pre-fills ServerName with the DSN host verbatim, terminal dot
+		// included; normalize whatever is there (or the host, when empty)
+		// so SNI and certificate verification use the canonical name.
+		serverName := conf.TLSConfig.ServerName
+		if serverName == "" {
+			serverName = conf.Host
 		}
+		conf.TLSConfig.ServerName = normalizeHost(serverName)
 		if conf.TLSConfig.MinVersion < tls.VersionTLS12 {
 			conf.TLSConfig.MinVersion = tls.VersionTLS12
 		}

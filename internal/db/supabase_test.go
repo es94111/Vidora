@@ -58,6 +58,28 @@ func TestPostgresConfigSupabaseTransactionPooler(t *testing.T) {
 	}
 }
 
+func TestPostgresConfigSupabaseTrailingDotHost(t *testing.T) {
+	// The absolute-FQDN form (terminal root dot) is the same Supabase
+	// endpoint: it must still get verified TLS and the transaction-pooler
+	// exec mode, not silently fall back to pgx's unverified prefer mode.
+	conf, err := postgresConfig("postgres://postgres.abc123:fake-password@aws-0-ap-northeast-1.pooler.supabase.com.:6543/postgres")
+	if err != nil {
+		t.Fatalf("postgresConfig: %v", err)
+	}
+	if conf.TLSConfig == nil || conf.TLSConfig.InsecureSkipVerify {
+		t.Errorf("trailing-dot pooler host must get verified TLS: %+v", conf.TLSConfig)
+	}
+	if conf.TLSConfig != nil && conf.TLSConfig.ServerName != "aws-0-ap-northeast-1.pooler.supabase.com" {
+		t.Errorf("ServerName = %q, want the dot-stripped pooler host", conf.TLSConfig.ServerName)
+	}
+	if len(conf.Fallbacks) != 0 {
+		t.Errorf("plaintext fallback must be dropped, got %d fallbacks", len(conf.Fallbacks))
+	}
+	if conf.DefaultQueryExecMode != pgx.QueryExecModeSimpleProtocol {
+		t.Errorf("trailing-dot transaction pooler must use simple protocol, got %v", conf.DefaultQueryExecMode)
+	}
+}
+
 func TestPostgresConfigSupabaseTransactionPoolerExplicitExecMode(t *testing.T) {
 	conf, err := postgresConfig("postgres://postgres.abc123:fake-password@aws-0-ap-northeast-1.pooler.supabase.com:6543/postgres?default_query_exec_mode=exec")
 	if err != nil {
@@ -154,6 +176,11 @@ func TestIsSupabaseHost(t *testing.T) {
 		{"aws-0-ap-northeast-1.pooler.supabase.com", true},
 		{"supabase.co", true},
 		{"pooler.supabase.com", true},
+		{"db.abc123.supabase.co.", true},
+		{"aws-0-ap-northeast-1.pooler.supabase.com.", true},
+		{"supabase.co.", true},
+		{"DB.ABC123.SUPABASE.CO.", true},
+		{"supabase.co..", false},
 		{"notsupabase.co", false},
 		{"evilsupabase.co", false},
 		{"supabase.co.evil.com", false},
