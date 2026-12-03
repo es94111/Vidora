@@ -72,10 +72,11 @@ revoke all on all functions in schema public from anon, authenticated;
 
 alter default privileges in schema public revoke all on tables from anon, authenticated;
 alter default privileges in schema public revoke all on sequences from anon, authenticated;
+alter default privileges in schema public revoke all on functions from anon, authenticated;
 ```
 
 - 前三行撤銷現有資料表、序列與函數對 `anon`／`authenticated` 的全部權限。Vidora 本身以資料庫使用者 `postgres` 連線，不受影響。
-- 後兩行修改預設權限，讓之後新建的資料表與序列也自動不給這兩個角色（Vidora 升級時會新增資料表）。注意 `alter default privileges` 只對「執行此 SQL 的角色未來建立的物件」生效，因此務必在 SQL Editor 以 postgres 執行——Vidora 正是以 postgres 連線建表，兩邊角色一致才有效。
+- 後三行修改預設權限，讓之後新建的資料表、序列與函數也自動不給這兩個角色（Vidora 升級時會新增資料表）。注意 `alter default privileges` 只對「執行此 SQL 的角色未來建立的物件」生效，因此務必在 SQL Editor 以 postgres 執行——Vidora 正是以 postgres 連線建表，兩邊角色一致才有效。
 - 加碼選項：也可以在 Supabase Dashboard 直接停用該專案的 Data API；且不要把同一個 Supabase 專案給任何前端專案使用、不要外流 anon key。兩者與上面的 revoke 並行不悖。
 
 ## 切回 SQLite 或自架 PostgreSQL
