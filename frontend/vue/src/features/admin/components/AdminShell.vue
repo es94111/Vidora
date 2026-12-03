@@ -59,6 +59,7 @@ import ReportsPanel from "./panels/ReportsPanel.vue";
 import AlertsPanel from "./panels/AlertsPanel.vue";
 import BackupsPanel from "./panels/BackupsPanel.vue";
 import GoogleDrivePanel from "./panels/GoogleDrivePanel.vue";
+import MegaS4Panel from "./panels/MegaS4Panel.vue";
 import ErrorsPanel from "./panels/ErrorsPanel.vue";
 import FeedbackPanel from "./panels/FeedbackPanel.vue";
 import AuditPanel from "./panels/AuditPanel.vue";
@@ -122,6 +123,7 @@ const PANELS: Record<AdminSectionId, Component> = {
   alerts: AlertsPanel,
   backups: BackupsPanel,
   "google-drive": GoogleDrivePanel,
+  "mega-s4": MegaS4Panel,
   errors: ErrorsPanel,
   feedback: FeedbackPanel,
   audit: AuditPanel,

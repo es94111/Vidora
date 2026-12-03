@@ -1,6 +1,6 @@
 {
  "generated_by": "vidora/migrations.py (frozen at v1.46.0)",
- "latest_version": 59,
+ "latest_version": 60,
  "placeholders": {
   "now": "{{now}}",
   "uuid": "{{uuid}}"
@@ -1751,6 +1751,17 @@
     },
     {
      "sql": "CREATE TRIGGER IF NOT EXISTS job_stage_queue_wait AFTER INSERT ON job_stage_queue WHEN NEW.job_id IS NOT NULL BEGIN UPDATE processing_jobs SET step = CASE NEW.stage WHEN 'transcribe' THEN '等待轉錄' ELSE '等待 AI 校正' END WHERE id = NEW.job_id AND status = 'queued'; END",
+     "params": []
+    }
+   ]
+  },
+  {
+   "version": 60,
+   "name": "mega_s4_storage",
+   "in_place": true,
+   "statements": [
+    {
+     "sql": "CREATE TABLE IF NOT EXISTS megas4_settings (\n        id INTEGER PRIMARY KEY CHECK(id=1),\n        payload TEXT NOT NULL DEFAULT '{}',\n        updated_at TEXT NOT NULL DEFAULT ''\n    )",
      "params": []
     }
    ]

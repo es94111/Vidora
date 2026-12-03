@@ -240,10 +240,19 @@ func ContentTypeFor(filename string) string {
 type StorageConfig struct {
 	Bucket string
 	Region string
+	// Override, when non-nil, wins over the environment-driven selection:
+	// the database-configured MEGA S4 backend is built by its settings
+	// service (its credentials are sealed in the database, not the
+	// environment) and handed in ready-made.
+	Override Storage
 }
 
-// BuildStorage selects S3 when the bucket is set, local media otherwise.
+// BuildStorage selects the override when present, S3 when the bucket is
+// set, local media otherwise.
 func BuildStorage(dataDir string, conf StorageConfig) (Storage, error) {
+	if conf.Override != nil {
+		return conf.Override, nil
+	}
 	if bucket := strings.TrimSpace(conf.Bucket); bucket != "" {
 		region := strings.TrimSpace(conf.Region)
 		if region == "" {

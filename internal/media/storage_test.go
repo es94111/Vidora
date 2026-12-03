@@ -191,3 +191,17 @@ func TestBuildStorageSelectsS3WhenBucketSet(t *testing.T) {
 		t.Fatalf("namespace = %q", remote.Namespace())
 	}
 }
+
+func TestBuildStoragePrefersOverride(t *testing.T) {
+	override, err := NewLocalStorage(filepath.Join(t.TempDir(), "elsewhere"))
+	if err != nil {
+		t.Fatalf("build override: %v", err)
+	}
+	storage, err := BuildStorage(t.TempDir(), StorageConfig{Bucket: "bucket", Override: override})
+	if err != nil {
+		t.Fatalf("build storage: %v", err)
+	}
+	if storage != Storage(override) {
+		t.Fatalf("storage = %T, want the override to win over the env bucket", storage)
+	}
+}

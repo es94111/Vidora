@@ -40,6 +40,7 @@ import (
 	"github.com/es94111/vidora/internal/geoip"
 	"github.com/es94111/vidora/internal/jobs"
 	"github.com/es94111/vidora/internal/media"
+	"github.com/es94111/vidora/internal/megas4"
 	"github.com/es94111/vidora/internal/pricing"
 	"github.com/es94111/vidora/internal/push"
 	"github.com/es94111/vidora/internal/quality"
@@ -130,6 +131,9 @@ type Options struct {
 	// GDrive backs the Google Drive backup and its admin routes. Nil disables
 	// them, which only a deployment without a database reaches.
 	GDrive *gdrive.Service
+	// MegaS4 backs the MEGA S4 storage settings and its admin routes. Nil
+	// disables them, which only a deployment without a database reaches.
+	MegaS4 *megas4.Service
 	// AIAvailable, VisionAvailable and TranscriptionAvailable describe the
 	// configured providers; /api/config publishes them.
 	AIAvailable            bool
@@ -190,6 +194,7 @@ type Server struct {
 	loginActivity          *account.ActivityStore
 	geoip                  *geoip.Locator
 	gdrive                 *gdrive.Service
+	megas4                 *megas4.Service
 	usage                  *usage.Service
 	push                   *push.Notifier
 	pushPending            sync.WaitGroup
@@ -280,6 +285,7 @@ func New(options Options) (*Server, error) {
 		loginActivity:          options.LoginActivity,
 		geoip:                  options.GeoIP,
 		gdrive:                 options.GDrive,
+		megas4:                 options.MegaS4,
 		usage:                  options.Usage,
 		push:                   options.Push,
 		uploads:                options.Uploads,

@@ -157,7 +157,7 @@ var readSuffixes = setOf([]string{
 var settingsSuffixes = setOf([]string{
 	"retention", "alerts/settings", "backups/settings", "login-rate-limit",
 	"api-rate-limits", "transcription-retries", "web-search",
-	"gdrive", "gdrive/callback",
+	"gdrive", "gdrive/callback", "megas4",
 })
 
 var askPromptRoundPattern = regexp.MustCompile(`^ask-prompts/rounds/([0-9a-f-]+)$`)
@@ -232,6 +232,9 @@ func EndpointCapability(method, suffix string) string {
 			return "settings.write"
 		}
 		if suffix == "gdrive/connect" || suffix == "gdrive/disconnect" || suffix == "gdrive/sync" {
+			return "settings.write"
+		}
+		if suffix == "megas4/test" || suffix == "megas4/backup" {
 			return "settings.write"
 		}
 		if suffix == "services/models" {

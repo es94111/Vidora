@@ -42,6 +42,7 @@ import (
 	"github.com/es94111/vidora/internal/logging"
 	"github.com/es94111/vidora/internal/mcperrors"
 	"github.com/es94111/vidora/internal/media"
+	"github.com/es94111/vidora/internal/megas4"
 	"github.com/es94111/vidora/internal/pricing"
 	"github.com/es94111/vidora/internal/push"
 	"github.com/es94111/vidora/internal/quality"
@@ -250,6 +251,17 @@ func run() error {
 				func(ciphertext string) (string, error) { return adminService.OpenSecret(ciphertext, gdrive.TokenLabel) })
 		}
 
+		// MEGA S4: the connection settings live in the settings database
+		// (secret key sealed with the same deployment key as the Drive
+		// tokens). When enabled it takes over as the video storage backend
+		// at startup; settings edits apply on the next start.
+		megas4Service := megas4.New(handle,
+			func(plain string) (string, error) { return adminService.SealSecret(plain, megas4.SecretLabel) },
+			func(ciphertext string) (string, error) {
+				return adminService.OpenSecret(ciphertext, megas4.SecretLabel)
+			})
+		options.MegaS4 = megas4Service
+
 		options.Backups = archiveService
 		options.Shares = share.New(storeHandle)
 		options.Search = search.New(adminService)
@@ -258,10 +270,21 @@ func run() error {
 
 		// The application surface: owner-scoped data, the media stores and the
 		// sign-in machinery the /api, /auth, /media and /s routes need.
-		storage, err := media.BuildStorage(conf.DataDir, media.StorageConfig{
+		storageConfig := media.StorageConfig{
 			Bucket: os.Getenv("VIDORA_S3_BUCKET"),
 			Region: os.Getenv("AWS_REGION"),
-		})
+		}
+		if megaStorage, wanted, err := megas4Service.Storage(ctx); err != nil {
+			// An enabled-but-unusable MEGA S4 must not silently scatter
+			// videos onto another backend, but it also must not brick the
+			// deployment: warn loudly and keep the configured fallback so
+			// an administrator can still sign in and fix the settings.
+			logger.Error("MEGA S4 已啟用但無法使用，影片儲存改用既有設定", "error", err)
+		} else if wanted {
+			storageConfig.Override = megaStorage
+			logger.Info("影片儲存使用 MEGA S4")
+		}
+		storage, err := media.BuildStorage(conf.DataDir, storageConfig)
 		if err != nil {
 			return fmt.Errorf("無法建立媒體儲存：%w", err)
 		}
