@@ -459,7 +459,13 @@ func TestScenarioPriceAddedLaterEstimatesRecordedRequest(t *testing.T) {
 
 func TestScenarioCatalogPriceEstimatesRecordedRequestsOnce(t *testing.T) {
 	h := newHarness(t)
-	h.finish(h.reserve(scenarioService, scenarioModel, count(1000000), count(1000000)), count(1000000), count(1000000))
+	for range 2 {
+		h.finish(h.reserve(scenarioService, scenarioModel, count(1000000), count(1000000)), count(1000000), count(1000000))
+	}
+	if result, err := h.svc.RepriceMissing(h.ctx, 20000); err != nil || result != (RepriceResult{}) {
+		t.Fatalf("reprice without a catalog price: %+v, %v", result, err)
+	}
+	wantState(t, h.totals(), 0, 2, 0, "0.000000")
 	if _, err := h.db.ExecContext(h.ctx,
 		"INSERT INTO ai_pricing_catalog (model_key, model, deployment, input_usd_per_million,"+
 			" cached_input_usd_per_million, output_usd_per_million, batch_usd_per_million, updated_at)"+
@@ -471,10 +477,10 @@ func TestScenarioCatalogPriceEstimatesRecordedRequestsOnce(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reprice: %v", err)
 	}
-	if first.Repriced != 1 || first.Estimated != 1 {
+	if first.Repriced != 2 || first.Estimated != 2 {
 		t.Fatalf("first reprice = %+v", first)
 	}
-	wantState(t, h.totals(), 1, 0, 0, "3.000000")
+	wantState(t, h.totals(), 2, 0, 0, "6.000000")
 	second, err := h.svc.RepriceMissing(h.ctx, 20000)
 	if err != nil {
 		t.Fatalf("reprice again: %v", err)
@@ -482,7 +488,7 @@ func TestScenarioCatalogPriceEstimatesRecordedRequestsOnce(t *testing.T) {
 	if second.Repriced != 0 || second.Estimated != 0 {
 		t.Fatalf("second reprice = %+v", second)
 	}
-	wantState(t, h.totals(), 1, 0, 0, "3.000000")
+	wantState(t, h.totals(), 2, 0, 0, "6.000000")
 }
 
 // Startup cannot have a request in flight: a pending row belongs to an
