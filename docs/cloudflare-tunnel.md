@@ -36,6 +36,7 @@ Vidora 可以自行管理 [Cloudflare Tunnel](https://developers.cloudflare.com/
 | 一台整機關機／斷線 | cloudflared 連線消失，流量全走另一台 |
 | 不健康的那台恢復（連續 2 次 /readyz 通過） | cloudflared 自動重啟，重新加入分流 |
 | 兩台都不健康 | 兩台都下線，服務中斷（tunnel 沒有健康的 replica 可送） |
+| 部署角色非 active（candidate／draining） | 該台不參與 tunnel：cloudflared 不啟動（已啟動者立即停止），面板狀態顯示「未參與」；經部署訊號轉回 active 後，健康檢查通過才重新加入 |
 
 前提：兩台的資料狀態必須一致或外部化（例如資料庫共用同一座 PostgreSQL、檔案放物件儲存）。Tunnel 只負責把流量送到活著的那台，不同步任何資料。
 

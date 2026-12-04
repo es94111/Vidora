@@ -32,6 +32,7 @@ func TestStartupGatesPerDeployRole(t *testing.T) {
 			"cleanupOrphans": gates.cleanupOrphans,
 			"maintenance":    gates.maintenance,
 			"claimJobs":      gates.claimJobs,
+			"tunnel":         gates.tunnel,
 		} {
 			if got != testCase.want {
 				t.Errorf("role %s: gate %s = %v, want %v", testCase.role, name, got, testCase.want)

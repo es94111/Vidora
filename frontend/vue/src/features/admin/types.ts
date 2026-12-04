@@ -1545,7 +1545,7 @@ export interface AdminTunnelStatus {
   enabled: boolean;
   hasToken: boolean;
   configured: boolean;
-  /** disabled | running | suspended-unhealthy | stopped | error */
+  /** disabled | running | suspended-unhealthy | stopped | ineligible | error */
   state: string;
   lastError: string;
   updatedAt: string;

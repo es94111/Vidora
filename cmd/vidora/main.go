@@ -551,6 +551,13 @@ func run() error {
 		if options.Jobs != nil {
 			options.Jobs.Drain()
 		}
+		// A draining instance leaves the tunnel too: its pool takes no
+		// new work, so public tunnel traffic must go to the active
+		// replica. tunnelSupervisor is assigned below, before the
+		// listener opens; the variable is nil only in skeleton mode.
+		if tunnelSupervisor != nil {
+			tunnelSupervisor.SetEligible(false)
+		}
 		logger.Info("部署訊號：停止採納新工作（draining）")
 	}, func() {
 		if ctx.Err() != nil {
@@ -561,6 +568,9 @@ func run() error {
 		server.SetAskPromptLearningActive(true)
 		if options.Jobs != nil {
 			options.Jobs.Activate(ctx)
+		}
+		if tunnelSupervisor != nil {
+			tunnelSupervisor.SetEligible(true)
 		}
 		logger.Info("部署訊號：恢復採納工作（active）")
 	})
@@ -607,6 +617,13 @@ func run() error {
 		tunnelSupervisor.Logf = func(format string, args ...any) {
 			logger.Info(fmt.Sprintf(format, args...))
 		}
+		// Tunnel participation follows the deployment role, like every
+		// other shared side effect: the settings row is shared, but a
+		// candidate or draining process — pool deliberately drained —
+		// must not join the public tunnel. Set before Start so the
+		// first reconcile already honours it; the deploy signals above
+		// keep it in step with runtime role transitions.
+		tunnelSupervisor.SetEligible(gates.tunnel)
 		tunnelService.AttachSupervisor(tunnelSupervisor)
 		tunnelSupervisor.Start(ctx)
 		defer tunnelSupervisor.Stop()
@@ -689,6 +706,7 @@ type startupGates struct {
 	cleanupOrphans bool // media.ReclaimOrphans: deletes unowned/expired upload temp files
 	maintenance    bool // admin.StartMaintenance: prune/backup/alerts ticks
 	claimJobs      bool // jobs adoption and claims
+	tunnel         bool // tunnel.Supervisor eligibility: joining the public tunnel
 }
 
 func gatesFor(role config.DeployRole) startupGates {
@@ -700,6 +718,7 @@ func gatesFor(role config.DeployRole) startupGates {
 		cleanupOrphans: active,
 		maintenance:    active,
 		claimJobs:      active,
+		tunnel:         active,
 	}
 }
 

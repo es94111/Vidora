@@ -23,6 +23,12 @@ const (
 	// StateStopped: enabled, but cloudflared is not running (waiting
 	// for the health gate, or the supervisor was stopped).
 	StateStopped = "stopped"
+	// StateIneligible: enabled, but this process's deployment role is
+	// not active (candidate or draining), so it must not join the
+	// public tunnel — its worker pool is deliberately drained and
+	// public requests belong on the active instance. Eligibility is
+	// driven by SetEligible from main.go's role wiring.
+	StateIneligible = "ineligible"
 	// StateError: enabled but unusable (no token, cloudflared binary
 	// missing, child failed to start). Vidora itself keeps running.
 	StateError = "error"
@@ -100,6 +106,11 @@ type Supervisor struct {
 	unhealthyStreak int
 	proc            *childHandle
 	startedToken    string
+	// eligible is the deployment-role gate: only an active-role
+	// process may join the tunnel. It defaults to false (fail closed)
+	// and main.go sets it from the role gates before Start, then keeps
+	// it in step with the runtime role-transition signals.
+	eligible bool
 
 	reconcileMu sync.Mutex
 	cancel      context.CancelFunc
@@ -107,7 +118,54 @@ type Supervisor struct {
 	stopped     bool
 }
 
+// SetEligible applies the deployment-role gate. Losing eligibility
+// stops cloudflared immediately — a candidate or draining instance
+// must leave the tunnel the moment its role changes, not at the next
+// health tick — and no child is (re)started while ineligible.
+// Regaining eligibility only pokes the loop: the health gate still
+// decides when the child comes back. SetEligible is safe to call
+// before Start (the first reconcile honours it) and after Stop (it can
+// never resurrect a child: reconcile refuses to start one once
+// stopped).
+func (s *Supervisor) SetEligible(eligible bool) {
+	s.mu.Lock()
+	changed := s.eligible != eligible
+	s.eligible = eligible
+	running := s.cancel != nil && !s.stopped
+	s.mu.Unlock()
+	if !changed {
+		return
+	}
+	if !eligible {
+		s.stopProc()
+		s.mu.Lock()
+		if s.state == StateRunning {
+			s.state = StateIneligible
+			s.lastError = ""
+		}
+		s.mu.Unlock()
+		s.logf("部署角色非 active，cloudflared 已停止且不參與 tunnel")
+		return
+	}
+	s.logf("部署角色為 active，恢復參與 tunnel（仍受本機健康檢查把關）")
+	if running {
+		select {
+		case s.wake <- struct{}{}:
+		default:
+		}
+	}
+}
+
+func (s *Supervisor) isEligible() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.eligible
+}
+
 // NewSupervisor builds a supervisor with the production child starter.
+// The supervisor starts out ineligible: the caller must opt in with
+// SetEligible(true) (main.go does so only for the active deployment
+// role) before any reconcile will launch cloudflared.
 func NewSupervisor(source ConfigSource, health HealthChecker) *Supervisor {
 	sup := &Supervisor{
 		Source: source,
@@ -281,6 +339,17 @@ func (s *Supervisor) reconcile(ctx context.Context) {
 		s.setState(StateDisabled, "")
 		return
 	}
+	if !s.isEligible() {
+		// The settings are shared across the deployment, but tunnel
+		// participation is not: a candidate or draining process leaves
+		// its (deliberately drained) pool out of the public tunnel.
+		s.stopProc()
+		s.mu.Lock()
+		s.healthyStreak, s.unhealthyStreak = 0, 0
+		s.mu.Unlock()
+		s.setState(StateIneligible, "")
+		return
+	}
 	if cfg.Token == "" {
 		s.stopProc()
 		s.setState(StateError, "Cloudflare Tunnel 已啟用但尚未設定 tunnel token。")
@@ -343,9 +412,10 @@ func (s *Supervisor) reconcile(ctx context.Context) {
 
 	if procRunning {
 		// The same stopped guard as the publish path below: a Stop
-		// that already killed this child owns the state.
+		// (or a role drain) that already killed this child owns the
+		// state.
 		s.mu.Lock()
-		if !s.stopped {
+		if !s.stopped && s.eligible {
 			s.state = StateRunning
 			s.lastError = ""
 		}
@@ -359,11 +429,14 @@ func (s *Supervisor) reconcile(ctx context.Context) {
 
 	// A stopped supervisor never (re)starts a child: Stop may have run
 	// while this step was reading config or probing health. Stop owns
-	// the state in that case, so leave it untouched.
+	// the state in that case, so leave it untouched. The same goes
+	// for a role drain that landed mid-step: SetEligible owns the
+	// ineligible state.
 	s.mu.Lock()
 	stopped := s.stopped
+	eligible := s.eligible
 	s.mu.Unlock()
-	if stopped {
+	if stopped || !eligible {
 		return
 	}
 
@@ -383,14 +456,14 @@ func (s *Supervisor) reconcile(ctx context.Context) {
 		return
 	}
 	// Publish the child and the running state in the same locked
-	// section that checks stopped, so a concurrent Stop cannot
-	// interleave: either Stop ran first (stopped is set: kill the
-	// just-started child instead of publishing it, or the tunnel
-	// would keep accepting traffic throughout shutdown) or it runs
-	// after (its stopProc kills the published child and its state
-	// write wins).
+	// section that checks stopped and eligibility, so a concurrent
+	// Stop — or a role drain landing mid-start — cannot interleave:
+	// either it ran first (kill the just-started child instead of
+	// publishing it, or the tunnel would keep accepting traffic the
+	// process should no longer take) or it runs after (its stopProc
+	// kills the published child and its state write wins).
 	s.mu.Lock()
-	if s.stopped {
+	if s.stopped || !s.eligible {
 		s.mu.Unlock()
 		proc.stop()
 		return

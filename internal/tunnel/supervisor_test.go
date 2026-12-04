@@ -95,6 +95,9 @@ func newTestSupervisor(source *fakeSource, health *fakeHealth, starter *fakeStar
 	sup := NewSupervisor(source, health.check)
 	sup.BinaryPath = "/fake/cloudflared"
 	sup.starter = starter.start
+	// Most supervisor tests exercise an active-role process; the
+	// eligibility gate itself has dedicated tests below.
+	sup.SetEligible(true)
 	return sup
 }
 
@@ -230,6 +233,7 @@ func TestMissingBinaryIsErrorNotCrash(t *testing.T) {
 	t.Setenv("PATH", t.TempDir()) // no cloudflared anywhere
 	source := enabledSource()
 	sup := NewSupervisor(source, (&fakeHealth{}).check)
+	sup.SetEligible(true)
 	// BinaryPath left empty on purpose: LookPath must fail cleanly.
 	for range 3 {
 		sup.Tick(context.Background())
@@ -309,32 +313,41 @@ func TestExecStarterWithFakeCloudflared(t *testing.T) {
 	source := enabledSource()
 	source.set(Config{Enabled: true, Token: "secret-token-123"}, nil)
 	sup := NewSupervisor(source, (&fakeHealth{}).check)
+	sup.SetEligible(true)
 	sup.BinaryPath = script
 	runToRunning(t, sup)
 
-	// State flips to running the moment the child is spawned; the
-	// script's first lines can land a beat later.
-	var raw []byte
+	// State flips to running the moment the child is spawned, and the
+	// script appends its args and env lines in two separate writes:
+	// poll until BOTH lines have landed instead of reading the file
+	// the moment it exists (reading between the two appends was the
+	// macOS CI flake: args present, env line not yet written).
+	var got string
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		var err error
-		raw, err = os.ReadFile(record)
+		raw, err := os.ReadFile(record)
 		if err == nil {
-			break
+			got = string(raw)
+			if strings.Contains(got, "args:") && strings.Contains(got, "env:") {
+				break
+			}
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("child never wrote its record: %v", err)
+			t.Fatalf("child record never completed (args+env): content %q, err %v", got, err)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	got := string(raw)
-	if !strings.Contains(got, "args:tunnel run") {
-		t.Fatalf("child argv = %q, want `tunnel run ...`", got)
+	// The full argument sequence, in order: --no-autoupdate is a
+	// tunnel-level flag and must precede the run subcommand, or real
+	// cloudflared exits immediately.
+	lines := strings.Split(strings.TrimRight(got, "\n"), "\n")
+	if len(lines) != 2 || lines[0] != "args:tunnel --no-autoupdate run" {
+		t.Fatalf("child argv = %q, want exactly `tunnel --no-autoupdate run`", got)
 	}
-	if strings.Contains(got, "args:tunnel run --token") || strings.Contains(strings.SplitN(got, "\n", 2)[0], "secret-token-123") {
+	if strings.Contains(lines[0], "secret-token-123") {
 		t.Fatalf("token leaked into argv: %q", got)
 	}
-	if !strings.Contains(got, "env:secret-token-123") {
+	if lines[1] != "env:secret-token-123" {
 		t.Fatalf("token missing from child env: %q", got)
 	}
 
@@ -364,6 +377,7 @@ func TestStopDuringStartKillsChild(t *testing.T) {
 	release := make(chan struct{})
 	var once sync.Once
 	sup := NewSupervisor(source, health.check)
+	sup.SetEligible(true)
 	sup.BinaryPath = "/fake/cloudflared"
 	sup.RecoverThreshold = 1
 	sup.starter = func(_, _ string) (*childHandle, error) {
@@ -391,6 +405,61 @@ func TestStopDuringStartKillsChild(t *testing.T) {
 	}
 	if state, _ := sup.State(); state == StateRunning {
 		t.Fatalf("state = %q after Stop raced a start, want not running", state)
+	}
+}
+
+// TestIneligibleByDefaultNeverStarts pins the fail-closed default: a
+// supervisor nobody opted into the active role for must never launch
+// cloudflared, however healthy and enabled it is.
+func TestIneligibleByDefaultNeverStarts(t *testing.T) {
+	source := enabledSource()
+	health := &fakeHealth{}
+	starter := &fakeStarter{}
+	sup := NewSupervisor(source, health.check)
+	sup.BinaryPath = "/fake/cloudflared"
+	sup.starter = starter.start
+	// Deliberately no SetEligible(true).
+	for range 3 {
+		sup.Tick(context.Background())
+	}
+	if starter.startCount() != 0 {
+		t.Fatal("ineligible supervisor must never start cloudflared")
+	}
+	if state, _ := sup.State(); state != StateIneligible {
+		t.Fatalf("state = %q, want %q", state, StateIneligible)
+	}
+}
+
+// TestEligibilityToggleStopsAndResumes pins the role-transition
+// behaviour main.go wires to the deploy signals: losing eligibility
+// stops the child at once and blocks restarts; regaining it lets the
+// health gate bring the child back.
+func TestEligibilityToggleStopsAndResumes(t *testing.T) {
+	source := enabledSource()
+	health := &fakeHealth{}
+	starter := &fakeStarter{}
+	sup := newTestSupervisor(source, health, starter)
+	runToRunning(t, sup)
+	child := starter.children[0]
+
+	sup.SetEligible(false) // SIGUSR1: role drains
+	if child.stopCalls != 1 {
+		t.Fatal("losing eligibility must stop cloudflared immediately")
+	}
+	if state, _ := sup.State(); state != StateIneligible {
+		t.Fatalf("state = %q, want %q", state, StateIneligible)
+	}
+	for range 3 {
+		sup.Tick(context.Background())
+	}
+	if starter.startCount() != 1 {
+		t.Fatal("ineligible supervisor restarted cloudflared")
+	}
+
+	sup.SetEligible(true) // SIGUSR2: role activates again
+	runToRunning(t, sup)
+	if starter.startCount() != 2 {
+		t.Fatalf("starts = %d, want 2 after re-activation", starter.startCount())
 	}
 }
 

@@ -115,6 +115,7 @@ func TestUpdatePokesSupervisor(t *testing.T) {
 	svc := testService(t)
 	child := &fakeChild{done: make(chan struct{})}
 	sup := NewSupervisor(svc, func(context.Context) error { return nil })
+	sup.SetEligible(true)
 	sup.BinaryPath = "/fake/cloudflared"
 	sup.starter = func(string, string) (*childHandle, error) {
 		return &childHandle{done: child.done, stop: child.stop}, nil

@@ -102,6 +102,7 @@ const stateLabel = computed(() => {
   switch (liveView.state) {
     case "running": return "運行中（cloudflared 在線）";
     case "suspended-unhealthy": return "已暫停（本機健康檢查失敗，tunnel 已中斷）";
+    case "ineligible": return "未參與（部署角色非 active，這台不加入 tunnel）";
     case "stopped": return "已停止（等待本機健康檢查通過）";
     case "error": return "錯誤";
     case "disabled": return "未啟用";

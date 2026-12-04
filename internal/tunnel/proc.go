@@ -14,8 +14,12 @@ import (
 // child's stdout/stderr are forwarded line by line to logf (wired to
 // Vidora's redacting logger in main.go); cloudflared never prints the
 // token, and Vidora never logs the command line or the environment.
+//
+// Argument order matters: --no-autoupdate is a tunnel-level flag and
+// must precede the run subcommand (`cloudflared tunnel --no-autoupdate
+// run`); after `run` cloudflared rejects it and the child exits at once.
 func startCloudflared(binaryPath, token string, logf func(format string, args ...any)) (*childHandle, error) {
-	cmd := exec.Command(binaryPath, "tunnel", "run", "--no-autoupdate")
+	cmd := exec.Command(binaryPath, "tunnel", "--no-autoupdate", "run")
 	cmd.Env = append(os.Environ(), "TUNNEL_TOKEN="+token)
 	setPdeathsig(cmd)
 	stdout, err := cmd.StdoutPipe()
