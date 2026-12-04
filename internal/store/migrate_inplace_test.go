@@ -48,7 +48,7 @@ func buildAtVersion(t *testing.T, version int) *sql.DB {
 
 // TestInPlaceUpgradeFromPythonCeiling covers the upgrade path a long-lived
 // deployment takes: v1.45.0 leaves the database at v43, and every later step
-// (44..59, all hand-written and flagged InPlace) must apply in place and
+// (44..61, all hand-written and flagged InPlace) must apply in place and
 // reproduce the fresh-build schema exactly.
 func TestInPlaceUpgradeFromPythonCeiling(t *testing.T) {
 	ctx := context.Background()
@@ -67,13 +67,13 @@ func TestInPlaceUpgradeFromPythonCeiling(t *testing.T) {
 	if err != nil {
 		t.Fatalf("in-place upgrade must apply the hand-written steps: %v", err)
 	}
-	want := []int{44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60}
+	want := []int{44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61}
 	if !slices.Equal(applied, want) {
 		t.Fatalf("applied %v, want %v", applied, want)
 	}
 	version, err = CurrentVersion(ctx, handle)
-	if err != nil || version != 60 {
-		t.Fatalf("upgraded version = %d (%v), want 60", version, err)
+	if err != nil || version != 61 {
+		t.Fatalf("upgraded version = %d (%v), want 61", version, err)
 	}
 
 	upgraded, err := SchemaFingerprint(ctx, handle)
@@ -112,8 +112,8 @@ func TestPushDevicesUpgradeFromV55(t *testing.T) {
 	if err != nil {
 		t.Fatalf("upgrade v55: %v", err)
 	}
-	if !slices.Equal(applied, []int{56, 57, 58, 59, 60}) {
-		t.Fatalf("applied %v, want exactly [56 57 58 59 60]", applied)
+	if !slices.Equal(applied, []int{56, 57, 58, 59, 60, 61}) {
+		t.Fatalf("applied %v, want exactly [56 57 58 59 60 61]", applied)
 	}
 	var kept int
 	if err := handle.QueryRowContext(ctx, "SELECT COUNT(*) FROM caption_defaults").Scan(&kept); err != nil || kept != 1 {
@@ -152,8 +152,8 @@ func TestMediaWebPlayableUpgradeFromV56(t *testing.T) {
 	if err != nil {
 		t.Fatalf("upgrade v56: %v", err)
 	}
-	if !slices.Equal(applied, []int{57, 58, 59, 60}) {
-		t.Fatalf("applied %v, want exactly [57 58 59 60]", applied)
+	if !slices.Equal(applied, []int{57, 58, 59, 60, 61}) {
+		t.Fatalf("applied %v, want exactly [57 58 59 60 61]", applied)
 	}
 	var title, key string
 	var playable int
@@ -179,8 +179,8 @@ func TestAskPromptLearningUpgradeFromV57(t *testing.T) {
 		t.Fatal(err)
 	}
 	applied, err := Apply(ctx, handle)
-	if err != nil || !slices.Equal(applied, []int{58, 59, 60}) {
-		t.Fatalf("upgrade v57 = %v (%v), want [58 59 60]", applied, err)
+	if err != nil || !slices.Equal(applied, []int{58, 59, 60, 61}) {
+		t.Fatalf("upgrade v57 = %v (%v), want [58 59 60 61]", applied, err)
 	}
 	active, err := New(handle).AskPromptActive(ctx)
 	if err != nil || active.Revision != 0 || active.ID != "" || active.Guidance != "" {
@@ -214,8 +214,8 @@ func TestMediaStageQueuesUpgradeFromV58(t *testing.T) {
 		t.Fatal(err)
 	}
 	applied, err := Apply(ctx, handle)
-	if err != nil || !slices.Equal(applied, []int{59, 60}) {
-		t.Fatalf("upgrade v58 = %v (%v), want [59 60]", applied, err)
+	if err != nil || !slices.Equal(applied, []int{59, 60, 61}) {
+		t.Fatalf("upgrade v58 = %v (%v), want [59 60 61]", applied, err)
 	}
 	records := New(handle)
 	for range 2 {
@@ -238,5 +238,36 @@ func TestMediaStageQueuesUpgradeFromV58(t *testing.T) {
 	again, err := Apply(ctx, handle)
 	if err != nil || len(again) != 0 {
 		t.Fatalf("second apply = %v (%v)", again, err)
+	}
+}
+
+// TestCloudflareTunnelUpgradeFromV60 is the upgrade a deployment at the
+// MEGA S4 release (v60) takes: the tunnel_settings table appears in
+// place, existing rows survive, and the step never applies twice.
+func TestCloudflareTunnelUpgradeFromV60(t *testing.T) {
+	ctx := context.Background()
+	handle := buildAtVersion(t, 60)
+	if _, err := handle.ExecContext(ctx,
+		"INSERT INTO megas4_settings(id, payload, updated_at) VALUES (1, '{}', 'now')"); err != nil {
+		t.Fatalf("seed v60 row: %v", err)
+	}
+	applied, err := Apply(ctx, handle)
+	if err != nil {
+		t.Fatalf("upgrade v60: %v", err)
+	}
+	if !slices.Equal(applied, []int{61}) {
+		t.Fatalf("applied %v, want exactly [61]", applied)
+	}
+	if _, err := handle.ExecContext(ctx,
+		"INSERT INTO tunnel_settings(id, payload, updated_at) VALUES (1, '{}', 'now')"); err != nil {
+		t.Fatalf("tunnel_settings must exist after the upgrade: %v", err)
+	}
+	var kept int
+	if err := handle.QueryRowContext(ctx, "SELECT COUNT(*) FROM megas4_settings").Scan(&kept); err != nil || kept != 1 {
+		t.Fatalf("existing rows = %d (%v), want 1", kept, err)
+	}
+	again, err := Apply(ctx, handle)
+	if err != nil || len(again) != 0 {
+		t.Fatalf("second apply = %v (%v), want nothing", again, err)
 	}
 }

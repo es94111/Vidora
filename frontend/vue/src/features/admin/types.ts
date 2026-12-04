@@ -1539,6 +1539,30 @@ export function decodeMegaS4Status(value: unknown): AdminMegaS4Status | null {
   };
 }
 
+/* ── cloudflare-tunnel (Tunnel token 只回報 has_token；state 是 supervisor 即時狀態) ── */
+
+export interface AdminTunnelStatus {
+  enabled: boolean;
+  hasToken: boolean;
+  configured: boolean;
+  /** disabled | running | suspended-unhealthy | stopped | error */
+  state: string;
+  lastError: string;
+  updatedAt: string;
+}
+
+export function decodeTunnelStatus(value: unknown): AdminTunnelStatus | null {
+  if (!isRecord(value)) return null;
+  return {
+    enabled: bool(value.enabled),
+    hasToken: bool(value.has_token),
+    configured: bool(value.configured),
+    state: str(value.state),
+    lastError: str(value.last_error),
+    updatedAt: str(value.updated_at),
+  };
+}
+
 /* ── updates (M11/X29: the server state machine is the verdict) ───────── */
 
 export interface AdminUpdateStatus {

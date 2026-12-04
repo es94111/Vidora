@@ -31,6 +31,7 @@ import {
   decodeFeedbackRow,
   decodeGDriveStatus,
   decodeMegaS4Status,
+  decodeTunnelStatus,
   decodeHealthData,
   decodeJobLogRow,
   decodeJobRow,
@@ -68,6 +69,7 @@ import {
   type AdminGDriveStatus,
   type AdminHealthData,
   type AdminMegaS4Status,
+  type AdminTunnelStatus,
   type AdminJobLogRow,
   type AdminJobRow,
   type AdminKeyRow,
@@ -254,6 +256,10 @@ export interface AdminApi {
   backupMegaS4(): Promise<AdminActionResult>;
   /** POST /api/admin/megas4/migrate — 啟動既有本機影片搬移到 bucket 的背景作業。 */
   migrateMegaS4(): Promise<AdminActionResult>;
+  /** GET /api/admin/tunnel — 只讀狀態（狀態輪詢用，不經 section 載入路徑）。 */
+  getTunnel(signal?: AbortSignal): Promise<AdminTunnelStatus>;
+  /** PUT /api/admin/tunnel — token 留空表示不變更；儲存立即生效、不需重啟。 */
+  saveTunnel(body: Record<string, unknown>): Promise<AdminActionResult>;
 
   /** POST /api/admin/updates/check (admin-updates.ts:177). */
   checkUpdates(): Promise<AdminUpdateStatus>;
@@ -306,6 +312,7 @@ export type AdminSectionResult =
   | { kind: "web-search"; data: AdminWebSearchData }
   | { kind: "google-drive"; data: AdminGDriveStatus }
   | { kind: "mega-s4"; data: AdminMegaS4Status }
+  | { kind: "cloudflare-tunnel"; data: AdminTunnelStatus }
   | { kind: "roles"; data: null }
   | { kind: "ask-prompts"; data: PromptOverview };
 
@@ -405,6 +412,8 @@ export function createAdminApi(options: AdminApiOptions): AdminApi {
         return { kind: "google-drive", data: await read("/api/admin/gdrive", decodeGDriveStatus, signal) };
       case "mega-s4":
         return { kind: "mega-s4", data: await read("/api/admin/megas4", decodeMegaS4Status, signal) };
+      case "cloudflare-tunnel":
+        return { kind: "cloudflare-tunnel", data: await read("/api/admin/tunnel", decodeTunnelStatus, signal) };
     }
   }
 
@@ -535,6 +544,9 @@ export function createAdminApi(options: AdminApiOptions): AdminApi {
     testMegaS4: (body) => mutate("/api/admin/megas4/test", "POST", body),
     backupMegaS4: () => mutate("/api/admin/megas4/backup", "POST", {}),
     migrateMegaS4: () => mutate("/api/admin/megas4/migrate", "POST", {}),
+
+    getTunnel: (signal) => read("/api/admin/tunnel", decodeTunnelStatus, signal),
+    saveTunnel: (body) => mutate("/api/admin/tunnel", "PUT", body),
 
     checkUpdates: () => client.mutate("/api/admin/updates/check", { method: "POST", body: {} }, decodeUpdateStatus).then(requireUpdateStatus),
     installUpdate: (body, signal) =>

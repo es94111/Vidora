@@ -60,6 +60,7 @@ import AlertsPanel from "./panels/AlertsPanel.vue";
 import BackupsPanel from "./panels/BackupsPanel.vue";
 import GoogleDrivePanel from "./panels/GoogleDrivePanel.vue";
 import MegaS4Panel from "./panels/MegaS4Panel.vue";
+import TunnelPanel from "./panels/TunnelPanel.vue";
 import ErrorsPanel from "./panels/ErrorsPanel.vue";
 import FeedbackPanel from "./panels/FeedbackPanel.vue";
 import AuditPanel from "./panels/AuditPanel.vue";
@@ -124,6 +125,7 @@ const PANELS: Record<AdminSectionId, Component> = {
   backups: BackupsPanel,
   "google-drive": GoogleDrivePanel,
   "mega-s4": MegaS4Panel,
+  "cloudflare-tunnel": TunnelPanel,
   errors: ErrorsPanel,
   feedback: FeedbackPanel,
   audit: AuditPanel,

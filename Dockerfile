@@ -61,6 +61,26 @@ RUN --mount=type=bind,source=docker/qjs.c,target=/tmp/vidora-qjs.c \
         -lm -ldl -pthread -o /out/qjs \
     && cp LICENSE /out/quickjs-ng.LICENSE
 
+FROM --platform=$BUILDPLATFORM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS cloudflared
+
+# Official cloudflared binary for the Cloudflare Tunnel integration
+# (internal/tunnel supervises it as a child process). Pinned to
+# 2026.11.2 with the release's published SHA256 per architecture; both
+# architectures are fetched and checksum-verified, the target one is
+# selected below — the runtime image carries exactly one binary.
+ARG TARGETARCH
+ADD --checksum=sha256:56f13335143ec0e22772963290683a84a04114a35ec64cbc794a4d39ff9bb8cf \
+    https://github.com/cloudflare/cloudflared/releases/download/2026.11.2/cloudflared-linux-amd64 /tmp/cloudflared-amd64
+ADD --checksum=sha256:04a7b7f08bce85d56b26ffe1fdbfbb21a074495a363d16f0783c40e25b5c5281 \
+    https://github.com/cloudflare/cloudflared/releases/download/2026.11.2/cloudflared-linux-arm64 /tmp/cloudflared-arm64
+RUN set -eu; \
+    case "$TARGETARCH" in \
+        amd64) src=/tmp/cloudflared-amd64 ;; \
+        arm64) src=/tmp/cloudflared-arm64 ;; \
+        *) echo "Unsupported cloudflared architecture: $TARGETARCH" >&2; exit 1 ;; \
+    esac; \
+    mkdir -p /out && install -m 0755 "$src" /out/cloudflared
+
 FROM toolchain AS backend
 
 ENV CGO_ENABLED=1
@@ -117,6 +137,7 @@ RUN --mount=type=bind,source=docker/requirements.txt,target=/tmp/yt-dlp-requirem
     && mkdir -p /data \
     && chown vidora:vidora /data
 
+COPY --from=cloudflared /out/cloudflared /usr/local/bin/cloudflared
 COPY --from=quickjs /out/qjs /usr/local/bin/qjs
 COPY --from=quickjs /out/quickjs-ng.LICENSE /usr/local/share/licenses/quickjs-ng/LICENSE
 COPY --chmod=755 docker/yt-dlp /opt/yt-dlp/bin/yt-dlp

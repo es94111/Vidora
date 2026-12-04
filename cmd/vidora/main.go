@@ -50,6 +50,7 @@ import (
 	"github.com/es94111/vidora/internal/share"
 	"github.com/es94111/vidora/internal/store"
 	"github.com/es94111/vidora/internal/transport"
+	"github.com/es94111/vidora/internal/tunnel"
 	"github.com/es94111/vidora/internal/usage"
 	"github.com/es94111/vidora/internal/web"
 )
@@ -177,6 +178,12 @@ func run() error {
 	// it is only a single-directory scan).
 	var postListen func(context.Context) error
 
+	// The Cloudflare Tunnel service and its supervisor are declared here
+	// so the shutdown path below can stop cloudflared before the HTTP
+	// server closes; both stay nil in skeleton mode (no database).
+	var tunnelService *tunnel.Service
+	var tunnelSupervisor *tunnel.Supervisor
+
 	options := web.Options{
 		StaticDir:   conf.StaticDir,
 		Version:     conf.Version,
@@ -264,6 +271,17 @@ func run() error {
 		// tree (the same root BuildStorage uses for the local backend).
 		megas4Service.MediaRoot = filepath.Join(conf.DataDir, "media")
 		options.MegaS4 = megas4Service
+
+		// Cloudflare Tunnel: the token lives in the settings database
+		// (sealed with the same deployment key as the MEGA S4 secret).
+		// The supervisor is built after the listener exists (below): its
+		// health gate targets this process's own /readyz on loopback.
+		tunnelService = tunnel.New(handle,
+			func(plain string) (string, error) { return adminService.SealSecret(plain, tunnel.SecretLabel) },
+			func(ciphertext string) (string, error) {
+				return adminService.OpenSecret(ciphertext, tunnel.SecretLabel)
+			})
+		options.Tunnel = tunnelService
 
 		options.Backups = archiveService
 		options.Shares = share.New(storeHandle)
@@ -556,6 +574,39 @@ func run() error {
 		return fmt.Errorf("無法綁定 %s：%w", conf.Listen, err)
 	}
 
+	// Cloudflare Tunnel supervisor: cloudflared runs as a child of this
+	// process (Pdeathsig ties it to Vidora's life on Linux) and only
+	// while this instance's own /readyz passes — a sick Vidora takes
+	// its tunnel replica down with it, so the edge fails over to the
+	// healthy replica. A missing cloudflared binary or a bad token
+	// lands the supervisor in its error state; Vidora itself never
+	// crashes over the tunnel.
+	if tunnelService != nil {
+		readyzURL := "http://" + listener.Addr().String() + "/readyz"
+		healthClient := &http.Client{Timeout: 3 * time.Second}
+		tunnelSupervisor = tunnel.NewSupervisor(tunnelService, func(ctx context.Context) error {
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, readyzURL, nil)
+			if err != nil {
+				return err
+			}
+			resp, err := healthClient.Do(req)
+			if err != nil {
+				return err
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode != http.StatusOK {
+				return fmt.Errorf("本機 /readyz 回應 %s", resp.Status)
+			}
+			return nil
+		})
+		tunnelSupervisor.Logf = func(format string, args ...any) {
+			logger.Info(fmt.Sprintf(format, args...))
+		}
+		tunnelService.AttachSupervisor(tunnelSupervisor)
+		tunnelSupervisor.Start(ctx)
+		defer tunnelSupervisor.Stop()
+	}
+
 	httpServer := &http.Server{
 		Handler:           server.Handler(),
 		ReadHeaderTimeout: conf.ReadHeaderTimeout,
@@ -595,6 +646,13 @@ func run() error {
 	select {
 	case <-ctx.Done():
 		logger.Info("收到結束訊號，開始關閉")
+		// The tunnel replica leaves first: stop cloudflared (it
+		// deregisters its connections on SIGTERM) before the HTTP
+		// server stops answering, so the edge never routes to a
+		// half-shut instance.
+		if tunnelSupervisor != nil {
+			tunnelSupervisor.Stop()
+		}
 	case err := <-serveErr:
 		if err != nil && !errors.Is(err, http.ErrServerClosed) {
 			return fmt.Errorf("HTTP 服務異常結束：%w", err)

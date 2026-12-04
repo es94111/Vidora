@@ -1,0 +1,352 @@
+package tunnel
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// fakeSource is a mutable ConfigSource.
+type fakeSource struct {
+	mu  sync.Mutex
+	cfg Config
+	err error
+}
+
+func (f *fakeSource) Config(context.Context) (Config, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.cfg, f.err
+}
+
+func (f *fakeSource) set(cfg Config, err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.cfg, f.err = cfg, err
+}
+
+// fakeHealth is a HealthChecker with a switchable result.
+type fakeHealth struct {
+	mu    sync.Mutex
+	err   error
+	calls int
+}
+
+func (f *fakeHealth) check(context.Context) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls++
+	return f.err
+}
+
+func (f *fakeHealth) set(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.err = err
+}
+
+// fakeChild is a childHandle factory product: done closes on stop or on
+// a simulated self-exit.
+type fakeChild struct {
+	done      chan struct{}
+	stopCalls int
+	once      sync.Once
+}
+
+func (c *fakeChild) stop() {
+	c.once.Do(func() {
+		c.stopCalls++
+		close(c.done)
+	})
+}
+
+// fakeStarter records every start and hands out controllable children.
+type fakeStarter struct {
+	mu       sync.Mutex
+	starts   []string // tokens, in start order
+	children []*fakeChild
+	err      error
+}
+
+func (f *fakeStarter) start(_ string, token string) (*childHandle, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err != nil {
+		return nil, f.err
+	}
+	child := &fakeChild{done: make(chan struct{})}
+	f.starts = append(f.starts, token)
+	f.children = append(f.children, child)
+	return &childHandle{done: child.done, stop: child.stop}, nil
+}
+
+func (f *fakeStarter) startCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.starts)
+}
+
+func newTestSupervisor(source *fakeSource, health *fakeHealth, starter *fakeStarter) *Supervisor {
+	sup := NewSupervisor(source, health.check)
+	sup.BinaryPath = "/fake/cloudflared"
+	sup.starter = starter.start
+	return sup
+}
+
+func enabledSource() *fakeSource {
+	return &fakeSource{cfg: Config{Enabled: true, Token: "token-a"}}
+}
+
+// runToRunning ticks a healthy enabled supervisor until cloudflared is up.
+func runToRunning(t *testing.T, sup *Supervisor) {
+	t.Helper()
+	for range 5 {
+		sup.Tick(context.Background())
+		if state, _ := sup.State(); state == StateRunning {
+			return
+		}
+	}
+	state, lastErr := sup.State()
+	t.Fatalf("supervisor never reached running: state=%q err=%q", state, lastErr)
+}
+
+func TestDisabledNeverStarts(t *testing.T) {
+	source := &fakeSource{cfg: Config{Enabled: false}}
+	health := &fakeHealth{}
+	starter := &fakeStarter{}
+	sup := newTestSupervisor(source, health, starter)
+	sup.Tick(context.Background())
+	if state, _ := sup.State(); state != StateDisabled {
+		t.Fatalf("state = %q, want disabled", state)
+	}
+	if starter.startCount() != 0 {
+		t.Fatal("disabled tunnel must never start cloudflared")
+	}
+}
+
+func TestHealthGateDelaysStartUntilRecoverThreshold(t *testing.T) {
+	source := enabledSource()
+	health := &fakeHealth{}
+	starter := &fakeStarter{}
+	sup := newTestSupervisor(source, health, starter)
+
+	sup.Tick(context.Background()) // first healthy pass: streak 1 < 2
+	if starter.startCount() != 0 {
+		t.Fatal("one healthy pass must not start cloudflared yet")
+	}
+	sup.Tick(context.Background()) // second consecutive pass: start
+	if starter.startCount() != 1 {
+		t.Fatalf("starts = %d, want 1", starter.startCount())
+	}
+	if state, _ := sup.State(); state != StateRunning {
+		t.Fatalf("state = %q, want running", state)
+	}
+}
+
+func TestUnhealthySuspendsAfterFailThreshold(t *testing.T) {
+	source := enabledSource()
+	health := &fakeHealth{}
+	starter := &fakeStarter{}
+	sup := newTestSupervisor(source, health, starter)
+	runToRunning(t, sup)
+	child := starter.children[0]
+
+	health.set(errors.New("readyz 503"))
+	sup.Tick(context.Background())
+	sup.Tick(context.Background())
+	if state, _ := sup.State(); state != StateRunning {
+		t.Fatalf("two failures must keep the tunnel up, state = %q", state)
+	}
+	sup.Tick(context.Background()) // third consecutive failure: suspend
+	if state, _ := sup.State(); state != StateSuspendedUnhealthy {
+		t.Fatalf("state = %q, want suspended-unhealthy", state)
+	}
+	if child.stopCalls != 1 {
+		t.Fatalf("child stop calls = %d, want 1", child.stopCalls)
+	}
+}
+
+func TestRecoveryRestartsAfterRecoverThreshold(t *testing.T) {
+	source := enabledSource()
+	health := &fakeHealth{}
+	starter := &fakeStarter{}
+	sup := newTestSupervisor(source, health, starter)
+	runToRunning(t, sup)
+
+	health.set(errors.New("readyz 503"))
+	for range 3 {
+		sup.Tick(context.Background())
+	}
+	if state, _ := sup.State(); state != StateSuspendedUnhealthy {
+		t.Fatalf("state = %q, want suspended-unhealthy", state)
+	}
+	health.set(nil)
+	sup.Tick(context.Background()) // one pass is not enough
+	if starter.startCount() != 1 {
+		t.Fatal("one healthy pass must not restart cloudflared")
+	}
+	sup.Tick(context.Background())
+	if starter.startCount() != 2 {
+		t.Fatalf("starts = %d, want 2 after recovery", starter.startCount())
+	}
+	if state, _ := sup.State(); state != StateRunning {
+		t.Fatalf("state = %q, want running", state)
+	}
+}
+
+func TestEnabledWithoutTokenIsError(t *testing.T) {
+	source := &fakeSource{cfg: Config{Enabled: true}}
+	sup := newTestSupervisor(source, &fakeHealth{}, &fakeStarter{})
+	sup.Tick(context.Background())
+	state, lastErr := sup.State()
+	if state != StateError || !strings.Contains(lastErr, "token") {
+		t.Fatalf("state = %q err = %q, want token error", state, lastErr)
+	}
+}
+
+func TestConfigErrorStopsChildAndReportsError(t *testing.T) {
+	source := enabledSource()
+	health := &fakeHealth{}
+	starter := &fakeStarter{}
+	sup := newTestSupervisor(source, health, starter)
+	runToRunning(t, sup)
+
+	source.set(Config{}, errors.New("database gone"))
+	sup.Tick(context.Background())
+	if state, _ := sup.State(); state != StateError {
+		t.Fatalf("state = %q, want error", state)
+	}
+	if starter.children[0].stopCalls != 1 {
+		t.Fatal("config failure must stop the child (fail closed)")
+	}
+}
+
+func TestMissingBinaryIsErrorNotCrash(t *testing.T) {
+	t.Setenv("PATH", t.TempDir()) // no cloudflared anywhere
+	source := enabledSource()
+	sup := NewSupervisor(source, (&fakeHealth{}).check)
+	// BinaryPath left empty on purpose: LookPath must fail cleanly.
+	for range 3 {
+		sup.Tick(context.Background())
+	}
+	state, lastErr := sup.State()
+	if state != StateError || !strings.Contains(lastErr, "cloudflared") {
+		t.Fatalf("state = %q err = %q, want cloudflared-missing error", state, lastErr)
+	}
+}
+
+func TestTokenRotationRestartsChild(t *testing.T) {
+	source := enabledSource()
+	health := &fakeHealth{}
+	starter := &fakeStarter{}
+	sup := newTestSupervisor(source, health, starter)
+	runToRunning(t, sup)
+
+	source.set(Config{Enabled: true, Token: "token-b"}, nil)
+	sup.Tick(context.Background())
+	if starter.startCount() != 2 || starter.starts[1] != "token-b" {
+		t.Fatalf("starts = %v, want restart with token-b", starter.starts)
+	}
+	if starter.children[0].stopCalls != 1 {
+		t.Fatal("rotated child must be stopped")
+	}
+}
+
+func TestChildSelfExitRestarts(t *testing.T) {
+	source := enabledSource()
+	health := &fakeHealth{}
+	starter := &fakeStarter{}
+	sup := newTestSupervisor(source, health, starter)
+	runToRunning(t, sup)
+
+	close(starter.children[0].done) // cloudflared died on its own
+	sup.Tick(context.Background())
+	if starter.startCount() != 2 {
+		t.Fatalf("starts = %d, want a relaunch after self-exit", starter.startCount())
+	}
+	if state, _ := sup.State(); state != StateRunning {
+		t.Fatalf("state = %q, want running", state)
+	}
+}
+
+func TestStopTerminatesChild(t *testing.T) {
+	source := enabledSource()
+	health := &fakeHealth{}
+	starter := &fakeStarter{}
+	sup := newTestSupervisor(source, health, starter)
+	runToRunning(t, sup)
+	sup.Stop()
+	if starter.children[0].stopCalls != 1 {
+		t.Fatal("Stop must terminate the child")
+	}
+	if state, _ := sup.State(); state != StateStopped {
+		t.Fatalf("state = %q, want stopped", state)
+	}
+	sup.Stop() // idempotent
+}
+
+// TestExecStarterWithFakeCloudflared runs the real child-process path
+// against a shell-script stand-in: the token must reach the child via
+// TUNNEL_TOKEN and must NOT appear in argv, and Stop must kill it.
+func TestExecStarterWithFakeCloudflared(t *testing.T) {
+	dir := t.TempDir()
+	record := filepath.Join(dir, "record.txt")
+	script := filepath.Join(dir, "cloudflared")
+	content := "#!/bin/sh\n" +
+		"printf 'args:%s\\n' \"$*\" >> " + record + "\n" +
+		"printf 'env:%s\\n' \"$TUNNEL_TOKEN\" >> " + record + "\n" +
+		"trap 'exit 0' TERM\n" +
+		"while true; do sleep 1; done\n"
+	if err := os.WriteFile(script, []byte(content), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	source := enabledSource()
+	source.set(Config{Enabled: true, Token: "secret-token-123"}, nil)
+	sup := NewSupervisor(source, (&fakeHealth{}).check)
+	sup.BinaryPath = script
+	runToRunning(t, sup)
+
+	// State flips to running the moment the child is spawned; the
+	// script's first lines can land a beat later.
+	var raw []byte
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var err error
+		raw, err = os.ReadFile(record)
+		if err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("child never wrote its record: %v", err)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	got := string(raw)
+	if !strings.Contains(got, "args:tunnel run") {
+		t.Fatalf("child argv = %q, want `tunnel run ...`", got)
+	}
+	if strings.Contains(got, "args:tunnel run --token") || strings.Contains(strings.SplitN(got, "\n", 2)[0], "secret-token-123") {
+		t.Fatalf("token leaked into argv: %q", got)
+	}
+	if !strings.Contains(got, "env:secret-token-123") {
+		t.Fatalf("token missing from child env: %q", got)
+	}
+
+	sup.Stop()
+	// The child must be gone: its record file gets no new lines and the
+	// supervisor reports stopped. Give the SIGTERM a moment to land.
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if state, _ := sup.State(); state == StateStopped {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("supervisor did not stop")
+}

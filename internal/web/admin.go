@@ -180,6 +180,8 @@ func (s *Server) adminAPI(w http.ResponseWriter, r *http.Request) {
 		status, result, err = s.adminGDrive(r, r.Method, suffix)
 	case suffix == "megas4" || strings.HasPrefix(suffix, "megas4/"):
 		status, result, err = s.adminMegaS4(r, r.Method, suffix)
+	case suffix == "tunnel" || strings.HasPrefix(suffix, "tunnel/"):
+		status, result, err = s.adminTunnel(r, r.Method, suffix)
 	case r.Method == http.MethodGet:
 		status, result, err = s.dispatchAdmin(r, r.Method, suffix, query, nil, actor)
 	case r.Method == http.MethodPost && suffix == "backups/upload":
