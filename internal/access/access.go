@@ -157,7 +157,7 @@ var readSuffixes = setOf([]string{
 var settingsSuffixes = setOf([]string{
 	"retention", "alerts/settings", "backups/settings", "login-rate-limit",
 	"api-rate-limits", "transcription-retries", "web-search",
-	"gdrive", "gdrive/callback", "megas4",
+	"gdrive", "gdrive/callback", "megas4", "tunnel",
 })
 
 var askPromptRoundPattern = regexp.MustCompile(`^ask-prompts/rounds/([0-9a-f-]+)$`)
