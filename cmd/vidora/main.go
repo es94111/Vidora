@@ -260,6 +260,9 @@ func run() error {
 			func(ciphertext string) (string, error) {
 				return adminService.OpenSecret(ciphertext, megas4.SecretLabel)
 			})
+		// The migration of pre-existing videos reads the local media
+		// tree (the same root BuildStorage uses for the local backend).
+		megas4Service.MediaRoot = filepath.Join(conf.DataDir, "media")
 		options.MegaS4 = megas4Service
 
 		options.Backups = archiveService
@@ -282,6 +285,12 @@ func run() error {
 			logger.Error("MEGA S4 已啟用但無法使用，影片儲存改用既有設定", "error", err)
 		} else if wanted {
 			storageConfig.Override = megaStorage
+			// megas4Service is the same instance the web layer receives
+			// via options.MegaS4: flag that this process really runs on
+			// the MEGA S4 backend, which unlocks the local-video
+			// migration (it deletes verified local copies, so playback
+			// must already read from the bucket).
+			megas4Service.BackendActive = true
 			logger.Info("影片儲存使用 MEGA S4")
 		}
 		storage, err := media.BuildStorage(conf.DataDir, storageConfig)

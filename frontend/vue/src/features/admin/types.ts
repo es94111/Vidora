@@ -1488,6 +1488,22 @@ export interface AdminMegaS4Status {
   lastBackupAt: string;
   lastBackupKey: string;
   lastBackupError: string;
+  /** "" | idle | running | completed | partial | failed | interrupted */
+  migrateStatus: string;
+  migrateTotal: number;
+  migrateDone: number;
+  migrateSkipped: number;
+  migrateMissing: number;
+  migrateFailed: number;
+  migrateBytes: number;
+  migrateStartedAt: string;
+  migrateFinishedAt: string;
+  migrateError: string;
+  migrateFailedKeys: string[];
+  /** 目前 process 是否已實際以 MEGA S4 為儲存後端（搬移的安全閘門） */
+  migrateBackendActive: boolean;
+  /** 啟動後 endpoint、bucket 或 Access Key 是否已被改存成另一個目的地（搬移需重啟才可執行） */
+  migrateDestinationChanged: boolean;
 }
 
 export function decodeMegaS4Status(value: unknown): AdminMegaS4Status | null {
@@ -1505,6 +1521,21 @@ export function decodeMegaS4Status(value: unknown): AdminMegaS4Status | null {
     lastBackupAt: str(value.last_backup_at),
     lastBackupKey: str(value.last_backup_key),
     lastBackupError: str(value.last_backup_error),
+    migrateStatus: str(value.migrate_status),
+    migrateTotal: int(value.migrate_total) ?? 0,
+    migrateDone: int(value.migrate_done) ?? 0,
+    migrateSkipped: int(value.migrate_skipped) ?? 0,
+    migrateMissing: int(value.migrate_missing) ?? 0,
+    migrateFailed: int(value.migrate_failed) ?? 0,
+    migrateBytes: int(value.migrate_bytes) ?? 0,
+    migrateStartedAt: str(value.migrate_started_at),
+    migrateFinishedAt: str(value.migrate_finished_at),
+    migrateError: str(value.migrate_error),
+    migrateFailedKeys: Array.isArray(value.migrate_failed_keys)
+      ? value.migrate_failed_keys.filter((key): key is string => typeof key === "string")
+      : [],
+    migrateBackendActive: bool(value.migrate_backend_active),
+    migrateDestinationChanged: bool(value.migrate_destination_changed),
   };
 }
 

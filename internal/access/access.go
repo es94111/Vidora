@@ -234,7 +234,7 @@ func EndpointCapability(method, suffix string) string {
 		if suffix == "gdrive/connect" || suffix == "gdrive/disconnect" || suffix == "gdrive/sync" {
 			return "settings.write"
 		}
-		if suffix == "megas4/test" || suffix == "megas4/backup" {
+		if suffix == "megas4/test" || suffix == "megas4/backup" || suffix == "megas4/migrate" {
 			return "settings.write"
 		}
 		if suffix == "services/models" {
