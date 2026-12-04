@@ -68,6 +68,7 @@ func (s *Switcher) Switch(ctx context.Context, videoID, sourcePath, filename, me
 	}
 	size := info.Size()
 	playable := s.webPlayable(ctx, sourcePath, filename)
+	originalPath := sourcePath
 	if playable {
 		// A directly playable MP4 is served as it is, so its own layout
 		// decides how fast playback starts: a moov box at the tail forces
@@ -75,12 +76,24 @@ func (s *Switcher) Switch(ctx context.Context, videoID, sourcePath, filename, me
 		// losslessly before it is stored; any failure keeps the original.
 		sourcePath, size = s.ensureFaststart(ctx, sourcePath, size)
 	}
+	// When the remux replaced the upload temporary, the caller still only
+	// knows (and cleans up) the original pathname, which ensureFaststart
+	// already removed. A failed save would then leak the full-sized
+	// replacement into the data directory until orphan reclamation, so
+	// Switch removes it itself on any failure before the save lands.
+	remuxed := sourcePath != originalPath
 	key, err := NewKey(videoID, filename)
 	if err != nil {
+		if remuxed {
+			os.Remove(sourcePath)
+		}
 		return nil, err
 	}
 	savedKey, err := s.Storage.Save(key, sourcePath, mediaType)
 	if err != nil {
+		if remuxed {
+			os.Remove(sourcePath)
+		}
 		return nil, err
 	}
 	_, previousKey, err := s.Store.ReplaceMedia(ctx, videoID, filename, savedKey, mediaType)

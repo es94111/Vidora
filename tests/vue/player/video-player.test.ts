@@ -197,7 +197,7 @@ describe("VideoPlayer media node + source generations (X09/X10/P12)", () => {
 
   it("direct playback: anonymous CORS, eager preload, preconnect, next-head warm-up, proxy fallback", async () => {
     const stub = mediaStub as MediaStubEnv;
-    const { element } = await mountPlayer({
+    const { player, element } = await mountPlayer({
       media: media("v1", "k1", { streamOrigin: "https://s4.example.test" }),
       nextMedia: media("v2", "k2", {}, false),
     });
@@ -227,6 +227,15 @@ describe("VideoPlayer media node + source generations (X09/X10/P12)", () => {
     await flushPromises();
     expect(element.getAttribute("crossorigin")).toBeNull();
     expect(element.getAttribute("src")).toBe("/media/v1?v=k1&proxy=1");
+
+    // Reapplying the same media (a library refresh) keeps the proxy
+    // marker instead of returning to the cross-origin redirect.
+    await player.setProps({
+      media: media("v1", "k1", { state: "failed", streamOrigin: "https://s4.example.test" }),
+    });
+    await flushPromises();
+    expect(element.getAttribute("src")).toBe("/media/v1?v=k1&proxy=1");
+    expect(element.getAttribute("crossorigin")).toBeNull();
   });
 
   it("classifies terminal errors without reload loops (P14)", async () => {

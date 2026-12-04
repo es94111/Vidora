@@ -2182,6 +2182,13 @@ function configureVideoPlayback(video: AppVideo) {
   // onError falls back to the same-origin proxy path below. The flag
   // must be set before any source is assigned.
   player.crossOrigin = context.corsDirect && !context.corsProxyFallback ? "anonymous" : null;
+  // A retained CORS fallback (same media reconfigured by a refresh) must
+  // keep the proxy marker on the original URL: returning to the bare URL
+  // would redirect cross-origin again without CORS, and the spent
+  // one-shot fallback could not recover a second time.
+  const effectiveOriginal = context.corsProxyFallback
+    ? original + (original.includes("?") ? "&" : "?") + "proxy=1"
+    : original;
   videoPlayback = context;
   const current = () => videoPlayback === context && context.scope === state.videoOpenToken &&
     state.video?.id === video.id && state.video?.media_key === video.media_key;
@@ -2238,7 +2245,7 @@ function configureVideoPlayback(video: AppVideo) {
       context.disabled = true;
       clearTimeout(context.timer!);
       playbackNotice("正在重試播放…");
-      switchSource(original, false, true);
+      switchSource(effectiveOriginal, false, true);
     } else {
       playbackNotice(supported && !context.disabled
         ? "影片暫時無法播放，準備完成後會自動重試。"
@@ -2249,7 +2256,7 @@ function configureVideoPlayback(video: AppVideo) {
   player.addEventListener("canplay", context.onCanPlay);
   if (!sameMedia) player.dataset.resumeApplied = "";
   const ready = supported && info!.state === "ready";
-  const url = ready ? info!.webm_url : original;
+  const url = ready ? info!.webm_url : effectiveOriginal;
   // The viewer deliberately opened this video: load eagerly instead of
   // the element's metadata-only default, which would delay the first
   // frame until the browser decides it is needed.

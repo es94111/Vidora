@@ -250,6 +250,13 @@ function applyMedia(media: PlayerMedia | null, previous: PlayerMedia | null): vo
   const selection = descriptor
     ? selectInitialSource(descriptor, webmSupported)
     : { url: originalMediaUrl(media.videoId, media.mediaKey), active: "original" as ActiveFormat, webm: "failed" as WebmPhase, poll: false };
+  // A retained CORS fallback (same media reapplied by a library refresh)
+  // must keep the proxy marker on the original URL: falling back to the
+  // bare URL would redirect cross-origin again without CORS, and the
+  // spent one-shot fallback could not recover a second time.
+  if (corsProxyFallbackUsed && selection.active === "original") {
+    selection.url = proxyForcedUrl(selection.url);
+  }
   webmPhase.value = selection.webm;
   // app.ts:1973-1976: same media resolving to the same `src` must not touch
   // the element (a Range resume keeps the play head exactly where it is).

@@ -39,6 +39,16 @@ func newSwitcher(t *testing.T) (*Switcher, *LocalStorage, string, *store.Store) 
 	return &Switcher{Storage: storage, Store: records}, storage, root, records
 }
 
+// failingSaveStorage fails every Save the way an unreachable object store
+// does: the input file is left on disk, untouched.
+type failingSaveStorage struct {
+	Storage
+}
+
+func (failingSaveStorage) Save(string, string, string) (string, error) {
+	return "", errors.New("storage unavailable")
+}
+
 // toInt64 normalises the numeric types SQLite drivers hand back.
 func toInt64(value any) int64 {
 	switch typed := value.(type) {
@@ -376,6 +386,42 @@ func TestSwitchRearrangesNonFaststartOriginals(t *testing.T) {
 		stored, err := os.ReadFile(filepath.Join(storage.Root, filepath.FromSlash(key)))
 		if err != nil || string(stored) != string(faststart) {
 			t.Fatalf("stored = %q, %v", stored, err)
+		}
+	})
+
+	t.Run("a failing save removes the remuxed replacement", func(t *testing.T) {
+		switcher, _, _, records := newSwitcher(t)
+		switcher.Probe = func(context.Context, string, string) bool { return true }
+		switcher.Storage = failingSaveStorage{Storage: switcher.Storage}
+		stub := filepath.Join(t.TempDir(), "ffmpeg-stub")
+		payload := filepath.Join(t.TempDir(), "payload.mp4")
+		writeFile(t, payload, string(faststart))
+		script := "#!/bin/sh\nfor last; do :; done\ncat '" + payload + "' > \"$last\"\n"
+		writeFile(t, stub, script)
+		if err := os.Chmod(stub, 0o755); err != nil {
+			t.Fatalf("chmod stub: %v", err)
+		}
+		switcher.FFmpeg = func() (string, error) { return stub, nil }
+
+		videoID := mustCreateVideo(t, records, "owner-1")
+		dir := t.TempDir()
+		source := filepath.Join(dir, "clip.mp4")
+		writeFile(t, source, string(nonFaststart))
+		if _, err := switcher.Switch(context.Background(), videoID, source, "clip.mp4", "video/mp4", nil, nil); err == nil {
+			t.Fatal("switch must surface the save failure")
+		}
+		// The caller only knows the original pathname; the remuxed
+		// sibling must not be left behind either.
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatalf("read dir: %v", err)
+		}
+		if len(entries) != 0 {
+			names := make([]string, 0, len(entries))
+			for _, entry := range entries {
+				names = append(names, entry.Name())
+			}
+			t.Fatalf("leftover files after a failed save: %v", names)
 		}
 	})
 
