@@ -34,7 +34,7 @@ func verifyForeignKeys(ctx context.Context, source *sql.Tx, target pgx.Tx) error
 		SELECT child.relname, parent.relname, fk.confupdtype::text, fk.confdeltype::text,
 			pair.pos, local_column.attname, parent_column.attname,
 			parent_ns.nspname = 'public' AND fk.confmatchtype = 's'
-				AND fk.convalidated AND fk.conenforced AND NOT fk.condeferred
+				AND fk.convalidated AND COALESCE((to_jsonb(fk)->>'conenforced')::boolean, true) AND NOT fk.condeferred
 				AND NOT EXISTS (
 					SELECT 1 FROM pg_catalog.pg_trigger trig
 					WHERE trig.tgconstraint = fk.oid AND trig.tgenabled NOT IN ('O', 'A'))

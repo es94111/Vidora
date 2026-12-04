@@ -1,6 +1,6 @@
 {
  "generated_by": "vidora/migrations.py (frozen at v1.46.0)",
- "latest_version": 61,
+ "latest_version": 62,
  "placeholders": {
   "now": "{{now}}",
   "uuid": "{{uuid}}"
@@ -1773,6 +1773,33 @@
    "statements": [
     {
      "sql": "CREATE TABLE IF NOT EXISTS tunnel_settings (\n        id INTEGER PRIMARY KEY CHECK(id=1),\n        payload TEXT NOT NULL DEFAULT '{}',\n        updated_at TEXT NOT NULL DEFAULT ''\n    )",
+     "params": []
+    }
+   ]
+  },
+  {
+   "version": 62,
+   "name": "compact_transcript_archive",
+   "in_place": true,
+   "statements": [
+    {
+     "sql": "CREATE UNIQUE INDEX IF NOT EXISTS idx_transcript_versions_id_video ON transcript_versions(id, video_id)",
+     "params": []
+    },
+    {
+     "sql": "CREATE TABLE IF NOT EXISTS transcript_archive_versions (\n    version_id TEXT PRIMARY KEY,\n    video_id TEXT NOT NULL,\n    segment_count INTEGER NOT NULL CHECK (segment_count >= 0),\n    cue_count INTEGER NOT NULL CHECK (cue_count >= 0),\n    UNIQUE (version_id, video_id),\n    FOREIGN KEY (version_id, video_id) REFERENCES transcript_versions(id, video_id) ON DELETE CASCADE\n)",
+     "params": []
+    },
+    {
+     "sql": "CREATE TABLE IF NOT EXISTS transcript_archive_blocks (\n    video_id TEXT NOT NULL REFERENCES videos(id) ON DELETE CASCADE,\n    stream INTEGER NOT NULL CHECK (stream IN (1, 2)),\n    digest BLOB NOT NULL CHECK (length(digest) = 32),\n    payload BLOB NOT NULL,\n    PRIMARY KEY (video_id, stream, digest)\n)",
+     "params": []
+    },
+    {
+     "sql": "CREATE TABLE IF NOT EXISTS transcript_archive_refs (\n    version_id TEXT NOT NULL,\n    video_id TEXT NOT NULL,\n    stream INTEGER NOT NULL CHECK (stream IN (1, 2)),\n    part INTEGER NOT NULL CHECK (part >= 0),\n    digest BLOB NOT NULL,\n    row_ids BLOB NOT NULL,\n    row_count INTEGER NOT NULL CHECK (row_count BETWEEN 1 AND 128),\n    PRIMARY KEY (version_id, stream, part),\n    FOREIGN KEY (version_id, video_id) REFERENCES transcript_archive_versions(version_id, video_id) ON DELETE CASCADE,\n    FOREIGN KEY (video_id, stream, digest) REFERENCES transcript_archive_blocks(video_id, stream, digest) ON DELETE CASCADE\n)",
+     "params": []
+    },
+    {
+     "sql": "CREATE INDEX IF NOT EXISTS idx_transcript_archive_refs_block ON transcript_archive_refs(video_id, stream, digest)",
      "params": []
     }
    ]
