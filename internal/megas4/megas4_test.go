@@ -59,6 +59,7 @@ func testService(t *testing.T) *Service {
 type fakeS4 struct {
 	mu       sync.Mutex
 	objects  map[string][]byte
+	requests []*http.Request
 	failWith int
 	failBody string
 	failKeys map[string]int
@@ -75,6 +76,7 @@ func newFakeS4(t *testing.T) *fakeS4 {
 
 func (f *fakeS4) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
+	f.requests = append(f.requests, r.Clone(r.Context()))
 	failWith := f.failWith
 	failBody := f.failBody
 	f.mu.Unlock()
@@ -133,6 +135,17 @@ func (f *fakeS4) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		w.WriteHeader(http.StatusMethodNotAllowed)
 	}
+}
+
+func (f *fakeS4) lastRequest(method string) *http.Request {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for index := len(f.requests) - 1; index >= 0; index-- {
+		if f.requests[index].Method == method {
+			return f.requests[index]
+		}
+	}
+	return nil
 }
 
 func (f *fakeS4) object(key string) ([]byte, bool) {
@@ -328,6 +341,23 @@ func TestConnectionProbe(t *testing.T) {
 	// fields left empty keep the stored values.
 	if err := service.Test(ctx, &Update{Bucket: "vidora-media", AccessKeyID: "AKIA-TEST"}); err != nil {
 		t.Fatalf("test with form candidate: %v", err)
+	}
+	// The stub does not verify signatures, but the probe's Authorization
+	// header must still be a well-formed SigV4 header scoped to the stored
+	// access key, the default signing region and the s3 service.
+	probe := fake.lastRequest(http.MethodGet)
+	if probe == nil {
+		t.Fatal("the connection probe sent no request")
+	}
+	authorization := probe.Header.Get("Authorization")
+	if !strings.HasPrefix(authorization, "AWS4-HMAC-SHA256 Credential=AKIA-TEST/") {
+		t.Fatalf("Authorization = %q", authorization)
+	}
+	if !strings.Contains(authorization, "/us-east-1/s3/aws4_request") {
+		t.Fatalf("credential scope missing from %q", authorization)
+	}
+	if !strings.Contains(authorization, "SignedHeaders=") || !strings.Contains(authorization, "Signature=") {
+		t.Fatalf("Authorization is incomplete: %q", authorization)
 	}
 	fake.mu.Lock()
 	fake.failWith = http.StatusForbidden
