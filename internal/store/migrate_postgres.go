@@ -34,6 +34,12 @@ func loadPostgresManifest() (*Manifest, error) {
 		if step.Version != i+1 || step.Version != sqlite.Steps[i].Version || step.Name != sqlite.Steps[i].Name {
 			return nil, fmt.Errorf("PostgreSQL migration step %d differs from SQLite", i+1)
 		}
+		// InPlace is load-bearing metadata, not decoration: a step missing it
+		// in one manifest makes populated databases refuse to start. The two
+		// manifests are maintained by hand, so fail loudly on any drift.
+		if step.InPlace != sqlite.Steps[i].InPlace {
+			return nil, fmt.Errorf("PostgreSQL migration step %d (%s) in_place differs from SQLite", step.Version, step.Name)
+		}
 	}
 	return &manifest, nil
 }
