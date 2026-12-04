@@ -96,6 +96,10 @@ interface SharePlaybackContext {
   restore: (() => void) | null;
   webm: boolean;
   disabled: boolean;
+  /** True while the original is loading cross-origin (presigned direct) with crossOrigin="anonymous" for canvas capture. */
+  corsDirect: boolean;
+  /** Set once the CORS load fell back to the same-origin proxy path. */
+  corsProxyFallback: boolean;
   onError?: (event: Event) => void;
   onCanPlay?: (event: Event) => void;
 }
@@ -1418,13 +1422,21 @@ interface ShareWebkitVideo {
     // The guest selected this video: load eagerly instead of the
     // element's metadata-only default.
     video.preload = "auto";
-    if (!info) { video.src = original; return; }
+    if (!info) { video.crossOrigin = null; video.src = original; return; }
     video.dataset.playbackSource = protectedUrl(info.webm_url);
     const supported = Boolean(video.canPlayType?.(info.mime_type || 'video/webm; codecs="vp9, opus"'));
     const scope = generation;
     const selection = selectedVideo;
-    const context: SharePlaybackContext = { sourceId: info.source_id, timer: null, restore: null, webm: false, disabled: false };
+    const context: SharePlaybackContext = {
+      sourceId: info.source_id, timer: null, restore: null, webm: false, disabled: false,
+      corsDirect: Boolean(info.stream_origin), corsProxyFallback: false,
+    };
     sharePlayback = context;
+    // Direct (presigned) playback loads cross-origin: anonymous CORS
+    // keeps the screenshot/Ask canvases usable when the bucket allows
+    // this origin, and onError falls back to the proxy path when it
+    // does not. Must be set before the source is assigned below.
+    video.crossOrigin = context.corsDirect ? "anonymous" : null;
     shareStoryboard = info.storyboard || null;
     const current = () => sharePlayback === context && active && generation === scope && selectedVideo === selection;
     context.onCanPlay = () => { if (current()) sharePlaybackNotice(""); };
@@ -1456,6 +1468,16 @@ interface ShareWebkitVideo {
     };
     context.onError = () => {
       if (!current()) return;
+      if (context.corsDirect && !context.corsProxyFallback && !context.webm && video.crossOrigin) {
+        // The bucket refused the anonymous-CORS load: drop CORS and
+        // reload through the same-origin proxy path (?proxy=1 skips the
+        // redirect), where playback and canvas capture both work.
+        context.corsProxyFallback = true;
+        video.crossOrigin = null;
+        sharePlaybackNotice("正在重試播放…");
+        switchSource(original + (original.includes("?") ? "&" : "?") + "proxy=1", false);
+        return;
+      }
       if (video.error?.code === 2 && window.VidoraUpdates?.noteUnavailable) {
         window.VidoraUpdates.noteUnavailable();
         sharePlaybackNotice("影片連線暫時中斷，正在重試；播放位置會保留。");

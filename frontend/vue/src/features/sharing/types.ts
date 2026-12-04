@@ -364,6 +364,8 @@ export interface ShareViewerPlayback {
   statusUrl: string | null;
   retryAfterSeconds: number | null;
   storyboard: StoryboardInfo | null;
+  /** Origin the share media route redirects to for direct playback; null when proxied. */
+  streamOrigin: string | null;
 }
 
 /** share.ts:123-128 ShareAiAnonymous (legacy display clamps null → 0). */
@@ -668,6 +670,7 @@ export function decodeShareViewerPlayback(value: unknown): ShareViewerPlayback |
     statusUrl: readOptionalString(value.status_url),
     retryAfterSeconds: isFiniteNumber(retryAfter) && retryAfter >= 0 ? retryAfter : null,
     storyboard: decodeStoryboardInfo(value.storyboard),
+    streamOrigin: readOptionalString(value.stream_origin),
   };
 }
 

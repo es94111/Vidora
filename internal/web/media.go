@@ -38,6 +38,18 @@ const presignedMediaTTL = 10 * time.Minute
 // change, because only a request that passed the route's own checks
 // reaches this point and the URL itself expires.
 func (s *Server) redirectToPresigned(w http.ResponseWriter, r *http.Request, storage media.Storage, key string) bool {
+	// Only GET may redirect: the minted signature covers GET, and a 307
+	// would preserve a HEAD request's method straight into a signature
+	// mismatch. HEAD keeps the proxy path, which answers from the same
+	// authorization checks. An explicit ?proxy=1 also stays on the proxy:
+	// the players' frame-capture flows ask for it when a cross-origin
+	// load tainted their canvas (see the playback configurators), and it
+	// is the compatibility escape hatch if a bucket rejects direct
+	// playback for any other reason. Neither case widens authorization —
+	// both run only after the route's own checks passed.
+	if r.Method != http.MethodGet || r.URL.Query().Get("proxy") == "1" {
+		return false
+	}
 	presigner, ok := storage.(media.Presigner)
 	if !ok {
 		return false

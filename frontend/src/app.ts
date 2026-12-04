@@ -2064,6 +2064,10 @@ interface AppVideoPlaybackContext {
   pendingPosition: { time: number; rate: number; paused: boolean } | null;
   webm: boolean;
   disabled: boolean;
+  /** True while the original is loading cross-origin (presigned direct): the element carries crossOrigin="anonymous" so frame capture stays usable. */
+  corsDirect: boolean;
+  /** Set once the CORS load fell back to the same-origin proxy path. */
+  corsProxyFallback: boolean;
   onCanPlay?: () => void;
   onError?: () => void;
 }
@@ -2169,7 +2173,15 @@ function configureVideoPlayback(video: AppVideo) {
     videoId: video.id, mediaKey: video.media_key, sourceId: info?.source_id,
     scope: state.videoOpenToken, timer: null, restore: null, pendingPosition: sameMedia ? previous.pendingPosition : null,
     webm: false, disabled: false,
+    corsDirect: Boolean(info?.stream_origin), corsProxyFallback: sameMedia ? Boolean(previous?.corsProxyFallback) : false,
   };
+  // Direct (presigned) playback loads the original cross-origin. Asking
+  // for anonymous CORS up front keeps the canvas usable for frame
+  // capture (a no-CORS cross-origin load taints it), provided the bucket
+  // allows the viewer origin; when it does not, the load errors and
+  // onError falls back to the same-origin proxy path below. The flag
+  // must be set before any source is assigned.
+  player.crossOrigin = context.corsDirect && !context.corsProxyFallback ? "anonymous" : null;
   videoPlayback = context;
   const current = () => videoPlayback === context && context.scope === state.videoOpenToken &&
     state.video?.id === video.id && state.video?.media_key === video.media_key;
@@ -2205,6 +2217,18 @@ function configureVideoPlayback(video: AppVideo) {
   };
   context.onError = () => {
     if (!current()) return;
+    if (context.corsDirect && !context.corsProxyFallback && !context.webm && player.crossOrigin) {
+      // The anonymous-CORS load was refused (the bucket does not allow
+      // this origin): drop CORS and reload the original through the
+      // same-origin proxy path (?proxy=1 skips the redirect). Playback
+      // and frame capture both work there; only the direct-path speed
+      // is given up, for this video only.
+      context.corsProxyFallback = true;
+      player.crossOrigin = null;
+      playbackNotice("正在重試播放…");
+      switchSource(original + (original.includes("?") ? "&" : "?") + "proxy=1", false, true);
+      return;
+    }
     if (player.error?.code === 2 && window.VidoraUpdates?.noteUnavailable) {
       window.VidoraUpdates.noteUnavailable();
       playbackNotice("影片連線暫時中斷，正在重試；播放位置會保留。");

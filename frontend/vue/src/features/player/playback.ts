@@ -63,6 +63,8 @@ export interface PlayerPlaybackInfo {
   statusUrl: string;
   retryAfterSeconds: number | null;
   storyboard: StoryboardInfo | null;
+  /** Origin the media route redirects to for direct (presigned) playback; null when the server proxies. */
+  streamOrigin: string | null;
 }
 
 export function decodePlayerPlaybackInfo(value: unknown): PlayerPlaybackInfo | null {
@@ -80,7 +82,59 @@ export function decodePlayerPlaybackInfo(value: unknown): PlayerPlaybackInfo | n
     statusUrl,
     retryAfterSeconds: isFiniteNumber(retryAfter) && retryAfter >= 0 ? retryAfter : null,
     storyboard: decodeStoryboardInfo(value.storyboard),
+    streamOrigin: readOptionalString(value.stream_origin),
   };
+}
+
+let preconnectedStreamOrigin = "";
+
+/**
+ * Warm DNS/TCP/TLS to the object-store origin direct playback redirects
+ * to. One link element is reused and only moved when the origin changes
+ * (the legacy bundles carry the same helper; the Vue bundle shares no
+ * code with them).
+ */
+export function preconnectStreamOrigin(origin: string | null | undefined): void {
+  if (!origin || origin === preconnectedStreamOrigin) return;
+  preconnectedStreamOrigin = origin;
+  let link = document.querySelector<HTMLLinkElement>("link[data-stream-preconnect]");
+  if (!link) {
+    link = document.createElement("link");
+    link.rel = "preconnect";
+    link.dataset.streamPreconnect = "";
+    document.head.append(link);
+  }
+  link.href = origin;
+}
+
+let prefetchedHeadKey = "";
+
+/**
+ * Warm the head of the next video with a detached metadata-only element:
+ * the browser fetches just the front of the file (where faststart parks
+ * the index) over the same authorized media route used for playback, so
+ * switching starts from a warm connection and cache. Only one element
+ * ever exists, a data-saver connection is respected, and the same target
+ * is never warmed twice.
+ */
+export function prefetchMediaHead(url: string, key: string): void {
+  if (!url || key === prefetchedHeadKey) return;
+  const connection = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
+  if (connection?.saveData) return;
+  prefetchedHeadKey = key;
+  document.querySelector("#nextVideoPrefetch")?.remove();
+  const warm = document.createElement("video");
+  warm.id = "nextVideoPrefetch";
+  warm.preload = "metadata";
+  warm.muted = true;
+  warm.hidden = true;
+  warm.src = url;
+  document.body.append(warm);
+}
+
+/** Append the proxy-forcing marker the media routes honour (`?proxy=1`). */
+export function proxyForcedUrl(url: string): string {
+  return url + (url.includes("?") ? "&" : "?") + "proxy=1";
 }
 
 /** One playable media identity (X10): video id + media key + optional playback. */

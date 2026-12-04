@@ -105,6 +105,53 @@ func TestMediaRouteFallsBackToProxyWhenPresignFails(t *testing.T) {
 	}
 }
 
+func TestMediaHeadAndProxyForcedRequestsStayOnTheProxy(t *testing.T) {
+	fixture, videoID := seedPresignFixture(t)
+	cookies := fixture.cookie()
+
+	// HEAD must not redirect: the presigned signature covers GET, and a
+	// 307 would preserve the HEAD method into a signature mismatch at
+	// the store. The proxy answers HEAD itself.
+	head := fixture.do(http.MethodHead, "/media/"+videoID, "", cookies)
+	if head.Code == http.StatusTemporaryRedirect {
+		t.Fatalf("HEAD must not redirect, got Location %q", head.Header().Get("Location"))
+	}
+	if head.Code != http.StatusOK {
+		t.Fatalf("HEAD status = %d, want the proxied 200", head.Code)
+	}
+
+	// ?proxy=1 is the players' escape hatch (the CORS fallback reloads
+	// through it): authorized, but never redirected.
+	forced := fixture.do(http.MethodGet, "/media/"+videoID+"?proxy=1", "", cookies)
+	if forced.Code != http.StatusOK || !strings.Contains(forced.Body.String(), "0123456789") {
+		t.Fatalf("proxy-forced GET = %d %q, want the proxied bytes", forced.Code, forced.Body.String())
+	}
+	if location := forced.Header().Get("Location"); location != "" {
+		t.Fatalf("proxy-forced GET redirected to %q", location)
+	}
+}
+
+func TestDirectPlaybackOriginJoinsCSPPolicies(t *testing.T) {
+	if got := defaultCSP(""); got != cspDefault {
+		t.Fatalf("defaultCSP(\"\") changed the historical policy:\n%s", got)
+	}
+	policy := defaultCSP("https://s4.example.test")
+	if !strings.Contains(policy, "media-src 'self' blob: https://s4.example.test;") {
+		t.Fatalf("media-src missing the stream origin:\n%s", policy)
+	}
+	if !strings.Contains(policy, "connect-src 'self' https://s4.example.test;") {
+		t.Fatalf("connect-src missing the stream origin:\n%s", policy)
+	}
+
+	// End to end: a real page response carries the widened policy when
+	// the active backend can presign.
+	fixture, _ := seedPresignFixture(t)
+	page := fixture.do(http.MethodGet, "/", "", fixture.cookie())
+	if csp := page.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "https://s4.example.test") {
+		t.Fatalf("page CSP missing the stream origin, got %q (status %d)", csp, page.Code)
+	}
+}
+
 func TestShareMediaRedirectsOnlyAfterShareAccess(t *testing.T) {
 	fixture, videoID := seedPresignFixture(t)
 	link := fixture.shareLink(share.VideoScope(videoID), map[string]any{})

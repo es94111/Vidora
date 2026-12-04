@@ -813,7 +813,7 @@ func (s *Server) withMiddleware(next http.Handler) http.Handler {
 				if !recorder.wroteHeader {
 					// 拒收回應直接寫出、不經過 withSecurityHeaders，必須自己
 					// 套用安全性標頭（與 transport 拒收路徑一致）。
-					setSecurityHeaders(recorder, r, s.policy.Secure())
+					setSecurityHeaders(recorder, r, s.policy.Secure(), s.streamOriginOf())
 					writeJSON(recorder, http.StatusInternalServerError, map[string]any{
 						"error":    MessageInternal,
 						"error_id": errorID,
@@ -836,7 +836,7 @@ func (s *Server) withMiddleware(next http.Handler) http.Handler {
 		if strings.HasPrefix(r.URL.Path, "/static/") && !canonicalPath(r.URL.Path) {
 			// 拒收回應直接寫出、不經過 withSecurityHeaders，必須自己套用
 			// 安全性標頭（與 transport 拒收路徑一致）。
-			setSecurityHeaders(recorder, r, s.policy.Secure())
+			setSecurityHeaders(recorder, r, s.policy.Secure(), s.streamOriginOf())
 			writeJSON(recorder, http.StatusNotFound, map[string]any{"error": MessageStaticNotFound})
 			return
 		}

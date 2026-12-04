@@ -78,6 +78,7 @@ function media(id: string, key: string): PlayerMedia {
       statusUrl: `/api/videos/${id}/playback`,
       retryAfterSeconds: 5,
       storyboard: null,
+      streamOrigin: null,
     },
   };
 }

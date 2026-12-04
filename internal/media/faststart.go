@@ -68,19 +68,31 @@ func IsFaststart(path string) (bool, error) {
 }
 
 // RearrangeFaststart rewrites the MP4 at path with its moov box moved to
-// the front, copying the streams untouched (ffmpeg -c copy), and returns
-// the path of the rewritten file next to the original. The original is
-// left in place; the caller decides which file to keep. Any failure
-// removes the partial output and reports the error, so a failed remux
-// can never replace a good original.
+// the front, copying every stream untouched (ffmpeg -map 0 -c copy), and
+// returns the path of the rewritten file next to the original. The
+// original is left in place; the caller decides which file to keep. Any
+// failure removes the partial output and reports the error, so a failed
+// remux can never replace a good original.
+//
+// Two details keep the remux honest for real upload files:
+//   - Upload temporaries are extensionless (vidora-upload-*), so the
+//     output always carries an explicit .mp4 suffix and -f mp4: ffmpeg
+//     guesses the output format from the extension, and ".faststart"
+//     alone would leave it nothing to guess.
+//   - -map 0 copies all streams. Without it ffmpeg's automatic selection
+//     keeps one stream per type and would silently drop alternate audio
+//     tracks from the stored original; a stream that cannot be copied
+//     into MP4 fails the remux instead, and the caller keeps the
+//     original bytes.
 func RearrangeFaststart(ctx context.Context, ffmpegPath, path string) (string, error) {
 	extension := filepath.Ext(path)
-	output := strings.TrimSuffix(path, extension) + ".faststart" + extension
+	output := strings.TrimSuffix(path, extension) + ".faststart.mp4"
 	ctx, cancel := context.WithTimeout(ctx, faststartTimeout)
 	defer cancel()
 	command := exec.CommandContext(ctx, ffmpegPath,
 		"-hide_banner", "-loglevel", "error", "-y",
-		"-i", path, "-c", "copy", "-movflags", "+faststart", output)
+		"-i", path, "-map", "0", "-c", "copy", "-movflags", "+faststart",
+		"-f", "mp4", output)
 	if result, err := command.CombinedOutput(); err != nil {
 		os.Remove(output)
 		return "", fmt.Errorf("faststart remux: %w: %s", err, strings.TrimSpace(string(result)))

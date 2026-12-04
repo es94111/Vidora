@@ -522,6 +522,7 @@ export function createShareViewerState(deps: ShareViewerStateDeps): ShareViewerS
           : "",
         retryAfterSeconds: descriptor?.retryAfterSeconds ?? null,
         storyboard: descriptor?.storyboard ?? null,
+        streamOrigin: descriptor?.streamOrigin ?? null,
       };
       return { videoId: current.id, mediaKey: current.mediaUrl, playback };
     } catch {

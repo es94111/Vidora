@@ -43,6 +43,8 @@ import type { FetchLike } from "../../api/transport";
 const props = defineProps({
   playerId: { type: String, default: "videoPlayer" },
   media: { type: Object as PropType<PlayerMedia | null>, default: null },
+  /** The list's next video; VideoPlayer warms its head during direct playback. */
+  nextMedia: { type: Object as PropType<PlayerMedia | null>, default: null },
   lastPlayedMs: { type: Number, default: 0 },
   savePlaybackPosition: { type: Function as PropType<SavePlaybackPosition | null>, default: null },
   resolveResume: { type: Function as PropType<ResumeLookup | null>, default: null },
@@ -269,6 +271,7 @@ defineExpose({
         ref="videoPlayer"
         :player-id="playerId"
         :media="media"
+        :next-media="nextMedia"
         :last-played-ms="lastPlayedMs"
         :save-playback-position="savePlaybackPosition"
         :resolve-resume="resolveResume"

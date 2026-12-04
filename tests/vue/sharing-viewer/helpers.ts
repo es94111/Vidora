@@ -150,6 +150,7 @@ export function viewFixture(id: string, overrides: Partial<ShareViewerView> = {}
       statusUrl: `/s/tok-test/${id === "video-a" ? "" : `videos/${id}/`}playback`,
       retryAfterSeconds: null,
       storyboard: null,
+      streamOrigin: null,
     },
     captions: null,
     chapters: null,

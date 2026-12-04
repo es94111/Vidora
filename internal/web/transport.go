@@ -122,15 +122,34 @@ func (s *Server) withTransport(next http.Handler) http.Handler {
 func (s *Server) withSecurityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _, _, secure := RequestInfo(r)
-		setSecurityHeaders(w, r, secure)
+		setSecurityHeaders(w, r, secure, s.streamOriginOf())
 		next.ServeHTTP(w, r)
 	})
 }
 
+// defaultCSP renders the default policy. A non-empty streamOrigin (the
+// object-store origin presigned playback redirects to) is added to
+// media-src — otherwise the browser would block the redirected video
+// outright — and to connect-src, which governs the players' preconnect
+// to that origin. With no direct playback the policy is byte-identical
+// to the historical cspDefault.
+func defaultCSP(streamOrigin string) string {
+	if streamOrigin == "" {
+		return cspDefault
+	}
+	policy := strings.Replace(cspDefault,
+		"media-src 'self' blob:;", "media-src 'self' blob: "+streamOrigin+";", 1)
+	policy = strings.Replace(policy,
+		"connect-src 'self';", "connect-src 'self' "+streamOrigin+";", 1)
+	return policy
+}
+
 // setSecurityHeaders applies the response header set to w. The transport
 // rejection paths call it too: those answers are written before the inner
-// header middleware would ever run, and must not go out bare.
-func setSecurityHeaders(w http.ResponseWriter, r *http.Request, secure bool) {
+// header middleware would ever run, and must not go out bare. They pass
+// no stream origin (their JSON answers load no media); the server's own
+// header middleware passes the configured one for real pages.
+func setSecurityHeaders(w http.ResponseWriter, r *http.Request, secure bool, streamOrigin ...string) {
 	header := w.Header()
 	header.Set("X-Content-Type-Options", "nosniff")
 	header.Set("Referrer-Policy", "no-referrer")
@@ -151,7 +170,11 @@ func setSecurityHeaders(w http.ResponseWriter, r *http.Request, secure bool) {
 	} else if strings.TrimSuffix(r.URL.Path, "/") == "/login" {
 		header.Set("Content-Security-Policy", cspLogin)
 	} else {
-		header.Set("Content-Security-Policy", cspDefault)
+		origin := ""
+		if len(streamOrigin) > 0 {
+			origin = streamOrigin[0]
+		}
+		header.Set("Content-Security-Policy", defaultCSP(origin))
 	}
 }
 
