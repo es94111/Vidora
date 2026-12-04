@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -22,6 +23,9 @@ type Switcher struct {
 	// Probe decides whether the new file plays without a playback copy; nil
 	// means WebPlayable. Tests replace it to avoid depending on ffprobe.
 	Probe func(ctx context.Context, path, filename string) bool
+	// FFmpeg locates the ffmpeg binary for the faststart remux; nil means
+	// exec.LookPath. Tests replace it to avoid depending on ffmpeg.
+	FFmpeg func() (string, error)
 	// OnSwitched receives the updated video row once the record points at the
 	// new file, so its playback copy can start right away. nil skips it.
 	OnSwitched func(video map[string]any)
@@ -64,6 +68,13 @@ func (s *Switcher) Switch(ctx context.Context, videoID, sourcePath, filename, me
 	}
 	size := info.Size()
 	playable := s.webPlayable(ctx, sourcePath, filename)
+	if playable {
+		// A directly playable MP4 is served as it is, so its own layout
+		// decides how fast playback starts: a moov box at the tail forces
+		// the browser to fetch the end of the file first. Rearrange it
+		// losslessly before it is stored; any failure keeps the original.
+		sourcePath, size = s.ensureFaststart(ctx, sourcePath, size)
+	}
 	key, err := NewKey(videoID, filename)
 	if err != nil {
 		return nil, err
@@ -101,6 +112,51 @@ func (s *Switcher) Switch(ctx context.Context, videoID, sourcePath, filename, me
 		s.OnSwitched(updated)
 	}
 	return updated, nil
+}
+
+// ensureFaststart returns the path to store for a directly playable MP4:
+// the original when it already leads with its moov box, otherwise a
+// losslessly remuxed sibling (the original is removed once the remux
+// exists, since the storage backend consumes the file it is given). A
+// file that cannot be checked, a missing ffmpeg and a failed remux all
+// keep the original and only log — faststart is an optimization, never a
+// reason to refuse an upload.
+func (s *Switcher) ensureFaststart(ctx context.Context, sourcePath string, size int64) (string, int64) {
+	faststart, err := IsFaststart(sourcePath)
+	if err != nil {
+		logging.Emit(s.Logf, logging.LevelWarn, "無法檢查 %s 的 moov 位置，保留原片：%v", sourcePath, err)
+		return sourcePath, size
+	}
+	if faststart {
+		return sourcePath, size
+	}
+	ffmpeg := s.FFmpeg
+	if ffmpeg == nil {
+		ffmpeg = func() (string, error) { return exec.LookPath("ffmpeg") }
+	}
+	binary, err := ffmpeg()
+	if err != nil {
+		logging.Emit(s.Logf, logging.LevelWarn, "找不到 ffmpeg，%s 未做 faststart 重排，保留原片。", sourcePath)
+		return sourcePath, size
+	}
+	rearranged, err := RearrangeFaststart(ctx, binary, sourcePath)
+	if err != nil {
+		logging.Emit(s.Logf, logging.LevelWarn, "%s 的 faststart 重排失敗，保留原片：%v", sourcePath, err)
+		return sourcePath, size
+	}
+	info, err := os.Stat(rearranged)
+	if err != nil {
+		os.Remove(rearranged)
+		logging.Emit(s.Logf, logging.LevelWarn, "無法讀取 faststart 重排後的 %s，保留原片：%v", rearranged, err)
+		return sourcePath, size
+	}
+	if err := os.Remove(sourcePath); err != nil {
+		os.Remove(rearranged)
+		logging.Emit(s.Logf, logging.LevelWarn, "無法移除重排前的原片 %s，保留原片：%v", sourcePath, err)
+		return sourcePath, size
+	}
+	logging.Emit(s.Logf, logging.LevelInfo, "已將 %s 重排為 faststart（moov 前置）。", sourcePath)
+	return rearranged, info.Size()
 }
 
 func (s *Switcher) discard(key string) {

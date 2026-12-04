@@ -1478,6 +1478,8 @@ export function decodeGDriveStatus(value: unknown): AdminGDriveStatus | null {
 export interface AdminMegaS4Status {
   enabled: boolean;
   endpoint: string;
+  /** 由 endpoint 解析出的 bucket 實際區域（例如 ap-tokyo-1），無法解析時為空字串 */
+  endpointRegion: string;
   bucket: string;
   region: string;
   accessKeyId: string;
@@ -1511,6 +1513,7 @@ export function decodeMegaS4Status(value: unknown): AdminMegaS4Status | null {
   return {
     enabled: bool(value.enabled),
     endpoint: str(value.endpoint),
+    endpointRegion: str(value.endpoint_region),
     bucket: str(value.bucket),
     region: str(value.region),
     accessKeyId: str(value.access_key_id),

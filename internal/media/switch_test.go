@@ -305,3 +305,95 @@ func TestSwitchHandsTheUpdatedVideoToOnSwitched(t *testing.T) {
 		t.Fatalf("a failed switch must not notify: %v", seen)
 	}
 }
+
+// TestSwitchRearrangesNonFaststartOriginals covers the upload-time
+// faststart pass: a directly playable MP4 whose moov sits at the tail is
+// stored in its remuxed form, while a failing remux keeps the upload on
+// the original bytes instead of refusing it.
+func TestSwitchRearrangesNonFaststartOriginals(t *testing.T) {
+	nonFaststart := joinBytes(
+		mp4Box("ftyp", []byte("isom0000")),
+		mp4Box("mdat", []byte("0123456789")),
+		mp4Box("moov", []byte("meta")),
+	)
+	faststart := joinBytes(
+		mp4Box("ftyp", []byte("isom0000")),
+		mp4Box("moov", []byte("meta")),
+		mp4Box("mdat", []byte("0123456789")),
+	)
+
+	t.Run("rearranged before storing", func(t *testing.T) {
+		switcher, storage, _, records := newSwitcher(t)
+		switcher.Probe = func(context.Context, string, string) bool { return true }
+		// A stub ffmpeg whose whole job is to write the faststart layout
+		// to the output path (the last argument), like -c copy would.
+		stub := filepath.Join(t.TempDir(), "ffmpeg-stub")
+		payload := filepath.Join(t.TempDir(), "payload.mp4")
+		writeFile(t, payload, string(faststart))
+		script := "#!/bin/sh\nfor last; do :; done\ncat '" + payload + "' > \"$last\"\n"
+		writeFile(t, stub, script)
+		if err := os.Chmod(stub, 0o755); err != nil {
+			t.Fatalf("chmod stub: %v", err)
+		}
+		switcher.FFmpeg = func() (string, error) { return stub, nil }
+
+		videoID := mustCreateVideo(t, records, "owner-1")
+		source := filepath.Join(t.TempDir(), "clip.mp4")
+		writeFile(t, source, string(nonFaststart))
+		updated, err := switcher.Switch(context.Background(), videoID, source, "clip.mp4", "video/mp4", nil, nil)
+		if err != nil {
+			t.Fatalf("switch: %v", err)
+		}
+		key, _ := updated["media_key"].(string)
+		stored, err := os.ReadFile(filepath.Join(storage.Root, filepath.FromSlash(key)))
+		if err != nil {
+			t.Fatalf("read stored: %v", err)
+		}
+		if string(stored) != string(faststart) {
+			t.Fatalf("stored bytes = %q, want the rearranged faststart layout", stored)
+		}
+		if _, err := os.Stat(source); !os.IsNotExist(err) {
+			t.Fatalf("the pre-remux source should be consumed, stat err = %v", err)
+		}
+	})
+
+	t.Run("already faststart stays untouched", func(t *testing.T) {
+		switcher, storage, _, records := newSwitcher(t)
+		switcher.Probe = func(context.Context, string, string) bool { return true }
+		called := false
+		switcher.FFmpeg = func() (string, error) { called = true; return "", errors.New("must not run") }
+		videoID := mustCreateVideo(t, records, "owner-1")
+		source := filepath.Join(t.TempDir(), "clip.mp4")
+		writeFile(t, source, string(faststart))
+		updated, err := switcher.Switch(context.Background(), videoID, source, "clip.mp4", "video/mp4", nil, nil)
+		if err != nil {
+			t.Fatalf("switch: %v", err)
+		}
+		if called {
+			t.Fatal("ffmpeg must not run for an already-faststart original")
+		}
+		key, _ := updated["media_key"].(string)
+		stored, err := os.ReadFile(filepath.Join(storage.Root, filepath.FromSlash(key)))
+		if err != nil || string(stored) != string(faststart) {
+			t.Fatalf("stored = %q, %v", stored, err)
+		}
+	})
+
+	t.Run("a failing remux keeps the original", func(t *testing.T) {
+		switcher, storage, _, records := newSwitcher(t)
+		switcher.Probe = func(context.Context, string, string) bool { return true }
+		switcher.FFmpeg = func() (string, error) { return "", errors.New("no ffmpeg") }
+		videoID := mustCreateVideo(t, records, "owner-1")
+		source := filepath.Join(t.TempDir(), "clip.mp4")
+		writeFile(t, source, string(nonFaststart))
+		updated, err := switcher.Switch(context.Background(), videoID, source, "clip.mp4", "video/mp4", nil, nil)
+		if err != nil {
+			t.Fatalf("switch must not fail over faststart: %v", err)
+		}
+		key, _ := updated["media_key"].(string)
+		stored, err := os.ReadFile(filepath.Join(storage.Root, filepath.FromSlash(key)))
+		if err != nil || string(stored) != string(nonFaststart) {
+			t.Fatalf("stored = %q, %v, want the original bytes", stored, err)
+		}
+	})
+}

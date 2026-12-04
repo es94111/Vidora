@@ -69,6 +69,8 @@ interface SharePlayback {
   status_url?: string;
   retry_after?: number | null;
   storyboard?: PlayerStoryboard;
+  /** Origin the share media route redirects to for direct (presigned) playback; empty when the server proxies. */
+  stream_origin?: string;
 }
 interface ShareView {
   id: string;
@@ -1388,11 +1390,34 @@ interface ShareWebkitVideo {
     sharePlaybackNotice("");
   }
 
+  let preconnectedOrigin = "";
+
+  // preconnectStreamOrigin warms DNS/TCP/TLS to the object-store origin
+  // the share media route redirects to for direct playback, mirroring
+  // the workspace player's helper in app.ts (the two bundles share no
+  // code, so the small helper lives in both).
+  function preconnectStreamOrigin(origin?: string) {
+    if (!origin || origin === preconnectedOrigin) return;
+    preconnectedOrigin = origin;
+    let link = document.querySelector<HTMLLinkElement>("link[data-stream-preconnect]");
+    if (!link) {
+      link = document.createElement("link");
+      link.rel = "preconnect";
+      link.dataset.streamPreconnect = "";
+      document.head.append(link);
+    }
+    link.href = origin;
+  }
+
   function configureSharePlayback(view: ShareView, original: string) {
     watchActivity.setSource(view.id, folderMode ? `${base}videos/${encodeURIComponent(view.id)}/watch` : `${base}watch`);
     clearSharePlayback();
     sharePlaybackNotice("");
     const info = view.playback;
+    preconnectStreamOrigin(info?.stream_origin);
+    // The guest selected this video: load eagerly instead of the
+    // element's metadata-only default.
+    video.preload = "auto";
     if (!info) { video.src = original; return; }
     video.dataset.playbackSource = protectedUrl(info.webm_url);
     const supported = Boolean(video.canPlayType?.(info.mime_type || 'video/webm; codecs="vp9, opus"'));

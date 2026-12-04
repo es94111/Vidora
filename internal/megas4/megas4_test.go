@@ -334,12 +334,12 @@ func TestConnectionProbe(t *testing.T) {
 	fake := newFakeS4(t)
 	seedSettings(t, service, fake)
 	ctx := context.Background()
-	if err := service.Test(ctx, nil); err != nil {
+	if _, err := service.Test(ctx, nil); err != nil {
 		t.Fatalf("test with stored settings: %v", err)
 	}
 	// A candidate from the form (no secret typed) reuses the stored key;
 	// fields left empty keep the stored values.
-	if err := service.Test(ctx, &Update{Bucket: "vidora-media", AccessKeyID: "AKIA-TEST"}); err != nil {
+	if _, err := service.Test(ctx, &Update{Bucket: "vidora-media", AccessKeyID: "AKIA-TEST"}); err != nil {
 		t.Fatalf("test with form candidate: %v", err)
 	}
 	// The stub does not verify signatures, but the probe's Authorization
@@ -362,7 +362,7 @@ func TestConnectionProbe(t *testing.T) {
 	fake.mu.Lock()
 	fake.failWith = http.StatusForbidden
 	fake.mu.Unlock()
-	err := service.Test(ctx, nil)
+	_, err := service.Test(ctx, nil)
 	if err == nil {
 		t.Fatal("test against a rejecting bucket succeeded")
 	}
@@ -381,7 +381,7 @@ func TestConnectionProbeFailureIsInvalidWithS3Cause(t *testing.T) {
 		`<Error><Code>SignatureDoesNotMatch</Code>` +
 		`<Message>The request signature we calculated does not match</Message></Error>`
 	fake.mu.Unlock()
-	err := service.Test(context.Background(), nil)
+	_, err := service.Test(context.Background(), nil)
 	if err == nil {
 		t.Fatal("test against a rejecting bucket succeeded")
 	}
@@ -448,5 +448,38 @@ func TestUploadBackupRecordsOutcome(t *testing.T) {
 	}
 	if status.LastBackupError == "" {
 		t.Fatalf("status after failed upload = %+v", status)
+	}
+}
+
+func TestEndpointRegion(t *testing.T) {
+	cases := map[string]string{
+		"https://ap-tokyo-1.megas4.com":        "ap-tokyo-1",
+		"https://ap-tokyo-1.megas4.com/":       "ap-tokyo-1",
+		"https://eu-central-1.megas4.com:443":  "eu-central-1",
+		"https://s3.example.test":              "",
+		"https://megas4.com":                   "",
+		"not a url":                            "",
+		"":                                     "",
+		"https://ap-tokyo-1.megas4.com.evil.x": "",
+	}
+	for endpoint, want := range cases {
+		if got := EndpointRegion(endpoint); got != want {
+			t.Fatalf("EndpointRegion(%q) = %q, want %q", endpoint, got, want)
+		}
+	}
+}
+
+func TestStatusReportsEndpointRegion(t *testing.T) {
+	service := testService(t)
+	ctx := context.Background()
+	status, err := service.Update(ctx, Update{
+		Enabled: true, Endpoint: "https://ap-tokyo-1.megas4.com", Bucket: "vidora-media",
+		AccessKeyID: "AKIA-TEST", SecretKey: "super-secret-value",
+	})
+	if err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	if status.EndpointRegion != "ap-tokyo-1" {
+		t.Fatalf("EndpointRegion = %q, want ap-tokyo-1", status.EndpointRegion)
 	}
 }

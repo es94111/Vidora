@@ -813,6 +813,13 @@ func (s *Server) shareMedia(w http.ResponseWriter, r *http.Request, token, video
 	if !strings.HasPrefix(mimeType, "video/") {
 		mimeType = "application/octet-stream"
 	}
+	// The share grant was verified above (sharedAccess), so the same
+	// presigned direct path as the owner's media route may answer: the
+	// URL is short-lived and is only minted for a request that already
+	// holds a valid share session. Proxy streaming stays as the fallback.
+	if s.redirectToPresigned(w, r, storage, pointerTextValue(current.MediaKey)) {
+		return nil
+	}
 	media.ServeObject(w, r, storage, media.ServeOptions{
 		Key:          pointerTextValue(current.MediaKey),
 		MimeType:     mimeType,
