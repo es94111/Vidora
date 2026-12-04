@@ -46,7 +46,14 @@ const (
 	// on a wedged PostgreSQL would stall the loop before it ever
 	// reaches the health gate, leaving a stale cloudflared up.
 	DefaultConfigTimeout = 5 * time.Second
-	childStopGrace       = 5 * time.Second
+	// DefaultStableWindow is how long a relaunched cloudflared must
+	// stay alive before a previous child failure counts as recovered.
+	// Merely spawning a replacement proves nothing — a rejected token
+	// kills the child again within moments — so the exit error stays
+	// on the panel until a child survives this window (three health
+	// intervals at the default cadence).
+	DefaultStableWindow = 30 * time.Second
+	childStopGrace      = 5 * time.Second
 )
 
 // HealthChecker reports whether this Vidora instance is fit to serve:
@@ -93,6 +100,11 @@ type Supervisor struct {
 	// reconcile; zero falls back to DefaultConfigTimeout.
 	ConfigTimeout time.Duration
 
+	// StableWindow is how long a child must stay alive before a
+	// previous child failure is cleared as recovered; zero falls back
+	// to DefaultStableWindow.
+	StableWindow time.Duration
+
 	// Logf receives lifecycle lines (start/stop/health transitions).
 	// The token is never passed to it.
 	Logf func(format string, args ...any)
@@ -106,6 +118,16 @@ type Supervisor struct {
 	unhealthyStreak int
 	proc            *childHandle
 	startedToken    string
+	// childStartedAt is when the current child was published; the
+	// stability window is measured from it.
+	childStartedAt time.Time
+	// unprovenErr is the latest child failure (self-exit or start
+	// failure) that no stable child has absolved yet. It survives
+	// relaunch attempts — spawning a replacement is not evidence the
+	// tunnel works — and is cleared only when a child stays alive
+	// past StableWindow, or when a deliberate state reset (disabled,
+	// ineligible) clears the panel error anyway.
+	unprovenErr string
 	// eligible is the deployment-role gate: only an active-role
 	// process may join the tunnel. It defaults to false (fail closed)
 	// and main.go sets it from the role gates before Start, then keeps
@@ -142,6 +164,7 @@ func (s *Supervisor) SetEligible(eligible bool) {
 		if s.state == StateRunning {
 			s.state = StateIneligible
 			s.lastError = ""
+			s.unprovenErr = ""
 		}
 		s.mu.Unlock()
 		s.logf("部署角色非 active，cloudflared 已停止且不參與 tunnel")
@@ -191,6 +214,13 @@ func (s *Supervisor) failThreshold() int {
 		return s.FailThreshold
 	}
 	return DefaultFailThreshold
+}
+
+func (s *Supervisor) stableWindow() time.Duration {
+	if s.StableWindow > 0 {
+		return s.StableWindow
+	}
+	return DefaultStableWindow
 }
 
 func (s *Supervisor) configTimeout() time.Duration {
@@ -304,6 +334,7 @@ func (s *Supervisor) stopProc() {
 	proc := s.proc
 	s.proc = nil
 	s.startedToken = ""
+	s.childStartedAt = time.Time{}
 	s.mu.Unlock()
 	if proc != nil {
 		proc.stop()
@@ -335,6 +366,7 @@ func (s *Supervisor) reconcile(ctx context.Context) {
 		s.stopProc()
 		s.mu.Lock()
 		s.healthyStreak, s.unhealthyStreak = 0, 0
+		s.unprovenErr = ""
 		s.mu.Unlock()
 		s.setState(StateDisabled, "")
 		return
@@ -346,6 +378,7 @@ func (s *Supervisor) reconcile(ctx context.Context) {
 		s.stopProc()
 		s.mu.Lock()
 		s.healthyStreak, s.unhealthyStreak = 0, 0
+		s.unprovenErr = ""
 		s.mu.Unlock()
 		s.setState(StateIneligible, "")
 		return
@@ -358,7 +391,10 @@ func (s *Supervisor) reconcile(ctx context.Context) {
 
 	// Notice a child that exited on its own (crash, killed, Cloudflare
 	// rejected the token): forget it; the health gate below decides
-	// whether and when to relaunch.
+	// whether and when to relaunch. The exit error is recorded as
+	// unproven: a relaunch further down this same step must not wash
+	// it away — only a child that survives the stability window
+	// proves the tunnel recovered.
 	s.mu.Lock()
 	if s.proc != nil {
 		select {
@@ -366,9 +402,12 @@ func (s *Supervisor) reconcile(ctx context.Context) {
 			exitErr := s.proc.err
 			s.proc = nil
 			s.startedToken = ""
+			s.childStartedAt = time.Time{}
+			s.unprovenErr = fmt.Sprintf("cloudflared 已結束：%v", exitErr)
+			exitMsg := s.unprovenErr
 			s.mu.Unlock()
 			s.logf("cloudflared 已結束：%v", exitErr)
-			s.setState(StateStopped, fmt.Sprintf("cloudflared 已結束：%v", exitErr))
+			s.setState(StateStopped, exitMsg)
 			s.mu.Lock()
 		default:
 		}
@@ -417,13 +456,24 @@ func (s *Supervisor) reconcile(ctx context.Context) {
 		s.mu.Lock()
 		if !s.stopped && s.eligible {
 			s.state = StateRunning
-			s.lastError = ""
+			// A child that has stayed alive past the stability
+			// window is the success evidence that absolves the
+			// previous failure; before that the exit error stays
+			// visible even though a replacement is up.
+			if s.unprovenErr != "" && !s.childStartedAt.IsZero() &&
+				time.Since(s.childStartedAt) >= s.stableWindow() {
+				s.unprovenErr = ""
+			}
+			s.lastError = s.unprovenErr
 		}
 		s.mu.Unlock()
 		return
 	}
 	if streak < s.recoverThreshold() {
-		s.setState(StateStopped, "")
+		s.mu.Lock()
+		unproven := s.unprovenErr
+		s.mu.Unlock()
+		s.setState(StateStopped, unproven)
 		return
 	}
 
@@ -452,7 +502,11 @@ func (s *Supervisor) reconcile(ctx context.Context) {
 	}
 	proc, err := s.starter(path, cfg.Token)
 	if err != nil {
-		s.setState(StateError, fmt.Sprintf("cloudflared 啟動失敗：%v", err))
+		startErr := fmt.Sprintf("cloudflared 啟動失敗：%v", err)
+		s.mu.Lock()
+		s.unprovenErr = startErr
+		s.mu.Unlock()
+		s.setState(StateError, startErr)
 		return
 	}
 	// Publish the child and the running state in the same locked
@@ -470,8 +524,12 @@ func (s *Supervisor) reconcile(ctx context.Context) {
 	}
 	s.proc = proc
 	s.startedToken = cfg.Token
+	s.childStartedAt = time.Now()
 	s.state = StateRunning
-	s.lastError = ""
+	// The replacement is up, but that alone does not clear a
+	// previous failure: lastError keeps the unproven exit error
+	// until this child survives the stability window.
+	s.lastError = s.unprovenErr
 	s.mu.Unlock()
 	s.logf("cloudflared 已啟動（%s）", path)
 }

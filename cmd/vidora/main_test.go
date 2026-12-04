@@ -9,6 +9,7 @@ import (
 
 	"github.com/es94111/vidora/internal/store"
 	"github.com/es94111/vidora/internal/testpg"
+	"github.com/es94111/vidora/internal/tunnel"
 )
 
 // TestStartupGatesPerDeployRole pins every startup side effect per role: active
@@ -38,6 +39,62 @@ func TestStartupGatesPerDeployRole(t *testing.T) {
 				t.Errorf("role %s: gate %s = %v, want %v", testCase.role, name, got, testCase.want)
 			}
 		}
+	}
+}
+
+// fakeTunnelSource is a static tunnel.ConfigSource for supervisor
+// wiring tests in this package.
+type fakeTunnelSource struct{ cfg tunnel.Config }
+
+func (f fakeTunnelSource) Config(context.Context) (tunnel.Config, error) {
+	return f.cfg, nil
+}
+
+func enabledTunnelSource() fakeTunnelSource {
+	return fakeTunnelSource{cfg: tunnel.Config{Enabled: true, Token: "token"}}
+}
+
+// TestTunnelEligibilityRecordedBeforeSupervisorExists pins the
+// boot-window contract (Codex P2): a role transition that lands — or
+// is replayed — before the supervisor is built must decide the
+// eligibility the supervisor starts with, not the boot role. A drain
+// replayed during boot leaves the late-built supervisor ineligible; an
+// activation replayed during boot makes a candidate-booted supervisor
+// eligible.
+func TestTunnelEligibilityRecordedBeforeSupervisorExists(t *testing.T) {
+	ctx := context.Background()
+
+	// Booted active, drained during boot: the supervisor built
+	// afterwards must come up ineligible.
+	drained := newTunnelEligibilityHolder(true)
+	drained.set(false)
+	drainedSup := tunnel.NewSupervisor(enabledTunnelSource(), nil)
+	drained.attach(drainedSup)
+	drainedSup.Tick(ctx)
+	if state, _ := drainedSup.State(); state != tunnel.StateIneligible {
+		t.Fatalf("drained-before-attach supervisor state = %q, want %q", state, tunnel.StateIneligible)
+	}
+
+	// Booted candidate, activated during boot: the supervisor built
+	// afterwards must be eligible (one healthy tick leaves it stopped
+	// at the recover threshold, not ineligible).
+	activated := newTunnelEligibilityHolder(false)
+	activated.set(true)
+	activatedSup := tunnel.NewSupervisor(enabledTunnelSource(), nil)
+	activated.attach(activatedSup)
+	activatedSup.Tick(ctx)
+	if state, _ := activatedSup.State(); state == tunnel.StateIneligible {
+		t.Fatal("activated-before-attach supervisor is ineligible, want eligible")
+	}
+
+	// Transitions after attach still flow through immediately.
+	activated.set(false)
+	activatedSup.Tick(ctx)
+	if state, _ := activatedSup.State(); state != tunnel.StateIneligible {
+		t.Fatalf("post-attach drain state = %q, want %q", state, tunnel.StateIneligible)
+	}
+	if activated.current() {
+		t.Fatal("holder lost the post-attach drain")
 	}
 }
 

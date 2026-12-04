@@ -137,6 +137,12 @@ func run() error {
 		return fmt.Errorf("推播設定無效：%w", err)
 	}
 	gates := gatesFor(conf.DeployRole)
+	// The tunnel supervisor's role eligibility lives in this holder
+	// from the start: the supervisor itself is only built once the
+	// listener exists, but deploy signals (and their boot-window
+	// replay) arrive before that, and their transitions must not be
+	// lost for the tunnel (see tunnel_eligibility.go).
+	tunnelEligibility := newTunnelEligibilityHolder(gates.tunnel)
 
 	// 全域日誌遮罩（審查 B6）：任何 slog 字串屬性都經 store.Redact，第三方
 	// 錯誤字串不得把金鑰或權杖帶進集中式日誌。輸出至 stdout，容器日誌
@@ -553,11 +559,11 @@ func run() error {
 		}
 		// A draining instance leaves the tunnel too: its pool takes no
 		// new work, so public tunnel traffic must go to the active
-		// replica. tunnelSupervisor is assigned below, before the
-		// listener opens; the variable is nil only in skeleton mode.
-		if tunnelSupervisor != nil {
-			tunnelSupervisor.SetEligible(false)
-		}
+		// replica. The supervisor is assigned below, after the
+		// listener opens, so the transition goes through the
+		// eligibility holder: recorded now, applied to the supervisor
+		// the moment it is attached (and immediately once it is).
+		tunnelEligibility.set(false)
 		logger.Info("部署訊號：停止採納新工作（draining）")
 	}, func() {
 		if ctx.Err() != nil {
@@ -569,9 +575,7 @@ func run() error {
 		if options.Jobs != nil {
 			options.Jobs.Activate(ctx)
 		}
-		if tunnelSupervisor != nil {
-			tunnelSupervisor.SetEligible(true)
-		}
+		tunnelEligibility.set(true)
 		logger.Info("部署訊號：恢復採納工作（active）")
 	})
 	// Un-wire the handlers before exit. The deferred Stop below runs after this
@@ -620,10 +624,13 @@ func run() error {
 		// Tunnel participation follows the deployment role, like every
 		// other shared side effect: the settings row is shared, but a
 		// candidate or draining process — pool deliberately drained —
-		// must not join the public tunnel. Set before Start so the
-		// first reconcile already honours it; the deploy signals above
+		// must not join the public tunnel. Attach before Start so the
+		// first reconcile already honours it, and attach the holder's
+		// current value — the boot gate as amended by any transition
+		// replayed or received while the supervisor did not exist
+		// yet — never the boot gate alone; the deploy signals above
 		// keep it in step with runtime role transitions.
-		tunnelSupervisor.SetEligible(gates.tunnel)
+		tunnelEligibility.attach(tunnelSupervisor)
 		tunnelService.AttachSupervisor(tunnelSupervisor)
 		tunnelSupervisor.Start(ctx)
 		defer tunnelSupervisor.Stop()
