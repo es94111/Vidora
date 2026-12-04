@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // ErrInvalidKey is returned for a storage key that would escape the storage
@@ -39,6 +40,22 @@ type Storage interface {
 // Namer is implemented by backends that can identify themselves in a cache key.
 type Namer interface {
 	Namespace() string
+}
+
+// Presigner is implemented by backends that can mint a short-lived,
+// self-authorizing GET URL for one object (S3 query-string signing), so an
+// already-authorized client can fetch the bytes directly from the backend
+// instead of through the server. Callers must only mint a URL after the
+// route's own authorization checks passed, and must keep proxying through
+// ServeObject when the backend is not a Presigner or minting fails.
+type Presigner interface {
+	PresignedGetURL(key string, ttl time.Duration) (string, error)
+}
+
+// OriginReporter is implemented by Presigner backends that can name the
+// origin presigned URLs point at, so player pages can preconnect to it.
+type OriginReporter interface {
+	StreamOrigin() string
 }
 
 // LocalStorage keeps originals as files under Root.

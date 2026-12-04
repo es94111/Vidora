@@ -161,6 +161,21 @@ onBeforeUnmount(() => {
 });
 
 const media = computed<PlayerMedia | null>(() => (released.value ? null : store.currentVideo?.playerMedia ?? null));
+
+/**
+ * The visible list's next video after the current one (legacy
+ * prefetchNextVideo): VideoPlayer warms only its head, and only while
+ * the current video plays directly from the object store.
+ */
+const nextMedia = computed<PlayerMedia | null>(() => {
+  const current = store.currentVideo;
+  if (!current) return null;
+  const list = store.visibleVideos;
+  const index = list.findIndex((item) => item.id === current.id);
+  const next = index >= 0 ? list[index + 1] : undefined;
+  if (!next || !next.hasMedia) return null;
+  return { videoId: next.id, mediaKey: next.mediaKey, playback: null };
+});
 const lastPlayedMs = computed<number>(() => store.currentVideo?.lastPlayedMs ?? 0);
 const watchTarget = computed<WatchTarget | null>(() => {
   const video = store.currentVideo;
@@ -220,6 +235,7 @@ defineExpose({ releaseMedia });
       ref="shellRef"
       player-id="videoPlayer"
       :media="media"
+      :next-media="nextMedia"
       :last-played-ms="lastPlayedMs"
       :save-playback-position="store.savePlaybackPosition"
       :watch-target="watchTarget"

@@ -27,6 +27,10 @@ type S3Storage struct {
 	Endpoint    string
 	Credentials Credentials
 	Client      *http.Client
+
+	// now overrides the clock presigning reads; tests pin or age it to
+	// prove expiry handling. Nil means time.Now.
+	now func() time.Time
 }
 
 // ErrS3NotConfigured reports an S3 bucket without usable credentials.
@@ -234,6 +238,83 @@ func canonicalQueryString(values url.Values) string {
 		parts = append(parts, pair[0]+"="+pair[1])
 	}
 	return strings.Join(parts, "&")
+}
+
+// maxPresignTTL is the SigV4 ceiling for a query-string signature: seven
+// days. Playback URLs are minted for minutes, so the ceiling only guards
+// against a caller asking for something the protocol cannot express.
+const maxPresignTTL = 7 * 24 * time.Hour
+
+// presignNow reads the storage's clock (time.Now unless a test overrode it).
+func (s *S3Storage) presignNow() time.Time {
+	if s.now != nil {
+		return s.now()
+	}
+	return time.Now()
+}
+
+// PresignedGetURL returns a GET URL for key whose SigV4 signature travels
+// in the query string, valid for ttl. It lets an authorized browser fetch
+// the object — range requests included — straight from the bucket instead
+// of through the Vidora server, while the bucket itself stays private:
+// the signature is the authorization, and it expires. The signing key goes
+// through the same deriveSigningKey chain as header signing, and the
+// payload is UNSIGNED-PAYLOAD, exactly like the header form. A storage
+// without credentials (the unauthenticated custom-endpoint test mode) has
+// nothing to sign with and reports ErrS3NotConfigured, so callers fall
+// back to proxying.
+func (s *S3Storage) PresignedGetURL(key string, ttl time.Duration) (string, error) {
+	if s.Credentials.AccessKey == "" || s.Credentials.SecretKey == "" {
+		return "", ErrS3NotConfigured
+	}
+	if ttl <= 0 {
+		return "", errors.New("presigned URL requires a positive lifetime")
+	}
+	if ttl > maxPresignTTL {
+		ttl = maxPresignTTL
+	}
+	object, err := url.Parse(s.objectURL(key))
+	if err != nil {
+		return "", err
+	}
+	now := s.presignNow().UTC()
+	stamp := now.Format("20060102T150405Z")
+	date := now.Format("20060102")
+	scope := strings.Join([]string{date, s.Region, "s3", "aws4_request"}, "/")
+	query := url.Values{}
+	query.Set("X-Amz-Algorithm", "AWS4-HMAC-SHA256")
+	query.Set("X-Amz-Credential", s.Credentials.AccessKey+"/"+scope)
+	query.Set("X-Amz-Date", stamp)
+	query.Set("X-Amz-Expires", strconv.FormatInt(int64(ttl/time.Second), 10))
+	query.Set("X-Amz-SignedHeaders", "host")
+	if s.Credentials.SessionToken != "" {
+		query.Set("X-Amz-Security-Token", s.Credentials.SessionToken)
+	}
+	canonicalURI := object.EscapedPath()
+	if canonicalURI == "" {
+		canonicalURI = "/"
+	}
+	canonicalRequest := strings.Join([]string{
+		http.MethodGet, canonicalURI, canonicalQueryString(query),
+		"host:" + object.Host + "\n", "host", "UNSIGNED-PAYLOAD",
+	}, "\n")
+	stringToSign := strings.Join([]string{
+		"AWS4-HMAC-SHA256", stamp, scope, hexDigest([]byte(canonicalRequest)),
+	}, "\n")
+	signingKey := deriveSigningKey(s.Credentials.SecretKey, date, s.Region, "s3")
+	signature := hex.EncodeToString(hmacSHA256(signingKey, []byte(stringToSign)))
+	return s.objectURL(key) + "?" + canonicalQueryString(query) + "&X-Amz-Signature=" + signature, nil
+}
+
+// StreamOrigin is the scheme://host browsers talk to when they follow a
+// presigned URL for this storage — the origin a player page preconnects
+// to so the first direct fetch skips DNS and TLS setup.
+func (s *S3Storage) StreamOrigin() string {
+	object, err := url.Parse(s.objectURL(""))
+	if err != nil || object.Scheme == "" || object.Host == "" {
+		return ""
+	}
+	return object.Scheme + "://" + object.Host
 }
 
 func (s *S3Storage) do(request *http.Request) (*http.Response, error) {

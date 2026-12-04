@@ -50,6 +50,7 @@ function media(id: string, key: string, patch: Partial<PlayerPlaybackInfo> = {},
       retryAfterSeconds: 5,
       storyboard: null,
       ...patch,
+      streamOrigin: patch.streamOrigin ?? null,
     } : null,
   };
 }
@@ -192,6 +193,84 @@ describe("VideoPlayer media node + source generations (X09/X10/P12)", () => {
     expect(stub.counters(element).play).toBe(1); // was playing → resumes, caught (G23)
     fire(element, "canplay");
     expect(player.vm.noticeText).toBe(""); // canplay clears the transient notice (app.ts:1923)
+  });
+
+  it("direct playback: anonymous CORS, eager preload, preconnect, next-head warm-up, proxy fallback", async () => {
+    const stub = mediaStub as MediaStubEnv;
+    const { player, element } = await mountPlayer({
+      media: media("v1", "k1", { streamOrigin: "https://s4.example.test" }),
+      nextMedia: media("v2", "k2", {}, false),
+    });
+    // The WebM copy is same-origin, but the element already carries the
+    // CORS mode the cross-origin original will need for frame capture.
+    expect(element.getAttribute("src")).toBe("/playback/k1.webm");
+    expect(element.crossOrigin).toBe("anonymous");
+    expect(element.preload).toBe("auto");
+    const link = document.querySelector("link[data-stream-preconnect]");
+    expect(link?.getAttribute("href")).toBe("https://s4.example.test");
+    const warm = document.querySelector("#nextVideoPrefetch") as HTMLVideoElement | null;
+    expect(warm?.getAttribute("src")).toBe("/media/v2?v=k2");
+    expect(warm?.preload).toBe("metadata");
+
+    // WebM error → the original format, still as an anonymous-CORS load.
+    stub.configure(element, { duration: 60, readyState: 4, currentTime: 10, paused: true });
+    stub.configure(element, { error: { code: 3 } });
+    fire(element, "error");
+    await flushPromises();
+    expect(element.getAttribute("src")).toBe("/media/v1?v=k1");
+    expect(element.crossOrigin).toBe("anonymous");
+
+    // The bucket refuses the CORS load → drop CORS and reload through
+    // the same-origin proxy path, exactly once.
+    stub.configure(element, { error: { code: 4 } });
+    fire(element, "error");
+    await flushPromises();
+    expect(element.getAttribute("crossorigin")).toBeNull();
+    expect(element.getAttribute("src")).toBe("/media/v1?v=k1&proxy=1");
+
+    // Reapplying the same media (a library refresh) keeps the proxy
+    // marker instead of returning to the cross-origin redirect.
+    await player.setProps({
+      media: media("v1", "k1", { state: "failed", streamOrigin: "https://s4.example.test" }),
+    });
+    await flushPromises();
+    expect(element.getAttribute("src")).toBe("/media/v1?v=k1&proxy=1");
+    expect(element.getAttribute("crossorigin")).toBeNull();
+  });
+
+  it("keeps the proxy marker when a copy that became ready after the CORS fallback errors", async () => {
+    vi.useFakeTimers();
+    const stub = mediaStub as MediaStubEnv;
+    const poll = deferred<ResponseLike>();
+    const { element } = await mountPlayer({
+      media: media("v1", "k1", { state: "preparing", streamOrigin: "https://s4.example.test" }),
+      fetchImpl: () => poll.promise,
+    });
+    // Preparing: the cross-origin original plays while the poll waits.
+    expect(element.getAttribute("src")).toBe("/media/v1?v=k1");
+    expect(element.crossOrigin).toBe("anonymous");
+
+    // The bucket refuses the CORS load → proxy fallback mid-poll.
+    stub.configure(element, { error: { code: 4 } });
+    fire(element, "error");
+    await flushPromises();
+    expect(element.getAttribute("src")).toBe("/media/v1?v=k1&proxy=1");
+    expect(element.getAttribute("crossorigin")).toBeNull();
+
+    // The copy becomes ready and the poll switches to it.
+    await vi.advanceTimersByTimeAsync(5000);
+    poll.resolve(jsonResponse({
+      playback: { state: "ready", source_id: "src-k1", webm_url: "/playback/k1.webm" },
+    }));
+    await flushPromises();
+    expect(element.getAttribute("src")).toBe("/playback/k1.webm");
+
+    // A decode error on the copy returns to the *proxied* original,
+    // never the bare cross-origin URL.
+    stub.configure(element, { error: { code: 3 } });
+    fire(element, "error");
+    await flushPromises();
+    expect(element.getAttribute("src")).toBe("/media/v1?v=k1&proxy=1");
   });
 
   it("classifies terminal errors without reload loops (P14)", async () => {

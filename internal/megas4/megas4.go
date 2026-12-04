@@ -84,11 +84,32 @@ type settings struct {
 	UpdatedAt         string   `json:"updated_at"`
 }
 
+// EndpointRegion extracts the region id from a MEGA S4 endpoint: the
+// first DNS label of an https://<region>.megas4.com host (for example
+// "ap-tokyo-1"). It is the bucket's physical region — the value the
+// settings panel shows so the administrator can judge how close the
+// bucket sits to the viewers — and deliberately separate from the
+// signing Region, which MEGA S4 keeps at us-east-1. Anything that does
+// not parse as a MEGA S4 host yields "".
+func EndpointRegion(endpoint string) string {
+	parsed, err := url.Parse(strings.TrimSpace(endpoint))
+	if err != nil || parsed.Host == "" {
+		return ""
+	}
+	host := parsed.Hostname()
+	const suffix = ".megas4.com"
+	if !strings.HasSuffix(host, suffix) {
+		return ""
+	}
+	return strings.TrimSuffix(host, suffix)
+}
+
 // Status is what GET /api/admin/megas4 reports. It deliberately has no
 // secret field: HasSecret is the only trace of the stored key.
 type Status struct {
 	Enabled         bool   `json:"enabled"`
 	Endpoint        string `json:"endpoint"`
+	EndpointRegion  string `json:"endpoint_region"`
 	Bucket          string `json:"bucket"`
 	Region          string `json:"region"`
 	AccessKeyID     string `json:"access_key_id"`
@@ -306,6 +327,7 @@ func (s *Service) Get(ctx context.Context) (Status, error) {
 	return Status{
 		Enabled:                   stored.Enabled,
 		Endpoint:                  stored.Endpoint,
+		EndpointRegion:            EndpointRegion(stored.Endpoint),
 		Bucket:                    stored.Bucket,
 		Region:                    regionOrDefault(stored.Region),
 		AccessKeyID:               stored.AccessKeyID,
@@ -442,8 +464,18 @@ func (s *Service) Storage(ctx context.Context) (media.Storage, bool, error) {
 // Test probes the bucket with the stored settings, or with the candidate
 // values from the settings form when override is given (an empty secret
 // in the override keeps the stored one, exactly like Update). Nothing is
-// written either way.
-func (s *Service) Test(ctx context.Context, override *Update) error {
+// written either way. The returned duration is the probe's round-trip
+// time, which the settings panel shows as a rough "how far away is this
+// region" signal for the administrator.
+func (s *Service) Test(ctx context.Context, override *Update) (time.Duration, error) {
+	started := time.Now()
+	if err := s.test(ctx, override); err != nil {
+		return 0, err
+	}
+	return time.Since(started), nil
+}
+
+func (s *Service) test(ctx context.Context, override *Update) error {
 	stored, err := s.readSettings(ctx)
 	if err != nil {
 		return err

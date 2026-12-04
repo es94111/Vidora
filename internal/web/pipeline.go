@@ -1868,6 +1868,15 @@ func (s *Server) mediaSwitcher() *media.Switcher {
 
 // preparePlaybackCopy starts the MP4 copy of a newly stored file in the
 // background, so it is usually ready before anyone opens the video on iPhone.
+//
+// It goes through StartBackground — the low-priority path — rather than
+// Describe's eager encode: an upload must not jump the queue ahead of a
+// viewer who is already waiting for a copy, and StartBackground refuses
+// to start a second encode for a source that is already pending, so
+// repeated uploads of the same file cannot pile up duplicate work. When
+// it declines because another encode is running, the copy is not lost:
+// the periodic PlaybackBackfill starts it later, and a viewer opening the
+// video still triggers Describe's lazy path as the final fallback.
 func (s *Server) preparePlaybackCopy(video map[string]any) {
 	if s.playback == nil || video == nil || video["media_web_playable"] == true {
 		return
@@ -1876,7 +1885,7 @@ func (s *Server) preparePlaybackCopy(video map[string]any) {
 	if key == "" {
 		return
 	}
-	s.playback.Describe(key, sourceVersion(video), true)
+	s.playback.StartBackground(key, sourceVersion(video))
 }
 
 // contentTypeForName is content_type_for: the declared type of a media filename.

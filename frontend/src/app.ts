@@ -154,6 +154,8 @@ interface AppPlaybackInfo {
   status_url: string;
   retry_after?: number;
   storyboard?: PlayerStoryboard | null;
+  /** Origin the media route redirects to for direct (presigned) playback; empty when the server proxies. */
+  stream_origin?: string;
 }
 
 interface AppFolder {
@@ -2062,6 +2064,10 @@ interface AppVideoPlaybackContext {
   pendingPosition: { time: number; rate: number; paused: boolean } | null;
   webm: boolean;
   disabled: boolean;
+  /** True while the original is loading cross-origin (presigned direct): the element carries crossOrigin="anonymous" so frame capture stays usable. */
+  corsDirect: boolean;
+  /** Set once the CORS load fell back to the same-origin proxy path. */
+  corsProxyFallback: boolean;
   onCanPlay?: () => void;
   onError?: () => void;
 }
@@ -2099,12 +2105,63 @@ function playbackNotice(text: string) {
   notice.hidden = !text;
 }
 
+let streamPreconnectOrigin = "";
+
+// preconnectStreamOrigin warms DNS/TCP/TLS to the object-store origin the
+// media route redirects to, so the first direct fetch of a video does not
+// pay connection setup on the critical path. One link element is reused
+// and only moved when the origin actually changes.
+function preconnectStreamOrigin(origin?: string) {
+  if (!origin || origin === streamPreconnectOrigin) return;
+  streamPreconnectOrigin = origin;
+  let link = document.querySelector<HTMLLinkElement>("link[data-stream-preconnect]");
+  if (!link) {
+    link = document.createElement("link");
+    link.rel = "preconnect";
+    link.dataset.streamPreconnect = "";
+    document.head.append(link);
+  }
+  link.href = origin;
+}
+
+let nextPrefetchKey = "";
+
+// prefetchNextVideo warms the next video in the visible library order
+// with a detached metadata-only element: the browser fetches just the
+// head of the file (where faststart parks the index), so switching to it
+// starts from a warm connection and a warm cache. It only runs for
+// direct (presigned) playback — the deployment where the head fetch is
+// also cheap for the server — only ever targets the single next video,
+// and never on a data-saver connection.
+function prefetchNextVideo(current: AppVideo, info?: AppPlaybackInfo) {
+  if (!info?.stream_origin) return;
+  const connection = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
+  if (connection?.saveData) return;
+  const list = visibleLibraryVideos();
+  const index = list.findIndex((item) => item.id === current.id);
+  const next = index >= 0 ? list[index + 1] : undefined;
+  if (!next?.media_key || next.id === current.id) return;
+  const key = `${current.id}->${next.id}:${next.media_key}`;
+  if (key === nextPrefetchKey) return;
+  nextPrefetchKey = key;
+  document.querySelector("#nextVideoPrefetch")?.remove();
+  const warm = document.createElement("video");
+  warm.id = "nextVideoPrefetch";
+  warm.preload = "metadata";
+  warm.muted = true;
+  warm.hidden = true;
+  warm.src = `/media/${next.id}?v=${encodeURIComponent(next.media_key)}`;
+  document.body.append(warm);
+}
+
 function configureVideoPlayback(video: AppVideo) {
   const player = $<HTMLVideoElement>("#videoPlayer");
   playbackProgress.setTarget(video.media_key ? { videoId: video.id, mediaKey: video.media_key } : null);
   videoStoryboard = video.playback?.storyboard || null;
   watchActivity.setSource(state.session?.authenticated ? video.id : null, `/api/videos/${encodeURIComponent(video.id)}/watch`);
   const info = video.playback;
+  preconnectStreamOrigin(info?.stream_origin);
+  prefetchNextVideo(video, info);
   const previous = videoPlayback;
   const sameMedia = previous?.videoId === video.id && previous.mediaKey === video.media_key;
   clearVideoPlayback();
@@ -2116,7 +2173,24 @@ function configureVideoPlayback(video: AppVideo) {
     videoId: video.id, mediaKey: video.media_key, sourceId: info?.source_id,
     scope: state.videoOpenToken, timer: null, restore: null, pendingPosition: sameMedia ? previous.pendingPosition : null,
     webm: false, disabled: false,
+    corsDirect: Boolean(info?.stream_origin), corsProxyFallback: sameMedia ? Boolean(previous?.corsProxyFallback) : false,
   };
+  // Direct (presigned) playback loads the original cross-origin. Asking
+  // for anonymous CORS up front keeps the canvas usable for frame
+  // capture (a no-CORS cross-origin load taints it), provided the bucket
+  // allows the viewer origin; when it does not, the load errors and
+  // onError falls back to the same-origin proxy path below. The flag
+  // must be set before any source is assigned.
+  player.crossOrigin = context.corsDirect && !context.corsProxyFallback ? "anonymous" : null;
+  // The original URL is resolved through this at every switch: once the
+  // CORS fallback has fired — possibly mid-poll, after this configurator
+  // ran — every later return to the original (a reconfigure of the same
+  // media, a WebM copy erroring after it became ready) must keep the
+  // proxy marker. The bare URL would redirect cross-origin again
+  // without CORS, and the spent one-shot fallback could not recover.
+  const effectiveOriginal = () => context.corsProxyFallback
+    ? original + (original.includes("?") ? "&" : "?") + "proxy=1"
+    : original;
   videoPlayback = context;
   const current = () => videoPlayback === context && context.scope === state.videoOpenToken &&
     state.video?.id === video.id && state.video?.media_key === video.media_key;
@@ -2152,6 +2226,18 @@ function configureVideoPlayback(video: AppVideo) {
   };
   context.onError = () => {
     if (!current()) return;
+    if (context.corsDirect && !context.corsProxyFallback && !context.webm && player.crossOrigin) {
+      // The anonymous-CORS load was refused (the bucket does not allow
+      // this origin): drop CORS and reload the original through the
+      // same-origin proxy path (?proxy=1 skips the redirect). Playback
+      // and frame capture both work there; only the direct-path speed
+      // is given up, for this video only.
+      context.corsProxyFallback = true;
+      player.crossOrigin = null;
+      playbackNotice("正在重試播放…");
+      switchSource(effectiveOriginal(), false, true);
+      return;
+    }
     if (player.error?.code === 2 && window.VidoraUpdates?.noteUnavailable) {
       window.VidoraUpdates.noteUnavailable();
       playbackNotice("影片連線暫時中斷，正在重試；播放位置會保留。");
@@ -2161,7 +2247,7 @@ function configureVideoPlayback(video: AppVideo) {
       context.disabled = true;
       clearTimeout(context.timer!);
       playbackNotice("正在重試播放…");
-      switchSource(original, false, true);
+      switchSource(effectiveOriginal(), false, true);
     } else {
       playbackNotice(supported && !context.disabled
         ? "影片暫時無法播放，準備完成後會自動重試。"
@@ -2172,7 +2258,11 @@ function configureVideoPlayback(video: AppVideo) {
   player.addEventListener("canplay", context.onCanPlay);
   if (!sameMedia) player.dataset.resumeApplied = "";
   const ready = supported && info!.state === "ready";
-  const url = ready ? info!.webm_url : original;
+  const url = ready ? info!.webm_url : effectiveOriginal();
+  // The viewer deliberately opened this video: load eagerly instead of
+  // the element's metadata-only default, which would delay the first
+  // frame until the browser decides it is needed.
+  player.preload = "auto";
   if (!sameMedia || player.getAttribute("src") !== url) {
     switchSource(url, ready, sameMedia);
   } else {

@@ -92,8 +92,17 @@ func (s *Server) shareHeaders(next http.Handler) http.Handler {
 			// Ask AI renders JPEG data URLs captured from the viewer's video canvas.
 			imageSources += " data:"
 		}
+		// Direct (presigned) playback redirects the guest's video element
+		// to the object-store origin: media-src must allow it or the
+		// browser blocks the redirected video, and connect-src must
+		// allow the player's preconnect to it. Without a presign-capable
+		// backend the policy is unchanged.
+		streamOrigin := ""
+		if origin := s.streamOriginOf(); origin != "" {
+			streamOrigin = " " + origin
+		}
 		policy := "default-src 'none'; script-src 'self'" + challenge + "; style-src 'self'; " +
-			"img-src " + imageSources + "; media-src 'self' blob:; connect-src 'self'" + challenge + "; " +
+			"img-src " + imageSources + "; media-src 'self' blob:" + streamOrigin + "; connect-src 'self'" + streamOrigin + challenge + "; " +
 			"form-action 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'"
 		if loginPage {
 			policy += "; frame-src" + challenge
@@ -812,6 +821,13 @@ func (s *Server) shareMedia(w http.ResponseWriter, r *http.Request, token, video
 	}
 	if !strings.HasPrefix(mimeType, "video/") {
 		mimeType = "application/octet-stream"
+	}
+	// The share grant was verified above (sharedAccess), so the same
+	// presigned direct path as the owner's media route may answer: the
+	// URL is short-lived and is only minted for a request that already
+	// holds a valid share session. Proxy streaming stays as the fallback.
+	if s.redirectToPresigned(w, r, storage, pointerTextValue(current.MediaKey)) {
+		return nil
 	}
 	media.ServeObject(w, r, storage, media.ServeOptions{
 		Key:          pointerTextValue(current.MediaKey),

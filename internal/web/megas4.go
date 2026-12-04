@@ -70,10 +70,11 @@ func (s *Server) adminMegaS4(r *http.Request, method, suffix string) (int, any, 
 			candidate := megas4UpdateFromPayload(payload)
 			override = &candidate
 		}
-		if err := s.megas4.Test(ctx, override); err != nil {
+		latency, err := s.megas4.Test(ctx, override)
+		if err != nil {
 			return 0, nil, megas4Error(err)
 		}
-		return http.StatusOK, map[string]any{"ok": true}, nil
+		return http.StatusOK, map[string]any{"ok": true, "latency_ms": latency.Milliseconds()}, nil
 	case method == http.MethodPost && suffix == "megas4/backup":
 		return s.adminMegaS4Backup(r)
 	case method == http.MethodPost && suffix == "megas4/migrate":

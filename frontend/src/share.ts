@@ -69,6 +69,8 @@ interface SharePlayback {
   status_url?: string;
   retry_after?: number | null;
   storyboard?: PlayerStoryboard;
+  /** Origin the share media route redirects to for direct (presigned) playback; empty when the server proxies. */
+  stream_origin?: string;
 }
 interface ShareView {
   id: string;
@@ -94,6 +96,10 @@ interface SharePlaybackContext {
   restore: (() => void) | null;
   webm: boolean;
   disabled: boolean;
+  /** True while the original is loading cross-origin (presigned direct) with crossOrigin="anonymous" for canvas capture. */
+  corsDirect: boolean;
+  /** Set once the CORS load fell back to the same-origin proxy path. */
+  corsProxyFallback: boolean;
   onError?: (event: Event) => void;
   onCanPlay?: (event: Event) => void;
 }
@@ -1388,18 +1394,49 @@ interface ShareWebkitVideo {
     sharePlaybackNotice("");
   }
 
+  let preconnectedOrigin = "";
+
+  // preconnectStreamOrigin warms DNS/TCP/TLS to the object-store origin
+  // the share media route redirects to for direct playback, mirroring
+  // the workspace player's helper in app.ts (the two bundles share no
+  // code, so the small helper lives in both).
+  function preconnectStreamOrigin(origin?: string) {
+    if (!origin || origin === preconnectedOrigin) return;
+    preconnectedOrigin = origin;
+    let link = document.querySelector<HTMLLinkElement>("link[data-stream-preconnect]");
+    if (!link) {
+      link = document.createElement("link");
+      link.rel = "preconnect";
+      link.dataset.streamPreconnect = "";
+      document.head.append(link);
+    }
+    link.href = origin;
+  }
+
   function configureSharePlayback(view: ShareView, original: string) {
     watchActivity.setSource(view.id, folderMode ? `${base}videos/${encodeURIComponent(view.id)}/watch` : `${base}watch`);
     clearSharePlayback();
     sharePlaybackNotice("");
     const info = view.playback;
-    if (!info) { video.src = original; return; }
+    preconnectStreamOrigin(info?.stream_origin);
+    // The guest selected this video: load eagerly instead of the
+    // element's metadata-only default.
+    video.preload = "auto";
+    if (!info) { video.crossOrigin = null; video.src = original; return; }
     video.dataset.playbackSource = protectedUrl(info.webm_url);
     const supported = Boolean(video.canPlayType?.(info.mime_type || 'video/webm; codecs="vp9, opus"'));
     const scope = generation;
     const selection = selectedVideo;
-    const context: SharePlaybackContext = { sourceId: info.source_id, timer: null, restore: null, webm: false, disabled: false };
+    const context: SharePlaybackContext = {
+      sourceId: info.source_id, timer: null, restore: null, webm: false, disabled: false,
+      corsDirect: Boolean(info.stream_origin), corsProxyFallback: false,
+    };
     sharePlayback = context;
+    // Direct (presigned) playback loads cross-origin: anonymous CORS
+    // keeps the screenshot/Ask canvases usable when the bucket allows
+    // this origin, and onError falls back to the proxy path when it
+    // does not. Must be set before the source is assigned below.
+    video.crossOrigin = context.corsDirect ? "anonymous" : null;
     shareStoryboard = info.storyboard || null;
     const current = () => sharePlayback === context && active && generation === scope && selectedVideo === selection;
     context.onCanPlay = () => { if (current()) sharePlaybackNotice(""); };
@@ -1431,6 +1468,16 @@ interface ShareWebkitVideo {
     };
     context.onError = () => {
       if (!current()) return;
+      if (context.corsDirect && !context.corsProxyFallback && !context.webm && video.crossOrigin) {
+        // The bucket refused the anonymous-CORS load: drop CORS and
+        // reload through the same-origin proxy path (?proxy=1 skips the
+        // redirect), where playback and canvas capture both work.
+        context.corsProxyFallback = true;
+        video.crossOrigin = null;
+        sharePlaybackNotice("正在重試播放…");
+        switchSource(original + (original.includes("?") ? "&" : "?") + "proxy=1", false);
+        return;
+      }
       if (video.error?.code === 2 && window.VidoraUpdates?.noteUnavailable) {
         window.VidoraUpdates.noteUnavailable();
         sharePlaybackNotice("影片連線暫時中斷，正在重試；播放位置會保留。");
@@ -1440,7 +1487,12 @@ interface ShareWebkitVideo {
         context.disabled = true;
         clearTimeout(context.timer!);
         sharePlaybackNotice("正在重試播放…");
-        switchSource(original, false);
+        // Resolve through the fallback flag at switch time: the CORS
+        // fallback may have fired while the original played during
+        // preparation, before the poll switched to this copy.
+        switchSource(context.corsProxyFallback
+          ? original + (original.includes("?") ? "&" : "?") + "proxy=1"
+          : original, false);
       } else {
         sharePlaybackNotice(supported && !context.disabled
           ? "影片暫時無法播放，準備完成後會自動重試。"

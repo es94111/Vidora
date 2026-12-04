@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/es94111/vidora/internal/captions"
@@ -22,6 +23,56 @@ var derivedSourceID = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // mediaStorage returns the configured object store, or nil.
 func (s *Server) mediaStorage() media.Storage { return s.storage }
+
+// presignedMediaTTL bounds how long a minted direct-playback URL stays
+// usable. It only has to outlive one playback session's seeks; a player
+// that outlives it re-requests the media route and gets a fresh URL.
+const presignedMediaTTL = 10 * time.Minute
+
+// redirectToPresigned answers an already-authorized media request with a
+// redirect to a short-lived presigned URL, so the browser fetches the
+// bytes — range requests included — straight from the object store and
+// the server never proxies video traffic. It reports false when the
+// backend cannot presign (local storage) or minting fails, and the
+// caller falls back to proxy streaming; authorization semantics do not
+// change, because only a request that passed the route's own checks
+// reaches this point and the URL itself expires.
+func (s *Server) redirectToPresigned(w http.ResponseWriter, r *http.Request, storage media.Storage, key string) bool {
+	// Only GET may redirect: the minted signature covers GET, and a 307
+	// would preserve a HEAD request's method straight into a signature
+	// mismatch. HEAD keeps the proxy path, which answers from the same
+	// authorization checks. An explicit ?proxy=1 also stays on the proxy:
+	// the players' frame-capture flows ask for it when a cross-origin
+	// load tainted their canvas (see the playback configurators), and it
+	// is the compatibility escape hatch if a bucket rejects direct
+	// playback for any other reason. Neither case widens authorization —
+	// both run only after the route's own checks passed.
+	if r.Method != http.MethodGet || r.URL.Query().Get("proxy") == "1" {
+		return false
+	}
+	presigner, ok := storage.(media.Presigner)
+	if !ok {
+		return false
+	}
+	direct, err := presigner.PresignedGetURL(key, presignedMediaTTL)
+	if err != nil {
+		s.logger.Warn("無法產生預簽播放網址，改用代理串流", "error", err)
+		return false
+	}
+	http.Redirect(w, r, direct, http.StatusTemporaryRedirect)
+	return true
+}
+
+// streamOriginOf names the origin presigned URLs for the current storage
+// point at ("" when the backend cannot presign), for the playback
+// payload's preconnect hint.
+func (s *Server) streamOriginOf() string {
+	reporter, ok := s.mediaStorage().(media.OriginReporter)
+	if !ok {
+		return ""
+	}
+	return reporter.StreamOrigin()
+}
 
 // apiPlayback returns the playback status, preparing the MP4 copy on demand.
 func (s *Server) apiPlayback(w http.ResponseWriter, r *http.Request, videoID string) {
@@ -73,6 +124,12 @@ func (s *Server) playbackPayload(video map[string]any, prefix string, prepare bo
 	payload := map[string]any{
 		"webm_url": prefix + "playback/" + s.playbackSourceID(video) + media.PlaybackExtension,
 		"direct":   false,
+	}
+	if origin := s.streamOriginOf(); origin != "" {
+		// The media route redirects playback to this origin when the
+		// backend presigns; telling the player lets it preconnect before
+		// the first byte is needed.
+		payload["stream_origin"] = origin
 	}
 	if private {
 		payload["original_url"] = fmt.Sprintf("/media/%s?v=%s", videoID, quote(mediaKey))
@@ -240,6 +297,11 @@ func (s *Server) serveMedia(w http.ResponseWriter, r *http.Request, videoID stri
 			fallback = stored
 		}
 		filename = safeFilename(fallback)
+	} else if s.redirectToPresigned(w, r, storage, textOf(video["media_key"])) {
+		// Inline playback on a presign-capable backend goes straight to
+		// the object store. Downloads keep the proxy path: only it can
+		// set the attachment filename.
+		return
 	}
 	mimeType := textOf(video["media_type"])
 	if mimeType == "" {

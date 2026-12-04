@@ -48,6 +48,7 @@ function playback(source: string, webm: "ready" | "pending" | "failed"): PlayerP
     statusUrl: `/test-media/${source}-playback.json`,
     retryAfterSeconds: 2,
     storyboard: null,
+    streamOrigin: null,
   };
 }
 

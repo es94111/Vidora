@@ -89,12 +89,28 @@ async function save(): Promise<void> {
   }
 }
 
+// endpointRegion 是表單中 endpoint 的區域 id（https://<區域>.megas4.com 的
+// 第一段），即時解析讓管理員不必等儲存就能確認 bucket 實際放在哪個區域；
+// 與後端 Status.endpointRegion 同一規則。
+const endpointRegion = computed(() => {
+  try {
+    const host = new URL(form.endpoint.trim()).hostname;
+    const suffix = ".megas4.com";
+    return host.endsWith(suffix) ? host.slice(0, -suffix.length) : "";
+  } catch {
+    return "";
+  }
+});
+
 async function testConnection(): Promise<void> {
   if (busy.value || !canWrite.value || !data.value) return;
   busy.value = true;
   try {
-    await ui.api.testMegaS4(formBody());
-    store.showNotice("MEGA S4 連線測試成功，bucket 可正常存取。");
+    const result = await ui.api.testMegaS4(formBody());
+    const latency = typeof result.latencyMs === "number" && result.latencyMs >= 0
+      ? `（連線延遲約 ${Math.round(result.latencyMs)} 毫秒）`
+      : "";
+    store.showNotice(`MEGA S4 連線測試成功，bucket 可正常存取${latency}。`);
   } catch (cause) {
     notifyFailure(cause);
   } finally {
@@ -237,6 +253,7 @@ onBeforeUnmount(() => {
               :disabled="!canWrite || busy"
             >
             <p class="field-help">MEGA S4 的 S3 端點，形式為 https://&lt;endpoint-id&gt;.megas4.com，必須是 https。</p>
+            <p v-if="endpointRegion" class="field-help">目前 endpoint 區域：{{ endpointRegion }}。播放延遲主要由 bucket 區域與觀眾的距離決定，請選離主要觀眾最近的區域（例如台灣觀眾可選東京 ap-tokyo-1）；更換區域等於換一個 bucket，需重新建立 bucket 並搬移物件。</p>
           </div>
           <div class="form-field">
             <label for="megas4-bucket">Bucket</label>

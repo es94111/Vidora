@@ -57,6 +57,9 @@ import { createTransport, type FetchLike } from "../../api/transport";
 import {
   decodeStoryboardInfo,
   originalMediaUrl,
+  preconnectStreamOrigin,
+  prefetchMediaHead,
+  proxyForcedUrl,
   sameMediaIdentity,
   WEBM_PROBE_MIME,
   type PlayerMedia,
@@ -79,6 +82,8 @@ const props = defineProps({
   onResumeApplied: { type: Function as PropType<((playerId: string, sourceHash: string) => void) | null>, default: null },
   updateNotice: { type: Object as PropType<UnavailableNoticer | null>, default: null },
   fetchImpl: { type: Function as PropType<FetchLike | null>, default: null },
+  /** The list's next video, warmed (head only) while direct playback is active. */
+  nextMedia: { type: Object as PropType<PlayerMedia | null>, default: null },
 });
 
 const emit = defineEmits<{
@@ -109,6 +114,8 @@ interface PreservedRestore {
 
 let currentMedia: PlayerMedia | null = null;
 let webmSupported = false;
+/** Set once a cross-origin (presigned) load fell back to the proxy path. */
+let corsProxyFallbackUsed = false;
 let restoreOnce: PreservedRestore | null = null;
 let resumeHandled = false;
 let pollTimer: ReturnType<typeof setTimeout> | undefined;
@@ -209,12 +216,23 @@ function applyMedia(media: PlayerMedia | null, previous: PlayerMedia | null): vo
     webmPhase.value = null;
     webmSupported = false;
     resumeHandled = false;
+    player.crossOrigin = null;
     if (player.getAttribute("src")) {
       player.removeAttribute("src");
       player.load();
     }
     return;
   }
+  // Direct (presigned) playback: warm the store origin, load eagerly
+  // (the viewer deliberately opened this video), and request anonymous
+  // CORS so frame capture stays usable when the bucket allows this
+  // origin — onError falls back to the same-origin proxy path when it
+  // does not. crossOrigin must be set before any source is assigned.
+  const streamOrigin = media.playback?.streamOrigin ?? null;
+  preconnectStreamOrigin(streamOrigin);
+  player.preload = "auto";
+  if (!sameMedia) corsProxyFallbackUsed = false;
+  player.crossOrigin = streamOrigin && !corsProxyFallbackUsed ? "anonymous" : null;
   const descriptor = toDescriptor(media);
   if (!sameMedia) resumeHandled = false;
   if (descriptor) {
@@ -232,6 +250,13 @@ function applyMedia(media: PlayerMedia | null, previous: PlayerMedia | null): vo
   const selection = descriptor
     ? selectInitialSource(descriptor, webmSupported)
     : { url: originalMediaUrl(media.videoId, media.mediaKey), active: "original" as ActiveFormat, webm: "failed" as WebmPhase, poll: false };
+  // A retained CORS fallback (same media reapplied by a library refresh)
+  // must keep the proxy marker on the original URL: falling back to the
+  // bare URL would redirect cross-origin again without CORS, and the
+  // spent one-shot fallback could not recover a second time.
+  if (corsProxyFallbackUsed && selection.active === "original") {
+    selection.url = proxyForcedUrl(selection.url);
+  }
   webmPhase.value = selection.webm;
   // app.ts:1973-1976: same media resolving to the same `src` must not touch
   // the element (a Range resume keeps the play head exactly where it is).
@@ -243,6 +268,21 @@ function applyMedia(media: PlayerMedia | null, previous: PlayerMedia | null): vo
   }
   player.dataset.mediaKey = media.mediaKey;
   if (selection.poll && descriptor) schedulePoll(nextPollDelaySeconds(descriptor.retryAfterSeconds));
+  maybePrefetchNext();
+}
+
+/**
+ * Warm only the head of the list's next video, and only while direct
+ * playback is in play (a proxied origin gains nothing from a second
+ * stream through the server). The warm-up URL goes through the same
+ * authorized media route as playback itself.
+ */
+function maybePrefetchNext(): void {
+  const next = props.nextMedia;
+  if (!currentMedia?.playback?.streamOrigin || !next) return;
+  if (next.videoId === currentMedia.videoId) return;
+  const url = next.playback?.originalUrl ?? originalMediaUrl(next.videoId, next.mediaKey);
+  prefetchMediaHead(url, `${next.videoId}|${next.mediaKey}`);
 }
 
 async function runPoll(): Promise<void> {
@@ -434,6 +474,24 @@ function onError(): void {
   const recovery = planErrorRecovery(runtime, kind, Boolean(props.updateNotice));
   if (!isLiveGeneration(generation.value, captured)) return;
   stopReconnectRetry();
+  if (player.crossOrigin && !corsProxyFallbackUsed && activeFormat.value !== "webm") {
+    // The anonymous-CORS load was refused (the bucket does not allow
+    // this origin): drop CORS and reload the original through the
+    // same-origin proxy path (?proxy=1 skips the redirect). Playback
+    // and frame capture both work there; only the direct-path speed
+    // is given up, for this video only.
+    const media = currentMedia;
+    const original = media
+      ? media.playback?.originalUrl ?? originalMediaUrl(media.videoId, media.mediaKey)
+      : null;
+    if (original) {
+      corsProxyFallbackUsed = true;
+      player.crossOrigin = null;
+      setNotice("正在重試播放…");
+      switchSource(proxyForcedUrl(original), "original", true);
+      return;
+    }
+  }
   if (recovery.action === "reconnect") {
     props.updateNotice?.noteUnavailable();
     setNotice(recovery.message);
@@ -446,7 +504,13 @@ function onError(): void {
     const original = media
       ? media.playback?.originalUrl ?? originalMediaUrl(media.videoId, media.mediaKey)
       : null;
-    if (original) switchSource(original, "original", true);
+    // Resolve through the fallback flag at switch time: the CORS
+    // fallback may have fired while the original played during
+    // preparation, before the poll switched to this copy — returning
+    // to the bare URL would redirect cross-origin again without CORS.
+    if (original) {
+      switchSource(corsProxyFallbackUsed ? proxyForcedUrl(original) : original, "original", true);
+    }
   } else {
     setNotice(recovery.message);
   }
@@ -479,6 +543,14 @@ watch(
   () => props.media,
   (media, previous) => {
     applyMedia(media, previous ?? null);
+  },
+  { flush: "post" },
+);
+
+watch(
+  () => props.nextMedia,
+  () => {
+    maybePrefetchNext();
   },
   { flush: "post" },
 );
