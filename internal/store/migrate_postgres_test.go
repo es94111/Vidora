@@ -130,8 +130,8 @@ func TestPostgresInPlaceUpgradeFromV59(t *testing.T) {
 	if err != nil {
 		t.Fatalf("in-place upgrade from v59 must not refuse: %v", err)
 	}
-	if !slices.Equal(applied, []int{60}) {
-		t.Fatalf("applied %v, want exactly [60]", applied)
+	if !slices.Equal(applied, []int{60, 61}) {
+		t.Fatalf("applied %v, want exactly [60 61]", applied)
 	}
 	var name string
 	if err := handle.QueryRowContext(ctx,
@@ -285,5 +285,82 @@ func TestPostgresRequiresInPlaceUpgrades(t *testing.T) {
 	applied, err := applyNextPostgresSteps(ctx, handle, manifest)
 	if err != nil || len(applied) != 1 || applied[0] != manifest.LatestVersion {
 		t.Fatalf("did not apply the replay-safe migration: %v %v", applied, err)
+	}
+}
+
+// TestPostgresInPlaceUpgradeFromV60 replays the Cloudflare Tunnel
+// release step: a populated database at v60 (the MEGA S4 release) must
+// gain tunnel_settings in place via v61 — the step whose in_place flag
+// both manifests must carry (see TestPostgresManifestInPlaceParity) —
+// keep its rows, and land on exactly the fresh-build schema.
+func TestPostgresInPlaceUpgradeFromV60(t *testing.T) {
+	ctx := context.Background()
+	handle, err := db.OpenPostgres(ctx, testpg.URL(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer handle.Close()
+
+	manifest, err := loadPostgresManifest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	released := *manifest
+	released.LatestVersion = 60
+	released.Steps = manifest.Steps[:60]
+	for {
+		applied, err := applyNextPostgresSteps(ctx, handle, &released)
+		if err != nil {
+			t.Fatalf("build v60 database: %v", err)
+		}
+		if len(applied) == 0 {
+			break
+		}
+	}
+	if current, err := CurrentVersion(ctx, handle); err != nil || current != 60 {
+		t.Fatalf("built version = %d (%v), want 60", current, err)
+	}
+	if _, err := handle.ExecContext(ctx,
+		"INSERT INTO megas4_settings(id, payload, updated_at) VALUES (1, '{}', 'now')"); err != nil {
+		t.Fatalf("seed v60 row: %v", err)
+	}
+
+	applied, err := Apply(ctx, handle)
+	if err != nil {
+		t.Fatalf("in-place upgrade from v60 must not refuse: %v", err)
+	}
+	if !slices.Equal(applied, []int{61}) {
+		t.Fatalf("applied %v, want exactly [61]", applied)
+	}
+	if _, err := handle.ExecContext(ctx,
+		"INSERT INTO tunnel_settings(id, payload, updated_at) VALUES (1, '{}', 'now')"); err != nil {
+		t.Fatalf("tunnel_settings must exist after the upgrade: %v", err)
+	}
+	var kept int
+	if err := handle.QueryRowContext(ctx, "SELECT COUNT(*) FROM megas4_settings").Scan(&kept); err != nil || kept != 1 {
+		t.Fatalf("existing rows = %d (%v), want 1", kept, err)
+	}
+	if again, err := Apply(ctx, handle); err != nil || len(again) != 0 {
+		t.Fatalf("second apply = %v (%v), want nothing", again, err)
+	}
+
+	fresh, err := db.OpenPostgres(ctx, testpg.URL(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fresh.Close()
+	if _, err := Apply(ctx, fresh); err != nil {
+		t.Fatalf("fresh build: %v", err)
+	}
+	upgradedSchema, err := postgresSchemaCatalog(ctx, handle)
+	if err != nil {
+		t.Fatalf("read upgraded schema: %v", err)
+	}
+	freshSchema, err := postgresSchemaCatalog(ctx, fresh)
+	if err != nil {
+		t.Fatalf("read fresh schema: %v", err)
+	}
+	if !slices.Equal(upgradedSchema, freshSchema) {
+		t.Fatalf("upgraded schema differs from fresh build (%d vs %d objects)", len(upgradedSchema), len(freshSchema))
 	}
 }

@@ -3,8 +3,11 @@
 package main
 
 import (
+	"context"
 	"testing"
 	"time"
+
+	"github.com/es94111/vidora/internal/tunnel"
 )
 
 // TestDeploySignalTargetReplaysPendingTransition pins review NEW-1: a role
@@ -33,6 +36,32 @@ func TestDeploySignalTargetReplaysPendingTransition(t *testing.T) {
 	target.set(drain, activate)
 	if drained != 1 || activated != 1 {
 		t.Fatalf("post-wire = %d/%d, want 1/1", drained, activated)
+	}
+}
+
+// TestDeploySignalReplayReachesLateBuiltTunnelSupervisor pins the
+// full boot-window path from run(): a SIGUSR1 that arrives before the
+// handlers are wired is replayed into the eligibility holder at set
+// time, and the supervisor — built only after the listener exists —
+// must attach with that drained eligibility, never the boot role's.
+func TestDeploySignalReplayReachesLateBuiltTunnelSupervisor(t *testing.T) {
+	target := newDeploySignalTarget()
+	eligibility := newTunnelEligibilityHolder(true) // booted active
+
+	target.dispatch(-1) // SIGUSR1 lands mid-boot, before wiring
+	target.set(
+		func() { eligibility.set(false) },
+		func() { eligibility.set(true) },
+	)
+	if eligibility.current() {
+		t.Fatal("replayed drain did not reach the eligibility holder")
+	}
+
+	supervisor := tunnel.NewSupervisor(enabledTunnelSource(), nil)
+	eligibility.attach(supervisor)
+	supervisor.Tick(context.Background())
+	if state, _ := supervisor.State(); state != tunnel.StateIneligible {
+		t.Fatalf("supervisor state = %q, want %q after a replayed boot-window drain", state, tunnel.StateIneligible)
 	}
 }
 

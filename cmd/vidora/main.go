@@ -50,6 +50,7 @@ import (
 	"github.com/es94111/vidora/internal/share"
 	"github.com/es94111/vidora/internal/store"
 	"github.com/es94111/vidora/internal/transport"
+	"github.com/es94111/vidora/internal/tunnel"
 	"github.com/es94111/vidora/internal/usage"
 	"github.com/es94111/vidora/internal/web"
 )
@@ -136,6 +137,12 @@ func run() error {
 		return fmt.Errorf("推播設定無效：%w", err)
 	}
 	gates := gatesFor(conf.DeployRole)
+	// The tunnel supervisor's role eligibility lives in this holder
+	// from the start: the supervisor itself is only built once the
+	// listener exists, but deploy signals (and their boot-window
+	// replay) arrive before that, and their transitions must not be
+	// lost for the tunnel (see tunnel_eligibility.go).
+	tunnelEligibility := newTunnelEligibilityHolder(gates.tunnel)
 
 	// 全域日誌遮罩（審查 B6）：任何 slog 字串屬性都經 store.Redact，第三方
 	// 錯誤字串不得把金鑰或權杖帶進集中式日誌。輸出至 stdout，容器日誌
@@ -176,6 +183,12 @@ func run() error {
 	// stays synchronous: tests/deploy pins the active-boot reclaim contract and
 	// it is only a single-directory scan).
 	var postListen func(context.Context) error
+
+	// The Cloudflare Tunnel service and its supervisor are declared here
+	// so the shutdown path below can stop cloudflared before the HTTP
+	// server closes; both stay nil in skeleton mode (no database).
+	var tunnelService *tunnel.Service
+	var tunnelSupervisor *tunnel.Supervisor
 
 	options := web.Options{
 		StaticDir:   conf.StaticDir,
@@ -264,6 +277,17 @@ func run() error {
 		// tree (the same root BuildStorage uses for the local backend).
 		megas4Service.MediaRoot = filepath.Join(conf.DataDir, "media")
 		options.MegaS4 = megas4Service
+
+		// Cloudflare Tunnel: the token lives in the settings database
+		// (sealed with the same deployment key as the MEGA S4 secret).
+		// The supervisor is built after the listener exists (below): its
+		// health gate targets this process's own /readyz on loopback.
+		tunnelService = tunnel.New(handle,
+			func(plain string) (string, error) { return adminService.SealSecret(plain, tunnel.SecretLabel) },
+			func(ciphertext string) (string, error) {
+				return adminService.OpenSecret(ciphertext, tunnel.SecretLabel)
+			})
+		options.Tunnel = tunnelService
 
 		options.Backups = archiveService
 		options.Shares = share.New(storeHandle)
@@ -533,6 +557,13 @@ func run() error {
 		if options.Jobs != nil {
 			options.Jobs.Drain()
 		}
+		// A draining instance leaves the tunnel too: its pool takes no
+		// new work, so public tunnel traffic must go to the active
+		// replica. The supervisor is assigned below, after the
+		// listener opens, so the transition goes through the
+		// eligibility holder: recorded now, applied to the supervisor
+		// the moment it is attached (and immediately once it is).
+		tunnelEligibility.set(false)
 		logger.Info("部署訊號：停止採納新工作（draining）")
 	}, func() {
 		if ctx.Err() != nil {
@@ -544,6 +575,7 @@ func run() error {
 		if options.Jobs != nil {
 			options.Jobs.Activate(ctx)
 		}
+		tunnelEligibility.set(true)
 		logger.Info("部署訊號：恢復採納工作（active）")
 	})
 	// Un-wire the handlers before exit. The deferred Stop below runs after this
@@ -554,6 +586,54 @@ func run() error {
 	listener, err := net.Listen("tcp", conf.Listen)
 	if err != nil {
 		return fmt.Errorf("無法綁定 %s：%w", conf.Listen, err)
+	}
+
+	// Cloudflare Tunnel supervisor: cloudflared runs as a child of this
+	// process (Pdeathsig ties it to Vidora's life on Linux) and only
+	// while this instance's own /readyz passes — a sick Vidora takes
+	// its tunnel replica down with it, so the edge fails over to the
+	// healthy replica. A missing cloudflared binary or a bad token
+	// lands the supervisor in its error state; Vidora itself never
+	// crashes over the tunnel.
+	if tunnelService != nil {
+		readyzURL := tunnel.ReadinessURL(listener.Addr().String())
+		// The probe is local by definition: a proxy-free transport keeps
+		// an HTTP_PROXY from the environment from carrying it off-box.
+		healthClient := &http.Client{
+			Timeout:   3 * time.Second,
+			Transport: &http.Transport{Proxy: nil},
+		}
+		tunnelSupervisor = tunnel.NewSupervisor(tunnelService, func(ctx context.Context) error {
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, readyzURL, nil)
+			if err != nil {
+				return err
+			}
+			resp, err := healthClient.Do(req)
+			if err != nil {
+				return err
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode != http.StatusOK {
+				return fmt.Errorf("本機 /readyz 回應 %s", resp.Status)
+			}
+			return nil
+		})
+		tunnelSupervisor.Logf = func(format string, args ...any) {
+			logger.Info(fmt.Sprintf(format, args...))
+		}
+		// Tunnel participation follows the deployment role, like every
+		// other shared side effect: the settings row is shared, but a
+		// candidate or draining process — pool deliberately drained —
+		// must not join the public tunnel. Attach before Start so the
+		// first reconcile already honours it, and attach the holder's
+		// current value — the boot gate as amended by any transition
+		// replayed or received while the supervisor did not exist
+		// yet — never the boot gate alone; the deploy signals above
+		// keep it in step with runtime role transitions.
+		tunnelEligibility.attach(tunnelSupervisor)
+		tunnelService.AttachSupervisor(tunnelSupervisor)
+		tunnelSupervisor.Start(ctx)
+		defer tunnelSupervisor.Stop()
 	}
 
 	httpServer := &http.Server{
@@ -595,6 +675,13 @@ func run() error {
 	select {
 	case <-ctx.Done():
 		logger.Info("收到結束訊號，開始關閉")
+		// The tunnel replica leaves first: stop cloudflared (it
+		// deregisters its connections on SIGTERM) before the HTTP
+		// server stops answering, so the edge never routes to a
+		// half-shut instance.
+		if tunnelSupervisor != nil {
+			tunnelSupervisor.Stop()
+		}
 	case err := <-serveErr:
 		if err != nil && !errors.Is(err, http.ErrServerClosed) {
 			return fmt.Errorf("HTTP 服務異常結束：%w", err)
@@ -626,6 +713,7 @@ type startupGates struct {
 	cleanupOrphans bool // media.ReclaimOrphans: deletes unowned/expired upload temp files
 	maintenance    bool // admin.StartMaintenance: prune/backup/alerts ticks
 	claimJobs      bool // jobs adoption and claims
+	tunnel         bool // tunnel.Supervisor eligibility: joining the public tunnel
 }
 
 func gatesFor(role config.DeployRole) startupGates {
@@ -637,6 +725,7 @@ func gatesFor(role config.DeployRole) startupGates {
 		cleanupOrphans: active,
 		maintenance:    active,
 		claimJobs:      active,
+		tunnel:         active,
 	}
 }
 

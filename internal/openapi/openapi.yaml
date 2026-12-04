@@ -1674,6 +1674,46 @@ paths:
           $ref: "#/components/responses/Error"
         default:
           $ref: "#/components/responses/Error"
+  /api/admin/tunnel:
+    get:
+      operationId: adminGetTunnel
+      summary: Cloudflare Tunnel 設定
+      description: 讀取 Cloudflare Tunnel 整合設定與 supervisor 即時狀態（tunnel token 只回報 `has_token`，不回傳值）。`state` 為 `disabled`、`running`、`suspended-unhealthy`、`stopped` 或 `error`；`last_error` 為最近一次錯誤原因。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: 設定內容
+          content:
+            application/json:
+              schema: { type: object, description: 設定內容。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+    put:
+      operationId: adminUpdateTunnel
+      summary: 更新 Cloudflare Tunnel 設定
+      description: 更新 Cloudflare Tunnel 整合設定；`token` 留空表示不變更已儲存的 token。設定儲存後立即生效、不需重啟：啟用會啟動 supervisor（本機 /readyz 健康檢查通過後拉起 cloudflared），停用會立刻停止 cloudflared。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: 更新內容。 }
+      responses:
+        "200":
+          description: 操作結果
+          content:
+            application/json:
+              schema: { type: object, description: 操作結果。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
   /api/admin/megas4/{action}:
     post:
       operationId: adminMegaS4Action
