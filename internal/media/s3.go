@@ -184,16 +184,29 @@ func (s *S3Storage) sign(request *http.Request, payloadHash string) {
 	stringToSign := strings.Join([]string{
 		"AWS4-HMAC-SHA256", stamp, scope, hexDigest([]byte(canonicalRequest)),
 	}, "\n")
-	signature := hex.EncodeToString(s.hmac([]byte("AWS4"+s.Credentials.SecretKey), stringToSign))
+	signingKey := deriveSigningKey(s.Credentials.SecretKey, date, s.Region, "s3")
+	signature := hex.EncodeToString(hmacSHA256(signingKey, []byte(stringToSign)))
 	request.Header.Set("Authorization", fmt.Sprintf(
 		"AWS4-HMAC-SHA256 Credential=%s/%s, SignedHeaders=%s, Signature=%s",
 		s.Credentials.AccessKey, scope, signedHeaders, signature,
 	))
 }
 
-func (s *S3Storage) hmac(secret []byte, payload string) []byte {
-	mac := hmac.New(sha256.New, secret)
-	mac.Write([]byte(payload))
+// deriveSigningKey walks the SigV4 key derivation chain: the secret is
+// successively scoped to the date, the region and the service before it may
+// sign anything. Signing the string-to-sign with the raw "AWS4"+secret key
+// instead is the classic SigV4 mistake — every real verifier (AWS, MEGA S4)
+// answers it with SignatureDoesNotMatch.
+func deriveSigningKey(secret, date, region, service string) []byte {
+	kDate := hmacSHA256([]byte("AWS4"+secret), []byte(date))
+	kRegion := hmacSHA256(kDate, []byte(region))
+	kService := hmacSHA256(kRegion, []byte(service))
+	return hmacSHA256(kService, []byte("aws4_request"))
+}
+
+func hmacSHA256(key, payload []byte) []byte {
+	mac := hmac.New(sha256.New, key)
+	mac.Write(payload)
 	return mac.Sum(nil)
 }
 
