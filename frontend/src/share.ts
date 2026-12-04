@@ -1487,7 +1487,12 @@ interface ShareWebkitVideo {
         context.disabled = true;
         clearTimeout(context.timer!);
         sharePlaybackNotice("正在重試播放…");
-        switchSource(original, false);
+        // Resolve through the fallback flag at switch time: the CORS
+        // fallback may have fired while the original played during
+        // preparation, before the poll switched to this copy.
+        switchSource(context.corsProxyFallback
+          ? original + (original.includes("?") ? "&" : "?") + "proxy=1"
+          : original, false);
       } else {
         sharePlaybackNotice(supported && !context.disabled
           ? "影片暫時無法播放，準備完成後會自動重試。"

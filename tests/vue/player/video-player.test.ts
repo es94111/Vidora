@@ -238,6 +238,41 @@ describe("VideoPlayer media node + source generations (X09/X10/P12)", () => {
     expect(element.getAttribute("crossorigin")).toBeNull();
   });
 
+  it("keeps the proxy marker when a copy that became ready after the CORS fallback errors", async () => {
+    vi.useFakeTimers();
+    const stub = mediaStub as MediaStubEnv;
+    const poll = deferred<ResponseLike>();
+    const { element } = await mountPlayer({
+      media: media("v1", "k1", { state: "preparing", streamOrigin: "https://s4.example.test" }),
+      fetchImpl: () => poll.promise,
+    });
+    // Preparing: the cross-origin original plays while the poll waits.
+    expect(element.getAttribute("src")).toBe("/media/v1?v=k1");
+    expect(element.crossOrigin).toBe("anonymous");
+
+    // The bucket refuses the CORS load → proxy fallback mid-poll.
+    stub.configure(element, { error: { code: 4 } });
+    fire(element, "error");
+    await flushPromises();
+    expect(element.getAttribute("src")).toBe("/media/v1?v=k1&proxy=1");
+    expect(element.getAttribute("crossorigin")).toBeNull();
+
+    // The copy becomes ready and the poll switches to it.
+    await vi.advanceTimersByTimeAsync(5000);
+    poll.resolve(jsonResponse({
+      playback: { state: "ready", source_id: "src-k1", webm_url: "/playback/k1.webm" },
+    }));
+    await flushPromises();
+    expect(element.getAttribute("src")).toBe("/playback/k1.webm");
+
+    // A decode error on the copy returns to the *proxied* original,
+    // never the bare cross-origin URL.
+    stub.configure(element, { error: { code: 3 } });
+    fire(element, "error");
+    await flushPromises();
+    expect(element.getAttribute("src")).toBe("/media/v1?v=k1&proxy=1");
+  });
+
   it("classifies terminal errors without reload loops (P14)", async () => {
     const stub = mediaStub as MediaStubEnv;
     const { player, element } = await mountPlayer({ media: media("v1", "k1", {}, false) });

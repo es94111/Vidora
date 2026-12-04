@@ -2182,11 +2182,13 @@ function configureVideoPlayback(video: AppVideo) {
   // onError falls back to the same-origin proxy path below. The flag
   // must be set before any source is assigned.
   player.crossOrigin = context.corsDirect && !context.corsProxyFallback ? "anonymous" : null;
-  // A retained CORS fallback (same media reconfigured by a refresh) must
-  // keep the proxy marker on the original URL: returning to the bare URL
-  // would redirect cross-origin again without CORS, and the spent
-  // one-shot fallback could not recover a second time.
-  const effectiveOriginal = context.corsProxyFallback
+  // The original URL is resolved through this at every switch: once the
+  // CORS fallback has fired — possibly mid-poll, after this configurator
+  // ran — every later return to the original (a reconfigure of the same
+  // media, a WebM copy erroring after it became ready) must keep the
+  // proxy marker. The bare URL would redirect cross-origin again
+  // without CORS, and the spent one-shot fallback could not recover.
+  const effectiveOriginal = () => context.corsProxyFallback
     ? original + (original.includes("?") ? "&" : "?") + "proxy=1"
     : original;
   videoPlayback = context;
@@ -2233,7 +2235,7 @@ function configureVideoPlayback(video: AppVideo) {
       context.corsProxyFallback = true;
       player.crossOrigin = null;
       playbackNotice("正在重試播放…");
-      switchSource(original + (original.includes("?") ? "&" : "?") + "proxy=1", false, true);
+      switchSource(effectiveOriginal(), false, true);
       return;
     }
     if (player.error?.code === 2 && window.VidoraUpdates?.noteUnavailable) {
@@ -2245,7 +2247,7 @@ function configureVideoPlayback(video: AppVideo) {
       context.disabled = true;
       clearTimeout(context.timer!);
       playbackNotice("正在重試播放…");
-      switchSource(effectiveOriginal, false, true);
+      switchSource(effectiveOriginal(), false, true);
     } else {
       playbackNotice(supported && !context.disabled
         ? "影片暫時無法播放，準備完成後會自動重試。"
@@ -2256,7 +2258,7 @@ function configureVideoPlayback(video: AppVideo) {
   player.addEventListener("canplay", context.onCanPlay);
   if (!sameMedia) player.dataset.resumeApplied = "";
   const ready = supported && info!.state === "ready";
-  const url = ready ? info!.webm_url : effectiveOriginal;
+  const url = ready ? info!.webm_url : effectiveOriginal();
   // The viewer deliberately opened this video: load eagerly instead of
   // the element's metadata-only default, which would delay the first
   // frame until the browser decides it is needed.

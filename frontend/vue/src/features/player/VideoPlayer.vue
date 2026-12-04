@@ -504,7 +504,13 @@ function onError(): void {
     const original = media
       ? media.playback?.originalUrl ?? originalMediaUrl(media.videoId, media.mediaKey)
       : null;
-    if (original) switchSource(original, "original", true);
+    // Resolve through the fallback flag at switch time: the CORS
+    // fallback may have fired while the original played during
+    // preparation, before the poll switched to this copy — returning
+    // to the bare URL would redirect cross-origin again without CORS.
+    if (original) {
+      switchSource(corsProxyFallbackUsed ? proxyForcedUrl(original) : original, "original", true);
+    }
   } else {
     setNotice(recovery.message);
   }
