@@ -35,7 +35,12 @@ const (
 	DefaultHealthInterval   = 10 * time.Second
 	DefaultFailThreshold    = 3
 	DefaultRecoverThreshold = 2
-	childStopGrace          = 5 * time.Second
+	// DefaultConfigTimeout bounds one settings read per reconcile. The
+	// read goes to the database (and the seal opener); an unbounded read
+	// on a wedged PostgreSQL would stall the loop before it ever
+	// reaches the health gate, leaving a stale cloudflared up.
+	DefaultConfigTimeout = 5 * time.Second
+	childStopGrace       = 5 * time.Second
 )
 
 // HealthChecker reports whether this Vidora instance is fit to serve:
@@ -77,6 +82,10 @@ type Supervisor struct {
 	Interval         time.Duration
 	FailThreshold    int
 	RecoverThreshold int
+
+	// ConfigTimeout bounds the settings read at the top of each
+	// reconcile; zero falls back to DefaultConfigTimeout.
+	ConfigTimeout time.Duration
 
 	// Logf receives lifecycle lines (start/stop/health transitions).
 	// The token is never passed to it.
@@ -124,6 +133,13 @@ func (s *Supervisor) failThreshold() int {
 		return s.FailThreshold
 	}
 	return DefaultFailThreshold
+}
+
+func (s *Supervisor) configTimeout() time.Duration {
+	if s.ConfigTimeout > 0 {
+		return s.ConfigTimeout
+	}
+	return DefaultConfigTimeout
 }
 
 func (s *Supervisor) recoverThreshold() int {
@@ -244,7 +260,12 @@ func (s *Supervisor) reconcile(ctx context.Context) {
 	s.reconcileMu.Lock()
 	defer s.reconcileMu.Unlock()
 
-	cfg, err := s.Source.Config(ctx)
+	// The settings read gets its own bounded context: a wedged
+	// database must fail this step closed (the error path below stops
+	// the child), never stall the loop ahead of the health gate.
+	cfgCtx, cancel := context.WithTimeout(ctx, s.configTimeout())
+	cfg, err := s.Source.Config(cfgCtx)
+	cancel()
 	if err != nil {
 		// An unreadable config (database down, token undecryptable)
 		// must not keep a tunnel up: fail closed, Vidora keeps running.
@@ -321,11 +342,28 @@ func (s *Supervisor) reconcile(ctx context.Context) {
 	s.mu.Unlock()
 
 	if procRunning {
-		s.setState(StateRunning, "")
+		// The same stopped guard as the publish path below: a Stop
+		// that already killed this child owns the state.
+		s.mu.Lock()
+		if !s.stopped {
+			s.state = StateRunning
+			s.lastError = ""
+		}
+		s.mu.Unlock()
 		return
 	}
 	if streak < s.recoverThreshold() {
 		s.setState(StateStopped, "")
+		return
+	}
+
+	// A stopped supervisor never (re)starts a child: Stop may have run
+	// while this step was reading config or probing health. Stop owns
+	// the state in that case, so leave it untouched.
+	s.mu.Lock()
+	stopped := s.stopped
+	s.mu.Unlock()
+	if stopped {
 		return
 	}
 
@@ -344,10 +382,23 @@ func (s *Supervisor) reconcile(ctx context.Context) {
 		s.setState(StateError, fmt.Sprintf("cloudflared 啟動失敗：%v", err))
 		return
 	}
+	// Publish the child and the running state in the same locked
+	// section that checks stopped, so a concurrent Stop cannot
+	// interleave: either Stop ran first (stopped is set: kill the
+	// just-started child instead of publishing it, or the tunnel
+	// would keep accepting traffic throughout shutdown) or it runs
+	// after (its stopProc kills the published child and its state
+	// write wins).
 	s.mu.Lock()
+	if s.stopped {
+		s.mu.Unlock()
+		proc.stop()
+		return
+	}
 	s.proc = proc
 	s.startedToken = cfg.Token
+	s.state = StateRunning
+	s.lastError = ""
 	s.mu.Unlock()
 	s.logf("cloudflared 已啟動（%s）", path)
-	s.setState(StateRunning, "")
 }

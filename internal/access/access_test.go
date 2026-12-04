@@ -36,3 +36,16 @@ func TestModelLimitsEndpointCapability(t *testing.T) {
 		t.Fatalf("PUT model-limits capability = %q", got)
 	}
 }
+
+// TestTunnelEndpointCapability pins the Cloudflare Tunnel settings routes
+// to the settings capabilities, exactly like the megas4 routes beside
+// them: an empty mapping would make adminAPI 404 the tunnel panel for
+// everyone, full administrators included.
+func TestTunnelEndpointCapability(t *testing.T) {
+	if got := EndpointCapability("GET", "tunnel"); got != "settings.read" {
+		t.Fatalf("GET tunnel capability = %q", got)
+	}
+	if got := EndpointCapability("PUT", "tunnel"); got != "settings.write" {
+		t.Fatalf("PUT tunnel capability = %q", got)
+	}
+}

@@ -153,7 +153,7 @@ onBeforeUnmount(() => {
         <p v-if="liveView.lastError" class="form-error">最後錯誤：{{ liveView.lastError }}</p>
         <p v-if="data.updatedAt" class="panel-copy">設定最後更新：{{ clock.format(data.updatedAt) }}</p>
       </div>
-      <p class="inline-note">開通步驟：在 Cloudflare 後台建立 remotely-managed tunnel、把 public hostname 指向 http://localhost（Vidora 的連接埠），再把 token 貼到這裡。完整說明見 docs/cloudflare-tunnel.md。</p>
+      <p class="inline-note">開通步驟：在 Cloudflare 後台建立 remotely-managed tunnel、把 public hostname 指向 localhost 上 Vidora 的連接埠，再把 token 貼到這裡。完整說明見 docs/cloudflare-tunnel.md。</p>
     </section>
   </div>
   <p v-else class="inline-note">正在載入資料…</p>

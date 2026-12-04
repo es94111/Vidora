@@ -582,8 +582,13 @@ func run() error {
 	// lands the supervisor in its error state; Vidora itself never
 	// crashes over the tunnel.
 	if tunnelService != nil {
-		readyzURL := "http://" + listener.Addr().String() + "/readyz"
-		healthClient := &http.Client{Timeout: 3 * time.Second}
+		readyzURL := tunnel.ReadinessURL(listener.Addr().String())
+		// The probe is local by definition: a proxy-free transport keeps
+		// an HTTP_PROXY from the environment from carrying it off-box.
+		healthClient := &http.Client{
+			Timeout:   3 * time.Second,
+			Transport: &http.Transport{Proxy: nil},
+		}
 		tunnelSupervisor = tunnel.NewSupervisor(tunnelService, func(ctx context.Context) error {
 			req, err := http.NewRequestWithContext(ctx, http.MethodGet, readyzURL, nil)
 			if err != nil {

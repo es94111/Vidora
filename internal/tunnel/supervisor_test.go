@@ -350,3 +350,84 @@ func TestExecStarterWithFakeCloudflared(t *testing.T) {
 	}
 	t.Fatal("supervisor did not stop")
 }
+
+// TestStopDuringStartKillsChild pins the Stop/reconcile race: when Stop
+// returns while a reconcile is still inside the starter, the child that
+// launch produces must be killed immediately — never published — and
+// the supervisor must not end up running, or the tunnel would keep
+// accepting traffic throughout shutdown.
+func TestStopDuringStartKillsChild(t *testing.T) {
+	source := enabledSource()
+	health := &fakeHealth{}
+	child := &fakeChild{done: make(chan struct{})}
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	sup := NewSupervisor(source, health.check)
+	sup.BinaryPath = "/fake/cloudflared"
+	sup.RecoverThreshold = 1
+	sup.starter = func(_, _ string) (*childHandle, error) {
+		once.Do(func() { close(entered) })
+		<-release
+		return &childHandle{done: child.done, stop: child.stop}, nil
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		sup.Tick(context.Background())
+	}()
+	<-entered  // the reconcile is inside the starter now
+	sup.Stop() // must return without waiting for the starter
+	close(release)
+	<-done
+	if child.stopCalls != 1 {
+		t.Fatalf("child stopCalls = %d, want 1 (killed right after its blocked start)", child.stopCalls)
+	}
+	sup.mu.Lock()
+	proc := sup.proc
+	sup.mu.Unlock()
+	if proc != nil {
+		t.Fatal("supervisor published a child after Stop")
+	}
+	if state, _ := sup.State(); state == StateRunning {
+		t.Fatalf("state = %q after Stop raced a start, want not running", state)
+	}
+}
+
+// blockingSource never answers until its context ends, standing in for
+// a settings read wedged behind an unresponsive PostgreSQL.
+type blockingSource struct{}
+
+func (blockingSource) Config(ctx context.Context) (Config, error) {
+	<-ctx.Done()
+	return Config{}, ctx.Err()
+}
+
+// TestConfigReadTimeoutStopsChild pins the bounded settings read: when
+// the config read overruns its timeout the reconcile fails closed —
+// promptly, and with the running child stopped — instead of stalling
+// ahead of the health gate forever.
+func TestConfigReadTimeoutStopsChild(t *testing.T) {
+	source := enabledSource()
+	health := &fakeHealth{}
+	starter := &fakeStarter{}
+	sup := newTestSupervisor(source, health, starter)
+	runToRunning(t, sup)
+	child := starter.children[0]
+
+	sup.ConfigTimeout = 50 * time.Millisecond
+	sup.Source = blockingSource{}
+	start := time.Now()
+	sup.Tick(context.Background())
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("reconcile took %v with a wedged config source, want it bounded", elapsed)
+	}
+	select {
+	case <-child.done:
+	default:
+		t.Fatal("child kept running after the config read timed out")
+	}
+	if state, _ := sup.State(); state != StateError {
+		t.Fatalf("state = %q, want %q", state, StateError)
+	}
+}
