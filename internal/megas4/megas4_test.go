@@ -60,6 +60,7 @@ type fakeS4 struct {
 	mu       sync.Mutex
 	objects  map[string][]byte
 	failWith int
+	failBody string
 	failKeys map[string]int
 	server   *httptest.Server
 }
@@ -75,9 +76,11 @@ func newFakeS4(t *testing.T) *fakeS4 {
 func (f *fakeS4) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	failWith := f.failWith
+	failBody := f.failBody
 	f.mu.Unlock()
 	if failWith != 0 {
 		w.WriteHeader(failWith)
+		_, _ = w.Write([]byte(failBody))
 		return
 	}
 	parts := strings.SplitN(strings.TrimPrefix(r.URL.Path, "/"), "/", 2)
@@ -332,6 +335,36 @@ func TestConnectionProbe(t *testing.T) {
 	err := service.Test(ctx, nil)
 	if err == nil {
 		t.Fatal("test against a rejecting bucket succeeded")
+	}
+	if strings.Contains(err.Error(), "test-secret-key") {
+		t.Fatalf("test error leaks the secret: %v", err)
+	}
+}
+
+func TestConnectionProbeFailureIsInvalidWithS3Cause(t *testing.T) {
+	service := testService(t)
+	fake := newFakeS4(t)
+	seedSettings(t, service, fake)
+	fake.mu.Lock()
+	fake.failWith = http.StatusForbidden
+	fake.failBody = `<?xml version="1.0" encoding="UTF-8"?>` +
+		`<Error><Code>SignatureDoesNotMatch</Code>` +
+		`<Message>The request signature we calculated does not match</Message></Error>`
+	fake.mu.Unlock()
+	err := service.Test(context.Background(), nil)
+	if err == nil {
+		t.Fatal("test against a rejecting bucket succeeded")
+	}
+	// The route maps InvalidError to a 400 carrying the message, so the
+	// administrator sees the S3 cause instead of a generic failure.
+	var invalidErr *InvalidError
+	if !errors.As(err, &invalidErr) {
+		t.Fatalf("test error = %T (%v), want InvalidError", err, err)
+	}
+	for _, want := range []string{"連線測試失敗", "403", "SignatureDoesNotMatch"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("error = %q, want it to contain %q", err, want)
+		}
 	}
 	if strings.Contains(err.Error(), "test-secret-key") {
 		t.Fatalf("test error leaks the secret: %v", err)

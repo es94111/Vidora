@@ -20,6 +20,7 @@ type fakeS3 struct {
 	objects  map[string][]byte
 	requests []*http.Request
 	failWith int
+	failBody string
 	server   *httptest.Server
 }
 
@@ -52,9 +53,11 @@ func (f *fakeS3) record(request *http.Request) string {
 func (f *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	failWith := f.failWith
+	failBody := f.failBody
 	f.mu.Unlock()
 	if failWith != 0 {
 		w.WriteHeader(failWith)
+		_, _ = w.Write([]byte(failBody))
 		return
 	}
 	if r.Method == http.MethodGet && r.URL.Query().Get("list-type") == "2" {
@@ -351,5 +354,42 @@ func TestS3CheckBucket(t *testing.T) {
 	store.mu.Unlock()
 	if err := storage.CheckBucket(context.Background()); err == nil {
 		t.Fatal("check bucket against a rejecting server succeeded")
+	}
+}
+
+func TestS3ErrorSurfacesXMLCodeAndMessage(t *testing.T) {
+	store, storage := newFakeS3(t)
+	store.mu.Lock()
+	store.failWith = http.StatusForbidden
+	store.failBody = `<?xml version="1.0" encoding="UTF-8"?>` +
+		`<Error><Code>SignatureDoesNotMatch</Code>` +
+		`<Message>The request signature we calculated does not match</Message></Error>`
+	store.mu.Unlock()
+	err := storage.CheckBucket(context.Background())
+	if err == nil {
+		t.Fatal("check bucket against a rejecting server succeeded")
+	}
+	for _, want := range []string{"403", "SignatureDoesNotMatch", "The request signature we calculated does not match"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("error = %q, want it to contain %q", err, want)
+		}
+	}
+
+	// Without an XML error document the bare status format is unchanged.
+	store.mu.Lock()
+	store.failBody = "<html>proxy error</html>"
+	store.mu.Unlock()
+	err = storage.CheckBucket(context.Background())
+	if err == nil || err.Error() != "S3 GET 失敗：403" {
+		t.Fatalf("error = %v, want the bare status format", err)
+	}
+
+	// A DELETE answered 404 stays idempotent even on the failure path.
+	store.mu.Lock()
+	store.failWith = http.StatusNotFound
+	store.failBody = ""
+	store.mu.Unlock()
+	if err := storage.Delete("video-1/missing.mp4"); err != nil {
+		t.Fatalf("delete of a missing object: %v", err)
 	}
 }

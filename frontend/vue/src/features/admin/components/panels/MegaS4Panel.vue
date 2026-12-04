@@ -11,6 +11,7 @@
  * 或已儲存的值。
  */
 import { computed, onBeforeUnmount, reactive, ref, watch, type ComputedRef } from "vue";
+import { errorPresentation } from "../../../../api/errors";
 import { payloadOf, usePanelContext } from "../../panel";
 import { bytes } from "../../format";
 import { can } from "../../sections";
@@ -58,8 +59,19 @@ function formBody(): Record<string, unknown> {
   return body;
 }
 
+// API 層丟出的是 ApiError 純物件（不是 Error 實例），訊息要經
+// errorPresentation 取出，否則永遠只會顯示「未知錯誤」。取消（quiet）
+// 不是失敗：回傳空字串，由 notifyFailure 決定不顯示通知。
 function failure(cause: unknown): string {
-  return cause instanceof Error ? cause.message : "操作失敗（未知錯誤），請重新整理後重試。";
+  const presentation = errorPresentation(cause);
+  if (presentation.quiet) return "";
+  if (cause instanceof Error) return cause.message;
+  return presentation.message;
+}
+
+function notifyFailure(cause: unknown): void {
+  const message = failure(cause);
+  if (message) store.showNotice(message, true);
 }
 
 async function save(): Promise<void> {
@@ -71,7 +83,7 @@ async function save(): Promise<void> {
     store.showNotice("MEGA S4 設定已儲存；影片儲存後端的變更需重啟 Vidora 才生效。");
     await store.loadSection();
   } catch (cause) {
-    store.showNotice(failure(cause), true);
+    notifyFailure(cause);
   } finally {
     busy.value = false;
   }
@@ -84,7 +96,7 @@ async function testConnection(): Promise<void> {
     await ui.api.testMegaS4(formBody());
     store.showNotice("MEGA S4 連線測試成功，bucket 可正常存取。");
   } catch (cause) {
-    store.showNotice(failure(cause), true);
+    notifyFailure(cause);
   } finally {
     // The secret stays in the form on purpose: Test persists nothing, so
     // clearing here would drop the just-verified key before the save.
@@ -169,7 +181,7 @@ async function startMigrate(): Promise<void> {
     store.showNotice("搬移作業已啟動，進度會自動更新。");
     await store.loadSection();
   } catch (cause) {
-    store.showNotice(failure(cause), true);
+    notifyFailure(cause);
   } finally {
     migrateBusy.value = false;
   }
@@ -183,7 +195,7 @@ async function uploadBackup(): Promise<void> {
     store.showNotice("最新一份本機備份已上傳到 MEGA S4。");
     await store.loadSection();
   } catch (cause) {
-    store.showNotice(failure(cause), true);
+    notifyFailure(cause);
   } finally {
     busy.value = false;
   }

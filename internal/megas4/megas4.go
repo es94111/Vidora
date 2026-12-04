@@ -502,7 +502,11 @@ func (s *Service) Test(ctx context.Context, override *Update) error {
 	probeCtx, cancel := context.WithTimeout(ctx, testTimeout)
 	defer cancel()
 	if err := storage.CheckBucket(probeCtx); err != nil {
-		return fmt.Errorf("MEGA S4 連線測試失敗：%w", err)
+		// A failed probe is the administrator's to fix (wrong endpoint,
+		// bucket or keys), so report it as a validation error carrying
+		// the S3 cause: the route then answers 400 with the real reason
+		// instead of a generic 500 that swallows it.
+		return invalid("連線測試失敗：%s", err)
 	}
 	return nil
 }

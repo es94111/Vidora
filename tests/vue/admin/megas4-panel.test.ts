@@ -134,6 +134,22 @@ describe("MegaS4Panel", () => {
     expect(fetchCalls.some((call) => call.method === "POST" && call.url.includes("/api/admin/megas4/backup"))).toBe(true);
   });
 
+  it("shows the server's reason when the connection test fails, not an unknown error", async () => {
+    routes["/api/admin/megas4/test"] = jsonResponse(400, {
+      error: "連線測試失敗：S3 GET 失敗：403（SignatureDoesNotMatch：The request signature we calculated does not match）",
+    });
+    const { wrapper, store } = mountPanel(statusWire());
+    const testButton = wrapper.findAll("button").find((button) => button.text() === "測試連線");
+    await testButton?.trigger("click");
+    await flushPromises();
+    // The API layer throws an ApiError plain object; the notice must
+    // carry its message (the S3 cause), never the unknown-error text.
+    expect(store.pageNoticeIsError).toBe(true);
+    expect(store.pageNotice).toContain("連線測試失敗");
+    expect(store.pageNotice).toContain("SignatureDoesNotMatch");
+    expect(store.pageNotice).not.toContain("未知錯誤");
+  });
+
   it("keeps a typed secret after testing the connection so the save that follows persists it", async () => {
     routes["/api/admin/megas4"] = jsonResponse(200, statusWire());
     const { wrapper } = mountPanel(statusWire());

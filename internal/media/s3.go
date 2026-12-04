@@ -5,6 +5,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
@@ -234,11 +235,38 @@ func (s *S3Storage) do(request *http.Request) (*http.Response, error) {
 		if request.Method == http.MethodDelete && response.StatusCode == http.StatusNotFound {
 			return response, nil
 		}
-		io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
+		body, _ := io.ReadAll(io.LimitReader(response.Body, 4096))
 		response.Body.Close()
-		return nil, fmt.Errorf("S3 %s 失敗：%d", request.Method, response.StatusCode)
+		return nil, s3StatusError(request.Method, response.StatusCode, body)
 	}
 	return response, nil
+}
+
+// s3StatusError renders one failed S3 response. S3 answers errors with an
+// XML document carrying a stable Code and a human-readable Message; both
+// are worth surfacing verbatim, because a bare status code cannot tell a
+// signature mismatch from a missing bucket. A body that is not that
+// document (a proxy's error page, an empty HEAD answer) falls back to
+// the status alone.
+func s3StatusError(method string, status int, body []byte) error {
+	var document struct {
+		XMLName xml.Name `xml:"Error"`
+		Code    string   `xml:"Code"`
+		Message string   `xml:"Message"`
+	}
+	if err := xml.Unmarshal(body, &document); err == nil {
+		code := strings.TrimSpace(document.Code)
+		message := strings.TrimSpace(document.Message)
+		switch {
+		case code != "" && message != "":
+			return fmt.Errorf("S3 %s 失敗：%d（%s：%s）", method, status, code, message)
+		case code != "":
+			return fmt.Errorf("S3 %s 失敗：%d（%s）", method, status, code)
+		case message != "":
+			return fmt.Errorf("S3 %s 失敗：%d（%s）", method, status, message)
+		}
+	}
+	return fmt.Errorf("S3 %s 失敗：%d", method, status)
 }
 
 // Save uploads the source file and then removes it locally.
