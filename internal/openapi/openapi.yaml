@@ -4588,7 +4588,7 @@ paths:
                       properties:
                         id: { type: string, description: 朗讀要求使用的音色 ID。 }
                         name: { type: string, description: 顯示名稱。 }
-                  notice: { type: string, description: 音色清單暫時無法取得時的提示。 }
+                  notice: { type: string, description: 音色清單為空或暫時無法取得時的提示。 }
         "4XX":
           $ref: "#/components/responses/Error"
         default:
@@ -4612,7 +4612,7 @@ paths:
               properties:
                 kind: { type: string, description: 閱讀文件的種類。 }
                 provider: { type: string, enum: [openai, elevenlabs], description: 已啟用的語音服務。 }
-                voice: { type: string, maxLength: 80, description: 音色清單中的 ID。省略或留空使用服務預設音色。 }
+                voice: { type: string, maxLength: 80, description: 音色清單中的 ID。省略或留空使用服務預設音色。ElevenLabs 未指定預設音色時使用帳號清單中的第一個音色。 }
                 revision: { type: string, description: 閱讀文件回傳的 speech_revision。 }
                 part: { type: integer, minimum: 0, description: 從零開始的語音段落索引。 }
       responses:
