@@ -2,6 +2,7 @@ package media
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -9,6 +10,18 @@ import (
 	"testing"
 	"time"
 )
+
+// hangingStorage is an object storage whose Size never answers until the
+// test releases it: a bucket that stopped responding mid-request.
+type hangingStorage struct {
+	objectStorage
+	release chan struct{}
+}
+
+func (s hangingStorage) Size(string) (int64, error) {
+	<-s.release
+	return 0, errors.New("bucket unavailable")
+}
 
 // objectStorage is a Storage over a local directory that also carries the
 // upload and presign surface of an S3 backend, so cache tests can watch a
@@ -175,6 +188,33 @@ func TestPlaybackRemoveOrphansDeletesTheMirror(t *testing.T) {
 	}
 	if _, ok := cache.PublishedKey(sourceID); ok {
 		t.Fatalf("orphaned copy still reports a published key")
+	}
+}
+
+// TestPublishedKeyNeverWaitsOnTheStore pins the request-path contract:
+// resolving a copy's mirror state happens in the background, so a bucket
+// that stops answering cannot stall playback of a ready local copy.
+func TestPublishedKeyNeverWaitsOnTheStore(t *testing.T) {
+	bucket, err := NewLocalStorage(t.TempDir())
+	if err != nil {
+		t.Fatalf("bucket: %v", err)
+	}
+	storage := hangingStorage{objectStorage: objectStorage{bucket}, release: make(chan struct{})}
+	t.Cleanup(func() { close(storage.release) })
+	cache := NewPlaybackCache(storage, t.TempDir())
+
+	done := make(chan bool, 1)
+	go func() {
+		_, ok := cache.PublishedKey("some-source-id")
+		done <- ok
+	}()
+	select {
+	case ok := <-done:
+		if ok {
+			t.Fatalf("PublishedKey reported a mirror against a dead bucket")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatalf("PublishedKey blocked on the object store")
 	}
 }
 

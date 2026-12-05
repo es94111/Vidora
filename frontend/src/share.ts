@@ -1437,11 +1437,20 @@ interface ShareWebkitVideo {
     // this origin, and onError falls back to the proxy path when it
     // does not. Must be set before the source is assigned below.
     video.crossOrigin = context.corsDirect ? "anonymous" : null;
+    const withProxyMarker = (url: string) => /[?&]proxy=1(?:&|$)/.test(url)
+      ? url
+      : url + (url.includes("?") ? "&" : "?") + "proxy=1";
     shareStoryboard = info.storyboard || null;
     const current = () => sharePlayback === context && active && generation === scope && selectedVideo === selection;
     context.onCanPlay = () => { if (current()) sharePlaybackNotice(""); };
     const switchSource = (url: string, webm: boolean) => {
       if (!current()) return;
+      // Once the CORS fallback has fired, a copy switched to later (the
+      // poll reporting it ready) must keep the proxy marker, exactly
+      // like the original: the bare copy URL would redirect cross-origin
+      // again without CORS, and the spent one-shot fallback could not
+      // recover it.
+      if (webm && context.corsProxyFallback) url = withProxyMarker(url);
       if (context.restore) video.removeEventListener("loadedmetadata", context.restore);
       const position = Number(video.currentTime) || 0;
       const paused = video.paused;
@@ -1468,14 +1477,21 @@ interface ShareWebkitVideo {
     };
     context.onError = () => {
       if (!current()) return;
-      if (context.corsDirect && !context.corsProxyFallback && !context.webm && video.crossOrigin) {
+      if (context.corsDirect && !context.corsProxyFallback && video.crossOrigin) {
         // The bucket refused the anonymous-CORS load: drop CORS and
-        // reload through the same-origin proxy path (?proxy=1 skips the
-        // redirect), where playback and canvas capture both work.
+        // reload the active source — original or copy — through the
+        // same-origin proxy path (?proxy=1 skips the redirect), where
+        // playback and canvas capture both work. A failed copy retries
+        // as the copy: the original may be a file no browser can play.
         context.corsProxyFallback = true;
         video.crossOrigin = null;
         sharePlaybackNotice("正在重試播放…");
-        switchSource(original + (original.includes("?") ? "&" : "?") + "proxy=1", false);
+        const activeURL = context.webm ? video.getAttribute("src") || protectedUrl(info.webm_url) : null;
+        if (activeURL) {
+          switchSource(activeURL, true);
+        } else {
+          switchSource(withProxyMarker(original), false);
+        }
         return;
       }
       if (video.error?.code === 2 && window.VidoraUpdates?.noteUnavailable) {
@@ -1491,7 +1507,7 @@ interface ShareWebkitVideo {
         // fallback may have fired while the original played during
         // preparation, before the poll switched to this copy.
         switchSource(context.corsProxyFallback
-          ? original + (original.includes("?") ? "&" : "?") + "proxy=1"
+          ? withProxyMarker(original)
           : original, false);
       } else {
         sharePlaybackNotice(supported && !context.disabled

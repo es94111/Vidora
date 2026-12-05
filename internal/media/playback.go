@@ -81,9 +81,11 @@ type PlaybackCache struct {
 
 	// published and publishing track, by source id, the copies already
 	// mirrored to the object store and the mirrors currently uploading;
-	// state.mu guards both.
+	// probing tracks the background existence probes PublishedKey starts.
+	// state.mu guards all three.
 	published  map[string]bool
 	publishing map[string]bool
+	probing    map[string]bool
 
 	// OnDirectSource records that the original stored under key already plays
 	// as it is (an H.264/AAC MP4 that was never probed, from before 1.88.0).
@@ -109,6 +111,7 @@ func NewPlaybackCache(originals Storage, root string) *PlaybackCache {
 		progress:   map[string]int{},
 		published:  map[string]bool{},
 		publishing: map[string]bool{},
+		probing:    map[string]bool{},
 	}
 }
 
@@ -153,31 +156,54 @@ func (c *PlaybackCache) publishTarget() (Uploader, bool) {
 }
 
 // PublishedKey returns the object key of a copy's mirror once the mirror
-// exists, so the caller can presign it and let the client stream straight
-// from the object store. While the mirror is missing it starts (or
-// retries) the upload in the background and reports false; the caller
-// serves the local copy meanwhile, so playback is never worse than
-// serving locally. Backends that cannot presign report false at once and
-// never probe the store.
+// is known to exist, so the caller can presign it and let the client
+// stream straight from the object store. It never waits on the store:
+// while the mirror's state is unknown it starts a background probe (and,
+// when the probe finds nothing, the upload) and reports false, and the
+// caller serves the local copy meanwhile. Serving a ready local copy
+// therefore never depends on object-store responsiveness — an
+// unavailable bucket costs the direct path for a while, never playback.
+// Backends that cannot presign report false at once.
 func (c *PlaybackCache) PublishedKey(sourceID string) (string, bool) {
 	if _, ok := c.publishTarget(); !ok {
 		return "", false
 	}
-	key := CopyObjectKey(sourceID)
 	c.state.mu.Lock()
 	done := c.published[sourceID]
 	c.state.mu.Unlock()
 	if done {
-		return key, true
+		return CopyObjectKey(sourceID), true
 	}
-	if _, err := c.originals.Size(key); err == nil {
-		c.state.mu.Lock()
-		c.published[sourceID] = true
-		c.state.mu.Unlock()
-		return key, true
-	}
-	c.publish(sourceID)
+	c.probePublish(sourceID)
 	return "", false
+}
+
+// probePublish resolves a copy's unknown mirror state in the background:
+// a mirror that already exists (written before a restart, say) is
+// recorded as published, and a missing one starts its upload. Concurrent
+// probes for the same copy collapse into one.
+func (c *PlaybackCache) probePublish(sourceID string) {
+	c.state.mu.Lock()
+	if c.published[sourceID] || c.probing[sourceID] || c.publishing[sourceID] || c.state.closed {
+		c.state.mu.Unlock()
+		return
+	}
+	c.probing[sourceID] = true
+	c.state.mu.Unlock()
+	go func() {
+		defer func() {
+			c.state.mu.Lock()
+			delete(c.probing, sourceID)
+			c.state.mu.Unlock()
+		}()
+		if _, err := c.originals.Size(CopyObjectKey(sourceID)); err == nil {
+			c.state.mu.Lock()
+			c.published[sourceID] = true
+			c.state.mu.Unlock()
+			return
+		}
+		c.publish(sourceID)
+	}()
 }
 
 // publish mirrors one finished local copy to the object store in the
