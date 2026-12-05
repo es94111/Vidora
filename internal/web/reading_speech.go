@@ -27,8 +27,8 @@ func (s *Server) apiReadingVoices(w http.ResponseWriter, r *http.Request, videoI
 		return
 	}
 	provider := r.URL.Query().Get("provider")
-	if provider != readingvoice.OpenAI && provider != readingvoice.ElevenLabs {
-		s.writeError(w, http.StatusBadRequest, "請選擇 OpenAI 或 ElevenLabs。")
+	if !readingvoice.IsProvider(provider) {
+		s.writeError(w, http.StatusBadRequest, "請選擇支援的朗讀服務。")
 		return
 	}
 	decision, admitted := s.admitRequest(w, r, "ask", "reading-voices:"+owner)
@@ -78,7 +78,7 @@ func (s *Server) apiReadingSpeech(w http.ResponseWriter, r *http.Request, videoI
 	part, err := partValue.Int64()
 	typeIndex := slices.IndexFunc(readingTypes, func(candidate readingType) bool { return candidate.Kind == kind })
 	if typeIndex < 0 || err != nil || part < 0 || len(revision) != 64 ||
-		(provider != readingvoice.OpenAI && provider != readingvoice.ElevenLabs) {
+		!readingvoice.IsProvider(provider) {
 		s.writeError(w, http.StatusBadRequest, "朗讀文件、語音服務或分段無效。")
 		return
 	}

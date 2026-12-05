@@ -1,9 +1,9 @@
-export const CLOUD_READING_VOICES = { openai: "OpenAI", elevenlabs: "ElevenLabs" } as const;
+export const CLOUD_READING_VOICES = { openai: "OpenAI", elevenlabs: "ElevenLabs", gemini: "Gemini" } as const;
 
 export type CloudReadingVoice = keyof typeof CLOUD_READING_VOICES;
 
 export function isCloudReadingVoice(value: string): value is CloudReadingVoice {
-  return value === "openai" || value === "elevenlabs";
+  return value === "openai" || value === "elevenlabs" || value === "gemini";
 }
 
 export interface CloudVoiceOption {

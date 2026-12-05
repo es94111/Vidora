@@ -18,14 +18,14 @@ type readingSpeechStub struct {
 func (s *readingSpeechStub) Providers(context.Context) []string { return []string{"openai"} }
 
 func (s *readingSpeechStub) Voices(_ context.Context, provider string) (readingvoice.VoiceOptions, error) {
-	if provider != "openai" {
+	if provider != "openai" && provider != "gemini" {
 		return readingvoice.VoiceOptions{}, readingvoice.ErrUnavailable
 	}
 	return readingvoice.VoiceOptions{Voices: []readingvoice.Voice{{ID: "marin", Name: "Marin"}}}, nil
 }
 
 func (s *readingSpeechStub) Synthesize(_ context.Context, provider, voice, text string) ([]byte, error) {
-	if provider != "openai" {
+	if provider != "openai" && provider != "gemini" {
 		return nil, readingvoice.ErrUnavailable
 	}
 	s.requests = append(s.requests, provider+":"+text)
@@ -114,5 +114,49 @@ func TestReadingSpeechUsesOnlyTheOwnersCurrentDocument(t *testing.T) {
 	}
 	if strings.Join(voice.voices, ",") != ",marin" {
 		t.Fatalf("speech did not preserve the default or explicit voice: %v", voice.voices)
+	}
+}
+
+func TestReadingSpeechAcceptsGeminiProvider(t *testing.T) {
+	source := strings.Repeat("這是原文", 170)
+	fixture := newTranslateJobFixture(t, []map[string]any{englishSource(1, 0, 1000, source)})
+	voice := &readingSpeechStub{}
+	fixture.server.readingSpeech = voice
+	cookie := signedIn(t, fixture.server.sessions, fixture.owner)
+	path := "/api/videos/" + fixture.videoID + "/reading"
+	resp := adminRequest(t, fixture.server, http.MethodGet, path, cookie, "", nil)
+	if resp.Code != http.StatusOK {
+		t.Fatalf("reading = %d %s", resp.Code, resp.Body)
+	}
+	var revision string
+	for _, document := range mapsOf(decodeJSON(t, resp)["documents"].([]any)) {
+		if document["kind"] == "transcript_original" {
+			revision = textOf(document["speech_revision"])
+		}
+	}
+	if len(revision) != 64 {
+		t.Fatalf("missing transcript revision: %q", revision)
+	}
+	options := adminRequest(t, fixture.server, http.MethodGet, path+"/voices?provider=gemini", cookie, "", nil)
+	if options.Code != http.StatusOK || !strings.Contains(options.Body.String(), `"name":"Marin"`) {
+		t.Fatalf("gemini voice options = %d %s", options.Code, options.Body)
+	}
+	options = adminRequest(t, fixture.server, http.MethodGet, path+"/voices?provider=bogus", cookie, "", nil)
+	if options.Code != http.StatusBadRequest {
+		t.Fatalf("unknown provider voice options = %d %s", options.Code, options.Body)
+	}
+	post := adminRequest(t, fixture.server, http.MethodPost, path+"/speech", cookie, "application/json",
+		map[string]any{"kind": "transcript_original", "provider": "gemini", "revision": revision, "part": 0})
+	if post.Code != http.StatusOK || post.Body.String() != "ID3-fixture" ||
+		post.Header().Get("Content-Type") != "audio/mpeg" {
+		t.Fatalf("gemini speech = %d %s", post.Code, post.Body)
+	}
+	post = adminRequest(t, fixture.server, http.MethodPost, path+"/speech", cookie, "application/json",
+		map[string]any{"kind": "transcript_original", "provider": "bogus", "revision": revision, "part": 0})
+	if post.Code != http.StatusBadRequest || len(voice.requests) != 1 {
+		t.Fatalf("unknown provider speech = %d, provider calls %d", post.Code, len(voice.requests))
+	}
+	if len(voice.requests) != 1 || !strings.HasPrefix(voice.requests[0], "gemini:") {
+		t.Fatalf("synthesized requests = %v", voice.requests)
 	}
 }

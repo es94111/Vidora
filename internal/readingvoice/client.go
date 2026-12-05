@@ -19,6 +19,7 @@ import (
 const (
 	OpenAI     = "openai"
 	ElevenLabs = "elevenlabs"
+	Gemini     = "gemini"
 
 	maxAudioBytes = 8 << 20
 	speechTimeout = 65 * time.Second
@@ -42,7 +43,14 @@ type provider struct {
 	defaultVoice string
 }
 
-var providerNames = []string{OpenAI, ElevenLabs}
+var providerNames = []string{OpenAI, ElevenLabs, Gemini}
+
+// IsProvider reports whether name is one of the speech providers, so HTTP
+// handlers and other callers share a single source of truth instead of
+// repeating a provider whitelist.
+func IsProvider(name string) bool {
+	return slices.Contains(providerNames, name)
+}
 
 type Client struct {
 	admin       *admin.Service
@@ -51,6 +59,9 @@ type Client struct {
 	slots       chan struct{}
 	catalogSlot chan struct{}
 	eleven      cachedVoices
+	// pcmToMP3 converts Gemini's raw PCM answer into MP3; it is a field so
+	// tests can substitute a fake converter instead of requiring ffmpeg.
+	pcmToMP3 func(ctx context.Context, pcm []byte) ([]byte, error)
 }
 
 func New(getenv func(string) string, management *admin.Service) *Client {
@@ -64,6 +75,10 @@ func New(getenv func(string) string, management *admin.Service) *Client {
 	openAIVoice := option("VIDORA_OPENAI_TTS_VOICE", "marin")
 	if legacyOpenAIModel(openAIModel) && !containsVoice(openAIVoicesLegacy, openAIVoice) {
 		openAIVoice = "alloy"
+	}
+	geminiVoice := option("VIDORA_GEMINI_TTS_VOICE", "Kore")
+	if !containsVoice(geminiVoices, geminiVoice) {
+		geminiVoice = "Kore"
 	}
 	return &Client{
 		admin: management,
@@ -79,7 +94,14 @@ func New(getenv func(string) string, management *admin.Service) *Client {
 				model:        option("VIDORA_ELEVENLABS_TTS_MODEL", "eleven_multilingual_v2"),
 				defaultVoice: option("VIDORA_ELEVENLABS_TTS_VOICE_ID", ""),
 			},
+			Gemini: {
+				label:        "Gemini",
+				envKey:       option("VIDORA_GEMINI_TTS_API_KEY", ""),
+				model:        option("VIDORA_GEMINI_TTS_MODEL", "gemini-2.5-flash-preview-tts"),
+				defaultVoice: geminiVoice,
+			},
 		},
+		pcmToMP3:    ffmpegPCMToMP3,
 		slots:       make(chan struct{}, 4),
 		catalogSlot: make(chan struct{}, 1),
 		http: &http.Client{
@@ -128,31 +150,19 @@ func (c *Client) Synthesize(ctx context.Context, name, voice, text string) ([]by
 	if voice == "" {
 		voice = p.defaultVoice
 	}
-	if voice == "" || voice != p.defaultVoice {
-		if name == ElevenLabs && voice != "" && !elevenLabsVoiceID.MatchString(voice) {
-			return nil, ErrVoice
-		}
-		options := c.voiceOptions(ctx, name, p, key)
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		if options.Notice != "" {
-			return nil, ErrCatalog
-		}
-		if voice == "" {
-			if len(options.Voices) == 0 {
-				return nil, ErrEmptyCatalog
-			}
-			voice = options.Voices[0].ID
-		} else if !containsVoice(options.Voices, voice) {
-			return nil, ErrVoice
-		}
+	if resolved, err := c.resolveVoice(ctx, name, p, key, voice); err != nil {
+		return nil, err
+	} else {
+		voice = resolved
 	}
 	select {
 	case c.slots <- struct{}{}:
 		defer func() { <-c.slots }()
 	default:
 		return nil, ErrBusy
+	}
+	if name == Gemini {
+		return c.synthesizeGemini(ctx, p, key, voice, text)
 	}
 	endpoint := "https://api.openai.com/v1/audio/speech"
 	payload := map[string]string{"input": text, "model": p.model, "voice": voice, "response_format": "mp3"}
@@ -187,6 +197,14 @@ func (c *Client) Synthesize(ctx context.Context, name, voice, text string) ([]by
 	case http.StatusOK:
 	case http.StatusTooManyRequests:
 		return nil, ErrBusy
+	case http.StatusBadRequest, http.StatusNotFound:
+		// ElevenLabs rejects an unusable voice ID (unknown, removed, or not
+		// shared with this account) with 400/404; surface that as a voice
+		// problem so the listener can pick another voice.
+		if name == ElevenLabs {
+			return nil, ErrVoice
+		}
+		return nil, ErrGeneration
 	default:
 		// Provider errors may contain private text or credentials.
 		return nil, ErrGeneration
@@ -196,6 +214,43 @@ func (c *Client) Synthesize(ctx context.Context, name, voice, text string) ([]by
 		return nil, ErrGeneration
 	}
 	return data, nil
+}
+
+// resolveVoice validates the requested voice for a provider and resolves an
+// empty request to the provider default or the first catalog voice.
+func (c *Client) resolveVoice(ctx context.Context, name string, p provider, key, voice string) (string, error) {
+	switch {
+	case voice != "" && voice == p.defaultVoice:
+		return voice, nil
+	case name == ElevenLabs && voice != "":
+		// A custom ElevenLabs voice ID (for example a Voice Library voice
+		// shared with this account) is not in the account catalog, so a
+		// well-formed ID is tried directly instead of being rejected for
+		// missing catalog membership; a catalog outage must not block it
+		// either. ElevenLabs answers an unusable ID with 400/404, which
+		// Synthesize maps to ErrVoice.
+		if !elevenLabsVoiceID.MatchString(voice) {
+			return "", ErrVoice
+		}
+		return voice, nil
+	}
+	options := c.voiceOptions(ctx, name, p, key)
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if options.Notice != "" {
+		return "", ErrCatalog
+	}
+	if voice == "" {
+		if len(options.Voices) == 0 {
+			return "", ErrEmptyCatalog
+		}
+		return options.Voices[0].ID, nil
+	}
+	if !containsVoice(options.Voices, voice) {
+		return "", ErrVoice
+	}
+	return voice, nil
 }
 
 func isMP3(data []byte) bool {

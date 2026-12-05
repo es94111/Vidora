@@ -55,6 +55,9 @@ func (c *Client) Voices(ctx context.Context, name string) (VoiceOptions, error) 
 }
 
 func (c *Client) voiceOptions(ctx context.Context, name string, p provider, key string) VoiceOptions {
+	if name == Gemini {
+		return VoiceOptions{Voices: geminiVoices}
+	}
 	if name == OpenAI {
 		if legacyOpenAIModel(p.model) {
 			return VoiceOptions{Voices: openAIVoicesLegacy}
