@@ -434,7 +434,7 @@ interface AdminApiRatePolicy {
   concurrency?: number;
   concurrency_supported: boolean;
 }
-interface AdminWebSearchProvider {
+interface AdminProviderKey {
   id: string;
   label: string;
   source: string;
@@ -442,8 +442,14 @@ interface AdminWebSearchProvider {
   fingerprint: string | null;
   environment_configured: boolean;
   error: string | null;
-  env: string;
   stored: boolean;
+}
+interface AdminWebSearchProvider extends AdminProviderKey {
+  env: string;
+}
+interface AdminReadingTTSData {
+  providers: AdminProviderKey[];
+  encryption_ready: boolean;
 }
 interface AdminListData {
   items: AdminListItem[];
@@ -747,6 +753,7 @@ const SECTIONS: Record<string, AdminSectionSpec> = {
   "login-rate-limit": { title: "登入限流", eyebrow: "LOGIN ADMISSION CONTROL", description: "全站登入與 OAuth callback 保護；僅完整管理員可設定，不影響訪客分享的獨立限流。" },
   "api-rate-limits": { title: "API 限流", eyebrow: "EXPENSIVE ENDPOINTS, BOUNDED", description: "限制 Ask AI、影片上傳、網址匯入與管理端點的請求頻率與並行數；超限回傳 429 與 Retry-After。" },
   "web-search": { title: "網路搜尋", eyebrow: "LIVE SOURCES, YOUR KEYS", description: "設定 Ask AI 使用的搜尋供應商與加密金鑰；資料庫金鑰優先於環境變數，只顯示指紋不回讀。" },
+  "reading-tts": { title: "朗讀語音（TTS）", eyebrow: "", description: "設定閱讀摘要與逐字稿使用的 OpenAI 和 ElevenLabs 金鑰。" },
   roles: { title: "管理角色", eyebrow: "LEAST PRIVILEGE BY DESIGN", description: "管理角色僅能由部署環境授予。每次 API 都重新驗證權限，無法在網頁自行升級。" },
   alerts: { title: "異常通知", eyebrow: "KNOW BEFORE IT ESCALATES", description: "集中追蹤失敗率、卡住工作、請求配額及預算警示；可啟用自訂 HTTPS Webhook。" },
   backups: { title: "備份與復原", eyebrow: "RECOVERY WITH CONFIDENCE", description: "排程資料庫與本機媒體備份，支援備份檔上傳、驗證、下載與安全還原。", create: "立即備份" },
@@ -756,7 +763,7 @@ const SECTIONS: Record<string, AdminSectionSpec> = {
   pricing: { title: "模型單價", eyebrow: "TRANSPARENT TOKEN PRICING", description: "手動單價優先；未匹配時使用自動同步的 models.dev 價格目錄。變更不會追溯重算歷史請求。", create: "新增模型單價" },
   budgets: { title: "月預算", eyebrow: "WARN, NEVER BLOCK", description: "設定全站與每使用者的 UTC 月預算及警示比例；僅供估算警示，不取代原有請求次數配額。" },
 };
-const SECTION_CAPABILITIES: Record<string, string> = { "login-rate-limit": "settings.read", "api-rate-limits": "settings.read", "web-search": "settings.read", retention: "settings.read", "google-drive": "settings.read", pricing: "pricing.read", budgets: "budgets.read", roles: "users.read" };
+const SECTION_CAPABILITIES: Record<string, string> = { "login-rate-limit": "settings.read", "api-rate-limits": "settings.read", "web-search": "settings.read", "reading-tts": "settings.read", retention: "settings.read", "google-drive": "settings.read", pricing: "pricing.read", budgets: "budgets.read", roles: "users.read" };
 const ROLE_LABELS: Record<string, string> = { admin: "完整管理員", operator: "營運管理", viewer: "唯讀檢視" };
 function can(capability: string) { return adminState.session?.admin_capabilities?.includes(capability) === true; }
 function canView(section: string) {
@@ -1362,6 +1369,7 @@ async function loadSection() {
     else if (section === "login-rate-limit") content = renderLoginRateLimit(data);
     else if (section === "api-rate-limits") content = renderApiRateLimits(data);
     else if (section === "web-search") content = renderWebSearch(data);
+    else if (section === "reading-tts") content = renderReadingTTS(data);
     else if (section === "google-drive") content = renderGoogleDrive(data as unknown as AdminGDriveStatus);
     else content = renderRetention(data);
     $admin("#pageContent").replaceChildren(content);
@@ -3344,6 +3352,72 @@ function renderWebSearch(data: AdminWebSearchData) {
   panel.append(form);
   root.append(panel);
   return root;
+}
+
+function renderReadingTTS(data: AdminReadingTTSData) {
+  if (!Array.isArray(data.providers) || !data.providers.length) throw new Error("朗讀語音設定格式不正確。");
+  const writable = can("settings.write");
+  const panel = element("section", "panel");
+  panel.append(panelHeading("朗讀服務與金鑰", "金鑰加密儲存。使用者可在閱讀視窗選擇已設定的服務與音色。"));
+  if (!data.encryption_ready) {
+    panel.append(element("p", "form-error", "請先在伺服器設定 VIDORA_KEY_ENCRYPTION_KEY，即可由後台儲存金鑰。"));
+  }
+  const form = element("form", "retention-form");
+  const fields = element("div", "form-fields");
+  for (const item of data.providers) {
+    const block = element("div");
+    const source = item.source === "database" ? "資料庫（加密）" : item.source === "environment" ? "環境變數" : "";
+    const status = [item.configured ? "已設定" : "未設定", source];
+    if (item.fingerprint) status.push(`指紋 ${item.fingerprint}`);
+    block.append(element("h3", "", item.label), element("p", "panel-copy", status.filter(Boolean).join("｜")));
+    if (item.error) block.append(element("p", "form-error", item.error));
+    const key = inputField(`${item.id}_key`, `${item.label} API 金鑰`, "", {
+      type: "password", maxLength: 512, autoComplete: "new-password",
+      placeholder: item.configured ? "留空以保留現有金鑰" : "貼上 API 金鑰",
+      disabled: !writable || !data.encryption_ready,
+    });
+    block.append(key.node);
+    if (item.stored) {
+      const label = item.environment_configured ? "清除已儲存的金鑰，改用環境變數" : "清除已儲存的金鑰";
+      const clear = checkboxField(`clear_${item.id}`, label, false, !writable);
+      clear.input.addEventListener("change", () => {
+        key.input.disabled = !writable || !data.encryption_ready || clear.input.checked;
+      });
+      block.append(clear.node);
+    }
+    fields.append(block);
+  }
+  const save = element("button", "button primary", "儲存朗讀語音設定");
+  save.type = "submit";
+  save.disabled = !writable;
+  const actions = element("div", "form-actions");
+  actions.append(save);
+  form.append(fields, actions);
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (save.disabled || !form.reportValidity()) return;
+    const inputs = new FormData(form);
+    const body: Record<string, string | boolean> = {};
+    for (const item of data.providers) {
+      const key = inputs.get(`${item.id}_key`);
+      if (inputs.has(`clear_${item.id}`)) body[`clear_${item.id}`] = true;
+      else if (typeof key === "string" && key.trim()) body[`${item.id}_key`] = key.trim();
+    }
+    if (!Object.keys(body).length) return;
+    const enabledFields = Array.from(form.querySelectorAll<HTMLInputElement>("input:enabled"));
+    for (const field of enabledFields) field.disabled = true;
+    try {
+      await runAction(save, {
+        path: "/api/admin/reading-tts", method: "PUT", body,
+        success: "朗讀語音設定已儲存。",
+        after: () => form.reset(),
+      });
+    } finally {
+      for (const field of enabledFields) field.disabled = false;
+    }
+  });
+  panel.append(form);
+  return panel;
 }
 
 function renderRetention(data: AdminRetentionData) {

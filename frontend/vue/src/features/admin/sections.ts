@@ -15,6 +15,7 @@ export type AdminSectionId =
   | "services"
   | "keys"
   | "web-search"
+  | "reading-tts"
   | "ask-prompts"
   | "usage"
   | "costs"
@@ -61,6 +62,7 @@ export const SECTIONS: Record<AdminSectionId, AdminSectionSpec> = {
   "api-rate-limits": { title: "API 限流", description: "限制 Ask AI、影片上傳、網址匯入與管理端點的請求頻率與並行數；超限回傳 429 與 Retry-After。" },
   "ask-prompts": { title: "Ask AI Learning Loop", description: "以自建題庫比較提示詞，邀請使用者評選回答，再驗證與套用候選版本。" },
   "web-search": { title: "網路搜尋", description: "設定 Ask AI 使用的搜尋供應商與加密金鑰；資料庫金鑰優先於環境變數，只顯示指紋不回讀。" },
+  "reading-tts": { title: "朗讀語音（TTS）", description: "設定閱讀摘要與逐字稿使用的 OpenAI 和 ElevenLabs 金鑰。" },
   roles: { title: "管理角色", description: "管理角色僅能由部署環境授予。每次 API 都重新驗證權限，無法在網頁自行升級。" },
   alerts: { title: "異常通知", description: "集中追蹤失敗率、卡住工作、請求配額及預算警示；可啟用自訂 HTTPS Webhook。" },
   backups: { title: "網站備份與復原", description: "排程資料庫與本機媒體備份，支援備份檔上傳、驗證、下載與安全還原。", create: "立即備份" },
@@ -79,6 +81,7 @@ export const SECTION_CAPABILITIES: Record<string, string> = {
   feedback: "feedback.read",
   "api-rate-limits": "settings.read",
   "web-search": "settings.read",
+  "reading-tts": "settings.read",
   "ask-prompts": "settings.read",
   retention: "settings.read",
   "google-drive": "settings.read",
@@ -202,7 +205,7 @@ export const NAV_GROUPS: readonly AdminNavGroup[] = [
   {
     label: "AI 設定",
     topics: [
-      { label: "服務與金鑰", sections: ["services", "keys", "web-search"] },
+      { label: "服務與金鑰", sections: ["services", "keys", "web-search", "reading-tts"] },
       { label: "提示詞", sections: ["ask-prompts"] },
       { label: "成本與預算", sections: ["costs", "pricing", "budgets"] },
     ],

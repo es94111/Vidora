@@ -1282,7 +1282,7 @@ export function decodeApiRateLimitsData(value: unknown): AdminApiRateLimitsData 
   return { policies, recentBlocks: int(value.recent_blocks) };
 }
 
-export interface AdminWebSearchProvider {
+interface AdminProviderKey {
   id: string;
   label: string;
   source: string;
@@ -1290,8 +1290,37 @@ export interface AdminWebSearchProvider {
   fingerprint: string | null;
   environmentConfigured: boolean;
   error: string | null;
-  env: string;
   stored: boolean;
+}
+
+export interface AdminWebSearchProvider extends AdminProviderKey {
+  env: string;
+}
+
+export interface AdminReadingTTSData {
+  providers: AdminProviderKey[];
+  encryptionReady: boolean;
+}
+
+function decodeAdminProviderKey(raw: Record<string, unknown>): AdminProviderKey {
+  return {
+    id: str(raw.id),
+    label: str(raw.label),
+    source: str(raw.source),
+    configured: bool(raw.configured),
+    fingerprint: optStr(raw.fingerprint),
+    environmentConfigured: bool(raw.environment_configured),
+    error: optStr(raw.error),
+    stored: bool(raw.stored),
+  };
+}
+
+export function decodeReadingTTSData(value: unknown): AdminReadingTTSData | null {
+  if (!isRecord(value) || !Array.isArray(value.providers)) return null;
+  return {
+    providers: value.providers.filter(isRecord).map(decodeAdminProviderKey),
+    encryptionReady: bool(value.encryption_ready),
+  };
 }
 
 export interface AdminWebSearchData {
@@ -1307,17 +1336,7 @@ export function decodeWebSearchData(value: unknown): AdminWebSearchData | null {
   const providers: AdminWebSearchProvider[] = [];
   for (const raw of value.providers) {
     if (!isRecord(raw)) continue;
-    providers.push({
-      id: str(raw.id),
-      label: str(raw.label),
-      source: str(raw.source),
-      configured: bool(raw.configured),
-      fingerprint: optStr(raw.fingerprint),
-      environmentConfigured: bool(raw.environment_configured),
-      error: optStr(raw.error),
-      env: str(raw.env),
-      stored: bool(raw.stored),
-    });
+    providers.push({ ...decodeAdminProviderKey(raw), env: str(raw.env) });
   }
   return {
     providers,

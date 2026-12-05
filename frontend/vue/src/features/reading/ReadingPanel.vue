@@ -15,13 +15,16 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import {
   CLOUD_READING_VOICES,
+  READING_VOICE_LOAD_ERROR,
   createReadingAudio,
   isCloudReadingVoice,
+  loadReadingVoices,
   readingAudioActive,
   readingAudioBusy,
   readingAudioLabel,
   type CloudReadingStatus,
   type CloudReadingVoice,
+  type CloudVoiceOption,
 } from "../../../../src/reading-audio";
 import { useToast } from "../../composables/useToast";
 import { useCaptionsStore } from "../../stores/captions";
@@ -86,6 +89,11 @@ const {
 
 const speechVoiceProvider = ref<"browser" | CloudReadingVoice>("browser");
 const cloudProviders = computed(() => (reading.reading?.speechProviders ?? []).filter(isCloudReadingVoice));
+const hasVoiceChoices = computed(() => reading.reading?.speechVoiceChoices === true);
+const cloudVoice = ref("");
+const cloudVoices = ref<CloudVoiceOption[]>([]);
+const voicesLoading = ref(false);
+const voicesNotice = ref("");
 const speechRevision = computed(() => documentsByKind.value.get(speechKind.value)?.speechRevision);
 const cloudStatus = ref<CloudReadingStatus>({ state: "idle", message: "" });
 const cloud = createReadingAudio((status) => { cloudStatus.value = status; });
@@ -120,7 +128,10 @@ function toggleSpeech(): void {
     document.querySelector<HTMLVideoElement>("#videoPlayer")?.pause();
     if (provider === "browser") startSpeech();
     else if (speechRevision.value) {
-      cloud.start({ videoId: speechScope.value, kind: speechKind.value, provider, revision: speechRevision.value }, speechRate.value);
+      cloud.start({
+        videoId: speechScope.value, kind: speechKind.value, provider,
+        revision: speechRevision.value, voice: hasVoiceChoices.value ? cloudVoice.value : undefined,
+      }, speechRate.value);
     }
   }
 }
@@ -135,6 +146,26 @@ watch(cloudProviders, (providers) => {
   if (provider !== "browser" && !providers.includes(provider)) speechVoiceProvider.value = "browser";
 }, { flush: "sync" });
 watch(speechVoiceProvider, stopCurrentSpeech, { flush: "sync" });
+watch([speechVoiceProvider, speechScope, hasVoiceChoices], async ([provider, videoId, supported], _, onCleanup) => {
+  cloudVoice.value = "";
+  cloudVoices.value = [];
+  voicesLoading.value = false;
+  voicesNotice.value = "";
+  if (!supported || provider === "browser" || !videoId) return;
+  const controller = new AbortController();
+  onCleanup(() => controller.abort());
+  voicesLoading.value = true;
+  try {
+    const { voices, notice } = await loadReadingVoices(videoId, provider, controller.signal);
+    if (controller.signal.aborted) return;
+    cloudVoices.value = voices;
+    voicesNotice.value = notice;
+  } catch {
+    if (!controller.signal.aborted) voicesNotice.value = READING_VOICE_LOAD_ERROR;
+  } finally {
+    if (!controller.signal.aborted) voicesLoading.value = false;
+  }
+}, { flush: "sync" });
 watch([speechScope, speechKind, speechRevision], cloud.stop, { flush: "sync" });
 onMounted(() => window.addEventListener("pagehide", cloud.stop));
 onBeforeUnmount(() => {
@@ -247,6 +278,13 @@ function openOutput(mode: "embed" | "export"): void {
             <option v-for="provider in cloudProviders" :key="provider" :value="provider">{{ CLOUD_READING_VOICES[provider] }}</option>
           </select>
         </label>
+        <label v-if="usesCloud && hasVoiceChoices" class="reading-speech-option" for="readingCloudVoice">
+          <span>音色</span>
+          <select id="readingCloudVoice" v-model="cloudVoice" data-testid="reading-cloud-voice" :disabled="currentSpeechActive || voicesLoading">
+            <option value="">預設音色</option>
+            <option v-for="voice in cloudVoices" :key="voice.id" :value="voice.id">{{ voice.name }}</option>
+          </select>
+        </label>
         <label v-if="!usesCloud && speechSupported" class="reading-speech-option" for="readingSpeechVoice">
           <span>語音</span>
           <select id="readingSpeechVoice" data-testid="reading-speech-voice" :value="speechVoiceURI" :disabled="speechActive || !speechCanSpeak" @change="onSpeechVoiceChange">
@@ -261,6 +299,9 @@ function openOutput(mode: "embed" | "export"): void {
           </select>
         </label>
       </div>
+      <p v-if="usesCloud && (voicesLoading || voicesNotice)" class="reading-speech-status" role="status">
+        {{ voicesLoading ? "載入音色…" : voicesNotice }}
+      </p>
       <p v-if="cloudNotice" class="reading-speech-status">{{ cloudNotice }}</p>
     </section>
     <nav class="reading-tabs" aria-label="摘要與逐字稿類型" role="tablist">
@@ -395,6 +436,10 @@ function openOutput(mode: "embed" | "export"): void {
 .reading-speech-option select:disabled {
   color: var(--text-disabled);
   cursor: not-allowed;
+}
+
+.reading-speech-option select {
+  min-width: 0;
 }
 
 @media (max-width: 520px) {

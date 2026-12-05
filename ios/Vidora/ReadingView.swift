@@ -8,11 +8,17 @@ struct ReadingView: View {
     @State private var reading: VideoReading?
     @State private var kind = ""
     @State private var voice: ReadingVoice = .system
+    @State private var cloudVoiceID = ""
+    @State private var cloudVoiceOptions: ReadingVoiceOptions?
     @State private var loadError: String?
     @State private var isLoading = false
 
     let videoID: String
     let onStartSpeech: () -> Void
+
+    private var cloudVoiceProvider: ReadingVoice? {
+        voice != .system && reading?.speechVoiceChoices == true ? voice : nil
+    }
 
     var body: some View {
         NavigationStack {
@@ -43,8 +49,12 @@ struct ReadingView: View {
             }
         }
         .task(id: videoID) { await load() }
+        .task(id: cloudVoiceProvider) { [provider = cloudVoiceProvider] in await loadVoiceOptions(for: provider) }
         .onChange(of: kind) { _, _ in speech.stop() }
-        .onChange(of: voice) { _, _ in speech.stop() }
+        .onChange(of: voice) { _, _ in
+            cloudVoiceID = ""
+            speech.stop()
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { speech.stop() }
         }
@@ -95,6 +105,22 @@ struct ReadingView: View {
                 .accessibilityIdentifier("reading-voice")
             }
             if voice != .system {
+                if cloudVoiceProvider != nil {
+                    Picker("音色", selection: $cloudVoiceID) {
+                        Text("預設音色").tag("")
+                        ForEach(cloudVoiceOptions?.voices ?? []) { option in
+                            Text(option.name).tag(option.id)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .disabled(speech.isActive || cloudVoiceOptions == nil)
+                    .accessibilityIdentifier("reading-cloud-voice")
+                    if let notice = cloudVoiceOptions?.notice {
+                        Text(notice).font(.footnote).foregroundStyle(.secondary)
+                    } else if cloudVoiceOptions == nil {
+                        Text("載入音色…").font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
                 Text("朗讀時會將此文件逐段送至 \(voice.title)。語音由 AI 生成。")
                     .font(.footnote).foregroundStyle(.secondary)
             }
@@ -122,6 +148,7 @@ struct ReadingView: View {
             case .idle, .failed:
                 onStartSpeech()
                 speech.start(client: app.client, videoID: videoID, document: document, provider: voice,
+                    voiceID: cloudVoiceProvider != nil && !cloudVoiceID.isEmpty ? cloudVoiceID : nil,
                     errorMessage: app.message(for:))
             }
         } label: {
@@ -143,6 +170,21 @@ struct ReadingView: View {
         Button("停止", systemImage: "stop.fill") { speech.stop() }
             .buttonStyle(.bordered)
             .disabled(!speech.isActive)
+    }
+
+    private func loadVoiceOptions(for provider: ReadingVoice?) async {
+        guard !Task.isCancelled else { return }
+        cloudVoiceID = ""
+        cloudVoiceOptions = nil
+        guard let provider else { return }
+        do {
+            let options = try await app.client.readingVoiceOptions(videoID: videoID, provider: provider)
+            guard !Task.isCancelled, cloudVoiceProvider == provider else { return }
+            cloudVoiceOptions = options
+        } catch {
+            guard !Task.isCancelled, cloudVoiceProvider == provider else { return }
+            cloudVoiceOptions = ReadingVoiceOptions(voices: [], notice: "無法載入音色清單，可先使用預設音色。")
+        }
     }
 
     private func load() async {

@@ -44,6 +44,7 @@ import {
   decodeOverviewData,
   decodePricingRow,
   decodeQualityData,
+  decodeReadingTTSData,
   decodeRetentionData,
   decodeServiceRow,
   decodeShareList,
@@ -82,6 +83,7 @@ import {
   type AdminOverviewData,
   type AdminPricingRow,
   type AdminQualityData,
+  type AdminReadingTTSData,
   type AdminRetentionData,
   type AdminServiceRow,
   type AdminSessionInfo,
@@ -285,6 +287,7 @@ export interface AdminApi {
   saveApiRateLimits(body: Record<string, Record<string, number | boolean>>): Promise<AdminActionResult>;
   /** PUT /api/admin/web-search (admin.ts:3315). */
   saveWebSearch(body: Record<string, string | boolean>): Promise<AdminActionResult>;
+  saveReadingTTS(body: Record<string, string | boolean>): Promise<AdminActionResult>;
 }
 
 export type AdminSectionResult =
@@ -310,6 +313,7 @@ export type AdminSectionResult =
   | { kind: "login-rate-limit"; data: AdminLoginRateLimitData }
   | { kind: "api-rate-limits"; data: AdminApiRateLimitsData }
   | { kind: "web-search"; data: AdminWebSearchData }
+  | { kind: "reading-tts"; data: AdminReadingTTSData }
   | { kind: "google-drive"; data: AdminGDriveStatus }
   | { kind: "mega-s4"; data: AdminMegaS4Status }
   | { kind: "cloudflare-tunnel"; data: AdminTunnelStatus }
@@ -407,6 +411,8 @@ export function createAdminApi(options: AdminApiOptions): AdminApi {
         return { kind: "api-rate-limits", data: await read("/api/admin/api-rate-limits", decodeApiRateLimitsData, signal) };
       case "web-search":
         return { kind: "web-search", data: await read("/api/admin/web-search", decodeWebSearchData, signal) };
+      case "reading-tts":
+        return { kind: "reading-tts", data: await read("/api/admin/reading-tts", decodeReadingTTSData, signal) };
       case "google-drive":
         // Section id is google-drive but the backend route is gdrive (admin.ts:1331-1335).
         return { kind: "google-drive", data: await read("/api/admin/gdrive", decodeGDriveStatus, signal) };
@@ -565,6 +571,7 @@ export function createAdminApi(options: AdminApiOptions): AdminApi {
     saveLoginRateLimit: (body) => mutate("/api/admin/login-rate-limit", "PUT", body),
     saveApiRateLimits: (body) => mutate("/api/admin/api-rate-limits", "PUT", body),
     saveWebSearch: (body) => mutate("/api/admin/web-search", "PUT", body),
+    saveReadingTTS: (body) => mutate("/api/admin/reading-tts", "PUT", body),
   };
 }
 

@@ -12,19 +12,33 @@ struct DecodingTests {
         {"documents":[{"kind":"transcript_original","title":"原文逐字稿","body":"原文","available":true}]}
         """)
         #expect(older.voices == [.system])
+        #expect(older.speechVoiceChoices == nil)
         #expect(older.availableDocuments.first?.speechRevision == nil)
 
         let newer = try decode(VideoReading.self, """
-        {"speech_providers":["openai","elevenlabs","future"],
+        {"speech_providers":["openai","elevenlabs","future"],"speech_voice_choices":true,
          "documents":[{"kind":"summary_zh","title":"中文總結","body":"摘要","available":true,"speech_revision":"revision"},
          {"kind":"transcript_zh","title":"中文逐字稿","body":"","available":false}]}
         """)
         #expect(newer.voices == [.system, .openai, .elevenlabs])
+        #expect(newer.speechVoiceChoices == true)
         #expect(newer.availableDocuments.map(\.kind) == ["summary_zh"])
         #expect(newer.availableDocuments.first?.speechRevision == "revision")
         let limited = APIError.from(status: 429, body: Data(#"{"error":"語音服務忙碌","retry_after":30}"#.utf8))
         #expect(limited.kind == .rateLimited)
         #expect(limited.retryAfter == 30)
+    }
+
+    @Test func readingSpeechSendsOnlyAnExplicitVoice() throws {
+        let options = try decode(ReadingVoiceOptions.self, #"{"voices":[{"id":"marin","name":"Marin"}]}"#)
+        #expect(options.voices.first?.name == "Marin")
+        for voice in [nil, options.voices.first?.id] {
+            let request = ReadingSpeechRequest(kind: "summary_zh", provider: "openai", voice: voice,
+                revision: "revision", part: 1)
+            let data = try APIClient.encoder.encode(request)
+            let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+            #expect(object["voice"] as? String == voice)
+        }
     }
 
     @Test @MainActor func readingVoicePreservesCodeLiterals() {

@@ -182,9 +182,13 @@ vidora-archive encrypt-storage archive /isolated/old-backup.zip /isolated/conver
 
 ### 閱讀朗讀的雲端語音
 
-在 Vidora 伺服器設定 `VIDORA_OPENAI_TTS_API_KEY` 或 `VIDORA_ELEVENLABS_TTS_API_KEY`。直接執行 Go 伺服器時，帶入新環境變數後重啟程序。用 Docker Compose 時，修改 `.env` 並以目前使用的映像重建 Vidora 容器，讓新環境變數生效。若曾透過網頁更新映像，依 [保留目前映像的重建步驟](#從網頁更新-docker-compose) 操作。網頁與 iPhone 的閱讀視窗會列出已啟用的服務。
+完整管理員可在「管理後台 → AI 設定 → 服務與金鑰 → 朗讀語音（TTS）」分別儲存 OpenAI 和 ElevenLabs 的 API 金鑰。伺服器使用 `VIDORA_KEY_ENCRYPTION_KEY` 加密後儲存，修改會在下一次請求生效。留白會保留原金鑰。未儲存或清除後，伺服器會使用對應的 `VIDORA_OPENAI_TTS_API_KEY` 或 `VIDORA_ELEVENLABS_TTS_API_KEY` 環境變數。若透過 Docker Compose 修改環境變數，請依下方步驟重建容器。 [保留目前映像的重建步驟](#從網頁更新-docker-compose)
 
-可用 `VIDORA_OPENAI_TTS_MODEL`、`VIDORA_OPENAI_TTS_VOICE`、`VIDORA_ELEVENLABS_TTS_MODEL` 和 `VIDORA_ELEVENLABS_TTS_VOICE_ID` 指定模型與語音。預設是 OpenAI `gpt-4o-mini-tts` 的 `marin`，以及 ElevenLabs `eleven_multilingual_v2` 的 George。 [OpenAI 語音](https://developers.openai.com/api/docs/guides/text-to-speech) · [ElevenLabs 語音](https://elevenlabs.io/docs/api-reference/text-to-speech/convert)
+在網頁或 iPhone 開啟「閱讀摘要與逐字稿」，先選「朗讀服務」，再從「音色」選單選擇。OpenAI 顯示目前模型可用的內建音色。ElevenLabs 顯示該金鑰可存取的音色。若限制 ElevenLabs 金鑰權限，請開啟 Text to Speech 和 Voices 的讀取權限。 [ElevenLabs 音色清單](https://elevenlabs.io/docs/api-reference/voices/search)
+
+OpenAI 預設使用 `gpt-4o-mini-tts` 和 `marin`，可用 `VIDORA_OPENAI_TTS_MODEL` 和 `VIDORA_OPENAI_TTS_VOICE` 調整。使用 `tts-1` 或 `tts-1-hd` 時，留空或指定不相容的音色會使用 `alloy`。 [OpenAI 語音](https://developers.openai.com/api/docs/guides/text-to-speech)
+
+ElevenLabs 可用 `VIDORA_ELEVENLABS_TTS_MODEL` 調整模型，預設使用 `eleven_multilingual_v2`。`VIDORA_ELEVENLABS_TTS_VOICE_ID` 留空時，Vidora 從該帳號的音色清單選擇第一個可用音色。若指定過 George 等舊音色，可清空這個值，或換成目前帳號可用的音色 ID。 [ElevenLabs 舊音色停用說明](https://elevenlabs.io/docs/help-center/product/voices/my-voices/what-are-default-voices)
 
 使用者選擇雲端語音並按下朗讀後，伺服器才會將所選文件的文字逐段送到供應商。供應商可能按用量收費。朗讀沿用 Ask AI 的限流參數，以帳號獨立計數。網頁的瀏覽器語音與 iPhone 語音可直接使用。
 

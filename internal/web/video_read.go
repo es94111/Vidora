@@ -72,6 +72,10 @@ func (s *Server) videoGet(w http.ResponseWriter, r *http.Request, videoID string
 			s.apiVideoReading(w, r, videoID)
 			return
 		}
+		if len(segments) == 2 && segments[1] == "voices" {
+			s.apiReadingVoices(w, r, videoID)
+			return
+		}
 	case "reading-versions":
 		if len(segments) == 1 {
 			s.apiVideoReadingVersions(w, r, videoID)
@@ -231,7 +235,7 @@ func (s *Server) apiVideoReading(w http.ResponseWriter, r *http.Request, videoID
 		s.storeFailure(w, err)
 		return
 	}
-	providers := s.readingSpeech.Providers()
+	providers := s.readingSpeech.Providers(r.Context())
 	invalid := make([]any, 0, 2)
 	for _, document := range documents {
 		if formatted, ok := document["format_error"].(bool); ok && formatted {
@@ -253,6 +257,7 @@ func (s *Server) apiVideoReading(w http.ResponseWriter, r *http.Request, videoID
 	}
 	if len(providers) > 0 {
 		payload["speech_providers"] = providers
+		payload["speech_voice_choices"] = true
 	}
 	if status != nil {
 		payload["revision"] = status["revision"]

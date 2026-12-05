@@ -39,6 +39,7 @@ const (
 	adminCoolifyBackupMessage = "PostgreSQL 請在 Coolify 專案的 Backups 管理資料庫與影片資料卷備份。舊 .vdb 可還原到獨立的 SQLite 環境。"
 	adminAudioMessage         = "音訊樣本必須以 application/octet-stream 上傳。"
 	adminNotReadyMessage      = "管理資料庫尚未就緒。"
+	adminReadingTTSSuffix     = "reading-tts"
 
 	// activityPageSize is the page ceiling for the record views; the CSV
 	// exports raise it to 10000 themselves.
@@ -102,7 +103,7 @@ func (s *Server) adminAPI(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, http.StatusUnauthorized, adminAuthMessage)
 		return
 	}
-	if askPromptAdminSuffix(suffix) {
+	if askPromptAdminSuffix(suffix) || suffix == adminReadingTTSSuffix {
 		w.Header().Set("Cache-Control", "no-store")
 	}
 	activityEndpoint := r.Method == http.MethodGet && (suffix == "activity" || suffix == "export/activity" ||
@@ -418,6 +419,9 @@ func (s *Server) adminGet(r *http.Request, suffix string, query map[string]strin
 		}
 		result, err := s.search.Settings(ctx)
 		return http.StatusOK, result, err
+	case adminReadingTTSSuffix:
+		result, err := s.readingSpeech.Settings(ctx)
+		return http.StatusOK, result, err
 	case "backups/settings":
 		if s.backups == nil {
 			return 0, nil, admin.New(http.StatusServiceUnavailable, adminNotReadyMessage)
@@ -675,6 +679,9 @@ func (s *Server) adminWrite(ctx context.Context, method, suffix string,
 			return 0, nil, admin.New(http.StatusServiceUnavailable, adminNotReadyMessage)
 		}
 		result, err := s.search.SaveSettings(ctx, actor, payload)
+		return http.StatusOK, result, err
+	case method == http.MethodPut && suffix == adminReadingTTSSuffix:
+		result, err := s.readingSpeech.SaveSettings(ctx, actor, payload)
 		return http.StatusOK, result, err
 	case method == http.MethodPut && suffix == "backups/settings":
 		if s.backups == nil {

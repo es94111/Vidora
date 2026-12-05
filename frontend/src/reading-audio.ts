@@ -6,6 +6,34 @@ export function isCloudReadingVoice(value: string): value is CloudReadingVoice {
   return value === "openai" || value === "elevenlabs";
 }
 
+export interface CloudVoiceOption {
+  id: string;
+  name: string;
+}
+
+export async function loadReadingVoices(videoId: string, provider: CloudReadingVoice, signal: AbortSignal) {
+  const response = await fetch(`/api/videos/${encodeURIComponent(videoId)}/reading/voices?provider=${provider}`, {
+    credentials: "same-origin",
+    cache: "no-store",
+    redirect: "error",
+    headers: { Accept: "application/json" },
+    signal,
+  });
+  if (!response.ok) throw new Error("無法載入音色清單。");
+  const data: unknown = await response.json();
+  if (!data || typeof data !== "object" || !("voices" in data) || !Array.isArray(data.voices)) {
+    throw new Error("音色清單格式不正確。");
+  }
+  const voices = data.voices.filter((voice: unknown): voice is CloudVoiceOption =>
+    Boolean(voice && typeof voice === "object" &&
+      "id" in voice && typeof voice.id === "string" && voice.id &&
+      "name" in voice && typeof voice.name === "string" && voice.name));
+  const notice = "notice" in data && typeof data.notice === "string" ? data.notice : "";
+  return { voices, notice };
+}
+
+export const READING_VOICE_LOAD_ERROR = "無法載入音色清單，可先使用預設音色。";
+
 type CloudReadingState = "idle" | "loading" | "speaking" | "paused" | "ready" | "waiting" | "retry" | "error";
 
 export function readingAudioActive(state: CloudReadingState): boolean {
@@ -37,6 +65,7 @@ export interface ReadingAudioTarget {
   videoId: string;
   kind: string;
   provider: CloudReadingVoice;
+  voice?: string;
   revision: string;
 }
 
@@ -133,7 +162,7 @@ export function createReadingAudio(onStatus: (status: CloudReadingStatus) => voi
         cache: "no-store",
         redirect: "error",
         headers: { "Content-Type": "application/json", Accept: "audio/mpeg, application/json" },
-        body: JSON.stringify({ kind: target.kind, provider: target.provider, revision: target.revision, part }),
+        body: JSON.stringify({ kind: target.kind, provider: target.provider, voice: target.voice || undefined, revision: target.revision, part }),
         signal: controller.signal,
       });
       if (!response.ok) {

@@ -173,7 +173,7 @@ async function mountReading(reading: ReadingInfo): Promise<{
 }
 
 describe("reading with a cloud voice", () => {
-  it("retries the current part after a rate limit and releases audio on close", async () => {
+  it("keeps the selected voice across parts and retries, and releases audio on close", async () => {
     class MockAudio {
       src = "";
       ended = false;
@@ -196,13 +196,15 @@ describe("reading with a cloud voice", () => {
       headers: { "Content-Type": "audio/mpeg", "X-Reading-Speech-Parts": "2" },
     });
     const fetch = vi.fn<(path: string, options: RequestInit) => Promise<Response>>(() => Promise.resolve(segment()));
-    fetch.mockResolvedValueOnce(segment()).mockResolvedValueOnce(new Response(JSON.stringify({
+    fetch.mockResolvedValueOnce(Response.json({ voices: [{ id: "GeorgeID", name: "George" }] }))
+      .mockResolvedValueOnce(segment()).mockResolvedValueOnce(new Response(JSON.stringify({
       error: "語音服務忙碌，請稍後再試。",
     }), { status: 429, headers: { "Retry-After": "1" } }));
     vi.stubGlobal("fetch", fetch);
     const { wrapper } = await mountReading({
       ...staleReading,
       speechProviders: ["openai", "elevenlabs", "future"],
+      speechVoiceChoices: true,
       documents: [{ ...staleReading.documents[0], speechRevision: "demo-revision" }],
     });
     try {
@@ -211,12 +213,16 @@ describe("reading with a cloud voice", () => {
       expect([...provider.element.options].map((option) => option.value)).toEqual(["browser", "openai", "elevenlabs"]);
       await provider.setValue("elevenlabs");
       expect(wrapper.text()).toContain("朗讀時會將此文件逐段送至 ElevenLabs");
-      expect(fetch).not.toHaveBeenCalled();
+      expect(fetch.mock.calls[0][0]).toBe("/api/videos/A/reading/voices?provider=elevenlabs");
+      const voice = wrapper.get<HTMLSelectElement>("[data-testid='reading-cloud-voice']");
+      await vi.waitFor(() => expect(voice.element.options).toHaveLength(2));
+      expect(voice.element.value).toBe("");
+      await voice.setValue("GeorgeID");
       await wrapper.get("[data-testid='reading-speech-toggle']").trigger("click");
       await vi.waitFor(() => expect(audio.play).toHaveBeenCalledTimes(1));
-      expect(fetch.mock.calls[0][0]).toBe("/api/videos/A/reading/speech");
-      expect(JSON.parse(String(fetch.mock.calls[0][1].body))).toEqual({
-        provider: "elevenlabs", kind: "intro_zh", revision: "demo-revision", part: 0,
+      expect(fetch.mock.calls[1][0]).toBe("/api/videos/A/reading/speech");
+      expect(JSON.parse(String(fetch.mock.calls[1][1].body))).toEqual({
+        provider: "elevenlabs", voice: "GeorgeID", kind: "intro_zh", revision: "demo-revision", part: 0,
       });
       audio.ended = true;
       audio.onended?.();
@@ -226,12 +232,41 @@ describe("reading with a cloud voice", () => {
       await vi.waitFor(() => expect(toggle.text()).toBe("重試目前段落"), { timeout: 2_000 });
       await toggle.trigger("click");
       await vi.waitFor(() => expect(audio.play).toHaveBeenCalledTimes(2));
-      expect(fetch.mock.calls.map(([, options]) => JSON.parse(String(options.body)).part)).toEqual([0, 1, 1]);
+      const parts = fetch.mock.calls.slice(1).map(([, options]) => JSON.parse(String(options.body)));
+      expect(parts.map(({ part }) => part)).toEqual([0, 1, 1]);
+      expect(parts.map(({ voice }) => voice)).toEqual(["GeorgeID", "GeorgeID", "GeorgeID"]);
     } finally {
       wrapper.unmount();
     }
-    expect(fetch.mock.calls[2][1].signal?.aborted).toBe(true);
+    expect(fetch.mock.calls[3][1].signal?.aborted).toBe(true);
     expect(revoke).toHaveBeenCalledTimes(2);
+  });
+
+  it("ignores a previous service's delayed list and allows the default voice if the new list fails", async () => {
+    let finishOpenAI!: (response: Response) => void;
+    const openAI = new Promise<Response>((resolve) => { finishOpenAI = resolve; });
+    const fetch = vi.fn<(path: string, options: RequestInit) => Promise<Response>>((path) =>
+      path.endsWith("provider=openai") ? openAI : Promise.resolve(new Response(null, { status: 503 })));
+    vi.stubGlobal("fetch", fetch);
+    const { wrapper } = await mountReading({
+      ...staleReading,
+      speechProviders: ["openai", "elevenlabs"],
+      speechVoiceChoices: true,
+    });
+    try {
+      const provider = wrapper.get("[data-testid='reading-speech-provider']");
+      await provider.setValue("openai");
+      await provider.setValue("elevenlabs");
+      expect(fetch.mock.calls[0][1].signal?.aborted).toBe(true);
+      finishOpenAI(Response.json({ voices: [{ id: "marin", name: "Marin" }] }));
+      await flushPromises();
+      expect(wrapper.text()).toContain("無法載入音色清單，可先使用預設音色。");
+      const voice = wrapper.get<HTMLSelectElement>("[data-testid='reading-cloud-voice']");
+      expect([...voice.element.options].map((option) => option.text)).toEqual(["預設音色"]);
+      expect(voice.element.disabled).toBe(false);
+    } finally {
+      wrapper.unmount();
+    }
   });
 });
 
