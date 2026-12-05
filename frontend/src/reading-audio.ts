@@ -1,0 +1,208 @@
+export const CLOUD_READING_VOICES = { openai: "OpenAI", elevenlabs: "ElevenLabs" } as const;
+
+export type CloudReadingVoice = keyof typeof CLOUD_READING_VOICES;
+
+export function isCloudReadingVoice(value: string): value is CloudReadingVoice {
+  return value === "openai" || value === "elevenlabs";
+}
+
+type CloudReadingState = "idle" | "loading" | "speaking" | "paused" | "ready" | "waiting" | "retry" | "error";
+
+export function readingAudioActive(state: CloudReadingState): boolean {
+  return state !== "idle" && state !== "error";
+}
+
+export function readingAudioBusy(state: CloudReadingState): boolean {
+  return state === "loading" || state === "waiting";
+}
+
+export function readingAudioLabel(state: CloudReadingState): string {
+  switch (state) {
+    case "speaking": return "暫停";
+    case "paused": return "繼續朗讀";
+    case "ready": return "播放朗讀";
+    case "loading": return "處理中…";
+    case "waiting": return "等待重試";
+    case "retry": return "重試目前段落";
+    default: return "開始朗讀";
+  }
+}
+
+export interface CloudReadingStatus {
+  state: CloudReadingState;
+  message: string;
+}
+
+export interface ReadingAudioTarget {
+  videoId: string;
+  kind: string;
+  provider: CloudReadingVoice;
+  revision: string;
+}
+
+interface ReadingPlayback {
+  target: ReadingAudioTarget;
+  controller?: AbortController;
+  rate: number;
+  part: number;
+}
+
+/** Plays one private reading document in order, fetching a part only when needed. */
+export function createReadingAudio(onStatus: (status: CloudReadingStatus) => void) {
+  let audio: HTMLAudioElement | undefined;
+  let objectURL: string | undefined;
+  let playback: ReadingPlayback | undefined;
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  let state: CloudReadingState = "idle";
+
+  function report(next: CloudReadingState, message = ""): void {
+    state = next;
+    onStatus({ state, message });
+  }
+
+  function clearAudio(): void {
+    if (!audio || !objectURL) return;
+    audio.onended = null;
+    audio.onerror = null;
+    audio.pause();
+    audio.removeAttribute("src");
+    audio.load();
+    URL.revokeObjectURL(objectURL);
+    objectURL = undefined;
+  }
+
+  function stop(): void {
+    playback?.controller?.abort();
+    playback = undefined;
+    clearTimeout(retryTimer);
+    retryTimer = undefined;
+    clearAudio();
+    report("idle");
+  }
+
+  function fail(message: string): void {
+    stop();
+    report("error", message);
+  }
+
+  function offerRetry(active: ReadingPlayback, message: string, delay = 0): void {
+    clearAudio();
+    if (delay > 0) {
+      report("waiting", `${message} ${delay} 秒後可接續朗讀。`);
+      retryTimer = setTimeout(() => {
+        retryTimer = undefined;
+        if (playback === active) report("retry", message);
+      }, delay * 1_000);
+    } else {
+      report("retry", message);
+    }
+  }
+
+  async function play(active: ReadingPlayback): Promise<void> {
+    const source = objectURL;
+    if (!audio || !source || playback !== active) return;
+    report("loading", "準備播放…");
+    try {
+      await audio.play();
+      if (playback === active && objectURL === source) report("speaking", "正在朗讀。");
+    } catch (cause) {
+      if (playback !== active || objectURL !== source) return;
+      if (cause instanceof DOMException && cause.name === "NotAllowedError") {
+        report("ready", "語音已就緒，請按播放朗讀。");
+      } else {
+        offerRetry(active, "音訊無法播放，請重試。");
+      }
+    }
+  }
+
+  async function loadPart(active: ReadingPlayback, part: number): Promise<void> {
+    const { target, rate } = active;
+    const controller = active.controller = new AbortController();
+    active.part = part;
+    report("loading", "正在生成語音…");
+    clearAudio();
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, 70_000);
+    try {
+      const response = await fetch(`/api/videos/${encodeURIComponent(target.videoId)}/reading/speech`, {
+        method: "POST",
+        credentials: "same-origin",
+        cache: "no-store",
+        redirect: "error",
+        headers: { "Content-Type": "application/json", Accept: "audio/mpeg, application/json" },
+        body: JSON.stringify({ kind: target.kind, provider: target.provider, revision: target.revision, part }),
+        signal: controller.signal,
+      });
+      if (!response.ok) {
+        const data: unknown = await response.json().catch(() => null);
+        const message = data && typeof data === "object" && "error" in data && typeof data.error === "string"
+          ? data.error
+          : "語音生成失敗，請稍後再試。";
+        if (playback !== active) return;
+        if (response.status === 429 || response.status >= 500) {
+          const seconds = Number(response.headers.get("Retry-After"));
+          const delay = Number.isSafeInteger(seconds) && seconds > 0 ? Math.min(seconds, 86_400) : 0;
+          offerRetry(active, message, delay);
+        } else {
+          fail(message);
+        }
+        return;
+      }
+      const total = Number(response.headers.get("X-Reading-Speech-Parts"));
+      if (!Number.isSafeInteger(total) || total <= part ||
+          response.headers.get("Content-Type")?.split(";")[0] !== "audio/mpeg") {
+        if (playback === active) fail("伺服器回傳的音訊格式不正確。");
+        return;
+      }
+      const blob = await response.blob();
+      clearTimeout(timer);
+      if (playback !== active) return;
+      controller.signal.throwIfAborted();
+      if (!blob.size) {
+        fail("伺服器回傳的音訊為空。");
+        return;
+      }
+      const player = audio ??= new Audio();
+      objectURL = URL.createObjectURL(blob);
+      player.src = objectURL;
+      player.playbackRate = rate;
+      player.onended = () => {
+        if (playback !== active || !player.ended) return;
+        if (part + 1 < total) void loadPart(active, part + 1);
+        else stop();
+      };
+      player.onerror = () => {
+        if (playback === active && player.error) offerRetry(active, "音訊無法播放，請重試。");
+      };
+      await play(active);
+    } catch {
+      if (playback === active) offerRetry(active, timedOut ? "語音生成逾時，請稍後再試。" : "無法載入語音，請檢查網路後再試。");
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  function start(target: ReadingAudioTarget, rate = 1): void {
+    stop();
+    const active: ReadingPlayback = { target, rate, part: 0 };
+    playback = active;
+    void loadPart(active, 0);
+  }
+
+  function pause(): void {
+    if (state !== "speaking" || !audio) return;
+    audio.pause();
+    report("paused", "朗讀已暫停。");
+  }
+
+  function resume(): void {
+    if (!playback) return;
+    if (state === "retry") void loadPart(playback, playback.part);
+    else if (state === "paused" || state === "ready") void play(playback);
+  }
+
+  return { start, pause, resume, stop };
+}

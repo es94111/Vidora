@@ -22,6 +22,7 @@ struct VideoView: View {
     @State private var model: VideoModel
     @State private var panel: Panel = .subtitles
     @State private var showTranscribe = false
+    @State private var showReading = false
     @State private var showPrimer = false
     @State private var confirmRetranslate = false
     @State private var moving: MoveRequest?
@@ -34,6 +35,16 @@ struct VideoView: View {
         VStack(spacing: 0) {
             playerArea
             captionStrip
+            Button {
+                showReading = true
+            } label: {
+                Label("閱讀摘要與逐字稿", systemImage: "book")
+                    .frame(maxWidth: .infinity, minHeight: 32)
+            }
+            .buttonStyle(.bordered)
+            .disabled(model.detail == nil)
+            .padding(.horizontal)
+            .accessibilityIdentifier("video-reading")
             if let job = model.job, job.isActive {
                 JobBanner(job: job) { Task { await model.cancelJob(app: app) } }
             }
@@ -103,6 +114,9 @@ struct VideoView: View {
                 Task { await model.transcribe(language: language, app: app) }
             }
             .presentationDetents([.medium])
+        }
+        .sheet(isPresented: $showReading) {
+            ReadingView(videoID: model.videoID, onStartSpeech: model.player.pause)
         }
         .confirmationDialog("重新翻譯", isPresented: $confirmRetranslate, titleVisibility: .visible) {
             Button("產生候選翻譯") { Task { await model.retranslate(app: app) } }

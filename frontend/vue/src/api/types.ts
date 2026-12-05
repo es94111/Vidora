@@ -615,6 +615,7 @@ export interface ReadingDocumentInfo {
   available: boolean;
   body: string;
   formatError: boolean;
+  speechRevision?: string;
 }
 
 /** AppReadingResponse (app.ts:435-440) + AppReadingStatus (app.ts:428-433). */
@@ -624,6 +625,7 @@ export interface ReadingInfo {
   needsUpdate: boolean;
   staleKinds: string[];
   invalidFormatKinds: string[];
+  speechProviders?: string[];
 }
 
 /** AppLexiconEntry / AppCorrectionRule (app.ts:443-460) — literal text only. */
@@ -1159,12 +1161,14 @@ export function decodeReadingInfo(value: unknown): ReadingInfo | null {
           if (!isRecord(entry)) return null;
           const kind = readNonEmptyString(entry.kind);
           if (!kind) return null;
+          const speechRevision = readNonEmptyString(entry.speech_revision);
           return {
             kind,
             title: readString(entry.title, kind),
             available: readBoolean(entry.available),
             body: readString(entry.body),
             formatError: readBoolean(entry.format_error),
+            ...(speechRevision ? { speechRevision } : {}),
           };
         })
         .filter((item): item is ReadingDocumentInfo => item !== null)
@@ -1175,6 +1179,7 @@ export function decodeReadingInfo(value: unknown): ReadingInfo | null {
     needsUpdate: readBoolean(value.needs_update),
     staleKinds: readStringList(value.stale_kinds),
     invalidFormatKinds: readStringList(value.invalid_format_kinds),
+    ...(Array.isArray(value.speech_providers) ? { speechProviders: readStringList(value.speech_providers) } : {}),
   };
 }
 

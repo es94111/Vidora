@@ -117,10 +117,10 @@ const askPanel = computed(() => panels.value.find((panel) => panel.id === "ask")
 const askPanelComponent = computed(() =>
   askPanel.value ? resolveWorkspacePanelComponent(askPanel.value) : null);
 const toolPanels = computed(() => panels.value.filter(
-  (panel) => panel.placement === "tool" && panel.id !== "ask" && panel.id !== "caption-settings",
+  (panel) => panel.placement === "tool" && !["ask", "caption-settings", "reading"].includes(panel.id),
 ));
 const captionTools = new Set(["subtitles", "subtitle-layout", "glossary"]);
-const videoTools = new Set([...captionTools, "chapters", "reading"]);
+const videoTools = new Set([...captionTools, "chapters"]);
 const emptyToolPanels = computed(() => toolPanels.value.filter((panel) => !videoTools.has(panel.id)));
 const moreToolGroups = computed(() => [
   { label: "字幕工具", panels: toolPanels.value.filter((panel) => captionTools.has(panel.id)) },
@@ -132,7 +132,6 @@ const toolMenuButtonIds: Readonly<Record<string, string>> = {
   "subtitle-layout": "subtitleLayoutButton",
   glossary: "glossaryButton",
   chapters: "chaptersButton",
-  reading: "readingButton",
 };
 function toolMenuButtonId(id: string): string {
   return toolMenuButtonIds[id] ?? `workspaceTool-${id}`;
@@ -1090,6 +1089,13 @@ async function logout(): Promise<void> {
             </div>
           </div>
           <nav class="workspace-toolbar" aria-label="影片工具">
+            <button
+              v-if="currentVideo"
+              id="readingButton"
+              class="tool-button workspace-reading-button"
+              type="button"
+              @click="openPanelById('reading')"
+            ><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-book-open"/></svg><span class="tool-label">閱讀摘要與逐字稿</span></button>
             <button
               id="askAiToggleButton"
               class="tool-button tool-primary"

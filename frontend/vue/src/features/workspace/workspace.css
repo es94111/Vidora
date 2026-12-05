@@ -622,6 +622,14 @@
   .app-shell .workspace-toolbar {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+  .app-shell .workspace-toolbar:has(.workspace-reading-button) {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .app-shell .workspace-toolbar .workspace-reading-button .tool-label {
+    white-space: normal;
+    line-height: 1.1;
+    text-align: center;
+  }
 
   .workspace-more-panel {
     position: fixed;

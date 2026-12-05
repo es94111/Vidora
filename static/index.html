@@ -151,7 +151,7 @@
           </div>
           <button class="theme-toggle" data-theme-toggle data-mode="auto" type="button" aria-label="切換顯示主題，目前：跟隨系統" title="切換顯示主題，目前：跟隨系統"><svg class="theme-toggle-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><g class="theme-glyph theme-glyph-auto"><rect x="3" y="4.5" width="18" height="12.5" rx="2"/><path d="M9 21h6M12 17v4"/></g><g class="theme-glyph theme-glyph-light"><circle cx="12" cy="12" r="4"/><path d="M12 3v2.2M12 18.8V21M3 12h2.2M18.8 12H21M5.6 5.6l1.6 1.6M16.8 16.8l1.6 1.6M18.4 5.6l-1.6 1.6M7.2 16.8l-1.6 1.6"/></g><g class="theme-glyph theme-glyph-dark"><path d="M20.5 14.8A8.5 8.5 0 0 1 9.2 3.5 8.5 8.5 0 1 0 20.5 14.8z"/></g></svg></button>
           <nav class="workspace-toolbar" aria-label="影片工具">
-            <button class="tool-button" id="readingButton" type="button" title="閱讀摘要與逐字稿"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-book-open"/></svg><span class="tool-label">閱讀</span></button>
+            <button class="tool-button" id="readingButton" type="button" title="閱讀摘要與逐字稿"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-book-open"/></svg><span class="tool-label">閱讀摘要與逐字稿</span></button>
             <button class="tool-button" id="chaptersButton" type="button" aria-controls="assistantPanel" aria-expanded="false"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-book-open"/></svg><span class="tool-label">小節</span></button>
             <button class="tool-button" id="shareVideoButton" type="button" title="管理外部唯讀分享連結"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-share"/></svg><span class="tool-label">分享</span></button>
             <button class="tool-button tool-primary" id="askAiToggleButton" type="button" aria-expanded="false" aria-controls="assistantPanel" title="開啟 Ask AI"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-sparkles"/></svg><span class="tool-label">Ask AI</span></button>
@@ -434,6 +434,15 @@
     </div>
     <p class="reading-status" id="readingStatus" hidden></p>
     <div class="reading-dialog-actions"><button class="outline-button" id="copyReadingButton" type="button" disabled>複製內容</button><button class="small-primary" id="readingGenerateButton" type="button">生成摘要</button></div>
+    <div class="reading-cloud" id="readingCloud" role="group" aria-label="語音朗讀" hidden>
+      <div class="reading-cloud-toolbar">
+        <label>朗讀服務 <select id="readingCloudProvider"></select></label>
+        <button class="small-primary" id="readingCloudToggle" type="button" disabled>開始朗讀</button>
+        <button class="outline-button" id="readingCloudStop" type="button" disabled>停止</button>
+      </div>
+      <p id="readingCloudNotice" hidden></p>
+      <p id="readingCloudStatus" role="status" hidden></p>
+    </div>
     <nav class="reading-tabs" id="readingTabs" aria-label="摘要與逐字稿類型" role="tablist"></nav>
     <article class="reading-content" id="readingContent" aria-live="polite"></article>
   </dialog>

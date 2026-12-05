@@ -334,6 +334,21 @@ extension APIClient {
         return response.job
     }
 
+    // MARK: Reading
+
+    func reading(videoID: String) async throws -> VideoReading {
+        try await get("/api/videos/\(videoID)/reading")
+    }
+
+    func readingSpeech(videoID: String, request: ReadingSpeechRequest) async throws -> ReadingSpeechPart {
+        let (data, response) = try await sendData("POST", "/api/videos/\(videoID)/reading/speech",
+            body: request, accept: "audio/mpeg, application/json", timeout: 70)
+        guard response.mimeType == "audio/mpeg", !data.isEmpty,
+              let count = response.value(forHTTPHeaderField: "X-Reading-Speech-Parts").flatMap(Int.init),
+              count > request.part else { throw APIError.decoding }
+        return ReadingSpeechPart(data: data, total: count)
+    }
+
     // MARK: Push
 
     func registerPushDevice(token: String, environment: String) async throws {

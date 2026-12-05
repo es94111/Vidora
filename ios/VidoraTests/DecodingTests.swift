@@ -7,6 +7,36 @@ struct DecodingTests {
         try APIClient.decoder.decode(T.self, from: Data(json.utf8))
     }
 
+    @Test func readingSupportsOlderServersAndConfiguredVoices() throws {
+        let older = try decode(VideoReading.self, """
+        {"documents":[{"kind":"transcript_original","title":"原文逐字稿","body":"原文","available":true}]}
+        """)
+        #expect(older.voices == [.system])
+        #expect(older.availableDocuments.first?.speechRevision == nil)
+
+        let newer = try decode(VideoReading.self, """
+        {"speech_providers":["openai","elevenlabs","future"],
+         "documents":[{"kind":"summary_zh","title":"中文總結","body":"摘要","available":true,"speech_revision":"revision"},
+         {"kind":"transcript_zh","title":"中文逐字稿","body":"","available":false}]}
+        """)
+        #expect(newer.voices == [.system, .openai, .elevenlabs])
+        #expect(newer.availableDocuments.map(\.kind) == ["summary_zh"])
+        #expect(newer.availableDocuments.first?.speechRevision == "revision")
+        let limited = APIError.from(status: 429, body: Data(#"{"error":"語音服務忙碌","retry_after":30}"#.utf8))
+        #expect(limited.kind == .rateLimited)
+        #expect(limited.retryAfter == 30)
+    }
+
+    @Test @MainActor func readingVoicePreservesCodeLiterals() {
+        let document = ReadingDocument(kind: "summary_original", title: "Summary", body: """
+            ## Code
+            ```swift
+            let value = "*literal*"
+            ```
+            """, available: true, speechRevision: nil)
+        #expect(ReadingSpeech.systemVoiceText(document) == "Code\nlet value = \"*literal*\"")
+    }
+
     @Test func decodesAskPromptReviewsAndLegacySessions() throws {
         let older = try decode(SessionInfo.self, """
         {"auth_enabled":true,"authenticated":true,"membership_role":"guest"}

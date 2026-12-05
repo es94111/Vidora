@@ -4456,8 +4456,8 @@ paths:
   /api/videos/{videoId}/reading:
     get:
       operationId: getVideoReading
-      summary: 讀書文件
-      description: 讀取讀書文件（摘要、大綱、心智圖等）。
+      summary: 閱讀摘要與逐字稿
+      description: 讀取影片的簡介、摘要與即時逐字稿，以及這些文件的朗讀選項。
       tags: [ai]
       x-vidora-auth-level: session
       parameters:
@@ -4469,10 +4469,25 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [documents, generated_at]
+                required: [documents, revision, needs_update, stale_kinds, invalid_format_kinds]
                 properties:
-                  documents: { type: array, items: { type: object }, description: 文件列。 }
-                  generated_at: { description: 產生時間。 }
+                  documents:
+                    type: array
+                    description: 文件清單。
+                    items:
+                      type: object
+                      required: [kind, title, body, available]
+                      properties:
+                        kind: { type: string, description: 文件種類。 }
+                        title: { type: string, description: 文件標題。 }
+                        body: { type: string, description: 文件內容。 }
+                        available: { type: boolean, description: 是否有可閱讀的內容。 }
+                        speech_revision: { type: string, description: 雲端朗讀使用的內容指紋。 }
+                  revision: { type: integer, description: 目前字幕修訂。 }
+                  needs_update: { type: boolean, description: 是否有舊版字幕產生的摘要。 }
+                  stale_kinds: { type: array, items: { type: string }, description: 可閱讀的舊版摘要種類。 }
+                  invalid_format_kinds: { type: array, items: { type: string }, description: 格式不正確的摘要種類。 }
+                  speech_providers: { type: array, items: { type: string }, description: 伺服器已設定的雲端語音。 }
         "4XX":
           $ref: "#/components/responses/Error"
         default:
@@ -4500,6 +4515,40 @@ paths:
                 required: [job]
                 properties:
                   job: { type: object, description: 工作資料。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/videos/{videoId}/reading/speech:
+    post:
+      operationId: speakVideoReading
+      summary: 朗讀影片文件
+      description: 為呼叫者擁有的影片文件生成一段 MP3 語音，並核對內容指紋。
+      tags: [ai]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, provider, revision, part]
+              properties:
+                kind: { type: string, description: 閱讀文件的種類。 }
+                provider: { type: string, enum: [openai, elevenlabs], description: 已啟用的語音服務。 }
+                revision: { type: string, description: 閱讀文件回傳的 speech_revision。 }
+                part: { type: integer, minimum: 0, description: 從零開始的語音段落索引。 }
+      responses:
+        "200":
+          description: 指定段落的語音。
+          headers:
+            X-Reading-Speech-Parts:
+              description: 這份文件的語音段落總數。
+              schema: { type: integer, minimum: 1 }
+          content:
+            audio/mpeg: {}
         "4XX":
           $ref: "#/components/responses/Error"
         default:

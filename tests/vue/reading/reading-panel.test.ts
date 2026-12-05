@@ -172,6 +172,69 @@ async function mountReading(reading: ReadingInfo): Promise<{
   return { wrapper, store, captions };
 }
 
+describe("reading with a cloud voice", () => {
+  it("retries the current part after a rate limit and releases audio on close", async () => {
+    class MockAudio {
+      src = "";
+      ended = false;
+      playbackRate = 1;
+      onended?: () => void;
+      onerror?: () => void;
+      play = vi.fn().mockResolvedValue(undefined);
+      pause = vi.fn();
+      load = vi.fn();
+      removeAttribute() { this.src = ""; }
+    }
+    const audio = new MockAudio();
+    const revoke = vi.fn();
+    vi.stubGlobal("Audio", class { constructor() { return audio; } });
+    vi.stubGlobal("URL", class extends URL {
+      static override createObjectURL = vi.fn().mockReturnValue("blob:reading-audio");
+      static override revokeObjectURL = revoke;
+    });
+    const segment = () => new Response(new Blob(["demo"]), {
+      headers: { "Content-Type": "audio/mpeg", "X-Reading-Speech-Parts": "2" },
+    });
+    const fetch = vi.fn<(path: string, options: RequestInit) => Promise<Response>>(() => Promise.resolve(segment()));
+    fetch.mockResolvedValueOnce(segment()).mockResolvedValueOnce(new Response(JSON.stringify({
+      error: "語音服務忙碌，請稍後再試。",
+    }), { status: 429, headers: { "Retry-After": "1" } }));
+    vi.stubGlobal("fetch", fetch);
+    const { wrapper } = await mountReading({
+      ...staleReading,
+      speechProviders: ["openai", "elevenlabs", "future"],
+      documents: [{ ...staleReading.documents[0], speechRevision: "demo-revision" }],
+    });
+    try {
+      expect(fetch).not.toHaveBeenCalled();
+      const provider = wrapper.get<HTMLSelectElement>("[data-testid='reading-speech-provider']");
+      expect([...provider.element.options].map((option) => option.value)).toEqual(["browser", "openai", "elevenlabs"]);
+      await provider.setValue("elevenlabs");
+      expect(wrapper.text()).toContain("朗讀時會將此文件逐段送至 ElevenLabs");
+      expect(fetch).not.toHaveBeenCalled();
+      await wrapper.get("[data-testid='reading-speech-toggle']").trigger("click");
+      await vi.waitFor(() => expect(audio.play).toHaveBeenCalledTimes(1));
+      expect(fetch.mock.calls[0][0]).toBe("/api/videos/A/reading/speech");
+      expect(JSON.parse(String(fetch.mock.calls[0][1].body))).toEqual({
+        provider: "elevenlabs", kind: "intro_zh", revision: "demo-revision", part: 0,
+      });
+      audio.ended = true;
+      audio.onended?.();
+      const toggle = wrapper.get<HTMLButtonElement>("[data-testid='reading-speech-toggle']");
+      await vi.waitFor(() => expect(toggle.text()).toBe("等待重試"));
+      expect(toggle.attributes("aria-disabled")).toBe("true");
+      await vi.waitFor(() => expect(toggle.text()).toBe("重試目前段落"), { timeout: 2_000 });
+      await toggle.trigger("click");
+      await vi.waitFor(() => expect(audio.play).toHaveBeenCalledTimes(2));
+      expect(fetch.mock.calls.map(([, options]) => JSON.parse(String(options.body)).part)).toEqual([0, 1, 1]);
+    } finally {
+      wrapper.unmount();
+    }
+    expect(fetch.mock.calls[2][1].signal?.aborted).toBe(true);
+    expect(revoke).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe("E09 — 版本／過期提示（不提供假最新內容）", () => {
   it("renders the staleness + invalid-format lines with the legacy copy", () => {
     const text = readingStatusText(staleReading);

@@ -7,6 +7,7 @@ import (
 
 	"github.com/es94111/vidora/internal/ai"
 	"github.com/es94111/vidora/internal/captions"
+	"github.com/es94111/vidora/internal/readingvoice"
 )
 
 // Reads of one video's derived state: its latest job, subtitle history, reading
@@ -211,12 +212,8 @@ func isCompleteSummary(kind string) bool {
 // apiVideoReading is GET /api/videos/{id}/reading: every reading product, with
 // the transcripts rebuilt from the live segments.
 func (s *Server) apiVideoReading(w http.ResponseWriter, r *http.Request, videoID string) {
-	if _, ok := s.requireOwnedVideo(w, r, videoID); !ok {
-		return
-	}
-	owner, err := s.owner(r)
-	if err != nil {
-		s.writeError(w, http.StatusInternalServerError, MessageInternal)
+	owner, ok := s.videoOwner(w, r, videoID)
+	if !ok {
 		return
 	}
 	segments, err := s.store.ListSegments(r.Context(), videoID, &owner)
@@ -234,10 +231,17 @@ func (s *Server) apiVideoReading(w http.ResponseWriter, r *http.Request, videoID
 		s.storeFailure(w, err)
 		return
 	}
+	providers := s.readingSpeech.Providers()
 	invalid := make([]any, 0, 2)
 	for _, document := range documents {
 		if formatted, ok := document["format_error"].(bool); ok && formatted {
 			invalid = append(invalid, document["kind"])
+		}
+		if available, _ := document["available"].(bool); available && len(providers) > 0 {
+			body := textOf(document["body"])
+			if readingvoice.HasText(body, strings.HasPrefix(textOf(document["kind"]), "transcript_")) {
+				document["speech_revision"] = readingvoice.Revision(body)
+			}
 		}
 	}
 	payload := map[string]any{
@@ -246,6 +250,9 @@ func (s *Server) apiVideoReading(w http.ResponseWriter, r *http.Request, videoID
 		"needs_update":         false,
 		"stale_kinds":          []any{},
 		"invalid_format_kinds": invalid,
+	}
+	if len(providers) > 0 {
+		payload["speech_providers"] = providers
 	}
 	if status != nil {
 		payload["revision"] = status["revision"]
@@ -259,21 +266,26 @@ func (s *Server) apiVideoReading(w http.ResponseWriter, r *http.Request, videoID
 // segments, everything else comes from the stored asset.
 func (s *Server) readingDocuments(r *http.Request, videoID string, owner *string,
 	segments []map[string]any) ([]map[string]any, error) {
-	assets, err := s.store.GetReadingAssets(r.Context(), videoID, owner)
-	if err != nil {
-		return nil, err
-	}
-	cues, err := s.store.ListTranslationCues(r.Context(), videoID, owner)
-	if err != nil {
-		return nil, err
-	}
-	grouped := captions.GroupedTranscript(segments, cues)
-	documents := make([]map[string]any, 0, len(readingTypes))
-	for _, reading := range readingTypes {
+	return s.readingDocumentsFor(r, videoID, owner, segments, readingTypes)
+}
+
+func (s *Server) readingDocumentsFor(r *http.Request, videoID string, owner *string,
+	segments []map[string]any, types []readingType) ([]map[string]any, error) {
+	var assets map[string]any
+	var grouped []map[string]any
+	documents := make([]map[string]any, 0, len(types))
+	for _, reading := range types {
 		if language, ok := strings.CutPrefix(reading.Kind, "transcript_"); ok {
-			rows := grouped
-			if language == "original" {
-				rows = segments
+			rows := segments
+			if language != "original" {
+				if grouped == nil {
+					cues, err := s.store.ListTranslationCues(r.Context(), videoID, owner)
+					if err != nil {
+						return nil, err
+					}
+					grouped = captions.GroupedTranscript(segments, cues)
+				}
+				rows = grouped
 			}
 			lines := make([]string, 0, len(rows))
 			for _, segment := range rows {
@@ -305,6 +317,13 @@ func (s *Server) readingDocuments(r *http.Request, videoID string, owner *string
 				"generated_at": nil,
 			})
 			continue
+		}
+		if assets == nil {
+			var err error
+			assets, err = s.store.GetReadingAssets(r.Context(), videoID, owner)
+			if err != nil {
+				return nil, err
+			}
 		}
 		rawBody := ""
 		var generatedAt, sourceRevision, model any

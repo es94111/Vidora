@@ -12,6 +12,10 @@ function inlineText(nodes: readonly InlineNode[]): string {
 
 /** Extract only the text represented by the active reading document's rendered blocks. */
 export function readingSpeechText(body: string, markdown: boolean): string {
+  if (!markdown) {
+    return body.replace(/^\[\d{2,}:\d{2}:\d{2}\.\d{3}\][ \t]+/gm, "")
+      .split(/\r\n?|\n/).filter((line) => line.trim() !== "（尚未翻譯）").join("\n").trim();
+  }
   return parseReadingBlocks(body, markdown).map((block) => {
     switch (block.kind) {
       case "heading":

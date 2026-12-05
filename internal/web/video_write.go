@@ -155,6 +155,10 @@ func (s *Server) videoPost(w http.ResponseWriter, r *http.Request, videoID strin
 			s.apiGenerateReading(w, r, videoID)
 			return
 		}
+		if len(segments) == 2 && segments[1] == "speech" {
+			s.apiReadingSpeech(w, r, videoID)
+			return
+		}
 	case "uploads":
 		if len(segments) == 1 {
 			s.apiCreateUpload(w, r, videoID)

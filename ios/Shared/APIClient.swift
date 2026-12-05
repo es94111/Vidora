@@ -18,11 +18,13 @@ struct APIError: LocalizedError, Sendable, Equatable {
     let kind: Kind
     let status: Int
     let message: String
+    var retryAfter: Int? = nil
 
     var errorDescription: String? { message }
 
     static func from(status: Int, body: Data) -> APIError {
-        let serverMessage = (try? JSONDecoder().decode(ErrorEnvelope.self, from: body))?.error
+        let envelope = try? APIClient.decoder.decode(ErrorEnvelope.self, from: body)
+        let serverMessage = envelope?.error
         let kind: Kind
         let fallback: String
         switch status {
@@ -44,7 +46,7 @@ struct APIError: LocalizedError, Sendable, Equatable {
             kind = .server; fallback = "伺服器發生錯誤（\(status)），請稍後再試。"
         }
         let message = (serverMessage?.isEmpty == false) ? serverMessage! : fallback
-        return APIError(kind: kind, status: status, message: message)
+        return APIError(kind: kind, status: status, message: message, retryAfter: envelope?.retryAfter)
     }
 
     static let network = APIError(kind: .network, status: 0, message: "無法連線到伺服器，請檢查網路後再試。")
@@ -53,6 +55,7 @@ struct APIError: LocalizedError, Sendable, Equatable {
 
 struct ErrorEnvelope: Decodable, Sendable {
     let error: String?
+    let retryAfter: Int?
 }
 
 /// Decodes and ignores any successful body.
@@ -115,9 +118,29 @@ final class APIClient: Sendable {
         body: Body?,
         timeout: TimeInterval = 30
     ) async throws -> T {
+        let (data, _) = try await sendData(method, path, query: query, body: body,
+            accept: "application/json", timeout: timeout)
+        if T.self == EmptyResponse.self, let empty = EmptyResponse() as? T {
+            return empty
+        }
+        do {
+            return try APIClient.decoder.decode(T.self, from: data)
+        } catch {
+            throw APIError.decoding
+        }
+    }
+
+    func sendData<Body: Encodable & Sendable>(
+        _ method: String,
+        _ path: String,
+        query: [URLQueryItem] = [],
+        body: Body?,
+        accept: String,
+        timeout: TimeInterval
+    ) async throws -> (Data, HTTPURLResponse) {
         var request = URLRequest(url: url(path, query: query), timeoutInterval: timeout)
         request.httpMethod = method
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue(accept, forHTTPHeaderField: "Accept")
         if let sessionToken, !sessionToken.isEmpty {
             request.setValue("\(AppConstants.sessionCookieName)=\(sessionToken)", forHTTPHeaderField: "Cookie")
         }
@@ -140,14 +163,7 @@ final class APIClient: Sendable {
         guard (200..<300).contains(http.statusCode) else {
             throw APIError.from(status: http.statusCode, body: data)
         }
-        if T.self == EmptyResponse.self, let empty = EmptyResponse() as? T {
-            return empty
-        }
-        do {
-            return try APIClient.decoder.decode(T.self, from: data)
-        } catch {
-            throw APIError.decoding
-        }
+        return (data, http)
     }
 }
 

@@ -44,6 +44,7 @@ import (
 	"github.com/es94111/vidora/internal/pricing"
 	"github.com/es94111/vidora/internal/push"
 	"github.com/es94111/vidora/internal/quality"
+	"github.com/es94111/vidora/internal/readingvoice"
 	"github.com/es94111/vidora/internal/search"
 	"github.com/es94111/vidora/internal/share"
 	"github.com/es94111/vidora/internal/store"
@@ -208,6 +209,7 @@ type Server struct {
 	uploads                *media.UploadRegistry
 	importGuardOverride    *downloader.Guard
 	environment            map[string]string
+	readingSpeech          readingSpeechProvider
 	aiAvailable            bool
 	visionAvailable        bool
 	transcriptionAvailable bool
@@ -262,6 +264,10 @@ func New(options Options) (*Server, error) {
 		policy = loaded
 	}
 
+	getenv := os.Getenv
+	if options.Environment != nil {
+		getenv = func(name string) string { return options.Environment[name] }
+	}
 	server := &Server{
 		staticDir:              resolved,
 		frontend:               frontend,
@@ -299,6 +305,7 @@ func New(options Options) (*Server, error) {
 		uploads:                options.Uploads,
 		importGuardOverride:    options.ImportGuard,
 		environment:            options.Environment,
+		readingSpeech:          readingvoice.New(getenv),
 		aiAvailable:            options.AIAvailable,
 		visionAvailable:        options.VisionAvailable,
 		transcriptionAvailable: options.TranscriptionAvailable,

@@ -430,6 +430,7 @@ interface AppReadingDocument {
   available: boolean;
   body: string;
   format_error?: boolean;
+  speech_revision?: string;
 }
 
 interface AppReadingStatus {
@@ -445,6 +446,7 @@ interface AppReadingResponse {
   needs_update?: boolean;
   stale_kinds?: string[];
   invalid_format_kinds?: string[];
+  speech_providers?: string[];
 }
 
 interface AppLexiconEntry {
@@ -1452,6 +1454,8 @@ async function loadLibraryVideos(
 }
 
 function clearOpenVideo() {
+  closeDialogById("#readingDialog");
+  readingCloudAudio?.stop();
   if (state.video) libraryBrowsingRevision += 1;
   playbackProgress.setTarget(null);
   watchActivity.setSource(null);
@@ -2335,6 +2339,10 @@ async function openVideo(videoId: string, allowAutomaticOpen?: () => boolean) {
     }
   }
   const beginOpen = () => {
+    if (switching) {
+      closeDialogById("#readingDialog");
+      readingCloudAudio?.stop();
+    }
     const token = ++state.videoOpenToken;
     if (previousVideoId && switching) playbackProgress.flush();
     if (state.activeGenerationId && switching) void stopGeneration();
@@ -4675,14 +4683,64 @@ function renderReadingBody(parent: HTMLElement, text: string | null | undefined,
   renderReadingInto(parent, text, MARKDOWN_READING_KINDS.has(kind));
 }
 
+type ReadingAudioModule = typeof import("./reading-audio.js");
+let readingAudioModule: ReadingAudioModule | undefined;
+let readingCloudAudio: ReturnType<ReadingAudioModule["createReadingAudio"]> | undefined;
+let readingCloudStatus: import("./reading-audio.js").CloudReadingStatus = { state: "idle", message: "" };
+let readingRequest = 0;
+
+function renderReadingCloud(): void {
+  if (!readingAudioModule) return;
+  const provider = $<HTMLSelectElement>("#readingCloudProvider");
+  const status = $<HTMLParagraphElement>("#readingCloudStatus");
+  const notice = $<HTMLParagraphElement>("#readingCloudNotice");
+  const toggle = $<HTMLButtonElement>("#readingCloudToggle");
+  const activity = readingCloudStatus.state;
+  const active = readingAudioModule.readingAudioActive(activity);
+  const documentItem = state.readingDocuments.find((item) => item.kind === state.activeReadingKind);
+  provider.disabled = active;
+  toggle.disabled = !provider.value || !documentItem?.speech_revision || readingAudioModule.readingAudioBusy(activity);
+  toggle.textContent = readingAudioModule.readingAudioLabel(activity);
+  $<HTMLButtonElement>("#readingCloudStop").disabled = !active;
+  const label = provider.selectedOptions.item(0)?.textContent;
+  notice.hidden = !provider.value;
+  notice.textContent = provider.value ? `朗讀時會將此文件逐段送至 ${label}。語音由 AI 生成。` : "";
+  const message = readingCloudStatus.message || (documentItem?.speech_revision ? "" : "目前文件沒有可朗讀的文字。");
+  status.textContent = message;
+  status.hidden = !message;
+}
+
+function toggleReadingCloud(): void {
+  const provider = $<HTMLSelectElement>("#readingCloudProvider").value;
+  const documentItem = state.readingDocuments.find((item) => item.kind === state.activeReadingKind);
+  if (!readingAudioModule?.isCloudReadingVoice(provider) || !state.video || !documentItem?.speech_revision || !readingCloudAudio) return;
+  switch (readingCloudStatus.state) {
+    case "loading":
+    case "waiting": return;
+    case "speaking": readingCloudAudio.pause(); return;
+    case "paused":
+    case "retry":
+    case "ready": readingCloudAudio.resume(); return;
+    default:
+      $<HTMLVideoElement>("#videoPlayer").pause();
+      readingCloudAudio.start({ videoId: state.video.id, kind: documentItem.kind, provider, revision: documentItem.speech_revision });
+  }
+}
+
 async function openReading() {
   if (!state.video) return;
   const videoId = state.video.id;
+  const token = ++readingRequest;
+  const current = () => readingRequest === token && state.video?.id === videoId && $<HTMLDialogElement>("#readingDialog").open;
+  readingCloudAudio?.stop();
+  $("#readingCloud").hidden = true;
+  $("#readingTabs").replaceChildren();
   $<HTMLHeadingElement>("#readingTitle").textContent = `${videoTitleText()}｜摘要與逐字稿`;
   $("#readingContent").textContent = "載入中…";
   openDialogById("#readingDialog", $<HTMLButtonElement>("#readingButton"));
   try {
     const result = await request<AppReadingResponse>(`/api/videos/${videoId}/reading`);
+    if (!current()) return;
     state.readingDocuments = result.documents || [];
     state.readingStatus = {
       revision: result.revision ?? 0,
@@ -4691,7 +4749,30 @@ async function openReading() {
       invalid_format_kinds: result.invalid_format_kinds || [],
     };
     renderReading();
-  } catch (error: unknown) { $("#readingContent").textContent = (error as Error).message; }
+    if (result.speech_providers?.length) {
+      try {
+        const module = readingAudioModule ?? await import("./reading-audio.js");
+        if (!current()) return;
+        readingAudioModule = module;
+        const providers = result.speech_providers.filter(module.isCloudReadingVoice);
+        if (!providers.length) return;
+        const select = $<HTMLSelectElement>("#readingCloudProvider");
+        select.replaceChildren(new Option("選擇語音服務", ""), ...providers.map(
+          (provider) => new Option(module.CLOUD_READING_VOICES[provider], provider),
+        ));
+        readingCloudAudio ??= module.createReadingAudio((status) => {
+          readingCloudStatus = status;
+          renderReadingCloud();
+        });
+        $("#readingCloud").hidden = false;
+        renderReadingCloud();
+      } catch {
+        if (current()) notify("無法載入語音播放器，請重新整理後再試。");
+      }
+    }
+  } catch (error: unknown) {
+    if (current()) $("#readingContent").textContent = (error as Error).message;
+  }
 }
 
 function renderReadingStatus() {
@@ -4738,7 +4819,11 @@ function renderReading(overrideBody: string | null = null) {
     tab.setAttribute("role", "tab");
     tab.setAttribute("aria-selected", String(state.activeReadingKind === kind));
     tab.disabled = !documentItem.available;
-    tab.addEventListener("click", () => { state.activeReadingKind = kind; renderReading(); });
+    tab.addEventListener("click", () => {
+      if (state.activeReadingKind !== kind) readingCloudAudio?.stop();
+      state.activeReadingKind = kind;
+      renderReading();
+    });
     nav.append(tab);
   });
   const active = documents.get(state.activeReadingKind);
@@ -4750,6 +4835,7 @@ function renderReading(overrideBody: string | null = null) {
   $<HTMLButtonElement>("#readingGenerateButton").disabled = !activeSegments().length || !state.config.ai_available;
   $<HTMLButtonElement>("#readingGenerateButton").title = state.config.ai_available ? "依字幕生成六種簡介與摘要" : AI_KEY_HINT;
   renderReadingStatus();
+  if (!$("#readingCloud").hidden) renderReadingCloud();
 }
 
 async function generateReading() {
@@ -6942,6 +7028,13 @@ function wireEvents() {
   $<HTMLButtonElement>("#readingButton").title = "閱讀摘要與逐字稿";
   $<HTMLButtonElement>("#readingGenerateButton").addEventListener("click", generateReading);
   $<HTMLButtonElement>("#closeReadingButton").addEventListener("click", () => closeDialogById("#readingDialog"));
+  $<HTMLDialogElement>("#readingDialog").addEventListener("close", () => {
+    if (!$<HTMLDialogElement>("#readingDialog").open) readingCloudAudio?.stop();
+  });
+  $<HTMLSelectElement>("#readingCloudProvider").addEventListener("change", renderReadingCloud);
+  $<HTMLButtonElement>("#readingCloudToggle").addEventListener("click", toggleReadingCloud);
+  $<HTMLButtonElement>("#readingCloudStop").addEventListener("click", () => readingCloudAudio?.stop());
+  window.addEventListener("pagehide", () => readingCloudAudio?.stop());
   $<HTMLButtonElement>("#closeShortcutsButton").addEventListener("click", () => closeDialogById("#shortcutsDialog"));
   $<HTMLButtonElement>("#copyReadingButton").addEventListener("click", async () => {
     try {
