@@ -99,9 +99,43 @@ func (v *verifyingS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		v.objects[key] = body
 		v.mu.Unlock()
 		w.WriteHeader(http.StatusOK)
+	case http.MethodHead:
+		v.mu.Lock()
+		body, ok := v.objects[key]
+		v.mu.Unlock()
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+		w.WriteHeader(http.StatusOK)
+	case http.MethodGet:
+		v.mu.Lock()
+		body, ok := v.objects[key]
+		v.mu.Unlock()
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(body)
+	case http.MethodDelete:
+		v.mu.Lock()
+		delete(v.objects, key)
+		v.mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
 	default:
 		w.WriteHeader(http.StatusMethodNotAllowed)
 	}
+}
+
+// hasObject reports whether the stub currently holds key.
+func (v *verifyingS3) hasObject(key string) bool {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	_, ok := v.objects[key]
+	return ok
 }
 
 // servePresigned answers a query-string signed GET the way a real

@@ -45,10 +45,22 @@ const (
 	// away from the requests a viewer is waiting for.
 	PlaybackBackgroundThreads = 2
 
+	// PlaybackObjectPrefix is the object-store prefix under which finished
+	// copies are mirrored when the originals live on a backend that can
+	// presign (S3 / MEGA S4), so a copy can stream straight from the object
+	// store exactly like a directly playable original does. The mirror is a
+	// cache like the local file: always regenerable, never part of a backup.
+	PlaybackObjectPrefix = "playback/"
+
 	// legacyPlaybackExtension names the WebM copies earlier releases produced.
 	legacyPlaybackExtension = ".webm"
 	playbackProbeTimeout    = time.Minute
 )
+
+// CopyObjectKey names the object-store mirror of one finished copy.
+func CopyObjectKey(sourceID string) string {
+	return PlaybackObjectPrefix + sourceID + PlaybackExtension
+}
 
 // ErrEncodedUnavailable reports an artifact that could not be produced.
 var ErrEncodedUnavailable = errors.New("encoded stream is unavailable")
@@ -67,6 +79,14 @@ type PlaybackCache struct {
 	// guards it.
 	progress map[string]int
 
+	// published and publishing track, by source id, the copies already
+	// mirrored to the object store and the mirrors currently uploading;
+	// probing tracks the background existence probes PublishedKey starts.
+	// state.mu guards all three.
+	published  map[string]bool
+	publishing map[string]bool
+	probing    map[string]bool
+
 	// OnDirectSource records that the original stored under key already plays
 	// as it is (an H.264/AAC MP4 that was never probed, from before 1.88.0).
 	// It reports whether a video row was marked; when one was, no copy is
@@ -81,14 +101,17 @@ type PlaybackCache struct {
 
 func NewPlaybackCache(originals Storage, root string) *PlaybackCache {
 	return &PlaybackCache{
-		state:     newCacheState(),
-		originals: originals,
-		root:      root,
-		ffmpeg:    func() (string, error) { return exec.LookPath("ffmpeg") },
-		probe:     ProbeSource,
-		slots:     make(chan struct{}, PlaybackMaxPending),
-		now:       time.Now,
-		progress:  map[string]int{},
+		state:      newCacheState(),
+		originals:  originals,
+		root:       root,
+		ffmpeg:     func() (string, error) { return exec.LookPath("ffmpeg") },
+		probe:      ProbeSource,
+		slots:      make(chan struct{}, PlaybackMaxPending),
+		now:        time.Now,
+		progress:   map[string]int{},
+		published:  map[string]bool{},
+		publishing: map[string]bool{},
+		probing:    map[string]bool{},
 	}
 }
 
@@ -117,6 +140,128 @@ func (c *PlaybackCache) path(sourceID string) string {
 // SourceID names the copy of one source revision.
 func (c *PlaybackCache) SourceID(key string, revision int64) string {
 	return derivedID(PlaybackProfile, namespaceOf(c.originals), key, revision)
+}
+
+// publishTarget returns the upload surface finished copies are mirrored
+// through: the originals' backend, when it can both receive streamed
+// uploads and presign downloads. A local backend reports false and copies
+// stay local-only, exactly as before.
+func (c *PlaybackCache) publishTarget() (Uploader, bool) {
+	uploader, canUpload := c.originals.(Uploader)
+	_, canPresign := c.originals.(Presigner)
+	if !canUpload || !canPresign {
+		return nil, false
+	}
+	return uploader, true
+}
+
+// PublishedKey returns the object key of a copy's mirror once the mirror
+// is known to exist, so the caller can presign it and let the client
+// stream straight from the object store. It never waits on the store:
+// while the mirror's state is unknown it starts a background probe (and,
+// when the probe finds nothing, the upload) and reports false, and the
+// caller serves the local copy meanwhile. Serving a ready local copy
+// therefore never depends on object-store responsiveness — an
+// unavailable bucket costs the direct path for a while, never playback.
+// Backends that cannot presign report false at once.
+func (c *PlaybackCache) PublishedKey(sourceID string) (string, bool) {
+	if _, ok := c.publishTarget(); !ok {
+		return "", false
+	}
+	c.state.mu.Lock()
+	done := c.published[sourceID]
+	c.state.mu.Unlock()
+	if done {
+		return CopyObjectKey(sourceID), true
+	}
+	c.probePublish(sourceID)
+	return "", false
+}
+
+// probePublish resolves a copy's unknown mirror state in the background:
+// a mirror that already exists (written before a restart, say) is
+// recorded as published, and a missing one starts its upload. Concurrent
+// probes for the same copy collapse into one.
+func (c *PlaybackCache) probePublish(sourceID string) {
+	c.state.mu.Lock()
+	if c.published[sourceID] || c.probing[sourceID] || c.publishing[sourceID] || c.state.closed {
+		c.state.mu.Unlock()
+		return
+	}
+	c.probing[sourceID] = true
+	c.state.mu.Unlock()
+	go func() {
+		defer func() {
+			c.state.mu.Lock()
+			delete(c.probing, sourceID)
+			c.state.mu.Unlock()
+		}()
+		if _, err := c.originals.Size(CopyObjectKey(sourceID)); err == nil {
+			c.state.mu.Lock()
+			c.published[sourceID] = true
+			c.state.mu.Unlock()
+			return
+		}
+		c.publish(sourceID)
+	}()
+}
+
+// publish mirrors one finished local copy to the object store in the
+// background. Concurrent calls for the same copy collapse into one
+// upload, and a failed upload leaves the copy unmirrored — a later
+// PublishedKey call retries it.
+func (c *PlaybackCache) publish(sourceID string) {
+	if _, ok := c.publishTarget(); !ok {
+		return
+	}
+	c.state.mu.Lock()
+	if c.published[sourceID] || c.publishing[sourceID] || c.state.closed {
+		c.state.mu.Unlock()
+		return
+	}
+	c.publishing[sourceID] = true
+	c.state.mu.Unlock()
+	go c.uploadCopy(sourceID)
+}
+
+// uploadCopy streams the local copy to its object key. The local file
+// stays: it is the fallback the routes serve whenever the mirror or its
+// presigned URL is unavailable.
+func (c *PlaybackCache) uploadCopy(sourceID string) {
+	defer func() {
+		c.state.mu.Lock()
+		delete(c.publishing, sourceID)
+		c.state.mu.Unlock()
+	}()
+	uploader, ok := c.publishTarget()
+	if !ok {
+		return
+	}
+	path := c.path(sourceID)
+	file, err := os.Open(path)
+	if err != nil {
+		return
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return
+	}
+	key := CopyObjectKey(sourceID)
+	if err := uploader.Upload(context.Background(), key, file, info.Size(), "video/mp4"); err != nil {
+		logging.Emit(c.Logf, logging.LevelWarn, "播放副本上傳物件儲存失敗（%s）：%v", sourceID, err)
+		return
+	}
+	// The local copy may have been swept as an orphan while the upload was
+	// in flight; a mirror whose source is no longer current is an orphan
+	// too, so remove it instead of leaving it behind.
+	if _, err := os.Stat(path); err != nil {
+		_ = c.originals.Delete(key)
+		return
+	}
+	c.state.mu.Lock()
+	c.published[sourceID] = true
+	c.state.mu.Unlock()
 }
 
 // Describe reports the current state of a derived artifact and, when prepare is
@@ -360,6 +505,10 @@ func (c *PlaybackCache) encode(sourceID, key string, background bool) (err error
 	c.state.mu.Lock()
 	delete(c.state.failures, sourceID)
 	c.state.mu.Unlock()
+	// Mirror the finished copy to the object store (a no-op on local
+	// backends) so the first viewer can already stream it directly; the
+	// upload runs in the background and never delays the encode's caller.
+	c.publish(sourceID)
 	return nil
 }
 
@@ -653,9 +802,10 @@ func (c *PlaybackCache) waitFor(sourceID string) error {
 
 // RemoveOrphans deletes copies whose source is no longer current: the video
 // was deleted, its file was replaced, or it now plays as it is. current holds
-// the source ids that must stay. A copy still being encoded, or younger than
-// minAge, is kept, because the caller's list may predate it. It returns how
-// many copies were removed.
+// the source ids that must stay. A copy still being encoded, one whose
+// object-store mirror is still uploading, or one younger than minAge, is
+// kept, because the caller's list may predate it. A removed copy's mirror
+// object is deleted with it. It returns how many copies were removed.
 func (c *PlaybackCache) RemoveOrphans(current map[string]bool, minAge time.Duration) int {
 	matches, err := filepath.Glob(filepath.Join(c.root, "*"+PlaybackExtension))
 	if err != nil {
@@ -671,8 +821,9 @@ func (c *PlaybackCache) RemoveOrphans(current map[string]bool, minAge time.Durat
 		}
 		c.state.mu.Lock()
 		pending := c.state.pending[sourceID]
+		publishing := c.publishing[sourceID]
 		c.state.mu.Unlock()
-		if pending {
+		if pending || publishing {
 			continue
 		}
 		info, err := os.Stat(path)
@@ -681,6 +832,16 @@ func (c *PlaybackCache) RemoveOrphans(current map[string]bool, minAge time.Durat
 		}
 		if os.Remove(path) == nil {
 			removed++
+			// The object-store mirror belongs to the same orphan: delete
+			// it alongside the local file so superseded copies do not
+			// accumulate in the bucket. A failed delete only leaves a
+			// regenerable mirror behind, so it is not worth reporting.
+			if _, ok := c.publishTarget(); ok {
+				_ = c.originals.Delete(CopyObjectKey(sourceID))
+				c.state.mu.Lock()
+				delete(c.published, sourceID)
+				c.state.mu.Unlock()
+			}
 		}
 	}
 	return removed

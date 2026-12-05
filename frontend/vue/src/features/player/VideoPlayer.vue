@@ -251,10 +251,11 @@ function applyMedia(media: PlayerMedia | null, previous: PlayerMedia | null): vo
     ? selectInitialSource(descriptor, webmSupported)
     : { url: originalMediaUrl(media.videoId, media.mediaKey), active: "original" as ActiveFormat, webm: "failed" as WebmPhase, poll: false };
   // A retained CORS fallback (same media reapplied by a library refresh)
-  // must keep the proxy marker on the original URL: falling back to the
-  // bare URL would redirect cross-origin again without CORS, and the
-  // spent one-shot fallback could not recover a second time.
-  if (corsProxyFallbackUsed && selection.active === "original") {
+  // must keep the proxy marker on whichever source is selected —
+  // original or copy: falling back to the bare URL would redirect
+  // cross-origin again without CORS, and the spent one-shot fallback
+  // could not recover a second time.
+  if (corsProxyFallbackUsed) {
     selection.url = proxyForcedUrl(selection.url);
   }
   webmPhase.value = selection.webm;
@@ -308,7 +309,10 @@ async function runPoll(): Promise<void> {
     }
     if (outcome.action === "switch-webm") {
       webmPhase.value = "ready";
-      switchSource(outcome.url, "webm", true);
+      // A CORS fallback that fired while the original played during
+      // preparation covers the copy too: switching to the bare copy URL
+      // would redirect cross-origin again without CORS.
+      switchSource(corsProxyFallbackUsed ? proxyForcedUrl(outcome.url) : outcome.url, "webm", true);
       return;
     }
     // app.ts:1995: a storyboard that first appears (or flips to `ready`) in
@@ -474,21 +478,31 @@ function onError(): void {
   const recovery = planErrorRecovery(runtime, kind, Boolean(props.updateNotice));
   if (!isLiveGeneration(generation.value, captured)) return;
   stopReconnectRetry();
-  if (player.crossOrigin && !corsProxyFallbackUsed && activeFormat.value !== "webm") {
+  if (player.crossOrigin && !corsProxyFallbackUsed) {
     // The anonymous-CORS load was refused (the bucket does not allow
-    // this origin): drop CORS and reload the original through the
-    // same-origin proxy path (?proxy=1 skips the redirect). Playback
-    // and frame capture both work there; only the direct-path speed
-    // is given up, for this video only.
+    // this origin): drop CORS and reload the active source — original
+    // or copy — through the same-origin proxy path (?proxy=1 skips
+    // the redirect). Playback and frame capture both work there; only
+    // the direct-path speed is given up, for this video only. A failed
+    // copy retries as the copy: the original may be a file no browser
+    // can play (the MKV the copy was made from).
     const media = currentMedia;
-    const original = media
+    const descriptor = media ? toDescriptor(media) : null;
+    // A decode error means the bytes already arrived, so CORS cannot be
+    // its cause: the copy keeps its decode path (fall back to the
+    // original below) and only load failures retry the copy through
+    // the proxy.
+    const onCopy = activeFormat.value === "webm";
+    const copy = onCopy && kind !== "decode" ? descriptor?.webmUrl ?? null : null;
+    const original = !onCopy && media
       ? media.playback?.originalUrl ?? originalMediaUrl(media.videoId, media.mediaKey)
       : null;
-    if (original) {
+    const retry = copy ?? original;
+    if (retry) {
       corsProxyFallbackUsed = true;
       player.crossOrigin = null;
       setNotice("正在重試播放…");
-      switchSource(proxyForcedUrl(original), "original", true);
+      switchSource(proxyForcedUrl(retry), copy ? "webm" : "original", true);
       return;
     }
   }

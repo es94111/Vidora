@@ -14,9 +14,10 @@ import (
 	"github.com/es94111/vidora/internal/media"
 )
 
-// Playing back and downloading stored media. The originals, the derived MP4
-// and the storyboard sprite sheet all stream through media.ServeObject, which
-// owns range handling and the periodic authorization re-check.
+// Playing back and downloading stored media. The originals and the derived
+// MP4 redirect to a presigned URL when the backend can mint one and stream
+// through media.ServeObject otherwise; ServeObject owns range handling and
+// the periodic authorization re-check on the proxy path.
 
 // derivedSourceID is the 64-hex artifact id the caches publish in their URLs.
 var derivedSourceID = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -347,6 +348,15 @@ func (s *Server) servePlaybackCopy(w http.ResponseWriter, r *http.Request, video
 		}
 		writeJSON(w, http.StatusAccepted, map[string]any{"playback": derivedStatusPayload(status)})
 		return
+	}
+	// A copy mirrored to an object-storage backend streams straight from
+	// there, exactly like a directly playable original; the local file
+	// stays as the fallback while the mirror is missing or its presigned
+	// URL cannot be minted.
+	if key, ok := s.playback.PublishedKey(sourceID); ok {
+		if s.redirectToPresigned(w, r, s.mediaStorage(), key) {
+			return
+		}
 	}
 	media.ServeObject(w, r, &media.LocalStorage{Root: s.playback.Root()}, media.ServeOptions{
 		Key:          sourceID + media.PlaybackExtension,

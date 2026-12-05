@@ -2188,8 +2188,12 @@ function configureVideoPlayback(video: AppVideo) {
   // media, a WebM copy erroring after it became ready) must keep the
   // proxy marker. The bare URL would redirect cross-origin again
   // without CORS, and the spent one-shot fallback could not recover.
+  // switchSource applies the same marker to the copy URL.
+  const withProxyMarker = (url: string) => /[?&]proxy=1(?:&|$)/.test(url)
+    ? url
+    : url + (url.includes("?") ? "&" : "?") + "proxy=1";
   const effectiveOriginal = () => context.corsProxyFallback
-    ? original + (original.includes("?") ? "&" : "?") + "proxy=1"
+    ? withProxyMarker(original)
     : original;
   videoPlayback = context;
   const current = () => videoPlayback === context && context.scope === state.videoOpenToken &&
@@ -2211,6 +2215,13 @@ function configureVideoPlayback(video: AppVideo) {
   };
   const switchSource = (url: string, webm: boolean, preserve = false) => {
     if (!current()) return;
+    // Once the CORS fallback has fired, a copy switched to later (the
+    // poll reporting it ready, a reconfigure of the same media) must keep
+    // the proxy marker, exactly like the original does through
+    // effectiveOriginal: the bare copy URL would redirect cross-origin
+    // again without CORS, and the spent one-shot fallback could not
+    // recover it.
+    if (webm && context.corsProxyFallback) url = withProxyMarker(url);
     playbackProgress.loading();
     if (context.restore) player.removeEventListener("loadedmetadata", context.restore);
     const time = Number(player.currentTime) || 0;
@@ -2226,16 +2237,24 @@ function configureVideoPlayback(video: AppVideo) {
   };
   context.onError = () => {
     if (!current()) return;
-    if (context.corsDirect && !context.corsProxyFallback && !context.webm && player.crossOrigin) {
+    if (context.corsDirect && !context.corsProxyFallback && player.crossOrigin) {
       // The anonymous-CORS load was refused (the bucket does not allow
-      // this origin): drop CORS and reload the original through the
-      // same-origin proxy path (?proxy=1 skips the redirect). Playback
-      // and frame capture both work there; only the direct-path speed
-      // is given up, for this video only.
+      // this origin): drop CORS and reload the active source — original
+      // or copy — through the same-origin proxy path (?proxy=1 skips
+      // the redirect). Playback and frame capture both work there; only
+      // the direct-path speed is given up, for this video only. A failed
+      // copy retries as the copy: falling back to the original instead
+      // could strand the viewer on a source no browser can play (the
+      // file the copy was made from).
       context.corsProxyFallback = true;
       player.crossOrigin = null;
       playbackNotice("正在重試播放…");
-      switchSource(effectiveOriginal(), false, true);
+      const activeURL = context.webm ? player.getAttribute("src") || info?.webm_url : null;
+      if (activeURL) {
+        switchSource(activeURL, true, true);
+      } else {
+        switchSource(effectiveOriginal(), false, true);
+      }
       return;
     }
     if (player.error?.code === 2 && window.VidoraUpdates?.noteUnavailable) {
