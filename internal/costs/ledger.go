@@ -294,6 +294,10 @@ func (s *Service) RepriceMissing(ctx context.Context, limit int) (RepriceResult,
 	// 從頭掃，它們會永久堵住後面的列。游標跨呼叫前進，整輪完成才回卷。
 	last := s.repriceCursor
 	completed := false
+	type priceKey struct{ serviceID, model string }
+	// Rows for the same service and model share a price lookup. Cache misses
+	// only for this transaction so the next sweep sees newly added prices.
+	prices := make(map[priceKey]*Price)
 	for pages := 0; pages < 4; pages++ {
 		var page []entry
 		rows, err := tx.QueryContext(ctx,
@@ -329,10 +333,16 @@ func (s *Service) RepriceMissing(ctx context.Context, limit int) (RepriceResult,
 		for _, item := range page {
 			var price *Price
 			if item.model.Valid {
-				price, err = s.snapshot(ctx, tx, item.serviceID.String, item.model.String)
-				if err != nil {
-					return result, err
+				key := priceKey{serviceID: item.serviceID.String, model: item.model.String}
+				cached, found := prices[key]
+				if !found {
+					cached, err = s.snapshot(ctx, tx, key.serviceID, key.model)
+					if err != nil {
+						return result, err
+					}
+					prices[key] = cached
 				}
+				price = cached
 			}
 			if price == nil {
 				continue
