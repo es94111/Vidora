@@ -10,6 +10,7 @@
 package media
 
 import (
+	"context"
 	"errors"
 	"io"
 	"mime"
@@ -56,6 +57,15 @@ type Presigner interface {
 // origin presigned URLs point at, so player pages can preconnect to it.
 type OriginReporter interface {
 	StreamOrigin() string
+}
+
+// Uploader is implemented by backends that can receive a streamed object
+// under a key without consuming a local file, unlike Save (which moves the
+// source into storage). S3Storage.Upload is the implementation; callers
+// that keep their source file — backups, and now mirrored playback
+// copies — use this path.
+type Uploader interface {
+	Upload(ctx context.Context, key string, body io.Reader, size int64, contentType string) error
 }
 
 // LocalStorage keeps originals as files under Root.
