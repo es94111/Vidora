@@ -1,6 +1,6 @@
 {
   "generated_by": "PostgreSQL 19 port of the frozen Vidora schema steps",
-  "latest_version": 63,
+  "latest_version": 64,
   "placeholders": {
     "now": "{{now}}",
     "uuid": "{{uuid}}"
@@ -1711,6 +1711,21 @@
       "statements": [
         {
           "sql": "CREATE TABLE IF NOT EXISTS reading_tts_keys (\n    provider TEXT COLLATE \"C\" PRIMARY KEY CHECK(provider IN ('openai', 'elevenlabs')),\n    ciphertext TEXT COLLATE \"C\" NOT NULL,\n    fingerprint TEXT COLLATE \"C\" NOT NULL\n)",
+          "params": []
+        }
+      ]
+    },
+    {
+      "version": 64,
+      "name": "reading_tts_keys_gemini_provider",
+      "in_place": true,
+      "statements": [
+        {
+          "sql": "ALTER TABLE reading_tts_keys DROP CONSTRAINT reading_tts_keys_provider_check",
+          "params": []
+        },
+        {
+          "sql": "ALTER TABLE reading_tts_keys ADD CONSTRAINT reading_tts_keys_provider_check CHECK(provider IN ('openai', 'elevenlabs', 'gemini'))",
           "params": []
         }
       ]

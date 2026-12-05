@@ -130,7 +130,10 @@ func TestSpeechVoiceCatalogAndExplicitVoice(t *testing.T) {
 			t.Fatalf("synthesize %v: %v", selection, err)
 		}
 	}
-	for _, selection := range [][2]string{{OpenAI, "other"}, {ElevenLabs, "../voice-2"}, {ElevenLabs, "unknown"}} {
+	// An unlisted but well-formed ElevenLabs voice ID is no longer rejected
+	// here: custom voice IDs are tried directly (see
+	// TestElevenLabsCustomVoiceSkipsCatalog). Malformed IDs still fail.
+	for _, selection := range [][2]string{{OpenAI, "other"}, {ElevenLabs, "../voice-2"}} {
 		if _, err := client.Synthesize(ctx, selection[0], selection[1], "你好"); !errors.Is(err, ErrVoice) {
 			t.Fatalf("unlisted voice %v should be rejected: %v", selection, err)
 		}
@@ -257,7 +260,9 @@ func TestElevenLabsCatalogWaitCancelsWithoutHoldingSpeechSlot(t *testing.T) {
 	defer stopRefresh()
 	refreshDone := make(chan error, 1)
 	go func() {
-		_, err := client.Synthesize(refreshCtx, ElevenLabs, "voice-a", "你好")
+		// An empty voice takes the catalog path; a custom voice ID would
+		// skip the catalog entirely and never exercise this wait.
+		_, err := client.Synthesize(refreshCtx, ElevenLabs, "", "你好")
 		refreshDone <- err
 	}()
 	select {
@@ -272,7 +277,7 @@ func TestElevenLabsCatalogWaitCancelsWithoutHoldingSpeechSlot(t *testing.T) {
 	defer cancel()
 	waitDone := make(chan error, 1)
 	go func() {
-		_, err := client.Synthesize(waitCtx, ElevenLabs, "voice-b", "你好")
+		_, err := client.Synthesize(waitCtx, ElevenLabs, "", "你好")
 		waitDone <- err
 	}()
 	select {

@@ -91,6 +91,16 @@ const speechVoiceProvider = ref<"browser" | CloudReadingVoice>("browser");
 const cloudProviders = computed(() => (reading.reading?.speechProviders ?? []).filter(isCloudReadingVoice));
 const hasVoiceChoices = computed(() => reading.reading?.speechVoiceChoices === true);
 const cloudVoice = ref("");
+const customVoiceId = ref("");
+const customVoiceIdValid = computed(() => /^[A-Za-z0-9_-]{1,80}$/.test(customVoiceId.value.trim()));
+/** A valid custom ElevenLabs voice ID wins over the catalog dropdown; it is
+ * only ever sent to ElevenLabs, never carried across providers. */
+const effectiveCloudVoice = computed(() => {
+  if (speechVoiceProvider.value === "elevenlabs" && customVoiceIdValid.value) {
+    return customVoiceId.value.trim();
+  }
+  return cloudVoice.value;
+});
 const cloudVoices = ref<CloudVoiceOption[]>([]);
 const voicesLoading = ref(false);
 const voicesNotice = ref("");
@@ -130,7 +140,7 @@ function toggleSpeech(): void {
     else if (speechRevision.value) {
       cloud.start({
         videoId: speechScope.value, kind: speechKind.value, provider,
-        revision: speechRevision.value, voice: hasVoiceChoices.value ? cloudVoice.value : undefined,
+        revision: speechRevision.value, voice: hasVoiceChoices.value ? effectiveCloudVoice.value : undefined,
       }, speechRate.value);
     }
   }
@@ -148,6 +158,7 @@ watch(cloudProviders, (providers) => {
 watch(speechVoiceProvider, stopCurrentSpeech, { flush: "sync" });
 watch([speechVoiceProvider, speechScope, hasVoiceChoices], async ([provider, videoId, supported], _, onCleanup) => {
   cloudVoice.value = "";
+  customVoiceId.value = "";
   cloudVoices.value = [];
   voicesLoading.value = false;
   voicesNotice.value = "";
@@ -285,6 +296,20 @@ function openOutput(mode: "embed" | "export"): void {
             <option v-for="voice in cloudVoices" :key="voice.id" :value="voice.id">{{ voice.name }}</option>
           </select>
         </label>
+        <label v-if="usesCloud && hasVoiceChoices && speechVoiceProvider === 'elevenlabs'" class="reading-speech-option" for="readingCustomVoice">
+          <span>自訂音色代碼</span>
+          <input
+            id="readingCustomVoice"
+            v-model="customVoiceId"
+            type="text"
+            data-testid="reading-custom-voice"
+            :disabled="currentSpeechActive"
+            maxlength="80"
+            spellcheck="false"
+            autocomplete="off"
+            placeholder="貼上 ElevenLabs Voice ID"
+          >
+        </label>
         <label v-if="!usesCloud && speechSupported" class="reading-speech-option" for="readingSpeechVoice">
           <span>語音</span>
           <select id="readingSpeechVoice" data-testid="reading-speech-voice" :value="speechVoiceURI" :disabled="speechActive || !speechCanSpeak" @change="onSpeechVoiceChange">
@@ -299,6 +324,12 @@ function openOutput(mode: "embed" | "export"): void {
           </select>
         </label>
       </div>
+      <p v-if="usesCloud && speechVoiceProvider === 'elevenlabs' && customVoiceId.trim() && !customVoiceIdValid" class="reading-speech-status" role="alert">
+        音色代碼格式不正確：限 1–80 個英文字母、數字、連字號或底線，將改用上方選單的音色。
+      </p>
+      <p v-else-if="usesCloud && speechVoiceProvider === 'elevenlabs' && customVoiceIdValid" class="reading-speech-status">
+        將使用自訂音色代碼朗讀；若該音色未與你的 ElevenLabs 帳號共享，合成會失敗並提示音色無法使用。
+      </p>
       <p v-if="usesCloud && (voicesLoading || voicesNotice)" class="reading-speech-status" role="status">
         {{ voicesLoading ? "載入音色…" : voicesNotice }}
       </p>
@@ -420,7 +451,8 @@ function openOutput(mode: "embed" | "export"): void {
   font-size: var(--fs-12);
 }
 
-.reading-speech-option select {
+.reading-speech-option select,
+.reading-speech-option input {
   width: 100%;
   min-width: 0;
   min-height: var(--h-control-sm);
@@ -433,7 +465,8 @@ function openOutput(mode: "embed" | "export"): void {
   font-size: var(--fs-13);
 }
 
-.reading-speech-option select:disabled {
+.reading-speech-option select:disabled,
+.reading-speech-option input:disabled {
   color: var(--text-disabled);
   cursor: not-allowed;
 }
