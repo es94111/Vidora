@@ -1,6 +1,6 @@
 {
  "generated_by": "vidora/migrations.py (frozen at v1.46.0)",
- "latest_version": 63,
+ "latest_version": 64,
  "placeholders": {
   "now": "{{now}}",
   "uuid": "{{uuid}}"
@@ -1811,6 +1811,33 @@
    "statements": [
     {
      "sql": "CREATE TABLE IF NOT EXISTS reading_tts_keys (\n    provider TEXT PRIMARY KEY CHECK(provider IN ('openai', 'elevenlabs')),\n    ciphertext TEXT NOT NULL,\n    fingerprint TEXT NOT NULL\n)",
+     "params": []
+    }
+   ]
+  },
+  {
+   "version": 64,
+   "name": "reading_tts_keys_gemini_provider",
+   "in_place": true,
+   "statements": [
+    {
+     "sql": "CREATE TEMP TABLE reading_tts_keys_gemini_backup AS SELECT * FROM reading_tts_keys",
+     "params": []
+    },
+    {
+     "sql": "DROP TABLE reading_tts_keys",
+     "params": []
+    },
+    {
+     "sql": "CREATE TABLE reading_tts_keys (\n    provider TEXT PRIMARY KEY CHECK(provider IN ('openai', 'elevenlabs', 'gemini')),\n    ciphertext TEXT NOT NULL,\n    fingerprint TEXT NOT NULL\n)",
+     "params": []
+    },
+    {
+     "sql": "INSERT INTO reading_tts_keys (provider, ciphertext, fingerprint) SELECT provider, ciphertext, fingerprint FROM reading_tts_keys_gemini_backup",
+     "params": []
+    },
+    {
+     "sql": "DROP TABLE reading_tts_keys_gemini_backup",
      "params": []
     }
    ]

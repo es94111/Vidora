@@ -130,8 +130,8 @@ func TestPostgresInPlaceUpgradeFromV59(t *testing.T) {
 	if err != nil {
 		t.Fatalf("in-place upgrade from v59 must not refuse: %v", err)
 	}
-	if !slices.Equal(applied, []int{60, 61, 62, 63}) {
-		t.Fatalf("applied %v, want exactly [60 61 62 63]", applied)
+	if !slices.Equal(applied, []int{60, 61, 62, 63, 64}) {
+		t.Fatalf("applied %v, want exactly [60 61 62 63 64]", applied)
 	}
 	var name string
 	if err := handle.QueryRowContext(ctx,
@@ -329,8 +329,8 @@ func TestPostgresInPlaceUpgradeFromV60(t *testing.T) {
 	if err != nil {
 		t.Fatalf("in-place upgrade from v60 must not refuse: %v", err)
 	}
-	if !slices.Equal(applied, []int{61, 62, 63}) {
-		t.Fatalf("applied %v, want exactly [61 62 63]", applied)
+	if !slices.Equal(applied, []int{61, 62, 63, 64}) {
+		t.Fatalf("applied %v, want exactly [61 62 63 64]", applied)
 	}
 	if _, err := handle.ExecContext(ctx,
 		"INSERT INTO tunnel_settings(id, payload, updated_at) VALUES (1, '{}', 'now')"); err != nil {
@@ -362,5 +362,69 @@ func TestPostgresInPlaceUpgradeFromV60(t *testing.T) {
 	}
 	if !slices.Equal(upgradedSchema, freshSchema) {
 		t.Fatalf("upgraded schema differs from fresh build (%d vs %d objects)", len(upgradedSchema), len(freshSchema))
+	}
+}
+
+// TestPostgresReadingTTSGeminiProviderUpgradeFromV63 mirrors the SQLite
+// upgrade: v63's CHECK rejected the gemini provider the admin settings
+// save, v64 swaps the constraint in place, stored keys survive, and
+// unknown providers stay rejected.
+func TestPostgresReadingTTSGeminiProviderUpgradeFromV63(t *testing.T) {
+	ctx := context.Background()
+	handle, err := db.OpenPostgres(ctx, testpg.URL(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer handle.Close()
+
+	manifest, err := loadPostgresManifest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	released := *manifest
+	released.LatestVersion = 63
+	released.Steps = manifest.Steps[:63]
+	for {
+		applied, err := applyNextPostgresSteps(ctx, handle, &released)
+		if err != nil {
+			t.Fatalf("build v63 database: %v", err)
+		}
+		if len(applied) == 0 {
+			break
+		}
+	}
+	if current, err := CurrentVersion(ctx, handle); err != nil || current != 63 {
+		t.Fatalf("built version = %d (%v), want 63", current, err)
+	}
+	if _, err := handle.ExecContext(ctx,
+		"INSERT INTO reading_tts_keys(provider, ciphertext, fingerprint) VALUES ('openai', 'ciphertext', 'fingerprint')"); err != nil {
+		t.Fatalf("seed v63 key: %v", err)
+	}
+	if _, err := handle.ExecContext(ctx,
+		"INSERT INTO reading_tts_keys(provider, ciphertext, fingerprint) VALUES ('gemini', 'ciphertext', 'fingerprint')"); err == nil {
+		t.Fatal("v63 schema must still reject the gemini provider")
+	}
+
+	applied, err := Apply(ctx, handle)
+	if err != nil {
+		t.Fatalf("in-place upgrade from v63 must not refuse: %v", err)
+	}
+	if !slices.Equal(applied, []int{64}) {
+		t.Fatalf("applied %v, want exactly [64]", applied)
+	}
+	if _, err := handle.ExecContext(ctx,
+		"INSERT INTO reading_tts_keys(provider, ciphertext, fingerprint) VALUES ('gemini', 'ciphertext', 'fingerprint')"); err != nil {
+		t.Fatalf("gemini key must be storable after the upgrade: %v", err)
+	}
+	var kept int
+	if err := handle.QueryRowContext(ctx, "SELECT COUNT(*) FROM reading_tts_keys").Scan(&kept); err != nil || kept != 2 {
+		t.Fatalf("stored keys = %d (%v), want 2", kept, err)
+	}
+	if _, err := handle.ExecContext(ctx,
+		"INSERT INTO reading_tts_keys(provider, ciphertext, fingerprint) VALUES ('unknown', 'ciphertext', 'fingerprint')"); err == nil {
+		t.Fatal("reading_tts_keys must still reject an unknown provider")
+	}
+	if again, err := Apply(ctx, handle); err != nil || len(again) != 0 {
+		t.Fatalf("second apply = %v (%v), want nothing", again, err)
 	}
 }
