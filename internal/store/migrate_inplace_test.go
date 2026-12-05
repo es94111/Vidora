@@ -48,7 +48,7 @@ func buildAtVersion(t *testing.T, version int) *sql.DB {
 
 // TestInPlaceUpgradeFromPythonCeiling covers the upgrade path a long-lived
 // deployment takes: v1.45.0 leaves the database at v43, and every later step
-// (44..61, all hand-written and flagged InPlace) must apply in place and
+// (44..62, all hand-written and flagged InPlace) must apply in place and
 // reproduce the fresh-build schema exactly.
 func TestInPlaceUpgradeFromPythonCeiling(t *testing.T) {
 	ctx := context.Background()
@@ -67,13 +67,13 @@ func TestInPlaceUpgradeFromPythonCeiling(t *testing.T) {
 	if err != nil {
 		t.Fatalf("in-place upgrade must apply the hand-written steps: %v", err)
 	}
-	want := []int{44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61}
+	want := []int{44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62}
 	if !slices.Equal(applied, want) {
 		t.Fatalf("applied %v, want %v", applied, want)
 	}
 	version, err = CurrentVersion(ctx, handle)
-	if err != nil || version != 61 {
-		t.Fatalf("upgraded version = %d (%v), want 61", version, err)
+	if err != nil || version != 62 {
+		t.Fatalf("upgraded version = %d (%v), want 62", version, err)
 	}
 
 	upgraded, err := SchemaFingerprint(ctx, handle)
@@ -112,8 +112,8 @@ func TestPushDevicesUpgradeFromV55(t *testing.T) {
 	if err != nil {
 		t.Fatalf("upgrade v55: %v", err)
 	}
-	if !slices.Equal(applied, []int{56, 57, 58, 59, 60, 61}) {
-		t.Fatalf("applied %v, want exactly [56 57 58 59 60 61]", applied)
+	if !slices.Equal(applied, []int{56, 57, 58, 59, 60, 61, 62}) {
+		t.Fatalf("applied %v, want exactly [56 57 58 59 60 61 62]", applied)
 	}
 	var kept int
 	if err := handle.QueryRowContext(ctx, "SELECT COUNT(*) FROM caption_defaults").Scan(&kept); err != nil || kept != 1 {
@@ -152,8 +152,8 @@ func TestMediaWebPlayableUpgradeFromV56(t *testing.T) {
 	if err != nil {
 		t.Fatalf("upgrade v56: %v", err)
 	}
-	if !slices.Equal(applied, []int{57, 58, 59, 60, 61}) {
-		t.Fatalf("applied %v, want exactly [57 58 59 60 61]", applied)
+	if !slices.Equal(applied, []int{57, 58, 59, 60, 61, 62}) {
+		t.Fatalf("applied %v, want exactly [57 58 59 60 61 62]", applied)
 	}
 	var title, key string
 	var playable int
@@ -179,8 +179,8 @@ func TestAskPromptLearningUpgradeFromV57(t *testing.T) {
 		t.Fatal(err)
 	}
 	applied, err := Apply(ctx, handle)
-	if err != nil || !slices.Equal(applied, []int{58, 59, 60, 61}) {
-		t.Fatalf("upgrade v57 = %v (%v), want [58 59 60 61]", applied, err)
+	if err != nil || !slices.Equal(applied, []int{58, 59, 60, 61, 62}) {
+		t.Fatalf("upgrade v57 = %v (%v), want [58 59 60 61 62]", applied, err)
 	}
 	active, err := New(handle).AskPromptActive(ctx)
 	if err != nil || active.Revision != 0 || active.ID != "" || active.Guidance != "" {
@@ -214,8 +214,8 @@ func TestMediaStageQueuesUpgradeFromV58(t *testing.T) {
 		t.Fatal(err)
 	}
 	applied, err := Apply(ctx, handle)
-	if err != nil || !slices.Equal(applied, []int{59, 60, 61}) {
-		t.Fatalf("upgrade v58 = %v (%v), want [59 60 61]", applied, err)
+	if err != nil || !slices.Equal(applied, []int{59, 60, 61, 62}) {
+		t.Fatalf("upgrade v58 = %v (%v), want [59 60 61 62]", applied, err)
 	}
 	records := New(handle)
 	for range 2 {
@@ -255,8 +255,8 @@ func TestCloudflareTunnelUpgradeFromV60(t *testing.T) {
 	if err != nil {
 		t.Fatalf("upgrade v60: %v", err)
 	}
-	if !slices.Equal(applied, []int{61}) {
-		t.Fatalf("applied %v, want exactly [61]", applied)
+	if !slices.Equal(applied, []int{61, 62}) {
+		t.Fatalf("applied %v, want exactly [61 62]", applied)
 	}
 	if _, err := handle.ExecContext(ctx,
 		"INSERT INTO tunnel_settings(id, payload, updated_at) VALUES (1, '{}', 'now')"); err != nil {

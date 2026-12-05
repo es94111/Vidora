@@ -148,6 +148,12 @@ func (s *Store) archiveSubtitles(tx *sql.Tx, videoID, reason string, coalesceSec
 		nullableString(pointerOf(assetID)), truncateRunes(reason, 80), s.timestamp()); err != nil {
 		return "", err
 	}
+	if db.IsPostgres(s.db) {
+		if err := archivePostgresSubtitles(tx, videoID, versionID); err != nil {
+			return "", err
+		}
+		return versionID, nil
+	}
 	if _, err := tx.Exec(
 		"INSERT INTO transcript_version_segments(version_id, ordinal, start_ms, end_ms, source_text, "+
 			"translated_text, word_timings_json, speaker) "+
@@ -686,12 +692,20 @@ func (s *Store) ListTranscriptVersions(ctx context.Context, videoID string, owne
 	if err != nil || !owned {
 		return []map[string]any{}, err
 	}
+	segmentCount := "(SELECT COUNT(*) FROM transcript_version_segments s WHERE s.version_id = v.id)"
+	cueCount := "(SELECT COUNT(*) FROM transcript_version_translation_cues c WHERE c.version_id = v.id)"
+	from := " FROM transcript_versions v"
+	order := "v.created_at DESC, v.rowid DESC"
+	if db.IsPostgres(s.db) {
+		segmentCount = "COALESCE(a.segment_count, " + segmentCount + ")"
+		cueCount = "COALESCE(a.cue_count, " + cueCount + ")"
+		from += " LEFT JOIN transcript_archive_versions a ON a.version_id = v.id"
+		order = "v.created_at DESC, v.revision DESC, v.id DESC"
+	}
 	statement := "SELECT v.id, v.kind, v.revision, v.source_version, v.reason, v.language, " +
-		"v.provider, v.model, v.created_at, " +
-		"(SELECT COUNT(*) FROM transcript_version_segments s WHERE s.version_id = v.id) AS segment_count, " +
-		"(SELECT COUNT(*) FROM transcript_version_translation_cues c WHERE c.version_id = v.id) " +
-		"AS translation_cue_count FROM transcript_versions v WHERE v.video_id = ? " +
-		"ORDER BY v.created_at DESC, v." + db.Ordinal(s.db) + " DESC"
+		"v.provider, v.model, v.created_at, " + segmentCount + " AS segment_count, " +
+		cueCount + " AS translation_cue_count" + from + " WHERE v.video_id = ? " +
+		"ORDER BY " + order
 	versions := make([]map[string]any, 0, 8)
 	err = s.query(ctx, statement, []any{videoID}, func(rows *sql.Rows) error {
 		version, err := rowMap(rows)
@@ -733,6 +747,15 @@ func (s *Store) GetTranscriptVersion(ctx context.Context, videoID, versionID str
 	}
 	if version == nil {
 		return nil, ErrNotFound
+	}
+	if db.IsPostgres(s.db) {
+		found, err := s.loadSubtitleArchive(ctx, videoID, versionID, version)
+		if err != nil {
+			return nil, err
+		}
+		if found {
+			return version, nil
+		}
 	}
 	segments := make([]any, 0, 32)
 	err = s.query(ctx,
