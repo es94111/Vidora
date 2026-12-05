@@ -18,6 +18,7 @@ import (
 
 	"github.com/es94111/vidora/internal/archive"
 	"github.com/es94111/vidora/internal/config"
+	"github.com/es94111/vidora/internal/readingvoice"
 	"github.com/es94111/vidora/internal/store"
 )
 
@@ -109,6 +110,107 @@ func TestAdminWebSearchSettings(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("exa provider missing from %v", saved["providers"])
+	}
+}
+
+func TestAdminReadingTTSSettings(t *testing.T) {
+	server, manager, service := adminTestServer(t)
+	const (
+		path          = "/api/admin/reading-tts"
+		envKey        = "tts-fixture-from-env"
+		openAIKey     = "tts-fixture-openai"
+		elevenLabsKey = "tts-fixture-elevenlabs"
+	)
+	server.readingSpeech = readingvoice.New(func(name string) string {
+		if name == "VIDORA_OPENAI_TTS_API_KEY" {
+			return envKey
+		}
+		return ""
+	}, service)
+	cookie := signedIn(t, manager, adminTestStaff)
+	viewer := signedIn(t, manager, adminTestViewer)
+	for _, method := range []string{http.MethodGet, http.MethodPut} {
+		for _, auth := range []struct {
+			cookie *http.Cookie
+			status int
+		}{{nil, http.StatusUnauthorized}, {viewer, http.StatusForbidden}} {
+			resp := adminRequest(t, server, method, path, auth.cookie, "application/json", nil)
+			if resp.Code != auth.status {
+				t.Fatalf("%s status = %d, want %d", method, resp.Code, auth.status)
+			}
+		}
+	}
+
+	field := func(method string, body map[string]any, want int) map[string]map[string]any {
+		t.Helper()
+		resp := adminRequest(t, server, method, path, cookie, "application/json", body)
+		if resp.Code != want || resp.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("%s status = %d, cache-control = %q, want %d with no-store", method, resp.Code,
+				resp.Header().Get("Cache-Control"), want)
+		}
+		for _, secret := range []string{envKey, openAIKey, elevenLabsKey} {
+			if strings.Contains(resp.Body.String(), secret) {
+				t.Fatal("TTS settings exposed a key")
+			}
+		}
+		if want != http.StatusOK {
+			return nil
+		}
+		data := decodeJSON(t, resp)
+		if data["encryption_ready"] != true {
+			t.Fatal("test server did not advertise key encryption")
+		}
+		settings := map[string]map[string]any{}
+		for _, entry := range mapsOf(data["providers"].([]any)) {
+			settings[textOf(entry["id"])] = entry
+		}
+		return settings
+	}
+
+	settings := field(http.MethodGet, nil, http.StatusOK)
+	if settings["openai"]["source"] != "environment" || settings["elevenlabs"]["configured"] != false {
+		t.Fatalf("initial settings = %v", settings)
+	}
+	settings = field(http.MethodPut, map[string]any{"openai_key": openAIKey, "elevenlabs_key": elevenLabsKey}, http.StatusOK)
+	ctx := context.Background()
+	for provider, wantKey := range map[string]string{"openai": openAIKey, "elevenlabs": elevenLabsKey} {
+		if status := settings[provider]; status["source"] != "database" || status["configured"] != true ||
+			status["stored"] != true || len(textOf(status["fingerprint"])) != 16 {
+			t.Fatalf("saved provider = %v", status)
+		}
+		var ciphertext string
+		err := service.Store.DB().QueryRowContext(ctx,
+			"SELECT ciphertext FROM reading_tts_keys WHERE provider = ?", provider).Scan(&ciphertext)
+		if err != nil || ciphertext == "" || strings.Contains(ciphertext, wantKey) {
+			t.Fatalf("unexpected stored key for %s, error = %v", provider, err)
+		}
+		key, err := service.DecryptSecret(ciphertext, "reading-tts:"+provider, "key")
+		if err != nil || key != wantKey {
+			t.Fatalf("could not decrypt saved %s key: %v", provider, err)
+		}
+	}
+	if got := strings.Join(server.readingSpeech.Providers(ctx), ","); got != "openai,elevenlabs" {
+		t.Fatalf("available services after saving = %s", got)
+	}
+
+	field(http.MethodPut, map[string]any{"clear_openai": true, "elevenlabs_key": 5}, http.StatusBadRequest)
+	settings = field(http.MethodPut, map[string]any{"openai_key": "   "}, http.StatusOK)
+	if settings["openai"]["source"] != "database" {
+		t.Fatal("invalid or blank settings changed the stored OpenAI key")
+	}
+	settings = field(http.MethodPut, map[string]any{"clear_openai": true, "clear_elevenlabs": true}, http.StatusOK)
+	if settings["openai"]["source"] != "environment" || settings["openai"]["stored"] != false ||
+		settings["elevenlabs"]["configured"] != false {
+		t.Fatalf("settings after clearing = %v", settings)
+	}
+	if got := strings.Join(server.readingSpeech.Providers(ctx), ","); got != "openai" {
+		t.Fatalf("available services after clearing = %s", got)
+	}
+	var audit int
+	if err := service.Store.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM admin_audit
+		WHERE action = 'reading_tts.key_update' AND actor = ? AND detail IN ('replaced', 'cleared')`, adminTestStaff).
+		Scan(&audit); err != nil || audit != 4 {
+		t.Fatalf("TTS key updates in audit = %d, error = %v", audit, err)
 	}
 }
 

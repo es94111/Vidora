@@ -1,6 +1,6 @@
 {
   "generated_by": "PostgreSQL 19 port of the frozen Vidora schema steps",
-  "latest_version": 62,
+  "latest_version": 63,
   "placeholders": {
     "now": "{{now}}",
     "uuid": "{{uuid}}"
@@ -1700,6 +1700,17 @@
         },
         {
           "sql": "ALTER TABLE transcript_archive_refs ALTER COLUMN row_ids SET STORAGE EXTERNAL",
+          "params": []
+        }
+      ]
+    },
+    {
+      "version": 63,
+      "name": "reading_tts_keys",
+      "in_place": true,
+      "statements": [
+        {
+          "sql": "CREATE TABLE IF NOT EXISTS reading_tts_keys (\n    provider TEXT COLLATE \"C\" PRIMARY KEY CHECK(provider IN ('openai', 'elevenlabs')),\n    ciphertext TEXT COLLATE \"C\" NOT NULL,\n    fingerprint TEXT COLLATE \"C\" NOT NULL\n)",
           "params": []
         }
       ]

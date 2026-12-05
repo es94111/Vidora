@@ -130,8 +130,8 @@ func TestPostgresInPlaceUpgradeFromV59(t *testing.T) {
 	if err != nil {
 		t.Fatalf("in-place upgrade from v59 must not refuse: %v", err)
 	}
-	if !slices.Equal(applied, []int{60, 61, 62}) {
-		t.Fatalf("applied %v, want exactly [60 61 62]", applied)
+	if !slices.Equal(applied, []int{60, 61, 62, 63}) {
+		t.Fatalf("applied %v, want exactly [60 61 62 63]", applied)
 	}
 	var name string
 	if err := handle.QueryRowContext(ctx,
@@ -329,8 +329,8 @@ func TestPostgresInPlaceUpgradeFromV60(t *testing.T) {
 	if err != nil {
 		t.Fatalf("in-place upgrade from v60 must not refuse: %v", err)
 	}
-	if !slices.Equal(applied, []int{61, 62}) {
-		t.Fatalf("applied %v, want exactly [61 62]", applied)
+	if !slices.Equal(applied, []int{61, 62, 63}) {
+		t.Fatalf("applied %v, want exactly [61 62 63]", applied)
 	}
 	if _, err := handle.ExecContext(ctx,
 		"INSERT INTO tunnel_settings(id, payload, updated_at) VALUES (1, '{}', 'now')"); err != nil {

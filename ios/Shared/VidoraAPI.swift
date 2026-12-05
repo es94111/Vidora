@@ -340,6 +340,11 @@ extension APIClient {
         try await get("/api/videos/\(videoID)/reading")
     }
 
+    func readingVoiceOptions(videoID: String, provider: ReadingVoice) async throws -> ReadingVoiceOptions {
+        try await get("/api/videos/\(videoID)/reading/voices",
+            query: [URLQueryItem(name: "provider", value: provider.rawValue)])
+    }
+
     func readingSpeech(videoID: String, request: ReadingSpeechRequest) async throws -> ReadingSpeechPart {
         let (data, response) = try await sendData("POST", "/api/videos/\(videoID)/reading/speech",
             body: request, accept: "audio/mpeg, application/json", timeout: 70)

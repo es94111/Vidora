@@ -305,7 +305,7 @@ func New(options Options) (*Server, error) {
 		uploads:                options.Uploads,
 		importGuardOverride:    options.ImportGuard,
 		environment:            options.Environment,
-		readingSpeech:          readingvoice.New(getenv),
+		readingSpeech:          readingvoice.New(getenv, options.Admin),
 		aiAvailable:            options.AIAvailable,
 		visionAvailable:        options.VisionAvailable,
 		transcriptionAvailable: options.TranscriptionAvailable,

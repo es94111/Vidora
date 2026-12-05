@@ -1,6 +1,6 @@
 {
  "generated_by": "vidora/migrations.py (frozen at v1.46.0)",
- "latest_version": 62,
+ "latest_version": 63,
  "placeholders": {
   "now": "{{now}}",
   "uuid": "{{uuid}}"
@@ -1800,6 +1800,17 @@
     },
     {
      "sql": "CREATE INDEX IF NOT EXISTS idx_transcript_archive_refs_block ON transcript_archive_refs(video_id, stream, digest)",
+     "params": []
+    }
+   ]
+  },
+  {
+   "version": 63,
+   "name": "reading_tts_keys",
+   "in_place": true,
+   "statements": [
+    {
+     "sql": "CREATE TABLE IF NOT EXISTS reading_tts_keys (\n    provider TEXT PRIMARY KEY CHECK(provider IN ('openai', 'elevenlabs')),\n    ciphertext TEXT NOT NULL,\n    fingerprint TEXT NOT NULL\n)",
      "params": []
     }
    ]

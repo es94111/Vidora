@@ -31,6 +31,7 @@ final class ReadingSpeech: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesizerD
         let document: ReadingDocument
         let revision: String
         let provider: ReadingVoice
+        let voiceID: String?
         let errorMessage: (Error) -> String?
         var part = 0
         var total = 0
@@ -62,13 +63,13 @@ final class ReadingSpeech: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesizerD
     }
 
     func start(client: APIClient, videoID: String, document: ReadingDocument, provider: ReadingVoice,
-               errorMessage: @escaping (Error) -> String?) {
+               voiceID: String?, errorMessage: @escaping (Error) -> String?) {
         stop()
         if provider == .system {
             startSystemVoice(document)
         } else if let revision = document.speechRevision {
             cloud = CloudPlayback(client: client, videoID: videoID, document: document, revision: revision,
-                provider: provider, errorMessage: errorMessage)
+                provider: provider, voiceID: voiceID, errorMessage: errorMessage)
             loadPart()
         }
     }
@@ -137,7 +138,7 @@ final class ReadingSpeech: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesizerD
         guard let active = cloud else { return }
         state = .loading
         let request = ReadingSpeechRequest(kind: active.document.kind, provider: active.provider.rawValue,
-            revision: active.revision, part: active.part)
+            voice: active.voiceID, revision: active.revision, part: active.part)
         pending = Task { [weak self] in
             do {
                 let part = try await active.client.readingSpeech(videoID: active.videoID, request: request)

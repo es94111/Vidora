@@ -5,16 +5,31 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/es94111/vidora/internal/readingvoice"
 )
 
 type readingSpeechStub struct {
+	*readingvoice.Client
 	requests []string
+	voices   []string
 }
 
-func (s *readingSpeechStub) Providers() []string { return []string{"openai"} }
+func (s *readingSpeechStub) Providers(context.Context) []string { return []string{"openai"} }
 
-func (s *readingSpeechStub) Synthesize(_ context.Context, provider, text string) ([]byte, error) {
+func (s *readingSpeechStub) Voices(_ context.Context, provider string) (readingvoice.VoiceOptions, error) {
+	if provider != "openai" {
+		return readingvoice.VoiceOptions{}, readingvoice.ErrUnavailable
+	}
+	return readingvoice.VoiceOptions{Voices: []readingvoice.Voice{{ID: "marin", Name: "Marin"}}}, nil
+}
+
+func (s *readingSpeechStub) Synthesize(_ context.Context, provider, voice, text string) ([]byte, error) {
+	if provider != "openai" {
+		return nil, readingvoice.ErrUnavailable
+	}
 	s.requests = append(s.requests, provider+":"+text)
+	s.voices = append(s.voices, voice)
 	return []byte("ID3-fixture"), nil
 }
 
@@ -34,6 +49,17 @@ func TestReadingSpeechUsesOnlyTheOwnersCurrentDocument(t *testing.T) {
 	providers := reading["speech_providers"].([]any)
 	if len(providers) != 1 || providers[0] != "openai" {
 		t.Fatalf("unexpected providers: %v", providers)
+	}
+	if reading["speech_voice_choices"] != true {
+		t.Fatalf("reading did not advertise the voice picker")
+	}
+	options := adminRequest(t, fixture.server, http.MethodGet, path+"/voices?provider=openai", cookie, "", nil)
+	if options.Code != http.StatusOK || !strings.Contains(options.Body.String(), `"name":"Marin"`) {
+		t.Fatalf("owner's voice options = %d %s", options.Code, options.Body)
+	}
+	options = adminRequest(t, fixture.server, http.MethodGet, path+"/voices?provider=openai", other, "", nil)
+	if options.Code != http.StatusNotFound {
+		t.Fatalf("other account's voice options = %d %s", options.Code, options.Body)
 	}
 	var revision string
 	for _, document := range mapsOf(reading["documents"].([]any)) {
@@ -70,9 +96,12 @@ func TestReadingSpeechUsesOnlyTheOwnersCurrentDocument(t *testing.T) {
 		})
 	}
 	for part := range 2 {
-		post := adminRequest(t, fixture.server, http.MethodPost, path+"/speech", cookie, "application/json",
-			map[string]any{"kind": "transcript_original", "provider": "openai", "revision": revision, "part": part,
-				"text": "this client-supplied text must not reach the provider"})
+		body := map[string]any{"kind": "transcript_original", "provider": "openai", "revision": revision, "part": part,
+			"text": "this client-supplied text must not reach the provider"}
+		if part == 1 {
+			body["voice"] = "marin"
+		}
+		post := adminRequest(t, fixture.server, http.MethodPost, path+"/speech", cookie, "application/json", body)
 		if post.Code != http.StatusOK || post.Body.String() != "ID3-fixture" ||
 			post.Header().Get("Content-Type") != "audio/mpeg" ||
 			post.Header().Get("Cache-Control") != "private, no-store" || post.Header().Get("X-Reading-Speech-Parts") != "2" {
@@ -82,5 +111,8 @@ func TestReadingSpeechUsesOnlyTheOwnersCurrentDocument(t *testing.T) {
 	if len(voice.requests) != 2 ||
 		strings.TrimPrefix(voice.requests[0], "openai:")+strings.TrimPrefix(voice.requests[1], "openai:") != source {
 		t.Fatalf("synthesized %d parts with the wrong text", len(voice.requests))
+	}
+	if strings.Join(voice.voices, ",") != ",marin" {
+		t.Fatalf("speech did not preserve the default or explicit voice: %v", voice.voices)
 	}
 }

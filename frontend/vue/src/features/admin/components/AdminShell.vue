@@ -53,6 +53,7 @@ import ActivityPanel from "./panels/ActivityPanel.vue";
 import ServicesPanel from "./panels/ServicesPanel.vue";
 import KeysPanel from "./panels/KeysPanel.vue";
 import WebSearchPanel from "./panels/WebSearchPanel.vue";
+import ReadingTTSPanel from "./panels/ReadingTTSPanel.vue";
 import UsagePanel from "./panels/UsagePanel.vue";
 import PricingPanel from "./panels/PricingPanel.vue";
 import ReportsPanel from "./panels/ReportsPanel.vue";
@@ -116,6 +117,7 @@ const PANELS: Record<AdminSectionId, Component> = {
   services: ServicesPanel,
   keys: KeysPanel,
   "web-search": WebSearchPanel,
+  "reading-tts": ReadingTTSPanel,
   usage: UsagePanel,
   pricing: PricingPanel,
   costs: ReportsPanel,

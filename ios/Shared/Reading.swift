@@ -16,6 +16,7 @@ struct VideoReading: Decodable, Sendable {
     let staleKinds: [String]?
     let invalidFormatKinds: [String]?
     let speechProviders: [String]?
+    let speechVoiceChoices: Bool?
 
     var availableDocuments: [ReadingDocument] { documents.filter(\.available) }
 
@@ -40,8 +41,19 @@ enum ReadingVoice: String, CaseIterable, Identifiable, Sendable {
 struct ReadingSpeechRequest: Encodable, Sendable {
     let kind: String
     let provider: String
+    let voice: String?
     let revision: String
     let part: Int
+}
+
+struct ReadingVoiceOption: Decodable, Identifiable, Sendable {
+    let id: String
+    let name: String
+}
+
+struct ReadingVoiceOptions: Decodable, Sendable {
+    let voices: [ReadingVoiceOption]
+    let notice: String?
 }
 
 struct ReadingSpeechPart: Sendable {
