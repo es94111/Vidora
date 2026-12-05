@@ -12,7 +12,17 @@
  * language default (never the playback preference) and the 內嵌字幕副本／背景
  * 輸出字幕影片 menu opens CaptionOutputDialog with the language/format picks.
  */
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import {
+  CLOUD_READING_VOICES,
+  createReadingAudio,
+  isCloudReadingVoice,
+  readingAudioActive,
+  readingAudioBusy,
+  readingAudioLabel,
+  type CloudReadingStatus,
+  type CloudReadingVoice,
+} from "../../../../src/reading-audio";
 import { useToast } from "../../composables/useToast";
 import { useCaptionsStore } from "../../stores/captions";
 import { useReadingStore } from "../../stores/reading";
@@ -73,6 +83,64 @@ const {
   setVoice: setSpeechVoice,
   setRate: setSpeechRate,
 } = useReadingSpeech(speechText, speechKind, speechScope);
+
+const speechVoiceProvider = ref<"browser" | CloudReadingVoice>("browser");
+const cloudProviders = computed(() => (reading.reading?.speechProviders ?? []).filter(isCloudReadingVoice));
+const speechRevision = computed(() => documentsByKind.value.get(speechKind.value)?.speechRevision);
+const cloudStatus = ref<CloudReadingStatus>({ state: "idle", message: "" });
+const cloud = createReadingAudio((status) => { cloudStatus.value = status; });
+const usesCloud = computed(() => speechVoiceProvider.value !== "browser");
+const currentSpeechState = computed(() => usesCloud.value ? cloudStatus.value.state : speechState.value);
+const currentSpeechActive = computed(() => usesCloud.value
+  ? readingAudioActive(currentSpeechState.value)
+  : speechActive.value);
+const currentSpeechAvailable = computed(() => usesCloud.value
+  ? Boolean(speechScope.value && speechRevision.value && speechText.value)
+  : speechCanSpeak.value);
+const cloudNotice = computed(() => {
+  const provider = speechVoiceProvider.value;
+  return provider === "browser"
+    ? ""
+    : `朗讀時會將此文件逐段送至 ${CLOUD_READING_VOICES[provider]}。語音由 AI 生成。`;
+});
+const toggleLabel = computed(() => readingAudioLabel(currentSpeechState.value));
+const currentSpeechStatus = computed(() => usesCloud.value
+  ? cloudStatus.value.message || (currentSpeechAvailable.value ? "" : "目前文件沒有可朗讀的文字。")
+  : speechStatusText.value);
+
+function toggleSpeech(): void {
+  const provider = speechVoiceProvider.value;
+  if (currentSpeechState.value === "speaking") {
+    if (usesCloud.value) cloud.pause();
+    else pauseSpeech();
+  } else if (["paused", "ready", "retry"].includes(currentSpeechState.value)) {
+    if (usesCloud.value) cloud.resume();
+    else resumeSpeech();
+  } else if (currentSpeechAvailable.value && !readingAudioBusy(currentSpeechState.value)) {
+    document.querySelector<HTMLVideoElement>("#videoPlayer")?.pause();
+    if (provider === "browser") startSpeech();
+    else if (speechRevision.value) {
+      cloud.start({ videoId: speechScope.value, kind: speechKind.value, provider, revision: speechRevision.value }, speechRate.value);
+    }
+  }
+}
+
+function stopCurrentSpeech(): void {
+  cloud.stop();
+  stopSpeech();
+}
+
+watch(cloudProviders, (providers) => {
+  const provider = speechVoiceProvider.value;
+  if (provider !== "browser" && !providers.includes(provider)) speechVoiceProvider.value = "browser";
+}, { flush: "sync" });
+watch(speechVoiceProvider, stopCurrentSpeech, { flush: "sync" });
+watch([speechScope, speechKind, speechRevision], cloud.stop, { flush: "sync" });
+onMounted(() => window.addEventListener("pagehide", cloud.stop));
+onBeforeUnmount(() => {
+  window.removeEventListener("pagehide", cloud.stop);
+  cloud.stop();
+});
 
 function onSpeechVoiceChange(event: Event): void {
   const target = event.target;
@@ -163,15 +231,23 @@ function openOutput(mode: "embed" | "export"): void {
             class="small-primary"
             type="button"
             data-testid="reading-speech-toggle"
-            :disabled="!speechCanSpeak"
-            @click="speechState === 'speaking' ? pauseSpeech() : speechState === 'paused' ? resumeSpeech() : startSpeech()"
-          >{{ speechState === "speaking" ? "暫停" : speechState === "paused" ? "繼續朗讀" : "開始朗讀" }}</button>
-          <button class="outline-button" type="button" data-testid="reading-speech-stop" :disabled="!speechActive" @click="stopSpeech">停止</button>
+            :disabled="!currentSpeechAvailable"
+            :aria-disabled="readingAudioBusy(currentSpeechState) ? 'true' : undefined"
+            @click="toggleSpeech"
+          >{{ toggleLabel }}</button>
+          <button class="outline-button" type="button" data-testid="reading-speech-stop" :disabled="!currentSpeechActive" @click="stopCurrentSpeech">停止</button>
         </div>
-        <p class="reading-speech-status" role="status" aria-live="polite" data-testid="reading-speech-status">{{ speechStatusText }}</p>
+        <p class="reading-speech-status" role="status" aria-live="polite" data-testid="reading-speech-status">{{ currentSpeechStatus }}</p>
       </div>
-      <div v-if="speechSupported" class="reading-speech-options">
-        <label class="reading-speech-option" for="readingSpeechVoice">
+      <div v-if="speechSupported || cloudProviders.length" class="reading-speech-options">
+        <label v-if="cloudProviders.length" class="reading-speech-option" for="readingSpeechProvider">
+          <span>朗讀服務</span>
+          <select id="readingSpeechProvider" v-model="speechVoiceProvider" data-testid="reading-speech-provider" :disabled="currentSpeechActive">
+            <option value="browser">瀏覽器語音</option>
+            <option v-for="provider in cloudProviders" :key="provider" :value="provider">{{ CLOUD_READING_VOICES[provider] }}</option>
+          </select>
+        </label>
+        <label v-if="!usesCloud && speechSupported" class="reading-speech-option" for="readingSpeechVoice">
           <span>語音</span>
           <select id="readingSpeechVoice" data-testid="reading-speech-voice" :value="speechVoiceURI" :disabled="speechActive || !speechCanSpeak" @change="onSpeechVoiceChange">
             <option value="">自動（{{ speechTextLanguage }}）</option>
@@ -180,11 +256,12 @@ function openOutput(mode: "embed" | "export"): void {
         </label>
         <label class="reading-speech-option" for="readingSpeechRate">
           <span>速度</span>
-          <select id="readingSpeechRate" data-testid="reading-speech-rate" :value="speechRate" :disabled="speechActive || !speechCanSpeak" @change="onSpeechRateChange">
+          <select id="readingSpeechRate" data-testid="reading-speech-rate" :value="speechRate" :disabled="currentSpeechActive || !currentSpeechAvailable" @change="onSpeechRateChange">
             <option v-for="value in READING_SPEECH_RATES" :key="value" :value="value">{{ value }}×</option>
           </select>
         </label>
       </div>
+      <p v-if="cloudNotice" class="reading-speech-status">{{ cloudNotice }}</p>
     </section>
     <nav class="reading-tabs" aria-label="摘要與逐字稿類型" role="tablist">
       <button
@@ -274,6 +351,11 @@ function openOutput(mode: "embed" | "export"): void {
 
 .reading-speech-toolbar {
   justify-content: space-between;
+}
+
+.reading-speech-actions [aria-disabled="true"] {
+  opacity: 0.6;
+  cursor: wait;
 }
 
 .reading-speech-status {

@@ -355,6 +355,12 @@ describe("features/workspace/WorkspaceShell — entries and copy", () => {
       "影片管理", "字幕工具", "學習與處理", "匯出與下載", "顯示與支援",
     ]);
     expect(menu.find('[data-panel-id="caption-settings"]').exists()).toBe(false);
+    expect(menu.find("#readingButton").exists()).toBe(false);
+    const readingButton = wrapper.get(".workspace-toolbar #readingButton");
+    expect(readingButton.text()).toBe("閱讀摘要與逐字稿");
+    await readingButton.trigger("click");
+    await vi.waitFor(() => expect(wrapper.find('[data-testid="reading-panel"]').exists()).toBe(true));
+    await wrapper.get('[aria-label="關閉對話框"]').trigger("click");
     const captionBar = wrapper.get('[data-testid="workspace-caption-bar"]');
     expect(captionBar.findAll("[data-caption-mode]").map((button) => button.text())).toEqual(["無", "中文", "雙語"]);
     await captionBar.get(".caption-style-button").trigger("click");

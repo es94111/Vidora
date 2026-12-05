@@ -14,7 +14,7 @@ Vue 工作區提供以下操作；舊版介面維持相容，不會自動新增�
 - **Ask AI**：提問範本加入尚未送出的草稿，不會直接送出問題；已儲存對話可下載為 Markdown。關閉側邊面板不會清除草稿或取消正在生成的回答。
 - **時間戳記筆記**：在影片下方新增、修改或刪除個人學習筆記，點擊時間可跳播。筆記保存在資料庫並依影片擁有者隔離，不會因分享影片而公開給觀看者。
 - **問題回報**：可提交問題描述，並自行選擇是否附上目前影片資訊；完整管理員可在後台「問題回報」分頁檢視。表單不會自動附加對話內容、密碼或原始服務日誌。
-- **閱讀朗讀**：閱讀文件可使用瀏覽器提供的語音、速度與暫停／繼續／停止控制。可用語音與處理方式取決於瀏覽器及所選語音，不保證全部在本機處理；不支援的瀏覽器會顯示不可用狀態。
+- **閱讀摘要與逐字稿**。選取影片後，按主工具列的「閱讀摘要與逐字稿」。可用瀏覽器語音朗讀，也可選管理員已設定的 OpenAI 或 ElevenLabs。長文件會按順序逐段朗讀，支援暫停、繼續和停止。
 - **音訊匯出**：從影片既有音軌建立 MP3 或 M4A（AAC）檔案，使用可追蹤及取消的背景工作；需要伺服器的 FFmpeg 與 FFprobe，不需要 AI 服務。M4A 是重新編碼的 AAC 音訊，不是原始或無損輸出；沒有音軌的影片會回報明確錯誤。
 
 筆記與問題回報使用 schema v54。啟動新版容器時會由既有自動遷移路徑建立資料表，不需手動執行遷移；部署角色與資料庫版本安全檢查維持不變。回滾仍需保留前版映像與升級前資料備份。上述工具不新增國語配音、OCR、每位使用者的 Google Drive OAuth 備份或 Ask AI 自動編輯功能；既有管理員 Google Drive 備份不受影響。
@@ -179,6 +179,14 @@ vidora-archive encrypt-storage archive /isolated/old-backup.zip /isolated/conver
 被拒絕的要求回應 `429`、整數秒 `Retry-After` 與 `Cache-Control: no-store`；既有冷卻不因重複觸發而延長。計數以帳號為鍵，管理端點以管理員帳號或來源 IP 為鍵；上傳與匯入的並行名額在要求完成或失敗後釋放。分塊上傳只在建立工作階段時計一次並立即釋放並行名額，後續區塊不計次數，改由每位使用者最多 2 個進行中工作階段與全站 64 個的上限控制。計數與冷卻只存在單一服務程序的記憶體，重啟後歸零，**不支援多副本共享限流**；多副本部署仍需在可信入口加上共享節流。此機制不是 DDoS 防護，也無法阻止刻意輪替大量帳號。
 
 每次拒絕（同一鍵最多每 5 秒一筆）會寫入 `api_rate_limit_events`，保留 30 日並由定期維護清除；後台顯示最近 24 小時拒絕次數。通知中心可在 15 分鐘內拒絕次數達門檻時發出 `rate_limit` 告警，門檻與開關位於「通知設定」。
+
+### 閱讀朗讀的雲端語音
+
+在 Vidora 伺服器設定 `VIDORA_OPENAI_TTS_API_KEY` 或 `VIDORA_ELEVENLABS_TTS_API_KEY`。直接執行 Go 伺服器時，帶入新環境變數後重啟程序。用 Docker Compose 時，修改 `.env` 並以目前使用的映像重建 Vidora 容器，讓新環境變數生效。若曾透過網頁更新映像，依 [保留目前映像的重建步驟](#從網頁更新-docker-compose) 操作。網頁與 iPhone 的閱讀視窗會列出已啟用的服務。
+
+可用 `VIDORA_OPENAI_TTS_MODEL`、`VIDORA_OPENAI_TTS_VOICE`、`VIDORA_ELEVENLABS_TTS_MODEL` 和 `VIDORA_ELEVENLABS_TTS_VOICE_ID` 指定模型與語音。預設是 OpenAI `gpt-4o-mini-tts` 的 `marin`，以及 ElevenLabs `eleven_multilingual_v2` 的 George。 [OpenAI 語音](https://developers.openai.com/api/docs/guides/text-to-speech) · [ElevenLabs 語音](https://elevenlabs.io/docs/api-reference/text-to-speech/convert)
+
+使用者選擇雲端語音並按下朗讀後，伺服器才會將所選文件的文字逐段送到供應商。供應商可能按用量收費。朗讀沿用 Ask AI 的限流參數，以帳號獨立計數。網頁的瀏覽器語音與 iPhone 語音可直接使用。
 
 ### AI 模型呼叫與重試限制
 
