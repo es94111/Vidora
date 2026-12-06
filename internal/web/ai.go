@@ -360,7 +360,7 @@ func (s *Server) transcribeAudioTracked(ctx context.Context, attribution *usage.
 						observer(candidate, response)
 					}
 				})
-			s.trackTranscription(ctx, attribution, candidate, audioPath, time.Since(started), err)
+			s.trackTranscription(ctx, attribution, candidate, audioPath, time.Since(started), response, err)
 			return response, err
 		})
 	if failure != nil {
@@ -375,9 +375,11 @@ func (s *Server) transcribeAudioTracked(ctx context.Context, attribution *usage.
 
 // trackTranscription records one transcription attempt without charging the
 // question quota. A nil attribution (the synchronous preview route) or a
-// missing usage service records nothing.
+// missing usage service records nothing. The response travels with the
+// attempt so the token pair the provider itself reported lands on the row;
+// a provider that reported none leaves both counters unknown.
 func (s *Server) trackTranscription(ctx context.Context, attribution *usage.Context, candidate ai.Provider,
-	audioPath string, elapsed time.Duration, failure error) {
+	audioPath string, elapsed time.Duration, response map[string]any, failure error) {
 	if s.usage == nil || attribution == nil {
 		return
 	}
@@ -397,14 +399,29 @@ func (s *Server) trackTranscription(ctx context.Context, attribution *usage.Cont
 		Status:      usage.StatusSuccess,
 		ErrorSource: "ai",
 	}
+	if response != nil {
+		event.InputTokens, event.OutputTokens = usage.ReportedTokens(response)
+	}
 	if failure != nil {
-		event.Status = usage.StatusError
-		event.ErrorCode = "transcription_failed"
-		event.ErrorMessage = usage.SafeError(failure)
-		var httpFailure usage.HTTPFailure
-		if errors.As(failure, &httpFailure) && httpFailure.HTTPStatus() > 0 {
-			status := httpFailure.HTTPStatus()
-			event.UpstreamStatus = &status
+		switch {
+		case ctx.Err() != nil:
+			// The caller went away mid-attempt — a browser disconnect, a
+			// cancelled job, a pacing-gate wait aborted by that same
+			// cancellation. The provider may never have been reached, so
+			// this is not a provider fault: record it as cancelled, which
+			// Track keeps out of the service-error log.
+			event.Status = usage.StatusCancelled
+			event.ErrorCode = "cancelled"
+			event.ErrorMessage = "呼叫端已取消，轉錄未完成。"
+		default:
+			event.Status = usage.StatusError
+			event.ErrorCode = "transcription_failed"
+			event.ErrorMessage = usage.SafeError(failure)
+			var httpFailure usage.HTTPFailure
+			if errors.As(failure, &httpFailure) && httpFailure.HTTPStatus() > 0 {
+				status := httpFailure.HTTPStatus()
+				event.UpstreamStatus = &status
+			}
 		}
 	}
 	trackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)

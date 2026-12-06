@@ -366,9 +366,18 @@ func (s *Server) trackAskSearch(ctx context.Context, attribution *usage.Context,
 		ErrorSource: "ai",
 	}
 	if failure != nil {
-		event.Status = usage.StatusError
-		event.ErrorCode = "search_failed"
-		event.ErrorMessage = usage.SafeError(failure)
+		if ctx.Err() != nil {
+			// The caller went away mid-search; the search provider is not
+			// at fault, and Track writes no service-error row for a
+			// cancelled event.
+			event.Status = usage.StatusCancelled
+			event.ErrorCode = "cancelled"
+			event.ErrorMessage = "呼叫端已取消，搜尋未完成。"
+		} else {
+			event.Status = usage.StatusError
+			event.ErrorCode = "search_failed"
+			event.ErrorMessage = usage.SafeError(failure)
+		}
 	}
 	trackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
