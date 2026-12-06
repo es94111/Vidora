@@ -1,6 +1,6 @@
 {
  "generated_by": "vidora/migrations.py (frozen at v1.46.0)",
- "latest_version": 65,
+ "latest_version": 66,
  "placeholders": {
   "now": "{{now}}",
   "uuid": "{{uuid}}"
@@ -1877,6 +1877,17 @@
     },
     {
      "sql": "CREATE INDEX IF NOT EXISTS idx_ai_usage_request_time ON ai_usage(request_id, created_at)",
+     "params": []
+    }
+   ]
+  },
+  {
+   "version": 66,
+   "name": "reading_client_event_claims",
+   "in_place": true,
+   "statements": [
+    {
+     "sql": "CREATE TABLE IF NOT EXISTS reading_client_event_claims (\n    owner TEXT NOT NULL,\n    event_key TEXT NOT NULL,\n    error_id TEXT NOT NULL,\n    created_at TEXT NOT NULL,\n    PRIMARY KEY (owner, event_key)\n)",
      "params": []
     }
    ]

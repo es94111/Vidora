@@ -221,9 +221,11 @@ describe("reading with a cloud voice", () => {
       await wrapper.get("[data-testid='reading-speech-toggle']").trigger("click");
       await vi.waitFor(() => expect(audio.play).toHaveBeenCalledTimes(1));
       expect(fetch.mock.calls[1][0]).toBe("/api/videos/A/reading/speech");
-      expect(JSON.parse(String(fetch.mock.calls[1][1].body))).toEqual({
+      const { request_id: firstRequestId, ...firstSpeechBody } = JSON.parse(String(fetch.mock.calls[1][1].body)) as Record<string, unknown>;
+      expect(typeof firstRequestId).toBe("string");
+      expect(firstRequestId).not.toBe("");
+      expect(firstSpeechBody).toEqual({
         provider: "elevenlabs", voice: "GeorgeID", kind: "intro_zh", revision: "demo-revision", part: 0,
-        request_id: expect.any(String),
       });
       audio.ended = true;
       audio.onended?.();
@@ -285,9 +287,11 @@ describe("reading with a cloud voice", () => {
       await wrapper.get("[data-testid='reading-speech-toggle']").trigger("click");
       await vi.waitFor(() => expect(audio.play).toHaveBeenCalledTimes(1));
       const speechCall = fetch.mock.calls.find(([path]) => path.endsWith("/reading/speech"));
-      expect(JSON.parse(String(speechCall?.[1].body))).toEqual({
+      const { request_id: customRequestId, ...customSpeechBody } = JSON.parse(String(speechCall?.[1].body)) as Record<string, unknown>;
+      expect(typeof customRequestId).toBe("string");
+      expect(customRequestId).not.toBe("");
+      expect(customSpeechBody).toEqual({
         provider: "elevenlabs", voice: "SharedVoice42", kind: "intro_zh", revision: "demo-revision", part: 0,
-        request_id: expect.any(String),
       });
       // An invalid code falls back to the dropdown selection with a note.
       // (The field is disabled while speech is active, so stop first.)

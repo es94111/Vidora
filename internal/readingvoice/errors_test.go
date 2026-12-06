@@ -195,6 +195,121 @@ func TestSynthesizeCapturesSuccessAttribution(t *testing.T) {
 	}
 }
 
+// TestFailureForStatusRequestIDHeaders pins the per-provider request-id
+// header on the failure path: OpenAI and Gemini report theirs in
+// x-request-id, ElevenLabs in request-id. Reading only request-id (as the
+// failure path once did) silently drops every OpenAI failure's id.
+func TestFailureForStatusRequestIDHeaders(t *testing.T) {
+	openAI := failureForStatus(OpenAI, http.StatusInternalServerError,
+		[]byte(`{"error":{"message":"boom"}}`), http.Header{"X-Request-Id": {"oai-req-fail-1"}})
+	if openAI.ProviderRequestID != "oai-req-fail-1" {
+		t.Fatalf("openai failure request id = %q, want the x-request-id value", openAI.ProviderRequestID)
+	}
+	gemini := failureForStatus(Gemini, http.StatusInternalServerError, nil,
+		http.Header{"X-Request-Id": {"gem-req-2"}})
+	if gemini.ProviderRequestID != "gem-req-2" {
+		t.Fatalf("gemini failure request id = %q, want the x-request-id value", gemini.ProviderRequestID)
+	}
+	eleven := failureForStatus(ElevenLabs, http.StatusBadRequest,
+		[]byte(`{"detail":{"code":"voice_not_found"}}`), http.Header{"Request-Id": {"el-req-3"}})
+	if eleven.ProviderRequestID != "el-req-3" {
+		t.Fatalf("elevenlabs failure request id = %q, want the request-id value", eleven.ProviderRequestID)
+	}
+
+	env := map[string]string{"VIDORA_OPENAI_TTS_API_KEY": "openai-fixture"}
+	client := New(func(name string) string { return env[name] }, nil)
+	client.http.Transport = roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusInternalServerError,
+			Header: http.Header{"X-Request-Id": {"oai-req-fail-9"}},
+			Body:   io.NopCloser(strings.NewReader(`{"error":{"message":"boom"}}`))}, nil
+	})
+	_, err := client.Synthesize(context.Background(), OpenAI, "marin", "你好")
+	var failure *Failure
+	if !errors.As(err, &failure) {
+		t.Fatalf("error = %v, want a *Failure", err)
+	}
+	if failure.ProviderRequestID != "oai-req-fail-9" {
+		t.Fatalf("synthesized failure request id = %q, want the x-request-id value", failure.ProviderRequestID)
+	}
+}
+
+// blockingBody stands in for a provider that sent its headers and then
+// stalled: Read waits for the request context to end and reports its
+// error, exactly what a real body read does when the caller cancels or
+// the synthesis deadline hits mid-stream.
+type blockingBody struct{ ctx context.Context }
+
+func (b blockingBody) Read([]byte) (int, error) {
+	<-b.ctx.Done()
+	return 0, b.ctx.Err()
+}
+
+func (b blockingBody) Close() error { return nil }
+
+// TestSynthesizeBodyReadCancellation proves a listener going away while
+// the audio is still streaming back surfaces as their cancellation, not
+// as an invalid-audio provider failure (which would also write a
+// service-error row for a manual cancel).
+func TestSynthesizeBodyReadCancellation(t *testing.T) {
+	env := map[string]string{
+		"VIDORA_OPENAI_TTS_API_KEY": "openai-fixture",
+		"VIDORA_GEMINI_TTS_API_KEY": "gemini-fixture",
+	}
+	for _, provider := range []string{OpenAI, Gemini} {
+		t.Run(provider, func(t *testing.T) {
+			client := New(func(name string) string { return env[name] }, nil)
+			served := make(chan struct{})
+			client.http.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				close(served)
+				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{},
+					Body: blockingBody{ctx: r.Context()}}, nil
+			})
+			ctx, cancel := context.WithCancel(context.Background())
+			done := make(chan error, 1)
+			go func() {
+				_, err := client.Synthesize(ctx, provider, "", "你好")
+				done <- err
+			}()
+			<-served
+			cancel()
+			err := <-done
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("error = %v, want the caller's cancellation", err)
+			}
+			var failure *Failure
+			if errors.As(err, &failure) {
+				t.Fatalf("cancellation misclassified as %+v", failure)
+			}
+		})
+	}
+}
+
+// TestSynthesizeBodyReadTimeout proves the same stall, ended by the
+// synthesis deadline instead of the caller, classifies as a timeout.
+func TestSynthesizeBodyReadTimeout(t *testing.T) {
+	original := speechTimeout
+	speechTimeout = 50 * time.Millisecond
+	defer func() { speechTimeout = original }()
+	env := map[string]string{
+		"VIDORA_OPENAI_TTS_API_KEY": "openai-fixture",
+		"VIDORA_GEMINI_TTS_API_KEY": "gemini-fixture",
+	}
+	for _, provider := range []string{OpenAI, Gemini} {
+		t.Run(provider, func(t *testing.T) {
+			client := New(func(name string) string { return env[name] }, nil)
+			client.http.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{},
+					Body: blockingBody{ctx: r.Context()}}, nil
+			})
+			_, err := client.Synthesize(context.Background(), provider, "", "你好")
+			var failure *Failure
+			if !errors.As(err, &failure) || failure.Code != CodeTimeout {
+				t.Fatalf("error = %v, want a timeout failure, not invalid audio", err)
+			}
+		})
+	}
+}
+
 // TestCharacterCostParsing keeps an absent or malformed header unknown.
 func TestCharacterCostParsing(t *testing.T) {
 	if got := characterCost(http.Header{}); got != nil {

@@ -92,12 +92,17 @@ export function createReadingAudio(onStatus: (status: CloudReadingStatus) => voi
   let audio: HTMLAudioElement | undefined;
   let objectURL: string | undefined;
   let playback: ReadingPlayback | undefined;
-  let annotatedFor: ReadingPlayback | undefined;
+  /** The one client-failure annotation still in flight, bound to the exact
+   * failure (playback + message) it belongs to — never just "the latest
+   * playback", so a late answer cannot be pasted onto a newer failure. */
+  let pendingAnnotation: { active: ReadingPlayback; message: string } | undefined;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let state: CloudReadingState = "idle";
+  let lastMessage = "";
 
   function report(next: CloudReadingState, message = ""): void {
     state = next;
+    lastMessage = message;
     onStatus({ state, message });
   }
 
@@ -115,6 +120,9 @@ export function createReadingAudio(onStatus: (status: CloudReadingStatus) => voi
   function stop(): void {
     playback?.controller?.abort();
     playback = undefined;
+    // A replaced or stopped playback takes its pending annotation with
+    // it: the event code belongs to a failure that is no longer visible.
+    pendingAnnotation = undefined;
     clearTimeout(retryTimer);
     retryTimer = undefined;
     clearAudio();
@@ -134,13 +142,23 @@ export function createReadingAudio(onStatus: (status: CloudReadingStatus) => voi
    * Pause, stop, page changes and autoplay blocks never reach this path.
    */
   function reportClientFailure(active: ReadingPlayback, kind: ReadingClientEventKind, message: string): void {
-    // fail() clears `playback`, so the annotation keys off this pointer
-    // instead: it only ever names the most recent failed playback, and the
-    // state check below keeps it from landing on a newer playback.
-    annotatedFor = active;
+    // fail() clears `playback`, so the annotation keys off this record
+    // instead; callers therefore show the failure first (fail/offerRetry)
+    // and call this second, so the stop() inside fail() cannot invalidate
+    // the annotation being created. The annotation is bound to the
+    // specific failure — this playback and this message — because neither
+    // guard alone is enough: stop()/start()
+    // invalidate it when playback is replaced, and the message check
+    // below keeps it from landing on a different failure of the same or a
+    // newer playback (a server synthesis error never passes through
+    // here, so without the binding a late answer would overwrite that
+    // error's own message and event code with this older failure's).
+    const annotation = { active, message };
+    pendingAnnotation = annotation;
     void sendClientEvent(active, kind).then((note) => {
-      if (annotatedFor !== active || !note) return;
+      if (pendingAnnotation !== annotation || !note) return;
       if (state !== "error" && state !== "retry" && state !== "waiting") return;
+      if (!lastMessage.startsWith(message)) return;
       report(state, `${message}${note}`);
     });
   }
@@ -209,8 +227,8 @@ export function createReadingAudio(onStatus: (status: CloudReadingStatus) => voi
         // failure: it is never reported as one.
         report("ready", "語音已就緒，請按播放朗讀。");
       } else {
-        reportClientFailure(active, "playback_error", "音訊無法播放，請重試。");
         offerRetry(active, "音訊無法播放，請重試。");
+        reportClientFailure(active, "playback_error", "音訊無法播放，請重試。");
       }
     }
   }
@@ -261,8 +279,8 @@ export function createReadingAudio(onStatus: (status: CloudReadingStatus) => voi
       if (!Number.isSafeInteger(total) || total <= part ||
           response.headers.get("Content-Type")?.split(";")[0] !== "audio/mpeg") {
         if (playback === active) {
-          reportClientFailure(active, "decode_error", "伺服器回傳的音訊格式不正確。");
           fail("伺服器回傳的音訊格式不正確。");
+          reportClientFailure(active, "decode_error", "伺服器回傳的音訊格式不正確。");
         }
         return;
       }
@@ -271,8 +289,8 @@ export function createReadingAudio(onStatus: (status: CloudReadingStatus) => voi
       if (playback !== active) return;
       controller.signal.throwIfAborted();
       if (!blob.size) {
-        reportClientFailure(active, "decode_error", "伺服器回傳的音訊為空。");
         fail("伺服器回傳的音訊為空。");
+        reportClientFailure(active, "decode_error", "伺服器回傳的音訊為空。");
         return;
       }
       const player = audio ??= new Audio();
@@ -286,16 +304,16 @@ export function createReadingAudio(onStatus: (status: CloudReadingStatus) => voi
       };
       player.onerror = () => {
         if (playback === active && player.error) {
-          reportClientFailure(active, "playback_error", "音訊無法播放，請重試。");
           offerRetry(active, "音訊無法播放，請重試。");
+          reportClientFailure(active, "playback_error", "音訊無法播放，請重試。");
         }
       };
       await play(active);
     } catch {
       if (playback === active) {
         const message = timedOut ? "語音生成逾時，請稍後再試。" : "無法載入語音，請檢查網路後再試。";
-        reportClientFailure(active, timedOut ? "timeout" : "network_error", message);
         offerRetry(active, message);
+        reportClientFailure(active, timedOut ? "timeout" : "network_error", message);
       }
     } finally {
       clearTimeout(timer);

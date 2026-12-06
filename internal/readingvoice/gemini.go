@@ -100,7 +100,16 @@ func (c *Client) synthesizeGemini(ctx, parent context.Context, p provider, key, 
 		return nil, failureForStatus(Gemini, response.StatusCode, errorBody, response.Header)
 	}
 	data, err := io.ReadAll(io.LimitReader(response.Body, maxGeminiResponseBytes+1))
-	if err != nil || len(data) > maxGeminiResponseBytes {
+	if err != nil {
+		// Same rule as the MP3 path: a caller cancellation or the synthesis
+		// deadline mid-body is not malformed audio.
+		failure := transportFailure(parent, ctx)
+		if classified, ok := failure.(*Failure); ok {
+			classified.HTTPStatus = response.StatusCode
+		}
+		return nil, failure
+	}
+	if len(data) > maxGeminiResponseBytes {
 		return nil, invalidAudioFailure(response.StatusCode)
 	}
 	var answer geminiSpeechResponse
@@ -142,7 +151,7 @@ func (c *Client) synthesizeGemini(ctx, parent context.Context, p provider, key, 
 		Audio:             audio,
 		Voice:             voice,
 		Model:             p.model,
-		ProviderRequestID: headerRequestID(response.Header, "x-request-id"),
+		ProviderRequestID: headerRequestID(response.Header, requestIDHeader(Gemini)),
 		UpstreamStatus:    response.StatusCode,
 	}, nil
 }

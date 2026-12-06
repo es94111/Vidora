@@ -3,8 +3,11 @@ package web
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"unicode/utf8"
 
@@ -189,5 +192,74 @@ func TestReadingClientEvents(t *testing.T) {
 	if err := db.QueryRowContext(ctx,
 		"SELECT COUNT(*) FROM service_errors WHERE source = 'reading-client'").Scan(&rows); err != nil || rows != 1 {
 		t.Fatalf("client event rows = %d (%v), want 1", rows, err)
+	}
+}
+
+// TestReadingClientEventsConcurrentDedupe fires the same event key from
+// many goroutines at once: the database claim must admit exactly one
+// creator, every response must name that same event code, and the log
+// must hold exactly one row. The SELECT-then-INSERT race this guards
+// handed each report its own row and its own event code.
+func TestReadingClientEventsConcurrentDedupe(t *testing.T) {
+	fixture := newTranslateJobFixture(t, []map[string]any{englishSource(1, 0, 1000, strings.Repeat("這是原文", 40))})
+	cookie := signedIn(t, fixture.server.sessions, fixture.owner)
+	path := "/api/videos/" + fixture.videoID + "/reading/client-events"
+	ctx := context.Background()
+	db := fixture.server.db
+
+	body, err := json.Marshal(map[string]any{"kind": "timeout", "event_key": "evt-race-1234",
+		"request_id": "playback-race-1", "provider": "gemini"})
+	if err != nil {
+		t.Fatalf("marshal payload: %v", err)
+	}
+	const reports = 8
+	recorders := make(chan *httptest.ResponseRecorder, reports)
+	var wg sync.WaitGroup
+	for range reports {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			recorders <- adminRequestWithHeaders(t, fixture.server, http.MethodPost, path, cookie,
+				map[string]string{"Content-Type": "application/json"}, body, int64(len(body)))
+		}()
+	}
+	wg.Wait()
+	close(recorders)
+	eventCode := ""
+	created := 0
+	for recorder := range recorders {
+		decoded := decodeJSON(t, recorder)
+		switch recorder.Code {
+		case http.StatusCreated:
+			created++
+		case http.StatusOK:
+			if decoded["deduplicated"] != true {
+				t.Fatalf("repeat response = %v, want deduplicated", decoded)
+			}
+		default:
+			t.Fatalf("concurrent report = %d %s", recorder.Code, recorder.Body)
+		}
+		code, _ := decoded["event_id"].(string)
+		if !strings.HasPrefix(code, "EVT-") {
+			t.Fatalf("event code = %q in %v", code, decoded)
+		}
+		if eventCode == "" {
+			eventCode = code
+		} else if code != eventCode {
+			t.Fatalf("concurrent reports handed out different event codes: %q and %q", eventCode, code)
+		}
+	}
+	if created != 1 {
+		t.Fatalf("created = %d, want exactly 1", created)
+	}
+	var rows int
+	if err := db.QueryRowContext(ctx,
+		"SELECT COUNT(*) FROM service_errors WHERE source = 'reading-client'").Scan(&rows); err != nil || rows != 1 {
+		t.Fatalf("client event rows = %d (%v), want 1", rows, err)
+	}
+	var claims int
+	if err := db.QueryRowContext(ctx,
+		"SELECT COUNT(*) FROM reading_client_event_claims WHERE owner = ?", fixture.owner).Scan(&claims); err != nil || claims != 1 {
+		t.Fatalf("claims = %d (%v), want 1", claims, err)
 	}
 }

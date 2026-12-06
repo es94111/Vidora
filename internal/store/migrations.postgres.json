@@ -1,6 +1,6 @@
 {
   "generated_by": "PostgreSQL 19 port of the frozen Vidora schema steps",
-  "latest_version": 65,
+  "latest_version": 66,
   "placeholders": {
     "now": "{{now}}",
     "uuid": "{{uuid}}"
@@ -1765,6 +1765,17 @@
         },
         {
           "sql": "CREATE INDEX IF NOT EXISTS idx_ai_usage_request_time ON ai_usage(request_id, created_at)",
+          "params": []
+        }
+      ]
+    },
+    {
+      "version": 66,
+      "name": "reading_client_event_claims",
+      "in_place": true,
+      "statements": [
+        {
+          "sql": "CREATE TABLE IF NOT EXISTS reading_client_event_claims (\n    owner TEXT COLLATE \"C\" NOT NULL,\n    event_key TEXT COLLATE \"C\" NOT NULL,\n    error_id TEXT COLLATE \"C\" NOT NULL,\n    created_at TEXT COLLATE \"C\" NOT NULL,\n    PRIMARY KEY (owner, event_key)\n)",
           "params": []
         }
       ]

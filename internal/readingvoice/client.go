@@ -280,7 +280,21 @@ func (c *Client) Synthesize(ctx context.Context, name, voice, text string) (*Res
 		return nil, c.fail(name, failureForStatus(name, response.StatusCode, errorBody, response.Header))
 	}
 	data, err := io.ReadAll(io.LimitReader(response.Body, maxAudioBytes+1))
-	if err != nil || len(data) > maxAudioBytes || !isMP3(data) {
+	if err != nil {
+		// A read that dies mid-body because the caller went away or the
+		// synthesis deadline hit is a cancellation/timeout, not malformed
+		// audio: the provider may have sent perfectly good bytes we never
+		// finished reading. Classifying it as invalid_audio would log a
+		// phantom provider failure (and a service-error row) for what was
+		// really a manual cancel.
+		failure := transportFailure(parent, ctx)
+		if classified, ok := failure.(*Failure); ok {
+			classified.HTTPStatus = response.StatusCode
+			return nil, c.fail(name, classified)
+		}
+		return nil, failure
+	}
+	if len(data) > maxAudioBytes || !isMP3(data) {
 		failure := c.fail(name, newFailure(CodeInvalidAudio, ErrGeneration))
 		failure.HTTPStatus = response.StatusCode
 		return nil, failure
@@ -292,11 +306,9 @@ func (c *Client) Synthesize(ctx context.Context, name, voice, text string) (*Res
 		UpstreamStatus: response.StatusCode,
 		Duration:       time.Since(started),
 	}
+	result.ProviderRequestID = headerRequestID(response.Header, requestIDHeader(name))
 	if name == ElevenLabs {
-		result.ProviderRequestID = headerRequestID(response.Header, "request-id")
 		result.ReportedChars = characterCost(response.Header)
-	} else {
-		result.ProviderRequestID = headerRequestID(response.Header, "x-request-id")
 	}
 	return result, nil
 }

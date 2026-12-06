@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"fmt"
 	"mime"
 	"net/http"
@@ -118,22 +119,10 @@ func (s *Server) apiReadingClientEvent(w http.ResponseWriter, r *http.Request, v
 		s.writeError(w, http.StatusServiceUnavailable, "事件紀錄尚未就緒。")
 		return
 	}
-	// The dedupe key rides at the start of the stored message so a repeat
-	// report of the same failure finds the first row with a prefix compare
-	// (LIKE would treat the key's underscores as wildcards).
-	prefix := "event_key=" + eventKey + "；"
-	cutoff := store.FormatTimestamp(time.Now().UTC().Add(-clientEventDedupeWindow))
-	var existing string
-	err := s.db.QueryRowContext(r.Context(),
-		"SELECT id FROM service_errors WHERE owner = ? AND source = 'reading-client' "+
-			"AND created_at >= ? AND substr(message, 1, ?) = ? ORDER BY created_at DESC LIMIT 1",
-		owner, cutoff, len([]rune(prefix)), prefix).Scan(&existing)
-	if err == nil && existing != "" {
-		writeJSON(w, http.StatusOK, map[string]any{"event_id": admin.EventCode(existing), "deduplicated": true})
-		return
-	}
-	message := fmt.Sprintf("%s%s（種類：%s）", prefix, summary, kind)
-	id, err := admin.RecordError(r.Context(), s.db, "reading-client", message, admin.ServiceError{
+	// The dedupe key also rides at the start of the stored message, so an
+	// administrator reading the row can see which browser failure it was.
+	message := fmt.Sprintf("event_key=%s；%s（種類：%s）", eventKey, summary, kind)
+	id, created, err := s.recordClientEvent(r.Context(), owner, eventKey, message, admin.ServiceError{
 		Owner:     owner,
 		Operation: "reading_client_event",
 		VideoID:   videoID,
@@ -142,5 +131,94 @@ func (s *Server) apiReadingClientEvent(w http.ResponseWriter, r *http.Request, v
 		s.storeFailure(w, err)
 		return
 	}
+	if !created {
+		writeJSON(w, http.StatusOK, map[string]any{"event_id": admin.EventCode(id), "deduplicated": true})
+		return
+	}
 	writeJSON(w, http.StatusCreated, map[string]any{"event_id": admin.EventCode(id)})
+}
+
+// recordClientEvent stores one client event, deduplicated atomically on
+// (owner, event_key). The reading_client_event_claims primary key is the
+// arbiter — not a SELECT-then-INSERT pair — so two concurrent reports of
+// the same key, in this process or in another replica sharing the
+// database, cannot both create a service-error row or hand out different
+// event codes: the error row and its claim commit in one transaction,
+// and the loser discards its row and returns the winner's id. A claim
+// older than the dedupe window no longer deduplicates; the next report
+// takes it over and becomes the row later reports dedupe against.
+func (s *Server) recordClientEvent(ctx context.Context, owner, eventKey, message string, fields admin.ServiceError) (string, bool, error) {
+	nowText := store.FormatTimestamp(time.Now().UTC())
+	cutoff := store.FormatTimestamp(time.Now().UTC().Add(-clientEventDedupeWindow))
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return "", false, err
+	}
+	defer tx.Rollback()
+	// Expired claims of this owner can never deduplicate again; drop them
+	// so the table keeps only live claims plus the current window's.
+	if _, err := tx.ExecContext(ctx,
+		"DELETE FROM reading_client_event_claims WHERE owner = ? AND created_at < ?", owner, cutoff); err != nil {
+		return "", false, err
+	}
+	id, err := admin.RecordError(ctx, tx, "reading-client", message, fields)
+	if err != nil {
+		return "", false, err
+	}
+	claimed, err := tx.ExecContext(ctx,
+		"INSERT INTO reading_client_event_claims(owner, event_key, error_id, created_at) VALUES (?, ?, ?, ?) "+
+			"ON CONFLICT(owner, event_key) DO NOTHING", owner, eventKey, id, nowText)
+	if err != nil {
+		return "", false, err
+	}
+	if rows, err := claimed.RowsAffected(); err != nil {
+		return "", false, err
+	} else if rows == 1 {
+		if err := tx.Commit(); err != nil {
+			return "", false, err
+		}
+		return id, true, nil
+	}
+	// Another report holds the claim. By the time the conflict surfaces —
+	// SQLite serializes writers, PostgreSQL waits out the conflicting
+	// transaction — the winner's row is committed and readable here.
+	var winnerID, winnerAt string
+	if err := tx.QueryRowContext(ctx,
+		"SELECT error_id, created_at FROM reading_client_event_claims WHERE owner = ? AND event_key = ?",
+		owner, eventKey).Scan(&winnerID, &winnerAt); err != nil {
+		return "", false, err
+	}
+	if winnerAt >= cutoff {
+		// Fresh claim: this report is a duplicate. Rolling back discards
+		// the service-error row written above.
+		return winnerID, false, nil
+	}
+	// Stale claim: take it over so this report becomes the row the rest
+	// of the new window dedupes against. The guarded update loses
+	// cleanly if a concurrent report refreshed the claim first.
+	took, err := tx.ExecContext(ctx,
+		"UPDATE reading_client_event_claims SET error_id = ?, created_at = ? "+
+			"WHERE owner = ? AND event_key = ? AND created_at < ?", id, nowText, owner, eventKey, cutoff)
+	if err != nil {
+		return "", false, err
+	}
+	if rows, err := took.RowsAffected(); err != nil {
+		return "", false, err
+	} else if rows == 1 {
+		if err := tx.Commit(); err != nil {
+			return "", false, err
+		}
+		return id, true, nil
+	}
+	// Lost the takeover race: discard our row and answer with whoever
+	// holds the claim now.
+	if err := tx.Rollback(); err != nil {
+		return "", false, err
+	}
+	if err := s.db.QueryRowContext(ctx,
+		"SELECT error_id FROM reading_client_event_claims WHERE owner = ? AND event_key = ?",
+		owner, eventKey).Scan(&winnerID); err != nil {
+		return "", false, err
+	}
+	return winnerID, false, nil
 }

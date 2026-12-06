@@ -124,6 +124,17 @@ func validProviderRequestID(value string) string {
 	return ""
 }
 
+// requestIDHeader names the response header a provider reports its
+// request id in: ElevenLabs uses request-id, OpenAI and Gemini use
+// x-request-id. Success and failure paths must agree on this, or a
+// failure loses the id the provider actually sent.
+func requestIDHeader(providerName string) string {
+	if providerName == ElevenLabs {
+		return "request-id"
+	}
+	return "x-request-id"
+}
+
 // headerRequestID reads and validates one request-id response header.
 func headerRequestID(header http.Header, name string) string {
 	if header == nil {
@@ -255,7 +266,7 @@ func classifyStatus(providerName string, status int) string {
 // get the same treatment. The body is used for classification only.
 func failureForStatus(providerName string, status int, body []byte, header http.Header) *Failure {
 	code := ""
-	requestID := headerRequestID(header, "request-id")
+	requestID := headerRequestID(header, requestIDHeader(providerName))
 	if providerName == ElevenLabs {
 		if detail, ok := parseElevenLabsError(body); ok {
 			if detail.requestID != "" {
