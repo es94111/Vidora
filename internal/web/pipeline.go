@@ -594,7 +594,8 @@ func (s *Server) jobStepTranscribe(ctx context.Context, job *jobs.Context) error
 			return path, nil
 		},
 		Transcribe: func(path, language string) (any, error) {
-			return s.transcribeAudioObserved(ctx, provider, path, language, func(candidate ai.Provider, response map[string]any) {
+			attribution, _ := usage.NewContext(ownerOrEmpty(jobOwner(job)), "transcribe", job.VideoID, job.JobID, "", "", false)
+			return s.transcribeAudioTracked(ctx, attribution, provider, path, language, func(candidate ai.Provider, response map[string]any) {
 				body, err := json.Marshal(response)
 				if err != nil {
 					return

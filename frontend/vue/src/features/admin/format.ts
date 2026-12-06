@@ -61,6 +61,8 @@ const KIND_LABELS: Record<string, string> = {
   download: "影片下載",
   embed_captions: "內嵌字幕",
   export_captions: "字幕輸出",
+  tts: "朗讀合成",
+  search: "網頁搜尋",
 };
 
 /** admin.ts:1067-1069. */
@@ -74,6 +76,8 @@ const SOURCE_LABELS: Record<string, string> = {
   ai: "AI 請求",
   job: "背景工作",
   http: "HTTP",
+  "reading-tts": "朗讀 TTS",
+  "reading-client": "朗讀前端",
 };
 
 /** admin.ts:1071-1073. */

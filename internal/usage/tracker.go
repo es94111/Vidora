@@ -60,6 +60,16 @@ func (t *Tracker) Capture(response any) {
 	t.input, t.output = pair(block)
 }
 
+// ReportedTokens reads the input/output token pair one provider response
+// reported, for callers that hold the raw response rather than a ledger
+// reservation (the Track events). A side the provider did not report stays
+// nil — unknown, never a fake zero — exactly as the ledger records it.
+func ReportedTokens(response any) (*int64, *int64) {
+	tracker := &Tracker{}
+	tracker.Capture(response)
+	return tracker.tokens()
+}
+
 // details returns the counters, or nil when nothing was captured.
 func (t *Tracker) details() map[string]int64 { return t.counts }
 

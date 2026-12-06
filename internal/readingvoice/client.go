@@ -22,8 +22,11 @@ const (
 	Gemini     = "gemini"
 
 	maxAudioBytes = 8 << 20
-	speechTimeout = 65 * time.Second
 )
+
+// speechTimeout bounds one synthesis; it is a var so tests can shrink it
+// instead of waiting a minute to see the timeout classification.
+var speechTimeout = 65 * time.Second
 
 var (
 	ErrUnavailable  = errors.New("speech provider unavailable")
@@ -50,6 +53,20 @@ var providerNames = []string{OpenAI, ElevenLabs, Gemini}
 // repeating a provider whitelist.
 func IsProvider(name string) bool {
 	return slices.Contains(providerNames, name)
+}
+
+// DisplayName is the provider's human label, for admin records and other
+// places that name the provider outside the settings panel.
+func DisplayName(name string) string {
+	switch name {
+	case OpenAI:
+		return "OpenAI"
+	case ElevenLabs:
+		return "ElevenLabs"
+	case Gemini:
+		return "Gemini"
+	}
+	return name
 }
 
 type Client struct {
@@ -134,23 +151,77 @@ func (c *Client) configuredProvider(ctx context.Context, name string) (provider,
 	return p, key, nil
 }
 
-func (c *Client) Synthesize(ctx context.Context, name, voice, text string) ([]byte, error) {
+// Result is one successful synthesis: the audio plus the attribution the
+// admin log records. ReportedChars is the provider's own character count
+// (ElevenLabs' character-cost header); providers that do not report one
+// leave it nil — the caller's estimate is kept separately and the two are
+// never substituted for each other.
+type Result struct {
+	Audio             []byte
+	Voice             string
+	Model             string
+	ProviderRequestID string
+	ReportedChars     *int64
+	UpstreamStatus    int
+	Duration          time.Duration
+}
+
+// modelOf is the configured model for a provider name, for failure records
+// built before a provider could be resolved.
+func (c *Client) modelOf(name string) string {
+	if p, ok := c.providers[name]; ok {
+		return p.model
+	}
+	return ""
+}
+
+// fail stamps the model onto a Failure before it leaves Synthesize.
+func (c *Client) fail(name string, failure *Failure) *Failure {
+	failure.Model = c.modelOf(name)
+	return failure
+}
+
+// transportFailure classifies a failed HTTP round trip: the caller's own
+// cancellation is returned untouched so the handler can tell a manual
+// cancel from a failure, our deadline is a timeout, and anything else is a
+// network failure.
+func transportFailure(parent, ctx context.Context) error {
+	if err := parent.Err(); err != nil {
+		return err
+	}
+	if ctx.Err() != nil {
+		return newFailure(CodeTimeout, ErrGeneration)
+	}
+	return newFailure(CodeNetwork, ErrGeneration)
+}
+
+func (c *Client) Synthesize(ctx context.Context, name, voice, text string) (*Result, error) {
+	parent := ctx
+	started := time.Now()
 	ctx, cancel := context.WithTimeout(ctx, speechTimeout)
 	defer cancel()
 	p, key, err := c.configuredProvider(ctx, name)
 	if err != nil {
-		return nil, err
+		return nil, c.fail(name, newFailure(CodeUnavailable, ErrUnavailable))
 	}
 	if strings.TrimSpace(text) == "" || len(text) > maxPartBytes {
-		return nil, ErrGeneration
+		failure := c.fail(name, newFailure(CodeModelParameter, ErrGeneration))
+		failure.Message = "朗讀內容不合法或過長。"
+		return nil, failure
 	}
-	if err := ctx.Err(); err != nil {
+	if err := parent.Err(); err != nil {
 		return nil, err
+	}
+	if ctx.Err() != nil {
+		return nil, c.fail(name, newFailure(CodeTimeout, ErrGeneration))
 	}
 	if voice == "" {
 		voice = p.defaultVoice
 	}
 	if resolved, err := c.resolveVoice(ctx, name, p, key, voice); err != nil {
+		if failure, ok := err.(*Failure); ok {
+			return nil, c.fail(name, failure)
+		}
 		return nil, err
 	} else {
 		voice = resolved
@@ -159,10 +230,18 @@ func (c *Client) Synthesize(ctx context.Context, name, voice, text string) ([]by
 	case c.slots <- struct{}{}:
 		defer func() { <-c.slots }()
 	default:
-		return nil, ErrBusy
+		return nil, c.fail(name, newFailure(CodeServiceBusy, ErrBusy))
 	}
 	if name == Gemini {
-		return c.synthesizeGemini(ctx, p, key, voice, text)
+		result, err := c.synthesizeGemini(ctx, parent, p, key, voice, text)
+		if err != nil {
+			if failure, ok := err.(*Failure); ok {
+				return nil, c.fail(name, failure)
+			}
+			return nil, err
+		}
+		result.Duration = time.Since(started)
+		return result, nil
 	}
 	endpoint := "https://api.openai.com/v1/audio/speech"
 	payload := map[string]string{"input": text, "model": p.model, "voice": voice, "response_format": "mp3"}
@@ -172,11 +251,11 @@ func (c *Client) Synthesize(ctx context.Context, name, voice, text string) ([]by
 	}
 	body, err := json.Marshal(payload)
 	if err != nil {
-		return nil, ErrGeneration
+		return nil, c.fail(name, newFailure(CodeUnknown, ErrGeneration))
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
-		return nil, ErrGeneration
+		return nil, c.fail(name, newFailure(CodeUnknown, ErrGeneration))
 	}
 	request.Header.Set("Accept", "audio/mpeg")
 	request.Header.Set("Content-Type", "application/json")
@@ -187,33 +266,51 @@ func (c *Client) Synthesize(ctx context.Context, name, voice, text string) ([]by
 	}
 	response, err := c.http.Do(request)
 	if err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
+		failure := transportFailure(parent, ctx)
+		if classified, ok := failure.(*Failure); ok {
+			return nil, c.fail(name, classified)
 		}
-		return nil, ErrGeneration
+		return nil, failure
 	}
 	defer response.Body.Close()
-	switch response.StatusCode {
-	case http.StatusOK:
-	case http.StatusTooManyRequests:
-		return nil, ErrBusy
-	case http.StatusBadRequest, http.StatusNotFound:
-		// ElevenLabs rejects an unusable voice ID (unknown, removed, or not
-		// shared with this account) with 400/404; surface that as a voice
-		// problem so the listener can pick another voice.
-		if name == ElevenLabs {
-			return nil, ErrVoice
-		}
-		return nil, ErrGeneration
-	default:
-		// Provider errors may contain private text or credentials.
-		return nil, ErrGeneration
+	if response.StatusCode != http.StatusOK {
+		// The body is read only to classify the failure; it is never stored
+		// or returned, since provider errors echo credentials and text.
+		errorBody, _ := io.ReadAll(io.LimitReader(response.Body, maxErrorBodyBytes))
+		return nil, c.fail(name, failureForStatus(name, response.StatusCode, errorBody, response.Header))
 	}
 	data, err := io.ReadAll(io.LimitReader(response.Body, maxAudioBytes+1))
-	if err != nil || len(data) > maxAudioBytes || !isMP3(data) {
-		return nil, ErrGeneration
+	if err != nil {
+		// A read that dies mid-body because the caller went away or the
+		// synthesis deadline hit is a cancellation/timeout, not malformed
+		// audio: the provider may have sent perfectly good bytes we never
+		// finished reading. Classifying it as invalid_audio would log a
+		// phantom provider failure (and a service-error row) for what was
+		// really a manual cancel.
+		failure := transportFailure(parent, ctx)
+		if classified, ok := failure.(*Failure); ok {
+			classified.HTTPStatus = response.StatusCode
+			return nil, c.fail(name, classified)
+		}
+		return nil, failure
 	}
-	return data, nil
+	if len(data) > maxAudioBytes || !isMP3(data) {
+		failure := c.fail(name, newFailure(CodeInvalidAudio, ErrGeneration))
+		failure.HTTPStatus = response.StatusCode
+		return nil, failure
+	}
+	result := &Result{
+		Audio:          data,
+		Voice:          voice,
+		Model:          p.model,
+		UpstreamStatus: response.StatusCode,
+		Duration:       time.Since(started),
+	}
+	result.ProviderRequestID = headerRequestID(response.Header, requestIDHeader(name))
+	if name == ElevenLabs {
+		result.ReportedChars = characterCost(response.Header)
+	}
+	return result, nil
 }
 
 // resolveVoice validates the requested voice for a provider and resolves an
@@ -228,9 +325,9 @@ func (c *Client) resolveVoice(ctx context.Context, name string, p provider, key,
 		// well-formed ID is tried directly instead of being rejected for
 		// missing catalog membership; a catalog outage must not block it
 		// either. ElevenLabs answers an unusable ID with 400/404, which
-		// Synthesize maps to ErrVoice.
+		// Synthesize classifies from the response.
 		if !elevenLabsVoiceID.MatchString(voice) {
-			return "", ErrVoice
+			return "", newFailure(CodeVoiceIDInvalid, ErrVoice)
 		}
 		return voice, nil
 	}
@@ -239,16 +336,16 @@ func (c *Client) resolveVoice(ctx context.Context, name string, p provider, key,
 		return "", err
 	}
 	if options.Notice != "" {
-		return "", ErrCatalog
+		return "", newFailure(CodeCatalog, ErrCatalog)
 	}
 	if voice == "" {
 		if len(options.Voices) == 0 {
-			return "", ErrEmptyCatalog
+			return "", newFailure(CodeVoiceUnavailable, ErrEmptyCatalog)
 		}
 		return options.Voices[0].ID, nil
 	}
 	if !containsVoice(options.Voices, voice) {
-		return "", ErrVoice
+		return "", newFailure(CodeVoiceUnavailable, ErrVoice)
 	}
 	return voice, nil
 }

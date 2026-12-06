@@ -93,6 +93,8 @@ describe("usage / error / audit / job details (X28)", () => {
       serviceName: null, serviceId: "s1", kind: "transcription", model: null,
       operation: "transcribe", status: "success", inputTokens: null, outputTokens: null,
       durationMs: null, videoId: null, jobId: null, error: null, question: null,
+      requestId: null, providerRequestId: null, upstreamStatus: null, errorCode: null,
+      reportedChars: null, estimatedChars: null, segmentRef: null,
     };
     const fields = fieldMap(usageFields(row, clock));
     expect(fields["輸入 Token"]).toBe("—");

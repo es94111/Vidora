@@ -49,9 +49,9 @@ func TestCloudSpeechProviderRequests(t *testing.T) {
 				}
 				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("ID3-audio"))}, nil
 			})
-			data, err := client.Synthesize(ctx, tc.name, "", "你好！")
-			if err != nil || string(data) != "ID3-audio" {
-				t.Fatalf("unexpected audio: %q, %v", data, err)
+			result, err := client.Synthesize(ctx, tc.name, "", "你好！")
+			if err != nil || string(result.Audio) != "ID3-audio" {
+				t.Fatalf("unexpected audio: %v, %v", result, err)
 			}
 		})
 	}
@@ -79,9 +79,9 @@ func TestCloudSpeechRejectsRedirectsAndProviderErrors(t *testing.T) {
 			return &http.Response{StatusCode: tc.status, Header: http.Header{"Location": {"https://invalid.example/"}},
 				Body: io.NopCloser(strings.NewReader("unexpected confidential error response"))}, nil
 		})
-		audio, err := client.Synthesize(context.Background(), OpenAI, "", "Text")
-		if !errors.Is(err, tc.want) || len(audio) != 0 || calls != 1 {
-			t.Fatalf("status %d: audio %q, error %v, calls %d", tc.status, audio, err, calls)
+		result, err := client.Synthesize(context.Background(), OpenAI, "", "Text")
+		if !errors.Is(err, tc.want) || result != nil || calls != 1 {
+			t.Fatalf("status %d: result %v, error %v, calls %d", tc.status, result, err, calls)
 		}
 	}
 }

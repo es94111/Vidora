@@ -37,7 +37,11 @@ type Context struct {
 	// RequestHash fingerprints the client's question id so a resend is charged
 	// once. It is empty when the request does not belong to a share.
 	RequestHash string
-	Anonymous   bool
+	// RequestID is the client's logical-action id, kept when it matches the
+	// opaque-token pattern, so every attempt of one action can be grouped in
+	// the admin log. It is attribution only — never a quota key.
+	RequestID string
+	Anonymous bool
 	// AskActivityID is the accepted question this inference merges into instead
 	// of adding a second activity row.
 	AskActivityID string
@@ -66,6 +70,10 @@ func NewContext(owner, operation, videoID, jobID, shareID, requestID string, ano
 		}
 		hash = computed
 	}
+	logicalID := ""
+	if requestPattern.MatchString(requestID) {
+		logicalID = requestID
+	}
 	operation = truncateRunes(operation, operationLimit)
 	return &Context{
 		Owner:       owner,
@@ -74,6 +82,7 @@ func NewContext(owner, operation, videoID, jobID, shareID, requestID string, ano
 		JobID:       jobID,
 		ShareID:     shareID,
 		RequestHash: hash,
+		RequestID:   logicalID,
 		Anonymous:   anonymous,
 	}, nil
 }
@@ -85,6 +94,13 @@ func truncateRunes(text string, limit int) string {
 		return text
 	}
 	return string([]rune(text)[:limit])
+}
+
+// ValidRequestID reports whether a client-supplied logical-action id has
+// the opaque-token shape NewContext accepts, for handlers that group
+// attempts without building a full Context.
+func ValidRequestID(value string) bool {
+	return requestPattern.MatchString(value)
 }
 
 // RequestHash is the stable fingerprint of one logical question.

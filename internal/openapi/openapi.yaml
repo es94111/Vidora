@@ -4628,6 +4628,49 @@ paths:
           $ref: "#/components/responses/Error"
         default:
           $ref: "#/components/responses/Error"
+  /api/videos/{videoId}/reading/client-events:
+    post:
+      operationId: reportReadingClientEvent
+      summary: 回報朗讀前端事件
+      description: 記錄瀏覽器端發生的朗讀故障（網路中斷、逾時、解碼或播放失敗），供管理後台以事件編號查詢。事件種類為固定清單，摘要由伺服器產生；同一事件鍵於短時間內重送只記一筆。
+      tags: [ai]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, event_key]
+              properties:
+                kind: { type: string, enum: [network_error, timeout, decode_error, playback_error, load_error], description: 事件種類。 }
+                event_key: { type: string, description: 用戶端產生的事件鍵，用於去重。 }
+                request_id: { type: string, description: 選填，同次朗讀請求的 ID。 }
+                provider: { type: string, description: 選填，當時使用的語音服務。 }
+      responses:
+        "200":
+          description: 事件已記錄（或為重複回報，回傳原事件編號）。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  event_id: { type: string, description: 可交給管理員查詢的事件編號。 }
+                  deduplicated: { type: boolean }
+        "201":
+          description: 事件已記錄。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  event_id: { type: string, description: 可交給管理員查詢的事件編號。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
   /api/videos/{videoId}/reading-versions:
     get:
       operationId: listReadingVersions

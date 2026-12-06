@@ -292,6 +292,13 @@ interface AdminUsageRow {
   job_id: string | null;
   error: string | null;
   question: string | null;
+  request_id: string | null;
+  provider_request_id: string | null;
+  upstream_status: number | null;
+  error_code: string | null;
+  reported_chars: number | null;
+  estimated_chars: number | null;
+  segment_ref: string | null;
 }
 interface AdminUsageGroup {
   video_id: string | null;
@@ -554,6 +561,13 @@ interface AdminListItem {
   job_id: string;
   error: string;
   question: string;
+  request_id: string | null;
+  provider_request_id: string | null;
+  upstream_status: number | null;
+  error_code: string | null;
+  reported_chars: number | null;
+  estimated_chars: number | null;
+  segment_ref: string | null;
   message: string;
   resolved: boolean;
   actor: string;
@@ -794,16 +808,22 @@ const FILTERS: Record<string, AdminFilterSpec[]> = {
   ],
   usage: [
     { key: "q", label: "搜尋紀錄", placeholder: "模型、操作、影片或紀錄關鍵字", type: "search" },
+    { key: "event", label: "事件編號", placeholder: "EVT-XXXXXXXX", type: "text" },
     { key: "owner", label: "使用者", placeholder: "電子郵件", type: "text" },
     { key: "video_id", label: "影片 ID", placeholder: "完整影片 ID", type: "text" },
-    { key: "kind", label: "服務類型", choices: [["", "所有類型"], ["chat", "對話"], ["transcription", "語音轉錄"]] },
-    { key: "status", label: "請求狀態", choices: [["", "所有狀態"], ["running", "進行中"], ["success", "成功"], ["error", "失敗"], ["blocked", "已阻擋"]] },
+    { key: "service_id", label: "供應商", placeholder: "服務 ID", type: "text" },
+    { key: "operation", label: "功能", placeholder: "操作名稱", type: "text" },
+    { key: "kind", label: "服務類型", choices: [["", "所有類型"], ["chat", "對話"], ["transcription", "語音轉錄"], ["tts", "朗讀合成"], ["search", "網頁搜尋"]] },
+    { key: "status", label: "請求狀態", choices: [["", "所有狀態"], ["running", "進行中"], ["success", "成功"], ["error", "失敗"], ["local_error", "本機失敗"], ["cancelled", "已取消"], ["blocked", "已阻擋"]] },
     { key: "from", label: "起始日期（UTC）", type: "date" }, { key: "to", label: "結束日期（UTC）", type: "date" },
   ],
   errors: [
     { key: "q", label: "搜尋錯誤", placeholder: "錯誤摘要或操作關鍵字", type: "search" },
+    { key: "event", label: "事件編號", placeholder: "EVT-XXXXXXXX", type: "text" },
     { key: "owner", label: "使用者", placeholder: "電子郵件", type: "text" },
-    { key: "source", label: "錯誤來源", choices: [["", "所有來源"], ["ai", "AI 請求"], ["job", "背景工作"], ["http", "HTTP"]] },
+    { key: "service_id", label: "供應商", placeholder: "服務 ID", type: "text" },
+    { key: "operation", label: "功能", placeholder: "操作名稱", type: "text" },
+    { key: "source", label: "錯誤來源", choices: [["", "所有來源"], ["ai", "AI 請求"], ["job", "背景工作"], ["http", "HTTP"], ["reading-tts", "朗讀 TTS"], ["reading-client", "朗讀前端"]] },
     { key: "resolved", label: "處理狀態", choices: [["", "所有狀態"], ["0", "待處理"], ["1", "已處理"]] },
     { key: "from", label: "起始日期（UTC）", type: "date" }, { key: "to", label: "結束日期（UTC）", type: "date" },
   ],
@@ -897,11 +917,17 @@ function duration(value: AdminValue) {
 }
 
 function kindLabel(value: string) {
-  return ({ chat: "對話", retrieval: "字幕檢索（未呼叫模型）", transcription: "語音轉錄", process: "完整處理", translate: "翻譯", summary: "摘要", transcribe: "語音轉錄", download: "影片下載", embed_captions: "內嵌字幕", export_captions: "字幕輸出" } as Record<string, string>)[value] || value || "—";
+  return ({ chat: "對話", retrieval: "字幕檢索（未呼叫模型）", transcription: "語音轉錄", process: "完整處理", translate: "翻譯", summary: "摘要", transcribe: "語音轉錄", download: "影片下載", embed_captions: "內嵌字幕", export_captions: "字幕輸出", tts: "朗讀合成", search: "網頁搜尋" } as Record<string, string>)[value] || value || "—";
 }
 
 function sourceLabel(value: string) {
-  return ({ environment: "環境設定", database: "後台設定", ai: "AI 請求", job: "背景工作", http: "HTTP" } as Record<string, string>)[value] || value || "—";
+  return ({ environment: "環境設定", database: "後台設定", ai: "AI 請求", job: "背景工作", http: "HTTP", "reading-tts": "朗讀 TTS", "reading-client": "朗讀前端" } as Record<string, string>)[value] || value || "—";
+}
+
+/** Issue #248: the short event code shown to users; mirrors admin.EventCode. */
+function eventCode(id: string) {
+  const compact = id.replace(/-/g, "");
+  return compact.length >= 8 ? `EVT-${compact.slice(0, 8).toUpperCase()}` : id;
 }
 
 const PROTOCOL_CHOICES = [["auto", "自動偵測"], ["openai", "OpenAI"], ["gemini", "Gemini"], ["openai_compatible", "OpenAI 相容"]];
@@ -2088,11 +2114,11 @@ function detailText(value: AdminJsonValue | undefined) {
 }
 
 function usageFields(row: AdminUsageRow): AdminDetailField[] {
-  return [["紀錄 ID", row.id], ["使用者", row.owner], ["服務", row.service_name || row.service_id], ["服務類型", kindLabel(row.kind)], ["模型", row.model], ["操作", row.operation], ["結果", row.status], ["耗時", duration(row.duration_ms)], ["輸入 Token", number(row.input_tokens)], ["輸出 Token", number(row.output_tokens)], ["影片 ID", row.video_id], ["工作 ID", row.job_id], ["時間（UTC）", utcDate(row.created_at)], ["錯誤摘要", row.error, true]];
+  return [["紀錄 ID", row.id], ["事件編號", eventCode(row.id)], ["使用者", row.owner], ["服務", row.service_name || row.service_id], ["服務類型", kindLabel(row.kind)], ["模型", row.model], ["操作", row.operation], ["結果", row.status], ["耗時", duration(row.duration_ms)], ["輸入 Token", number(row.input_tokens)], ["輸出 Token", number(row.output_tokens)], ["供應商回報字元", number(row.reported_chars)], ["估計字元", number(row.estimated_chars)], ["上游 HTTP 狀態", number(row.upstream_status)], ["錯誤代碼", row.error_code], ["段落", row.segment_ref], ["請求 ID", row.request_id], ["供應商請求 ID", row.provider_request_id], ["影片 ID", row.video_id], ["工作 ID", row.job_id], ["時間（UTC）", utcDate(row.created_at)], ["錯誤摘要", row.error, true]];
 }
 
 function errorFields(row: AdminErrorRow): AdminDetailField[] {
-  return [["紀錄 ID", row.id], ["使用者", row.owner], ["來源", sourceLabel(row.source)], ["操作", row.operation], ["服務 ID", row.service_id], ["工作 ID", row.job_id], ["影片 ID", row.video_id], ["狀態", row.resolved ? "已處理" : "待處理"], ["時間（UTC）", utcDate(row.created_at)], ["錯誤摘要", row.message, true]];
+  return [["紀錄 ID", row.id], ["事件編號", eventCode(row.id)], ["使用者", row.owner], ["來源", sourceLabel(row.source)], ["操作", row.operation], ["服務 ID", row.service_id], ["工作 ID", row.job_id], ["影片 ID", row.video_id], ["狀態", row.resolved ? "已處理" : "待處理"], ["時間（UTC）", utcDate(row.created_at)], ["錯誤摘要", row.message, true]];
 }
 
 function fieldDetails(fields: AdminDetailField[]) {

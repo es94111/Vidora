@@ -71,46 +71,50 @@ type geminiSpeechResponse struct {
 // pipeline finally serves.
 const maxGeminiResponseBytes = 32 << 20
 
-func (c *Client) synthesizeGemini(ctx context.Context, p provider, key, voice, text string) ([]byte, error) {
+func (c *Client) synthesizeGemini(ctx, parent context.Context, p provider, key, voice, text string) (*Result, error) {
 	var payload geminiSpeechRequest
 	payload.Contents = []geminiContent{{Parts: []geminiContentPart{{Text: text}}}}
 	payload.GenerationConfig.ResponseModalities = []string{"AUDIO"}
 	payload.GenerationConfig.SpeechConfig.VoiceConfig.PrebuiltVoiceConfig.VoiceName = voice
 	body, err := json.Marshal(payload)
 	if err != nil {
-		return nil, ErrGeneration
+		return nil, newFailure(CodeUnknown, ErrGeneration)
 	}
 	endpoint := "https://generativelanguage.googleapis.com/v1beta/models/" + p.model + ":generateContent"
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
-		return nil, ErrGeneration
+		return nil, newFailure(CodeUnknown, ErrGeneration)
 	}
 	request.Header.Set("x-goog-api-key", key)
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Accept", "application/json")
 	response, err := c.http.Do(request)
 	if err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		return nil, ErrGeneration
+		return nil, transportFailure(parent, ctx)
 	}
 	defer response.Body.Close()
-	switch response.StatusCode {
-	case http.StatusOK:
-	case http.StatusTooManyRequests:
-		return nil, ErrBusy
-	default:
-		// Provider errors may contain private text or credentials.
-		return nil, ErrGeneration
+	if response.StatusCode != http.StatusOK {
+		// Read only to classify (Gemini's documented error status strings);
+		// the body itself is never stored or returned.
+		errorBody, _ := io.ReadAll(io.LimitReader(response.Body, maxErrorBodyBytes))
+		return nil, failureForStatus(Gemini, response.StatusCode, errorBody, response.Header)
 	}
 	data, err := io.ReadAll(io.LimitReader(response.Body, maxGeminiResponseBytes+1))
-	if err != nil || len(data) > maxGeminiResponseBytes {
-		return nil, ErrGeneration
+	if err != nil {
+		// Same rule as the MP3 path: a caller cancellation or the synthesis
+		// deadline mid-body is not malformed audio.
+		failure := transportFailure(parent, ctx)
+		if classified, ok := failure.(*Failure); ok {
+			classified.HTTPStatus = response.StatusCode
+		}
+		return nil, failure
+	}
+	if len(data) > maxGeminiResponseBytes {
+		return nil, invalidAudioFailure(response.StatusCode)
 	}
 	var answer geminiSpeechResponse
 	if err := json.Unmarshal(data, &answer); err != nil || len(answer.Candidates) == 0 {
-		return nil, ErrGeneration
+		return nil, invalidAudioFailure(response.StatusCode)
 	}
 	var encoded string
 	for _, part := range answer.Candidates[0].Content.Parts {
@@ -120,23 +124,43 @@ func (c *Client) synthesizeGemini(ctx context.Context, p provider, key, voice, t
 		}
 	}
 	if encoded == "" {
-		return nil, ErrGeneration
+		return nil, invalidAudioFailure(response.StatusCode)
 	}
 	pcm, err := base64.StdEncoding.DecodeString(strings.Join(strings.Fields(encoded), ""))
 	if err != nil || len(pcm) == 0 {
-		return nil, ErrGeneration
+		return nil, invalidAudioFailure(response.StatusCode)
 	}
 	audio, err := c.pcmToMP3(ctx, pcm)
 	if err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
+		if parent.Err() != nil {
+			return nil, parent.Err()
 		}
-		return nil, ErrGeneration
+		if ctx.Err() != nil {
+			return nil, newFailure(CodeTimeout, ErrGeneration)
+		}
+		// The provider answered with audio we could not convert: a local
+		// processing (storage-side) failure, not a provider failure.
+		failure := newFailure(CodeStorageFailed, ErrGeneration)
+		failure.HTTPStatus = response.StatusCode
+		return nil, failure
 	}
 	if len(audio) > maxAudioBytes || !isMP3(audio) {
-		return nil, ErrGeneration
+		return nil, invalidAudioFailure(response.StatusCode)
 	}
-	return audio, nil
+	return &Result{
+		Audio:             audio,
+		Voice:             voice,
+		Model:             p.model,
+		ProviderRequestID: headerRequestID(response.Header, requestIDHeader(Gemini)),
+		UpstreamStatus:    response.StatusCode,
+	}, nil
+}
+
+// invalidAudioFailure is a 200 response whose payload is not usable audio.
+func invalidAudioFailure(status int) *Failure {
+	failure := newFailure(CodeInvalidAudio, ErrGeneration)
+	failure.HTTPStatus = status
+	return failure
 }
 
 // ffmpegPCMToMP3 converts Gemini's raw PCM answer (s16le, 24 kHz, mono) to

@@ -219,6 +219,8 @@ type Server struct {
 	handler                http.Handler
 	assetMu                sync.Mutex
 	assets                 map[string]*cachedAsset
+	clientEventsMu         sync.Mutex
+	clientEvents           map[string][]time.Time
 	immutableAssets        map[string]struct{}
 
 	askPromptLearningActive atomic.Bool
