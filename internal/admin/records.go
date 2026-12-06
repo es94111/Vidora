@@ -30,8 +30,8 @@ var datePattern = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
 
 func (s *Service) filters(kind string, query map[string]string) ([]string, []any, error) {
 	columns := map[string][]string{
-		"usage":  {"owner", "kind", "status"},
-		"errors": {"owner", "source"},
+		"usage":  {"owner", "kind", "status", "service_id", "operation"},
+		"errors": {"owner", "source", "service_id", "operation"},
 		"audit":  {},
 		"jobs":   {"owner", "status"},
 	}[kind]
@@ -45,6 +45,18 @@ func (s *Service) filters(kind string, query map[string]string) ([]string, []any
 		if value := query[name]; value != "" {
 			clauses = append(clauses, prefix+name+" = ?")
 			args = append(args, truncateRunes(value, 254))
+		}
+	}
+	if kind == "usage" || kind == "errors" {
+		// The event code a user quotes ("EVT-1A2B3C4D") is the row id's
+		// prefix; the same code finds a failure in either log.
+		if value := query["event"]; value != "" {
+			eventPrefix, ok := ParseEventPrefix(value)
+			if !ok {
+				return nil, nil, New(400, "事件編號格式不正確。")
+			}
+			clauses = append(clauses, "id LIKE ?")
+			args = append(args, eventPrefix+"%")
 		}
 	}
 	if kind == "errors" {
@@ -284,7 +296,7 @@ func (s *Service) ExportCSV(ctx context.Context, actor, kind string, query map[s
 		return nil, 0, err
 	}
 	fields := map[string][]string{
-		"usage":  {"id", "owner", "service_name", "kind", "model", "operation", "status", "input_tokens", "output_tokens", "duration_ms", "video_id", "job_id", "error", "created_at"},
+		"usage":  {"id", "owner", "service_name", "kind", "model", "operation", "status", "input_tokens", "output_tokens", "duration_ms", "video_id", "job_id", "segment_ref", "request_id", "provider_request_id", "upstream_status", "error_code", "reported_chars", "estimated_chars", "error", "created_at"},
 		"errors": {"id", "owner", "source", "operation", "service_id", "job_id", "video_id", "message", "resolved", "created_at"},
 		"audit":  {"id", "actor", "action", "target", "detail", "created_at"},
 	}[kind]

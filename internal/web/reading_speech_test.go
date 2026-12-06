@@ -13,6 +13,7 @@ type readingSpeechStub struct {
 	*readingvoice.Client
 	requests []string
 	voices   []string
+	failure  error
 }
 
 func (s *readingSpeechStub) Providers(context.Context) []string { return []string{"openai"} }
@@ -24,13 +25,16 @@ func (s *readingSpeechStub) Voices(_ context.Context, provider string) (readingv
 	return readingvoice.VoiceOptions{Voices: []readingvoice.Voice{{ID: "marin", Name: "Marin"}}}, nil
 }
 
-func (s *readingSpeechStub) Synthesize(_ context.Context, provider, voice, text string) ([]byte, error) {
+func (s *readingSpeechStub) Synthesize(_ context.Context, provider, voice, text string) (*readingvoice.Result, error) {
+	if s.failure != nil {
+		return nil, s.failure
+	}
 	if provider != "openai" && provider != "gemini" {
 		return nil, readingvoice.ErrUnavailable
 	}
 	s.requests = append(s.requests, provider+":"+text)
 	s.voices = append(s.voices, voice)
-	return []byte("ID3-fixture"), nil
+	return &readingvoice.Result{Audio: []byte("ID3-fixture"), Voice: voice, Model: "stub-model", UpstreamStatus: 200}, nil
 }
 
 func TestReadingSpeechUsesOnlyTheOwnersCurrentDocument(t *testing.T) {

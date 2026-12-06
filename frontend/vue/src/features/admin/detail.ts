@@ -56,9 +56,16 @@ const AI_STATUS: Record<string, string> = {
   cancelled: "已取消",
 };
 
+/** Issue #248: the short event code shown to users; mirrors admin.EventCode. */
+export function eventCode(id: string): string {
+  const compact = id.replace(/-/g, "");
+  return compact.length >= 8 ? `EVT-${compact.slice(0, 8).toUpperCase()}` : id;
+}
+
 export function usageFields(row: AdminUsageRow, clock: AdminClock): AdminDetailField[] {
   return [
     { label: "紀錄 ID", value: row.id },
+    { label: "事件編號", value: eventCode(row.id) },
     { label: "使用者", value: row.owner },
     { label: "服務", value: row.serviceName || row.serviceId },
     { label: "服務類型", value: kindLabel(row.kind) },
@@ -69,6 +76,15 @@ export function usageFields(row: AdminUsageRow, clock: AdminClock): AdminDetailF
     // X28: unknown token counts stay "—", never 0.
     { label: "輸入 Token", value: number(row.inputTokens) },
     { label: "輸出 Token", value: number(row.outputTokens) },
+    // Issue #248: provider-reported characters and the local estimate are
+    // separate fields; unknown stays "—".
+    { label: "供應商回報字元", value: number(row.reportedChars) },
+    { label: "估計字元", value: number(row.estimatedChars) },
+    { label: "上游 HTTP 狀態", value: number(row.upstreamStatus) },
+    { label: "錯誤代碼", value: row.errorCode },
+    { label: "段落", value: row.segmentRef },
+    { label: "請求 ID", value: row.requestId },
+    { label: "供應商請求 ID", value: row.providerRequestId },
     { label: "影片 ID", value: row.videoId },
     { label: "工作 ID", value: row.jobId },
     { label: "時間（UTC）", value: clock.format(row.createdAt) },
@@ -79,6 +95,7 @@ export function usageFields(row: AdminUsageRow, clock: AdminClock): AdminDetailF
 export function errorFields(row: AdminErrorRow, clock: AdminClock): AdminDetailField[] {
   return [
     { label: "紀錄 ID", value: row.id },
+    { label: "事件編號", value: eventCode(row.id) },
     { label: "使用者", value: row.owner },
     { label: "來源", value: sourceLabel(row.source) },
     { label: "操作", value: row.operation },

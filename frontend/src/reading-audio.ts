@@ -74,6 +74,17 @@ interface ReadingPlayback {
   controller?: AbortController;
   rate: number;
   part: number;
+  /** Logical-action id shared by every part and retry of this playback, so
+   * the admin log groups them under one request. */
+  requestId: string;
+}
+
+/** One browser-side failure kind the event endpoint accepts. */
+type ReadingClientEventKind = "network_error" | "timeout" | "decode_error" | "playback_error" | "load_error";
+
+function newRequestId(): string {
+  if (typeof crypto !== "undefined" && "randomUUID" in crypto) return crypto.randomUUID();
+  return `reading-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 }
 
 /** Plays one private reading document in order, fetching a part only when needed. */
@@ -81,6 +92,7 @@ export function createReadingAudio(onStatus: (status: CloudReadingStatus) => voi
   let audio: HTMLAudioElement | undefined;
   let objectURL: string | undefined;
   let playback: ReadingPlayback | undefined;
+  let annotatedFor: ReadingPlayback | undefined;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let state: CloudReadingState = "idle";
 
@@ -114,6 +126,62 @@ export function createReadingAudio(onStatus: (status: CloudReadingStatus) => voi
     report("error", message);
   }
 
+  /**
+   * Reports one browser-side failure to the event endpoint and, once the
+   * server answers, annotates the still-visible status with the event code
+   * the listener can quote to an administrator. The report is retried once;
+   * if it never lands, the annotation says so instead of inventing a code.
+   * Pause, stop, page changes and autoplay blocks never reach this path.
+   */
+  function reportClientFailure(active: ReadingPlayback, kind: ReadingClientEventKind, message: string): void {
+    // fail() clears `playback`, so the annotation keys off this pointer
+    // instead: it only ever names the most recent failed playback, and the
+    // state check below keeps it from landing on a newer playback.
+    annotatedFor = active;
+    void sendClientEvent(active, kind).then((note) => {
+      if (annotatedFor !== active || !note) return;
+      if (state !== "error" && state !== "retry" && state !== "waiting") return;
+      report(state, `${message}${note}`);
+    });
+  }
+
+  async function sendClientEvent(active: ReadingPlayback, kind: ReadingClientEventKind): Promise<string> {
+    const body = JSON.stringify({
+      kind,
+      event_key: `${active.requestId}-${active.part}-${kind}`,
+      request_id: active.requestId,
+      provider: active.target.provider,
+    });
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 8_000);
+      try {
+        const response = await fetch(`/api/videos/${encodeURIComponent(active.target.videoId)}/reading/client-events`, {
+          method: "POST",
+          credentials: "same-origin",
+          cache: "no-store",
+          redirect: "error",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body,
+          signal: controller.signal,
+        });
+        if (response.ok) {
+          const data: unknown = await response.json().catch(() => null);
+          const code = data && typeof data === "object" && "event_id" in data && typeof data.event_id === "string"
+            ? data.event_id
+            : "";
+          return code ? `（事件編號 ${code}）` : "";
+        }
+        if (response.status < 500) return ""; // refused (e.g. throttled): claim nothing
+      } catch {
+        // fall through to the single retry
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    return "（事件回報未送達）";
+  }
+
   function offerRetry(active: ReadingPlayback, message: string, delay = 0): void {
     clearAudio();
     if (delay > 0) {
@@ -137,8 +205,11 @@ export function createReadingAudio(onStatus: (status: CloudReadingStatus) => voi
     } catch (cause) {
       if (playback !== active || objectURL !== source) return;
       if (cause instanceof DOMException && cause.name === "NotAllowedError") {
+        // An autoplay block is the browser asking for a gesture, not a
+        // failure: it is never reported as one.
         report("ready", "語音已就緒，請按播放朗讀。");
       } else {
+        reportClientFailure(active, "playback_error", "音訊無法播放，請重試。");
         offerRetry(active, "音訊無法播放，請重試。");
       }
     }
@@ -162,14 +233,20 @@ export function createReadingAudio(onStatus: (status: CloudReadingStatus) => voi
         cache: "no-store",
         redirect: "error",
         headers: { "Content-Type": "application/json", Accept: "audio/mpeg, application/json" },
-        body: JSON.stringify({ kind: target.kind, provider: target.provider, voice: target.voice || undefined, revision: target.revision, part }),
+        body: JSON.stringify({ kind: target.kind, provider: target.provider, voice: target.voice || undefined, revision: target.revision, part, request_id: active.requestId }),
         signal: controller.signal,
       });
       if (!response.ok) {
         const data: unknown = await response.json().catch(() => null);
-        const message = data && typeof data === "object" && "error" in data && typeof data.error === "string"
+        let message = data && typeof data === "object" && "error" in data && typeof data.error === "string"
           ? data.error
           : "語音生成失敗，請稍後再試。";
+        // The server recorded this attempt; its event code lets an
+        // administrator find the exact row.
+        const eventId = data && typeof data === "object" && "event_id" in data && typeof data.event_id === "string"
+          ? data.event_id
+          : "";
+        if (eventId) message = `${message}（事件編號 ${eventId}）`;
         if (playback !== active) return;
         if (response.status === 429 || response.status >= 500) {
           const seconds = Number(response.headers.get("Retry-After"));
@@ -183,7 +260,10 @@ export function createReadingAudio(onStatus: (status: CloudReadingStatus) => voi
       const total = Number(response.headers.get("X-Reading-Speech-Parts"));
       if (!Number.isSafeInteger(total) || total <= part ||
           response.headers.get("Content-Type")?.split(";")[0] !== "audio/mpeg") {
-        if (playback === active) fail("伺服器回傳的音訊格式不正確。");
+        if (playback === active) {
+          reportClientFailure(active, "decode_error", "伺服器回傳的音訊格式不正確。");
+          fail("伺服器回傳的音訊格式不正確。");
+        }
         return;
       }
       const blob = await response.blob();
@@ -191,6 +271,7 @@ export function createReadingAudio(onStatus: (status: CloudReadingStatus) => voi
       if (playback !== active) return;
       controller.signal.throwIfAborted();
       if (!blob.size) {
+        reportClientFailure(active, "decode_error", "伺服器回傳的音訊為空。");
         fail("伺服器回傳的音訊為空。");
         return;
       }
@@ -204,11 +285,18 @@ export function createReadingAudio(onStatus: (status: CloudReadingStatus) => voi
         else stop();
       };
       player.onerror = () => {
-        if (playback === active && player.error) offerRetry(active, "音訊無法播放，請重試。");
+        if (playback === active && player.error) {
+          reportClientFailure(active, "playback_error", "音訊無法播放，請重試。");
+          offerRetry(active, "音訊無法播放，請重試。");
+        }
       };
       await play(active);
     } catch {
-      if (playback === active) offerRetry(active, timedOut ? "語音生成逾時，請稍後再試。" : "無法載入語音，請檢查網路後再試。");
+      if (playback === active) {
+        const message = timedOut ? "語音生成逾時，請稍後再試。" : "無法載入語音，請檢查網路後再試。";
+        reportClientFailure(active, timedOut ? "timeout" : "network_error", message);
+        offerRetry(active, message);
+      }
     } finally {
       clearTimeout(timer);
     }
@@ -216,7 +304,7 @@ export function createReadingAudio(onStatus: (status: CloudReadingStatus) => voi
 
   function start(target: ReadingAudioTarget, rate = 1): void {
     stop();
-    const active: ReadingPlayback = { target, rate, part: 0 };
+    const active: ReadingPlayback = { target, rate, part: 0, requestId: newRequestId() };
     playback = active;
     void loadPart(active, 0);
   }

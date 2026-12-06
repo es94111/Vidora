@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -341,14 +342,26 @@ func (s *Server) transcribeAudio(ctx context.Context, provider ai.Provider, audi
 
 func (s *Server) transcribeAudioObserved(ctx context.Context, provider ai.Provider, audioPath, language string,
 	observer func(ai.Provider, map[string]any)) (map[string]any, error) {
+	return s.transcribeAudioTracked(ctx, nil, provider, audioPath, language, observer)
+}
+
+// transcribeAudioTracked is transcribeAudioObserved with usage attribution:
+// every candidate attempt — including each failover — is recorded as its own
+// non-charging tracked event under the job's request grouping, so a clip
+// that needed three tries shows three attempts, not one opaque failure.
+func (s *Server) transcribeAudioTracked(ctx context.Context, attribution *usage.Context, provider ai.Provider, audioPath, language string,
+	observer func(ai.Provider, map[string]any)) (map[string]any, error) {
 	transcript, failure := withFailover(ctx, provider, fmt.Errorf("尚未設定 %s。", ai.TranscriptionKeyHint),
 		func(candidate ai.Provider) (any, error) {
-			return ai.TranscribeAudioWithObserver(ctx, s.transcriptionClient(), candidate, audioPath, language,
+			started := time.Now()
+			response, err := ai.TranscribeAudioWithObserver(ctx, s.transcriptionClient(), candidate, audioPath, language,
 				func(response map[string]any) {
 					if observer != nil {
 						observer(candidate, response)
 					}
 				})
+			s.trackTranscription(ctx, attribution, candidate, audioPath, time.Since(started), err)
+			return response, err
 		})
 	if failure != nil {
 		return nil, failure
@@ -358,6 +371,65 @@ func (s *Server) transcribeAudioObserved(ctx context.Context, provider ai.Provid
 		return nil, &ai.PlainError{Message: "轉錄服務沒有回傳任何結果。"}
 	}
 	return decoded, nil
+}
+
+// trackTranscription records one transcription attempt without charging the
+// question quota. A nil attribution (the synchronous preview route) or a
+// missing usage service records nothing.
+func (s *Server) trackTranscription(ctx context.Context, attribution *usage.Context, candidate ai.Provider,
+	audioPath string, elapsed time.Duration, failure error) {
+	if s.usage == nil || attribution == nil {
+		return
+	}
+	attributed := usageProvider(candidate)
+	event := usage.TrackEvent{
+		Owner:       attribution.Owner,
+		Operation:   "transcribe",
+		Kind:        "transcription",
+		ServiceID:   attributed.ServiceIDFor("transcription"),
+		ServiceName: attributed.ServiceNameFor("transcription"),
+		Model:       candidate.Model,
+		VideoID:     attribution.VideoID,
+		JobID:       attribution.JobID,
+		RequestID:   attribution.RequestID,
+		SegmentRef:  clipSegmentRef(audioPath),
+		DurationMS:  elapsed.Milliseconds(),
+		Status:      usage.StatusSuccess,
+		ErrorSource: "ai",
+	}
+	if failure != nil {
+		event.Status = usage.StatusError
+		event.ErrorCode = "transcription_failed"
+		event.ErrorMessage = usage.SafeError(failure)
+		var httpFailure usage.HTTPFailure
+		if errors.As(failure, &httpFailure) && httpFailure.HTTPStatus() > 0 {
+			status := httpFailure.HTTPStatus()
+			event.UpstreamStatus = &status
+		}
+	}
+	trackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	s.usage.TrackQuiet(trackCtx, event)
+}
+
+// clipSegmentRef names the clip a transcription attempt belongs to, from
+// the clip file name the pipeline extracts to ("clip-3.wav" → "clip:3").
+// Any other path shape simply has no segment reference.
+func clipSegmentRef(audioPath string) string {
+	base := filepath.Base(audioPath)
+	if !strings.HasPrefix(base, "clip-") || !strings.HasSuffix(base, ".wav") {
+		return ""
+	}
+	index := strings.TrimSuffix(strings.TrimPrefix(base, "clip-"), ".wav")
+	if index == "" {
+		return ""
+	}
+	for _, character := range index {
+		if character < '0' || character > '9' {
+			return ""
+		}
+	}
+	return "clip:" + index
 }
 
 func (s *Server) recordModelResponse(ctx context.Context, attribution *usage.Context, provider ai.Provider, response any) {

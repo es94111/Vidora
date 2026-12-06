@@ -106,12 +106,22 @@ func (s *Service) reserve(ctx context.Context, c *Context, provider Provider, ki
 	if operation == "" {
 		operation = kind
 	}
+	// The logical action this attempt belongs to: the client's own id when
+	// it supplied one, else the share fingerprint, else the job — so retries
+	// and failovers group under one request in the admin log.
+	requestRef := c.RequestID
+	if requestRef == "" {
+		requestRef = c.RequestHash
+	}
+	if requestRef == "" {
+		requestRef = c.JobID
+	}
 	if _, err := tx.ExecContext(ctx,
 		"INSERT INTO ai_usage(id, owner, service_id, service_name, kind, model, operation, "+
-			"video_id, job_id, status, error, created_at, activity_actor, activity_share_id, activity_viewer_type) "+
-			"VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+			"video_id, job_id, status, error, created_at, activity_actor, activity_share_id, activity_viewer_type, request_id) "+
+			"VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
 		usageID, billed, provider.ServiceIDFor(kind), provider.ServiceNameFor(kind), kind, provider.Model,
-		operation, c.VideoID, c.JobID, status, message, now, actor, c.ShareID, viewer); err != nil {
+		operation, c.VideoID, c.JobID, status, message, now, actor, c.ShareID, viewer, requestRef); err != nil {
 		return "", err
 	}
 	if c.AskActivityID != "" {
@@ -294,7 +304,14 @@ func (s *Service) call(ctx context.Context, c *Context, provider Provider, kind 
 	started := time.Now()
 	defer func() {
 		// A panic skips token capture but must not leave the row running.
-		s.settle(ctx, c, provider, kind, usageID, tracker, time.Since(started), failure)
+		// The settle runs on a detached, bounded context: when the browser
+		// disconnects mid-answer the request context is already cancelled,
+		// and settling with it would strand the row in "running" until the
+		// stale-row repair — the outcome is known either way, so it is
+		// written regardless.
+		settleCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settleTimeout)
+		defer cancel()
+		s.settle(settleCtx, c, provider, kind, usageID, tracker, time.Since(started), failure)
 	}()
 	result, failure = callback()
 	// Some providers charge for a decoded response even if they refuse to
@@ -309,6 +326,11 @@ func (s *Service) call(ctx context.Context, c *Context, provider Provider, kind 
 // a live request on another process, so only long-running rows are declared
 // dead.
 const staleUsageAge = time.Hour
+
+// settleTimeout bounds the detached settle context in call: long enough for
+// the cost ledger plus the row update on a loaded database, short enough
+// that a wedged database cannot hold the request goroutine.
+const settleTimeout = 10 * time.Second
 
 // RepairStale closes usage rows a crash left "running" for ever. settle can no
 // longer finish them after the process died mid-request. Safe to run at

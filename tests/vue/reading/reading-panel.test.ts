@@ -223,6 +223,7 @@ describe("reading with a cloud voice", () => {
       expect(fetch.mock.calls[1][0]).toBe("/api/videos/A/reading/speech");
       expect(JSON.parse(String(fetch.mock.calls[1][1].body))).toEqual({
         provider: "elevenlabs", voice: "GeorgeID", kind: "intro_zh", revision: "demo-revision", part: 0,
+        request_id: expect.any(String),
       });
       audio.ended = true;
       audio.onended?.();
@@ -286,6 +287,7 @@ describe("reading with a cloud voice", () => {
       const speechCall = fetch.mock.calls.find(([path]) => path.endsWith("/reading/speech"));
       expect(JSON.parse(String(speechCall?.[1].body))).toEqual({
         provider: "elevenlabs", voice: "SharedVoice42", kind: "intro_zh", revision: "demo-revision", part: 0,
+        request_id: expect.any(String),
       });
       // An invalid code falls back to the dropdown selection with a note.
       // (The field is disabled while speech is active, so stop first.)

@@ -130,8 +130,8 @@ func TestPostgresInPlaceUpgradeFromV59(t *testing.T) {
 	if err != nil {
 		t.Fatalf("in-place upgrade from v59 must not refuse: %v", err)
 	}
-	if !slices.Equal(applied, []int{60, 61, 62, 63, 64}) {
-		t.Fatalf("applied %v, want exactly [60 61 62 63 64]", applied)
+	if !slices.Equal(applied, []int{60, 61, 62, 63, 64, 65}) {
+		t.Fatalf("applied %v, want exactly [60 61 62 63 64 65]", applied)
 	}
 	var name string
 	if err := handle.QueryRowContext(ctx,
@@ -329,8 +329,8 @@ func TestPostgresInPlaceUpgradeFromV60(t *testing.T) {
 	if err != nil {
 		t.Fatalf("in-place upgrade from v60 must not refuse: %v", err)
 	}
-	if !slices.Equal(applied, []int{61, 62, 63, 64}) {
-		t.Fatalf("applied %v, want exactly [61 62 63 64]", applied)
+	if !slices.Equal(applied, []int{61, 62, 63, 64, 65}) {
+		t.Fatalf("applied %v, want exactly [61 62 63 64 65]", applied)
 	}
 	if _, err := handle.ExecContext(ctx,
 		"INSERT INTO tunnel_settings(id, payload, updated_at) VALUES (1, '{}', 'now')"); err != nil {
@@ -409,8 +409,8 @@ func TestPostgresReadingTTSGeminiProviderUpgradeFromV63(t *testing.T) {
 	if err != nil {
 		t.Fatalf("in-place upgrade from v63 must not refuse: %v", err)
 	}
-	if !slices.Equal(applied, []int{64}) {
-		t.Fatalf("applied %v, want exactly [64]", applied)
+	if !slices.Equal(applied, []int{64, 65}) {
+		t.Fatalf("applied %v, want exactly [64 65]", applied)
 	}
 	if _, err := handle.ExecContext(ctx,
 		"INSERT INTO reading_tts_keys(provider, ciphertext, fingerprint) VALUES ('gemini', 'ciphertext', 'fingerprint')"); err != nil {
@@ -423,6 +423,70 @@ func TestPostgresReadingTTSGeminiProviderUpgradeFromV63(t *testing.T) {
 	if _, err := handle.ExecContext(ctx,
 		"INSERT INTO reading_tts_keys(provider, ciphertext, fingerprint) VALUES ('unknown', 'ciphertext', 'fingerprint')"); err == nil {
 		t.Fatal("reading_tts_keys must still reject an unknown provider")
+	}
+	if again, err := Apply(ctx, handle); err != nil || len(again) != 0 {
+		t.Fatalf("second apply = %v (%v), want nothing", again, err)
+	}
+}
+
+// TestPostgresAIUsageTrackingFieldsUpgradeFromV64 mirrors the SQLite
+// upgrade: v65 adds the ai_usage tracking columns with empty/NULL defaults
+// on PostgreSQL as well.
+func TestPostgresAIUsageTrackingFieldsUpgradeFromV64(t *testing.T) {
+	ctx := context.Background()
+	handle, err := db.OpenPostgres(ctx, testpg.URL(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer handle.Close()
+
+	manifest, err := loadPostgresManifest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	released := *manifest
+	released.LatestVersion = 64
+	released.Steps = manifest.Steps[:64]
+	for {
+		applied, err := applyNextPostgresSteps(ctx, handle, &released)
+		if err != nil {
+			t.Fatalf("build v64 database: %v", err)
+		}
+		if len(applied) == 0 {
+			break
+		}
+	}
+	if current, err := CurrentVersion(ctx, handle); err != nil || current != 64 {
+		t.Fatalf("built version = %d (%v), want 64", current, err)
+	}
+	if _, err := handle.ExecContext(ctx,
+		"INSERT INTO ai_usage(id, owner, kind, model, status, created_at) "+
+			"VALUES ('usage-1', 'owner@example.test', 'chat', 'model-1', 'success', '2026-01-01T00:00:00+00:00')"); err != nil {
+		t.Fatalf("seed v64 usage row: %v", err)
+	}
+
+	applied, err := Apply(ctx, handle)
+	if err != nil {
+		t.Fatalf("in-place upgrade from v64 must not refuse: %v", err)
+	}
+	if !slices.Equal(applied, []int{65}) {
+		t.Fatalf("applied %v, want exactly [65]", applied)
+	}
+	var requestID string
+	var upstreamStatus sql.NullInt64
+	if err := handle.QueryRowContext(ctx,
+		"SELECT request_id, upstream_status FROM ai_usage WHERE id = 'usage-1'").Scan(&requestID, &upstreamStatus); err != nil {
+		t.Fatalf("read upgraded row: %v", err)
+	}
+	if requestID != "" || upstreamStatus.Valid {
+		t.Fatalf("old row defaults = %q %v, want empty string and NULL", requestID, upstreamStatus)
+	}
+	if _, err := handle.ExecContext(ctx,
+		"INSERT INTO ai_usage(id, owner, kind, model, status, created_at, request_id, provider_request_id, "+
+			"upstream_status, error_code, reported_chars, estimated_chars) VALUES "+
+			"('usage-2', 'owner@example.test', 'tts', 'eleven_multilingual_v2', 'error', '2026-01-02T00:00:00+00:00', "+
+			"'req-1', 'provider-req-1', 404, 'voice_unavailable', 120, 118)"); err != nil {
+		t.Fatalf("tracked row must be storable after the upgrade: %v", err)
 	}
 	if again, err := Apply(ctx, handle); err != nil || len(again) != 0 {
 		t.Fatalf("second apply = %v (%v), want nothing", again, err)

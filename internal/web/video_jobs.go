@@ -22,6 +22,7 @@ import (
 	"github.com/es94111/vidora/internal/media"
 	"github.com/es94111/vidora/internal/speech"
 	"github.com/es94111/vidora/internal/store"
+	"github.com/es94111/vidora/internal/usage"
 )
 
 // Synchronous per-video work: transcription, translation, re-fetching the source
@@ -235,7 +236,8 @@ func (s *Server) apiTranscribeVideo(w http.ResponseWriter, r *http.Request, vide
 		s.writeError(w, http.StatusBadGateway, err.Error())
 		return
 	}
-	segments, detected, err := s.transcribeMedia(ctx, provider, mediaPath, numberOf(video["duration_ms"]),
+	attribution, _ := usage.NewContext(owner, "transcribe", videoID, "", "", "", false)
+	segments, detected, err := s.transcribeMedia(ctx, attribution, provider, mediaPath, numberOf(video["duration_ms"]),
 		dir, request, nil)
 	if err != nil {
 		s.writeError(w, http.StatusBadGateway, err.Error())
@@ -346,7 +348,7 @@ func (s *Server) releaseSyncTranscription(position int64) {
 
 // transcribeMedia runs the clip pipeline over one downloaded file. The progress
 // hook is optional so the synchronous route can reuse the job's transcription.
-func (s *Server) transcribeMedia(ctx context.Context, provider ai.Provider, mediaPath string,
+func (s *Server) transcribeMedia(ctx context.Context, attribution *usage.Context, provider ai.Provider, mediaPath string,
 	durationMS int64, dir string, request store.ResolvedSelection,
 	onProgress func(done, total int)) ([]map[string]any, string, error) {
 	retryCount, retryDelay := s.transcriptionRetrySettings()
@@ -365,7 +367,7 @@ func (s *Server) transcribeMedia(ctx context.Context, provider ai.Provider, medi
 			return path, nil
 		},
 		Transcribe: func(path, language string) (any, error) {
-			return s.transcribeAudio(ctx, provider, path, language)
+			return s.transcribeAudioTracked(ctx, attribution, provider, path, language, nil)
 		},
 		Getenv: s.getenv,
 	}, speech.TranscribeOptions{

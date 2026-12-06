@@ -70,9 +70,9 @@ func TestGeminiSpeechSynthesisAndCatalog(t *testing.T) {
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(geminiAnswer(pcm)))}, nil
 	})
 	for _, selection := range []string{"", "Puck"} {
-		data, err := client.Synthesize(ctx, Gemini, selection, "你好！")
-		if err != nil || string(data) != "ID3-gemini" {
-			t.Fatalf("synthesize %q: %q, %v", selection, data, err)
+		result, err := client.Synthesize(ctx, Gemini, selection, "你好！")
+		if err != nil || string(result.Audio) != "ID3-gemini" {
+			t.Fatalf("synthesize %q: %v, %v", selection, result, err)
 		}
 	}
 	if !reflect.DeepEqual(requested, []string{"Kore", "Puck"}) {
@@ -116,9 +116,9 @@ func TestGeminiSpeechFailures(t *testing.T) {
 			client.http.Transport = roundTripFunc(func(*http.Request) (*http.Response, error) {
 				return &http.Response{StatusCode: tc.status, Body: io.NopCloser(strings.NewReader(tc.body))}, nil
 			})
-			audio, err := client.Synthesize(ctx, Gemini, "", "你好")
-			if !errors.Is(err, tc.want) || len(audio) != 0 {
-				t.Fatalf("audio %q, error %v, want %v", audio, err, tc.want)
+			result, err := client.Synthesize(ctx, Gemini, "", "你好")
+			if !errors.Is(err, tc.want) || result != nil {
+				t.Fatalf("result %v, error %v, want %v", result, err, tc.want)
 			}
 		})
 	}
@@ -143,9 +143,9 @@ func TestElevenLabsCustomVoiceSkipsCatalog(t *testing.T) {
 			return nil, nil
 		}
 	})
-	data, err := client.Synthesize(ctx, ElevenLabs, "SharedVoice42", "你好")
-	if err != nil || string(data) != "ID3-custom" {
-		t.Fatalf("custom voice synthesis: %q, %v", data, err)
+	result, err := client.Synthesize(ctx, ElevenLabs, "SharedVoice42", "你好")
+	if err != nil || string(result.Audio) != "ID3-custom" {
+		t.Fatalf("custom voice synthesis: %v, %v", result, err)
 	}
 	if catalogs != 0 || speeches != 1 {
 		t.Fatalf("a custom voice ID must not consult the catalog: catalogs %d, speeches %d", catalogs, speeches)

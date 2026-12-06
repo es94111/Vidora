@@ -48,7 +48,7 @@ func buildAtVersion(t *testing.T, version int) *sql.DB {
 
 // TestInPlaceUpgradeFromPythonCeiling covers the upgrade path a long-lived
 // deployment takes: v1.45.0 leaves the database at v43, and every later step
-// (44..64, all hand-written and flagged InPlace) must apply in place and
+// (44..65, all hand-written and flagged InPlace) must apply in place and
 // reproduce the fresh-build schema exactly.
 func TestInPlaceUpgradeFromPythonCeiling(t *testing.T) {
 	ctx := context.Background()
@@ -67,13 +67,13 @@ func TestInPlaceUpgradeFromPythonCeiling(t *testing.T) {
 	if err != nil {
 		t.Fatalf("in-place upgrade must apply the hand-written steps: %v", err)
 	}
-	want := []int{44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64}
+	want := []int{44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65}
 	if !slices.Equal(applied, want) {
 		t.Fatalf("applied %v, want %v", applied, want)
 	}
 	version, err = CurrentVersion(ctx, handle)
-	if err != nil || version != 64 {
-		t.Fatalf("upgraded version = %d (%v), want 64", version, err)
+	if err != nil || version != 65 {
+		t.Fatalf("upgraded version = %d (%v), want 65", version, err)
 	}
 
 	upgraded, err := SchemaFingerprint(ctx, handle)
@@ -112,8 +112,8 @@ func TestPushDevicesUpgradeFromV55(t *testing.T) {
 	if err != nil {
 		t.Fatalf("upgrade v55: %v", err)
 	}
-	if !slices.Equal(applied, []int{56, 57, 58, 59, 60, 61, 62, 63, 64}) {
-		t.Fatalf("applied %v, want exactly [56 57 58 59 60 61 62 63 64]", applied)
+	if !slices.Equal(applied, []int{56, 57, 58, 59, 60, 61, 62, 63, 64, 65}) {
+		t.Fatalf("applied %v, want exactly [56 57 58 59 60 61 62 63 64 65]", applied)
 	}
 	var kept int
 	if err := handle.QueryRowContext(ctx, "SELECT COUNT(*) FROM caption_defaults").Scan(&kept); err != nil || kept != 1 {
@@ -152,8 +152,8 @@ func TestMediaWebPlayableUpgradeFromV56(t *testing.T) {
 	if err != nil {
 		t.Fatalf("upgrade v56: %v", err)
 	}
-	if !slices.Equal(applied, []int{57, 58, 59, 60, 61, 62, 63, 64}) {
-		t.Fatalf("applied %v, want exactly [57 58 59 60 61 62 63 64]", applied)
+	if !slices.Equal(applied, []int{57, 58, 59, 60, 61, 62, 63, 64, 65}) {
+		t.Fatalf("applied %v, want exactly [57 58 59 60 61 62 63 64 65]", applied)
 	}
 	var title, key string
 	var playable int
@@ -179,8 +179,8 @@ func TestAskPromptLearningUpgradeFromV57(t *testing.T) {
 		t.Fatal(err)
 	}
 	applied, err := Apply(ctx, handle)
-	if err != nil || !slices.Equal(applied, []int{58, 59, 60, 61, 62, 63, 64}) {
-		t.Fatalf("upgrade v57 = %v (%v), want [58 59 60 61 62 63 64]", applied, err)
+	if err != nil || !slices.Equal(applied, []int{58, 59, 60, 61, 62, 63, 64, 65}) {
+		t.Fatalf("upgrade v57 = %v (%v), want [58 59 60 61 62 63 64 65]", applied, err)
 	}
 	active, err := New(handle).AskPromptActive(ctx)
 	if err != nil || active.Revision != 0 || active.ID != "" || active.Guidance != "" {
@@ -214,8 +214,8 @@ func TestMediaStageQueuesUpgradeFromV58(t *testing.T) {
 		t.Fatal(err)
 	}
 	applied, err := Apply(ctx, handle)
-	if err != nil || !slices.Equal(applied, []int{59, 60, 61, 62, 63, 64}) {
-		t.Fatalf("upgrade v58 = %v (%v), want [59 60 61 62 63 64]", applied, err)
+	if err != nil || !slices.Equal(applied, []int{59, 60, 61, 62, 63, 64, 65}) {
+		t.Fatalf("upgrade v58 = %v (%v), want [59 60 61 62 63 64 65]", applied, err)
 	}
 	records := New(handle)
 	for range 2 {
@@ -255,8 +255,8 @@ func TestCloudflareTunnelUpgradeFromV60(t *testing.T) {
 	if err != nil {
 		t.Fatalf("upgrade v60: %v", err)
 	}
-	if !slices.Equal(applied, []int{61, 62, 63, 64}) {
-		t.Fatalf("applied %v, want exactly [61 62 63 64]", applied)
+	if !slices.Equal(applied, []int{61, 62, 63, 64, 65}) {
+		t.Fatalf("applied %v, want exactly [61 62 63 64 65]", applied)
 	}
 	if _, err := handle.ExecContext(ctx,
 		"INSERT INTO tunnel_settings(id, payload, updated_at) VALUES (1, '{}', 'now')"); err != nil {
@@ -293,8 +293,8 @@ func TestReadingTTSGeminiProviderUpgradeFromV63(t *testing.T) {
 	if err != nil {
 		t.Fatalf("upgrade v63: %v", err)
 	}
-	if !slices.Equal(applied, []int{64}) {
-		t.Fatalf("applied %v, want exactly [64]", applied)
+	if !slices.Equal(applied, []int{64, 65}) {
+		t.Fatalf("applied %v, want exactly [64 65]", applied)
 	}
 	var ciphertext string
 	if err := handle.QueryRowContext(ctx,
@@ -308,6 +308,63 @@ func TestReadingTTSGeminiProviderUpgradeFromV63(t *testing.T) {
 	if _, err := handle.ExecContext(ctx,
 		"INSERT INTO reading_tts_keys(provider, ciphertext, fingerprint) VALUES ('unknown', 'ciphertext', 'fingerprint')"); err == nil {
 		t.Fatal("reading_tts_keys must still reject an unknown provider")
+	}
+	again, err := Apply(ctx, handle)
+	if err != nil || len(again) != 0 {
+		t.Fatalf("second apply = %v (%v), want nothing", again, err)
+	}
+}
+
+// TestAIUsageTrackingFieldsUpgradeFromV64 is the upgrade a deployment with
+// existing AI usage rows takes: v65 adds the tracking columns (request and
+// provider request ids, upstream status, error code, character counts) with
+// empty/NULL defaults, so old rows stay readable and new rows can carry the
+// fields.
+func TestAIUsageTrackingFieldsUpgradeFromV64(t *testing.T) {
+	ctx := context.Background()
+	handle := buildAtVersion(t, 64)
+	if _, err := handle.ExecContext(ctx,
+		"INSERT INTO ai_usage(id, owner, kind, model, status, created_at) "+
+			"VALUES ('usage-1', 'owner@example.test', 'chat', 'model-1', 'success', '2026-01-01T00:00:00+00:00')"); err != nil {
+		t.Fatalf("seed v64 usage row: %v", err)
+	}
+	if _, err := handle.ExecContext(ctx,
+		"INSERT INTO ai_usage(id, owner, kind, model, status, created_at, request_id) "+
+			"VALUES ('usage-x', 'owner@example.test', 'chat', 'model-1', 'success', '2026-01-01T00:00:00+00:00', 'req')"); err == nil {
+		t.Fatal("v64 schema must not have the request_id column yet")
+	}
+
+	applied, err := Apply(ctx, handle)
+	if err != nil {
+		t.Fatalf("upgrade v64: %v", err)
+	}
+	if !slices.Equal(applied, []int{65}) {
+		t.Fatalf("applied %v, want exactly [65]", applied)
+	}
+	var requestID, providerRequestID, errorCode string
+	var upstreamStatus, reportedChars, estimatedChars sql.NullInt64
+	if err := handle.QueryRowContext(ctx,
+		"SELECT request_id, provider_request_id, upstream_status, error_code, reported_chars, estimated_chars "+
+			"FROM ai_usage WHERE id = 'usage-1'").Scan(
+		&requestID, &providerRequestID, &upstreamStatus, &errorCode, &reportedChars, &estimatedChars); err != nil {
+		t.Fatalf("read upgraded row: %v", err)
+	}
+	if requestID != "" || providerRequestID != "" || errorCode != "" ||
+		upstreamStatus.Valid || reportedChars.Valid || estimatedChars.Valid {
+		t.Fatalf("old row defaults = %q %q %v %q %v %v, want empty strings and NULLs",
+			requestID, providerRequestID, upstreamStatus, errorCode, reportedChars, estimatedChars)
+	}
+	if _, err := handle.ExecContext(ctx,
+		"INSERT INTO ai_usage(id, owner, kind, model, status, created_at, request_id, provider_request_id, "+
+			"upstream_status, error_code, reported_chars, estimated_chars) VALUES "+
+			"('usage-2', 'owner@example.test', 'tts', 'eleven_multilingual_v2', 'error', '2026-01-02T00:00:00+00:00', "+
+			"'req-1', 'provider-req-1', 404, 'voice_unavailable', 120, 118)"); err != nil {
+		t.Fatalf("tracked row must be storable after the upgrade: %v", err)
+	}
+	var found int
+	if err := handle.QueryRowContext(ctx,
+		"SELECT COUNT(*) FROM ai_usage WHERE request_id = 'req-1'").Scan(&found); err != nil || found != 1 {
+		t.Fatalf("request lookup = %d (%v), want 1", found, err)
 	}
 	again, err := Apply(ctx, handle)
 	if err != nil || len(again) != 0 {

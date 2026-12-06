@@ -300,6 +300,14 @@ export interface AdminUsageRow {
   jobId: string | null;
   error: string | null;
   question: string | null;
+  /** Issue #248 tracking fields; unknown values stay null, never 0. */
+  requestId: string | null;
+  providerRequestId: string | null;
+  upstreamStatus: number | null;
+  errorCode: string | null;
+  reportedChars: number | null;
+  estimatedChars: number | null;
+  segmentRef: string | null;
 }
 
 export function decodeUsageRow(value: unknown): AdminUsageRow | null {
@@ -322,6 +330,13 @@ export function decodeUsageRow(value: unknown): AdminUsageRow | null {
     jobId: optStr(value.job_id),
     error: optStr(value.error),
     question: optStr(value.question),
+    requestId: optStr(value.request_id),
+    providerRequestId: optStr(value.provider_request_id),
+    upstreamStatus: int(value.upstream_status),
+    errorCode: optStr(value.error_code),
+    reportedChars: int(value.reported_chars),
+    estimatedChars: int(value.estimated_chars),
+    segmentRef: optStr(value.segment_ref),
   };
 }
 

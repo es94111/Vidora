@@ -1,6 +1,6 @@
 {
  "generated_by": "vidora/migrations.py (frozen at v1.46.0)",
- "latest_version": 64,
+ "latest_version": 65,
  "placeholders": {
   "now": "{{now}}",
   "uuid": "{{uuid}}"
@@ -1838,6 +1838,45 @@
     },
     {
      "sql": "DROP TABLE reading_tts_keys_gemini_backup",
+     "params": []
+    }
+   ]
+  },
+  {
+   "version": 65,
+   "name": "ai_usage_tracking_fields",
+   "in_place": true,
+   "statements": [
+    {
+     "sql": "ALTER TABLE ai_usage ADD COLUMN request_id TEXT NOT NULL DEFAULT ''",
+     "params": []
+    },
+    {
+     "sql": "ALTER TABLE ai_usage ADD COLUMN provider_request_id TEXT NOT NULL DEFAULT ''",
+     "params": []
+    },
+    {
+     "sql": "ALTER TABLE ai_usage ADD COLUMN upstream_status INTEGER",
+     "params": []
+    },
+    {
+     "sql": "ALTER TABLE ai_usage ADD COLUMN error_code TEXT NOT NULL DEFAULT ''",
+     "params": []
+    },
+    {
+     "sql": "ALTER TABLE ai_usage ADD COLUMN reported_chars INTEGER",
+     "params": []
+    },
+    {
+     "sql": "ALTER TABLE ai_usage ADD COLUMN estimated_chars INTEGER",
+     "params": []
+    },
+    {
+     "sql": "ALTER TABLE ai_usage ADD COLUMN segment_ref TEXT NOT NULL DEFAULT ''",
+     "params": []
+    },
+    {
+     "sql": "CREATE INDEX IF NOT EXISTS idx_ai_usage_request_time ON ai_usage(request_id, created_at)",
      "params": []
     }
    ]
