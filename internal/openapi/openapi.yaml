@@ -4895,6 +4895,7 @@ paths:
         "416":
           description: 範圍不正確
           headers:
+            Cache-Control: { $ref: "#/components/headers/SavedReadingCacheControl" }
             Accept-Ranges:
               description: 支援位元組範圍。
               schema: { type: string, const: bytes }
@@ -7135,6 +7136,7 @@ components:
     SavedReadingInvalidRange:
       description: 朗讀音檔的範圍格式不正確或超出長度。
       headers:
+        Cache-Control: { $ref: "#/components/headers/SavedReadingCacheControl" }
         Accept-Ranges:
           description: 支援位元組範圍。
           schema: { type: string, const: bytes }
