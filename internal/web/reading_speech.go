@@ -114,6 +114,7 @@ func (s *Server) apiReadingSpeech(w http.ResponseWriter, r *http.Request, videoI
 		s.writeError(w, http.StatusBadRequest, "請求識別碼格式不正確。")
 		return
 	}
+	clientPlaybackID := requestID
 	if requestID == "" {
 		requestID = store.NewUUID()
 	}
@@ -143,7 +144,7 @@ func (s *Server) apiReadingSpeech(w http.ResponseWriter, r *http.Request, videoI
 		return
 	}
 	if s.mediaStorage() != nil {
-		s.serveLegacySavedSpeech(w, r, key, revision, provider, voice, requestID, len(parts), int(part))
+		s.serveLegacySavedSpeech(w, r, key, revision, provider, voice, requestID, clientPlaybackID, len(parts), int(part))
 		return
 	}
 	if provider == readingvoice.ElevenLabs && voice == "" {

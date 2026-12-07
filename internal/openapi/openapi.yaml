@@ -4790,7 +4790,7 @@ paths:
         - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
         - { name: generationId, in: path, required: true, schema: { type: string }, description: 朗讀版本 ID。 }
         - { name: part, in: path, required: true, schema: { type: integer, minimum: 0 }, description: 從零開始的分段索引。 }
-        - { name: Range, in: header, required: false, schema: { type: string }, description: HTTP 位元組範圍。 }
+        - { name: Range, in: header, required: false, schema: { type: string }, description: 單一 HTTP 位元組範圍，不接受多段範圍。 }
         - { name: X-Reading-Request-Id, in: header, required: false, schema: { $ref: "#/components/schemas/SavedReadingRequestID" }, description: 本次播放的請求識別碼。 }
       responses:
         "200":

@@ -1,7 +1,6 @@
 package web
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -10,9 +9,9 @@ import (
 	"os"
 	"slices"
 	"strconv"
-	"time"
 
 	"github.com/es94111/vidora/internal/admin"
+	"github.com/es94111/vidora/internal/media"
 	"github.com/es94111/vidora/internal/readingvoice"
 	"github.com/es94111/vidora/internal/store"
 	"github.com/es94111/vidora/internal/usage"
@@ -181,20 +180,10 @@ func viewSavedSpeech(g *store.ReadingSpeechGeneration, matches bool) *savedSpeec
 	case g.Ready > 0:
 		status = "partial"
 	}
-	attempt := g.ProblemAttempt
-	if attempt != "" && g.Problem == readingvoice.CodeStorageFailed {
-		attempt = speechEventID("storage", attempt)
-	}
-	if g.Problem == readingvoice.CodeUnavailable && attempt != "" {
-		attempt = speechEventID("availability", attempt)
-	}
-	if g.Problem == "saved_audio_damaged" || g.Problem == "reading_changed" {
-		attempt = ""
-	}
 	return &savedSpeechView{ID: g.ID, Status: status, Revision: g.Revision, Provider: g.Provider, Model: g.Model,
-		Voice: g.Voice, VoiceLabel: g.VoiceLabel, CreatedAt: g.CreatedAt, CompletedAt: g.CompletedAt, Current: matches,
+		Voice: g.Voice, VoiceLabel: g.VoiceLabel, CreatedAt: g.CreatedAt, CompletedAt: g.CompletedAt, Current: matches && g.State != store.ReadingSpeechStale,
 		Ready: g.Ready, Total: g.Total, FirstReady: g.FirstReady, Problem: g.Problem,
-		EventCode: admin.EventCode(attempt), NeedsNew: g.NeedsNewAttempt}
+		EventCode: admin.EventCode(g.ProblemEventID), NeedsNew: g.NeedsNewAttempt}
 }
 
 func (s *Server) readSavedSpeechPayload(w http.ResponseWriter, r *http.Request) (map[string]any, bool) {
@@ -330,6 +319,8 @@ func errOrSpeechChanged(err error) error {
 func (s *Server) savedSpeechAPIError(w http.ResponseWriter, err error) {
 	var failure *readingvoice.Failure
 	switch {
+	case errors.Is(err, store.ErrReadingSpeechConfirm):
+		s.writeError(w, http.StatusConflict, "已有朗讀音檔，請先確認是否重新生成並增加語音用量。")
 	case errors.Is(err, store.ErrReadingSpeechChanged):
 		s.writeError(w, http.StatusConflict, "朗讀版本或閱讀設定已變更，請重新開啟閱讀後再試。")
 	case errors.As(err, &failure):
@@ -367,10 +358,31 @@ func (s *Server) streamSavedSpeech(w http.ResponseWriter, r *http.Request, g *st
 	case err != nil:
 		s.writeError(w, http.StatusServiceUnavailable, "目前無法讀取已存朗讀音檔。")
 	default:
-		requestID := r.Header.Get("X-Reading-Request-Id")
-		record := s.trackSavedSpeechHit(g, requestID, index)
-		writeReadingAudioHeaders(w, g.Provider, g.Voice, g.Total, record)
-		http.ServeContent(w, r, "reading.mp3", time.Time{}, bytes.NewReader(data))
+		s.writeSavedSpeechRange(w, r, g, index, data)
+	}
+}
+
+func (s *Server) writeSavedSpeechRange(w http.ResponseWriter, r *http.Request, g *store.ReadingSpeechGeneration, index int, data []byte) {
+	size := int64(len(data))
+	w.Header().Set("Accept-Ranges", "bytes")
+	part, ok := media.ParseRange(r.Header.Get("Range"), size)
+	if !ok {
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", size))
+		s.writeError(w, http.StatusRequestedRangeNotSatisfiable, "朗讀音檔範圍不正確。")
+		return
+	}
+	var recordID string
+	if r.Method != http.MethodHead {
+		recordID = s.trackSavedSpeechHit(g, r.Header.Get("X-Reading-Request-Id"), index)
+	}
+	writeReadingAudioHeaders(w, g.Provider, g.Voice, g.Total, recordID)
+	w.Header().Set("Content-Length", strconv.FormatInt(part.End-part.Start+1, 10))
+	if part.Partial {
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", part.Start, part.End, size))
+		w.WriteHeader(http.StatusPartialContent)
+	}
+	if r.Method != http.MethodHead {
+		_, _ = w.Write(data[part.Start : part.End+1])
 	}
 }
 

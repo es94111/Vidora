@@ -12,7 +12,10 @@ const (
 	ReadingSpeechStale     = "stale"
 )
 
-var ErrReadingSpeechChanged = errors.New("reading speech version changed")
+var (
+	ErrReadingSpeechChanged = errors.New("reading speech version changed")
+	ErrReadingSpeechConfirm = errors.New("reading speech replacement needs confirmation")
+)
 
 type ReadingSpeechDocument struct {
 	Owner, VideoID, Kind string
@@ -33,7 +36,7 @@ type ReadingSpeechGeneration struct {
 	ReadingSpeechSettings
 	ID, RequestID, State, CreatedAt, CompletedAt string
 	Total, Ready, Working                        int
-	Problem, ProblemAttempt                      string
+	Problem, ProblemEventID                      string
 	NeedsNewAttempt, FirstReady                  bool
 }
 
@@ -48,7 +51,7 @@ const speechGenerationColumns = `g.id, g.owner, g.video_id, g.kind, g.language, 
 	(SELECT COUNT(*) FROM reading_speech_parts p WHERE p.generation_id=g.id AND p.requested=1 AND p.state IN ('waiting','working')),
 	COALESCE((SELECT p.error_code FROM reading_speech_parts p WHERE p.generation_id=g.id AND p.state='failed'
 		ORDER BY p.part LIMIT 1), ''),
-	COALESCE((SELECT p.attempt_id FROM reading_speech_parts p WHERE p.generation_id=g.id AND p.state='failed'
+	COALESCE((SELECT p.event_id FROM reading_speech_parts p WHERE p.generation_id=g.id AND p.state='failed'
 		ORDER BY p.part LIMIT 1), ''),
 	EXISTS(SELECT 1 FROM reading_speech_parts p WHERE p.generation_id=g.id AND p.part=0 AND p.state='ready'),
 	EXISTS(SELECT 1 FROM reading_speech_parts p WHERE p.generation_id=g.id AND p.state='failed' AND p.needs_new_attempt=1)`
@@ -57,7 +60,7 @@ func scanReadingSpeechGeneration(row rowScanner) (*ReadingSpeechGeneration, erro
 	g := &ReadingSpeechGeneration{}
 	err := row.Scan(&g.ID, &g.Owner, &g.VideoID, &g.Kind, &g.Language, &g.Revision,
 		&g.Provider, &g.Model, &g.Voice, &g.VoiceLabel, &g.Digest, &g.SplitterVersion, &g.FormatVersion,
-		&g.RequestID, &g.State, &g.CreatedAt, &g.CompletedAt, &g.Total, &g.Ready, &g.Working, &g.Problem, &g.ProblemAttempt, &g.FirstReady, &g.NeedsNewAttempt)
+		&g.RequestID, &g.State, &g.CreatedAt, &g.CompletedAt, &g.Total, &g.Ready, &g.Working, &g.Problem, &g.ProblemEventID, &g.FirstReady, &g.NeedsNewAttempt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -119,12 +122,14 @@ func lockReadingSpeechDocument(ctx context.Context, tx *sql.Tx, key ReadingSpeec
 }
 
 type StartReadingSpeech struct {
-	Document  ReadingSpeechDocument
-	Settings  ReadingSpeechSettings
-	RequestID string
-	Total     int
-	Part      int     // -1 requests the complete document.
-	Replace   *string // If set, the previously displayed active ID (or "").
+	Document        ReadingSpeechDocument
+	Settings        ReadingSpeechSettings
+	RequestID       string
+	Total           int
+	Part            int     // -1 requests the complete document.
+	Replace         *string // If set, the previously displayed active ID (or "").
+	PlaybackKey     string
+	RestartPlayback bool
 }
 
 func (s *Store) StartReadingSpeech(ctx context.Context, start StartReadingSpeech) (generation *ReadingSpeechGeneration, err error) {
@@ -136,13 +141,48 @@ func (s *Store) StartReadingSpeech(ctx context.Context, start StartReadingSpeech
 		if err := lockReadingSpeechDocument(ctx, tx, key); err != nil {
 			return err
 		}
+		bind := func(g *ReadingSpeechGeneration) error {
+			if start.PlaybackKey == "" {
+				return nil
+			}
+			_, err := tx.ExecContext(ctx, `INSERT INTO reading_speech_playbacks(owner,video_id,kind,playback_key,generation_id,touched_at)
+				VALUES (?,?,?,?,?,?) ON CONFLICT(owner,video_id,kind,playback_key) DO UPDATE SET
+				generation_id=excluded.generation_id,touched_at=excluded.touched_at`,
+				key.Owner, key.VideoID, key.Kind, start.PlaybackKey, g.ID, s.now().UnixMilli())
+			return err
+		}
+		if start.PlaybackKey != "" && !start.RestartPlayback {
+			pinned, err := scanReadingSpeechGeneration(tx.QueryRowContext(ctx, `SELECT `+speechGenerationColumns+`
+				FROM reading_speech_playbacks b JOIN reading_speech_generations g ON g.id=b.generation_id
+				WHERE b.owner=? AND b.video_id=? AND b.kind=? AND b.playback_key=?`,
+				key.Owner, key.VideoID, key.Kind, start.PlaybackKey))
+			if err != nil {
+				return err
+			}
+			if pinned != nil {
+				if pinned.State != ReadingSpeechActive && pinned.State != ReadingSpeechCandidate ||
+					!pinned.ReadingSpeechSettings.Matches(start.Settings) {
+					return ErrReadingSpeechChanged
+				}
+				generation = pinned
+				if _, err := tx.ExecContext(ctx, `UPDATE reading_speech_parts SET requested=1
+					WHERE generation_id=? AND part=?`, pinned.ID, start.Part); err != nil {
+					return err
+				}
+				return bind(generation)
+			}
+		}
+
 		existing, err := readingSpeechLookup(ctx, tx, key)
 		if err != nil {
 			return err
 		}
 		if start.Replace == nil && existing.Active != nil && start.Settings.Matches(existing.Active.ReadingSpeechSettings) {
 			generation = existing.Active
-			return nil
+			return bind(generation)
+		}
+		if start.Replace == nil && start.Part < 0 && existing.Active != nil {
+			return ErrReadingSpeechConfirm
 		}
 		if start.Replace != nil {
 			activeID := ""
@@ -163,7 +203,10 @@ func (s *Store) StartReadingSpeech(ctx context.Context, start StartReadingSpeech
 			// Idempotent starts can request more parts, never restart failures.
 			_, err = tx.ExecContext(ctx, `UPDATE reading_speech_parts SET requested=1
 				WHERE generation_id=? AND (? < 0 OR part=?)`, candidate.ID, start.Part, start.Part)
-			return err
+			if err != nil {
+				return err
+			}
+			return bind(generation)
 		}
 		var previouslyStarted bool
 		err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM reading_speech_generations
@@ -212,7 +255,7 @@ func (s *Store) StartReadingSpeech(ctx context.Context, start StartReadingSpeech
 				g.Working++
 			}
 		}
-		return nil
+		return bind(generation)
 	})
 	return generation, err
 }
@@ -243,7 +286,7 @@ func (s *Store) RetryReadingSpeech(ctx context.Context, generation *ReadingSpeec
 			state='waiting', requested=1, lease_token='', lease_until=0,
 			attempt_id=CASE WHEN needs_new_attempt=1 THEN '' ELSE attempt_id END,
 			request_id=CASE WHEN needs_new_attempt=1 THEN ? ELSE request_id END,
-			error_code='', needs_new_attempt=0
+			error_code='', event_id='', upstream_status=0, needs_new_attempt=0
 			WHERE generation_id=? AND state='failed' AND (needs_new_attempt=0 OR ?=1)
 			AND EXISTS (SELECT 1 FROM reading_speech_generations g WHERE g.id=generation_id AND g.state IN ('candidate','active'))`,
 			requestID, generation.ID, boolInt(confirmed))
@@ -274,4 +317,11 @@ func (s *Store) RetireReadingSpeech(ctx context.Context, executor readingSpeechE
 		WHERE owner=? AND (?='' OR video_id=?) AND (?='' OR kind=?) AND state<>'retired'`,
 		s.now().UnixMilli(), owner, videoID, videoID, kind, kind)
 	return err
+}
+
+func (s *Store) ReadingSpeechAccountBlocked(ctx context.Context, owner string) (bool, error) {
+	var blocked bool
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM admin_users
+		WHERE email=? AND (enabled=0 OR membership_role='guest'))`, owner).Scan(&blocked)
+	return blocked, err
 }

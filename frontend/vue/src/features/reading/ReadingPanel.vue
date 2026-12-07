@@ -372,7 +372,7 @@ function openOutput(mode: "embed" | "export"): void {
         <div v-if="savedPresentation.actions.length" class="reading-speech-actions">
           <button
             v-for="action in savedPresentation.actions"
-            :key="action.kind"
+            :key="action.kind + (action.version?.id ?? '')"
             type="button"
             :class="action.kind === 'play' || action.kind === 'start' ? 'small-primary' : 'outline-button'"
             :disabled="savedState.busy || (voicesLoading && action.kind !== 'play')"

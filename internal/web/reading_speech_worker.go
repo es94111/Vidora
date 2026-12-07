@@ -188,7 +188,7 @@ func (s *Server) runSavedSpeechPart(ctx context.Context, generation *store.Readi
 			if generation.State == store.ReadingSpeechCandidate {
 				_ = s.store.StaleReadingSpeech(settle, generation.ID)
 			}
-			_ = s.store.FailReadingSpeechPart(settle, work, "reading_changed", true)
+			_ = s.store.FailReadingSpeechPart(settle, work, store.ReadingSpeechProblem{Code: "reading_changed", NeedsNewAttempt: true})
 		} else {
 			_ = s.store.YieldReadingSpeechPart(settle, work)
 		}
@@ -199,20 +199,18 @@ func (s *Server) runSavedSpeechPart(ctx context.Context, generation *store.Readi
 		event := readingGenerationEvent(generation, work)
 		event.AttemptID = speechEventID("availability", work.AttemptID)
 		record := s.trackReadingSpeech(event, generation.Provider, parts[part], time.Now(), nil, failure)
-		_ = s.store.FailReadingSpeechPart(settle, work, failure.Code, false)
+		_ = s.store.FailReadingSpeechPart(settle, work, store.ReadingSpeechProblem{Code: failure.Code, EventID: record})
 		return record, failure
 	}
 	return s.generateReadingSpeechPart(settle, generation, work, parts[part])
 }
 
 func (s *Server) verifyReadingSpeechInput(ctx context.Context, g *store.ReadingSpeechGeneration) ([]string, error) {
-	var disabled bool
-	err := s.store.DB().QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM admin_users WHERE email=? AND (enabled=0 OR membership_role='guest'))",
-		g.Owner).Scan(&disabled)
+	blocked, err := s.store.ReadingSpeechAccountBlocked(ctx, g.Owner)
 	if err != nil {
 		return nil, err
 	}
-	if disabled && access.Role(g.Owner) == "" {
+	if blocked && access.Role(g.Owner) == "" {
 		return nil, store.ErrNotFound
 	}
 	revision, parts, err := s.readSpeechDocument(ctx, g.ReadingSpeechDocument)

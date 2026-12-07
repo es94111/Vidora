@@ -91,8 +91,8 @@ export function savedSpeechPresentation(state: SavedSpeechState) {
   if (active?.first_part_ready && active.ready_parts === active.total_parts) {
     actions.push({ kind: "play", label: active.current && !currentCandidate ? "播放已存語音" : "播放上一版", version: active });
   }
-  if (currentCandidate?.first_part_ready && !active?.first_part_ready) {
-    actions.push({ kind: "play", label: "播放已完成段落", version: currentCandidate });
+  if (currentCandidate?.first_part_ready) {
+    actions.push({ kind: "play", label: active ? "播放新版已完成段落" : "播放已完成段落", version: currentCandidate });
   }
   const unfinished = currentCandidate || (active?.current && active.ready_parts < active.total_parts ? active : null);
   if (unfinished && ["partial", "failed", "needs_repair"].includes(unfinished.status)) {

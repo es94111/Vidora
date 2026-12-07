@@ -22,6 +22,7 @@ import (
 	"github.com/es94111/vidora/internal/media"
 	"github.com/es94111/vidora/internal/readingvoice"
 	"github.com/es94111/vidora/internal/store"
+	"github.com/es94111/vidora/internal/testsupport"
 )
 
 type savedSpeechProvider struct {
@@ -29,6 +30,7 @@ type savedSpeechProvider struct {
 	calls      atomic.Int32
 	configured atomic.Bool
 	model      string
+	audio      []byte
 	onCall     func(int32) error
 }
 
@@ -54,7 +56,11 @@ func (p *savedSpeechProvider) Synthesize(_ context.Context, _, voice, _ string) 
 		}
 	}
 	cost := int64(44)
-	return &readingvoice.Result{Audio: []byte(fmt.Sprintf("ID3-segment-%d", count)), Voice: voice,
+	audio := p.audio
+	if audio == nil {
+		audio = testsupport.ReadingMP3()
+	}
+	return &readingvoice.Result{Audio: audio, Voice: voice,
 		Model: p.model, UpstreamStatus: http.StatusOK, ReportedChars: &cost, ProviderRequestID: "request-test"}, nil
 }
 
@@ -201,7 +207,7 @@ func TestSavedReadingSpeechPlaybackAcrossWorkersWithoutKey(t *testing.T) {
 	}
 	concurrent.Wait()
 	early := adminRequest(t, second, http.MethodGet, f.base+"/"+id+"/parts/0", f.cookie, "", nil)
-	if early.Code != 200 || early.Body.String() != "ID3-segment-1" {
+	if early.Code != 200 || !bytes.Equal(early.Body.Bytes(), testsupport.ReadingMP3()) {
 		t.Fatalf("first part = %d %s", early.Code, early.Body)
 	}
 	for range f.version(id).Total {
@@ -219,6 +225,13 @@ func TestSavedReadingSpeechPlaybackAcrossWorkersWithoutKey(t *testing.T) {
 	if resp.Code != 206 || resp.Body.String() != "ID3" || resp.Header().Get("Cache-Control") != "private, no-store" {
 		t.Fatalf("play after key removal = %d %s", resp.Code, resp.Body)
 	}
+	invalid := adminRequestWithHeaders(t, second, http.MethodGet, f.base+"/"+id+"/parts/0", cookie,
+		map[string]string{"Range": "bytes=0-2,4-6"}, nil, 0)
+	if invalid.Code != 416 || invalid.Header().Get("Content-Range") == "" ||
+		!strings.HasPrefix(invalid.Header().Get("Content-Type"), "application/json") {
+		t.Fatalf("invalid single-range contract: %d %v", invalid.Code, invalid.Header())
+	}
+
 	foreign := signedIn(t, f.server.sessions, adminTestViewer)
 	for _, path := range []string{f.base + "?kind=transcript_original", f.base + "/" + id, f.base + "/" + id + "/parts/0"} {
 		if got := adminRequest(t, second, http.MethodGet, path, foreign, "", nil); got.Code != 404 {
@@ -301,7 +314,7 @@ func TestSavedReadingSpeechRecoversDurableAudioAfterMetadataFailure(t *testing.T
 		t.Fatal("recovery failed to promote the private staging file")
 	}
 	resp := f.request(http.MethodGet, f.base+"/"+id+"/parts/0", nil, 200)
-	if calls, chars := f.costs(); calls != 1 || chars != 44 || resp.Body.String() != "ID3-segment-1" {
+	if calls, chars := f.costs(); calls != 1 || chars != 44 || !bytes.Equal(resp.Body.Bytes(), testsupport.ReadingMP3()) {
 		t.Fatalf("recovery produced %d calls, %d billed chars, audio %s", calls, chars, resp.Body)
 	}
 }

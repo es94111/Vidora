@@ -11,15 +11,32 @@ import (
 )
 
 func (s *Server) serveLegacySavedSpeech(w http.ResponseWriter, r *http.Request,
-	key store.ReadingSpeechDocument, revision, provider, voice, requestID string, total, index int) {
+	key store.ReadingSpeechDocument, revision, provider, voice, requestID, clientPlaybackID string, total, index int) {
 	ctx := r.Context()
 	settings, err := s.speechSettings(ctx, key, revision, provider, voice)
 	if err != nil {
 		s.savedSpeechAPIError(w, err)
 		return
 	}
+	playbackKey := speechEventID("legacy-request", clientPlaybackID)
+	if clientPlaybackID == "" {
+		// Older iOS builds omit a playback ID. They have one reading player
+		// per signed-in session, and part zero starts a new playback.
+		sessionID := localOwner
+		session, err := s.sessionOf(r)
+		if err != nil {
+			s.storeFailure(w, err)
+			return
+		}
+		if session != nil {
+			sessionID = session.JTI
+		}
+		playbackKey = speechEventID("legacy-session", sessionID, provider, revision)
+	}
+
 	g, err := s.store.StartReadingSpeech(ctx, store.StartReadingSpeech{
 		Document: key, Settings: settings, RequestID: requestID, Total: total, Part: index,
+		PlaybackKey: playbackKey, RestartPlayback: clientPlaybackID == "" && index == 0,
 	})
 	if err != nil {
 		s.savedSpeechAPIError(w, err)
@@ -88,13 +105,8 @@ func (s *Server) serveLegacySavedSpeech(w http.ResponseWriter, r *http.Request,
 		if part.NeedsNewAttempt {
 			failure.NextStep = "請到網頁閱讀面板確認是否重新合成此段。"
 		}
-		recordID := part.AttemptID
-		if part.Problem == readingvoice.CodeStorageFailed {
-			recordID = speechEventID("storage", recordID)
-		} else if part.Problem == readingvoice.CodeUnavailable && !part.NeedsNewAttempt {
-			recordID = speechEventID("availability", recordID)
-		}
-		s.writeReadingSynthesisFailure(w, provider, failure, recordID)
+		failure.HTTPStatus = part.UpstreamStatus
+		s.writeReadingSynthesisFailure(w, provider, failure, part.EventID)
 	default:
 		s.writeReadingSynthesisFailure(w, provider, readingvoice.SavedFailure(readingvoice.CodeServiceBusy), "")
 	}

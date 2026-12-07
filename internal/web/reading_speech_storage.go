@@ -106,6 +106,7 @@ func (s *Server) generateReadingSpeechPart(ctx context.Context, g *store.Reading
 	if failure == nil && result == nil {
 		failure = readingvoice.SavedFailure(readingvoice.CodeInvalidAudio)
 	}
+	var validationErr error
 	receipt := readingSpeechReceipt{ElapsedMS: time.Since(started).Milliseconds(), Estimated: int64(utf8.RuneCountInString(spoken))}
 	if failure == nil {
 		receipt.Reported, receipt.HTTPStatus, receipt.ProviderID = result.ReportedChars, result.UpstreamStatus, result.ProviderRequestID
@@ -114,6 +115,10 @@ func (s *Server) generateReadingSpeechPart(ctx context.Context, g *store.Reading
 			failure = readingvoice.SavedFailure(readingvoice.CodeModelParameter)
 		} else {
 			receipt.Size, receipt.SHA256 = int64(len(result.Audio)), speechChecksum(result.Audio)
+			validationErr = readingvoice.ValidateSavedMP3(ctx, result.Audio)
+			if errors.Is(validationErr, readingvoice.ErrInvalidMP3) {
+				failure = readingvoice.SavedFailure(readingvoice.CodeInvalidAudio)
+			}
 		}
 	}
 	if failure != nil {
@@ -132,7 +137,8 @@ func (s *Server) generateReadingSpeechPart(ctx context.Context, g *store.Reading
 	}
 	recordID := s.recordReadingReceipt(g, work, receipt)
 	if failure != nil {
-		_ = s.store.FailReadingSpeechPart(ctx, work, receipt.FailureCode, true)
+		_ = s.store.FailReadingSpeechPart(ctx, work, store.ReadingSpeechProblem{Code: receipt.FailureCode, EventID: recordID,
+			UpstreamStatus: receipt.HTTPStatus, NeedsNewAttempt: true})
 		return recordID, failure
 	}
 	if err != nil {
@@ -143,36 +149,58 @@ func (s *Server) generateReadingSpeechPart(ctx context.Context, g *store.Reading
 		// let the retry verify it before considering another upstream call.
 		return s.savedSpeechStorageFailure(ctx, g, work, err, false)
 	}
+	if validationErr != nil {
+		return s.savedSpeechStorageFailure(ctx, g, work, validationErr, false)
+	}
 	return recordID, s.publishReadingReceipt(ctx, g, work, receipt)
 }
 
 func (s *Server) recoverReadingSpeechPart(ctx context.Context, g *store.ReadingSpeechGeneration,
 	work *store.ReadingSpeechWork) (string, error) {
-	data, err := s.readSpeechObject(ctx, work.StagingKey+".json", 4096)
+	receipt, err := s.readReadingReceipt(ctx, work.StagingKey)
 	if errors.Is(err, os.ErrNotExist) {
 		// No receipt after the previous worker's bounded lease. We cannot
 		// know whether the provider accepted the request.
 		receipt := readingSpeechReceipt{FailureCode: readingvoice.CodeTimeout}
 		record := s.recordReadingReceipt(g, work, receipt)
-		_ = s.store.FailReadingSpeechPart(ctx, work, receipt.FailureCode, true)
+		_ = s.store.FailReadingSpeechPart(ctx, work, store.ReadingSpeechProblem{Code: receipt.FailureCode, EventID: record, NeedsNewAttempt: true})
 		return record, readingvoice.SavedFailure(receipt.FailureCode)
 	}
 	if err != nil {
 		return s.savedSpeechStorageFailure(ctx, g, work, err, errors.Is(err, errSavedSpeechDamaged))
 	}
-	var receipt readingSpeechReceipt
-	if err := json.Unmarshal(data, &receipt); err != nil {
-		return s.savedSpeechStorageFailure(ctx, g, work, errSavedSpeechDamaged, true)
-	}
 	recordID := s.recordReadingReceipt(g, work, receipt)
 	if receipt.FailureCode != "" {
-		_ = s.store.FailReadingSpeechPart(ctx, work, receipt.FailureCode, true)
+		_ = s.store.FailReadingSpeechPart(ctx, work, store.ReadingSpeechProblem{Code: receipt.FailureCode, EventID: recordID,
+			UpstreamStatus: receipt.HTTPStatus, NeedsNewAttempt: true})
 		return recordID, readingvoice.SavedFailure(receipt.FailureCode)
 	}
-	if _, err := s.verifiedSpeechBytes(ctx, work.StagingKey, receipt.Size, receipt.SHA256); err != nil {
+	audio, err := s.verifiedSpeechBytes(ctx, work.StagingKey, receipt.Size, receipt.SHA256)
+	if err != nil {
 		return s.savedSpeechStorageFailure(ctx, g, work, err, errors.Is(err, os.ErrNotExist) || errors.Is(err, errSavedSpeechDamaged))
 	}
+	if err := readingvoice.ValidateSavedMP3(ctx, audio); err != nil {
+		if errors.Is(err, readingvoice.ErrInvalidMP3) {
+			failure := readingvoice.SavedFailure(readingvoice.CodeInvalidAudio)
+			_ = s.store.FailReadingSpeechPart(ctx, work, store.ReadingSpeechProblem{Code: failure.Code, EventID: recordID,
+				UpstreamStatus: receipt.HTTPStatus, NeedsNewAttempt: true})
+			return recordID, failure
+		}
+		return s.savedSpeechStorageFailure(ctx, g, work, err, false)
+	}
 	return recordID, s.publishReadingReceipt(ctx, g, work, receipt)
+}
+
+func (s *Server) readReadingReceipt(ctx context.Context, key string) (readingSpeechReceipt, error) {
+	var receipt readingSpeechReceipt
+	data, err := s.readSpeechObject(ctx, key+".json", 4096)
+	if err != nil {
+		return receipt, err
+	}
+	if err := json.Unmarshal(data, &receipt); err != nil {
+		return receipt, errSavedSpeechDamaged
+	}
+	return receipt, nil
 }
 
 func (s *Server) recordReadingReceipt(g *store.ReadingSpeechGeneration, work *store.ReadingSpeechWork, receipt readingSpeechReceipt) string {
@@ -195,7 +223,13 @@ func (s *Server) recordReadingReceipt(g *store.ReadingSpeechGeneration, work *st
 			event.Status = usage.StatusLocalError
 		}
 	}
-	return s.trackSavedSpeechEvent(event)
+	recordID := s.trackSavedSpeechEvent(event)
+	if recordID != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		s.logReadingSpeechError(ctx, s.store.MarkReadingSpeechMetered(ctx, work.AttemptID, recordID, receipt.FailureCode))
+	}
+	return recordID
 }
 
 func (s *Server) trackSavedSpeechEvent(event usage.TrackEvent) string {
@@ -212,7 +246,7 @@ func (s *Server) publishReadingReceipt(ctx context.Context, g *store.ReadingSpee
 	revision, _, err := s.readSpeechDocument(ctx, g.ReadingSpeechDocument)
 	if err == nil && revision != g.Revision {
 		_ = s.store.StaleReadingSpeech(ctx, g.ID)
-		_ = s.store.FailReadingSpeechPart(ctx, work, "reading_changed", true)
+		_ = s.store.FailReadingSpeechPart(ctx, work, store.ReadingSpeechProblem{Code: "reading_changed", NeedsNewAttempt: true})
 		return store.ErrReadingSpeechChanged
 	}
 	if err == nil {
@@ -229,8 +263,10 @@ func (s *Server) publishReadingReceipt(ctx context.Context, g *store.ReadingSpee
 
 func (s *Server) savedSpeechStorageFailure(ctx context.Context, g *store.ReadingSpeechGeneration,
 	work *store.ReadingSpeechWork, err error, mayNeedNew bool) (string, error) {
-	_ = s.store.FailReadingSpeechPart(ctx, work, readingvoice.CodeStorageFailed, mayNeedNew)
-	return s.logSpeechStorageFailure(g, work, err)
+	recordID, failure := s.logSpeechStorageFailure(g, work, err)
+	_ = s.store.FailReadingSpeechPart(ctx, work, store.ReadingSpeechProblem{Code: readingvoice.CodeStorageFailed,
+		EventID: recordID, NeedsNewAttempt: mayNeedNew})
+	return recordID, failure
 }
 
 func (s *Server) logSpeechStorageFailure(g *store.ReadingSpeechGeneration, work *store.ReadingSpeechWork, err error) (string, error) {
@@ -261,7 +297,32 @@ func (s *Server) verifiedSpeechBytes(ctx context.Context, key string, size int64
 
 func lenIsSHA256(value string) bool { return len(value) == sha256.Size*2 }
 
+func (s *Server) reconcileReadingReceipts(ctx context.Context) {
+	if s.usage == nil {
+		return
+	}
+	attempts, err := s.store.ReadingSpeechUnmeteredAttempts(ctx)
+	if err != nil {
+		s.logReadingSpeechError(ctx, err)
+		return
+	}
+	for _, attempt := range attempts {
+		if ctx.Err() != nil || !s.readingSpeechActive.Load() {
+			return
+		}
+		receipt, err := s.readReadingReceipt(ctx, attempt.Work.StagingKey)
+		if err != nil {
+			if !errors.Is(err, os.ErrNotExist) {
+				s.logReadingSpeechError(ctx, err)
+			}
+			continue
+		}
+		s.recordReadingReceipt(&attempt.Generation, &attempt.Work, receipt)
+	}
+}
+
 func (s *Server) cleanReadingSpeech(ctx context.Context) {
+	s.reconcileReadingReceipts(ctx)
 	s.logReadingSpeechError(ctx, s.store.PruneReadingSpeech(ctx))
 	keys, err := s.store.ReadingSpeechOrphans(ctx)
 	if err != nil {

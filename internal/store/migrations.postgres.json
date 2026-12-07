@@ -1817,7 +1817,7 @@
           "params": []
         },
         {
-          "sql": "CREATE TABLE IF NOT EXISTS reading_speech_parts (\n    generation_id TEXT COLLATE \"C\" NOT NULL REFERENCES reading_speech_generations(id) ON DELETE CASCADE DEFERRABLE INITIALLY IMMEDIATE,\n    part BIGINT NOT NULL CHECK (part >= 0),\n    state TEXT COLLATE \"C\" NOT NULL CHECK (state IN ('waiting', 'working', 'ready', 'failed')),\n    requested BIGINT NOT NULL,\n    request_id TEXT COLLATE \"C\" NOT NULL,\n    lease_token TEXT COLLATE \"C\" NOT NULL DEFAULT '',\n    lease_until BIGINT NOT NULL DEFAULT 0,\n    attempt_id TEXT COLLATE \"C\" NOT NULL DEFAULT '',\n    object_key TEXT COLLATE \"C\" NOT NULL DEFAULT '',\n    object_size BIGINT NOT NULL DEFAULT 0,\n    mime_type TEXT COLLATE \"C\" NOT NULL DEFAULT '',\n    sha256 TEXT COLLATE \"C\" NOT NULL DEFAULT '',\n    error_code TEXT COLLATE \"C\" NOT NULL DEFAULT '',\n    needs_new_attempt BIGINT NOT NULL DEFAULT 0,\n    PRIMARY KEY (generation_id, part)\n)",
+          "sql": "CREATE TABLE IF NOT EXISTS reading_speech_parts (\n    generation_id TEXT COLLATE \"C\" NOT NULL REFERENCES reading_speech_generations(id) ON DELETE CASCADE DEFERRABLE INITIALLY IMMEDIATE,\n    part BIGINT NOT NULL CHECK (part >= 0),\n    state TEXT COLLATE \"C\" NOT NULL CHECK (state IN ('waiting', 'working', 'ready', 'failed')),\n    requested BIGINT NOT NULL,\n    request_id TEXT COLLATE \"C\" NOT NULL,\n    lease_token TEXT COLLATE \"C\" NOT NULL DEFAULT '',\n    lease_until BIGINT NOT NULL DEFAULT 0,\n    attempt_id TEXT COLLATE \"C\" NOT NULL DEFAULT '',\n    object_key TEXT COLLATE \"C\" NOT NULL DEFAULT '',\n    object_size BIGINT NOT NULL DEFAULT 0,\n    mime_type TEXT COLLATE \"C\" NOT NULL DEFAULT '',\n    sha256 TEXT COLLATE \"C\" NOT NULL DEFAULT '',\n    error_code TEXT COLLATE \"C\" NOT NULL DEFAULT '',\n    needs_new_attempt BIGINT NOT NULL DEFAULT 0,\n    event_id TEXT COLLATE \"C\" NOT NULL DEFAULT '',\n    upstream_status BIGINT NOT NULL DEFAULT 0,\n    PRIMARY KEY (generation_id, part)\n)",
           "params": []
         },
         {
@@ -1825,7 +1825,7 @@
           "params": []
         },
         {
-          "sql": "CREATE TABLE IF NOT EXISTS reading_speech_attempts (\n    id TEXT COLLATE \"C\" PRIMARY KEY,\n    generation_id TEXT COLLATE \"C\" NOT NULL,\n    part BIGINT NOT NULL,\n    object_key TEXT COLLATE \"C\" NOT NULL UNIQUE,\n    started_at BIGINT NOT NULL,\n    dispatched BIGINT NOT NULL DEFAULT 0\n)",
+          "sql": "CREATE TABLE IF NOT EXISTS reading_speech_attempts (\n    id TEXT COLLATE \"C\" PRIMARY KEY,\n    generation_id TEXT COLLATE \"C\" NOT NULL,\n    part BIGINT NOT NULL,\n    object_key TEXT COLLATE \"C\" NOT NULL UNIQUE,\n    started_at BIGINT NOT NULL,\n    dispatched BIGINT NOT NULL DEFAULT 0,\n    metered BIGINT NOT NULL DEFAULT 0,\n    request_id TEXT COLLATE \"C\" NOT NULL\n)",
           "params": []
         },
         {
@@ -1842,6 +1842,14 @@
         },
         {
           "sql": "CREATE TABLE IF NOT EXISTS reading_speech_actions (\n    generation_id TEXT COLLATE \"C\" NOT NULL REFERENCES reading_speech_generations(id) ON DELETE CASCADE DEFERRABLE INITIALLY IMMEDIATE,\n    request_id TEXT COLLATE \"C\" NOT NULL,\n    PRIMARY KEY (generation_id, request_id)\n)",
+          "params": []
+        },
+        {
+          "sql": "CREATE TABLE IF NOT EXISTS reading_speech_playbacks (\n    owner TEXT COLLATE \"C\" NOT NULL,\n    video_id TEXT COLLATE \"C\" NOT NULL REFERENCES videos(id) ON DELETE CASCADE DEFERRABLE INITIALLY IMMEDIATE,\n    kind TEXT COLLATE \"C\" NOT NULL,\n    playback_key TEXT COLLATE \"C\" NOT NULL,\n    generation_id TEXT COLLATE \"C\" NOT NULL REFERENCES reading_speech_generations(id) ON DELETE CASCADE DEFERRABLE INITIALLY IMMEDIATE,\n    touched_at BIGINT NOT NULL,\n    PRIMARY KEY (owner, video_id, kind, playback_key)\n)",
+          "params": []
+        },
+        {
+          "sql": "CREATE INDEX IF NOT EXISTS idx_reading_speech_playback_age ON reading_speech_playbacks(touched_at)",
           "params": []
         },
         {

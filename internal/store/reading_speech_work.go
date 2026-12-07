@@ -18,18 +18,19 @@ type ReadingSpeechPart struct {
 	Number                         int
 	State, ObjectKey, MIME, SHA256 string
 	Size                           int64
-	Problem, AttemptID             string
+	Problem, AttemptID, EventID    string
 	NeedsNewAttempt                bool
+	UpstreamStatus                 int
 }
 
 func (s *Store) ReadingSpeechPart(ctx context.Context, id string, part int) (ReadingSpeechPart, error) {
 	result := ReadingSpeechPart{Number: part}
 	err := s.db.QueryRowContext(ctx, `SELECT p.state, p.object_key, p.object_size, p.mime_type, p.sha256,
-		p.error_code, p.attempt_id, p.needs_new_attempt
+		p.error_code, p.attempt_id, p.event_id, p.upstream_status, p.needs_new_attempt
 		FROM reading_speech_parts p JOIN reading_speech_generations g ON g.id=p.generation_id
 		WHERE p.generation_id=? AND p.part=? AND g.state IN ('candidate','active')`, id, part).
 		Scan(&result.State, &result.ObjectKey, &result.Size, &result.MIME, &result.SHA256,
-			&result.Problem, &result.AttemptID, &result.NeedsNewAttempt)
+			&result.Problem, &result.AttemptID, &result.EventID, &result.UpstreamStatus, &result.NeedsNewAttempt)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = ErrNotFound
 	}
@@ -91,8 +92,8 @@ func (s *Store) ClaimReadingSpeechPart(ctx context.Context, generationID string,
 		}
 		p.AttemptID = NewUUID()
 		p.StagingKey = fmt.Sprintf("%s%s/%d/%s.mp3", ReadingSpeechMediaDir, generationID, part, p.AttemptID)
-		if _, err := tx.ExecContext(ctx, `INSERT INTO reading_speech_attempts(id, generation_id, part, object_key, started_at)
-			VALUES (?,?,?,?,?)`, p.AttemptID, generationID, part, p.StagingKey, now.UnixMilli()); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO reading_speech_attempts(id, generation_id, part, object_key, started_at, request_id)
+			VALUES (?,?,?,?,?,?)`, p.AttemptID, generationID, part, p.StagingKey, now.UnixMilli(), p.RequestID); err != nil {
 			return err
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE reading_speech_parts SET attempt_id=? WHERE generation_id=? AND part=?`,
@@ -107,7 +108,7 @@ func (s *Store) ClaimReadingSpeechPart(ctx context.Context, generationID string,
 func (s *Store) RetryLegacyReadingSpeechPart(ctx context.Context, id string, part ReadingSpeechPart, requestID string) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE reading_speech_parts SET state='waiting', requested=1,
 		attempt_id=CASE WHEN needs_new_attempt=1 THEN '' ELSE attempt_id END, request_id=?,
-		error_code='', needs_new_attempt=0, lease_token='', lease_until=0
+		error_code='', event_id='', upstream_status=0, needs_new_attempt=0, lease_token='', lease_until=0
 		WHERE generation_id=? AND part=? AND state='failed' AND attempt_id=? AND error_code=?
 		AND EXISTS (SELECT 1 FROM reading_speech_generations g WHERE g.id=generation_id AND g.state IN ('candidate','active'))`,
 		requestID, id, part.Number, part.AttemptID, part.Problem)
@@ -173,10 +174,16 @@ func (s *Store) FinishReadingSpeechPart(ctx context.Context, generation *Reading
 	})
 }
 
-func (s *Store) FailReadingSpeechPart(ctx context.Context, work *ReadingSpeechWork, code string, needsNewAttempt bool) error {
-	result, err := s.db.ExecContext(ctx, `UPDATE reading_speech_parts SET state='failed', error_code=?, needs_new_attempt=?,
+type ReadingSpeechProblem struct {
+	Code, EventID   string
+	UpstreamStatus  int
+	NeedsNewAttempt bool
+}
+
+func (s *Store) FailReadingSpeechPart(ctx context.Context, work *ReadingSpeechWork, problem ReadingSpeechProblem) error {
+	result, err := s.db.ExecContext(ctx, `UPDATE reading_speech_parts SET state='failed', error_code=?, event_id=?, upstream_status=?, needs_new_attempt=?,
 		lease_token='', lease_until=0 WHERE generation_id=? AND part=? AND lease_token=? AND lease_until>?`,
-		code, boolInt(needsNewAttempt), work.GenerationID, work.Part, work.Lease, s.now().UnixMilli())
+		problem.Code, problem.EventID, problem.UpstreamStatus, boolInt(problem.NeedsNewAttempt), work.GenerationID, work.Part, work.Lease, s.now().UnixMilli())
 	return readingSpeechAffected(result, err)
 }
 
@@ -186,7 +193,7 @@ func (s *Store) StaleReadingSpeech(ctx context.Context, id string) error {
 }
 
 func (s *Store) DamageReadingSpeechPart(ctx context.Context, id string, part ReadingSpeechPart) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE reading_speech_parts SET state='failed', error_code='saved_audio_damaged', needs_new_attempt=1
+	_, err := s.db.ExecContext(ctx, `UPDATE reading_speech_parts SET state='failed', error_code='saved_audio_damaged', event_id='', upstream_status=0, needs_new_attempt=1
 		WHERE generation_id=? AND part=? AND state='ready' AND object_key=?`, id, part.Number, part.ObjectKey)
 	return err
 }
@@ -246,6 +253,9 @@ func (s *Store) ForgetReadingSpeechObject(ctx context.Context, key string) error
 func (s *Store) PruneReadingSpeech(ctx context.Context) error {
 	before := s.now().Add(-24 * time.Hour).UnixMilli()
 	return s.tx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM reading_speech_playbacks WHERE touched_at<=?", before); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, "UPDATE reading_speech_generations SET state='retired' WHERE state='stale' AND retired_at<=?", before); err != nil {
 			return err
 		}

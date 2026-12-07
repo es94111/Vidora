@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/es94111/vidora/internal/db"
 	"github.com/es94111/vidora/internal/readingvoice"
 	"github.com/es94111/vidora/internal/store"
 )
@@ -79,5 +80,88 @@ func TestSavedReadingSpeechLegacyRetriesDefiniteRejectionAndCanSwitchVoice(t *te
 	f.request(http.MethodPost, path, payload, http.StatusOK)
 	if f.provider.calls.Load() != 3 {
 		t.Fatalf("legacy retry or voice change sent unexpected calls: %d", f.provider.calls.Load())
+	}
+}
+
+func TestSavedReadingSpeechRequiresConfirmationAndPinsLegacyPlayback(t *testing.T) {
+	f := makeSavedSpeechFixture(t, savedLocalStorage(t))
+	old := f.complete()
+	legacy := strings.TrimSuffix(f.base, "/generations")
+	payload := map[string]any{"kind": "transcript_original", "provider": "openai", "revision": f.revision, "part": 0}
+	f.request(http.MethodPost, legacy, payload, 200)
+	payload["request_id"] = "explicit-playback"
+	f.request(http.MethodPost, legacy, payload, 200)
+
+	f.request(http.MethodPost, f.base, map[string]any{"kind": "transcript_original", "provider": "openai",
+		"voice": "different", "revision": f.revision, "mode": "reuse", "request_id": "missing-paid-consent"}, 409)
+	if int(f.provider.calls.Load()) != f.version(old).Total {
+		t.Fatal("reuse created a replacement without consent")
+	}
+	newID := textOf(f.start("replace-during-old-playback", "regenerate", old, true, 202)["id"])
+	for range f.version(newID).Total {
+		f.server.tickReadingSpeech(context.Background())
+	}
+	payload["part"] = 1
+	f.request(http.MethodPost, legacy, payload, 409)
+	delete(payload, "request_id")
+	f.request(http.MethodPost, legacy, payload, 409)
+	payload["part"] = 0
+	f.request(http.MethodPost, legacy, payload, 200)
+}
+
+func TestSavedReadingSpeechKeepsLegacyErrorAndEventOnRepeat(t *testing.T) {
+	f := makeSavedSpeechFixture(t, savedLocalStorage(t))
+	f.provider.onCall = func(_ int32) error {
+		failure := readingvoice.SavedFailure(readingvoice.CodeUnknown)
+		failure.HTTPStatus = http.StatusBadRequest
+		return failure
+	}
+	path := strings.TrimSuffix(f.base, "/generations")
+	payload := map[string]any{"kind": "transcript_original", "provider": "elevenlabs", "revision": f.revision,
+		"part": 0, "request_id": "repeat-elevenlabs"}
+	first := decodeJSON(t, f.request(http.MethodPost, path, payload, 400))
+	repeat := decodeJSON(t, f.request(http.MethodPost, path, payload, 400))
+	if first["event_id"] == "" || first["event_id"] != repeat["event_id"] || f.provider.calls.Load() != 1 {
+		t.Fatalf("first and repeated failures: %v and %v", first, repeat)
+	}
+}
+
+func TestSavedReadingSpeechRejectsUnplayableReplacementAndReconcilesCost(t *testing.T) {
+	f := makeSavedSpeechFixture(t, savedLocalStorage(t))
+	old := f.complete()
+	callsBefore, costBefore := f.costs()
+	id := textOf(f.start("replace-with-invalid-audio", "regenerate", old, true, 202)["id"])
+	f.provider.audio = []byte("ID3-truncated")
+	ctx := context.Background()
+	statement := `CREATE TRIGGER vidora_test_failed_metering BEFORE INSERT ON ai_usage
+		BEGIN SELECT RAISE(ABORT, 'simulated metering failure'); END`
+	remove := "DROP TRIGGER vidora_test_failed_metering"
+	if db.IsPostgres(f.server.db) {
+		if _, err := f.server.db.ExecContext(ctx, `CREATE FUNCTION vidora_test_reading_metering() RETURNS trigger
+			LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'simulated metering failure'; END; $$`); err != nil {
+			t.Fatal(err)
+		}
+		statement = "CREATE TRIGGER vidora_test_failed_metering BEFORE INSERT ON ai_usage FOR EACH ROW EXECUTE FUNCTION vidora_test_reading_metering()"
+		remove += " ON ai_usage"
+	}
+	if _, err := f.server.db.ExecContext(ctx, statement); err != nil {
+		t.Fatal(err)
+	}
+	f.server.tickReadingSpeech(ctx)
+	version := f.version(id)
+	if version.Ready != 0 || version.Problem != readingvoice.CodeInvalidAudio {
+		t.Fatalf("unplayable replacement was accepted: %+v", version)
+	}
+	f.request(http.MethodGet, f.base+"/"+old+"/parts/0", nil, 200)
+	if count, _ := f.costs(); count != callsBefore {
+		t.Fatalf("unexpected amount before recovery: %d", count)
+	}
+	if _, err := f.server.db.ExecContext(ctx, remove); err != nil {
+		t.Fatal(err)
+	}
+	f.server.reconcileReadingReceipts(ctx)
+	f.server.reconcileReadingReceipts(ctx)
+	if count, cost := f.costs(); count != callsBefore+1 || cost != costBefore+44 {
+		t.Fatalf("reconciled usage = %d calls, %d chars", count, cost)
 	}
 }

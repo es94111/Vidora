@@ -580,7 +580,3 @@ Python 基準的量測結果，供遷移驗收比對；Go 版的實際清單以 
 3. `contract.md` 的端點清單必須是本文件的子集；本文件有任何端點沒有對應契約時，PR-00 視為未完成。
 4. 分派順序是契約的一部分。若 Go 版改變求值順序（例如改用路由庫的最長前綴比對），
    必須在 PR 說明中列出受影響的路徑並補測試。
-
-## 私有朗讀音檔
-
-影片擁有者可經 `/api/videos/{videoId}/reading/speech/generations` 查詢、生成或清除指定文件的朗讀音檔。版本下的 `/parts/{part}` 回傳授權 MP3，`/retry` 續做背景工作。使用者登入及影片所有權檢查適用於所有路徑。既有 `POST /api/videos/{videoId}/reading/speech` 維持 MP3 與分段標頭契約。完整 HTTP 欄位與回應見 OpenAPI。
