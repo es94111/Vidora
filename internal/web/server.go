@@ -224,6 +224,7 @@ type Server struct {
 	immutableAssets        map[string]struct{}
 
 	askPromptLearningActive atomic.Bool
+	readingSpeechActive     atomic.Bool
 }
 
 // New validates the options and builds the router.
@@ -316,6 +317,7 @@ func New(options Options) (*Server, error) {
 		mux:                    http.NewServeMux(),
 		assets:                 map[string]*cachedAsset{},
 	}
+	server.SetReadingSpeechActive(true)
 	if server.version == "" {
 		server.version = version.Version
 	}
@@ -373,6 +375,12 @@ func (s *Server) routes() {
 	s.get("/api/ask-prompt-reviews", s.askPromptReviewList)
 	s.get("/api/ask-prompt-reviews/{round_id}", s.askPromptReviewDetail)
 	s.mux.HandleFunc("PUT /api/ask-prompt-reviews/{round_id}/votes/{case_id}", s.askPromptReviewVote)
+	s.mux.HandleFunc("GET /api/videos/{videoId}/reading/speech/generations", s.apiSavedReadingSpeech)
+	s.mux.HandleFunc("POST /api/videos/{videoId}/reading/speech/generations", s.apiSavedReadingSpeech)
+	s.mux.HandleFunc("DELETE /api/videos/{videoId}/reading/speech/generations", s.apiSavedReadingSpeech)
+	s.mux.HandleFunc("GET /api/videos/{videoId}/reading/speech/generations/{generationId}", s.apiSavedReadingSpeech)
+	s.mux.HandleFunc("GET /api/videos/{videoId}/reading/speech/generations/{generationId}/parts/{part}", s.apiSavedReadingSpeech)
+	s.mux.HandleFunc("POST /api/videos/{videoId}/reading/speech/generations/{generationId}/retry", s.apiSavedReadingSpeech)
 	// The application surface. More specific patterns (the admin console and
 	// /api/app-version) win the mux precedence rules, so these catch the rest.
 	s.mux.HandleFunc("/api/", s.api)

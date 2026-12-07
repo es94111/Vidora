@@ -30,6 +30,7 @@ import {
   type CloudReadingVoice,
   type CloudVoiceOption,
 } from "../../../../src/reading-audio";
+import { createSavedSpeechSession, savedSpeechPresentation, type SavedSpeechState } from "../../../../src/reading-saved-audio";
 import { useToast } from "../../composables/useToast";
 import { useCaptionsStore } from "../../stores/captions";
 import { useReadingStore } from "../../stores/reading";
@@ -111,41 +112,58 @@ const voicesLoading = ref(false);
 const voicesNotice = ref("");
 const speechRevision = computed(() => documentsByKind.value.get(speechKind.value)?.speechRevision);
 const cloudStatus = ref<CloudReadingStatus>({ state: "idle", message: "" });
-const cloud = createReadingAudio((status) => { cloudStatus.value = status; });
+const savedSupported = computed(() => reading.reading?.savedSpeech === true);
+const savedState = ref<SavedSpeechState>({ busy: false, error: "" });
+const savedPresentation = computed(() => savedSpeechPresentation(savedState.value));
+const savedPlayback = ref(false);
+const cloud = createReadingAudio((status) => {
+  cloudStatus.value = status;
+  if (status.state === "idle") savedPlayback.value = false;
+  if (status.state === "error" || status.state === "retry") void savedSpeech.refresh();
+});
+const savedSpeech = createSavedSpeechSession((status) => { savedState.value = status; }, (target, id) => {
+  document.querySelector<HTMLVideoElement>("#videoPlayer")?.pause();
+  stopSpeech();
+  cloud.start(target, speechRate.value, id);
+  savedPlayback.value = true;
+});
 const usesCloud = computed(() => speechVoiceProvider.value !== "browser");
-const currentSpeechState = computed(() => usesCloud.value ? cloudStatus.value.state : speechState.value);
-const currentSpeechActive = computed(() => usesCloud.value
+const usesCloudPlayer = computed(() => usesCloud.value || savedPlayback.value);
+const currentSpeechState = computed(() => usesCloudPlayer.value ? cloudStatus.value.state : speechState.value);
+const currentSpeechActive = computed(() => usesCloudPlayer.value
   ? readingAudioActive(currentSpeechState.value)
   : speechActive.value);
-const currentSpeechAvailable = computed(() => usesCloud.value
+const currentSpeechAvailable = computed(() => usesCloudPlayer.value
   ? Boolean(speechScope.value && speechRevision.value && speechText.value)
   : speechCanSpeak.value);
-const canToggleSpeech = computed(() => currentSpeechAvailable.value && (
+const canToggleSpeech = computed(() => savedPlayback.value || (currentSpeechAvailable.value && (
   !usesElevenLabs.value || !voicesLoading.value || currentSpeechActive.value
-));
+)));
+const showSpeechToggle = computed(() => !savedSupported.value || !usesCloud.value || currentSpeechActive.value);
 const cloudNotice = computed(() => {
   const provider = speechVoiceProvider.value;
-  return provider === "browser"
-    ? ""
-    : `朗讀時會將此文件逐段送至 ${CLOUD_READING_VOICES[provider]}。語音由 AI 生成。`;
+  if (provider === "browser") return "";
+  const label = CLOUD_READING_VOICES[provider];
+  return savedSupported.value ? "生成時才會將此文件送至 " + label + "。"
+    : "朗讀時會將此文件逐段送至 " + label + "。語音由 AI 生成。";
 });
 const toggleLabel = computed(() => readingAudioLabel(currentSpeechState.value));
-const currentSpeechStatus = computed(() => usesCloud.value
+const currentSpeechStatus = computed(() => usesCloudPlayer.value
   ? cloudStatus.value.message || (currentSpeechAvailable.value ? "" : "目前文件沒有可朗讀的文字。")
   : speechStatusText.value);
 
 function toggleSpeech(): void {
   const provider = speechVoiceProvider.value;
   if (currentSpeechState.value === "speaking") {
-    if (usesCloud.value) cloud.pause();
+    if (usesCloudPlayer.value) cloud.pause();
     else pauseSpeech();
   } else if (["paused", "ready", "retry"].includes(currentSpeechState.value)) {
-    if (usesCloud.value) cloud.resume();
+    if (usesCloudPlayer.value) cloud.resume();
     else resumeSpeech();
   } else if (canToggleSpeech.value && !readingAudioBusy(currentSpeechState.value)) {
     document.querySelector<HTMLVideoElement>("#videoPlayer")?.pause();
     if (provider === "browser") startSpeech();
-    else if (speechRevision.value) {
+    else if (!savedSupported.value && speechRevision.value) {
       cloud.start({
         videoId: speechScope.value, kind: speechKind.value, provider,
         revision: speechRevision.value,
@@ -156,6 +174,7 @@ function toggleSpeech(): void {
 }
 
 function stopCurrentSpeech(): void {
+  savedSpeech.cancelAutoplay();
   cloud.stop();
   stopSpeech();
 }
@@ -193,8 +212,17 @@ watch([speechVoiceProvider, speechScope, hasVoiceChoices, voiceSettingsVersion],
   }
 }, { flush: "sync" });
 watch([speechScope, speechKind, speechRevision], cloud.stop, { flush: "sync" });
+watch([savedSupported, speechScope, speechKind, speechRevision, speechVoiceProvider, selectedCloudVoice], () => {
+  const provider = speechVoiceProvider.value;
+  savedSpeech.setTarget(savedSupported.value && speechScope.value && speechKind.value ? {
+    videoId: speechScope.value, kind: speechKind.value, revision: speechRevision.value ?? "",
+    provider: provider === "browser" ? undefined : provider,
+    voice: selectedCloudVoice.value || undefined,
+  } : undefined);
+}, { immediate: true });
 function refreshVoiceSettings(): void {
   if (usesElevenLabs.value) voiceSettingsVersion.value++;
+  void savedSpeech.refresh();
 }
 
 onMounted(() => {
@@ -204,6 +232,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   window.removeEventListener("pagehide", cloud.stop);
   window.removeEventListener(READING_VOICE_SETTINGS_CHANGED, refreshVoiceSettings);
+  savedSpeech.setTarget(undefined);
   cloud.stop();
 });
 
@@ -295,6 +324,7 @@ function openOutput(mode: "embed" | "export"): void {
           <button
             class="small-primary"
             type="button"
+            v-if="showSpeechToggle"
             data-testid="reading-speech-toggle"
             :disabled="!canToggleSpeech"
             :aria-disabled="readingAudioBusy(currentSpeechState) ? 'true' : undefined"
@@ -337,6 +367,19 @@ function openOutput(mode: "embed" | "export"): void {
         {{ voicesLoading ? "載入音色…" : voicesNotice }}
       </p>
       <p v-if="cloudNotice" class="reading-speech-status">{{ cloudNotice }}</p>
+      <div v-if="savedSupported && speechKind" data-testid="reading-saved-speech">
+        <p class="reading-speech-status" role="status">{{ savedPresentation.message }}</p>
+        <div v-if="savedPresentation.actions.length" class="reading-speech-actions">
+          <button
+            v-for="action in savedPresentation.actions"
+            :key="action.kind"
+            type="button"
+            :class="action.kind === 'play' || action.kind === 'start' ? 'small-primary' : 'outline-button'"
+            :disabled="savedState.busy || (voicesLoading && action.kind !== 'play')"
+            @click="savedSpeech.dispatch(action)"
+          >{{ action.label }}</button>
+        </div>
+      </div>
     </section>
     <nav class="reading-tabs" aria-label="摘要與逐字稿類型" role="tablist">
       <button

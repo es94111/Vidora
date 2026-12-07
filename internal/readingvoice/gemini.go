@@ -144,7 +144,7 @@ func (c *Client) synthesizeGemini(ctx, parent context.Context, p provider, key, 
 		failure.HTTPStatus = response.StatusCode
 		return nil, failure
 	}
-	if len(audio) > maxAudioBytes || !isMP3(audio) {
+	if len(audio) > MaxAudioBytes || !isMP3(audio) {
 		return nil, invalidAudioFailure(response.StatusCode)
 	}
 	return &Result{

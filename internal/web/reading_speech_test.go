@@ -25,6 +25,10 @@ func (s *readingSpeechStub) Voices(_ context.Context, provider string) (readingv
 	return readingvoice.VoiceOptions{Voices: []readingvoice.Voice{{ID: "marin", Name: "Marin"}}}, nil
 }
 
+func (s *readingSpeechStub) ResolveSynthesis(_ string, voice string) (readingvoice.SynthesisSettings, error) {
+	return readingvoice.SynthesisSettings{Model: "stub-model", Voice: voice, VoiceLabel: voice, OutputProfile: "stub"}, nil
+}
+
 func (s *readingSpeechStub) Synthesize(_ context.Context, provider, voice, text string) (*readingvoice.Result, error) {
 	if s.failure != nil {
 		return nil, s.failure

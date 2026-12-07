@@ -296,7 +296,7 @@ func (s *Service) ExportCSV(ctx context.Context, actor, kind string, query map[s
 		return nil, 0, err
 	}
 	fields := map[string][]string{
-		"usage":  {"id", "owner", "service_name", "kind", "model", "operation", "status", "input_tokens", "output_tokens", "duration_ms", "video_id", "job_id", "segment_ref", "request_id", "provider_request_id", "upstream_status", "error_code", "reported_chars", "estimated_chars", "error", "created_at"},
+		"usage":  {"id", "owner", "service_name", "kind", "model", "operation", "status", "input_tokens", "output_tokens", "duration_ms", "video_id", "job_id", "generation_id", "segment_ref", "request_id", "provider_request_id", "upstream_status", "error_code", "reported_chars", "estimated_chars", "error", "created_at"},
 		"errors": {"id", "owner", "source", "operation", "service_id", "job_id", "video_id", "message", "resolved", "created_at"},
 		"audit":  {"id", "actor", "action", "target", "detail", "created_at"},
 	}[kind]

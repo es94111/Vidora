@@ -81,6 +81,23 @@ func TestImportPreservesRowsAndOrdinals(t *testing.T) {
 	if _, err := source.Exec("DELETE FROM video_notes WHERE id=100"); err != nil {
 		t.Fatal(err)
 	}
+	speech, err := legacy.StartReadingSpeech(ctx, store.StartReadingSpeech{
+		Document:  store.ReadingSpeechDocument{Owner: "owner", VideoID: "a", Kind: "intro_zh"},
+		RequestID: "migration-speaking", Total: 1, Part: -1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	work, err := legacy.ClaimReadingSpeechPart(ctx, speech.ID, 0)
+	if err != nil || work == nil {
+		t.Fatalf("claim reading speech: %v %v", work, err)
+	}
+	if err := legacy.MarkReadingSpeechDispatched(ctx, work); err != nil {
+		t.Fatal(err)
+	}
+	if err := legacy.FinishReadingSpeechPart(ctx, speech, work, 4096, "fixture-sha256"); err != nil {
+		t.Fatal(err)
+	}
 	snapshotPath := filepath.Join(root, "snapshot.sqlite3")
 	if err := db.Snapshot(ctx, livePath, snapshotPath, key); err != nil {
 		t.Fatal(err)

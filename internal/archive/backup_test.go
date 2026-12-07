@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -486,5 +487,52 @@ func TestTickHonoursTheDailySlot(t *testing.T) {
 	}
 	if again, err := service.Tick(ctx); err != nil || again != nil {
 		t.Fatalf("second tick duplicated the day: %v %v", again, err)
+	}
+}
+
+func TestRestoreIncludesPrivateReadingSpeech(t *testing.T) {
+	service := openService(t)
+	ctx := context.Background()
+	video, err := service.Store.CreateVideo(ctx, "reading backup", nil, nil, "owner", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	audio := []byte("ID3-restored")
+	g, err := service.Store.StartReadingSpeech(ctx, store.StartReadingSpeech{
+		Document:  store.ReadingSpeechDocument{Owner: "owner", VideoID: video["id"].(string), Kind: "intro_zh"},
+		RequestID: "archive-fixture", Total: 1, Part: -1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	part, err := service.Store.ClaimReadingSpeechPart(ctx, g.ID, 0)
+	if err != nil || part == nil {
+		t.Fatalf("claim: %v %v", part, err)
+	}
+	disk := filepath.Join(service.Config.DataDir, "media", part.StagingKey)
+	if err := os.MkdirAll(filepath.Dir(disk), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(disk, audio, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256(audio)
+	if err := service.Store.FinishReadingSpeechPart(ctx, g, part, int64(len(audio)), hex.EncodeToString(digest[:])); err != nil {
+		t.Fatal(err)
+	}
+	path := buildBackup(t, service)
+	if err := os.WriteFile(disk, []byte("different media"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Restore(ctx, path, confirmed); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := os.ReadFile(disk)
+	if err != nil || !bytes.Equal(restored, audio) {
+		t.Fatalf("restored private audio = %q, %v", restored, err)
+	}
+	_, refs, err := CheckDB(ctx, service.Config.DatabasePath(), service.Key, nil)
+	if err != nil || !slices.Contains(refs, part.StagingKey) {
+		t.Fatalf("restored DB does not reference private audio: %v, %v", refs, err)
 	}
 }

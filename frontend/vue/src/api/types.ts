@@ -627,6 +627,7 @@ export interface ReadingInfo {
   invalidFormatKinds: string[];
   speechProviders?: string[];
   speechVoiceChoices?: boolean;
+  savedSpeech?: boolean;
 }
 
 /** AppLexiconEntry / AppCorrectionRule (app.ts:443-460) — literal text only. */
@@ -1182,6 +1183,7 @@ export function decodeReadingInfo(value: unknown): ReadingInfo | null {
     invalidFormatKinds: readStringList(value.invalid_format_kinds),
     ...(Array.isArray(value.speech_providers) ? { speechProviders: readStringList(value.speech_providers) } : {}),
     ...(value.speech_voice_choices === true ? { speechVoiceChoices: true } : {}),
+    ...(value.saved_speech === true ? { savedSpeech: true } : {}),
   };
 }
 

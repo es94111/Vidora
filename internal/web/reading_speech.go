@@ -8,8 +8,6 @@ import (
 	"mime"
 	"net/http"
 	"slices"
-	"strconv"
-	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -23,6 +21,7 @@ type readingSpeechProvider interface {
 	Providers(context.Context) []string
 	Voices(context.Context, string) (readingvoice.VoiceOptions, error)
 	Synthesize(context.Context, string, string, string) (*readingvoice.Result, error)
+	ResolveSynthesis(string, string) (readingvoice.SynthesisSettings, error)
 	Settings(context.Context) (readingvoice.Settings, error)
 	SaveSettings(context.Context, string, map[string]any) (readingvoice.Settings, error)
 }
@@ -118,8 +117,7 @@ func (s *Server) apiReadingSpeech(w http.ResponseWriter, r *http.Request, videoI
 	if requestID == "" {
 		requestID = store.NewUUID()
 	}
-	typeIndex := slices.IndexFunc(readingTypes, func(candidate readingType) bool { return candidate.Kind == kind })
-	if typeIndex < 0 || err != nil || part < 0 || len(revision) != 64 ||
+	if readingTypeIndex(kind) < 0 || err != nil || part < 0 || !lenIsSHA256(revision) ||
 		!readingvoice.IsProvider(provider) {
 		s.writeError(w, http.StatusBadRequest, "朗讀文件、語音服務或分段無效。")
 		return
@@ -130,28 +128,22 @@ func (s *Server) apiReadingSpeech(w http.ResponseWriter, r *http.Request, videoI
 	}
 	defer decision.Release()
 
-	isTranscript := strings.HasPrefix(kind, "transcript_")
-	var segments []map[string]any
-	if isTranscript {
-		segments, err = s.store.ListSegments(r.Context(), videoID, &owner)
-		if err != nil {
-			s.storeFailure(w, err)
-			return
-		}
-	}
-	documents, err := s.readingDocumentsFor(r, videoID, &owner, segments, readingTypes[typeIndex:typeIndex+1])
+	key := store.ReadingSpeechDocument{Owner: owner, VideoID: videoID, Kind: kind}
+	currentRevision, parts, err := s.readSpeechDocument(r.Context(), key)
 	if err != nil {
 		s.storeFailure(w, err)
 		return
 	}
-	body := textOf(documents[0]["body"])
-	if readingvoice.Revision(body) != revision {
+	if currentRevision != revision {
 		s.writeError(w, http.StatusConflict, "閱讀內容已更新，請重新開啟閱讀後再試。")
 		return
 	}
-	parts := readingvoice.Parts(body, isTranscript)
-	if len(parts) == 0 || part >= int64(len(parts)) {
+	if part >= int64(len(parts)) {
 		s.writeError(w, http.StatusBadRequest, "這個段落沒有可朗讀的內容。")
+		return
+	}
+	if s.mediaStorage() != nil {
+		s.serveLegacySavedSpeech(w, r, key, revision, provider, voice, requestID, len(parts), int(part))
 		return
 	}
 	if provider == readingvoice.ElevenLabs && voice == "" {
@@ -170,27 +162,25 @@ func (s *Server) apiReadingSpeech(w http.ResponseWriter, r *http.Request, videoI
 func (s *Server) serveReadingSynthesis(w http.ResponseWriter, r *http.Request, provider, voice, text string,
 	event usage.TrackEvent, parts int) {
 	started := time.Now()
-	result, err := s.readingSpeech.Synthesize(r.Context(), provider, voice, text)
+	var result *readingvoice.Result
+	err := s.withSpeechSlot(r.Context(), func() error {
+		var err error
+		result, err = s.readingSpeech.Synthesize(r.Context(), provider, voice, text)
+		return err
+	})
 	recordID := s.trackReadingSpeech(event, provider, text, started, result, err)
 	if err != nil && r.Context().Err() != nil {
-		// The listener is gone; the attempt is already recorded as cancelled.
 		return
 	}
 	if err == nil {
-		w.Header().Set("Content-Type", "audio/mpeg")
-		w.Header().Set("Cache-Control", "private, no-store")
-		if parts > 0 {
-			w.Header().Set("X-Reading-Speech-Parts", strconv.Itoa(parts))
-			if provider == readingvoice.ElevenLabs && readingvoice.ValidElevenLabsVoiceID(result.Voice) {
-				w.Header().Set("X-Reading-Voice-Id", result.Voice)
-			}
-		}
-		if eventCode := admin.EventCode(recordID); eventCode != "" {
-			w.Header().Set("X-Reading-Event-Id", eventCode)
-		}
+		writeReadingAudioHeaders(w, provider, result.Voice, parts, recordID)
 		_, _ = w.Write(result.Audio)
 		return
 	}
+	s.writeReadingSynthesisFailure(w, provider, err, recordID)
+}
+
+func (s *Server) writeReadingSynthesisFailure(w http.ResponseWriter, provider string, err error, recordID string) {
 	var failure *readingvoice.Failure
 	errors.As(err, &failure)
 	status, message := http.StatusBadGateway, "語音生成失敗，請稍後再試，或請管理員檢查服務設定。"
@@ -277,6 +267,7 @@ func (s *Server) trackReadingSpeech(event usage.TrackEvent, provider, text strin
 			event.ErrorCode = classified.Code
 			event.ErrorMessage = classified.Message
 			event.ProviderRequestID = classified.ProviderRequestID
+			event.ReportedChars = classified.ReportedChars
 			if classified.HTTPStatus > 0 {
 				event.UpstreamStatus = &classified.HTTPStatus
 			}

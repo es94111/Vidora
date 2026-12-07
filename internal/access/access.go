@@ -166,6 +166,8 @@ var askPromptReviewPattern = regexp.MustCompile(`^ask-prompts/rounds/([0-9a-f-]+
 
 // EndpointCapability is the default-deny mapping from an HTTP request to the
 // capability it requires; "" means no capability mapping applies.
+var userSavedSpeechPattern = regexp.MustCompile(`^users/([^/]+)/reading-speech$`)
+
 func EndpointCapability(method, suffix string) string {
 	switch method {
 	case "GET":
@@ -273,6 +275,9 @@ func EndpointCapability(method, suffix string) string {
 			return match[1] + ".write"
 		}
 	case "DELETE":
+		if userSavedSpeechPattern.MatchString(suffix) {
+			return "users.write"
+		}
 		if match := deleteItemPattern.FindStringSubmatch(suffix); match != nil {
 			return match[1] + ".write"
 		}

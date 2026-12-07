@@ -212,3 +212,24 @@ func TestReadingSpeechPartsPreserveLongCJKAndSkipTimestamps(t *testing.T) {
 		t.Fatal("empty translation should not be sent to a provider")
 	}
 }
+
+func TestElevenLabsKeepsReportedCostForInvalidAudio(t *testing.T) {
+	client := New(func(name string) string {
+		if name == "VIDORA_ELEVENLABS_TTS_API_KEY" {
+			return "test-key"
+		}
+		return ""
+	}, nil)
+	client.http.Transport = roundTripFunc(func(*http.Request) (*http.Response, error) {
+		header := make(http.Header)
+		header.Set("character-cost", "43")
+		header.Set("request-id", "provider-123")
+		return &http.Response{StatusCode: http.StatusOK, Header: header, Body: io.NopCloser(strings.NewReader("invalid audio"))}, nil
+	})
+	result, err := client.Synthesize(t.Context(), ElevenLabs, "saved-voice", "測試")
+	var failure *Failure
+	if result != nil || !errors.As(err, &failure) || failure.Code != CodeInvalidAudio ||
+		failure.ProviderRequestID != "provider-123" || failure.ReportedChars == nil || *failure.ReportedChars != 43 {
+		t.Fatalf("invalid audio lost provider attribution: result=%v failure=%+v", result != nil, failure)
+	}
+}

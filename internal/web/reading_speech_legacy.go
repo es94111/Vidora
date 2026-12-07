@@ -1,0 +1,127 @@
+package web
+
+import (
+	"errors"
+	"net/http"
+	"strconv"
+
+	"github.com/es94111/vidora/internal/admin"
+	"github.com/es94111/vidora/internal/readingvoice"
+	"github.com/es94111/vidora/internal/store"
+)
+
+func (s *Server) serveLegacySavedSpeech(w http.ResponseWriter, r *http.Request,
+	key store.ReadingSpeechDocument, revision, provider, voice, requestID string, total, index int) {
+	ctx := r.Context()
+	settings, err := s.speechSettings(ctx, key, revision, provider, voice)
+	if err != nil {
+		s.savedSpeechAPIError(w, err)
+		return
+	}
+	g, err := s.store.StartReadingSpeech(ctx, store.StartReadingSpeech{
+		Document: key, Settings: settings, RequestID: requestID, Total: total, Part: index,
+	})
+	if err != nil {
+		s.savedSpeechAPIError(w, err)
+		return
+	}
+	part, err := s.store.ReadingSpeechPart(ctx, g.ID, index)
+	if err != nil {
+		s.savedSpeechAPIError(w, err)
+		return
+	}
+	if part.State == "failed" && legacyCanRetrySpeech(part) {
+		if err := s.store.RetryLegacyReadingSpeechPart(ctx, g.ID, part, requestID); err != nil {
+			s.savedSpeechAPIError(w, err)
+			return
+		}
+		part, err = s.store.ReadingSpeechPart(ctx, g.ID, index)
+		if err != nil {
+			s.savedSpeechAPIError(w, err)
+			return
+		}
+	}
+	cache := part.State == "ready"
+	var recordID string
+	if part.State == "waiting" || part.State == "working" {
+		recordID, err = s.runSavedSpeechPart(ctx, g, index)
+		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			var failure *readingvoice.Failure
+			if errors.As(err, &failure) {
+				s.writeReadingSynthesisFailure(w, provider, err, recordID)
+			} else {
+				s.savedSpeechAPIError(w, err)
+			}
+			return
+		}
+		part, err = s.store.ReadingSpeechPart(ctx, g.ID, index)
+		if err != nil {
+			s.savedSpeechAPIError(w, err)
+			return
+		}
+	}
+	switch part.State {
+	case "ready":
+		audio, err := s.savedSpeechBytes(ctx, g, part)
+		if errors.Is(err, errSavedSpeechDamaged) {
+			s.writeError(w, http.StatusConflict, "朗讀音檔遺失或損壞，請在網頁選擇修復。")
+			return
+		}
+		if err != nil {
+			s.writeError(w, http.StatusServiceUnavailable, "目前無法讀取已存朗讀音檔。")
+			return
+		}
+		if cache {
+			recordID = s.trackSavedSpeechHit(g, requestID, index)
+		}
+		writeReadingAudioHeaders(w, g.Provider, g.Voice, g.Total, recordID)
+		_, _ = w.Write(audio)
+	case "failed":
+		if part.Problem == "saved_audio_damaged" || part.Problem == "reading_changed" {
+			s.writeError(w, http.StatusConflict, "請重新開啟閱讀，或在網頁選擇修復。")
+			return
+		}
+		failure := readingvoice.SavedFailure(part.Problem)
+		if part.NeedsNewAttempt {
+			failure.NextStep = "請到網頁閱讀面板確認是否重新合成此段。"
+		}
+		recordID := part.AttemptID
+		if part.Problem == readingvoice.CodeStorageFailed {
+			recordID = speechEventID("storage", recordID)
+		} else if part.Problem == readingvoice.CodeUnavailable && !part.NeedsNewAttempt {
+			recordID = speechEventID("availability", recordID)
+		}
+		s.writeReadingSynthesisFailure(w, provider, failure, recordID)
+	default:
+		s.writeReadingSynthesisFailure(w, provider, readingvoice.SavedFailure(readingvoice.CodeServiceBusy), "")
+	}
+}
+
+func legacyCanRetrySpeech(part store.ReadingSpeechPart) bool {
+	switch part.Problem {
+	case readingvoice.CodeServiceBusy, readingvoice.CodeRateLimited, readingvoice.CodeUnavailable,
+		readingvoice.CodeAuthPermission, readingvoice.CodeQuotaExceeded:
+		return true
+	case readingvoice.CodeStorageFailed:
+		return !part.NeedsNewAttempt
+	default:
+		return false
+	}
+}
+
+func writeReadingAudioHeaders(w http.ResponseWriter, provider, voice string, parts int, recordID string) {
+	w.Header().Set("Content-Type", "audio/mpeg")
+	w.Header().Set("Cache-Control", "private, no-store")
+	if parts > 0 {
+		w.Header().Set("X-Reading-Speech-Parts", strconv.Itoa(parts))
+		if provider == readingvoice.ElevenLabs && readingvoice.ValidElevenLabsVoiceID(voice) {
+			w.Header().Set("X-Reading-Voice-Id", voice)
+		}
+	}
+	if eventCode := admin.EventCode(recordID); eventCode != "" {
+		w.Header().Set("X-Reading-Event-Id", eventCode)
+	}
+}

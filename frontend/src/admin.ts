@@ -298,6 +298,7 @@ interface AdminUsageRow {
   error_code: string | null;
   reported_chars: number | null;
   estimated_chars: number | null;
+  generation_id?: string | null;
   segment_ref: string | null;
 }
 interface AdminUsageGroup {
@@ -567,6 +568,7 @@ interface AdminListItem {
   error_code: string | null;
   reported_chars: number | null;
   estimated_chars: number | null;
+  generation_id?: string | null;
   segment_ref: string | null;
   message: string;
   resolved: boolean;
@@ -814,7 +816,7 @@ const FILTERS: Record<string, AdminFilterSpec[]> = {
     { key: "service_id", label: "供應商", placeholder: "服務 ID", type: "text" },
     { key: "operation", label: "功能", placeholder: "操作名稱", type: "text" },
     { key: "kind", label: "服務類型", choices: [["", "所有類型"], ["chat", "對話"], ["transcription", "語音轉錄"], ["tts", "朗讀合成"], ["search", "網頁搜尋"]] },
-    { key: "status", label: "請求狀態", choices: [["", "所有狀態"], ["running", "進行中"], ["success", "成功"], ["error", "失敗"], ["local_error", "本機失敗"], ["cancelled", "已取消"], ["blocked", "已阻擋"]] },
+    { key: "status", label: "請求狀態", choices: [["", "所有狀態"], ["running", "進行中"], ["success", "成功"], ["error", "失敗"], ["local_error", "本機失敗"], ["cache_hit", "播放已存音檔"], ["cancelled", "已取消"], ["blocked", "已阻擋"]] },
     { key: "from", label: "起始日期（UTC）", type: "date" }, { key: "to", label: "結束日期（UTC）", type: "date" },
   ],
   errors: [
@@ -2114,7 +2116,7 @@ function detailText(value: AdminJsonValue | undefined) {
 }
 
 function usageFields(row: AdminUsageRow): AdminDetailField[] {
-  return [["紀錄 ID", row.id], ["事件編號", eventCode(row.id)], ["使用者", row.owner], ["服務", row.service_name || row.service_id], ["服務類型", kindLabel(row.kind)], ["模型", row.model], ["操作", row.operation], ["結果", row.status], ["耗時", duration(row.duration_ms)], ["輸入 Token", number(row.input_tokens)], ["輸出 Token", number(row.output_tokens)], ["供應商回報字元", number(row.reported_chars)], ["估計字元", number(row.estimated_chars)], ["上游 HTTP 狀態", number(row.upstream_status)], ["錯誤代碼", row.error_code], ["段落", row.segment_ref], ["請求 ID", row.request_id], ["供應商請求 ID", row.provider_request_id], ["影片 ID", row.video_id], ["工作 ID", row.job_id], ["時間（UTC）", utcDate(row.created_at)], ["錯誤摘要", row.error, true]];
+  return [["紀錄 ID", row.id], ["事件編號", eventCode(row.id)], ["使用者", row.owner], ["服務", row.service_name || row.service_id], ["服務類型", kindLabel(row.kind)], ["模型", row.model], ["操作", row.operation], ["結果", row.status], ["耗時", duration(row.duration_ms)], ["輸入 Token", number(row.input_tokens)], ["輸出 Token", number(row.output_tokens)], ["供應商回報字元", number(row.reported_chars)], ["估計字元", number(row.estimated_chars)], ["上游 HTTP 狀態", number(row.upstream_status)], ["錯誤代碼", row.error_code], ["朗讀版本", row.generation_id], ["段落", row.segment_ref], ["請求 ID", row.request_id], ["供應商請求 ID", row.provider_request_id], ["影片 ID", row.video_id], ["工作 ID", row.job_id], ["時間（UTC）", utcDate(row.created_at)], ["錯誤摘要", row.error, true]];
 }
 
 function errorFields(row: AdminErrorRow): AdminDetailField[] {

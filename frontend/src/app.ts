@@ -448,6 +448,7 @@ interface AppReadingResponse {
   invalid_format_kinds?: string[];
   speech_providers?: string[];
   speech_voice_choices?: boolean;
+  saved_speech?: boolean;
 }
 
 interface AppLexiconEntry {
@@ -4687,6 +4688,11 @@ function renderReadingBody(parent: HTMLElement, text: string | null | undefined,
 
 type ReadingAudioModule = typeof import("./reading-audio.js");
 let readingAudioModule: ReadingAudioModule | undefined;
+type SavedReadingModule = typeof import("./reading-saved-audio.js");
+let readingSavedModule: SavedReadingModule | undefined;
+let readingSavedSession: ReturnType<SavedReadingModule["createSavedSpeechSession"]> | undefined;
+let readingSavedEnabled = false;
+let readingSavedState: import("./reading-saved-audio.js").SavedSpeechState = { busy: false, error: "" };
 let readingCloudAudio: ReturnType<ReadingAudioModule["createReadingAudio"]> | undefined;
 let readingCloudStatus: import("./reading-audio.js").CloudReadingStatus = { state: "idle", message: "" };
 let readingRequest = 0;
@@ -4749,6 +4755,34 @@ async function changeReadingCloudProvider(): Promise<void> {
   }
 }
 
+function renderReadingSavedSpeech(): void {
+  const panel = $("#readingSavedSpeech");
+  panel.hidden = !readingSavedEnabled;
+  if (!readingSavedEnabled || !readingSavedModule) return;
+  const presentation = readingSavedModule.savedSpeechPresentation(readingSavedState);
+  $("#readingSavedSpeechStatus").textContent = presentation.message;
+  $("#readingSavedSpeechActions").replaceChildren(...presentation.actions.map((action) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = action.kind === "play" || action.kind === "start" ? "small-primary" : "outline-button";
+    button.disabled = readingSavedState.busy || (readingVoiceRequest !== undefined && action.kind !== "play");
+    button.textContent = action.label;
+    button.addEventListener("click", () => { void readingSavedSession?.dispatch(action); });
+    return button;
+  }));
+}
+
+function syncReadingSavedSpeech(): void {
+  const item = state.readingDocuments.find((documentItem) => documentItem.kind === state.activeReadingKind);
+  const provider = $<HTMLSelectElement>("#readingCloudProvider").value;
+  readingSavedSession?.setTarget(readingSavedEnabled && state.video && item ? {
+    videoId: state.video.id, kind: item.kind, revision: item.speech_revision || "",
+    provider: readingAudioModule?.isCloudReadingVoice(provider) ? provider : undefined,
+    voice: readingVoiceChoices ? $<HTMLSelectElement>("#readingCloudVoice").value : undefined,
+  } : undefined);
+  renderReadingSavedSpeech();
+}
+
 function renderReadingCloud(): void {
   if (!readingAudioModule) return;
   const provider = $<HTMLSelectElement>("#readingCloudProvider");
@@ -4764,19 +4798,24 @@ function renderReadingCloud(): void {
   const loadingVoices = provider.value === "elevenlabs" && readingVoiceRequest !== undefined && !active;
   toggle.disabled = !provider.value || !documentItem?.speech_revision || loadingVoices || readingAudioModule.readingAudioBusy(activity);
   toggle.textContent = readingAudioModule.readingAudioLabel(activity);
+  toggle.hidden = readingSavedEnabled && !active;
   $<HTMLButtonElement>("#readingCloudStop").disabled = !active;
+  const providerField = provider.closest("label");
+  if (providerField) providerField.hidden = provider.options.length <= 1;
+  if (readingSavedEnabled && active && !readingAudioModule.readingAudioBusy(activity)) toggle.disabled = false;
   const label = provider.selectedOptions.item(0)?.textContent;
   notice.hidden = !provider.value;
-  notice.textContent = provider.value ? `朗讀時會將此文件逐段送至 ${label}。語音由 AI 生成。` : "";
+  notice.textContent = provider.value ? (readingSavedEnabled ? `生成時才會將此文件送至 ${label}。` : `朗讀時會將此文件逐段送至 ${label}。語音由 AI 生成。`) : "";
   const message = readingCloudStatus.message || (documentItem?.speech_revision ? "" : "目前文件沒有可朗讀的文字。");
   status.textContent = message;
   status.hidden = !message;
+  syncReadingSavedSpeech();
 }
 
 function toggleReadingCloud(): void {
   const provider = $<HTMLSelectElement>("#readingCloudProvider").value;
   const documentItem = state.readingDocuments.find((item) => item.kind === state.activeReadingKind);
-  if (!readingAudioModule?.isCloudReadingVoice(provider) || !state.video || !documentItem?.speech_revision || !readingCloudAudio) return;
+  if (!readingCloudAudio) return;
   switch (readingCloudStatus.state) {
     case "loading":
     case "waiting": return;
@@ -4785,6 +4824,7 @@ function toggleReadingCloud(): void {
     case "retry":
     case "ready": readingCloudAudio.resume(); return;
     default:
+      if (readingSavedEnabled || !readingAudioModule?.isCloudReadingVoice(provider) || !state.video || !documentItem?.speech_revision) return;
       $<HTMLVideoElement>("#videoPlayer").pause();
       readingCloudAudio.start({
         videoId: state.video.id, kind: documentItem.kind, provider, revision: documentItem.speech_revision,
@@ -4815,6 +4855,8 @@ async function openReading() {
   const token = ++readingRequest;
   const current = () => readingRequest === token && state.video?.id === videoId && $<HTMLDialogElement>("#readingDialog").open;
   readingCloudAudio?.stop();
+  readingSavedEnabled = false;
+  readingSavedSession?.setTarget(undefined);
   readingVoiceChoices = false;
   resetReadingCloudVoices();
   $("#readingCloud").hidden = true;
@@ -4833,21 +4875,21 @@ async function openReading() {
       invalid_format_kinds: result.invalid_format_kinds || [],
     };
     renderReading();
-    if (result.speech_providers?.length) {
+    if (result.speech_providers?.length || result.saved_speech) {
       try {
         const module = readingAudioModule ?? await import("./reading-audio.js");
         if (!current()) return;
         if (!readingAudioModule) {
           window.addEventListener(module.READING_VOICE_SETTINGS_CHANGED, () => {
-            if ($<HTMLDialogElement>("#readingDialog").open && $<HTMLSelectElement>("#readingCloudProvider").value === "elevenlabs") {
-              void changeReadingCloudProvider();
+            if ($<HTMLDialogElement>("#readingDialog").open) {
+              if ($<HTMLSelectElement>("#readingCloudProvider").value === "elevenlabs") void changeReadingCloudProvider();
+              void readingSavedSession?.refresh();
             }
           });
         }
         readingAudioModule = module;
         readingVoiceChoices = result.speech_voice_choices === true;
-        const providers = result.speech_providers.filter(module.isCloudReadingVoice);
-        if (!providers.length) return;
+        const providers = (result.speech_providers ?? []).filter(module.isCloudReadingVoice);
         const select = $<HTMLSelectElement>("#readingCloudProvider");
         select.replaceChildren(readingSelectOption("選擇語音服務", ""), ...providers.map(
           (provider) => readingSelectOption(module.CLOUD_READING_VOICES[provider], provider),
@@ -4855,7 +4897,20 @@ async function openReading() {
         readingCloudAudio ??= module.createReadingAudio((status) => {
           readingCloudStatus = status;
           renderReadingCloud();
+          if (status.state === "error" || status.state === "retry") void readingSavedSession?.refresh();
         });
+        if (result.saved_speech) {
+          readingSavedModule ??= await import("./reading-saved-audio.js");
+          if (!current()) return;
+          readingSavedEnabled = true;
+          readingSavedSession ??= readingSavedModule.createSavedSpeechSession((status) => {
+            readingSavedState = status;
+            renderReadingSavedSpeech();
+          }, (target, id) => {
+            $<HTMLVideoElement>("#videoPlayer").pause();
+            readingCloudAudio?.start(target, 1, id);
+          });
+        }
         $("#readingCloud").hidden = false;
         renderReadingCloud();
       } catch {
@@ -7123,6 +7178,8 @@ function wireEvents() {
   $<HTMLDialogElement>("#readingDialog").addEventListener("close", () => {
     if (!$<HTMLDialogElement>("#readingDialog").open) {
       resetReadingCloudVoices();
+      readingSavedEnabled = false;
+      readingSavedSession?.setTarget(undefined);
       readingCloudAudio?.stop();
     }
   });
@@ -7130,8 +7187,8 @@ function wireEvents() {
   $<HTMLSelectElement>("#readingCloudVoice").addEventListener("change", (event) => {
     if ($<HTMLSelectElement>("#readingCloudProvider").value === "elevenlabs") {
       readingElevenLabsVoice = (event.currentTarget as HTMLSelectElement).value;
-      renderReadingCloud();
     }
+    renderReadingCloud();
   });
   $<HTMLButtonElement>("#readingVoiceSettingsButton").addEventListener("click", (event) => {
     void openReadingVoiceSettings(event.currentTarget as HTMLButtonElement);
@@ -7141,7 +7198,10 @@ function wireEvents() {
     readingVoiceSettingsRequest?.abort();
   });
   $<HTMLButtonElement>("#readingCloudToggle").addEventListener("click", toggleReadingCloud);
-  $<HTMLButtonElement>("#readingCloudStop").addEventListener("click", () => readingCloudAudio?.stop());
+  $<HTMLButtonElement>("#readingCloudStop").addEventListener("click", () => {
+    readingSavedSession?.cancelAutoplay();
+    readingCloudAudio?.stop();
+  });
   window.addEventListener("pagehide", () => readingCloudAudio?.stop());
   $<HTMLButtonElement>("#closeShortcutsButton").addEventListener("click", () => closeDialogById("#shortcutsDialog"));
   $<HTMLButtonElement>("#copyReadingButton").addEventListener("click", async () => {

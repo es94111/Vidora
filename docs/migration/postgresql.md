@@ -39,3 +39,11 @@ vidora-db-migrate verify --source /staging/vidora.sqlite3
 資料庫、備份檔及還原暫存都需要加密儲存。自管 Linux 可使用 LUKS2，雲端 VM 可使用 KMS 加密區塊磁碟。Coolify 備份檔使用專用加密磁碟，在掛載缺失時設定備份失敗。資料庫定期備份與暫存壓縮檔的容量均需納入磁碟規劃。Mac 可透過 Colima 將專用加密磁碟提供給 Coolify。大型資料卷備份前，確認 Docker 對新建容器使用有限的日誌大小，避免壓縮輸出占滿 Docker 磁碟。
 
 [Coolify 資料庫備份](https://coolify.io/docs/databases/backups) · [Coolify 資料卷備份](https://coolify.io/docs/core/persistent-storage/storage-mounts/backups)
+
+### 朗讀音檔備份
+
+保存朗讀音檔的版本使用 schema v68。既有資料庫會在 active 容器啟動時自動升級。回復較舊映像時請同時還原升級前的資料庫與對應的媒體備份。
+
+以本機媒體卷儲存時，備份及還原要配對 PostgreSQL 備份與媒體卷內的 `media/reading-speech/`。採用 S3 或 MEGA S4 時，另以私有物件儲存的備份保留 `reading-speech/` 及同名收據。計畫性備份或換 bucket 前先停止寫入及朗讀工作，將原鍵和值一併複製，並以一份已存朗讀驗證播放後再恢復流量。多節點本機儲存需共用同一媒體卷。
+
+使用者可從閱讀面板清除單份文件的朗讀。管理員在帳號離場時可使用 `DELETE /api/admin/users/{email}/reading-speech` 清除該帳號的全部朗讀音檔，要求標頭使用 `Content-Type: application/json`。帳號權限及影片資料由各自的管理流程處理。

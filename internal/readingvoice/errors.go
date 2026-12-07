@@ -62,6 +62,7 @@ type Failure struct {
 	NextStep          string
 	HTTPStatus        int
 	ProviderRequestID string
+	ReportedChars     *int64
 	Model             string
 	Err               error
 }
@@ -91,6 +92,11 @@ func codeTextFor(code string) [2]string {
 func newFailure(code string, err error) *Failure {
 	text := codeTextFor(code)
 	return &Failure{Code: code, Message: text[0], NextStep: text[1], Err: err}
+}
+
+// SavedFailure restores a stable code without persisting provider messages.
+func SavedFailure(code string) *Failure {
+	return newFailure(code, sentinelFor(code))
 }
 
 // sentinelFor maps a code back to the sentinel the web layer switches on.

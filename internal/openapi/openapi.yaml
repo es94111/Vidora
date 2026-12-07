@@ -1870,6 +1870,35 @@ paths:
           $ref: "#/components/responses/Error"
         default:
           $ref: "#/components/responses/Error"
+  /api/admin/users/{email}/reading-speech:
+    delete:
+      operationId: adminClearUserReadingSpeech
+      summary: 清除指定帳號的朗讀音檔
+      description: 依使用者管理權限收回離場帳號的朗讀版本，並排入私有物件清理。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      parameters:
+        - { name: email, in: path, required: true, schema: { type: string }, description: 帳號信箱。 }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        "200":
+          description: 已清除
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [cleared]
+                properties:
+                  cleared: { const: true }
+        "4XX":
+          { $ref: "#/components/responses/Error" }
+        default:
+          { $ref: "#/components/responses/Error" }
   /api/admin/users/{email}/shares:
     get:
       operationId: adminListUserShares
@@ -4528,6 +4557,7 @@ paths:
                   needs_update: { type: boolean, description: 是否有舊版字幕產生的摘要。 }
                   stale_kinds: { type: array, items: { type: string }, description: 可閱讀的舊版摘要種類。 }
                   invalid_format_kinds: { type: array, items: { type: string }, description: 格式不正確的摘要種類。 }
+                  saved_speech: { type: boolean, description: 支援保存與重用朗讀音檔。 }
                   speech_providers: { type: array, items: { type: string }, description: 伺服器已設定的雲端語音。 }
                   speech_voice_choices: { type: boolean, description: 是否支援在可用的雲端服務中選擇音色。 }
         "4XX":
@@ -4598,7 +4628,7 @@ paths:
     post:
       operationId: speakVideoReading
       summary: 朗讀影片文件
-      description: 為呼叫者擁有的影片文件生成一段 MP3 語音，並核對內容指紋。
+      description: 為呼叫者擁有的文件核對內容指紋，回傳已存 MP3 或合成指定段落。
       tags: [ai]
       x-vidora-auth-level: session
       parameters:
@@ -4653,6 +4683,153 @@ paths:
           $ref: "#/components/responses/ReadingSynthesisError"
         default:
           $ref: "#/components/responses/ReadingSynthesisError"
+  /api/videos/{videoId}/reading/speech/generations:
+    get:
+      operationId: findSavedReadingSpeech
+      summary: 查詢文件的朗讀音檔
+      description: 查詢已存版本及背景進度。沒有語音服務金鑰時也能查詢。
+      tags: [ai]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+        - { name: kind, in: query, required: true, schema: { type: string }, description: 閱讀文件種類。 }
+        - { name: provider, in: query, required: false, schema: { $ref: "#/components/schemas/SavedReadingProvider" }, description: 欲比對的朗讀服務。 }
+        - { name: voice, in: query, required: false, schema: { type: string }, description: 指定音色，省略時使用預設。 }
+      responses:
+        "200":
+          description: 已存版本和待完成版本
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, revision, active, candidate, can_generate]
+                properties:
+                  status: { $ref: "#/components/schemas/SavedReadingStatus" }
+                  revision: { type: string }
+                  active: { anyOf: [{ $ref: "#/components/schemas/SavedReadingVersion" }, { type: "null" }] }
+                  candidate: { anyOf: [{ $ref: "#/components/schemas/SavedReadingVersion" }, { type: "null" }] }
+                  can_generate: { type: boolean }
+        "4XX":
+          { $ref: "#/components/responses/Error" }
+        default:
+          { $ref: "#/components/responses/Error" }
+    post:
+      operationId: startSavedReadingSpeech
+      summary: 開始或重新生成朗讀音檔
+      description: 明示開始背景生成。重新生成前需要確認可能增加用量。
+      tags: [ai]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, provider, revision, mode, request_id]
+              properties:
+                kind: { type: string }
+                provider: { $ref: "#/components/schemas/SavedReadingProvider" }
+                voice: { type: string, maxLength: 80 }
+                revision: { type: string }
+                mode: { type: string, enum: [reuse, regenerate] }
+                request_id: { $ref: "#/components/schemas/SavedReadingRequestID" }
+                confirmed: { type: boolean }
+                expected_generation_id: { type: string }
+      responses:
+        "200":
+          { $ref: "#/components/responses/SavedReadingVersion" }
+        "202":
+          { $ref: "#/components/responses/SavedReadingVersion" }
+        "4XX":
+          { $ref: "#/components/responses/ReadingSynthesisError" }
+        default:
+          { $ref: "#/components/responses/ReadingSynthesisError" }
+    delete:
+      operationId: clearSavedReadingSpeech
+      summary: 清除文件的朗讀音檔
+      description: 立即撤下可播放版本並排入私有物件清理。
+      tags: [ai]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+        - { name: kind, in: query, required: true, schema: { type: string }, description: 閱讀文件種類。 }
+      responses:
+        "204":
+          description: 已清除
+        "4XX":
+          { $ref: "#/components/responses/Error" }
+        default:
+          { $ref: "#/components/responses/Error" }
+  /api/videos/{videoId}/reading/speech/generations/{generationId}:
+    get:
+      operationId: savedReadingSpeechStatus
+      summary: 查詢指定朗讀版本
+      description: 讀取目前進度與安全的錯誤資訊。
+      tags: [ai]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+        - { name: generationId, in: path, required: true, schema: { type: string }, description: 朗讀版本 ID。 }
+      responses:
+        "200":
+          { $ref: "#/components/responses/SavedReadingVersion" }
+        "4XX":
+          { $ref: "#/components/responses/Error" }
+        default:
+          { $ref: "#/components/responses/Error" }
+  /api/videos/{videoId}/reading/speech/generations/{generationId}/parts/{part}:
+    get:
+      operationId: streamSavedReadingSpeechPart
+      summary: 播放私有朗讀音檔分段
+      description: 驗證擁有者後讀取指定版本的已存 MP3。
+      tags: [ai]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+        - { name: generationId, in: path, required: true, schema: { type: string }, description: 朗讀版本 ID。 }
+        - { name: part, in: path, required: true, schema: { type: integer, minimum: 0 }, description: 從零開始的分段索引。 }
+        - { name: Range, in: header, required: false, schema: { type: string }, description: HTTP 位元組範圍。 }
+        - { name: X-Reading-Request-Id, in: header, required: false, schema: { $ref: "#/components/schemas/SavedReadingRequestID" }, description: 本次播放的請求識別碼。 }
+      responses:
+        "200":
+          { $ref: "#/components/responses/SavedReadingAudioPart" }
+        "206":
+          { $ref: "#/components/responses/SavedReadingAudioPart" }
+        "4XX":
+          { $ref: "#/components/responses/Error" }
+        default:
+          { $ref: "#/components/responses/Error" }
+  /api/videos/{videoId}/reading/speech/generations/{generationId}/retry:
+    post:
+      operationId: retrySavedReadingSpeech
+      summary: 續做或修復指定朗讀版本
+      description: 保留已成功的分段。可能重新呼叫供應商時需要確認。
+      tags: [ai]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+        - { name: generationId, in: path, required: true, schema: { type: string }, description: 朗讀版本 ID。 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [request_id]
+              properties:
+                request_id: { $ref: "#/components/schemas/SavedReadingRequestID" }
+                confirmed: { type: boolean }
+      responses:
+        "200":
+          { $ref: "#/components/responses/SavedReadingVersion" }
+        "202":
+          { $ref: "#/components/responses/SavedReadingVersion" }
+        "4XX":
+          { $ref: "#/components/responses/ReadingSynthesisError" }
+        default:
+          { $ref: "#/components/responses/ReadingSynthesisError" }
   /api/videos/{videoId}/reading/client-events:
     post:
       operationId: reportReadingClientEvent
@@ -6512,6 +6689,29 @@ paths:
           $ref: "#/components/responses/Error"
 components:
   schemas:
+    SavedReadingProvider: { type: string, enum: [openai, elevenlabs, gemini] }
+    SavedReadingRequestID: { type: string, pattern: "^[A-Za-z0-9_-]{8,128}$" }
+    SavedReadingStatus: { type: string, enum: [not_generated, generating, completed, partial, failed, needs_update, needs_repair] }
+    SavedReadingVersion:
+      type: object
+      required: [id, status, revision, provider, model, voice, voice_label, created_at, completed_at, ready_parts, total_parts, first_part_ready, current, retry_requires_confirmation]
+      properties:
+        id: { type: string }
+        status: { $ref: "#/components/schemas/SavedReadingStatus" }
+        revision: { type: string }
+        provider: { $ref: "#/components/schemas/SavedReadingProvider" }
+        model: { type: string }
+        voice: { type: string }
+        voice_label: { type: string }
+        created_at: { type: string }
+        completed_at: { type: string }
+        ready_parts: { type: integer, minimum: 0 }
+        total_parts: { type: integer, minimum: 1 }
+        first_part_ready: { type: boolean }
+        current: { type: boolean }
+        retry_requires_confirmation: { type: boolean }
+        problem: { type: string }
+        event_code: { type: string }
     ReadingVoiceID:
       type: string
       pattern: "^[A-Za-z0-9_-]{1,80}$"
@@ -6824,6 +7024,26 @@ components:
               voice_id: { $ref: "#/components/schemas/ReadingVoiceIDInput" }
               label: { $ref: "#/components/schemas/ReadingVoiceLabelInput" }
   responses:
+    SavedReadingVersion:
+      description: 朗讀版本與進度
+      content:
+        application/json:
+          schema:
+            { $ref: "#/components/schemas/SavedReadingVersion" }
+    SavedReadingAudioPart:
+      description: 授權的私有 MP3 分段。
+      headers:
+        X-Reading-Speech-Parts:
+          description: 此版本總段數。
+          schema: { type: integer, minimum: 1 }
+        X-Reading-Voice-Id:
+          description: ElevenLabs 音色 ID。
+          schema: { $ref: "#/components/schemas/ReadingVoiceID" }
+        X-Reading-Event-Id:
+          description: 已存播放事件編號。
+          schema: { type: string }
+      content:
+        audio/mpeg: {}
     ReadingVoicePreferences:
       description: 登入且可使用工作區的帳號已儲存的 ElevenLabs 音色與預設。
       content:

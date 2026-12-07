@@ -93,6 +93,7 @@ export interface ReadingAudioTarget {
   provider: CloudReadingVoice;
   voice?: string;
   revision: string;
+  generationId?: string;
 }
 
 interface ReadingPlayback {
@@ -109,7 +110,7 @@ interface ReadingPlayback {
 /** One browser-side failure kind the event endpoint accepts. */
 type ReadingClientEventKind = "network_error" | "timeout" | "decode_error" | "playback_error" | "load_error";
 
-function newRequestId(): string {
+export function newReadingRequestId(): string {
   if (typeof crypto !== "undefined" && "randomUUID" in crypto) return crypto.randomUUID();
   return `reading-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 }
@@ -264,7 +265,7 @@ export function createReadingAudio(onStatus: (status: CloudReadingStatus) => voi
     const { target, rate } = active;
     const controller = active.controller = new AbortController();
     active.part = part;
-    report("loading", "正在生成語音…");
+    report("loading", target.generationId ? "正在載入已存語音…" : "正在生成語音…");
     clearAudio();
     let timedOut = false;
     const timer = setTimeout(() => {
@@ -272,16 +273,38 @@ export function createReadingAudio(onStatus: (status: CloudReadingStatus) => voi
       controller.abort();
     }, 70_000);
     try {
-      const response = await fetch(`/api/videos/${encodeURIComponent(target.videoId)}/reading/speech`, {
-        method: "POST",
+      const endpoint = "/api/videos/" + encodeURIComponent(target.videoId) + "/reading/speech";
+      const saved = target.generationId ? endpoint + "/generations/" + encodeURIComponent(target.generationId) : undefined;
+      const response = await fetch(saved ? saved + "/parts/" + part : endpoint, {
+        method: saved ? "GET" : "POST",
         credentials: "same-origin",
         cache: "no-store",
         redirect: "error",
-        headers: { "Content-Type": "application/json", Accept: "audio/mpeg, application/json" },
-        body: JSON.stringify({ kind: target.kind, provider: target.provider, voice: target.voice || active.resolvedVoice, revision: target.revision, part, request_id: active.requestId }),
+        headers: saved
+          ? { "X-Reading-Request-Id": active.requestId, Accept: "audio/mpeg, application/json" }
+          : { "Content-Type": "application/json", Accept: "audio/mpeg, application/json" },
+        body: saved ? undefined : JSON.stringify({
+          kind: target.kind, provider: target.provider, voice: target.voice || active.resolvedVoice,
+          revision: target.revision, part, request_id: active.requestId,
+        }),
         signal: controller.signal,
       });
       if (!response.ok) {
+        if (saved && response.status === 409) {
+          const progress = await fetch(saved, {
+            credentials: "same-origin", cache: "no-store", redirect: "error", signal: controller.signal,
+          });
+          const current: unknown = progress.ok ? await progress.json() : null;
+          if (playback !== active) return;
+          if (current && typeof current === "object" && "status" in current && current.status === "generating") {
+            report("waiting", "正在等待下一段語音…");
+            retryTimer = setTimeout(() => {
+              retryTimer = undefined;
+              if (playback === active) void loadPart(active, part);
+            }, 1500);
+            return;
+          }
+        }
         const message = await readingResponseError(response, "語音生成失敗，請稍後再試。");
         if (playback !== active) return;
         if (response.status === 429 || response.status >= 500) {
@@ -344,9 +367,9 @@ export function createReadingAudio(onStatus: (status: CloudReadingStatus) => voi
     }
   }
 
-  function start(target: ReadingAudioTarget, rate = 1): void {
+  function start(target: ReadingAudioTarget, rate = 1, requestId = newReadingRequestId()): void {
     stop();
-    const active: ReadingPlayback = { target, rate, part: 0, requestId: newRequestId() };
+    const active: ReadingPlayback = { target, rate, part: 0, requestId };
     playback = active;
     void loadPart(active, 0);
   }

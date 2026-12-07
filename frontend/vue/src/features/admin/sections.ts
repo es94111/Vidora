@@ -166,7 +166,7 @@ export const FILTERS: Record<string, AdminFilterSpec[]> = {
     { key: "service_id", label: "供應商", placeholder: "服務 ID", type: "text" },
     { key: "operation", label: "功能", placeholder: "操作名稱", type: "text" },
     { key: "kind", label: "服務類型", choices: [["", "所有類型"], ["chat", "對話"], ["transcription", "語音轉錄"], ["tts", "朗讀合成"], ["search", "網頁搜尋"]] },
-    { key: "status", label: "請求狀態", choices: [["", "所有狀態"], ["running", "進行中"], ["success", "成功"], ["error", "失敗"], ["local_error", "本機失敗"], ["cancelled", "已取消"], ["blocked", "已阻擋"]] },
+    { key: "status", label: "請求狀態", choices: [["", "所有狀態"], ["running", "進行中"], ["success", "成功"], ["error", "失敗"], ["local_error", "本機失敗"], ["cache_hit", "播放已存音檔"], ["cancelled", "已取消"], ["blocked", "已阻擋"]] },
     { key: "from", label: "起始日期（UTC）", type: "date" }, { key: "to", label: "結束日期（UTC）", type: "date" },
   ],
   errors: [
