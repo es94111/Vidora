@@ -4694,7 +4694,6 @@ let readingVoiceChoices = false;
 let readingVoiceRequest: AbortController | undefined;
 let readingVoiceSettingsRequest: AbortController | undefined;
 let readingElevenLabsVoice = "";
-let readingElevenLabsDefault = "";
 
 function readingSelectOption(label: string, value: string): HTMLOptionElement {
   const option = document.createElement("option");
@@ -4710,7 +4709,6 @@ function readingVoiceNotice(message: string): void {
 }
 
 function resetReadingCloudVoices(): void {
-  readingElevenLabsDefault = "";
   readingVoiceRequest?.abort();
   readingVoiceRequest = undefined;
   $("#readingCloudVoiceField").hidden = true;
@@ -4735,7 +4733,6 @@ async function changeReadingCloudProvider(): Promise<void> {
     const select = $<HTMLSelectElement>("#readingCloudVoice");
     select.append(...voices.map(({ id, name }) => readingSelectOption(name, id)));
     if (provider === "elevenlabs") {
-      readingElevenLabsDefault = defaultVoiceId;
       select.options[0].text = module.elevenLabsDefaultLabel(voices, defaultVoiceId);
       readingElevenLabsVoice = module.availableReadingVoice(voices, readingElevenLabsVoice);
       select.value = readingElevenLabsVoice;
@@ -4764,9 +4761,8 @@ function renderReadingCloud(): void {
   provider.disabled = active;
   const voice = $<HTMLSelectElement>("#readingCloudVoice");
   voice.disabled = active || readingVoiceRequest !== undefined;
-  const needsVoice = provider.value === "elevenlabs" && readingVoiceChoices && !active &&
-    (readingVoiceRequest !== undefined || !(voice.value || readingElevenLabsDefault));
-  toggle.disabled = !provider.value || !documentItem?.speech_revision || needsVoice || readingAudioModule.readingAudioBusy(activity);
+  const loadingVoices = provider.value === "elevenlabs" && readingVoiceRequest !== undefined && !active;
+  toggle.disabled = !provider.value || !documentItem?.speech_revision || loadingVoices || readingAudioModule.readingAudioBusy(activity);
   toggle.textContent = readingAudioModule.readingAudioLabel(activity);
   $<HTMLButtonElement>("#readingCloudStop").disabled = !active;
   const label = provider.selectedOptions.item(0)?.textContent;

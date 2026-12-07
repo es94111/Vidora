@@ -6846,7 +6846,7 @@ components:
                     updated_at: { type: string, format: date-time }
               default_voice_id: { type: string, description: 帳號預設音色 ID。空字串表示尚未設定。 }
     ReadingSynthesisError:
-      description: 朗讀或試聽失敗。供應商錯誤使用安全分類，事件編號可在管理後台查詢。
+      description: 朗讀或試聽失敗。供應商錯誤使用安全分類。事件成功寫入時可用編號查詢後台，寫入失敗時可查詢伺服器日誌。
       content:
         application/json:
           schema:

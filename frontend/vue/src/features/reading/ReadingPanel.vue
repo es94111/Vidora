@@ -121,10 +121,7 @@ const currentSpeechAvailable = computed(() => usesCloud.value
   ? Boolean(speechScope.value && speechRevision.value && speechText.value)
   : speechCanSpeak.value);
 const canToggleSpeech = computed(() => currentSpeechAvailable.value && (
-  !usesElevenLabs.value || !hasVoiceChoices.value || currentSpeechActive.value ||
-  (!voicesLoading.value && Boolean(
-    availableReadingVoice(cloudVoices.value, elevenLabsVoice.value) || elevenLabsDefault.value
-  ))
+  !usesElevenLabs.value || !voicesLoading.value || currentSpeechActive.value
 ));
 const cloudNotice = computed(() => {
   const provider = speechVoiceProvider.value;
@@ -151,7 +148,8 @@ function toggleSpeech(): void {
     else if (speechRevision.value) {
       cloud.start({
         videoId: speechScope.value, kind: speechKind.value, provider,
-        revision: speechRevision.value, voice: hasVoiceChoices.value ? selectedCloudVoice.value : undefined,
+        revision: speechRevision.value,
+        voice: hasVoiceChoices.value ? availableReadingVoice(cloudVoices.value, selectedCloudVoice.value) : undefined,
       }, speechRate.value);
     }
   }

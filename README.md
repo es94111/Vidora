@@ -186,11 +186,13 @@ vidora-archive encrypt-storage archive /isolated/old-backup.zip /isolated/conver
 
 登入 Vidora 網頁後，在側欄選「設定 → 朗讀語音」，貼上 ElevenLabs My Voices 的 Voice ID 並命名。每個帳號可保存 30 個音色，可修改名稱與 ID、試聽、刪除或選為預設。重新登入或換瀏覽器會讀取同一份帳號資料。試聽以固定短句合成，可能消耗 ElevenLabs 額度，並在後台另記用量。 [ElevenLabs My Voices](https://elevenlabs.io/docs/help-center/product/voices/my-voices/how-do-i-share-a-voice)
 
-在網頁或 iPhone 開啟「閱讀摘要與逐字稿」，先選「朗讀服務」，再選音色。OpenAI 和 Gemini 使用內建音色。ElevenLabs 依序使用本次選定的音色、Vidora 帳號預設或伺服器備援音色。三者都未指定時，請在網頁新增或選擇音色。儲存與列出音色只讀寫 Vidora 資料庫，使用者按試聽或朗讀才送出 ElevenLabs 合成請求。管理員可用事件編號在後台查詢供應商錯誤的分類。 [ElevenLabs 合成 API](https://elevenlabs.io/docs/api-reference/text-to-speech/convert/)
+在網頁或 iPhone 開啟「閱讀摘要與逐字稿」，先選「朗讀服務」，再選音色。OpenAI 和 Gemini 使用內建音色。ElevenLabs 依序使用本次選定的音色、Vidora 帳號預設或伺服器備援音色。三者都未指定時，請在網頁新增或選擇音色。儲存與列出音色只讀寫 Vidora 資料庫，使用者按試聽或朗讀才送出 ElevenLabs 合成請求。管理員可用事件編號查詢供應商錯誤。成功記錄的事件在管理後台可查，記錄寫入失敗時從伺服器日誌查詢。 [ElevenLabs 合成 API](https://elevenlabs.io/docs/api-reference/text-to-speech/convert/)
 
-OpenAI 預設使用 `gpt-4o-mini-tts` 和 `marin`，可用 `VIDORA_OPENAI_TTS_MODEL` 和 `VIDORA_OPENAI_TTS_VOICE` 調整。使用 `tts-1` 或 `tts-1-hd` 時，留空或指定不相容的音色會使用 `alloy`。 [OpenAI 語音](https://developers.openai.com/api/docs/guides/text-to-speech)
+OpenAI 預設使用 `gpt-4o-mini-tts` 和 `marin`，可用 `VIDORA_OPENAI_TTS_MODEL` 和 `VIDORA_OPENAI_TTS_VOICE` 調整。使用 `tts-1` 或 `tts-1-hd` 時，留空或指定不相容的音色會使用 `alloy`。音色只能從模型目錄中選擇，OpenAI API 不接受自訂音色。 [OpenAI 語音](https://developers.openai.com/api/docs/guides/text-to-speech)
 
 ElevenLabs 的 `VIDORA_ELEVENLABS_TTS_MODEL` 預設為 `eleven_multilingual_v2`。`VIDORA_ELEVENLABS_TTS_VOICE_ID` 可留空或指定全站備援音色 ID。備援 ID 格式有誤時，Vidora 仍可用格式合法的個人音色合成。API 金鑰須有 Text to Speech 權限，使用分享音色前請確認該音色可在金鑰所屬工作區使用。 [ElevenLabs 金鑰權限](https://elevenlabs.io/docs/overview/administration/workspaces/api-keys)
+
+Gemini 預設使用 `gemini-2.5-flash-preview-tts` 和 `Kore`，可用 `VIDORA_GEMINI_TTS_MODEL` 和 `VIDORA_GEMINI_TTS_VOICE` 調整；音色限 Google 預建清單（Kore、Puck、Zephyr 等）。Gemini 回傳的是原始 PCM 音訊，Vidora 會在伺服器以 ffmpeg 轉成 MP3，因此使用 Gemini 朗讀的伺服器需要安裝 ffmpeg。 [Gemini 語音生成](https://ai.google.dev/gemini-api/docs/speech-generation)
 
 使用雲端語音朗讀時，伺服器會將文件逐段送到供應商。朗讀與試聽共用既有的每帳號限流。網頁的瀏覽器語音與 iPhone 語音可直接使用。
 
