@@ -44,6 +44,7 @@ struct ReadingSpeechRequest: Encodable, Sendable {
     let voice: String?
     let revision: String
     let part: Int
+    var requestId: String? = nil
 }
 
 struct ReadingVoiceOption: Decodable, Identifiable, Sendable {

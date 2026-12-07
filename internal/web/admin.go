@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -749,6 +750,23 @@ func (s *Server) adminWrite(ctx context.Context, method, suffix string,
 	if match := adminJobActionPattern.FindStringSubmatch(suffix); match != nil && method == http.MethodPost {
 		return s.adminJobAction(ctx, match[1], match[2], actor)
 	}
+	if target, ok := access.ReadingSpeechClearAccount(suffix); ok && method == http.MethodDelete {
+		email := strings.ToLower(strings.TrimSpace(target))
+		if access.Role(actor) == "operator" && access.Role(email) != "" {
+			return 0, nil, admin.New(http.StatusForbidden, "營運角色只能管理一般使用者。")
+		}
+		if s.store == nil || email == "" {
+			return 0, nil, admin.New(http.StatusServiceUnavailable, adminNotReadyMessage)
+		}
+		err := s.store.Transaction(ctx, func(tx *sql.Tx) error {
+			if err := s.store.RetireReadingSpeech(ctx, tx, email, "", ""); err != nil {
+				return err
+			}
+			return admin.Audit(ctx, tx, actor, "user.reading_speech.clear", email, "{}")
+		})
+		return http.StatusOK, map[string]any{"cleared": true}, err
+	}
+
 	if match := adminUserPattern.FindStringSubmatch(suffix); match != nil && method == http.MethodPut {
 		result, err := service.SaveUser(ctx, actor, payload, &match[1])
 		if err != nil {

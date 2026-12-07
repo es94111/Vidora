@@ -3,6 +3,7 @@ package megas4
 import (
 	"context"
 	"errors"
+	"github.com/es94111/vidora/internal/store"
 	"io"
 	"os"
 	"path/filepath"
@@ -468,5 +469,75 @@ func TestGetReportsInterruptedMigration(t *testing.T) {
 	}
 	if status.MigrateStatus != "interrupted" || status.MigrateDone != 1 || status.MigrateTotal != 4 {
 		t.Fatalf("status = %+v, want interrupted with the stored counters", status)
+	}
+}
+
+func TestMigratePrivateReadingSpeechVerifiesContent(t *testing.T) {
+	service := testService(t)
+	fake := newFakeS4(t)
+	seedSettings(t, service, fake)
+	service.MediaRoot = t.TempDir()
+	bootWithStoredSettings(t, service)
+	ctx := context.Background()
+	database := store.New(service.Handle)
+	video, err := database.CreateVideo(ctx, "saved speech", nil, nil, "owner", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := database.StartReadingSpeech(ctx, store.StartReadingSpeech{RequestID: "migrate-reading",
+		Document: store.ReadingSpeechDocument{Owner: "owner", VideoID: video["id"].(string), Kind: "intro_zh"},
+		Total:    1, Part: -1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	work, err := database.ClaimReadingSpeechPart(ctx, g.ID, 0)
+	if err != nil || work == nil {
+		t.Fatalf("claim: %v %v", work, err)
+	}
+	audio := "ID3-original-audio"
+	path := writeLocalMedia(t, service.MediaRoot, work.StagingKey, audio)
+	writeLocalMedia(t, service.MediaRoot, work.StagingKey+".json", "{}")
+	fake.objects[work.StagingKey] = []byte(strings.Repeat("x", len(audio)))
+	if err := database.MarkReadingSpeechDispatched(ctx, work); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.FinishReadingSpeechPart(ctx, g, work, int64(len(audio)), "verified-by-worker"); err != nil {
+		t.Fatal(err)
+	}
+	other, err := database.StartReadingSpeech(ctx, store.StartReadingSpeech{RequestID: "retired-metering",
+		Document: store.ReadingSpeechDocument{Owner: "owner", VideoID: video["id"].(string), Kind: "summary_zh"},
+		Total:    1, Part: -1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	outbox, err := database.ClaimReadingSpeechPart(ctx, other.ID, 0)
+	if err != nil || outbox == nil {
+		t.Fatalf("claim unmetered attempt: %v %v", outbox, err)
+	}
+	if err := database.MarkReadingSpeechDispatched(ctx, outbox); err != nil {
+		t.Fatal(err)
+	}
+	writeLocalMedia(t, service.MediaRoot, outbox.StagingKey+".json", "{}")
+	if err := database.ClearReadingSpeech(ctx, "owner", video["id"].(string), "summary_zh"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.StartMigrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	status := waitForMigrate(t, service)
+	if status.MigrateDone != 3 || status.MigrateFailed != 0 || status.MigrateSkipped != 0 {
+		t.Fatalf("migration status = %+v", status)
+	}
+	if got, ok := fake.object(work.StagingKey); !ok || string(got) != audio {
+		t.Fatalf("destination audio = %q, %v", got, ok)
+	}
+	if _, ok := fake.object(work.StagingKey + ".json"); !ok {
+		t.Fatal("attempt receipt was omitted")
+	}
+	if _, ok := fake.object(outbox.StagingKey + ".json"); !ok {
+		t.Fatal("retired generation's unmetered receipt was omitted")
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("local audio was not cleared after verification: %v", err)
 	}
 }

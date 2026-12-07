@@ -307,6 +307,7 @@ export interface AdminUsageRow {
   errorCode: string | null;
   reportedChars: number | null;
   estimatedChars: number | null;
+  generationId?: string | null;
   segmentRef: string | null;
 }
 
@@ -336,6 +337,7 @@ export function decodeUsageRow(value: unknown): AdminUsageRow | null {
     errorCode: optStr(value.error_code),
     reportedChars: int(value.reported_chars),
     estimatedChars: int(value.estimated_chars),
+    generationId: optStr(value.generation_id),
     segmentRef: optStr(value.segment_ref),
   };
 }

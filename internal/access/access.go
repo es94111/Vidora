@@ -164,6 +164,17 @@ var askPromptRoundPattern = regexp.MustCompile(`^ask-prompts/rounds/([0-9a-f-]+)
 var askPromptRunPattern = regexp.MustCompile(`^ask-prompts/rounds/([0-9a-f-]+)/(validate|cancel)$`)
 var askPromptReviewPattern = regexp.MustCompile(`^ask-prompts/rounds/([0-9a-f-]+)/(reviewers|review)$`)
 
+var userSavedSpeechPattern = regexp.MustCompile(`^users/([^/]+)/reading-speech$`)
+
+// ReadingSpeechClearAccount matches an administrative owner's audio purge.
+func ReadingSpeechClearAccount(suffix string) (string, bool) {
+	match := userSavedSpeechPattern.FindStringSubmatch(suffix)
+	if match == nil {
+		return "", false
+	}
+	return match[1], true
+}
+
 // EndpointCapability is the default-deny mapping from an HTTP request to the
 // capability it requires; "" means no capability mapping applies.
 func EndpointCapability(method, suffix string) string {
@@ -273,6 +284,9 @@ func EndpointCapability(method, suffix string) string {
 			return match[1] + ".write"
 		}
 	case "DELETE":
+		if userSavedSpeechPattern.MatchString(suffix) {
+			return "users.write"
+		}
 		if match := deleteItemPattern.FindStringSubmatch(suffix); match != nil {
 			return match[1] + ".write"
 		}

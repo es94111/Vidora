@@ -138,7 +138,7 @@ final class ReadingSpeech: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesizerD
         guard let active = cloud else { return }
         state = .loading
         let request = ReadingSpeechRequest(kind: active.document.kind, provider: active.provider.rawValue,
-            voice: active.voiceID, revision: active.revision, part: active.part)
+            voice: active.voiceID, revision: active.revision, part: active.part, requestId: active.id.uuidString)
         pending = Task { [weak self] in
             do {
                 let part = try await active.client.readingSpeech(videoID: active.videoID, request: request)

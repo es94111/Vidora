@@ -552,14 +552,14 @@ func CheckDB(ctx context.Context, path string, key []byte, schema *int) (int, []
 	if version < 1 || version > store.LatestVersion() || (schema != nil && version != *schema) {
 		return 0, nil, errors.New("Unsupported database schema")
 	}
-	refs, err := references(ctx, handle)
+	refs, err := references(ctx, handle, version)
 	if err != nil {
 		return 0, nil, err
 	}
 	return version, refs, nil
 }
 
-func references(ctx context.Context, handle *sql.DB) ([]string, error) {
+func references(ctx context.Context, handle *sql.DB, version int) ([]string, error) {
 	// 兩個來源各自 keyset 分批（第 9 輪爆炸 #1）：單一 UNION 查詢會把整批
 	// 結果物化在 SQLite 暫存並長時間佔住唯一連線；改為 5000 鍵/批讀取後再合流。
 	seen := map[string]bool{}
@@ -595,6 +595,15 @@ func references(ctx context.Context, handle *sql.DB) ([]string, error) {
 			if batch < 5000 {
 				break
 			}
+		}
+	}
+	if version >= store.ReadingSpeechSchemaVersion {
+		audioKeys, err := store.New(handle).ReadingSpeechMediaKeys(ctx, false)
+		if err != nil {
+			return nil, err
+		}
+		for _, key := range audioKeys {
+			seen[key] = true
 		}
 	}
 	result := make([]string, 0, len(seen))

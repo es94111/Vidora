@@ -533,6 +533,8 @@ func run() error {
 	defer server.Close()
 	stopLearning := server.StartAskPromptLearning(ctx, gates.claimJobs)
 	defer stopLearning()
+	stopReadingSpeech := server.StartReadingSpeechWorker(ctx, gates.claimJobs)
+	defer stopReadingSpeech()
 
 	// Handlers are registered by web.New, so the worker pool only starts once
 	// every kind has somewhere to go.
@@ -554,6 +556,7 @@ func run() error {
 	// take work again, and jobs it accepted over HTTP stayed queued forever.
 	signals.set(func() {
 		server.SetAskPromptLearningActive(false)
+		server.SetReadingSpeechActive(false)
 		if options.Jobs != nil {
 			options.Jobs.Drain()
 		}
@@ -572,6 +575,7 @@ func run() error {
 			return
 		}
 		server.SetAskPromptLearningActive(true)
+		server.SetReadingSpeechActive(true)
 		if options.Jobs != nil {
 			options.Jobs.Activate(ctx)
 		}

@@ -118,3 +118,31 @@ func TestUnknownAPIPathsAreNotFound(t *testing.T) {
 		}
 	}
 }
+
+func TestPrivateSavedReadingRoutesRequireSession(t *testing.T) {
+	server, manager := videoTestServer(t)
+	base := "/api/videos/00000000-0000-0000-0000-000000000001/reading/speech/generations"
+	for _, route := range []struct{ method, path string }{
+		{"GET", base}, {"HEAD", base}, {"POST", base}, {"DELETE", base},
+		{"GET", base + "/version-01"}, {"HEAD", base + "/version-01"},
+		{"GET", base + "/version-01/parts/0"}, {"HEAD", base + "/version-01/parts/0"}, {"POST", base + "/version-01/retry"},
+	} {
+		resp := adminRequest(t, server, route.method, route.path, nil, "application/json", nil)
+		if resp.Code != http.StatusUnauthorized {
+			t.Fatalf("%s %s = %d, want 401", route.method, route.path, resp.Code)
+		}
+	}
+	adminPath := "/api/admin/users/owner@example.com/reading-speech"
+	if resp := adminRequest(t, server, http.MethodDelete, adminPath, nil, "application/json", nil); resp.Code != http.StatusUnauthorized {
+		t.Fatalf("anonymous admin clear = %d, want 401", resp.Code)
+	}
+	viewer := signedIn(t, manager, adminTestViewer)
+	if resp := adminRequest(t, server, http.MethodDelete, adminPath, viewer, "application/json", nil); resp.Code != http.StatusForbidden {
+		t.Fatalf("non-manager admin clear = %d, want 403", resp.Code)
+	}
+
+	cookie := signedIn(t, manager, adminTestStaff)
+	if resp := adminRequest(t, server, http.MethodPut, base, cookie, "application/json", nil); resp.Code != http.StatusNotFound {
+		t.Fatalf("unsupported PUT = %d, want 404", resp.Code)
+	}
+}

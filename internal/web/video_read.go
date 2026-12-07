@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"net/http"
 	"strconv"
 	"strings"
@@ -241,7 +242,7 @@ func (s *Server) apiVideoReading(w http.ResponseWriter, r *http.Request, videoID
 		if formatted, ok := document["format_error"].(bool); ok && formatted {
 			invalid = append(invalid, document["kind"])
 		}
-		if available, _ := document["available"].(bool); available && len(providers) > 0 {
+		if available, _ := document["available"].(bool); available && (len(providers) > 0 || s.mediaStorage() != nil) {
 			body := textOf(document["body"])
 			if readingvoice.HasText(body, strings.HasPrefix(textOf(document["kind"]), "transcript_")) {
 				document["speech_revision"] = readingvoice.Revision(body)
@@ -254,6 +255,9 @@ func (s *Server) apiVideoReading(w http.ResponseWriter, r *http.Request, videoID
 		"needs_update":         false,
 		"stale_kinds":          []any{},
 		"invalid_format_kinds": invalid,
+	}
+	if s.mediaStorage() != nil {
+		payload["saved_speech"] = true
 	}
 	if len(providers) > 0 {
 		payload["speech_providers"] = providers
@@ -271,10 +275,10 @@ func (s *Server) apiVideoReading(w http.ResponseWriter, r *http.Request, videoID
 // segments, everything else comes from the stored asset.
 func (s *Server) readingDocuments(r *http.Request, videoID string, owner *string,
 	segments []map[string]any) ([]map[string]any, error) {
-	return s.readingDocumentsFor(r, videoID, owner, segments, readingTypes)
+	return s.readingDocumentsFor(r.Context(), videoID, owner, segments, readingTypes)
 }
 
-func (s *Server) readingDocumentsFor(r *http.Request, videoID string, owner *string,
+func (s *Server) readingDocumentsFor(ctx context.Context, videoID string, owner *string,
 	segments []map[string]any, types []readingType) ([]map[string]any, error) {
 	var assets map[string]any
 	var grouped []map[string]any
@@ -284,7 +288,7 @@ func (s *Server) readingDocumentsFor(r *http.Request, videoID string, owner *str
 			rows := segments
 			if language != "original" {
 				if grouped == nil {
-					cues, err := s.store.ListTranslationCues(r.Context(), videoID, owner)
+					cues, err := s.store.ListTranslationCues(ctx, videoID, owner)
 					if err != nil {
 						return nil, err
 					}
@@ -325,7 +329,7 @@ func (s *Server) readingDocumentsFor(r *http.Request, videoID string, owner *str
 		}
 		if assets == nil {
 			var err error
-			assets, err = s.store.GetReadingAssets(r.Context(), videoID, owner)
+			assets, err = s.store.GetReadingAssets(ctx, videoID, owner)
 			if err != nil {
 				return nil, err
 			}

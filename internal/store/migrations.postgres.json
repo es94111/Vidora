@@ -1,6 +1,6 @@
 {
   "generated_by": "PostgreSQL 19 port of the frozen Vidora schema steps",
-  "latest_version": 67,
+  "latest_version": 68,
   "placeholders": {
     "now": "{{now}}",
     "uuid": "{{uuid}}"
@@ -1791,6 +1791,73 @@
         },
         {
           "sql": "CREATE TABLE IF NOT EXISTS reading_voice_defaults (\n    owner TEXT COLLATE \"C\" NOT NULL,\n    provider TEXT COLLATE \"C\" NOT NULL,\n    voice_id TEXT COLLATE \"C\" NOT NULL,\n    PRIMARY KEY (owner, provider),\n    FOREIGN KEY (owner, provider, voice_id) REFERENCES reading_voice_presets(owner, provider, voice_id)\n        ON UPDATE CASCADE ON DELETE CASCADE\n)",
+          "params": []
+        }
+      ]
+    },
+    {
+      "version": 68,
+      "name": "saved_reading_speech",
+      "in_place": true,
+      "statements": [
+        {
+          "sql": "CREATE TABLE IF NOT EXISTS reading_speech_documents (\n    owner TEXT COLLATE \"C\" NOT NULL,\n    video_id TEXT COLLATE \"C\" NOT NULL REFERENCES videos(id) ON DELETE CASCADE DEFERRABLE INITIALLY IMMEDIATE,\n    kind TEXT COLLATE \"C\" NOT NULL,\n    PRIMARY KEY (owner, video_id, kind)\n)",
+          "params": []
+        },
+        {
+          "sql": "CREATE TABLE IF NOT EXISTS reading_speech_generations (\n    id TEXT COLLATE \"C\" PRIMARY KEY,\n    owner TEXT COLLATE \"C\" NOT NULL,\n    video_id TEXT COLLATE \"C\" NOT NULL REFERENCES videos(id) ON DELETE CASCADE DEFERRABLE INITIALLY IMMEDIATE,\n    kind TEXT COLLATE \"C\" NOT NULL,\n    language TEXT COLLATE \"C\" NOT NULL,\n    revision TEXT COLLATE \"C\" NOT NULL,\n    provider TEXT COLLATE \"C\" NOT NULL,\n    model TEXT COLLATE \"C\" NOT NULL,\n    voice TEXT COLLATE \"C\" NOT NULL,\n    voice_label TEXT COLLATE \"C\" NOT NULL,\n    settings_digest TEXT COLLATE \"C\" NOT NULL,\n    splitter_version BIGINT NOT NULL,\n    format_version BIGINT NOT NULL,\n    request_id TEXT COLLATE \"C\" NOT NULL,\n    part_count BIGINT NOT NULL CHECK (part_count > 0),\n    state TEXT COLLATE \"C\" NOT NULL CHECK (state IN ('candidate', 'active', 'retired', 'stale')),\n    created_at TEXT COLLATE \"C\" NOT NULL,\n    completed_at TEXT COLLATE \"C\" NOT NULL DEFAULT '',\n    retired_at BIGINT NOT NULL DEFAULT 0,\n    UNIQUE (owner, video_id, kind, request_id)\n)",
+          "params": []
+        },
+        {
+          "sql": "CREATE UNIQUE INDEX IF NOT EXISTS idx_reading_speech_candidate ON reading_speech_generations(owner, video_id, kind) WHERE state IN ('candidate', 'stale')",
+          "params": []
+        },
+        {
+          "sql": "CREATE UNIQUE INDEX IF NOT EXISTS idx_reading_speech_active ON reading_speech_generations(owner, video_id, kind) WHERE state = 'active'",
+          "params": []
+        },
+        {
+          "sql": "CREATE TABLE IF NOT EXISTS reading_speech_parts (\n    generation_id TEXT COLLATE \"C\" NOT NULL REFERENCES reading_speech_generations(id) ON DELETE CASCADE DEFERRABLE INITIALLY IMMEDIATE,\n    part BIGINT NOT NULL CHECK (part >= 0),\n    state TEXT COLLATE \"C\" NOT NULL CHECK (state IN ('waiting', 'working', 'ready', 'failed')),\n    requested BIGINT NOT NULL,\n    request_id TEXT COLLATE \"C\" NOT NULL,\n    lease_token TEXT COLLATE \"C\" NOT NULL DEFAULT '',\n    lease_until BIGINT NOT NULL DEFAULT 0,\n    attempt_id TEXT COLLATE \"C\" NOT NULL DEFAULT '',\n    object_key TEXT COLLATE \"C\" NOT NULL DEFAULT '',\n    object_size BIGINT NOT NULL DEFAULT 0,\n    mime_type TEXT COLLATE \"C\" NOT NULL DEFAULT '',\n    sha256 TEXT COLLATE \"C\" NOT NULL DEFAULT '',\n    error_code TEXT COLLATE \"C\" NOT NULL DEFAULT '',\n    needs_new_attempt BIGINT NOT NULL DEFAULT 0,\n    event_id TEXT COLLATE \"C\" NOT NULL DEFAULT '',\n    upstream_status BIGINT NOT NULL DEFAULT 0,\n    PRIMARY KEY (generation_id, part)\n)",
+          "params": []
+        },
+        {
+          "sql": "CREATE INDEX IF NOT EXISTS idx_reading_speech_queue ON reading_speech_parts(requested, state, lease_until, generation_id, part)",
+          "params": []
+        },
+        {
+          "sql": "CREATE TABLE IF NOT EXISTS reading_speech_attempts (\n    id TEXT COLLATE \"C\" PRIMARY KEY,\n    generation_id TEXT COLLATE \"C\" NOT NULL,\n    part BIGINT NOT NULL,\n    object_key TEXT COLLATE \"C\" NOT NULL UNIQUE,\n    started_at BIGINT NOT NULL,\n    dispatched BIGINT NOT NULL DEFAULT 0,\n    metered BIGINT NOT NULL DEFAULT 0,\n    request_id TEXT COLLATE \"C\" NOT NULL,\n    owner TEXT COLLATE \"C\" NOT NULL,\n    video_id TEXT COLLATE \"C\" NOT NULL,\n    provider TEXT COLLATE \"C\" NOT NULL,\n    model TEXT COLLATE \"C\" NOT NULL,\n    meter_after BIGINT NOT NULL DEFAULT 0\n)",
+          "params": []
+        },
+        {
+          "sql": "CREATE INDEX IF NOT EXISTS idx_reading_speech_attempt_expiry ON reading_speech_attempts(started_at)",
+          "params": []
+        },
+        {
+          "sql": "CREATE INDEX IF NOT EXISTS idx_reading_speech_meter_due ON reading_speech_attempts(meter_after, started_at, id) WHERE dispatched=1 AND metered=0",
+          "params": []
+        },
+        {
+          "sql": "CREATE TABLE IF NOT EXISTS reading_speech_slots (\n    slot BIGINT PRIMARY KEY CHECK (slot BETWEEN 1 AND 4),\n    token TEXT COLLATE \"C\" NOT NULL DEFAULT '',\n    lease_until BIGINT NOT NULL DEFAULT 0\n)",
+          "params": []
+        },
+        {
+          "sql": "INSERT INTO reading_speech_slots(slot) VALUES (1), (2), (3), (4) ON CONFLICT (slot) DO NOTHING",
+          "params": []
+        },
+        {
+          "sql": "CREATE TABLE IF NOT EXISTS reading_speech_actions (\n    generation_id TEXT COLLATE \"C\" NOT NULL REFERENCES reading_speech_generations(id) ON DELETE CASCADE DEFERRABLE INITIALLY IMMEDIATE,\n    request_id TEXT COLLATE \"C\" NOT NULL,\n    PRIMARY KEY (generation_id, request_id)\n)",
+          "params": []
+        },
+        {
+          "sql": "CREATE TABLE IF NOT EXISTS reading_speech_playbacks (\n    owner TEXT COLLATE \"C\" NOT NULL,\n    video_id TEXT COLLATE \"C\" NOT NULL REFERENCES videos(id) ON DELETE CASCADE DEFERRABLE INITIALLY IMMEDIATE,\n    kind TEXT COLLATE \"C\" NOT NULL,\n    playback_key TEXT COLLATE \"C\" NOT NULL,\n    generation_id TEXT COLLATE \"C\" NOT NULL REFERENCES reading_speech_generations(id) ON DELETE CASCADE DEFERRABLE INITIALLY IMMEDIATE,\n    touched_at BIGINT NOT NULL,\n    PRIMARY KEY (owner, video_id, kind, playback_key)\n)",
+          "params": []
+        },
+        {
+          "sql": "CREATE INDEX IF NOT EXISTS idx_reading_speech_playback_age ON reading_speech_playbacks(touched_at)",
+          "params": []
+        },
+        {
+          "sql": "ALTER TABLE ai_usage ADD COLUMN generation_id TEXT COLLATE \"C\" NOT NULL DEFAULT ''",
           "params": []
         }
       ]

@@ -41,6 +41,18 @@ struct DecodingTests {
         }
     }
 
+    @Test func readingSpeechSendsPlaybackIDAcrossParts() throws {
+        let playbackID = UUID().uuidString
+        for part in 0..<2 {
+            let request = ReadingSpeechRequest(kind: "summary_zh", provider: "openai", voice: nil,
+                revision: "revision", part: part, requestId: playbackID)
+            let data = try APIClient.encoder.encode(request)
+            let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+            #expect(object["request_id"] as? String == playbackID)
+            #expect(object["part"] as? Int == part)
+        }
+    }
+
     @Test func readingVoiceOptionsDecodeAccountPresetsAndServerFallback() throws {
         let options = try decode(ReadingVoiceOptions.self, """
         {"voices":[{"id":"PersonalVoice","name":"我的音色"},{"id":"SiteVoice","name":"伺服器預設音色"}],

@@ -22,7 +22,7 @@ const (
 	ElevenLabs = "elevenlabs"
 	Gemini     = "gemini"
 
-	maxAudioBytes = 8 << 20
+	MaxAudioBytes = 8 << 20
 )
 
 // speechTimeout bounds one synthesis; it is a var so tests can shrink it
@@ -173,6 +173,56 @@ type Result struct {
 	Duration          time.Duration
 }
 
+// SynthesisSettings describes the actual provider request without resolving
+// credentials. Saved audio can therefore be identified while a key is missing.
+type SynthesisSettings struct {
+	Model, Voice, VoiceLabel, OutputProfile string
+}
+
+func (c *Client) ResolveSynthesis(name, voice string) (SynthesisSettings, error) {
+	p, ok := c.providers[name]
+	if !ok {
+		return SynthesisSettings{}, c.fail(name, newFailure(CodeUnavailable, ErrUnavailable))
+	}
+	voice = strings.TrimSpace(voice)
+	if voice == "" {
+		voice = p.defaultVoice
+	}
+	resolved := SynthesisSettings{Model: p.model, Voice: voice, VoiceLabel: voice}
+	switch name {
+	case ElevenLabs:
+		if voice == "" {
+			return resolved, c.fail(name, newFailure(CodeVoiceRequired, ErrVoice))
+		}
+		if !ValidElevenLabsVoiceID(voice) {
+			return resolved, c.fail(name, newFailure(CodeVoiceIDInvalid, ErrVoice))
+		}
+		resolved.OutputProfile = elevenLabsMP3
+	case OpenAI:
+		resolved.OutputProfile = openAIMP3
+	case Gemini:
+		resolved.OutputProfile = geminiMP3
+	}
+	if name != ElevenLabs {
+		for _, option := range builtinVoices(name, p) {
+			if option.ID == voice {
+				resolved.VoiceLabel = option.Name
+				return resolved, nil
+			}
+		}
+		if voice != p.defaultVoice {
+			return resolved, c.fail(name, newFailure(CodeVoiceUnavailable, ErrVoice))
+		}
+	}
+	return resolved, nil
+}
+
+const (
+	elevenLabsMP3 = "mp3_44100_128"
+	openAIMP3     = "mp3"
+	geminiMP3     = "pcm_s16le_24000_mono_to_mp3"
+)
+
 // modelOf is the configured model for a provider name, for failure records
 // built before a provider could be resolved.
 func (c *Client) modelOf(name string) string {
@@ -228,15 +278,11 @@ func (c *Client) Synthesize(ctx context.Context, name, voice, text string) (*Res
 	if ctx.Err() != nil {
 		return nil, c.fail(name, newFailure(CodeTimeout, ErrGeneration))
 	}
-	if voice == "" {
-		voice = p.defaultVoice
+	settings, err := c.ResolveSynthesis(name, voice)
+	if err != nil {
+		return nil, err
 	}
-	if name == ElevenLabs && voice == "" {
-		return nil, c.fail(name, newFailure(CodeVoiceRequired, ErrVoice))
-	}
-	if name != ElevenLabs && voice != p.defaultVoice && !containsVoice(builtinVoices(name, p), voice) {
-		return nil, c.fail(name, newFailure(CodeVoiceUnavailable, ErrVoice))
-	}
+	voice = settings.Voice
 	select {
 	case c.slots <- struct{}{}:
 		defer func() { <-c.slots }()
@@ -255,9 +301,9 @@ func (c *Client) Synthesize(ctx context.Context, name, voice, text string) (*Res
 		return result, nil
 	}
 	endpoint := "https://api.openai.com/v1/audio/speech"
-	payload := map[string]string{"input": text, "model": p.model, "voice": voice, "response_format": "mp3"}
+	payload := map[string]string{"input": text, "model": p.model, "voice": voice, "response_format": openAIMP3}
 	if name == ElevenLabs {
-		endpoint = "https://api.elevenlabs.io/v1/text-to-speech/" + voice + "?output_format=mp3_44100_128"
+		endpoint = "https://api.elevenlabs.io/v1/text-to-speech/" + voice + "?output_format=" + elevenLabsMP3
 		payload = map[string]string{"text": text, "model_id": p.model}
 	}
 	body, err := json.Marshal(payload)
@@ -290,7 +336,12 @@ func (c *Client) Synthesize(ctx context.Context, name, voice, text string) (*Res
 		errorBody, _ := io.ReadAll(io.LimitReader(response.Body, maxErrorBodyBytes))
 		return nil, c.fail(name, failureForStatus(name, response.StatusCode, errorBody, response.Header))
 	}
-	data, err := io.ReadAll(io.LimitReader(response.Body, maxAudioBytes+1))
+	providerID := headerRequestID(response.Header, requestIDHeader(name))
+	var reported *int64
+	if name == ElevenLabs {
+		reported = characterCost(response.Header)
+	}
+	data, err := io.ReadAll(io.LimitReader(response.Body, MaxAudioBytes+1))
 	if err != nil {
 		// A read that dies mid-body because the caller went away or the
 		// synthesis deadline hit is a cancellation/timeout, not malformed
@@ -301,13 +352,17 @@ func (c *Client) Synthesize(ctx context.Context, name, voice, text string) (*Res
 		failure := transportFailure(parent, ctx)
 		if classified, ok := failure.(*Failure); ok {
 			classified.HTTPStatus = response.StatusCode
+			classified.ProviderRequestID = providerID
+			classified.ReportedChars = reported
 			return nil, c.fail(name, classified)
 		}
 		return nil, failure
 	}
-	if len(data) > maxAudioBytes || !isMP3(data) {
+	if len(data) > MaxAudioBytes || !isMP3(data) {
 		failure := c.fail(name, newFailure(CodeInvalidAudio, ErrGeneration))
 		failure.HTTPStatus = response.StatusCode
+		failure.ProviderRequestID = providerID
+		failure.ReportedChars = reported
 		return nil, failure
 	}
 	result := &Result{
@@ -317,10 +372,8 @@ func (c *Client) Synthesize(ctx context.Context, name, voice, text string) (*Res
 		UpstreamStatus: response.StatusCode,
 		Duration:       time.Since(started),
 	}
-	result.ProviderRequestID = headerRequestID(response.Header, requestIDHeader(name))
-	if name == ElevenLabs {
-		result.ReportedChars = characterCost(response.Header)
-	}
+	result.ProviderRequestID = providerID
+	result.ReportedChars = reported
 	return result, nil
 }
 

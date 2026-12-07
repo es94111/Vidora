@@ -82,6 +82,7 @@ export function usageFields(row: AdminUsageRow, clock: AdminClock): AdminDetailF
     { label: "估計字元", value: number(row.estimatedChars) },
     { label: "上游 HTTP 狀態", value: number(row.upstreamStatus) },
     { label: "錯誤代碼", value: row.errorCode },
+    { label: "朗讀版本", value: row.generationId ?? null },
     { label: "段落", value: row.segmentRef },
     { label: "請求 ID", value: row.requestId },
     { label: "供應商請求 ID", value: row.providerRequestId },

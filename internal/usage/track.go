@@ -16,6 +16,7 @@ const (
 	StatusError      = "error"
 	StatusLocalError = "local_error"
 	StatusCancelled  = "cancelled"
+	StatusCacheHit   = "cache_hit"
 )
 
 // TrackEvent is one finished upstream attempt (or a same-shaped local
@@ -26,8 +27,10 @@ const (
 // the token pair the ledger bills, or whose work must never draw on the
 // question quota.
 type TrackEvent struct {
-	Owner     string
-	Operation string
+	AttemptID    string // Internal, stable ID for retried persistence.
+	GenerationID string
+	Owner        string
+	Operation    string
 	// Kind is the ai_usage kind: "tts", "transcription" or "search".
 	Kind      string
 	ServiceID string
@@ -83,7 +86,10 @@ func (s *Service) Track(ctx context.Context, ev TrackEvent) (string, error) {
 	if s == nil || s.DB == nil {
 		return "", errNoDatabase
 	}
-	id := s.NewID()
+	id := ev.AttemptID
+	if id == "" {
+		id = s.NewID()
+	}
 	now := s.Now()
 	requestID := ev.RequestID
 	if requestID == "" {
@@ -101,19 +107,24 @@ func (s *Service) Track(ctx context.Context, ev TrackEvent) (string, error) {
 		return "", err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx,
+	result, err := tx.ExecContext(ctx,
 		"INSERT INTO ai_usage(id, owner, service_id, service_name, kind, model, operation, "+
 			"video_id, job_id, status, input_tokens, output_tokens, duration_ms, error, created_at, finished_at, "+
 			"activity_actor, activity_share_id, activity_viewer_type, "+
-			"request_id, provider_request_id, upstream_status, error_code, reported_chars, estimated_chars, segment_ref) "+
-			"VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', 'account', ?, ?, ?, ?, ?, ?, ?)",
+			"request_id, provider_request_id, upstream_status, error_code, reported_chars, estimated_chars, segment_ref, generation_id) "+
+			"VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', 'account', ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING",
 		id, ev.Owner, ev.ServiceID, serviceName, ev.Kind, ev.Model, operation,
 		ev.VideoID, ev.JobID, ev.Status, ev.InputTokens, ev.OutputTokens, ev.DurationMS, message, now, now,
 		ev.Owner, requestID, ev.ProviderRequestID, ev.UpstreamStatus, ev.ErrorCode, ev.ReportedChars, ev.EstimatedChars,
-		ev.SegmentRef); err != nil {
+		ev.SegmentRef, ev.GenerationID)
+	if err != nil {
 		return "", err
 	}
-	if ev.ErrorSource != "" && (ev.Status == StatusError || ev.Status == StatusLocalError) {
+	inserted, err := result.RowsAffected()
+	if err != nil {
+		return "", err
+	}
+	if inserted == 1 && ev.ErrorSource != "" && (ev.Status == StatusError || ev.Status == StatusLocalError) {
 		if _, err := tx.ExecContext(ctx,
 			"INSERT INTO service_errors(id, owner, source, operation, service_id, job_id, video_id, message, created_at) "+
 				"VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -135,8 +146,8 @@ func (s *Service) Track(ctx context.Context, ev TrackEvent) (string, error) {
 func (s *Service) TrackQuiet(ctx context.Context, ev TrackEvent) string {
 	id, err := s.Track(ctx, ev)
 	if err != nil {
-		log.Printf("AI 事件紀錄失敗：operation=%s kind=%s status=%s error=%s",
-			ev.Operation, ev.Kind, ev.Status, store.Redact(err.Error()))
+		log.Printf("AI 事件紀錄失敗：operation=%s kind=%s status=%s attempt_id=%s generation_id=%s error=%s",
+			ev.Operation, ev.Kind, ev.Status, ev.AttemptID, ev.GenerationID, store.Redact(err.Error()))
 		return ""
 	}
 	return id

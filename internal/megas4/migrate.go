@@ -12,15 +12,20 @@ package megas4
 // local copy is removed then.
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/es94111/vidora/internal/media"
+	"github.com/es94111/vidora/internal/store"
 )
 
 // ErrMigrateRunning reports a StartMigrate call while another migration
@@ -194,6 +199,24 @@ func (s *Service) runMigrate(storage *media.S3Storage, root string) {
 		finish(state)
 		return
 	}
+	moreKeys, err := store.New(s.Handle).ReadingSpeechMediaKeys(ctx, true)
+	if err != nil {
+		state.Status = "failed"
+		state.Error = err.Error()
+		finish(state)
+		return
+	}
+	// Only materialized local files are candidates. A dispatched attempt
+	// may have no audio or receipt, and the active bucket can already hold it.
+	for _, key := range moreKeys {
+		if path, err := localMediaPath(root, key); err == nil {
+			if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
+				keys = append(keys, key)
+			}
+		}
+	}
+	slices.Sort(keys)
+	keys = slices.Compact(keys)
 	state.Total = len(keys)
 	_ = s.updateSettings(ctx, func(st *settings) error {
 		state.apply(st)
@@ -277,7 +300,9 @@ func (s *Service) migrateOne(ctx context.Context, storage *media.S3Storage, root
 		return
 	}
 	localSize := info.Size()
-	if remoteSize, err := storage.Size(key); err == nil && remoteSize == localSize {
+	isSavedSpeech := strings.HasPrefix(key, store.ReadingSpeechMediaDir)
+	if remoteSize, err := storage.Size(key); err == nil && remoteSize == localSize &&
+		(!isSavedSpeech || sameReadingSpeechObject(ctx, storage, key, path, localSize)) {
 		state.Skipped++
 		state.Done++
 		state.Bytes += localSize
@@ -304,9 +329,33 @@ func (s *Service) migrateOne(ctx context.Context, storage *media.S3Storage, root
 		fail(fmt.Errorf("上傳後大小不一致（本機 %d、bucket %d）", localSize, remoteSize))
 		return
 	}
+	if isSavedSpeech && !sameReadingSpeechObject(ctx, storage, key, path, localSize) {
+		fail(errors.New("朗讀音檔搬移後的校驗值不一致"))
+		return
+	}
 	state.Done++
 	state.Bytes += localSize
 	removeLocalCopy(root, path)
+}
+
+func sameReadingSpeechObject(ctx context.Context, storage *media.S3Storage, key, path string, size int64) bool {
+	read, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	remote, err := media.OpenObject(read, storage, key)
+	if err != nil {
+		return false
+	}
+	defer remote.Close()
+	local, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer local.Close()
+	localHash, remoteHash := sha256.New(), sha256.New()
+	localSize, localErr := io.Copy(localHash, io.LimitReader(local, size+1))
+	remoteSize, remoteErr := io.Copy(remoteHash, io.LimitReader(remote, size+1))
+	return localErr == nil && remoteErr == nil && localSize == size && remoteSize == size &&
+		bytes.Equal(localHash.Sum(nil), remoteHash.Sum(nil))
 }
 
 // localMediaPath resolves key under root, refusing anything that would
