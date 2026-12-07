@@ -171,6 +171,10 @@ func (s *Store) StartReadingSpeech(ctx context.Context, start StartReadingSpeech
 				}
 				return bind(generation)
 			}
+			if start.Part > 0 {
+				return ErrReadingSpeechChanged
+			}
+
 		}
 
 		existing, err := readingSpeechLookup(ctx, tx, key)
@@ -181,7 +185,10 @@ func (s *Store) StartReadingSpeech(ctx context.Context, start StartReadingSpeech
 			generation = existing.Active
 			return bind(generation)
 		}
-		if start.Replace == nil && start.Part < 0 && existing.Active != nil {
+		candidate := existing.Candidate
+		if start.Replace == nil && (existing.Active != nil ||
+			(candidate != nil && (candidate.State == ReadingSpeechStale ||
+				!start.Settings.Matches(candidate.ReadingSpeechSettings)))) {
 			return ErrReadingSpeechConfirm
 		}
 		if start.Replace != nil {
@@ -193,7 +200,10 @@ func (s *Store) StartReadingSpeech(ctx context.Context, start StartReadingSpeech
 					return nil
 				}
 			}
-			if activeID != *start.Replace {
+			if activeID == "" && candidate != nil {
+				activeID = candidate.ID
+			}
+			if activeID != *start.Replace && (candidate == nil || candidate.RequestID != start.RequestID) {
 				return ErrReadingSpeechChanged
 			}
 		}

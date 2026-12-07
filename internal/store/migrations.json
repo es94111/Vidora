@@ -1937,11 +1937,15 @@
      "params": []
     },
     {
-     "sql": "CREATE TABLE IF NOT EXISTS reading_speech_attempts (\n    id TEXT PRIMARY KEY,\n    generation_id TEXT NOT NULL,\n    part INTEGER NOT NULL,\n    object_key TEXT NOT NULL UNIQUE,\n    started_at BIGINT NOT NULL,\n    dispatched INTEGER NOT NULL DEFAULT 0,\n    metered INTEGER NOT NULL DEFAULT 0,\n    request_id TEXT NOT NULL\n)",
+     "sql": "CREATE TABLE IF NOT EXISTS reading_speech_attempts (\n    id TEXT PRIMARY KEY,\n    generation_id TEXT NOT NULL,\n    part INTEGER NOT NULL,\n    object_key TEXT NOT NULL UNIQUE,\n    started_at BIGINT NOT NULL,\n    dispatched INTEGER NOT NULL DEFAULT 0,\n    metered INTEGER NOT NULL DEFAULT 0,\n    request_id TEXT NOT NULL,\n    owner TEXT NOT NULL,\n    video_id TEXT NOT NULL,\n    provider TEXT NOT NULL,\n    model TEXT NOT NULL,\n    meter_after BIGINT NOT NULL DEFAULT 0\n)",
      "params": []
     },
     {
      "sql": "CREATE INDEX IF NOT EXISTS idx_reading_speech_attempt_expiry ON reading_speech_attempts(started_at)",
+     "params": []
+    },
+    {
+     "sql": "CREATE INDEX IF NOT EXISTS idx_reading_speech_meter_due ON reading_speech_attempts(meter_after, started_at, id) WHERE dispatched=1 AND metered=0",
      "params": []
     },
     {

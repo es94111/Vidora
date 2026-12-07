@@ -103,7 +103,7 @@ export function savedSpeechPresentation(state: SavedSpeechState) {
     });
   }
   if (lookup.can_generate && (!currentCandidate || currentCandidate.status === "needs_update")) {
-    actions.push(active
+    actions.push(active || candidate
       ? { kind: "replace", label: "重新生成語音" }
       : { kind: "start", label: "生成朗讀語音" });
   }
@@ -232,7 +232,7 @@ export function createSavedSpeechSession(
           kind: target.kind, provider: target.provider, voice: target.voice,
           revision: state.lookup?.revision, request_id: id,
           mode: action.kind === "replace" ? "regenerate" : "reuse",
-          expected_generation_id: state.lookup?.active?.id,
+          expected_generation_id: state.lookup?.active?.id ?? state.lookup?.candidate?.id,
           confirmed: action.kind === "replace",
         });
         if (scope === current && sequence === ticket && action.kind === "start") autoPlay = { id: version.id, requestId: id };

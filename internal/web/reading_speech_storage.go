@@ -137,8 +137,7 @@ func (s *Server) generateReadingSpeechPart(ctx context.Context, g *store.Reading
 	}
 	recordID := s.recordReadingReceipt(g, work, receipt)
 	if failure != nil {
-		_ = s.store.FailReadingSpeechPart(ctx, work, store.ReadingSpeechProblem{Code: receipt.FailureCode, EventID: recordID,
-			UpstreamStatus: receipt.HTTPStatus, NeedsNewAttempt: true})
+		_ = s.failReadingReceipt(ctx, work, receipt, recordID)
 		return recordID, failure
 	}
 	if err != nil {
@@ -171,8 +170,7 @@ func (s *Server) recoverReadingSpeechPart(ctx context.Context, g *store.ReadingS
 	}
 	recordID := s.recordReadingReceipt(g, work, receipt)
 	if receipt.FailureCode != "" {
-		_ = s.store.FailReadingSpeechPart(ctx, work, store.ReadingSpeechProblem{Code: receipt.FailureCode, EventID: recordID,
-			UpstreamStatus: receipt.HTTPStatus, NeedsNewAttempt: true})
+		_ = s.failReadingReceipt(ctx, work, receipt, recordID)
 		return recordID, readingvoice.SavedFailure(receipt.FailureCode)
 	}
 	audio, err := s.verifiedSpeechBytes(ctx, work.StagingKey, receipt.Size, receipt.SHA256)
@@ -189,6 +187,11 @@ func (s *Server) recoverReadingSpeechPart(ctx context.Context, g *store.ReadingS
 		return s.savedSpeechStorageFailure(ctx, g, work, err, false)
 	}
 	return recordID, s.publishReadingReceipt(ctx, g, work, receipt)
+}
+
+func (s *Server) failReadingReceipt(ctx context.Context, work *store.ReadingSpeechWork, receipt readingSpeechReceipt, recordID string) error {
+	return s.store.FailReadingSpeechPart(ctx, work, store.ReadingSpeechProblem{Code: receipt.FailureCode,
+		EventID: recordID, UpstreamStatus: receipt.HTTPStatus, NeedsNewAttempt: true})
 }
 
 func (s *Server) readReadingReceipt(ctx context.Context, key string) (readingSpeechReceipt, error) {
@@ -229,6 +232,12 @@ func (s *Server) recordReadingReceipt(g *store.ReadingSpeechGeneration, work *st
 		defer cancel()
 		s.logReadingSpeechError(ctx, s.store.MarkReadingSpeechMetered(ctx, work.AttemptID, recordID, receipt.FailureCode))
 	}
+	if recordID == "" && s.usage != nil {
+		// TrackQuiet logs this same attempt ID when the database is down.
+		// Reconciliation will write it once the durable receipt is readable.
+		return work.AttemptID
+	}
+
 	return recordID
 }
 
@@ -310,11 +319,21 @@ func (s *Server) reconcileReadingReceipts(ctx context.Context) {
 		if ctx.Err() != nil || !s.readingSpeechActive.Load() {
 			return
 		}
+		admitted, err := s.store.DeferReadingSpeechMetering(ctx, attempt.Work.AttemptID)
+		if err != nil || !admitted {
+			s.logReadingSpeechError(ctx, err)
+			continue
+		}
 		receipt, err := s.readReadingReceipt(ctx, attempt.Work.StagingKey)
-		if err != nil {
-			if !errors.Is(err, os.ErrNotExist) {
-				s.logReadingSpeechError(ctx, err)
+		if errors.Is(err, os.ErrNotExist) {
+			if !attempt.MayBeMissing {
+				continue
 			}
+			// After the entire attempt window a missing receipt only tells
+			// us the cost is unknown. It cannot justify another TTS call.
+			receipt = readingSpeechReceipt{FailureCode: readingvoice.CodeTimeout}
+		} else if err != nil {
+			s.logReadingSpeechError(ctx, err)
 			continue
 		}
 		s.recordReadingReceipt(&attempt.Generation, &attempt.Work, receipt)
@@ -329,20 +348,33 @@ func (s *Server) cleanReadingSpeech(ctx context.Context) {
 		s.logReadingSpeechError(ctx, err)
 		return
 	}
-	for _, key := range keys {
+	for _, orphan := range keys {
 		if ctx.Err() != nil || !s.readingSpeechActive.Load() {
 			return
 		}
 		storage := s.mediaStorage()
-		err := errors.Join(media.DeleteDurableObject(ctx, storage, key), media.DeleteDurableObject(ctx, storage, key+".json"))
+		var source media.Storage
 		if _, cloud := storage.(*media.S3Storage); cloud && s.dataDir != "" {
-			local := &media.LocalStorage{Root: filepath.Join(s.dataDir, "media")}
-			err = errors.Join(err, media.DeleteDurableObject(ctx, local, key), media.DeleteDurableObject(ctx, local, key+".json"))
+			source = &media.LocalStorage{Root: filepath.Join(s.dataDir, "media")}
 		}
-		if err != nil {
+		deleteObject := func(key string) error {
+			err := media.DeleteDurableObject(ctx, storage, key)
+			if source != nil {
+				err = errors.Join(err, media.DeleteDurableObject(ctx, source, key))
+			}
+			return err
+		}
+		if err := deleteObject(orphan.Key); err != nil {
 			s.logReadingSpeechError(ctx, err)
 			continue
 		}
-		s.logReadingSpeechError(ctx, s.store.ForgetReadingSpeechObject(ctx, key))
+		if orphan.KeepReceipt && s.usage != nil {
+			continue
+		}
+		if err := deleteObject(orphan.Key + ".json"); err != nil {
+			s.logReadingSpeechError(ctx, err)
+			continue
+		}
+		s.logReadingSpeechError(ctx, s.store.ForgetReadingSpeechObject(ctx, orphan.Key))
 	}
 }

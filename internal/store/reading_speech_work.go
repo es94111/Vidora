@@ -92,8 +92,9 @@ func (s *Store) ClaimReadingSpeechPart(ctx context.Context, generationID string,
 		}
 		p.AttemptID = NewUUID()
 		p.StagingKey = fmt.Sprintf("%s%s/%d/%s.mp3", ReadingSpeechMediaDir, generationID, part, p.AttemptID)
-		if _, err := tx.ExecContext(ctx, `INSERT INTO reading_speech_attempts(id, generation_id, part, object_key, started_at, request_id)
-			VALUES (?,?,?,?,?,?)`, p.AttemptID, generationID, part, p.StagingKey, now.UnixMilli(), p.RequestID); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO reading_speech_attempts(id, generation_id, part, object_key, started_at, request_id, owner, video_id, provider, model)
+			SELECT ?,id,?,?,?,?,owner,video_id,provider,model FROM reading_speech_generations WHERE id=?`,
+			p.AttemptID, part, p.StagingKey, now.UnixMilli(), p.RequestID, generationID); err != nil {
 			return err
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE reading_speech_parts SET attempt_id=? WHERE generation_id=? AND part=?`,
@@ -225,16 +226,21 @@ func (s *Store) ReleaseReadingSpeechSlot(ctx context.Context, token string) erro
 
 // The intent index outlives both retirement and FK cascades. Delay cleanup
 // past the worker lease and its bounded storage I/O, so a late PUT can settle.
-func (s *Store) ReadingSpeechOrphans(ctx context.Context) ([]string, error) {
-	var keys []string
-	err := s.query(ctx, `SELECT a.object_key FROM reading_speech_attempts a WHERE a.started_at <= ?
+type ReadingSpeechOrphan struct {
+	Key         string
+	KeepReceipt bool
+}
+
+func (s *Store) ReadingSpeechOrphans(ctx context.Context) ([]ReadingSpeechOrphan, error) {
+	var keys []ReadingSpeechOrphan
+	err := s.query(ctx, `SELECT a.object_key, (a.dispatched=1 AND a.metered=0) FROM reading_speech_attempts a WHERE a.started_at <= ?
 		AND NOT EXISTS (SELECT 1 FROM reading_speech_parts p
 			JOIN reading_speech_generations g ON g.id=p.generation_id
 			WHERE p.generation_id=a.generation_id AND p.part=a.part AND g.state<>'retired'
 			AND (p.attempt_id=a.id OR p.object_key=a.object_key))
-		ORDER BY a.started_at, a.id LIMIT 100`, []any{s.now().Add(-2 * ReadingSpeechPartLease).UnixMilli()}, func(rows *sql.Rows) error {
-		var key string
-		if err := rows.Scan(&key); err != nil {
+		ORDER BY (a.dispatched=1 AND a.metered=0), a.meter_after, a.started_at, a.id LIMIT 100`, []any{s.now().Add(-2 * ReadingSpeechPartLease).UnixMilli()}, func(rows *sql.Rows) error {
+		var key ReadingSpeechOrphan
+		if err := rows.Scan(&key.Key, &key.KeepReceipt); err != nil {
 			return err
 		}
 		keys = append(keys, key)

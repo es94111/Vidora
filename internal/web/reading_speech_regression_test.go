@@ -61,7 +61,7 @@ func TestSavedReadingSpeechExpiredLeaseWithoutReceiptNeedsConsent(t *testing.T) 
 	}
 }
 
-func TestSavedReadingSpeechLegacyRetriesDefiniteRejectionAndCanSwitchVoice(t *testing.T) {
+func TestSavedReadingSpeechLegacyRetriesDefiniteRejectionButRequiresConfirmationToReplace(t *testing.T) {
 	f := makeSavedSpeechFixture(t, savedLocalStorage(t))
 	f.provider.onCall = func(count int32) error {
 		if count == 1 {
@@ -77,8 +77,8 @@ func TestSavedReadingSpeechLegacyRetriesDefiniteRejectionAndCanSwitchVoice(t *te
 	f.request(http.MethodPost, path, payload, http.StatusTooManyRequests)
 	f.request(http.MethodPost, path, payload, http.StatusOK)
 	payload["voice"], payload["request_id"] = "other-voice", "legacy-new-voice"
-	f.request(http.MethodPost, path, payload, http.StatusOK)
-	if f.provider.calls.Load() != 3 {
+	f.request(http.MethodPost, path, payload, http.StatusConflict)
+	if f.provider.calls.Load() != 2 {
 		t.Fatalf("legacy retry or voice change sent unexpected calls: %d", f.provider.calls.Load())
 	}
 }
@@ -107,6 +107,10 @@ func TestSavedReadingSpeechRequiresConfirmationAndPinsLegacyPlayback(t *testing.
 	f.request(http.MethodPost, legacy, payload, 409)
 	payload["part"] = 0
 	f.request(http.MethodPost, legacy, payload, 200)
+	f.server.store.SetClock(func() time.Time { return time.Now().Add(25 * time.Hour) })
+	f.server.cleanReadingSpeech(context.Background())
+	payload["part"], payload["request_id"] = 1, "explicit-playback"
+	f.request(http.MethodPost, legacy, payload, 409)
 }
 
 func TestSavedReadingSpeechKeepsLegacyErrorAndEventOnRepeat(t *testing.T) {
@@ -156,9 +160,15 @@ func TestSavedReadingSpeechRejectsUnplayableReplacementAndReconcilesCost(t *test
 	if count, _ := f.costs(); count != callsBefore {
 		t.Fatalf("unexpected amount before recovery: %d", count)
 	}
+	if _, err := f.server.store.DeleteVideo(ctx, f.videoID, &f.owner); err != nil {
+		t.Fatal(err)
+	}
+	f.server.store.SetClock(func() time.Time { return time.Now().Add(25 * time.Hour) })
+	f.server.cleanReadingSpeech(ctx)
 	if _, err := f.server.db.ExecContext(ctx, remove); err != nil {
 		t.Fatal(err)
 	}
+	f.server.store.SetClock(func() time.Time { return time.Now().Add(25*time.Hour + 2*time.Minute) })
 	f.server.reconcileReadingReceipts(ctx)
 	f.server.reconcileReadingReceipts(ctx)
 	if count, cost := f.costs(); count != callsBefore+1 || cost != costBefore+44 {

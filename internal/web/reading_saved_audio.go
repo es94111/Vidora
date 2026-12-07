@@ -320,7 +320,7 @@ func (s *Server) savedSpeechAPIError(w http.ResponseWriter, err error) {
 	var failure *readingvoice.Failure
 	switch {
 	case errors.Is(err, store.ErrReadingSpeechConfirm):
-		s.writeError(w, http.StatusConflict, "已有朗讀音檔，請先確認是否重新生成並增加語音用量。")
+		s.writeError(w, http.StatusConflict, "已有朗讀音檔，請在網頁閱讀面板確認重新生成。重新生成可能增加語音用量。")
 	case errors.Is(err, store.ErrReadingSpeechChanged):
 		s.writeError(w, http.StatusConflict, "朗讀版本或閱讀設定已變更，請重新開啟閱讀後再試。")
 	case errors.As(err, &failure):

@@ -4762,6 +4762,24 @@ paths:
           { $ref: "#/components/responses/Error" }
         default:
           { $ref: "#/components/responses/Error" }
+    head:
+      operationId: headSavedReadingSpeechLookup
+      summary: 查詢文件朗讀音檔的回應標頭
+      description: 使用相同的擁有者檢查並回傳狀態和標頭。回應沒有內容。
+      tags: [ai]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+        - { name: kind, in: query, required: true, schema: { type: string }, description: 閱讀文件種類。 }
+        - { name: provider, in: query, required: false, schema: { $ref: "#/components/schemas/SavedReadingProvider" }, description: 欲比對的朗讀服務。 }
+        - { name: voice, in: query, required: false, schema: { type: string }, description: 指定音色，省略時使用預設。 }
+      responses:
+        "200":
+          description: 已授權的回應標頭
+        "4XX":
+          description: 無法讀取指定文件或音檔。
+        default:
+          description: 查詢失敗。
   /api/videos/{videoId}/reading/speech/generations/{generationId}:
     get:
       operationId: savedReadingSpeechStatus
@@ -4779,6 +4797,22 @@ paths:
           { $ref: "#/components/responses/Error" }
         default:
           { $ref: "#/components/responses/Error" }
+    head:
+      operationId: headSavedReadingSpeechStatus
+      summary: 查詢朗讀版本進度的回應標頭
+      description: 使用相同的擁有者檢查並回傳狀態和標頭。回應沒有內容。
+      tags: [ai]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+        - { name: generationId, in: path, required: true, schema: { type: string }, description: 朗讀版本 ID。 }
+      responses:
+        "200":
+          description: 已授權的回應標頭
+        "4XX":
+          description: 無法讀取指定文件或音檔。
+        default:
+          description: 查詢失敗。
   /api/videos/{videoId}/reading/speech/generations/{generationId}/parts/{part}:
     get:
       operationId: streamSavedReadingSpeechPart
@@ -4797,10 +4831,56 @@ paths:
           { $ref: "#/components/responses/SavedReadingAudioPart" }
         "206":
           { $ref: "#/components/responses/SavedReadingAudioPart" }
+        "416":
+          $ref: "#/components/responses/SavedReadingInvalidRange"
         "4XX":
           { $ref: "#/components/responses/Error" }
         default:
           { $ref: "#/components/responses/Error" }
+    head:
+      operationId: headSavedReadingSpeechPart
+      summary: 查詢私有朗讀分段的回應標頭
+      description: 使用相同的擁有者檢查並回傳狀態和標頭。回應沒有內容。
+      tags: [ai]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+        - { name: generationId, in: path, required: true, schema: { type: string }, description: 朗讀版本 ID。 }
+        - { name: part, in: path, required: true, schema: { type: integer, minimum: 0 }, description: 從零開始的分段索引。 }
+        - { name: Range, in: header, required: false, schema: { type: string }, description: 單一 HTTP 位元組範圍，不接受多段範圍。 }
+        - { name: X-Reading-Request-Id, in: header, required: false, schema: { $ref: "#/components/schemas/SavedReadingRequestID" }, description: 本次播放的請求識別碼。 }
+      responses:
+        "200":
+          description: 已授權的回應標頭
+          headers:
+            Accept-Ranges:
+              description: 支援位元組範圍。
+              schema: { type: string, const: bytes }
+            Content-Range:
+              description: 目前範圍或完整檔案長度。
+              schema: { type: string }
+        "206":
+          description: 指定範圍的回應標頭
+          headers:
+            Accept-Ranges:
+              description: 支援位元組範圍。
+              schema: { type: string, const: bytes }
+            Content-Range:
+              description: 目前範圍或完整檔案長度。
+              schema: { type: string }
+        "416":
+          description: 範圍不正確
+          headers:
+            Accept-Ranges:
+              description: 支援位元組範圍。
+              schema: { type: string, const: bytes }
+            Content-Range:
+              description: 目前範圍或完整檔案長度。
+              schema: { type: string }
+        "4XX":
+          description: 無法讀取指定文件或音檔。
+        default:
+          description: 查詢失敗。
   /api/videos/{videoId}/reading/speech/generations/{generationId}/retry:
     post:
       operationId: retrySavedReadingSpeech
@@ -7024,6 +7104,18 @@ components:
               voice_id: { $ref: "#/components/schemas/ReadingVoiceIDInput" }
               label: { $ref: "#/components/schemas/ReadingVoiceLabelInput" }
   responses:
+    SavedReadingInvalidRange:
+      description: 朗讀音檔的範圍格式不正確或超出長度。
+      headers:
+        Accept-Ranges:
+          description: 支援位元組範圍。
+          schema: { type: string, const: bytes }
+        Content-Range:
+          description: 以 bytes */size 回報完整檔案長度。
+          schema: { type: string }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorEnvelope" }
     SavedReadingVersion:
       description: 朗讀版本與進度
       content:
@@ -7033,6 +7125,12 @@ components:
     SavedReadingAudioPart:
       description: 授權的私有 MP3 分段。
       headers:
+        Accept-Ranges:
+          description: 支援位元組範圍。
+          schema: { type: string, const: bytes }
+        Content-Range:
+          description: 206 時回報起訖位元組與完整檔案長度。
+          schema: { type: string }
         X-Reading-Speech-Parts:
           description: 此版本總段數。
           schema: { type: integer, minimum: 1 }

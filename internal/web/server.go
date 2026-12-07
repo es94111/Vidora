@@ -376,10 +376,13 @@ func (s *Server) routes() {
 	s.get("/api/ask-prompt-reviews/{round_id}", s.askPromptReviewDetail)
 	s.mux.HandleFunc("PUT /api/ask-prompt-reviews/{round_id}/votes/{case_id}", s.askPromptReviewVote)
 	s.mux.HandleFunc("GET /api/videos/{videoId}/reading/speech/generations", s.apiSavedReadingSpeech)
+	s.mux.HandleFunc("HEAD /api/videos/{videoId}/reading/speech/generations", s.apiSavedReadingSpeech)
 	s.mux.HandleFunc("POST /api/videos/{videoId}/reading/speech/generations", s.apiSavedReadingSpeech)
 	s.mux.HandleFunc("DELETE /api/videos/{videoId}/reading/speech/generations", s.apiSavedReadingSpeech)
 	s.mux.HandleFunc("GET /api/videos/{videoId}/reading/speech/generations/{generationId}", s.apiSavedReadingSpeech)
+	s.mux.HandleFunc("HEAD /api/videos/{videoId}/reading/speech/generations/{generationId}", s.apiSavedReadingSpeech)
 	s.mux.HandleFunc("GET /api/videos/{videoId}/reading/speech/generations/{generationId}/parts/{part}", s.apiSavedReadingSpeech)
+	s.mux.HandleFunc("HEAD /api/videos/{videoId}/reading/speech/generations/{generationId}/parts/{part}", s.apiSavedReadingSpeech)
 	s.mux.HandleFunc("POST /api/videos/{videoId}/reading/speech/generations/{generationId}/retry", s.apiSavedReadingSpeech)
 	// The application surface. More specific patterns (the admin console and
 	// /api/app-version) win the mux precedence rules, so these catch the rest.
