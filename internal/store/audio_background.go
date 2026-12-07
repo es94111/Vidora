@@ -69,9 +69,11 @@ func (s *Store) SetAudioBackground(ctx context.Context, owner, videoID, id strin
 	return err
 }
 
+const audioBackgroundMediaKeys = `SELECT image_key FROM audio_background_images
+UNION SELECT thumbnail_key FROM audio_background_images`
+
 func (s *Store) AudioBackgroundMediaKeys(ctx context.Context) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx,
-		"SELECT image_key FROM audio_background_images UNION SELECT thumbnail_key FROM audio_background_images")
+	rows, err := s.db.QueryContext(ctx, audioBackgroundMediaKeys)
 	if err != nil {
 		return nil, err
 	}

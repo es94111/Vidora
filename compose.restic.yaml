@@ -1,0 +1,40 @@
+# 部署為獨立 Coolify Docker Compose 應用程式。
+services:
+  backup:
+    image: ${VIDORA_RESTIC_IMAGE:-vidora-restic:local}
+    build:
+      context: .
+      dockerfile: docker/vidora-restic.Dockerfile
+    command: [schedule]
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    cpus: 1.0
+    # MUST-17 備份命令會在收到停止訊號後取消工作並讓子程序釋放鎖。
+    stop_grace_period: 45s
+    tmpfs:
+      - /tmp:mode=1777,noexec,nosuid,nodev
+    environment:
+      VIDORA_BACKUP_WORK_DIR: /work
+      VIDORA_BACKUP_AT: ${VIDORA_BACKUP_AT:-23:40}
+      VIDORA_BACKUP_LIMIT_KIB: ${VIDORA_BACKUP_LIMIT_KIB:-5120}
+      VIDORA_BACKUP_VIDORA_IMAGE: ${VIDORA_BACKUP_VIDORA_IMAGE:-}
+      VIDORA_BACKUP_DATABASE_URL: ${VIDORA_BACKUP_DATABASE_URL:?設定 PostgreSQL 唯讀連線}
+      VIDORA_BACKUP_SOURCE_ENDPOINT: ${VIDORA_BACKUP_SOURCE_ENDPOINT:?設定媒體端點}
+      VIDORA_BACKUP_SOURCE_BUCKET: ${VIDORA_BACKUP_SOURCE_BUCKET:?設定正式媒體貯體}
+      VIDORA_BACKUP_SOURCE_REGION: ${VIDORA_BACKUP_SOURCE_REGION:?設定媒體簽名區域}
+      VIDORA_BACKUP_SOURCE_ACCESS_KEY_ID: ${VIDORA_BACKUP_SOURCE_ACCESS_KEY_ID:?設定媒體唯讀金鑰}
+      VIDORA_BACKUP_SOURCE_SECRET_ACCESS_KEY: ${VIDORA_BACKUP_SOURCE_SECRET_ACCESS_KEY:?設定媒體唯讀密鑰}
+      RESTIC_REPOSITORY: ${RESTIC_REPOSITORY:?設定 Restic 的獨立 S3 備份貯體}
+      RESTIC_PASSWORD: ${RESTIC_PASSWORD:-}
+      RESTIC_PASSWORD_FILE: ${RESTIC_PASSWORD_FILE:-}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:?設定專用備份金鑰}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:?設定專用備份密鑰}
+      AWS_DEFAULT_REGION: ${AWS_DEFAULT_REGION:?設定備份簽名區域}
+    volumes:
+      - type: bind
+        source: ${VIDORA_BACKUP_HOST_DIR:?設定已掛載的加密磁碟工作目錄}
+        target: /work
+        bind:
+          create_host_path: false
