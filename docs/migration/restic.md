@@ -32,7 +32,7 @@ trivy image --image-src docker --scanners vuln --exit-code 1 \
 | `AWS_ACCESS_KEY_ID`、`AWS_SECRET_ACCESS_KEY`、`AWS_DEFAULT_REGION` | 備份貯體專用鍵與簽名區域，容許 Restic 讀寫、列檔和維護它自己的鎖及快照索引 |
 | `RESTIC_PASSWORD` 或 `RESTIC_PASSWORD_FILE` | 備份密碼，以 Coolify 執行期機密注入，並在密碼管理器保存。使用檔案時填容器內可讀的路徑，例如 `/work/restic-password`，檔案權限 `0600` |
 | `VIDORA_BACKUP_VIDORA_IMAGE` | 建議記錄來源 Vidora 映像標籤或 digest，供還原使用 |
-| `VIDORA_BACKUP_AT`、`VIDORA_BACKUP_LIMIT_KIB` | 預設臺北時間 `23:40` 及上下傳各 `5120` KiB/s |
+| `VIDORA_BACKUP_AT`、`VIDORA_BACKUP_LIMIT_KIB` | 預設臺北時間 `23:40`。媒體下載與 Restic 傳輸各限 `5120` KiB/s。PostgreSQL 匯出使用獨立連線 |
 
 先在獨立測試貯體使用合成資料完整執行 `init`、`backup`、`check` 和 `restore`。在正式備份貯體初始化一次。容器內排程每天自動執行，也可用以下命令手動執行。Coolify 的應用程式日誌會記錄開始階段、錯誤及完整快照 ID。工作目錄鎖會拒絕重疊執行。
 
@@ -43,15 +43,23 @@ docker compose -f compose.restic.yaml run --rm backup backup
 docker compose -f compose.restic.yaml run --rm backup snapshots
 ```
 
-PostgreSQL 匯出和媒體鍵以同一個唯讀資料快照擷取。下載核對 ETag、大小和 SHA-256。若下載期間媒體被更換或刪除，依失敗原因重跑，上一份完整快照仍可選。Restic 透過 `vidora-complete` 標籤列出可還原快照。既有資料庫備份的 30 天可作為新貯體的容量估算基準。日後規劃清理時先從 `restic forget --dry-run` 核對範圍，並保留還原驗證紀錄。
+PostgreSQL 匯出和媒體鍵以同一個唯讀資料快照擷取。下載核對 ETag、大小和 SHA-256。已保存的朗讀另以資料庫校驗資料核對，執行中的朗讀則在成功收據與音檔相符後一併備份。媒體下載逾時、媒體被更換或必要物件缺失時，依失敗原因重跑，上一份完整快照仍可選。重跑會清理先前中斷時留下的程式暫存目錄。上傳與 Restic 儲存庫結構檢查成功後標記快照為 `vidora-complete`。維運命令 `check` 可另行讀回並驗證儲存庫的全部資料。既有資料庫備份的 30 天可作為新貯體的容量估算基準。日後規劃清理時先從 `restic forget --dry-run` 核對範圍，並保留還原驗證紀錄。
 
 ## 隔離還原
 
-1. 選擇 `snapshots` 中的完整 ID。用 `check` 下載並驗證 Restic 資料。`restore` 檢查下載、資料庫及各媒體雜湊，完成後在主機加密目錄的 `restores/<快照 ID>/` 產生 `.dump`、`restore.list`、`manifest.json` 及 `media/`。
+1. 在隔離主機建置備份映像，設定該主機的加密工作目錄 `VIDORA_RESTORE_HOST_DIR`。容器只須注入備份庫憑證、區域與 Restic 密碼。備份庫憑證需能讀取資料、列檔和維護 Restic 鎖檔。從 `snapshots` 選擇完整 ID，執行 `check` 讀回並驗證儲存庫。`restore` 檢查下載、資料庫及各媒體雜湊，完成後在主機加密目錄的 `restores/<快照 ID>/` 產生 `.dump`、`restore.list`、`manifest.json` 及 `media/`。
 
    ```sh
-   docker compose -f compose.restic.yaml run --rm backup check
-   docker compose -f compose.restic.yaml run --rm backup restore "$VIDORA_RESTORE_SNAPSHOT_ID"
+   vidora_restore() {
+     docker run --rm --read-only --tmpfs /tmp:mode=1777,noexec,nosuid,nodev \
+       --mount "type=bind,src=$VIDORA_RESTORE_HOST_DIR,dst=/work" \
+       -e RESTIC_REPOSITORY -e RESTIC_PASSWORD \
+       -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY -e AWS_DEFAULT_REGION \
+       vidora-restic:local "$@"
+   }
+   vidora_restore snapshots
+   vidora_restore check
+   vidora_restore restore "$VIDORA_RESTORE_SNAPSHOT_ID"
    ```
 
 2. 進入還原目錄，以相符版本的 PostgreSQL 用戶端匯入全新的隔離資料庫。`restore.list` 會保留預設的 `public` schema。用隔離貯體專用憑證，依 `manifest.json` 的鍵及 `content_type` 複製 `media/`，核對 SHA-256。容器內建背景和可重建的播放副本由同版本 Vidora 提供。

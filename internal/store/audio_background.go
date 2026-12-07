@@ -73,18 +73,5 @@ const audioBackgroundMediaKeys = `SELECT image_key FROM audio_background_images
 UNION SELECT thumbnail_key FROM audio_background_images`
 
 func (s *Store) AudioBackgroundMediaKeys(ctx context.Context) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx, audioBackgroundMediaKeys)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var keys []string
-	for rows.Next() {
-		var key string
-		if err := rows.Scan(&key); err != nil {
-			return nil, err
-		}
-		keys = append(keys, key)
-	}
-	return keys, rows.Err()
+	return mediaKeys(ctx, s.db, audioBackgroundMediaKeys)
 }

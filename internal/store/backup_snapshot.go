@@ -15,7 +15,19 @@ type BackupSnapshot struct {
 	PostgresVersion   int
 	RequiredMediaKeys []string
 	OptionalMediaKeys []string
+	ReadyReadingMedia map[string]ReadingMediaIntegrity
 }
+
+// ReadingMediaIntegrity is the integrity information recorded on publication.
+type ReadingMediaIntegrity struct {
+	Size   int64
+	SHA256 string
+}
+
+const backupAssetKeys = `SELECT a.storage_key FROM media_assets a
+	WHERE a.retired_at IS NULL AND a.storage_key <> ''`
+
+const publishedExport = `EXISTS (SELECT 1 FROM processing_jobs j WHERE j.result_asset_id = a.id)`
 
 func (s *Store) ExportBackupSnapshot(ctx context.Context, export func(BackupSnapshot) error) error {
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
@@ -33,19 +45,27 @@ func (s *Store) ExportBackupSnapshot(ctx context.Context, export func(BackupSnap
 	if err != nil {
 		return err
 	}
-	query := `SELECT media_key FROM videos WHERE media_key IS NOT NULL AND media_key <> ''
-		UNION SELECT storage_key FROM media_assets WHERE retired_at IS NULL AND storage_key <> ''`
+	required := `SELECT media_key FROM videos WHERE media_key IS NOT NULL AND media_key <> '' UNION ` +
+		backupAssetKeys + ` AND (a.purpose <> 'export' OR ` + publishedExport + `)`
+	// Export jobs register an asset before uploading it. Keep an unpublished
+	// asset when its bytes exist and allow a failed upload to have no object.
+	optional := backupAssetKeys + ` AND a.purpose = 'export' AND NOT ` + publishedExport
 	if snapshot.SchemaVersion >= ReadingSpeechSchemaVersion {
-		query += " UNION " + requiredReadingSpeechKeys
-		snapshot.OptionalMediaKeys, err = backupMediaKeys(ctx, tx, stagedReadingSpeechKeys)
+		required += " UNION " + requiredReadingSpeechKeys
+		optional += " UNION " + stagedReadingSpeechKeys
+		snapshot.ReadyReadingMedia, err = readingBackupIntegrity(ctx, tx)
 		if err != nil {
 			return err
 		}
 	}
 	if snapshot.SchemaVersion >= AudioBackgroundSchemaVersion {
-		query += " UNION " + audioBackgroundMediaKeys
+		required += " UNION " + audioBackgroundMediaKeys
 	}
-	snapshot.RequiredMediaKeys, err = backupMediaKeys(ctx, tx, query+" ORDER BY 1")
+	snapshot.RequiredMediaKeys, err = mediaKeys(ctx, tx, required+" ORDER BY 1")
+	if err != nil {
+		return err
+	}
+	snapshot.OptionalMediaKeys, err = mediaKeys(ctx, tx, optional+" ORDER BY 1")
 	if err != nil {
 		return err
 	}
@@ -55,19 +75,20 @@ func (s *Store) ExportBackupSnapshot(ctx context.Context, export func(BackupSnap
 	return tx.Commit()
 }
 
-func backupMediaKeys(ctx context.Context, tx *sql.Tx, query string) ([]string, error) {
-	rows, err := tx.QueryContext(ctx, query)
+func readingBackupIntegrity(ctx context.Context, tx *sql.Tx) (map[string]ReadingMediaIntegrity, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT p.object_key, p.object_size, p.sha256`+readyReadingSpeech)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var keys []string
+	integrity := map[string]ReadingMediaIntegrity{}
 	for rows.Next() {
 		var key string
-		if err := rows.Scan(&key); err != nil {
+		var object ReadingMediaIntegrity
+		if err := rows.Scan(&key, &object.Size, &object.SHA256); err != nil {
 			return nil, err
 		}
-		keys = append(keys, key)
+		integrity[key] = object
 	}
-	return keys, rows.Err()
+	return integrity, rows.Err()
 }

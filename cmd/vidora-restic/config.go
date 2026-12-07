@@ -15,14 +15,13 @@ import (
 
 type config struct {
 	workDir      string
-	repository   string
 	sourceBucket string
 	limitKiB     int64
 }
 
-func loadConfig() (config, error) {
+func loadConfig(sourceRequired bool) (config, error) {
 	settings := config{
-		workDir: os.Getenv("VIDORA_BACKUP_WORK_DIR"), repository: os.Getenv("RESTIC_REPOSITORY"),
+		workDir:      os.Getenv("VIDORA_BACKUP_WORK_DIR"),
 		sourceBucket: os.Getenv("VIDORA_BACKUP_SOURCE_BUCKET"), limitKiB: 5120,
 	}
 	if settings.workDir == "" {
@@ -33,12 +32,13 @@ func loadConfig() (config, error) {
 		return config{}, errors.New("備份需要唯此帳號可存取的加密工作目錄，請檢查掛載點權限 0700")
 	}
 	settings.workDir = filepath.Clean(settings.workDir)
-	repository, err := storageURL(strings.TrimPrefix(settings.repository, "s3:"))
-	if err != nil || !strings.HasPrefix(settings.repository, "s3:") || repository.Path == "" {
+	rawRepository := os.Getenv("RESTIC_REPOSITORY")
+	repository, err := storageURL(strings.TrimPrefix(rawRepository, "s3:"))
+	if err != nil || !strings.HasPrefix(rawRepository, "s3:") || repository.Path == "" {
 		return config{}, errors.New("RESTIC_REPOSITORY 必須是 s3:https://端點/備份貯體/路徑")
 	}
 	bucket := strings.SplitN(strings.TrimPrefix(repository.Path, "/"), "/", 2)[0]
-	if bucket == "" || settings.sourceBucket == "" || strings.EqualFold(bucket, settings.sourceBucket) {
+	if bucket == "" || (sourceRequired && settings.sourceBucket == "") || strings.EqualFold(bucket, settings.sourceBucket) {
 		return config{}, errors.New("備份貯體必須與 VIDORA_BACKUP_SOURCE_BUCKET 不同")
 	}
 	if os.Getenv("RESTIC_PASSWORD_FILE") == "" && os.Getenv("RESTIC_PASSWORD") == "" {

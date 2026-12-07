@@ -48,7 +48,7 @@ func (c config) backup(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	stage, err := os.MkdirTemp(c.workDir, ".capture-")
+	stage, err := newStageDir(c.workDir, capturePrefix)
 	if err != nil {
 		return err
 	}
@@ -67,7 +67,7 @@ func (c config) backup(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	dataset := filepath.Join(c.workDir, "dataset")
+	dataset := filepath.Join(c.workDir, ".vidora-restic-dataset")
 	previous := cachedObjects(dataset, result.Source)
 	slog.Info("開始讀取備份媒體", "required", len(snapshot.RequiredMediaKeys))
 	result.Objects, err = stageMedia(ctx, source, stage, dataset, previous, snapshot, c.limitKiB*1024)
@@ -89,7 +89,7 @@ func (c config) backup(ctx context.Context) error {
 	if err := os.Rename(stage, dataset); err != nil {
 		return err
 	}
-	runTag := "vidora-run-" + strings.TrimPrefix(filepath.Base(stage), ".capture-")
+	runTag := "vidora-run-" + strings.TrimPrefix(filepath.Base(stage), capturePrefix)
 	slog.Info("開始上傳 Restic 加密快照", "objects", len(result.Objects))
 	if _, err := c.restic(ctx, dataset, "backup", "--host", "vidora-restic", "--ignore-ctime", "--tag", pendingTag+","+runTag, "."); err != nil {
 		return err
@@ -171,6 +171,7 @@ func stageMedia(ctx context.Context, source *media.S3Storage, stage, dataset str
 	}
 	slices.Sort(ordered)
 	objects := make([]mediaObject, 0, len(ordered))
+	pacer := downloadPacer{bytesPerSecond: rate}
 	for _, key := range ordered {
 		if !validObjectKey(key) {
 			return nil, errors.New("資料庫含有無法備份的媒體物件鍵")
@@ -187,16 +188,19 @@ func stageMedia(ctx context.Context, source *media.S3Storage, stage, dataset str
 		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
 			return nil, err
 		}
-		digest, err := stageObject(ctx, source, target, filepath.Join(dataset, relative), previous[key], key, info, rate)
+		digest, err := stageObject(ctx, source, target, filepath.Join(dataset, relative), previous[key], key, info, &pacer)
 		if err != nil {
 			return nil, fmt.Errorf("無法保存媒體 %q：%w", key, err)
 		}
+		if expected, ok := snapshot.ReadyReadingMedia[key]; ok && (expected.Size != info.Size || expected.SHA256 != digest) {
+			return nil, fmt.Errorf("已保存的朗讀 %q 與資料庫校驗資料不符", key)
+		}
 		objects = append(objects, mediaObject{Key: key, Size: info.Size, ETag: info.ETag, ContentType: info.ContentType, SHA256: digest})
 	}
-	return objects, nil
+	return completeReadingMedia(stage, keys, snapshot.OptionalMediaKeys, objects)
 }
 
-func stageObject(ctx context.Context, source *media.S3Storage, target, cached string, previous mediaObject, key string, info media.S3ObjectInfo, rate int64) (string, error) {
+func stageObject(ctx context.Context, source *media.S3Storage, target, cached string, previous mediaObject, key string, info media.S3ObjectInfo, pace *downloadPacer) (string, error) {
 	if previous.Key == key && previous.ETag == info.ETag && previous.Size == info.Size {
 		digest, err := hashFile(ctx, cached)
 		if err == nil && digest == previous.SHA256 {
@@ -206,8 +210,22 @@ func stageObject(ctx context.Context, source *media.S3Storage, target, cached st
 			return digest, nil
 		}
 	}
-	body, err := source.OpenObject(ctx, key, info)
+	return downloadObject(ctx, source, key, info, target, pace, 30*time.Second)
+}
+
+var errObjectStalled = errors.New("S3 媒體下載逾時，來源停止傳送資料")
+
+func downloadObject(ctx context.Context, source *media.S3Storage, key string, info media.S3ObjectInfo, target string, pace *downloadPacer, stallTimeout time.Duration) (string, error) {
+	request, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	// OpenObject may read the error body after receiving non-successful headers.
+	opening := time.AfterFunc(stallTimeout, func() { cancel(errObjectStalled) })
+	body, err := source.OpenObject(request, key, info)
+	opening.Stop()
 	if err != nil {
+		if errors.Is(context.Cause(request), errObjectStalled) {
+			return "", errObjectStalled
+		}
 		return "", err
 	}
 	defer body.Close()
@@ -216,8 +234,11 @@ func stageObject(ctx context.Context, source *media.S3Storage, target, cached st
 		return "", err
 	}
 	digest := sha256.New()
-	reader := &pacedReader{ctx: ctx, reader: body, rate: rate, started: time.Now()}
+	reader := &pacedReader{ctx: ctx, reader: stallReader{body, stallTimeout, cancel}, pace: pace}
 	size, copyErr := io.Copy(io.MultiWriter(file, digest), reader)
+	if errors.Is(context.Cause(request), errObjectStalled) {
+		copyErr = errObjectStalled
+	}
 	if err := errors.Join(copyErr, file.Close()); err != nil {
 		return "", err
 	}
@@ -227,32 +248,48 @@ func stageObject(ctx context.Context, source *media.S3Storage, target, cached st
 	return hex.EncodeToString(digest.Sum(nil)), nil
 }
 
+type stallReader struct {
+	body    io.Reader
+	timeout time.Duration
+	cancel  context.CancelCauseFunc
+}
+
+func (r stallReader) Read(buffer []byte) (int, error) {
+	timer := time.AfterFunc(r.timeout, func() { r.cancel(errObjectStalled) })
+	defer timer.Stop()
+	return r.body.Read(buffer)
+}
+
+type downloadPacer struct {
+	bytesPerSecond int64
+	nextRead       time.Time
+}
+
 type pacedReader struct {
-	ctx     context.Context
-	reader  io.Reader
-	rate    int64
-	bytes   int64
-	started time.Time
+	ctx    context.Context
+	reader io.Reader
+	pace   *downloadPacer
 }
 
 func (r *pacedReader) Read(buffer []byte) (int, error) {
 	if err := r.ctx.Err(); err != nil {
 		return 0, err
 	}
-	if r.rate > 0 {
-		elapsed := time.Duration(float64(time.Second) * float64(r.bytes) / float64(r.rate))
-		if wait := time.Until(r.started.Add(elapsed)); wait > 0 {
-			timer := time.NewTimer(wait)
-			defer timer.Stop()
-			select {
-			case <-r.ctx.Done():
-				return 0, r.ctx.Err()
-			case <-timer.C:
-			}
+	if r.pace == nil || r.pace.bytesPerSecond <= 0 {
+		return r.reader.Read(buffer)
+	}
+	if wait := time.Until(r.pace.nextRead); wait > 0 {
+		timer := time.NewTimer(wait)
+		defer timer.Stop()
+		select {
+		case <-r.ctx.Done():
+			return 0, r.ctx.Err()
+		case <-timer.C:
 		}
 	}
+	started := time.Now()
 	n, err := r.reader.Read(buffer)
-	r.bytes += int64(n)
+	r.pace.nextRead = started.Add(time.Duration(n) * time.Second / time.Duration(r.pace.bytesPerSecond))
 	return n, err
 }
 

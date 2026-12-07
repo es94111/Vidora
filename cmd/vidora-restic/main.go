@@ -33,7 +33,8 @@ func run(ctx context.Context, args []string) error {
 	if (args[0] == "restore" && len(args) != 2) || (args[0] != "restore" && len(args) != 1) {
 		return errors.New(usage)
 	}
-	settings, err := loadConfig()
+	sourceRequired := args[0] == "schedule" || args[0] == "backup" || args[0] == "init"
+	settings, err := loadConfig(sourceRequired)
 	if err != nil {
 		return err
 	}

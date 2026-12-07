@@ -51,7 +51,7 @@ func (c config) restore(ctx context.Context, id string) error {
 	if _, err := os.Lstat(target); !errors.Is(err, os.ErrNotExist) {
 		return errors.New("快照的還原目錄已存在或無法存取")
 	}
-	stage, err := os.MkdirTemp(root, ".restore-")
+	stage, err := newStageDir(root, restorePrefix)
 	if err != nil {
 		return err
 	}
