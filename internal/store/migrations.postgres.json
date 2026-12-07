@@ -1,6 +1,6 @@
 {
   "generated_by": "PostgreSQL 19 port of the frozen Vidora schema steps",
-  "latest_version": 68,
+  "latest_version": 69,
   "placeholders": {
     "now": "{{now}}",
     "uuid": "{{uuid}}"
@@ -1858,6 +1858,29 @@
         },
         {
           "sql": "ALTER TABLE ai_usage ADD COLUMN generation_id TEXT COLLATE \"C\" NOT NULL DEFAULT ''",
+          "params": []
+        }
+      ]
+    },
+    {
+      "version": 69,
+      "name": "audio_backgrounds",
+      "in_place": true,
+      "statements": [
+        {
+          "sql": "ALTER TABLE videos ADD COLUMN media_kind TEXT COLLATE \"C\" NOT NULL DEFAULT 'video' CHECK (media_kind IN ('video', 'audio'))",
+          "params": []
+        },
+        {
+          "sql": "ALTER TABLE videos ADD COLUMN audio_background TEXT COLLATE \"C\" NOT NULL DEFAULT ''",
+          "params": []
+        },
+        {
+          "sql": "CREATE TABLE IF NOT EXISTS audio_background_images (\n    id TEXT COLLATE \"C\" PRIMARY KEY,\n    owner TEXT COLLATE \"C\" NOT NULL,\n    name TEXT COLLATE \"C\" NOT NULL,\n    image_key TEXT COLLATE \"C\" NOT NULL UNIQUE,\n    thumbnail_key TEXT COLLATE \"C\" NOT NULL UNIQUE,\n    created_at TEXT COLLATE \"C\" NOT NULL\n)",
+          "params": []
+        },
+        {
+          "sql": "CREATE INDEX IF NOT EXISTS idx_audio_background_owner ON audio_background_images(owner, created_at, id)",
           "params": []
         }
       ]

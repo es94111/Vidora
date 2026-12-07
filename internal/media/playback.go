@@ -164,7 +164,7 @@ func (c *PlaybackCache) publishTarget() (Uploader, bool) {
 // therefore never depends on object-store responsiveness — an
 // unavailable bucket costs the direct path for a while, never playback.
 // Backends that cannot presign report false at once.
-func (c *PlaybackCache) PublishedKey(sourceID string) (string, bool) {
+func (c *PlaybackCache) PublishedKey(sourceID, mimeType string) (string, bool) {
 	if _, ok := c.publishTarget(); !ok {
 		return "", false
 	}
@@ -174,7 +174,7 @@ func (c *PlaybackCache) PublishedKey(sourceID string) (string, bool) {
 	if done {
 		return CopyObjectKey(sourceID), true
 	}
-	c.probePublish(sourceID)
+	c.probePublish(sourceID, mimeType)
 	return "", false
 }
 
@@ -182,7 +182,7 @@ func (c *PlaybackCache) PublishedKey(sourceID string) (string, bool) {
 // a mirror that already exists (written before a restart, say) is
 // recorded as published, and a missing one starts its upload. Concurrent
 // probes for the same copy collapse into one.
-func (c *PlaybackCache) probePublish(sourceID string) {
+func (c *PlaybackCache) probePublish(sourceID, mimeType string) {
 	c.state.mu.Lock()
 	if c.published[sourceID] || c.probing[sourceID] || c.publishing[sourceID] || c.state.closed {
 		c.state.mu.Unlock()
@@ -202,7 +202,7 @@ func (c *PlaybackCache) probePublish(sourceID string) {
 			c.state.mu.Unlock()
 			return
 		}
-		c.publish(sourceID)
+		c.publish(sourceID, mimeType)
 	}()
 }
 
@@ -210,7 +210,7 @@ func (c *PlaybackCache) probePublish(sourceID string) {
 // background. Concurrent calls for the same copy collapse into one
 // upload, and a failed upload leaves the copy unmirrored — a later
 // PublishedKey call retries it.
-func (c *PlaybackCache) publish(sourceID string) {
+func (c *PlaybackCache) publish(sourceID, mimeType string) {
 	if _, ok := c.publishTarget(); !ok {
 		return
 	}
@@ -221,13 +221,13 @@ func (c *PlaybackCache) publish(sourceID string) {
 	}
 	c.publishing[sourceID] = true
 	c.state.mu.Unlock()
-	go c.uploadCopy(sourceID)
+	go c.uploadCopy(sourceID, mimeType)
 }
 
 // uploadCopy streams the local copy to its object key. The local file
 // stays: it is the fallback the routes serve whenever the mirror or its
 // presigned URL is unavailable.
-func (c *PlaybackCache) uploadCopy(sourceID string) {
+func (c *PlaybackCache) uploadCopy(sourceID, mimeType string) {
 	defer func() {
 		c.state.mu.Lock()
 		delete(c.publishing, sourceID)
@@ -248,7 +248,8 @@ func (c *PlaybackCache) uploadCopy(sourceID string) {
 		return
 	}
 	key := CopyObjectKey(sourceID)
-	if err := uploader.Upload(context.Background(), key, file, info.Size(), "video/mp4"); err != nil {
+	contentType, _, _ := strings.Cut(mimeType, ";")
+	if err := uploader.Upload(context.Background(), key, file, info.Size(), contentType); err != nil {
 		logging.Emit(c.Logf, logging.LevelWarn, "播放副本上傳物件儲存失敗（%s）：%v", sourceID, err)
 		return
 	}
@@ -274,35 +275,35 @@ func (c *PlaybackCache) Describe(key string, revision int64, prepare bool) Deriv
 	c.state.expireFailuresLocked(now)
 	if _, err := os.Stat(c.path(sourceID)); err == nil {
 		c.state.mu.Unlock()
-		return DerivedStatus{SourceID: sourceID, MimeType: PlaybackMimeType, State: StateReady}
+		return DerivedStatus{SourceID: sourceID, MimeType: PlaybackTypeForSource(key), State: StateReady}
 	}
 	if _, ok := c.state.failures[sourceID]; ok {
 		c.state.mu.Unlock()
-		return DerivedStatus{SourceID: sourceID, MimeType: PlaybackMimeType, State: StateFailed}
+		return DerivedStatus{SourceID: sourceID, MimeType: PlaybackTypeForSource(key), State: StateFailed}
 	}
 	if c.state.closed {
 		c.state.mu.Unlock()
-		return DerivedStatus{SourceID: sourceID, MimeType: PlaybackMimeType, State: StatePreparing}
+		return DerivedStatus{SourceID: sourceID, MimeType: PlaybackTypeForSource(key), State: StatePreparing}
 	}
 	if c.state.pending[sourceID] {
 		progress := c.progress[sourceID]
 		c.state.mu.Unlock()
-		return DerivedStatus{SourceID: sourceID, MimeType: PlaybackMimeType, State: StatePreparing, Progress: progress}
+		return DerivedStatus{SourceID: sourceID, MimeType: PlaybackTypeForSource(key), State: StatePreparing, Progress: progress}
 	}
 	if reason := c.ffmpegMissingLocked(); reason != "" {
 		c.state.mu.Unlock()
-		return DerivedStatus{SourceID: sourceID, MimeType: PlaybackMimeType, State: StateIdle, Error: reason}
+		return DerivedStatus{SourceID: sourceID, MimeType: PlaybackTypeForSource(key), State: StateIdle, Error: reason}
 	}
 	if !prepare {
 		c.state.mu.Unlock()
-		return DerivedStatus{SourceID: sourceID, MimeType: PlaybackMimeType, State: StateIdle}
+		return DerivedStatus{SourceID: sourceID, MimeType: PlaybackTypeForSource(key), State: StateIdle}
 	}
 	c.state.pending[sourceID] = true
 	c.state.mu.Unlock()
 
 	// encode releases the pending marker, so Describe must not clear it.
 	go c.encode(sourceID, key, false)
-	return DerivedStatus{SourceID: sourceID, MimeType: PlaybackMimeType, State: StatePreparing}
+	return DerivedStatus{SourceID: sourceID, MimeType: PlaybackTypeForSource(key), State: StatePreparing}
 }
 
 // StartBackground begins a low-priority encode for a source nobody is waiting
@@ -486,6 +487,9 @@ func (c *PlaybackCache) encode(sourceID, key string, background bool) (err error
 
 	output := filepath.Join(workDir, "output"+PlaybackExtension)
 	plan := planPlayback(info, probeErr == nil)
+	if AudioContentType(key) != "" {
+		plan = playbackPlan{audioOnly: true}
+	}
 	tail, runErr := c.transcode(sourceID, binary, source, output, plan, background, info.Duration)
 	if runErr != nil && plan.remuxes() {
 		// A stream that would not move into MP4 as it is (odd timestamps, a
@@ -508,7 +512,7 @@ func (c *PlaybackCache) encode(sourceID, key string, background bool) (err error
 	// Mirror the finished copy to the object store (a no-op on local
 	// backends) so the first viewer can already stream it directly; the
 	// upload runs in the background and never delays the encode's caller.
-	c.publish(sourceID)
+	c.publish(sourceID, PlaybackTypeForSource(key))
 	return nil
 }
 
@@ -612,21 +616,25 @@ type SourceInfo struct {
 // ProbeSource reads an original's streams with ffprobe. Only local files may
 // be opened.
 func ProbeSource(ctx context.Context, path string) (SourceInfo, error) {
-	ffprobe, err := exec.LookPath("ffprobe")
-	if err != nil {
-		return SourceInfo{}, err
-	}
-	ctx, cancel := context.WithTimeout(ctx, playbackProbeTimeout)
-	defer cancel()
-	output, err := exec.CommandContext(ctx, ffprobe,
-		"-v", "error", "-protocol_whitelist", "file",
-		"-show_entries", "format=format_name,duration:format_tags=major_brand:"+
-			"stream=codec_type,codec_name,pix_fmt,width,height:stream_disposition=attached_pic",
-		"-of", "json", path).Output()
+	output, err := probePlaybackSource(ctx, path)
 	if err != nil {
 		return SourceInfo{}, err
 	}
 	return sourceInfoReport(output)
+}
+
+func probePlaybackSource(ctx context.Context, path string) ([]byte, error) {
+	ffprobe, err := exec.LookPath("ffprobe")
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, playbackProbeTimeout)
+	defer cancel()
+	return exec.CommandContext(ctx, ffprobe,
+		"-v", "error", "-protocol_whitelist", "file",
+		"-show_entries", "format=format_name,duration:format_tags=major_brand:"+
+			"stream=codec_type,codec_name,pix_fmt,width,height:stream_disposition=attached_pic",
+		"-of", "json", path).Output()
 }
 
 // sourceInfoReport reads an ffprobe report. The first video stream that is not
@@ -657,11 +665,11 @@ func sourceInfoReport(output []byte) (SourceInfo, error) {
 			info.AudioCodec = stream.CodecName
 		}
 	}
-	if !videoFound {
-		return info, errors.New("source has no video stream")
-	}
 	if duration, err := strconv.ParseFloat(strings.TrimSpace(report.Format.Duration), 64); err == nil && duration > 0 {
 		info.Duration = duration
+	}
+	if !videoFound {
+		return info, errors.New("source has no video stream")
 	}
 	return info, nil
 }
@@ -669,6 +677,7 @@ func sourceInfoReport(output []byte) (SourceInfo, error) {
 // playbackPlan is how one encode treats each stream: copied as it is, or
 // encoded to H.264/AAC.
 type playbackPlan struct {
+	audioOnly bool
 	copyVideo bool
 	copyAudio bool
 }
@@ -705,14 +714,16 @@ func playbackArgs(source, output string, plan playbackPlan, background bool) []s
 		// MP4 cannot store.
 		args = append(args, "-fflags", "+genpts")
 	}
-	args = append(args,
-		"-i", source,
-		"-map", "0:V:0", "-map", "0:a:0?", "-sn", "-dn",
-		"-map_metadata", "-1", "-map_chapters", "-1",
-	)
+	args = append(args, "-i", source)
+	if plan.audioOnly {
+		args = append(args, "-map", "0:a:0", "-vn")
+	} else {
+		args = append(args, "-map", "0:V:0", "-map", "0:a:0?")
+	}
+	args = append(args, "-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1")
 	if plan.copyVideo {
 		args = append(args, "-c:v", "copy", "-tag:v", "avc1")
-	} else {
+	} else if !plan.audioOnly {
 		args = append(args,
 			"-vf", playbackScale,
 			"-c:v", "libx264", "-preset", "veryfast", "-crf", "23",

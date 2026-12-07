@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 enum ImportOutcome {
     case video(VideoRoute)
@@ -83,6 +84,11 @@ struct ImportView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     @State private var address = ""
+    @State private var pickingAudio = false
+    @State private var audioFile: URL?
+    @State private var audioTask: Task<Void, Never>?
+    @State private var audioProgress: Double?
+    @State private var audioDraftID: String?
     @State private var folderID: String?
     @State private var languageID: String?
     @State private var singleVideo = true
@@ -120,7 +126,13 @@ struct ImportView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { cancel() }
+                    Button("取消") {
+                        if let audioTask {
+                            audioTask.cancel()
+                        } else {
+                            cancel()
+                        }
+                    }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     if let preview {
@@ -128,7 +140,7 @@ struct ImportView: View {
                             .disabled(submitting || selected.isEmpty)
                     } else {
                         Button(submitting ? "匯入中…" : "匯入") { beginImport() }
-                            .disabled(submitting || parsedURL == nil)
+                            .disabled(submitting || audioTask != nil || parsedURL == nil)
                     }
                 }
             }
@@ -147,10 +159,22 @@ struct ImportView: View {
                     }
                 }
             }
-            .interactiveDismissDisabled(submitting)
+            .fileImporter(isPresented: $pickingAudio, allowedContentTypes: [.mp3, .mpeg4Audio, .wav]) { result in
+                switch result {
+                case .success(let file):
+                    audioFile = file
+                    uploadAudio(file)
+                case .failure(let error):
+                    self.error = app.message(for: error)
+                }
+            }
+            .interactiveDismissDisabled(submitting || audioTask != nil)
         }
         .onAppear { if address.isEmpty { address = initialURL } }
-        .onDisappear { cancelResolutionLookup() }
+        .onDisappear {
+            cancelResolutionLookup()
+            audioTask?.cancel()
+        }
         .onChange(of: address) { _, _ in resetSourceResolution() }
         .onChange(of: singleVideo) { _, _ in resetSourceResolution() }
     }
@@ -190,13 +214,63 @@ struct ImportView: View {
                 LanguagePicker(languageID: $languageID)
             }
             .disabled(submitting)
+            if app.config.audioBackgroundsAvailable == true {
+                Section {
+                    Button {
+                        pickingAudio = true
+                    } label: {
+                        Label("從檔案上傳音檔", systemImage: "waveform")
+                    }
+                    .disabled(submitting || audioTask != nil)
+                    if let audioProgress {
+                        ProgressView(value: audioProgress) {
+                            Text("上傳音檔中")
+                        }
+                        .accessibilityIdentifier("audio-upload-progress")
+                    } else if let audioFile, error != nil {
+                        Button("重試上傳") { uploadAudio(audioFile) }
+                    }
+                } header: {
+                    Text("音檔")
+                } footer: {
+                    Text("支援 MP3、M4A、WAV。")
+                }
+            }
             if resolutionLookup != nil {
                 Section { ProgressView("正在讀取可下載的解析度…") }
             } else if let error {
                 Section { Text(error).foregroundStyle(.red) }
             }
         }
-        .navigationTitle("新增影片")
+        .navigationTitle(app.config.audioBackgroundsAvailable == true ? "新增媒體" : "新增影片")
+    }
+
+    private func uploadAudio(_ file: URL) {
+        guard audioTask == nil else { return }
+        let client = app.client
+        let folder = folderID
+        error = nil
+        audioProgress = 0
+        audioTask = Task {
+            defer {
+                audioTask = nil
+                audioProgress = nil
+            }
+            do {
+                let route = try await client.uploadAudioFile(file, folderID: folder, draftID: audioDraftID) { id, progress in
+                    audioDraftID = id
+                    audioProgress = progress
+                }
+                guard !Task.isCancelled, client === app.client else { return }
+                audioDraftID = nil
+                onFinished(.video(route))
+                dismiss()
+            } catch is CancellationError {
+                error = "音檔上傳已取消。"
+            } catch {
+                self.error = app.message(for: error)
+            }
+        }
     }
 
     private func playlistPicker(_ preview: URLImportResult) -> some View {

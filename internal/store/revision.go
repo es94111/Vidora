@@ -870,12 +870,15 @@ func (s *Store) ReplaceMedia(ctx context.Context, videoID, filename, mediaKey, m
 				return err
 			}
 		}
-		// A new file has not been checked yet, so it starts on the WebM path
-		// until SetMediaWebPlayable records the probe result for this key.
+		kind := "video"
+		if strings.HasPrefix(mediaType, "audio/") {
+			kind = "audio"
+		}
 		_, err = tx.Exec(
 			"UPDATE videos SET filename = ?, media_key = ?, media_type = ?, last_played_ms = 0, "+
-				"current_source_version = ?, media_web_playable = 0 WHERE id = ?",
-			filename, mediaKey, mediaType, sourceVersion, videoID)
+				"current_source_version = ?, media_web_playable = 0, media_kind = ?, "+
+				"audio_background = CASE WHEN ? = 'audio' THEN audio_background ELSE '' END WHERE id = ?",
+			filename, mediaKey, mediaType, sourceVersion, kind, kind, videoID)
 		return err
 	})
 	if err != nil {

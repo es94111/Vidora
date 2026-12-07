@@ -58,7 +58,7 @@ func waitForPublished(t *testing.T, cache *PlaybackCache, sourceID string) strin
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
-		if key, ok := cache.PublishedKey(sourceID); ok {
+		if key, ok := cache.PublishedKey(sourceID, PlaybackMimeType); ok {
 			return key
 		}
 		time.Sleep(20 * time.Millisecond)
@@ -159,7 +159,7 @@ func TestPlaybackCopyStaysLocalOnLocalBackend(t *testing.T) {
 	seedObject(t, originals, "video-1/clip.mkv")
 
 	sourceID := encodeOneCopy(t, cache, "video-1/clip.mkv")
-	if key, ok := cache.PublishedKey(sourceID); ok {
+	if key, ok := cache.PublishedKey(sourceID, PlaybackMimeType); ok {
 		t.Fatalf("local backend published key %q, want local-only copies", key)
 	}
 }
@@ -186,7 +186,7 @@ func TestPlaybackRemoveOrphansDeletesTheMirror(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(bucket.Root, filepath.FromSlash(key))); !os.IsNotExist(err) {
 		t.Fatalf("mirror object survived orphan removal: %v", err)
 	}
-	if _, ok := cache.PublishedKey(sourceID); ok {
+	if _, ok := cache.PublishedKey(sourceID, PlaybackMimeType); ok {
 		t.Fatalf("orphaned copy still reports a published key")
 	}
 }
@@ -205,7 +205,7 @@ func TestPublishedKeyNeverWaitsOnTheStore(t *testing.T) {
 
 	done := make(chan bool, 1)
 	go func() {
-		_, ok := cache.PublishedKey("some-source-id")
+		_, ok := cache.PublishedKey("some-source-id", PlaybackMimeType)
 		done <- ok
 	}()
 	select {

@@ -845,6 +845,7 @@ func (s *Server) apiConfig(w http.ResponseWriter, r *http.Request) {
 		"ai_available":                            s.aiReady(r.Context()),
 		"vision_available":                        s.visionAvailable,
 		"transcription_available":                 s.transcriptionReady(r.Context()),
+		"audio_backgrounds_available":             s.mediaStorage() != nil,
 		"google_search_available":                 webSearchAvailable,
 		"web_search_available":                    webSearchAvailable,
 		"search":                                  searchStatus,

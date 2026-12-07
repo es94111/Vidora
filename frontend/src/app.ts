@@ -145,6 +145,13 @@ interface AppVideo {
   playback?: AppPlaybackInfo;
 }
 
+interface AppAudioBackground {
+  id: string;
+  category: string;
+  name: string;
+  image_url: string;
+  thumbnail_url: string;
+}
 interface AppPlaybackInfo {
   state: string;
   webm_url: string;
@@ -154,6 +161,7 @@ interface AppPlaybackInfo {
   status_url: string;
   retry_after?: number;
   storyboard?: PlayerStoryboard | null;
+  background?: AppAudioBackground;
   /** Origin the media route redirects to for direct (presigned) playback; empty when the server proxies. */
   stream_origin?: string;
 }
@@ -2161,7 +2169,117 @@ function prefetchNextVideo(current: AppVideo, info?: AppPlaybackInfo) {
   document.body.append(warm);
 }
 
+function showAudioBackground(video: AppVideo) {
+  const artwork = document.querySelector<HTMLImageElement>("#audioBackgroundArtwork");
+  const button = document.querySelector<HTMLButtonElement>("#audioBackgroundButton");
+  const background = video.playback?.background;
+  const media = document.querySelector<HTMLVideoElement>("#videoPlayer");
+  if (media && background) media.dataset.mediaKind = "audio";
+  else if (media) delete media.dataset.mediaKind;
+  if (!artwork || !button) return;
+  artwork.hidden = button.hidden = !background;
+  if (background) {
+    artwork.src = background.image_url;
+    button.onclick = () => { void openAudioBackgroundDialog(video, background); };
+  } else {
+    artwork.removeAttribute("src");
+    button.onclick = null;
+  }
+}
+
+async function openAudioBackgroundDialog(video: AppVideo, current: AppAudioBackground) {
+  const dialog = document.querySelector<HTMLDialogElement>("#audioBackgroundDialog");
+  if (!dialog || dialog.open) return;
+  openDialogById("#audioBackgroundDialog");
+
+  const preview = dialog.querySelector<HTMLImageElement>("img")!;
+  const group = dialog.querySelector<HTMLSelectElement>("select")!;
+  const grid = dialog.querySelector<HTMLDivElement>(".audio-background-grid")!;
+  const input = dialog.querySelector<HTMLInputElement>("input")!;
+  const status = dialog.querySelector<HTMLParagraphElement>("p")!;
+  const apply = dialog.querySelector<HTMLButtonElement>("[data-apply]")!;
+  const reset = dialog.querySelector<HTMLButtonElement>("[data-reset]")!;
+  let pictures: AppAudioBackground[] = [];
+  let defaultId = "";
+  let selected = current;
+  let selectionId = current.id;
+  function render() {
+    preview.src = selected.image_url;
+    preview.alt = selected.name;
+    grid.replaceChildren(...pictures.filter((picture) => picture.category === group.value).map((picture) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.setAttribute("aria-pressed", String(selected.id === picture.id));
+      const thumbnail = document.createElement("img");
+      thumbnail.src = picture.thumbnail_url;
+      thumbnail.alt = "";
+      thumbnail.loading = "lazy";
+      button.append(thumbnail, picture.name);
+      button.onclick = () => {
+        selected = picture;
+        selectionId = picture.id;
+        render();
+      };
+      return button;
+    }));
+  }
+  async function run(action: () => Promise<void>) {
+    input.disabled = apply.disabled = reset.disabled = true;
+    status.textContent = "";
+    try { await action(); }
+    catch (error: unknown) { status.textContent = error instanceof Error ? error.message : "背景圖操作未完成。"; }
+    finally {
+      input.disabled = apply.disabled = false;
+      reset.disabled = !defaultId;
+    }
+  }
+  group.value = current.category;
+  group.onchange = render;
+  dialog.querySelector<HTMLButtonElement>("[data-close]")!.onclick = () => closeDialogById("#audioBackgroundDialog");
+  reset.onclick = () => {
+    const fallback = pictures.find((picture) => picture.id === defaultId);
+    if (!fallback) return;
+    selected = fallback;
+    selectionId = "";
+    group.value = fallback.category;
+    render();
+  };
+  apply.onclick = () => { void run(async () => {
+    const reply = await request<{ background: AppAudioBackground }>(`/api/videos/${encodeURIComponent(video.id)}/audio-background`,
+      { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: selectionId }) });
+    if (state.video?.id === video.id && state.video.playback) {
+      state.video.playback.background = { ...reply.background, name: selected.name };
+      showAudioBackground(state.video);
+    }
+    closeDialogById("#audioBackgroundDialog");
+  }); };
+  input.onchange = () => {
+    const file = input.files?.[0];
+    input.value = "";
+    if (!file) return;
+    void run(async () => {
+      const { background } = await request<{ background: AppAudioBackground }>(
+        `/api/audio-backgrounds?filename=${encodeURIComponent(file.name)}`, { method: "POST", body: file });
+      pictures.unshift(background);
+      selected = background;
+      selectionId = background.id;
+      group.value = "personal";
+      render();
+      status.textContent = "圖片已存到個人圖庫";
+    });
+  };
+  render();
+  await run(async () => {
+    const data = await request<{ presets: AppAudioBackground[]; personal: AppAudioBackground[]; default_id: string }>("/api/audio-backgrounds");
+    pictures = [...data.presets, ...data.personal];
+    defaultId = data.default_id;
+    selected = pictures.find((picture) => picture.id === current.id) ?? current;
+    render();
+  });
+}
+
 function configureVideoPlayback(video: AppVideo) {
+  showAudioBackground(video);
   const player = $<HTMLVideoElement>("#videoPlayer");
   playbackProgress.setTarget(video.media_key ? { videoId: video.id, mediaKey: video.media_key } : null);
   videoStoryboard = video.playback?.storyboard || null;
@@ -2643,7 +2761,8 @@ async function uploadVideo(file: File | null | undefined) {
     return;
   }
   const button = $<HTMLButtonElement>("#uploadVideoButton");
-  const autoProcess = Boolean(state.config.ai_available && state.config.transcription_available);
+  const autoProcess = Boolean(state.config.ai_available && state.config.transcription_available &&
+    !/\.(mp3|m4a|wav)$/i.test(file.name));
   // Validate before the target video is created so a bad selection leaves no trace.
   const selection = autoProcess ? checkedLanguageSelection("import") : null;
   if (autoProcess && !selection) return;

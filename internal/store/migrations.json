@@ -1,6 +1,6 @@
 {
  "generated_by": "vidora/migrations.py (frozen at v1.46.0)",
- "latest_version": 68,
+ "latest_version": 69,
  "placeholders": {
   "now": "{{now}}",
   "uuid": "{{uuid}}"
@@ -1970,6 +1970,29 @@
     },
     {
      "sql": "ALTER TABLE ai_usage ADD COLUMN generation_id TEXT NOT NULL DEFAULT ''",
+     "params": []
+    }
+   ]
+  },
+  {
+   "version": 69,
+   "name": "audio_backgrounds",
+   "in_place": true,
+   "statements": [
+    {
+     "sql": "ALTER TABLE videos ADD COLUMN media_kind TEXT NOT NULL DEFAULT 'video' CHECK (media_kind IN ('video', 'audio'))",
+     "params": []
+    },
+    {
+     "sql": "ALTER TABLE videos ADD COLUMN audio_background TEXT NOT NULL DEFAULT ''",
+     "params": []
+    },
+    {
+     "sql": "CREATE TABLE IF NOT EXISTS audio_background_images (\n    id TEXT PRIMARY KEY,\n    owner TEXT NOT NULL,\n    name TEXT NOT NULL,\n    image_key TEXT NOT NULL UNIQUE,\n    thumbnail_key TEXT NOT NULL UNIQUE,\n    created_at TEXT NOT NULL\n)",
+     "params": []
+    },
+    {
+     "sql": "CREATE INDEX IF NOT EXISTS idx_audio_background_owner ON audio_background_images(owner, created_at, id)",
      "params": []
     }
    ]

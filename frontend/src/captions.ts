@@ -1182,7 +1182,10 @@ interface CaptionsGlobalApi {
     }
 
     function syncNativeTrack(data: CaptionsData | null | undefined = getData(), currentStyle: CaptionsStyle = style()): boolean {
-      if (destroyed || !track?.track || !data || data.enabled === false || player.hidden) {
+      // An audio-only video has no decoded picture under the artwork.
+      // Paint its text in the shared overlay while the player is inline.
+      const audioOnlyInline = player.dataset?.mediaKind === "audio" && !nativeFullscreen();
+      if (destroyed || !track?.track || !data || data.enabled === false || player.hidden || audioOnlyInline) {
         clearNativeTrack();
         return false;
       }
@@ -1348,9 +1351,14 @@ interface CaptionsGlobalApi {
       const width = Math.max(...rects.map((rect) => rect.right)) - left;
       const height = Math.max(...rects.map((rect) => rect.bottom)) - top;
       if (![left, top, width, height].every(Number.isFinite) || width <= 0 || height <= 0) return;
+      // Reserve the controls' space on audio artwork even while they fade.
+      const timeline = player.dataset?.mediaKind === "audio"
+        ? options.container?.querySelector(".player-timeline")?.getBoundingClientRect() : undefined;
+      const captionHeight = timeline?.height && timeline.top > frame.top
+        ? Math.min(frame.height, timeline.top - frame.top) : frame.height;
       const inset = Math.min(4, frame.width / 2, frame.height / 2);
       const availableWidth = Math.max(1, frame.width - inset * 2);
-      const availableHeight = Math.max(1, frame.height - inset * 2);
+      const availableHeight = Math.max(1, captionHeight - inset * 2);
       const scale = Math.min(1, availableWidth / width, availableHeight / height);
       const anchorStyle = !translation.hidden || mode === "translated" ? primaryStyle : secondaryStyle;
       const x = inset + (availableWidth - width * scale) * anchorStyle.horizontal / 2 - (left - frame.left) * scale;

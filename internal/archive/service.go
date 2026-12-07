@@ -606,6 +606,15 @@ func references(ctx context.Context, handle *sql.DB, version int) ([]string, err
 			seen[key] = true
 		}
 	}
+	if version >= store.AudioBackgroundSchemaVersion {
+		backgroundKeys, err := store.New(handle).AudioBackgroundMediaKeys(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, key := range backgroundKeys {
+			seen[key] = true
+		}
+	}
 	result := make([]string, 0, len(seen))
 	for value := range seen {
 		result = append(result, value)

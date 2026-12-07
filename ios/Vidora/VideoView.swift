@@ -23,6 +23,8 @@ struct VideoView: View {
     @State private var panel: Panel = .subtitles
     @State private var showTranscribe = false
     @State private var showReading = false
+    @State private var showBackgrounds = false
+    @State private var backgroundOverride: AudioBackground?
     @State private var showPrimer = false
     @State private var confirmRetranslate = false
     @State private var moving: MoveRequest?
@@ -34,6 +36,9 @@ struct VideoView: View {
     var body: some View {
         VStack(spacing: 0) {
             playerArea
+            if model.detail?.playback?.background != nil {
+                AudioTransportControls(player: model.player, onBackgrounds: { showBackgrounds = true })
+            }
             captionStrip
             Button {
                 showReading = true
@@ -115,6 +120,11 @@ struct VideoView: View {
             }
             .presentationDetents([.medium])
         }
+        .sheet(isPresented: $showBackgrounds) {
+            if let background = backgroundOverride ?? model.detail?.playback?.background {
+                AudioBackgroundPicker(videoID: model.videoID, current: background) { backgroundOverride = $0 }
+            }
+        }
         .sheet(isPresented: $showReading) {
             ReadingView(videoID: model.videoID, onStartSpeech: model.player.pause)
         }
@@ -154,6 +164,13 @@ struct VideoView: View {
             if model.detail?.hasMedia == true {
                 PlayerSurface(controller: model.player)
                     .id(ObjectIdentifier(model.player))
+                    .opacity(model.detail?.playback?.background == nil ? 1 : 0.01)
+                    .allowsHitTesting(model.detail?.playback?.background == nil)
+                    .accessibilityHidden(model.detail?.playback?.background != nil)
+            }
+            if let background = backgroundOverride ?? model.detail?.playback?.background {
+                AudioBackgroundArtwork(path: background.imageUrl)
+                    .accessibilityHidden(true)
             }
             switch playerMessage {
             case .some(let message):

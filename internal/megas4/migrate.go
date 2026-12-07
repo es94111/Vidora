@@ -250,6 +250,10 @@ func (s *Service) listMediaKeys(ctx context.Context) ([]string, error) {
 			UNION
 			SELECT media_key AS storage_key FROM videos
 			WHERE media_key IS NOT NULL AND media_key <> ''
+			UNION
+			SELECT image_key AS storage_key FROM audio_background_images
+			UNION
+			SELECT thumbnail_key AS storage_key FROM audio_background_images
 		) ORDER BY storage_key`)
 	if err != nil {
 		return nil, err

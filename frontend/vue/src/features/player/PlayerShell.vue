@@ -45,6 +45,7 @@ const props = defineProps({
   media: { type: Object as PropType<PlayerMedia | null>, default: null },
   /** The list's next video; VideoPlayer warms its head during direct playback. */
   nextMedia: { type: Object as PropType<PlayerMedia | null>, default: null },
+  audioBackgroundUrl: { type: String, default: "" },
   lastPlayedMs: { type: Number, default: 0 },
   savePlaybackPosition: { type: Function as PropType<SavePlaybackPosition | null>, default: null },
   resolveResume: { type: Function as PropType<ResumeLookup | null>, default: null },
@@ -285,6 +286,9 @@ defineExpose({
         @resume="emit('resume', $event)"
         @storyboard="applyStoryboard"
       />
+      <div v-if="media?.playback?.background" class="audio-art" aria-hidden="true">
+        <img :src="audioBackgroundUrl || media.playback.background.imageUrl" alt="" />
+      </div>
       <CaptionsHost
         ref="captionsHost"
         :player="playerEl"
@@ -334,3 +338,33 @@ defineExpose({
     </slot>
   </section>
 </template>
+
+<style scoped>
+.player-wrap:has(> .audio-art) {
+  aspect-ratio: 16 / 9;
+}
+.player-wrap:has(> .audio-art) :deep(video) {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.audio-art {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: #16202e;
+}
+.audio-art img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.audio-art::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(transparent 58%, #0008);
+}
+</style>

@@ -141,13 +141,49 @@ final class APIClient: Sendable {
         var request = URLRequest(url: url(path, query: query), timeoutInterval: timeout)
         request.httpMethod = method
         request.setValue(accept, forHTTPHeaderField: "Accept")
-        if let sessionToken, !sessionToken.isEmpty {
-            request.setValue("\(AppConstants.sessionCookieName)=\(sessionToken)", forHTTPHeaderField: "Cookie")
-        }
+        setSession(on: &request)
         if let body {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try APIClient.encoder.encode(body)
         }
+        return try await perform(request)
+    }
+
+    func sendBytes<T: Decodable & Sendable>(
+        _ method: String, _ path: String, query: [URLQueryItem] = [],
+        bytes: Data, contentType: String
+    ) async throws -> T {
+        var request = URLRequest(url: url(path, query: query), timeoutInterval: 45)
+        request.httpMethod = method
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue(contentType, forHTTPHeaderField: "Content-Type")
+        request.setValue(String(bytes.count), forHTTPHeaderField: "Content-Length")
+        setSession(on: &request)
+        request.httpBody = bytes
+        let (body, _) = try await perform(request)
+        guard let value = try? Self.decoder.decode(T.self, from: body) else { throw APIError.decoding }
+        return value
+    }
+
+    func backgroundImage(_ relative: String) async throws -> Data {
+        guard relative.hasPrefix("/"), !relative.hasPrefix("//"),
+              let target = resolve(relative), target.host() == baseURL.host(),
+              target.port == baseURL.port, target.scheme == baseURL.scheme else { throw APIError.decoding }
+        var request = URLRequest(url: target, timeoutInterval: 30)
+        request.setValue("image/*", forHTTPHeaderField: "Accept")
+        setSession(on: &request)
+        let (body, response) = try await perform(request)
+        guard response.mimeType?.hasPrefix("image/") == true else { throw APIError.decoding }
+        return body
+    }
+
+    private func setSession(on request: inout URLRequest) {
+        if let sessionToken, !sessionToken.isEmpty {
+            request.setValue("\(AppConstants.sessionCookieName)=\(sessionToken)", forHTTPHeaderField: "Cookie")
+        }
+    }
+
+    private func perform(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let data: Data
         let response: URLResponse
         do {

@@ -607,6 +607,7 @@ defineExpose({
     :id="playerId"
     ref="videoEl"
     data-testid="player-video"
+    :data-media-kind="media?.playback?.background ? 'audio' : undefined"
     controls
     playsinline
     preload="metadata"

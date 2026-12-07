@@ -548,6 +548,9 @@ paths:
           description: 完整媒體內容（Content-Type 依儲存的媒體類型）
           content:
             video/mp4: {}
+            audio/mpeg: {}
+            audio/mp4: {}
+            audio/wav: {}
             application/octet-stream: {}
         "206":
           description: 部分內容（單一範圍）
@@ -557,6 +560,9 @@ paths:
               schema: { type: string, pattern: "^bytes \\d+-\\d+/\\d+$" }
           content:
             video/mp4: {}
+            audio/mpeg: {}
+            audio/mp4: {}
+            audio/wav: {}
             application/octet-stream: {}
         "404":
           description: 找不到影片檔案（ErrorEnvelope）
@@ -592,6 +598,7 @@ paths:
           description: 完整 MP4 內容
           content:
             video/mp4: {}
+            audio/mp4: {}
         "202":
           description: 轉製中（狀態 JSON）
           content:
@@ -609,6 +616,7 @@ paths:
               schema: { type: string }
           content:
             video/mp4: {}
+            audio/mp4: {}
         "404": { $ref: "#/components/responses/Error" }
         "409":
           description: 影片來源已變更（ErrorEnvelope）
@@ -2901,6 +2909,9 @@ paths:
           description: 完整媒體內容
           content:
             video/mp4: {}
+            audio/mpeg: {}
+            audio/mp4: {}
+            audio/wav: {}
             application/octet-stream: {}
         "206":
           description: 部分內容（單一範圍）
@@ -2910,6 +2921,9 @@ paths:
               schema: { type: string }
           content:
             video/mp4: {}
+            audio/mpeg: {}
+            audio/mp4: {}
+            audio/wav: {}
             application/octet-stream: {}
         "404": { $ref: "#/components/responses/Error" }
         "4XX":
@@ -2981,6 +2995,7 @@ paths:
           description: 完整 MP4 內容
           content:
             video/mp4: {}
+            audio/mp4: {}
         "206":
           description: 部分內容（單一範圍）
           headers:
@@ -2989,6 +3004,7 @@ paths:
               schema: { type: string }
           content:
             video/mp4: {}
+            audio/mp4: {}
         "4XX":
           $ref: "#/components/responses/Error"
         default:
@@ -3165,6 +3181,7 @@ paths:
           description: 完整 MP4 內容
           content:
             video/mp4: {}
+            audio/mp4: {}
         "206":
           description: 部分內容（單一範圍）
           headers:
@@ -3173,6 +3190,7 @@ paths:
               schema: { type: string }
           content:
             video/mp4: {}
+            audio/mp4: {}
         "4XX":
           $ref: "#/components/responses/Error"
         default:
@@ -3255,6 +3273,9 @@ paths:
           description: 完整媒體內容
           content:
             video/mp4: {}
+            audio/mpeg: {}
+            audio/mp4: {}
+            audio/wav: {}
             application/octet-stream: {}
         "206":
           description: 部分內容（單一範圍）
@@ -3264,6 +3285,9 @@ paths:
               schema: { type: string }
           content:
             video/mp4: {}
+            audio/mpeg: {}
+            audio/mp4: {}
+            audio/wav: {}
             application/octet-stream: {}
         "4XX":
           $ref: "#/components/responses/Error"
@@ -4009,7 +4033,8 @@ paths:
         `direct` 為 false，`webm_url` 是 H.264／AAC MP4 副本網址（沿用舊欄位
         名稱），`mime_type` 為 `video/mp4; codecs="avc1.640028, mp4a.40.2"`，
         轉製中另回 `progress`（0–99）。H.264 來源只換容器，其他編碼重新編碼為
-        最高 1080p。
+        最高 1080p。音檔的 `media_kind` 為 `audio`，並帶有 `background`。MP3
+        與相容的 AAC/M4A 可以直接播放，需要轉製時的副本為 `audio/mp4`。
       tags: [exports]
       x-vidora-auth-level: session
       parameters:
@@ -4104,6 +4129,9 @@ paths:
           description: 完整媒體內容
           content:
             video/mp4: {}
+            audio/mpeg: {}
+            audio/mp4: {}
+            audio/wav: {}
             application/octet-stream: {}
         "206":
           description: 部分內容（單一範圍）
@@ -4113,6 +4141,9 @@ paths:
               schema: { type: string }
           content:
             video/mp4: {}
+            audio/mpeg: {}
+            audio/mp4: {}
+            audio/wav: {}
             application/octet-stream: {}
         "4XX":
           $ref: "#/components/responses/Error"
@@ -6057,6 +6088,7 @@ paths:
                   ai_available: { type: boolean, description: AI 是否可用。 }
                   vision_available: { type: boolean, description: 視覺能力是否可用。 }
                   transcription_available: { type: boolean, description: 轉錄是否可用。 }
+                  audio_backgrounds_available: { type: boolean, description: 是否支援音檔上傳與背景圖。 }
                   google_search_available: { type: boolean, description: Google 搜尋是否可用（相容欄位）。 }
                   web_search_available: { type: boolean, description: 網路搜尋是否可用。 }
                   search: { type: object, description: 搜尋提供者狀態。 }
@@ -6792,12 +6824,126 @@ paths:
           $ref: "#/components/responses/Error"
         default:
           $ref: "#/components/responses/Error"
+  /api/audio-backgrounds:
+    get:
+      operationId: "listAudioBackgrounds"
+      summary: "取得內建與個人背景圖"
+      tags: ["uploads"]
+      x-vidora-auth-level: "session"
+      responses:
+        "200": {"description": "背景圖庫。", "content": {"application/json": {"schema": {"type": "object", "required": ["presets", "personal", "default_id"], "properties": {"presets": {"type": "array", "items": {"$ref": "#/components/schemas/AudioBackground"}}, "personal": {"type": "array", "items": {"$ref": "#/components/schemas/AudioBackground"}}, "default_id": {"type": "string"}}}}}}
+        "4XX": {"$ref": "#/components/responses/Error"}
+        "default": {"$ref": "#/components/responses/Error"}
+    post:
+      operationId: "uploadAudioBackground"
+      summary: "上傳並保存個人背景圖"
+      tags: ["uploads"]
+      x-vidora-auth-level: "session"
+      description: "接收 JPEG、PNG 或 WebP 圖片的位元組。上限 8 MiB 及 2400 萬像素。"
+      parameters: [{"name": "filename", "in": "query", "required": false, "schema": {"type": "string"}}]
+      requestBody: {"required": true, "content": {"image/jpeg": {}, "image/png": {}, "image/webp": {}, "application/octet-stream": {}}}
+      responses:
+        "201": {"description": "圖片已加入個人圖庫。", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AudioBackgroundResult"}}}}
+        "413": {"$ref": "#/components/responses/Error"}
+        "415": {"$ref": "#/components/responses/Error"}
+        "default": {"$ref": "#/components/responses/Error"}
+  /api/audio-backgrounds/{id}/image:
+    get:
+      operationId: "readAudioBackground"
+      summary: "讀取個人背景圖或縮圖"
+      tags: ["uploads"]
+      x-vidora-auth-level: "session"
+      parameters: [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}, {"name": "thumbnail", "in": "query", "required": false, "schema": {"type": "string", "enum": ["1"]}}, {"name": "Range", "in": "header", "required": false, "schema": {"type": "string"}}]
+      responses:
+        "200": {"description": "背景圖片。", "content": {"image/jpeg": {}}}
+        "206": {"description": "背景圖片的部分內容。", "headers": {"Content-Range": {"schema": {"type": "string"}}}, "content": {"image/jpeg": {}}}
+        "404": {"$ref": "#/components/responses/Error"}
+        "default": {"$ref": "#/components/responses/Error"}
+  /api/videos/{videoId}/audio-background:
+    put:
+      operationId: "setAudioBackground"
+      summary: "套用音檔背景圖"
+      tags: ["uploads"]
+      x-vidora-auth-level: "session"
+      parameters: [{"name": "videoId", "in": "path", "required": true, "schema": {"type": "string"}}]
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["id"], "properties": {"id": {"type": "string", "maxLength": 80, "description": "背景圖 ID。空字串還原預設。"}}}}}}
+      responses:
+        "200": {"description": "選擇已保存。", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AudioBackgroundResult"}}}}
+        "404": {"$ref": "#/components/responses/Error"}
+        "default": {"$ref": "#/components/responses/Error"}
+  /s/{token}/background:
+    get:
+      operationId: "getShareSoloAudioBackground"
+      summary: "讀取已授權分享音檔的自訂背景"
+      tags: ["share-public"]
+      x-vidora-auth-level: "share-token"
+      security: []
+      description: "依有效的觀看授權取得該音檔目前套用的個人圖片。"
+      parameters: [{"name": "token", "in": "path", "required": true, "schema": {"type": "string"}}, {"name": "Range", "in": "header", "required": false, "schema": {"type": "string"}}]
+      responses:
+        "200": {"description": "背景圖片。", "content": {"image/jpeg": {}}}
+        "206": {"description": "背景圖片的部分內容。", "headers": {"Content-Range": {"schema": {"type": "string"}}}, "content": {"image/jpeg": {}}}
+        "4XX": {"$ref": "#/components/responses/Error"}
+        "default": {"$ref": "#/components/responses/Error"}
+    head:
+      operationId: "headShareSoloAudioBackground"
+      summary: "讀取分享音檔的背景圖標頭"
+      tags: ["share-public"]
+      x-vidora-auth-level: "share-token"
+      security: []
+      parameters: [{"name": "token", "in": "path", "required": true, "schema": {"type": "string"}}, {"name": "Range", "in": "header", "required": false, "schema": {"type": "string"}}]
+      responses:
+        "200": {"description": "背景圖片的回應標頭。"}
+        "206": {"description": "背景圖片的部分內容。", "headers": {"Content-Range": {"schema": {"type": "string"}}}}
+        "4XX": {"$ref": "#/components/responses/Error"}
+        "default": {"$ref": "#/components/responses/Error"}
+  /s/{token}/videos/{videoId}/background:
+    get:
+      operationId: "getShareInFolderAudioBackground"
+      summary: "讀取已授權分享音檔的自訂背景"
+      tags: ["share-public"]
+      x-vidora-auth-level: "share-token"
+      security: []
+      description: "依有效的觀看授權取得該音檔目前套用的個人圖片。"
+      parameters: [{"name": "token", "in": "path", "required": true, "schema": {"type": "string"}}, {"name": "videoId", "in": "path", "required": true, "schema": {"type": "string"}}, {"name": "Range", "in": "header", "required": false, "schema": {"type": "string"}}]
+      responses:
+        "200": {"description": "背景圖片。", "content": {"image/jpeg": {}}}
+        "206": {"description": "背景圖片的部分內容。", "headers": {"Content-Range": {"schema": {"type": "string"}}}, "content": {"image/jpeg": {}}}
+        "4XX": {"$ref": "#/components/responses/Error"}
+        "default": {"$ref": "#/components/responses/Error"}
+    head:
+      operationId: "headShareInFolderAudioBackground"
+      summary: "讀取分享音檔的背景圖標頭"
+      tags: ["share-public"]
+      x-vidora-auth-level: "share-token"
+      security: []
+      parameters: [{"name": "token", "in": "path", "required": true, "schema": {"type": "string"}}, {"name": "videoId", "in": "path", "required": true, "schema": {"type": "string"}}, {"name": "Range", "in": "header", "required": false, "schema": {"type": "string"}}]
+      responses:
+        "200": {"description": "背景圖片的回應標頭。"}
+        "206": {"description": "背景圖片的部分內容。", "headers": {"Content-Range": {"schema": {"type": "string"}}}}
+        "4XX": {"$ref": "#/components/responses/Error"}
+        "default": {"$ref": "#/components/responses/Error"}
+
 components:
   headers:
     SavedReadingCacheControl:
       description: 已驗證擁有者的音檔禁止快取。
       schema: { type: string, const: "private, no-store" }
   schemas:
+    AudioBackground:
+      type: object
+      required: [id, category, name, image_url, thumbnail_url]
+      properties:
+        id: { type: string }
+        category: { type: string, enum: [landscape, technology, space, fantasy, personal] }
+        name: { type: string }
+        image_url: { type: string }
+        thumbnail_url: { type: string }
+    AudioBackgroundResult:
+      type: object
+      required: [background]
+      properties:
+        background: { $ref: "#/components/schemas/AudioBackground" }
     SavedReadingProvider: { type: string, enum: [openai, elevenlabs, gemini] }
     SavedReadingRequestID: { type: string, pattern: "^[A-Za-z0-9_-]{8,128}$" }
     SavedReadingStatus: { type: string, enum: [not_generated, generating, completed, partial, failed, needs_update, needs_repair] }

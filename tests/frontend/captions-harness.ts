@@ -1006,6 +1006,30 @@ await check("player controls only lift bottom-positioned caption lines", () => {
   view.engine.destroy();
 });
 
+await check("inline audio captions fit above the timeline", () => {
+  const env = environment();
+  const data = captionData();
+  data.settings.caption_format = "vtt";
+  data.mode = "original";
+  const view = env.create(data);
+  Object.assign(view.player, { dataset: { mediaKind: "audio" }, width: 320, height: 180 });
+  Object.assign(view.overlay, { width: 320, height: 180 });
+  Object.assign(view.source, { left: 42, top: 150, width: 220, height: 20 });
+  const timeline = env.doc.createElement("div");
+  Object.assign(timeline, { top: 72, height: 44 });
+  Object.assign(view.container, { querySelector: (selector: string) => selector === ".player-timeline" ? timeline : null });
+
+  view.engine.apply();
+
+  assert.equal(view.track.track.mode, "disabled");
+  assert.equal(view.overlay.hidden, false);
+  const transform = view.overlay.style.transform.match(/^translate\(([-\d.e]+)px, ([-\d.e]+)px\) scale\(([-\d.e]+)\)$/);
+  assert.ok(transform);
+  assert.equal(Number(transform[3]), 1);
+  assert.ok(view.source.top + view.source.height + Number(transform[2]) < timeline.top);
+  view.engine.destroy();
+});
+
 await check("approved CSS wraps without clipping or ellipsizing", () => {
   const css = readFileSync(new URL("../../static/captions.css", import.meta.url), "utf8");
   const approved = css.match(/\.caption-overlay>span\.approved-layout-lines\{([^}]*)\}/)![1];

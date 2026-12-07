@@ -161,7 +161,14 @@ func (s *Server) playbackPayload(video map[string]any, prefix string, prepare bo
 			payload[key] = value
 		}
 	}
-	if private {
+	if textOf(video["media_kind"]) == "audio" {
+		backgroundPrefix := ""
+		if !private {
+			backgroundPrefix = prefix
+		}
+		payload["media_kind"] = "audio"
+		payload["background"] = audioBackgroundFor(textOf(video["audio_background"]), backgroundPrefix)
+	} else if private {
 		payload["storyboard"] = s.storyboardPayload(video, "", false)
 	} else {
 		payload["storyboard"] = s.storyboardPayload(video, prefix, false)
@@ -353,14 +360,14 @@ func (s *Server) servePlaybackCopy(w http.ResponseWriter, r *http.Request, video
 	// there, exactly like a directly playable original; the local file
 	// stays as the fallback while the mirror is missing or its presigned
 	// URL cannot be minted.
-	if key, ok := s.playback.PublishedKey(sourceID); ok {
+	if key, ok := s.playback.PublishedKey(sourceID, status.MimeType); ok {
 		if s.redirectToPresigned(w, r, s.mediaStorage(), key) {
 			return
 		}
 	}
 	media.ServeObject(w, r, &media.LocalStorage{Root: s.playback.Root()}, media.ServeOptions{
 		Key:          sourceID + media.PlaybackExtension,
-		MimeType:     media.PlaybackMimeType,
+		MimeType:     status.MimeType,
 		CacheControl: "private, max-age=0, must-revalidate",
 		Allowed:      s.mediaStillCurrent(video),
 		ErrorWriter: func(w http.ResponseWriter, status int, message string) {

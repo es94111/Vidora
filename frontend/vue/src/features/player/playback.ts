@@ -6,6 +6,7 @@
  * camelCase only inside this module.
  */
 import { isFiniteNumber, isRecord, readNonEmptyString, readOptionalString, readString } from "../../core/validate";
+import { decodeAudioBackground, type AudioBackground } from "./audioBackgrounds";
 import type { ControlsStoryboard } from "../../adapters/classicEngines";
 import type { ResumePosition } from "../../core/updateResume";
 
@@ -63,6 +64,7 @@ export interface PlayerPlaybackInfo {
   statusUrl: string;
   retryAfterSeconds: number | null;
   storyboard: StoryboardInfo | null;
+  background?: AudioBackground;
   /** Origin the media route redirects to for direct (presigned) playback; null when the server proxies. */
   streamOrigin: string | null;
 }
@@ -73,7 +75,9 @@ export function decodePlayerPlaybackInfo(value: unknown): PlayerPlaybackInfo | n
   const statusUrl = readString(value.status_url);
   if (!webmUrl) return null;
   const retryAfter = value.retry_after;
+  const background = decodeAudioBackground(value.background);
   return {
+    ...(background ? { background } : {}),
     state: readString(value.state),
     webmUrl,
     originalUrl: readOptionalString(value.original_url),
