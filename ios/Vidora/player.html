@@ -190,6 +190,8 @@
       if (play) { video.play().catch(function () {}); }
     },
     pause: function () { video.pause(); },
+    resume: function () { video.play().catch(function () {}); },
+    rate: function (rate) { video.playbackRate = rate; },
     setCaptions: setCaptions,
     capture: function () {
       if (frameReady()) {

@@ -145,6 +145,13 @@ interface AppVideo {
   playback?: AppPlaybackInfo;
 }
 
+interface AppAudioBackground {
+  id: string;
+  category: string;
+  name: string;
+  image_url: string;
+  thumbnail_url: string;
+}
 interface AppPlaybackInfo {
   state: string;
   webm_url: string;
@@ -154,6 +161,7 @@ interface AppPlaybackInfo {
   status_url: string;
   retry_after?: number;
   storyboard?: PlayerStoryboard | null;
+  background?: AppAudioBackground;
   /** Origin the media route redirects to for direct (presigned) playback; empty when the server proxies. */
   stream_origin?: string;
 }
@@ -1467,6 +1475,7 @@ function clearOpenVideo() {
   state.subtitleLayoutRequestToken += 1;
   state.chatToken += 1;
   state.video = null;
+  showAudioBackground(null);
   state.currentJob = null;
   state.askSnapshot = null;
   state.askFixedTimeMs = null;
@@ -2161,7 +2170,43 @@ function prefetchNextVideo(current: AppVideo, info?: AppPlaybackInfo) {
   document.body.append(warm);
 }
 
+let audioBackgroundPicker: { videoId: string; imageUrl: string; controller: AbortController } | null = null;
+
+function showAudioBackground(video: AppVideo | null) {
+  const artwork = document.querySelector<HTMLImageElement>("#audioBackgroundArtwork");
+  const host = document.querySelector<HTMLElement>("#audioBackgroundPicker");
+  const background = video?.playback?.background;
+  const media = document.querySelector<HTMLVideoElement>("#videoPlayer");
+  if (media && background) media.dataset.mediaKind = "audio";
+  else if (media) delete media.dataset.mediaKind;
+  if (!artwork || !host) return;
+  artwork.hidden = host.hidden = !background;
+  if (background) artwork.src = background.image_url;
+  else artwork.removeAttribute("src");
+  if (audioBackgroundPicker && audioBackgroundPicker.videoId === video?.id && audioBackgroundPicker.imageUrl === background?.image_url) return;
+  audioBackgroundPicker?.controller.abort();
+  audioBackgroundPicker = null;
+  if (!video || !background) return;
+
+  const picker = { videoId: video.id, imageUrl: background.image_url, controller: new AbortController() };
+  audioBackgroundPicker = picker;
+  const moduleUrl = "/static/vue/assets/audio-picker.js";
+  void import(moduleUrl).then(({ mountAudioBackgroundPicker }) => mountAudioBackgroundPicker(
+    host, video.id, background, picker.controller.signal, (applied: AppAudioBackground) => {
+      if (state.video?.id !== video.id || !state.video.playback) return;
+      picker.imageUrl = applied.image_url;
+      artwork.src = applied.image_url;
+      state.video.playback.background = applied;
+    },
+  )).catch(() => {
+    if (audioBackgroundPicker !== picker) return;
+    audioBackgroundPicker = null;
+    notify("背景圖選擇器無法載入，請重新整理後再試。");
+  });
+}
+
 function configureVideoPlayback(video: AppVideo) {
+  showAudioBackground(video);
   const player = $<HTMLVideoElement>("#videoPlayer");
   playbackProgress.setTarget(video.media_key ? { videoId: video.id, mediaKey: video.media_key } : null);
   videoStoryboard = video.playback?.storyboard || null;
@@ -2471,6 +2516,7 @@ async function openVideo(videoId: string, allowAutomaticOpen?: () => boolean) {
     player.hidden = false;
     $<HTMLDivElement>("#playerPlaceholder").hidden = true;
   } else {
+    showAudioBackground(null);
     playbackProgress.setTarget(null);
     watchActivity.setSource(null);
     clearVideoPlayback();
@@ -2643,7 +2689,8 @@ async function uploadVideo(file: File | null | undefined) {
     return;
   }
   const button = $<HTMLButtonElement>("#uploadVideoButton");
-  const autoProcess = Boolean(state.config.ai_available && state.config.transcription_available);
+  const autoProcess = Boolean(state.config.ai_available && state.config.transcription_available &&
+    !/\.(mp3|m4a|wav)$/i.test(file.name));
   // Validate before the target video is created so a bad selection leaves no trace.
   const selection = autoProcess ? checkedLanguageSelection("import") : null;
   if (autoProcess && !selection) return;

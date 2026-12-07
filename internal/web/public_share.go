@@ -62,7 +62,7 @@ var (
 	shareWatchPattern      = regexp.MustCompile(`^videos/([A-Za-z0-9-]+)/watch$`)
 	// shareNestedPattern is one video inside a link, with the same
 	// sub-resources the frozen dispatch chain answers.
-	shareNestedPattern = regexp.MustCompile(`^videos/([A-Za-z0-9-]+)(?:/(media|playback(?:/[0-9a-f]{64}\.mp4)?|` +
+	shareNestedPattern = regexp.MustCompile(`^videos/([A-Za-z0-9-]+)(?:/(media|playback(?:/[0-9a-f]{64}\.mp4)?|background|` +
 		`status|progress|ai|ai/stop|storyboards(?:/[0-9a-f]{64}\.jpg)?|captions/(?:original|translated|bilingual)\.vtt))?$`)
 	sharePlaybackPattern = regexp.MustCompile(`^playback/([0-9a-f]{64})\.mp4$`)
 	shareBoardsPattern   = regexp.MustCompile(`^storyboards(?:/([0-9a-f]{64})\.jpg)?$`)
@@ -196,8 +196,14 @@ func (s *Server) dispatchShare(w http.ResponseWriter, r *http.Request, token, ac
 	if method == http.MethodPost && action == "ai/stop" {
 		return s.shareAskStop(w, r, token, "")
 	}
+	if (method == http.MethodGet || method == http.MethodHead) && action == "background" {
+		return s.shareAudioBackground(w, r, token, "")
+	}
 	if match := shareNestedPattern.FindStringSubmatch(action); match != nil {
 		videoID, resource := match[1], match[2]
+		if (method == http.MethodGet || method == http.MethodHead) && resource == "background" {
+			return s.shareAudioBackground(w, r, token, videoID)
+		}
 		if method == http.MethodGet && resource == "storyboards" {
 			return s.shareStoryboards(w, r, token, videoID, "")
 		}
@@ -819,7 +825,7 @@ func (s *Server) shareMedia(w http.ResponseWriter, r *http.Request, token, video
 	if mimeType == "" {
 		mimeType = "video/mp4"
 	}
-	if !strings.HasPrefix(mimeType, "video/") {
+	if !strings.HasPrefix(mimeType, "video/") && !audioMediaTypeForShare(mimeType, pointerTextValue(current.MediaKey)) {
 		mimeType = "application/octet-stream"
 	}
 	// The share grant was verified above (sharedAccess), so the same
@@ -865,7 +871,7 @@ func (s *Server) streamSharePlaybackCopy(w http.ResponseWriter, r *http.Request,
 	// The share grant was verified above, so a copy mirrored to an
 	// object-storage backend takes the same presigned direct path as the
 	// owner's playback route; the local file stays as the fallback.
-	if key, ok := s.playback.PublishedKey(sourceID); ok {
+	if key, ok := s.playback.PublishedKey(sourceID, status.MimeType); ok {
 		if s.redirectToPresigned(w, r, s.mediaStorage(), key) {
 			return nil
 		}
@@ -873,7 +879,7 @@ func (s *Server) streamSharePlaybackCopy(w http.ResponseWriter, r *http.Request,
 	source := s.mediaStillCurrent(video)
 	media.ServeObject(w, r, &media.LocalStorage{Root: s.playback.Root()}, media.ServeOptions{
 		Key:          sourceID + media.PlaybackExtension,
-		MimeType:     media.PlaybackMimeType,
+		MimeType:     status.MimeType,
 		CacheControl: "no-store",
 		Allowed:      func() bool { return source() && allowed() },
 		ErrorWriter:  shareStreamError,

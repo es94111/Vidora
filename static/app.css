@@ -1042,3 +1042,13 @@ body.ask-ai-compact .assistant-intro-block{display:none}
   .global-session .session-name{display:none}
   .app-version{display:none}
 }
+
+.player-wrap:has(> .audio-player-art:not([hidden])) { aspect-ratio: 16 / 9; }
+.player-wrap:has(> .audio-player-art:not([hidden])) video,
+.audio-player-art:not([hidden]) {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.audio-player-art { pointer-events: none; object-fit: cover; }

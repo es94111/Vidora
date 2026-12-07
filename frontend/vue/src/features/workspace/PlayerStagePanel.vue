@@ -20,6 +20,8 @@
  */
 import { computed, onBeforeUnmount, ref, watch, type PropType } from "vue";
 import PlayerShell from "../player/PlayerShell.vue";
+import AudioBackgroundPicker from "../player/AudioBackgroundPicker.vue";
+import type { AudioBackground } from "../player/audioBackgrounds";
 import CaptionDisplayBar from "../captions/CaptionDisplayBar.vue";
 import { loadCaptionsApi } from "../captions/captionsApi";
 import type { CaptionModeOption } from "../captions/captionSettings";
@@ -161,6 +163,9 @@ onBeforeUnmount(() => {
 });
 
 const media = computed<PlayerMedia | null>(() => (released.value ? null : store.currentVideo?.playerMedia ?? null));
+const localBackground = ref<AudioBackground | null>(null);
+const background = computed(() => localBackground.value ?? media.value?.playback?.background);
+watch(() => media.value?.videoId, () => { localBackground.value = null; });
 
 /**
  * The visible list's next video after the current one (legacy
@@ -236,6 +241,7 @@ defineExpose({ releaseMedia });
       player-id="videoPlayer"
       :media="media"
       :next-media="nextMedia"
+      :audio-background-url="localBackground?.imageUrl ?? ''"
       :last-played-ms="lastPlayedMs"
       :save-playback-position="store.savePlaybackPosition"
       :watch-target="watchTarget"
@@ -264,6 +270,13 @@ defineExpose({ releaseMedia });
         </div>
       </template>
     </PlayerShell>
+    <AudioBackgroundPicker
+      v-if="media && background"
+      :key="media.videoId"
+      :video-id="media.videoId"
+      :current="background"
+      @applied="localBackground = $event"
+    />
     <CaptionDisplayBar
       v-if="store.currentVideo"
       :mode="captionMode"

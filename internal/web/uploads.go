@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -56,6 +57,14 @@ func validateUpload(filename, contentType string, size int64) (string, error) {
 		return "", rejectUpload(http.StatusRequestEntityTooLarge, message)
 	}
 	extension := strings.ToLower(filepath.Ext(filename))
+	if audioType := media.AudioContentType(filename); audioType != "" {
+		if contentType != "" && !strings.HasPrefix(contentType, "audio/") &&
+			!strings.HasPrefix(contentType, "application/octet-stream") &&
+			!(extension == ".m4a" && strings.HasPrefix(contentType, "video/mp4")) {
+			return "", rejectUpload(http.StatusUnsupportedMediaType, "請上傳 MP3、M4A 或 WAV 音檔。")
+		}
+		return audioType, nil
+	}
 	if !uploadExtensions[extension] {
 		return "", rejectUpload(http.StatusUnsupportedMediaType, "支援 MP4、MOV、WebM、MKV、AVI、MPG 格式。")
 	}
@@ -396,11 +405,26 @@ func (s *Server) finalizeUpload(r *http.Request, videoID, owner, temporary, file
 		}
 		selection = resolved
 	}
-	durationMS, probed := speech.ProbeDurationMS(ctx, temporary)
-	if !probed {
-		return nil, nil, rejectUpload(http.StatusServiceUnavailable, "讀取影片片長需要安裝 ffprobe。")
+	switcher := s.mediaSwitcher()
+	var durationMS int64
+	if media.AudioContentType(filename) != "" {
+		audio, err := media.ValidateAudio(ctx, temporary, filename)
+		if err != nil {
+			if errors.Is(err, exec.ErrNotFound) {
+				return nil, nil, rejectUpload(http.StatusServiceUnavailable, "讀取音檔需要安裝 FFmpeg 與 FFprobe。")
+			}
+			return nil, nil, rejectUpload(http.StatusUnsupportedMediaType, "無法讀取音檔，請確認檔案完整且為 MP3、M4A 或 WAV。")
+		}
+		durationMS = audio.DurationMS
+		switcher.Audio = &audio
+	} else {
+		var probed bool
+		durationMS, probed = speech.ProbeDurationMS(ctx, temporary)
+		if !probed {
+			return nil, nil, rejectUpload(http.StatusServiceUnavailable, "讀取影片片長需要安裝 ffprobe。")
+		}
 	}
-	updated, err := s.mediaSwitcher().Switch(ctx, videoID, temporary, filename, mediaType, map[string]any{
+	updated, err := switcher.Switch(ctx, videoID, temporary, filename, mediaType, map[string]any{
 		"duration_ms": durationMS,
 		"source_url":  nil,
 	}, &owner)

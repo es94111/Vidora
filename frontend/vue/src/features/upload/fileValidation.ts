@@ -19,7 +19,7 @@ export function tooLargeMessage(maxBytes: number): string {
 export const EMPTY_FILE_MESSAGE = "檔案是空的，請選擇有效的影片檔案。";
 export const INVALID_NAME_MESSAGE = "檔案名稱無效，請重新選擇檔案。";
 export const UNSUPPORTED_TYPE_HINT =
-  "這個檔案類型不在建議清單（MP4、MOV、WebM、MKV、AVI、MPG）；仍可上傳，伺服器會做最終驗證。";
+  "這個檔案類型不在建議清單（MP4、MOV、WebM、MKV、AVI、MPG、MP3、M4A、WAV）；仍可上傳，伺服器會做最終驗證。";
 
 /** Legacy file input `accept` list (static/index.html:409), split for checks. */
 export const ACCEPTED_MIME_TYPES: readonly string[] = [
@@ -28,7 +28,11 @@ export const ACCEPTED_MIME_TYPES: readonly string[] = [
   "video/webm",
   "video/x-matroska",
 ];
-export const ACCEPTED_EXTENSIONS: readonly string[] = ["mp4", "mov", "webm", "mkv", "avi", "mpg"];
+export const AUDIO_EXTENSIONS: readonly string[] = ["mp3", "m4a", "wav"];
+export const ACCEPTED_EXTENSIONS: readonly string[] = ["mp4", "mov", "webm", "mkv", "avi", "mpg", ...AUDIO_EXTENSIONS];
+export function isSupportedAudioFile(file: File | null): boolean {
+  return file !== null && AUDIO_EXTENSIONS.includes(uploadFileExtension(file.name));
+}
 
 export interface UploadFileCheck {
   /** Blocking problem (null = the file may be submitted). */

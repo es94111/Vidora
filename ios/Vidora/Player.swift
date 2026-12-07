@@ -137,6 +137,15 @@ final class PlayerController {
         webView.evaluateJavaScript("window.vidoraPlayer.pause()")
     }
 
+    func resume() {
+        webView.evaluateJavaScript("window.vidoraPlayer.resume()")
+    }
+
+    func setRate(_ rate: Double) {
+        guard rate.isFinite, (0.5...3).contains(rate) else { return }
+        webView.evaluateJavaScript("window.vidoraPlayer.rate(\(rate))")
+    }
+
     /// Replaces the cues of the native text track. Cues set before the
     /// player page is ready are sent once it is.
     func setCaptions(_ cues: [CaptionCue]) {

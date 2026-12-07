@@ -48,8 +48,14 @@ export default defineConfig(({ isSsrBuild }) => ({
     rolldownOptions: isSsrBuild ? {
       output: { entryFileNames: "render-public-pages.mjs" },
     } : {
+      preserveEntrySignatures: "exports-only",
+      output: {
+        // The legacy workspace imports this bridge on demand, through its stable URL.
+        entryFileNames: (entry) => entry.name === "audio-picker" ? "assets/audio-picker.js" : "assets/[name]-[hash].js",
+      },
       input: {
         "theme-boot": fromFrontend("./vue/src/entries/publicBoot.ts"),
+        "audio-picker": fromFrontend("./vue/src/entries/audioPicker.ts"),
         home: fromFrontend("./vue/pages/home.html"),
         index: fromFrontend("./vue/pages/index.html"),
         login: fromFrontend("./vue/pages/login.html"),

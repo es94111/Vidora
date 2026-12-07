@@ -43,6 +43,7 @@ struct AppConfig: Decodable, Sendable, Equatable {
     var aiAvailable: Bool?
     var visionAvailable: Bool?
     var transcriptionAvailable: Bool?
+    var audioBackgroundsAvailable: Bool?
     var pushAvailable: Bool?
     var urlImportResolutionAvailable: Bool?
     var urlImportResolutionPreviewAvailable: Bool?
@@ -300,13 +301,17 @@ struct Playback: Decodable, Sendable, Equatable {
     let direct: Bool?
     /// The copy's type: `video/mp4` from server 1.91.0, WebM before.
     let mimeType: String?
+    var background: AudioBackground? = nil
     /// How far the copy is prepared, 0–99, while it is being made (1.91.0+).
     let progress: Int?
 
     var isReady: Bool { state == "ready" }
     var isDirect: Bool { direct ?? false }
     /// The server makes MP4 copies, which play on every iPhone.
-    var isMP4Copy: Bool { mimeType?.lowercased().hasPrefix("video/mp4") ?? false }
+    var isMP4Copy: Bool {
+        let type = mimeType?.lowercased() ?? ""
+        return type.hasPrefix("video/mp4") || type.hasPrefix("audio/mp4")
+    }
 
     /// Whether this device can play the server's copy: always for an MP4,
     /// and for an older server's WebM only when WebKit plays WebM.

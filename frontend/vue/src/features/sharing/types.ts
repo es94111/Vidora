@@ -12,6 +12,7 @@
  * token) and password fields in *request payloads* only. Nothing here persists
  * them; passwords never appear in decoded data and no value is ever logged.
  */
+import { decodeAudioBackground, type AudioBackground } from "../player/audioBackgrounds";
 import {
   isBoolean,
   isFiniteNumber,
@@ -357,6 +358,7 @@ export interface ShareViewerVideoItem {
 
 /** share.ts:41-49 SharePlayback (URLs stay share-prefixed; X05). */
 export interface ShareViewerPlayback {
+  background?: AudioBackground;
   webmUrl: string | null;
   mimeType: string | null;
   state: string;
@@ -662,7 +664,9 @@ export function decodeShareViewerChapters(value: unknown): ChapterPayload | null
 export function decodeShareViewerPlayback(value: unknown): ShareViewerPlayback | null {
   if (!isRecord(value)) return null;
   const retryAfter = value.retry_after;
+  const background = decodeAudioBackground(value.background);
   return {
+    ...(background ? { background } : {}),
     webmUrl: readOptionalString(value.webm_url),
     mimeType: readOptionalString(value.mime_type),
     state: readString(value.state),

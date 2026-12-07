@@ -39,6 +39,7 @@ import {
 } from "./language";
 import {
   inspectUploadFile,
+  isSupportedAudioFile,
   selectedFileLabel,
 } from "./fileValidation";
 import { folderSelectOptions, resolveActiveFolderId } from "./folderTarget";
@@ -80,7 +81,7 @@ const catalogue = ref<LanguageCatalogueInfo | null>(null);
 const maxUploadBytes = computed(() =>
   session.capabilities?.maxUploadBytes || 2 * 1024 ** 3);
 const autoProcess = computed(() =>
-  Boolean(session.capabilities?.aiAvailable && session.capabilities?.transcriptionAvailable));
+  Boolean(session.capabilities?.aiAvailable && session.capabilities?.transcriptionAvailable && !isSupportedAudioFile(selectedFile.value)));
 const languageOptions = computed(() => languageCatalogue(catalogue.value));
 const maxCandidates = computed(() => maxLanguageCandidates(catalogue.value));
 const languageNote = computed(() =>
@@ -351,20 +352,20 @@ function onRequestClose(): void {
         <input
           id="videoFileInput"
           type="file"
-          accept="video/mp4,video/quicktime,video/webm,video/x-matroska,.mp4,.mov,.webm,.mkv,.avi,.mpg"
+          accept="video/mp4,video/quicktime,video/webm,video/x-matroska,.mp4,.mov,.webm,.mkv,.avi,.mpg,.mp3,.m4a,.wav"
           hidden
           @change="onFileChange"
         >
         <button class="upload-dropzone" id="chooseUploadFileButton" type="button" @click="pickFile">
           <span class="dropzone-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-upload"/></svg></span>
-          <strong>選擇影片檔案</strong>
+          <strong>選擇影片或音檔</strong>
           <small id="selectedFileName">{{ selectedFileLabel(selectedFile) }}</small>
         </button>
         <label for="uploadFolderSelect">儲存到資料夾</label>
         <select id="uploadFolderSelect" v-model="uploadFolderId" :disabled="taskActive || foldersPending">
           <option v-for="folder in folderOptions" :key="folder.id" :value="folder.id">{{ folder.name }}</option>
         </select>
-        <p class="upload-limit-note">檔案上限 2 GB，影片長度不設上限。若已設定 AI，完成後會接續轉錄、翻譯、摘要與小節生成。</p>
+        <p class="upload-limit-note">檔案上限 2 GB，影片長度不設上限。支援 MP3、M4A、WAV 音檔，上傳後可在工作區啟動語音轉錄。</p>
         <div class="url-import-status" id="uploadStatus" role="status" :hidden="!statusText">{{ statusText }}</div>
         <button class="small-primary" id="uploadVideoButton" type="submit" :disabled="uploadDisabled">
           {{ uploadButtonLabel }}

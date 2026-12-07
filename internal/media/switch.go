@@ -23,6 +23,8 @@ type Switcher struct {
 	// Probe decides whether the new file plays without a playback copy; nil
 	// means WebPlayable. Tests replace it to avoid depending on ffprobe.
 	Probe func(ctx context.Context, path, filename string) bool
+	// Audio describes an already validated audio upload.
+	Audio *AudioInfo
 	// FFmpeg locates the ffmpeg binary for the faststart remux; nil means
 	// exec.LookPath. Tests replace it to avoid depending on ffmpeg.
 	FFmpeg func() (string, error)
@@ -67,9 +69,14 @@ func (s *Switcher) Switch(ctx context.Context, videoID, sourcePath, filename, me
 		return nil, err
 	}
 	size := info.Size()
-	playable := s.webPlayable(ctx, sourcePath, filename)
+	var playable bool
+	if s.Audio != nil {
+		playable = s.Audio.Direct
+	} else {
+		playable = s.webPlayable(ctx, sourcePath, filename)
+	}
 	originalPath := sourcePath
-	if playable {
+	if playable && s.Audio == nil {
 		// A directly playable MP4 is served as it is, so its own layout
 		// decides how fast playback starts: a moov box at the tail forces
 		// the browser to fetch the end of the file first. Rearrange it

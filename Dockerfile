@@ -16,6 +16,7 @@ RUN --mount=type=cache,target=/root/.npm \
 
 COPY frontend ./frontend
 COPY static/*.html static/*.css static/favicon.svg ./static/
+COPY static/audio-backgrounds/ ./static/audio-backgrounds/
 # scripts/ 提供 build 鏈的 check:assets / publish:assets（npm scripts 以
 # ../scripts/frontend/*.mjs 呼叫），缺了它 build:vue 之後會 MODULE_NOT_FOUND。
 COPY scripts/frontend/ ./scripts/frontend/

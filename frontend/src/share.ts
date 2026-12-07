@@ -71,6 +71,7 @@ interface SharePlayback {
   storyboard?: PlayerStoryboard;
   /** Origin the share media route redirects to for direct (presigned) playback; empty when the server proxies. */
   stream_origin?: string;
+  background?: { image_url: string };
 }
 interface ShareView {
   id: string;
@@ -1383,6 +1384,12 @@ interface ShareWebkitVideo {
   }
 
   function clearSharePlayback() {
+    const art = document.querySelector<HTMLImageElement>("#shareAudioArtwork");
+    if (art) {
+      art.hidden = true;
+      art.removeAttribute("src");
+    }
+    delete video.dataset.mediaKind;
     if (!sharePlayback) return;
     clearTimeout(sharePlayback.timer!);
     delete video.dataset.playbackSource;
@@ -1418,6 +1425,13 @@ interface ShareWebkitVideo {
     clearSharePlayback();
     sharePlaybackNotice("");
     const info = view.playback;
+    const art = document.querySelector<HTMLImageElement>("#shareAudioArtwork");
+    const background = info?.background?.image_url;
+    if (background) video.dataset.mediaKind = "audio";
+    if (art && background) {
+      art.src = background.startsWith("/static/audio-backgrounds/") ? background : protectedUrl(background);
+      art.hidden = false;
+    }
     preconnectStreamOrigin(info?.stream_origin);
     // The guest selected this video: load eagerly instead of the
     // element's metadata-only default.

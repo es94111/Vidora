@@ -1,6 +1,11 @@
 import SwiftUI
 
 struct VideoView: View {
+    private struct OriginalDownload: Identifiable {
+        let file: URL
+        var id: URL { file }
+    }
+
     enum Panel: String, CaseIterable, Identifiable {
         case subtitles
         case ask
@@ -23,6 +28,9 @@ struct VideoView: View {
     @State private var panel: Panel = .subtitles
     @State private var showTranscribe = false
     @State private var showReading = false
+    @State private var showBackgrounds = false
+    @State private var originalDownload: OriginalDownload?
+    @State private var downloadTask: Task<Void, Never>?
     @State private var showPrimer = false
     @State private var confirmRetranslate = false
     @State private var moving: MoveRequest?
@@ -34,6 +42,9 @@ struct VideoView: View {
     var body: some View {
         VStack(spacing: 0) {
             playerArea
+            if model.audioBackground != nil {
+                AudioTransportControls(player: model.player, onBackgrounds: { showBackgrounds = true })
+            }
             captionStrip
             Button {
                 showReading = true
@@ -71,6 +82,12 @@ struct VideoView: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
+                    if model.audioBackground != nil {
+                        Button(action: downloadOriginal) {
+                            Label(downloadTask == nil ? "下載原始音檔" : "正在下載原始音檔…", systemImage: "arrow.down.to.line")
+                        }
+                        .disabled(downloadTask != nil)
+                    }
                     Button {
                         if PushManager.shared.shouldOfferPrimer { showPrimer = true } else { showTranscribe = true }
                     } label: {
@@ -115,6 +132,15 @@ struct VideoView: View {
             }
             .presentationDetents([.medium])
         }
+        .sheet(isPresented: $showBackgrounds) {
+            if let background = model.audioBackground {
+                AudioBackgroundPicker(videoID: model.videoID, current: background) { model.audioBackground = $0 }
+            }
+        }
+        .sheet(item: $originalDownload) { download in
+            AudioOriginalExporter(file: download.file) { originalDownload = nil }
+                .onDisappear { try? FileManager.default.removeItem(at: download.file.deletingLastPathComponent()) }
+        }
         .sheet(isPresented: $showReading) {
             ReadingView(videoID: model.videoID, onStartSpeech: model.player.pause)
         }
@@ -134,7 +160,10 @@ struct VideoView: View {
             }
         }
         .task { await model.load(app: app) }
-        .onDisappear { model.stop() }
+        .onDisappear {
+            downloadTask?.cancel()
+            model.stop()
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { model.savePlaybackInBackground() }
         }
@@ -148,12 +177,39 @@ struct VideoView: View {
     }
 
     @ViewBuilder
+    private func downloadOriginal() {
+        guard downloadTask == nil else { return }
+        let client = app.client
+        downloadTask = Task {
+            defer { downloadTask = nil }
+            do {
+                let file = try await client.downloadOriginalAudio(model.videoID)
+                guard !Task.isCancelled, client === app.client else {
+                    try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+                    return
+                }
+                originalDownload = OriginalDownload(file: file)
+            } catch is CancellationError {
+                return
+            } catch {
+                model.notice = app.message(for: error)
+            }
+        }
+    }
+
     private var playerArea: some View {
         ZStack {
             Color.black
             if model.detail?.hasMedia == true {
                 PlayerSurface(controller: model.player)
                     .id(ObjectIdentifier(model.player))
+                    .opacity(model.detail?.playback?.background == nil ? 1 : 0.01)
+                    .allowsHitTesting(model.detail?.playback?.background == nil)
+                    .accessibilityHidden(model.detail?.playback?.background != nil)
+            }
+            if let background = model.audioBackground {
+                AudioBackgroundArtwork(path: background.imageUrl)
+                    .accessibilityHidden(true)
             }
             switch playerMessage {
             case .some(let message):
@@ -205,6 +261,30 @@ struct VideoView: View {
             .padding(.vertical, 6)
             .background(.bar)
         }
+    }
+}
+
+private struct AudioOriginalExporter: UIViewControllerRepresentable {
+    let file: URL
+    let onDone: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(onDone: onDone) }
+
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        let picker = UIDocumentPickerViewController(forExporting: [file], asCopy: true)
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ controller: UIDocumentPickerViewController, context: Context) {}
+
+    final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        let onDone: () -> Void
+
+        init(onDone: @escaping () -> Void) { self.onDone = onDone }
+
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) { onDone() }
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { onDone() }
     }
 }
 

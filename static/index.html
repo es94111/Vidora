@@ -233,6 +233,7 @@
               <section class="player-card card">
                 <div class="player-wrap" id="playerWrap">
                   <video id="videoPlayer" controls playsinline preload="metadata" hidden><track id="nativeCaptionTrack" kind="subtitles" srclang="zh-Hant" label="Vidora 字幕"></video>
+                  <img class="audio-player-art" id="audioBackgroundArtwork" alt="" hidden>
                   <div class="player-placeholder" id="playerPlaceholder">
                     <div class="placeholder-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-play"/></svg></div>
                     <strong>先上傳想學習的影片</strong>
@@ -245,6 +246,7 @@
                   </div>
                 </div>
                 <div class="caption-bar">
+                  <span id="audioBackgroundPicker" hidden></span>
                   <span class="caption-bar-label" id="captionBarLabel">字幕</span>
                   <div class="caption-mode-segments" role="group" aria-labelledby="captionBarLabel">
                     <button type="button" class="caption-mode-button" data-caption-mode="none" aria-pressed="false">無</button>
@@ -409,11 +411,11 @@
     </section>
     <section class="add-video-panel" id="fileUploadPanel" role="tabpanel" aria-labelledby="fileUploadTab" hidden>
       <form id="fileUploadForm">
-        <input id="videoFileInput" type="file" accept="video/mp4,video/quicktime,video/webm,video/x-matroska,.mp4,.mov,.webm,.mkv,.avi,.mpg" hidden>
-        <button class="upload-dropzone" id="chooseUploadFileButton" type="button"><span class="dropzone-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-upload"/></svg></span><strong>選擇影片檔案</strong><small id="selectedFileName">MP4、MOV、WebM 等格式</small></button>
+        <input id="videoFileInput" type="file" accept="video/mp4,video/quicktime,video/webm,video/x-matroska,.mp4,.mov,.webm,.mkv,.avi,.mpg,.mp3,.m4a,.wav" hidden>
+        <button class="upload-dropzone" id="chooseUploadFileButton" type="button"><span class="dropzone-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-upload"/></svg></span><strong>選擇影片或音檔</strong><small id="selectedFileName">MP4、MOV、MP3、M4A、WAV 等格式</small></button>
         <label for="uploadFolderSelect">儲存到資料夾</label>
         <select id="uploadFolderSelect"></select>
-        <p class="upload-limit-note">檔案上限 2 GB，影片長度不設上限。若已設定 AI，完成後會接續轉錄、翻譯、摘要與小節生成。</p>
+        <p class="upload-limit-note">檔案上限 2 GB，影片長度不設上限。若已設定 AI，影片上傳後會接續轉錄、翻譯、摘要與小節生成。支援 MP3、M4A、WAV 音檔。</p>
         <div class="url-import-status" id="uploadStatus" role="status" hidden></div>
         <button class="small-primary" id="uploadVideoButton" type="submit" disabled>上傳並開始處理</button>
       </form>
