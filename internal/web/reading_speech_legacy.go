@@ -108,8 +108,11 @@ func (s *Server) serveLegacySavedSpeech(w http.ResponseWriter, r *http.Request,
 			s.writeError(w, http.StatusServiceUnavailable, "目前無法讀取已存朗讀音檔。")
 			return
 		}
-		if cache {
+		if cache || recordID == "" {
 			recordID = s.trackSavedSpeechHit(g, requestID, index)
+		}
+		if recordID == "" && s.usage != nil {
+			recordID = part.AttemptID
 		}
 		writeReadingAudioHeaders(w, g.Provider, g.Voice, g.Total, recordID)
 		_, _ = w.Write(audio)

@@ -291,7 +291,7 @@ func (s *Server) logSpeechStorageFailure(g *store.ReadingSpeechGeneration, work 
 }
 
 func (s *Server) verifiedSpeechBytes(ctx context.Context, key string, size int64, checksum string) ([]byte, error) {
-	if size < 1 || size > readingvoice.MaxAudioBytes || !lenIsSHA256(checksum) {
+	if size < 1 || size > readingvoice.MaxAudioBytes || !hasSHA256HexLength(checksum) {
 		return nil, errSavedSpeechDamaged
 	}
 	data, err := s.readSpeechObject(ctx, key, size)
@@ -304,7 +304,7 @@ func (s *Server) verifiedSpeechBytes(ctx context.Context, key string, size int64
 	return data, nil
 }
 
-func lenIsSHA256(value string) bool { return len(value) == sha256.Size*2 }
+func hasSHA256HexLength(value string) bool { return len(value) == sha256.Size*2 }
 
 func (s *Server) reconcileReadingReceipts(ctx context.Context) {
 	if s.usage == nil {

@@ -4860,6 +4860,7 @@ paths:
         "200":
           description: 已授權的回應標頭
           headers:
+            Cache-Control: { $ref: "#/components/headers/SavedReadingCacheControl" }
             Content-Length:
               description: 所要求的音訊位元組數。
               schema: { type: integer, minimum: 0 }
@@ -4872,12 +4873,10 @@ paths:
             Accept-Ranges:
               description: 支援位元組範圍。
               schema: { type: string, const: bytes }
-            Content-Range:
-              description: 目前範圍或完整檔案長度。
-              schema: { type: string }
         "206":
           description: 指定範圍的回應標頭
           headers:
+            Cache-Control: { $ref: "#/components/headers/SavedReadingCacheControl" }
             Content-Length:
               description: 所要求的音訊位元組數。
               schema: { type: integer, minimum: 0 }
@@ -6793,6 +6792,10 @@ paths:
         default:
           $ref: "#/components/responses/Error"
 components:
+  headers:
+    SavedReadingCacheControl:
+      description: 已驗證擁有者的音檔禁止快取。
+      schema: { type: string, const: "private, no-store" }
   schemas:
     SavedReadingProvider: { type: string, enum: [openai, elevenlabs, gemini] }
     SavedReadingRequestID: { type: string, pattern: "^[A-Za-z0-9_-]{8,128}$" }
@@ -7150,6 +7153,7 @@ components:
     SavedReadingAudioPart:
       description: 授權的私有 MP3 分段。
       headers:
+        Cache-Control: { $ref: "#/components/headers/SavedReadingCacheControl" }
         Content-Length:
           description: 所要求的音訊位元組數。
           schema: { type: integer, minimum: 0 }

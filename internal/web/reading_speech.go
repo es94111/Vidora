@@ -118,7 +118,7 @@ func (s *Server) apiReadingSpeech(w http.ResponseWriter, r *http.Request, videoI
 	if requestID == "" {
 		requestID = store.NewUUID()
 	}
-	if readingTypeIndex(kind) < 0 || err != nil || part < 0 || !lenIsSHA256(revision) ||
+	if readingTypeIndex(kind) < 0 || err != nil || part < 0 || !hasSHA256HexLength(revision) ||
 		!readingvoice.IsProvider(provider) {
 		s.writeError(w, http.StatusBadRequest, "朗讀文件、語音服務或分段無效。")
 		return

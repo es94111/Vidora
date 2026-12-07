@@ -410,7 +410,7 @@ func TestLegacySavedReadingWaitsForAlreadyClaimedPart(t *testing.T) {
 	reply := make(chan *httptest.ResponseRecorder, 1)
 	go func() {
 		reply <- adminRequest(t, f.server, http.MethodPost, strings.TrimSuffix(f.base, "/generations"), f.cookie,
-			"application/json", map[string]any{"kind": "transcript_original", "provider": "openai", "revision": f.revision, "part": 0})
+			"application/json", map[string]any{"kind": "transcript_original", "provider": "openai", "revision": f.revision, "part": 0, "request_id": "legacy-waiter"})
 	}()
 	select {
 	case early := <-reply:
@@ -425,12 +425,18 @@ func TestLegacySavedReadingWaitsForAlreadyClaimedPart(t *testing.T) {
 	}
 	select {
 	case response := <-reply:
-		if response.Code != http.StatusOK || response.Header().Get("Content-Type") != "audio/mpeg" || f.provider.calls.Load() != 1 {
+		if response.Code != http.StatusOK || response.Header().Get("Content-Type") != "audio/mpeg" ||
+			response.Header().Get("X-Reading-Event-Id") == "" || f.provider.calls.Load() != 1 {
 			t.Fatalf("leased part = %d %s, calls %d", response.Code, response.Body, f.provider.calls.Load())
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("waiting HTTP request did not receive the committed MP3")
 	}
+	var cacheHits int
+	if err := f.server.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM ai_usage WHERE generation_id=? AND status='cache_hit'", id).Scan(&cacheHits); err != nil || cacheHits != 1 {
+		t.Fatalf("shared lease playback log = %d, %v", cacheHits, err)
+	}
+
 }
 
 func TestAdminCanClearSavedReadingSpeechWithJSONContentType(t *testing.T) {
