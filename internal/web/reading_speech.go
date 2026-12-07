@@ -198,6 +198,11 @@ func (s *Server) serveReadingSynthesis(w http.ResponseWriter, r *http.Request, p
 		status, message = http.StatusServiceUnavailable, "伺服器尚未設定此語音服務。"
 	case errors.Is(err, readingvoice.ErrVoice):
 		status, message = http.StatusBadRequest, "目前所選語音服務無法使用這個音色，請重新選擇。"
+	case provider == readingvoice.ElevenLabs && failure != nil && failure.Code == readingvoice.CodeUnknown &&
+		(failure.HTTPStatus == http.StatusBadRequest || failure.HTTPStatus == http.StatusNotFound):
+		// Preserve the historic client status even when the upstream answer
+		// supplies no evidence that the rejected request has a voice problem.
+		status = http.StatusBadRequest
 	}
 	if failure != nil && failure.Message != "" {
 		message = failure.Message
@@ -216,6 +221,14 @@ func (s *Server) writeSpeechError(w http.ResponseWriter, status int, message, ev
 	}
 	if eventCode != "" {
 		payload["event_id"] = eventCode
+	}
+	if status >= http.StatusInternalServerError {
+		errorID := eventCode
+		if errorID == "" {
+			errorID = newErrorID()
+			s.logger.Error("朗讀語音服務失敗", "error_id", errorID)
+		}
+		payload["error_id"] = errorID
 	}
 	if failure != nil {
 		if failure.Code != "" {

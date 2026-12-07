@@ -4737,13 +4737,12 @@ async function changeReadingCloudProvider(): Promise<void> {
     if (provider === "elevenlabs") {
       readingElevenLabsDefault = defaultVoiceId;
       select.options[0].text = module.elevenLabsDefaultLabel(voices, defaultVoiceId);
-      if (!voices.some(({ id }) => id === readingElevenLabsVoice)) readingElevenLabsVoice = "";
+      readingElevenLabsVoice = module.availableReadingVoice(voices, readingElevenLabsVoice);
       select.value = readingElevenLabsVoice;
     }
     readingVoiceNotice(notice);
   } catch {
     if (controller.signal.aborted) return;
-    if (provider === "elevenlabs") readingElevenLabsVoice = "";
     readingVoiceNotice(provider === "elevenlabs" ? module.ELEVENLABS_VOICE_LOAD_ERROR : module.READING_VOICE_LOAD_ERROR);
   } finally {
     if (readingVoiceRequest === controller) {
@@ -4763,9 +4762,10 @@ function renderReadingCloud(): void {
   const active = readingAudioModule.readingAudioActive(activity);
   const documentItem = state.readingDocuments.find((item) => item.kind === state.activeReadingKind);
   provider.disabled = active;
-  $<HTMLSelectElement>("#readingCloudVoice").disabled = active || readingVoiceRequest !== undefined;
+  const voice = $<HTMLSelectElement>("#readingCloudVoice");
+  voice.disabled = active || readingVoiceRequest !== undefined;
   const needsVoice = provider.value === "elevenlabs" && readingVoiceChoices && !active &&
-    (readingVoiceRequest !== undefined || !(readingElevenLabsVoice || readingElevenLabsDefault));
+    (readingVoiceRequest !== undefined || !(voice.value || readingElevenLabsDefault));
   toggle.disabled = !provider.value || !documentItem?.speech_revision || needsVoice || readingAudioModule.readingAudioBusy(activity);
   toggle.textContent = readingAudioModule.readingAudioLabel(activity);
   $<HTMLButtonElement>("#readingCloudStop").disabled = !active;
@@ -4792,7 +4792,7 @@ function toggleReadingCloud(): void {
       $<HTMLVideoElement>("#videoPlayer").pause();
       readingCloudAudio.start({
         videoId: state.video.id, kind: documentItem.kind, provider, revision: documentItem.speech_revision,
-        voice: readingVoiceChoices ? $<HTMLSelectElement>("#readingCloudVoice").value || readingElevenLabsDefault : undefined,
+        voice: readingVoiceChoices ? $<HTMLSelectElement>("#readingCloudVoice").value : undefined,
       });
   }
 }

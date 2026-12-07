@@ -4616,7 +4616,22 @@ paths:
                 voice: { type: string, description: 明確選擇的音色 ID。ElevenLabs 先修剪空白並驗證 1 至 80 字元，省略或留空時依序使用帳號與伺服器預設。兩者皆空時要求選擇音色。 }
                 revision: { type: string, description: 閱讀文件回傳的 speech_revision。 }
                 part: { type: integer, minimum: 0, description: 從零開始的語音段落索引。 }
-                request_id: { type: string, description: 選填，用來分組同一次朗讀的各段及重試。 }
+                request_id:
+                  type: string
+                  pattern: "^([A-Za-z0-9_-]{8,128})?$"
+                  description: 選填，用來分組同一次朗讀的各段及重試。留空時由伺服器產生。
+              if:
+                properties:
+                  provider: { const: elevenlabs }
+              then:
+                properties:
+                  voice:
+                    anyOf:
+                      - { $ref: "#/components/schemas/ReadingVoiceIDInput" }
+                      - { const: "" }
+              else:
+                properties:
+                  voice: { maxLength: 80, description: OpenAI 與 Gemini 的音色 ID 上限為 80 bytes。 }
       responses:
         "200":
           description: 指定段落的語音。
@@ -5490,6 +5505,7 @@ paths:
       x-vidora-auth-level: session
       responses:
         "200": { $ref: "#/components/responses/ReadingVoicePreferences" }
+        "4XX": { $ref: "#/components/responses/Error" }
         default: { $ref: "#/components/responses/Error" }
     post:
       operationId: createReadingVoicePreset
@@ -5557,7 +5573,7 @@ paths:
                 voice_id:
                   description: 帳號已存的音色 ID。空字串清除帳號預設。
                   anyOf:
-                    - { $ref: "#/components/schemas/ReadingVoiceID" }
+                    - { $ref: "#/components/schemas/ReadingVoiceIDInput" }
                     - { const: "" }
       responses:
         "200": { $ref: "#/components/responses/ReadingVoicePreferences" }
@@ -5579,7 +5595,7 @@ paths:
               required: [voice_id]
               additionalProperties: false
               properties:
-                voice_id: { $ref: "#/components/schemas/ReadingVoiceID" }
+                voice_id: { $ref: "#/components/schemas/ReadingVoiceIDInput" }
       responses:
         "200":
           description: 試聽語音。
@@ -5589,6 +5605,7 @@ paths:
               schema: { type: string }
           content:
             audio/mpeg: {}
+        "4XX": { $ref: "#/components/responses/ReadingSynthesisError" }
         default: { $ref: "#/components/responses/ReadingSynthesisError" }
   /api/user/sessions:
     get:
@@ -6494,11 +6511,20 @@ components:
       type: string
       pattern: "^[A-Za-z0-9_-]{1,80}$"
       description: 區分大小寫的 ElevenLabs Voice ID。寫入時修剪前後空白。
+    ReadingVoiceIDInput:
+      type: string
+      pattern: "^[\\x09-\\x0D \u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]*[A-Za-z0-9_-]{1,80}[\\x09-\\x0D \u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]*$"
+      description: 修剪前後空白後須符合 ElevenLabs Voice ID 格式，並保留大小寫。
+    ReadingVoiceLabelInput:
+      type: string
+      pattern: "^[\\x09-\\x0D \u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]*[^\\x09-\\x0D \u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000\\x00-\\x1F\\x7F-\u009F]([^\\x00-\\x1F\\x7F-\u009F]{0,78}[^\\x09-\\x0D \u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000\\x00-\\x1F\\x7F-\u009F])?[\\x09-\\x0D \u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]*$"
+      description: 修剪前後空白後須包含 1 至 80 個字元，且不可含控制字元。
     ReadingVoiceLabel:
       type: string
       minLength: 1
       maxLength: 80
-      description: 音色名稱。寫入時修剪前後空白。
+      pattern: "^[^\\x00-\\x1F\\x7F-\u009F]+$"
+      description: 已修剪前後空白的音色名稱。
     AskPromptOperationOK:
       type: object
       required: [ok]
@@ -6790,11 +6816,11 @@ components:
             required: [voice_id, label]
             additionalProperties: false
             properties:
-              voice_id: { $ref: "#/components/schemas/ReadingVoiceID" }
-              label: { $ref: "#/components/schemas/ReadingVoiceLabel" }
+              voice_id: { $ref: "#/components/schemas/ReadingVoiceIDInput" }
+              label: { $ref: "#/components/schemas/ReadingVoiceLabelInput" }
   responses:
     ReadingVoicePreferences:
-      description: 登入者已儲存的 ElevenLabs 音色與帳號預設。
+      description: 登入且可使用工作區的帳號已儲存的 ElevenLabs 音色與預設。
       content:
         application/json:
           schema:

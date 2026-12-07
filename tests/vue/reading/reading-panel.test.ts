@@ -305,6 +305,13 @@ describe("reading with a cloud voice", () => {
       await provider.setValue("elevenlabs");
       await vi.waitFor(() => expect(voice.element.value).toBe("SharedVoice42"));
       expect(fetch.mock.calls.filter(([path]) => path.endsWith("/reading/speech"))).toHaveLength(1);
+      // The displayed default is a label from the last list request. The
+      // server must resolve the current account default when play starts.
+      await voice.setValue("");
+      await wrapper.get("[data-testid='reading-speech-toggle']").trigger("click");
+      await vi.waitFor(() => expect(audio.play).toHaveBeenCalledTimes(2));
+      const defaultCall = fetch.mock.calls.filter(([path]) => path.endsWith("/reading/speech"))[1];
+      expect(JSON.parse(String(defaultCall[1].body))).not.toHaveProperty("voice");
     } finally {
       wrapper.unmount();
     }

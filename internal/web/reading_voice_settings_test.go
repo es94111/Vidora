@@ -40,7 +40,8 @@ func TestElevenLabsAccountVoicesAndPreview(t *testing.T) {
 	// The actual speech client uses the fake transport. Every method and path
 	// except an expected synthesis POST fails the test immediately.
 	var wantVoice, wantText string
-	var calls int
+	var calls, upstreamStatus int
+	var upstreamBody string
 	originalTransport := http.DefaultTransport
 	http.DefaultTransport = readingProviderTransport(func(r *http.Request) (*http.Response, error) {
 		calls++
@@ -51,6 +52,9 @@ func TestElevenLabsAccountVoicesAndPreview(t *testing.T) {
 		var body map[string]string
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body["text"] != wantText {
 			t.Fatalf("TTS payload = %v (%v), want text %q", body, err, wantText)
+		}
+		if upstreamStatus != 0 {
+			return &http.Response{StatusCode: upstreamStatus, Body: io.NopCloser(strings.NewReader(upstreamBody))}, nil
 		}
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("ID3-fixture")),
 			Header: http.Header{"Character-Cost": {"12"}, "Request-Id": {"test-request-1"}}}, nil
@@ -172,6 +176,28 @@ func TestElevenLabsAccountVoicesAndPreview(t *testing.T) {
 	if calls != 5 {
 		t.Fatalf("got %d upstream calls, want five explicit preview/generate requests", calls)
 	}
+	configure("", "fixture-key")
+	wantVoice, wantText = "casevoice", readingVoicePreviewText
+	for _, failure := range []struct {
+		upstream, status int
+		code, wantCode   string
+	}{
+		{404, 400, "resource_not_found", readingvoice.CodeUnknown},
+		{403, 502, "model_access_denied", readingvoice.CodeModelParameter},
+		{404, 502, "workspace_not_found", readingvoice.CodeAuthPermission},
+	} {
+		upstreamStatus = failure.upstream
+		upstreamBody = `{"detail":{"code":"` + failure.code + `","message":"private provider data"}}`
+		rec := request("POST", readingVoicePreviewPath, owner, choice("casevoice"), failure.status)
+		body := decodeJSON(t, rec)
+		event, _ := body["event_id"].(string)
+		if body["error_code"] != failure.wantCode || !strings.HasPrefix(event, "EVT-") ||
+			(failure.status >= 500 && body["error_id"] != event) ||
+			strings.Contains(rec.Body.String(), "private provider data") {
+			t.Fatalf("error response for %s = %s", failure.code, rec.Body)
+		}
+	}
+
 	rec = request("GET", readingVoicePresetsPath, other, nil, http.StatusOK)
 	var otherPrefs store.ReadingVoicePreferences
 	if err := json.Unmarshal(rec.Body.Bytes(), &otherPrefs); err != nil ||

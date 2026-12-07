@@ -18,6 +18,7 @@ import {
   ELEVENLABS_VOICE_LOAD_ERROR,
   READING_VOICE_LOAD_ERROR,
   READING_VOICE_SETTINGS_CHANGED,
+  availableReadingVoice,
   createReadingAudio,
   elevenLabsDefaultLabel,
   isCloudReadingVoice,
@@ -121,7 +122,9 @@ const currentSpeechAvailable = computed(() => usesCloud.value
   : speechCanSpeak.value);
 const canToggleSpeech = computed(() => currentSpeechAvailable.value && (
   !usesElevenLabs.value || !hasVoiceChoices.value || currentSpeechActive.value ||
-  (!voicesLoading.value && Boolean(elevenLabsVoice.value || elevenLabsDefault.value))
+  (!voicesLoading.value && Boolean(
+    availableReadingVoice(cloudVoices.value, elevenLabsVoice.value) || elevenLabsDefault.value
+  ))
 ));
 const cloudNotice = computed(() => {
   const provider = speechVoiceProvider.value;
@@ -148,7 +151,7 @@ function toggleSpeech(): void {
     else if (speechRevision.value) {
       cloud.start({
         videoId: speechScope.value, kind: speechKind.value, provider,
-        revision: speechRevision.value, voice: hasVoiceChoices.value ? selectedCloudVoice.value || elevenLabsDefault.value : undefined,
+        revision: speechRevision.value, voice: hasVoiceChoices.value ? selectedCloudVoice.value : undefined,
       }, speechRate.value);
     }
   }
@@ -182,11 +185,10 @@ watch([speechVoiceProvider, speechScope, hasVoiceChoices, voiceSettingsVersion],
     voicesNotice.value = notice;
     if (provider === "elevenlabs") {
       elevenLabsDefault.value = defaultVoiceId;
-      if (!voices.some(({ id }) => id === elevenLabsVoice.value)) elevenLabsVoice.value = "";
+      elevenLabsVoice.value = availableReadingVoice(voices, elevenLabsVoice.value);
     }
   } catch {
     if (controller.signal.aborted) return;
-    if (provider === "elevenlabs") elevenLabsVoice.value = "";
     voicesNotice.value = provider === "elevenlabs" ? ELEVENLABS_VOICE_LOAD_ERROR : READING_VOICE_LOAD_ERROR;
   } finally {
     if (!controller.signal.aborted) voicesLoading.value = false;

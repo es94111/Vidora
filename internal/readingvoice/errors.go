@@ -222,9 +222,9 @@ func elevenLabsCode(raw string) (string, bool) {
 		return CodeRateLimited, true
 	case "invalid_api_key", "missing_api_key", "invalid_authorization_header", "unauthorized",
 		"sign_in_required", "forbidden", "insufficient_permissions", "workspace_access_denied",
-		"missing_permissions", "permission_denied", "authentication_error", "authorization_error":
+		"workspace_not_found", "missing_permissions", "permission_denied", "authentication_error", "authorization_error":
 		return CodeAuthPermission, true
-	case "model_not_found", "model_not_allowed", "invalid_model_id", "unsupported_model", "invalid_model",
+	case "model_not_found", "model_not_allowed", "model_access_denied", "invalid_model_id", "unsupported_model", "invalid_model",
 		"invalid_parameters", "missing_required_field", "invalid_voice_settings", "invalid_output_format",
 		"invalid_text", "empty_text", "text_too_short", "text_too_long", "max_character_limit_exceeded":
 		return CodeModelParameter, true
@@ -244,6 +244,8 @@ func classifyStatus(providerName string, status int) string {
 		return CodeQuotaExceeded
 	case providerName == ElevenLabs && (status == http.StatusRequestTimeout || status == http.StatusGatewayTimeout):
 		return CodeTimeout
+	case providerName == ElevenLabs && status == http.StatusUnprocessableEntity:
+		return CodeModelParameter
 	case providerName != ElevenLabs && (status == http.StatusBadRequest || status == http.StatusNotFound):
 		return CodeModelParameter
 	case status >= 500 && status <= 599:
@@ -283,9 +285,14 @@ func failureForStatus(providerName string, status int, body []byte, header http.
 		code = classifyStatus(providerName, status)
 	}
 	failure := newFailure(code, sentinelFor(code))
-	if providerName == ElevenLabs && code == CodeVoiceUnavailable {
-		failure.Message = "ElevenLabs 無法使用所選音色。"
-		failure.NextStep = "請確認音色代碼，並在 Vidora 金鑰所屬工作區的 My Voices 確認可用，或改選其他音色。"
+	if providerName == ElevenLabs {
+		switch code {
+		case CodeVoiceUnavailable:
+			failure.Message = "ElevenLabs 無法使用所選音色。"
+			failure.NextStep = "請確認音色代碼，並在 Vidora 金鑰所屬工作區的 My Voices 確認可用，或改選其他音色。"
+		case CodeAuthPermission:
+			failure.NextStep = "請管理員確認 Vidora 使用的金鑰、所屬工作區與 Text to Speech 權限。"
+		}
 	}
 	failure.HTTPStatus = status
 	failure.ProviderRequestID = requestID

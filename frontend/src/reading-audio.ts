@@ -38,6 +38,10 @@ export async function loadReadingVoices(videoId: string, provider: CloudReadingV
 export const READING_VOICE_SETTINGS_CHANGED = "vidora-reading-voice-settings-changed";
 export const ELEVENLABS_VOICE_LOAD_ERROR = "無法載入音色，請重新選擇朗讀服務後再試。";
 
+export function availableReadingVoice(voices: CloudVoiceOption[], voiceId: string): string {
+  return voices.some(({ id }) => id === voiceId) ? voiceId : "";
+}
+
 export function elevenLabsDefaultLabel(voices: CloudVoiceOption[], defaultVoiceId: string): string {
   const name = voices.find(({ id }) => id === defaultVoiceId)?.name;
   return name ? `預設音色（${name}）` : "選擇音色";

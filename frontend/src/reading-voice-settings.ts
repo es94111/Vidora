@@ -1,36 +1,14 @@
-import { READING_VOICE_SETTINGS_CHANGED, readingResponseError } from "./reading-audio.js";
+import { READING_VOICE_SETTINGS_CHANGED } from "./reading-audio.js";
+import {
+  createReadingVoiceSettingsAPI,
+  readingVoiceInput,
+  type ReadingVoicePreferences,
+} from "./reading-voice-settings-api.js";
 
-const PRESETS = "/api/user/reading-voice-presets";
-const DEFAULT_VOICE = "/api/user/reading-voice-default";
-const PREVIEW = "/api/user/reading-voice-preview";
-
-interface ReadingVoicePreset {
-  voice_id: string;
-  label: string;
-}
-
-interface ReadingVoicePreferences {
-  presets: ReadingVoicePreset[];
-  default_voice_id: string;
-}
-
-async function voiceRequest(
-  path: string, method: string, signal: AbortSignal, payload?: Record<string, string>,
-): Promise<Response> {
-  const headers = new Headers({ Accept: "application/json, audio/mpeg" });
-  if (payload) headers.set("Content-Type", "application/json");
-  const response = await fetch(path, {
-    method, signal, headers,
-    body: payload && JSON.stringify(payload),
-    credentials: "same-origin", cache: "no-store", redirect: "error",
-  });
-  if (!response.ok) throw new Error(await readingResponseError(response, "朗讀語音設定暫時無法使用。"));
-  return response;
-}
-
-// Both workspaces mount this form within their own accessible dialog shell.
+// The legacy workspace mounts its settings form inside the native dialog.
 export function mountReadingVoiceSettings(root: HTMLElement, signal: AbortSignal): void {
   if (signal.aborted) return;
+  const api = createReadingVoiceSettingsAPI(signal);
   root.innerHTML = `
     <section class="reading-voice-settings" aria-labelledby="readingVoiceSettingsHeading">
       <h3 id="readingVoiceSettingsHeading">朗讀語音</h3>
@@ -121,7 +99,6 @@ export function mountReadingVoiceSettings(root: HTMLElement, signal: AbortSignal
     empty.hidden = presets.length !== 0;
     for (const preset of presets) {
       const voice = preset.voice_id;
-      const path = `${PRESETS}/${encodeURIComponent(voice)}`;
       const isDefault = voice === defaultVoiceId;
       const row = document.createElement("li");
       const name = document.createElement("strong");
@@ -150,10 +127,9 @@ export function mountReadingVoiceSettings(root: HTMLElement, signal: AbortSignal
           labelInput.focus();
         }),
         button(isDefault ? "取消預設" : "設為預設", () => void save(
-          DEFAULT_VOICE, "PUT", isDefault ? "已取消帳號預設音色。" : "已更新帳號預設音色。",
-          { voice_id: isDefault ? "" : voice },
+          () => api.setDefault(isDefault ? "" : voice), isDefault ? "已取消帳號預設音色。" : "已更新帳號預設音色。",
         )),
-        button("刪除", () => void save(path, "DELETE", "已刪除音色。", undefined, editing === voice)),
+        button("刪除", () => void save(() => api.remove(voice), "已刪除音色。", editing === voice)),
       );
       row.append(name, id, actions);
       list.append(row);
@@ -162,8 +138,7 @@ export function mountReadingVoiceSettings(root: HTMLElement, signal: AbortSignal
 
   async function load(): Promise<void> {
     await run("正在載入音色…", async () => {
-      const response = await voiceRequest(PRESETS, "GET", signal);
-      const preferences = await response.json() as ReadingVoicePreferences;
+      const preferences = await api.load();
       if (signal.aborted) return;
       render(preferences);
       loaded = true;
@@ -172,11 +147,10 @@ export function mountReadingVoiceSettings(root: HTMLElement, signal: AbortSignal
   }
 
   async function save(
-    path: string, method: string, message: string, payload?: Record<string, string>, reset = false,
+    action: () => Promise<ReadingVoicePreferences>, message: string, reset = false,
   ): Promise<void> {
     await run("正在儲存…", async () => {
-      const response = await voiceRequest(path, method, signal, payload);
-      const preferences = await response.json() as ReadingVoicePreferences;
+      const preferences = await action();
       if (signal.aborted) return;
       render(preferences);
       if (reset) resetForm();
@@ -188,11 +162,7 @@ export function mountReadingVoiceSettings(root: HTMLElement, signal: AbortSignal
   async function preview(voiceID: string): Promise<void> {
     await run("正在產生試聽音訊…", async () => {
       clearAudio();
-      const response = await voiceRequest(PREVIEW, "POST", signal, { voice_id: voiceID });
-      if (response.headers.get("Content-Type")?.split(";")[0] !== "audio/mpeg") {
-        throw new Error("伺服器回傳的試聽音訊格式不正確。");
-      }
-      const blob = await response.blob();
+      const blob = await api.preview(voiceID);
       if (signal.aborted) return;
       audioURL = URL.createObjectURL(blob);
       audio.src = audioURL;
@@ -206,20 +176,13 @@ export function mountReadingVoiceSettings(root: HTMLElement, signal: AbortSignal
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     if (loading || !loaded) return;
-    const voice_id = voiceInput.value.trim();
-    const label = labelInput.value.trim();
-    if (!/^[A-Za-z0-9_-]{1,80}$/.test(voice_id)) {
-      status.textContent = "音色代碼須為 1 至 80 個英文字母、數字、連字號或底線。";
-      voiceInput.focus();
+    const input = readingVoiceInput(voiceInput.value, labelInput.value);
+    if ("error" in input) {
+      status.textContent = input.error;
+      (input.field === "voice_id" ? voiceInput : labelInput).focus();
       return;
     }
-    if (!label || Array.from(label).length > 80) {
-      status.textContent = "名稱須為 1 至 80 個字元。";
-      labelInput.focus();
-      return;
-    }
-    const path = editing ? `${PRESETS}/${encodeURIComponent(editing)}` : PRESETS;
-    void save(path, editing ? "PUT" : "POST", "已儲存音色。", { voice_id, label }, true);
+    void save(() => api.save(editing, input.value), "已儲存音色。", true);
   });
   cancel.addEventListener("click", () => {
     resetForm();
