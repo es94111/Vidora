@@ -20,9 +20,9 @@ func (s *Store) ReadingSpeechMediaKeys(ctx context.Context, staged bool) ([]stri
 			JOIN reading_speech_generations g ON g.id=p.generation_id
 			WHERE g.state IN ('active','candidate') AND a.dispatched=1
 		UNION SELECT a.object_key || '.json' FROM reading_speech_attempts a
-			JOIN reading_speech_parts p ON p.attempt_id=a.id
-			JOIN reading_speech_generations g ON g.id=p.generation_id
-			WHERE g.state IN ('active','candidate') AND a.dispatched=1`
+			WHERE a.dispatched=1 AND (a.metered=0 OR EXISTS (
+				SELECT 1 FROM reading_speech_parts p JOIN reading_speech_generations g ON g.id=p.generation_id
+				WHERE p.attempt_id=a.id AND g.state IN ('active','candidate')))`
 	}
 	query += " ORDER BY 1"
 	var keys []string

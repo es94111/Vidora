@@ -504,11 +504,28 @@ func TestMigratePrivateReadingSpeechVerifiesContent(t *testing.T) {
 	if err := database.FinishReadingSpeechPart(ctx, g, work, int64(len(audio)), "verified-by-worker"); err != nil {
 		t.Fatal(err)
 	}
+	other, err := database.StartReadingSpeech(ctx, store.StartReadingSpeech{RequestID: "retired-metering",
+		Document: store.ReadingSpeechDocument{Owner: "owner", VideoID: video["id"].(string), Kind: "summary_zh"},
+		Total:    1, Part: -1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	outbox, err := database.ClaimReadingSpeechPart(ctx, other.ID, 0)
+	if err != nil || outbox == nil {
+		t.Fatalf("claim unmetered attempt: %v %v", outbox, err)
+	}
+	if err := database.MarkReadingSpeechDispatched(ctx, outbox); err != nil {
+		t.Fatal(err)
+	}
+	writeLocalMedia(t, service.MediaRoot, outbox.StagingKey+".json", "{}")
+	if err := database.ClearReadingSpeech(ctx, "owner", video["id"].(string), "summary_zh"); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := service.StartMigrate(ctx); err != nil {
 		t.Fatal(err)
 	}
 	status := waitForMigrate(t, service)
-	if status.MigrateDone != 2 || status.MigrateFailed != 0 || status.MigrateSkipped != 0 {
+	if status.MigrateDone != 3 || status.MigrateFailed != 0 || status.MigrateSkipped != 0 {
 		t.Fatalf("migration status = %+v", status)
 	}
 	if got, ok := fake.object(work.StagingKey); !ok || string(got) != audio {
@@ -516,6 +533,9 @@ func TestMigratePrivateReadingSpeechVerifiesContent(t *testing.T) {
 	}
 	if _, ok := fake.object(work.StagingKey + ".json"); !ok {
 		t.Fatal("attempt receipt was omitted")
+	}
+	if _, ok := fake.object(outbox.StagingKey + ".json"); !ok {
+		t.Fatal("retired generation's unmetered receipt was omitted")
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatalf("local audio was not cleared after verification: %v", err)
