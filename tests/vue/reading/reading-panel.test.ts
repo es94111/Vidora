@@ -264,7 +264,7 @@ describe("reading with a cloud voice", () => {
       static override revokeObjectURL = vi.fn();
     });
     const segment = () => new Response(new Blob(["demo"]), {
-      headers: { "Content-Type": "audio/mpeg", "X-Reading-Speech-Parts": "1" },
+      headers: { "Content-Type": "audio/mpeg", "X-Reading-Speech-Parts": "2", "X-Reading-Voice-Id": "NewDefault" },
     });
     const fetch = vi.fn<(path: string, options: RequestInit) => Promise<Response>>((path) => {
       if (path.endsWith("provider=elevenlabs")) return Promise.resolve(Response.json({
@@ -312,6 +312,11 @@ describe("reading with a cloud voice", () => {
       await vi.waitFor(() => expect(audio.play).toHaveBeenCalledTimes(2));
       const defaultCall = fetch.mock.calls.filter(([path]) => path.endsWith("/reading/speech"))[1];
       expect(JSON.parse(String(defaultCall[1].body))).not.toHaveProperty("voice");
+      audio.ended = true;
+      audio.onended?.();
+      await vi.waitFor(() => expect(audio.play).toHaveBeenCalledTimes(3));
+      const secondPart = fetch.mock.calls.filter(([path]) => path.endsWith("/reading/speech"))[2];
+      expect(JSON.parse(String(secondPart[1].body))).toMatchObject({ voice: "NewDefault", part: 1 });
     } finally {
       wrapper.unmount();
     }

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/es94111/vidora/internal/admin"
 	"github.com/es94111/vidora/internal/readingvoice"
 	"github.com/es94111/vidora/internal/store"
 )
@@ -143,7 +144,10 @@ func TestElevenLabsAccountVoicesAndPreview(t *testing.T) {
 	speech := map[string]any{"kind": "transcript_original", "provider": "elevenlabs", "revision": revision, "part": 0}
 	wantText = "這是影片的測試字幕。"
 	wantVoice = "EditedVoice"
-	request("POST", path+"/speech", owner, speech, http.StatusOK)
+	firstPart := request("POST", path+"/speech", owner, speech, http.StatusOK)
+	if firstPart.Header().Get("X-Reading-Voice-Id") != "EditedVoice" {
+		t.Fatalf("first speech response lacks the resolved voice: %v", firstPart.Header())
+	}
 	speech["voice"] = " casevoice "
 	wantVoice = "casevoice"
 	request("POST", path+"/speech", owner, speech, http.StatusOK)
@@ -192,10 +196,24 @@ func TestElevenLabsAccountVoicesAndPreview(t *testing.T) {
 		body := decodeJSON(t, rec)
 		event, _ := body["event_id"].(string)
 		if body["error_code"] != failure.wantCode || !strings.HasPrefix(event, "EVT-") ||
-			(failure.status >= 500 && body["error_id"] != event) ||
 			strings.Contains(rec.Body.String(), "private provider data") {
 			t.Fatalf("error response for %s = %s", failure.code, rec.Body)
 		}
+		if failure.status >= 500 {
+			recordID := textOf(body["error_id"])
+			var source string
+			err := server.db.QueryRowContext(t.Context(), "SELECT source FROM service_errors WHERE id = ?", recordID).Scan(&source)
+			if err != nil || source != "reading-tts" || admin.EventCode(recordID) != event {
+				t.Fatalf("error_id for %s = %q (%v), event %q", failure.code, recordID, err, event)
+			}
+		}
+	}
+	server.usage = nil
+	upstreamStatus, upstreamBody = 404, `{"detail":{"code":"resource_not_found"}}`
+	untracked := request("POST", readingVoicePreviewPath, owner, choice("casevoice"), http.StatusBadRequest)
+	if body := decodeJSON(t, untracked); !strings.HasPrefix(textOf(body["event_id"]), "EVT-") ||
+		body["error_code"] != readingvoice.CodeUnknown {
+		t.Fatalf("untracked failure lacks its diagnostic identifier: %s", untracked.Body)
 	}
 
 	rec = request("GET", readingVoicePresetsPath, other, nil, http.StatusOK)

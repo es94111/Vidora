@@ -4631,7 +4631,9 @@ paths:
                       - { const: "" }
               else:
                 properties:
-                  voice: { maxLength: 80, description: OpenAI 與 Gemini 的音色 ID 上限為 80 bytes。 }
+                  voice:
+                    x-vidora-max-utf8-bytes: 80
+                    description: OpenAI 與 Gemini 的音色 ID 上限為 80 個 UTF-8 位元組。
       responses:
         "200":
           description: 指定段落的語音。
@@ -4639,6 +4641,9 @@ paths:
             X-Reading-Event-Id:
               description: 朗讀用量事件編號。
               schema: { type: string }
+            X-Reading-Voice-Id:
+              description: ElevenLabs 實際合成使用的音色 ID。用戶端可在同一次朗讀的後續段落沿用此音色。
+              schema: { $ref: "#/components/schemas/ReadingVoiceID" }
             X-Reading-Speech-Parts:
               description: 這份文件的語音段落總數。
               schema: { type: integer, minimum: 1 }

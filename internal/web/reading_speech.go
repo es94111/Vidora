@@ -171,7 +171,7 @@ func (s *Server) serveReadingSynthesis(w http.ResponseWriter, r *http.Request, p
 	event usage.TrackEvent, parts int) {
 	started := time.Now()
 	result, err := s.readingSpeech.Synthesize(r.Context(), provider, voice, text)
-	eventCode := s.trackReadingSpeech(event, provider, text, started, result, err)
+	recordID := s.trackReadingSpeech(event, provider, text, started, result, err)
 	if err != nil && r.Context().Err() != nil {
 		// The listener is gone; the attempt is already recorded as cancelled.
 		return
@@ -181,8 +181,11 @@ func (s *Server) serveReadingSynthesis(w http.ResponseWriter, r *http.Request, p
 		w.Header().Set("Cache-Control", "private, no-store")
 		if parts > 0 {
 			w.Header().Set("X-Reading-Speech-Parts", strconv.Itoa(parts))
+			if provider == readingvoice.ElevenLabs && readingvoice.ValidElevenLabsVoiceID(result.Voice) {
+				w.Header().Set("X-Reading-Voice-Id", result.Voice)
+			}
 		}
-		if eventCode != "" {
+		if eventCode := admin.EventCode(recordID); eventCode != "" {
 			w.Header().Set("X-Reading-Event-Id", eventCode)
 		}
 		_, _ = w.Write(result.Audio)
@@ -207,28 +210,27 @@ func (s *Server) serveReadingSynthesis(w http.ResponseWriter, r *http.Request, p
 	if failure != nil && failure.Message != "" {
 		message = failure.Message
 	}
-	s.writeSpeechError(w, status, message, eventCode, failure)
+	s.writeSpeechError(w, status, message, recordID, failure)
 }
 
 // writeSpeechError is writeError plus the event code (and the classified
 // next step when there is one), so the listener can quote the code to an
 // administrator who can find this exact attempt.
-func (s *Server) writeSpeechError(w http.ResponseWriter, status int, message, eventCode string, failure *readingvoice.Failure) {
+func (s *Server) writeSpeechError(w http.ResponseWriter, status int, message, recordID string, failure *readingvoice.Failure) {
 	payload := map[string]any{"error": message}
 	if status == http.StatusTooManyRequests {
 		w.Header().Set("Retry-After", "10")
 		payload["retry_after"] = 10
 	}
-	if eventCode != "" {
-		payload["event_id"] = eventCode
+	if recordID == "" {
+		recordID = store.NewUUID()
+		s.logger.Error("朗讀語音的事件未寫入資料庫", "error_id", recordID,
+			"event_id", admin.EventCode(recordID), "http_status", status)
 	}
+	payload["event_id"] = admin.EventCode(recordID)
 	if status >= http.StatusInternalServerError {
-		errorID := eventCode
-		if errorID == "" {
-			errorID = newErrorID()
-			s.logger.Error("朗讀語音服務失敗", "error_id", errorID)
-		}
-		payload["error_id"] = errorID
+		// Use the full service_errors row ID for the standard error envelope.
+		payload["error_id"] = recordID
 	}
 	if failure != nil {
 		if failure.Code != "" {
@@ -242,8 +244,8 @@ func (s *Server) writeSpeechError(w http.ResponseWriter, status int, message, ev
 }
 
 // trackReadingSpeech records one synthesis attempt in the AI usage log
-// (never charging the question quota) and returns the event code the client
-// may quote. Recording runs on a short detached context and is best effort:
+// (never charging the question quota) and returns the shared usage and
+// error record ID. Recording runs on a short detached context and is best effort:
 // a tracking failure is logged inside TrackQuiet and can neither fail the
 // request nor make it repeat the upstream call.
 func (s *Server) trackReadingSpeech(event usage.TrackEvent, provider, text string, started time.Time,
@@ -301,5 +303,5 @@ func (s *Server) trackReadingSpeech(event usage.TrackEvent, provider, text strin
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	return admin.EventCode(s.usage.TrackQuiet(ctx, event))
+	return s.usage.TrackQuiet(ctx, event)
 }

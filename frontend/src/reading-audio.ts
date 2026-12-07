@@ -53,7 +53,9 @@ export async function readingResponseError(response: Response, fallback: string)
   const message = "error" in data && typeof data.error === "string" ? data.error : fallback;
   const nextStep = "next_step" in data && typeof data.next_step === "string" ? data.next_step : "";
   const eventId = "event_id" in data && typeof data.event_id === "string" ? data.event_id : "";
-  return message + (nextStep ? ` ${nextStep}` : "") + (eventId ? `（事件編號 ${eventId}）` : "");
+  const errorId = "error_id" in data && typeof data.error_id === "string" ? data.error_id : "";
+  const reference = eventId || errorId;
+  return message + (nextStep ? ` ${nextStep}` : "") + (reference ? `（事件編號 ${reference}）` : "");
 }
 
 export const READING_VOICE_LOAD_ERROR = "無法載入音色清單，可先使用預設音色。";
@@ -98,6 +100,7 @@ interface ReadingPlayback {
   controller?: AbortController;
   rate: number;
   part: number;
+  resolvedVoice?: string;
   /** Logical-action id shared by every part and retry of this playback, so
    * the admin log groups them under one request. */
   requestId: string;
@@ -275,7 +278,7 @@ export function createReadingAudio(onStatus: (status: CloudReadingStatus) => voi
         cache: "no-store",
         redirect: "error",
         headers: { "Content-Type": "application/json", Accept: "audio/mpeg, application/json" },
-        body: JSON.stringify({ kind: target.kind, provider: target.provider, voice: target.voice || undefined, revision: target.revision, part, request_id: active.requestId }),
+        body: JSON.stringify({ kind: target.kind, provider: target.provider, voice: target.voice || active.resolvedVoice, revision: target.revision, part, request_id: active.requestId }),
         signal: controller.signal,
       });
       if (!response.ok) {
@@ -307,6 +310,12 @@ export function createReadingAudio(onStatus: (status: CloudReadingStatus) => voi
         fail("伺服器回傳的音訊為空。");
         reportClientFailure(active, "decode_error", "伺服器回傳的音訊為空。");
         return;
+      }
+      if (target.provider === "elevenlabs" && !target.voice && !active.resolvedVoice) {
+        // The server resolves the current default at the start. Subsequent
+        // parts and retries keep that voice even if the account default changes.
+        const voiceId = response.headers.get("X-Reading-Voice-Id");
+        if (voiceId && /^[A-Za-z0-9_-]{1,80}$/.test(voiceId)) active.resolvedVoice = voiceId;
       }
       const player = audio ??= new Audio();
       objectURL = URL.createObjectURL(blob);

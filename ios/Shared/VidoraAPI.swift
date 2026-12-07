@@ -351,7 +351,8 @@ extension APIClient {
         guard response.mimeType == "audio/mpeg", !data.isEmpty,
               let count = response.value(forHTTPHeaderField: "X-Reading-Speech-Parts").flatMap(Int.init),
               count > request.part else { throw APIError.decoding }
-        return ReadingSpeechPart(data: data, total: count)
+        return ReadingSpeechPart(data: data, total: count,
+            resolvedVoiceID: response.value(forHTTPHeaderField: "X-Reading-Voice-Id"))
     }
 
     // MARK: Push

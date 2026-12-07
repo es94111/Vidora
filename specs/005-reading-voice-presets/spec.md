@@ -12,7 +12,7 @@
 
 - 新增、編輯、刪除與設定預設依登入身分隔離。變更 ID 時帶動帳號預設，刪除預設音色時清除預設。
 - 儲存與載入只讀寫 Vidora 資料庫。模擬上游應拒絕任何音色查詢 GET，並驗證試聽與朗讀送出正確 ID。
-- 既有 iPhone App 可讀取音色清單。PostgreSQL 和 SQLCipher 可由 schema v66 自動升級至 v67。
+- 既有 iPhone App 可讀取音色清單。PostgreSQL 可在啟動時從 schema v66 升級至 v67，SQLCipher 的離線遷移清單涵蓋同一版本。
 
 ## 憲法檢查
 
