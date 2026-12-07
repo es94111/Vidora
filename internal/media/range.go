@@ -168,6 +168,9 @@ func ServeObject(w http.ResponseWriter, r *http.Request, storage Storage, opts S
 		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", resolved.Start, actualEnd, size))
 	}
 	w.WriteHeader(status)
+	if r.Method == http.MethodHead {
+		return
+	}
 
 	remaining := length
 	lastCheck := now()

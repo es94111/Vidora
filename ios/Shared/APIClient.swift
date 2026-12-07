@@ -177,6 +177,44 @@ final class APIClient: Sendable {
         return body
     }
 
+    func downloadOriginalAudio(_ videoID: String) async throws -> URL {
+        var request = URLRequest(url: url("/api/videos/\(videoID)/download"), timeoutInterval: 300)
+        setSession(on: &request)
+        let temporary: URL
+        let response: URLResponse
+        do {
+            (temporary, response) = try await session.download(for: request)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let error as URLError where error.code == .cancelled {
+            throw CancellationError()
+        } catch {
+            throw APIError.network
+        }
+        defer { try? FileManager.default.removeItem(at: temporary) }
+        guard let http = response as? HTTPURLResponse else { throw APIError.network }
+        guard (200..<300).contains(http.statusCode) else {
+            let handle = try? FileHandle(forReadingFrom: temporary)
+            defer { try? handle?.close() }
+            let body = (try? handle?.read(upToCount: 8192)) ?? Data()
+            throw APIError.from(status: http.statusCode, body: body)
+        }
+        try Task.checkCancellation()
+        guard let suggested = http.suggestedFilename else { throw APIError.decoding }
+        let filename = URL(filePath: suggested).lastPathComponent
+        guard !filename.isEmpty, filename != ".", filename != "..", filename != "/" else { throw APIError.decoding }
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        let destination = folder.appending(path: filename, directoryHint: .notDirectory)
+        do {
+            try FileManager.default.moveItem(at: temporary, to: destination)
+        } catch {
+            try? FileManager.default.removeItem(at: folder)
+            throw error
+        }
+        return destination
+    }
+
     private func setSession(on request: inout URLRequest) {
         if let sessionToken, !sessionToken.isEmpty {
             request.setValue("\(AppConstants.sessionCookieName)=\(sessionToken)", forHTTPHeaderField: "Cookie")

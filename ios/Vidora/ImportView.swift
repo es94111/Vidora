@@ -88,7 +88,7 @@ struct ImportView: View {
     @State private var audioFile: URL?
     @State private var audioTask: Task<Void, Never>?
     @State private var audioProgress: Double?
-    @State private var audioDraftID: String?
+    @State private var audioCheckpoint: AudioUploadCheckpoint?
     @State private var folderID: String?
     @State private var languageID: String?
     @State private var singleVideo = true
@@ -162,6 +162,7 @@ struct ImportView: View {
             .fileImporter(isPresented: $pickingAudio, allowedContentTypes: [.mp3, .mpeg4Audio, .wav]) { result in
                 switch result {
                 case .success(let file):
+                    if audioFile != file { cancelPendingAudio() }
                     audioFile = file
                     uploadAudio(file)
                 case .failure(let error):
@@ -257,12 +258,12 @@ struct ImportView: View {
                 audioProgress = nil
             }
             do {
-                let route = try await client.uploadAudioFile(file, folderID: folder, draftID: audioDraftID) { id, progress in
-                    audioDraftID = id
+                let route = try await client.uploadAudioFile(file, folderID: folder, checkpoint: audioCheckpoint) { checkpoint, progress in
+                    audioCheckpoint = checkpoint
                     audioProgress = progress
                 }
                 guard !Task.isCancelled, client === app.client else { return }
-                audioDraftID = nil
+                audioCheckpoint = nil
                 onFinished(.video(route))
                 dismiss()
             } catch is CancellationError {
@@ -271,6 +272,13 @@ struct ImportView: View {
                 self.error = app.message(for: error)
             }
         }
+    }
+
+    private func cancelPendingAudio() {
+        guard let checkpoint = audioCheckpoint else { return }
+        audioCheckpoint = nil
+        let client = app.client
+        Task { await client.cancelAudioUpload(checkpoint) }
     }
 
     private func playlistPicker(_ preview: URLImportResult) -> some View {
@@ -455,6 +463,7 @@ struct ImportView: View {
 
     private func cancel() {
         resetSourceResolution()
+        cancelPendingAudio()
         if let previewID = preview?.previewId {
             let client = app.client
             Task { try? await client.cancelPlaylist(previewID: previewID) }

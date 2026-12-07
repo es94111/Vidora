@@ -1052,19 +1052,3 @@ body.ask-ai-compact .assistant-intro-block{display:none}
   height: 100%;
 }
 .audio-player-art { pointer-events: none; object-fit: cover; }
-.audio-background-dialog { width: min(42rem, 95vw); }
-.audio-background-preview, .audio-background-grid img {
-  display: block;
-  width: 100%;
-  aspect-ratio: 16 / 9;
-  object-fit: cover;
-  border-radius: 0.55rem;
-}
-.audio-background-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr));
-  gap: 0.5rem;
-  margin-block: 0.6rem;
-}
-.audio-background-grid button[aria-pressed="true"] { outline: 2px solid currentColor; }
-.audio-background-actions { display: flex; flex-wrap: wrap; gap: 0.6rem; margin-top: 0.75rem; }

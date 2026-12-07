@@ -246,7 +246,7 @@
                   </div>
                 </div>
                 <div class="caption-bar">
-                  <button class="chip-button" id="audioBackgroundButton" type="button" hidden>背景圖</button>
+                  <span id="audioBackgroundPicker" hidden></span>
                   <span class="caption-bar-label" id="captionBarLabel">字幕</span>
                   <div class="caption-mode-segments" role="group" aria-labelledby="captionBarLabel">
                     <button type="button" class="caption-mode-button" data-caption-mode="none" aria-pressed="false">無</button>
@@ -422,21 +422,6 @@
     </section>
     <div class="add-video-footer">
       <button class="outline-button" id="cancelUrlImportButton" type="button">取消</button>
-    </div>
-  </dialog>
-  <dialog class="app-dialog audio-background-dialog" id="audioBackgroundDialog" aria-label="背景圖">
-    <h2>背景圖</h2><img class="audio-background-preview" alt="">
-    <label>風格 <select>
-      <option value="landscape">風景</option><option value="technology">科技</option>
-      <option value="space">太空</option><option value="fantasy">奇幻</option>
-      <option value="personal">個人圖庫</option>
-    </select></label>
-    <div class="audio-background-grid"></div><p role="status"></p>
-    <input type="file" accept=".jpeg,.jpg,.png,.webp" aria-label="上傳背景圖片">
-    <div class="audio-background-actions">
-      <button type="button" data-reset>還原預設</button>
-      <button type="button" data-apply class="small-primary">套用</button>
-      <button type="button" data-close>關閉</button>
     </div>
   </dialog>
   <dialog class="app-dialog url-import-dialog" id="importResolutionDialog" aria-labelledby="importResolutionTitle">

@@ -104,6 +104,13 @@ func TestAudioMediaResumableUploadAndPlayback(t *testing.T) {
 			if bad.Code != http.StatusUnsupportedMediaType {
 				t.Fatalf("corrupt audio = %d %s", bad.Code, bad.Body)
 			}
+			if extension == "wav" {
+				truncated := uploadRequest(t, server, http.MethodPut, path+"/media?filename=cut.wav", owner,
+					"audio/wav", body[:len(body)-1])
+				if truncated.Code != http.StatusUnsupportedMediaType {
+					t.Fatalf("audio with a truncated last sample = %d", truncated.Code)
+				}
+			}
 			download = adminRequest(t, server, http.MethodGet, path+"/download", owner, "", nil)
 			if download.Code != http.StatusOK || !bytes.Equal(body, download.Body.Bytes()) {
 				t.Fatal("rejected replacement affected the original")
@@ -179,6 +186,9 @@ func TestPersonalAudioBackgroundAndShareAuthorization(t *testing.T) {
 	if resp := fixture.do(http.MethodGet, privateURL, "", nil); resp.Code != http.StatusUnauthorized {
 		t.Fatalf("private image without session = %d", resp.Code)
 	}
+	if head := adminRequest(t, s, http.MethodHead, privateURL, owner, "", nil); head.Code != http.StatusOK || head.Body.Len() != 0 {
+		t.Fatalf("private image HEAD = %d, %d body bytes", head.Code, head.Body.Len())
+	}
 	bad := uploadRequest(t, s, http.MethodPost, "/api/audio-backgrounds", owner, "image/jpeg", []byte("bad image bytes"))
 	if bad.Code != http.StatusUnsupportedMediaType {
 		t.Fatalf("invalid image = %d %s", bad.Code, bad.Body)
@@ -204,6 +214,9 @@ func TestPersonalAudioBackgroundAndShareAuthorization(t *testing.T) {
 	if shared.Code != http.StatusOK || !bytes.Equal(shared.Body.Bytes(), personal.Body.Bytes()) {
 		t.Fatalf("share image = %d %s", shared.Code, shared.Body)
 	}
+	if head := fixture.do(http.MethodHead, base+"background", "", cookies); head.Code != http.StatusOK || head.Body.Len() != 0 {
+		t.Fatalf("shared image HEAD = %d, %d body bytes", head.Code, head.Body.Len())
+	}
 	if resp := fixture.do(http.MethodGet, base+"background", "", nil); resp.Code == http.StatusOK {
 		t.Fatal("share image was accessible without viewing authorization")
 	}
@@ -216,5 +229,32 @@ func TestPersonalAudioBackgroundAndShareAuthorization(t *testing.T) {
 	kept, err := s.store.GetVideo(ctx, id2, nil)
 	if err != nil || kept["audio_background"] != imageID {
 		t.Fatalf("other audio backdrop = %v, %v", kept, err)
+	}
+	folder, err := fixture.shares.Create(ctx, share.FolderScope(textOf(kept["folder_id"])), shareTestOwner,
+		map[string]any{"video_ids": []any{id2}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	folderURL := textOf(folder["path"])
+	if folderURL[len(folderURL)-1] != '/' {
+		folderURL += "/"
+	}
+	folderView := fixture.do(http.MethodPost, folderURL+"open", "{}", nil)
+	if folderView.Code != http.StatusOK {
+		t.Fatalf("open folder = %d %s", folderView.Code, folderView.Body)
+	}
+	folderCookies := map[string]string{}
+	for _, cookie := range folderView.Result().Cookies() {
+		folderCookies[cookie.Name] = cookie.Value
+	}
+	folderImage := folderURL + "videos/" + id2 + "/background"
+	if head := fixture.do(http.MethodHead, folderImage, "", folderCookies); head.Code != http.StatusOK || head.Body.Len() != 0 {
+		t.Fatalf("folder background HEAD = %d, %d body bytes", head.Code, head.Body.Len())
+	}
+	if _, err := fixture.store.DB().ExecContext(ctx, "UPDATE share_views SET expires_at = 0 WHERE share_id = ?", textOf(folder["id"])); err != nil {
+		t.Fatal(err)
+	}
+	if resp := fixture.do(http.MethodGet, folderImage, "", folderCookies); resp.Code != http.StatusUnauthorized {
+		t.Fatalf("expired folder background = %d, want 401", resp.Code)
 	}
 }

@@ -166,7 +166,7 @@ async function apply() {
   padding: clamp(0.85rem, 3vw, 1.4rem);
   border: 1px solid var(--border, #66717d);
   border-radius: 1rem;
-  background: var(--surface, Canvas);
+  background: var(--surface, var(--panel, Canvas));
   color: var(--text, CanvasText);
   box-shadow: 0 1rem 4rem #0005;
 }

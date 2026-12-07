@@ -1475,6 +1475,7 @@ function clearOpenVideo() {
   state.subtitleLayoutRequestToken += 1;
   state.chatToken += 1;
   state.video = null;
+  showAudioBackground(null);
   state.currentJob = null;
   state.askSnapshot = null;
   state.askFixedTimeMs = null;
@@ -2169,112 +2170,38 @@ function prefetchNextVideo(current: AppVideo, info?: AppPlaybackInfo) {
   document.body.append(warm);
 }
 
-function showAudioBackground(video: AppVideo) {
+let audioBackgroundPicker: { videoId: string; imageUrl: string; controller: AbortController } | null = null;
+
+function showAudioBackground(video: AppVideo | null) {
   const artwork = document.querySelector<HTMLImageElement>("#audioBackgroundArtwork");
-  const button = document.querySelector<HTMLButtonElement>("#audioBackgroundButton");
-  const background = video.playback?.background;
+  const host = document.querySelector<HTMLElement>("#audioBackgroundPicker");
+  const background = video?.playback?.background;
   const media = document.querySelector<HTMLVideoElement>("#videoPlayer");
   if (media && background) media.dataset.mediaKind = "audio";
   else if (media) delete media.dataset.mediaKind;
-  if (!artwork || !button) return;
-  artwork.hidden = button.hidden = !background;
-  if (background) {
-    artwork.src = background.image_url;
-    button.onclick = () => { void openAudioBackgroundDialog(video, background); };
-  } else {
-    artwork.removeAttribute("src");
-    button.onclick = null;
-  }
-}
+  if (!artwork || !host) return;
+  artwork.hidden = host.hidden = !background;
+  if (background) artwork.src = background.image_url;
+  else artwork.removeAttribute("src");
+  if (audioBackgroundPicker && audioBackgroundPicker.videoId === video?.id && audioBackgroundPicker.imageUrl === background?.image_url) return;
+  audioBackgroundPicker?.controller.abort();
+  audioBackgroundPicker = null;
+  if (!video || !background) return;
 
-async function openAudioBackgroundDialog(video: AppVideo, current: AppAudioBackground) {
-  const dialog = document.querySelector<HTMLDialogElement>("#audioBackgroundDialog");
-  if (!dialog || dialog.open) return;
-  openDialogById("#audioBackgroundDialog");
-
-  const preview = dialog.querySelector<HTMLImageElement>("img")!;
-  const group = dialog.querySelector<HTMLSelectElement>("select")!;
-  const grid = dialog.querySelector<HTMLDivElement>(".audio-background-grid")!;
-  const input = dialog.querySelector<HTMLInputElement>("input")!;
-  const status = dialog.querySelector<HTMLParagraphElement>("p")!;
-  const apply = dialog.querySelector<HTMLButtonElement>("[data-apply]")!;
-  const reset = dialog.querySelector<HTMLButtonElement>("[data-reset]")!;
-  let pictures: AppAudioBackground[] = [];
-  let defaultId = "";
-  let selected = current;
-  let selectionId = current.id;
-  function render() {
-    preview.src = selected.image_url;
-    preview.alt = selected.name;
-    grid.replaceChildren(...pictures.filter((picture) => picture.category === group.value).map((picture) => {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.setAttribute("aria-pressed", String(selected.id === picture.id));
-      const thumbnail = document.createElement("img");
-      thumbnail.src = picture.thumbnail_url;
-      thumbnail.alt = "";
-      thumbnail.loading = "lazy";
-      button.append(thumbnail, picture.name);
-      button.onclick = () => {
-        selected = picture;
-        selectionId = picture.id;
-        render();
-      };
-      return button;
-    }));
-  }
-  async function run(action: () => Promise<void>) {
-    input.disabled = apply.disabled = reset.disabled = true;
-    status.textContent = "";
-    try { await action(); }
-    catch (error: unknown) { status.textContent = error instanceof Error ? error.message : "背景圖操作未完成。"; }
-    finally {
-      input.disabled = apply.disabled = false;
-      reset.disabled = !defaultId;
-    }
-  }
-  group.value = current.category;
-  group.onchange = render;
-  dialog.querySelector<HTMLButtonElement>("[data-close]")!.onclick = () => closeDialogById("#audioBackgroundDialog");
-  reset.onclick = () => {
-    const fallback = pictures.find((picture) => picture.id === defaultId);
-    if (!fallback) return;
-    selected = fallback;
-    selectionId = "";
-    group.value = fallback.category;
-    render();
-  };
-  apply.onclick = () => { void run(async () => {
-    const reply = await request<{ background: AppAudioBackground }>(`/api/videos/${encodeURIComponent(video.id)}/audio-background`,
-      { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: selectionId }) });
-    if (state.video?.id === video.id && state.video.playback) {
-      state.video.playback.background = { ...reply.background, name: selected.name };
-      showAudioBackground(state.video);
-    }
-    closeDialogById("#audioBackgroundDialog");
-  }); };
-  input.onchange = () => {
-    const file = input.files?.[0];
-    input.value = "";
-    if (!file) return;
-    void run(async () => {
-      const { background } = await request<{ background: AppAudioBackground }>(
-        `/api/audio-backgrounds?filename=${encodeURIComponent(file.name)}`, { method: "POST", body: file });
-      pictures.unshift(background);
-      selected = background;
-      selectionId = background.id;
-      group.value = "personal";
-      render();
-      status.textContent = "圖片已存到個人圖庫";
-    });
-  };
-  render();
-  await run(async () => {
-    const data = await request<{ presets: AppAudioBackground[]; personal: AppAudioBackground[]; default_id: string }>("/api/audio-backgrounds");
-    pictures = [...data.presets, ...data.personal];
-    defaultId = data.default_id;
-    selected = pictures.find((picture) => picture.id === current.id) ?? current;
-    render();
+  const picker = { videoId: video.id, imageUrl: background.image_url, controller: new AbortController() };
+  audioBackgroundPicker = picker;
+  const moduleUrl = "/static/vue/assets/audio-picker.js";
+  void import(moduleUrl).then(({ mountAudioBackgroundPicker }) => mountAudioBackgroundPicker(
+    host, video.id, background, picker.controller.signal, (applied: AppAudioBackground) => {
+      if (state.video?.id !== video.id || !state.video.playback) return;
+      picker.imageUrl = applied.image_url;
+      artwork.src = applied.image_url;
+      state.video.playback.background = applied;
+    },
+  )).catch(() => {
+    if (audioBackgroundPicker !== picker) return;
+    audioBackgroundPicker = null;
+    notify("背景圖選擇器無法載入，請重新整理後再試。");
   });
 }
 
@@ -2589,6 +2516,7 @@ async function openVideo(videoId: string, allowAutomaticOpen?: () => boolean) {
     player.hidden = false;
     $<HTMLDivElement>("#playerPlaceholder").hidden = true;
   } else {
+    showAudioBackground(null);
     playbackProgress.setTarget(null);
     watchActivity.setSource(null);
     clearVideoPlayback();

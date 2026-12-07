@@ -10,6 +10,7 @@ final class VideoModel {
     let videoID: String
     var title: String
     private(set) var detail: VideoDetail?
+    var audioBackground: AudioBackground?
     private(set) var job: Job?
     private(set) var chapters: ChapterInfo?
     private(set) var chat: [ChatMessage] = []
@@ -84,6 +85,7 @@ final class VideoModel {
 
     private func apply(_ loaded: VideoDetail, app: AppModel) {
         detail = loaded
+        audioBackground = loaded.playback?.background
         title = loaded.displayTitle
         syncCaptions()
         if playbackVisitOpen && loaded.hasMedia && !playerLoaded && playerLoadTask == nil {

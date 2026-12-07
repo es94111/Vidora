@@ -39,7 +39,7 @@ type AudioInfo struct {
 	Direct     bool
 }
 
-// ValidateAudio verifies the container and decodes its first audio packets
+// ValidateAudio verifies the container and decodes its audio track
 // before the upload can replace the stored source.
 func ValidateAudio(ctx context.Context, path, filename string) (AudioInfo, error) {
 	output, err := probePlaybackSource(ctx, path)
@@ -73,10 +73,8 @@ func ValidateAudio(ctx context.Context, path, filename string) (AudioInfo, error
 		return AudioInfo{}, errors.New("audio container does not match extension")
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, playbackProbeTimeout)
-	defer cancel()
 	command := exec.CommandContext(ctx, "ffmpeg", "-v", "error", "-xerror", "-nostdin",
-		"-protocol_whitelist", "file,pipe", "-i", path, "-map", "0:a:0", "-t", "0.25",
+		"-protocol_whitelist", "file,pipe", "-i", path, "-map", "0:a:0", "-abort_on", "empty_output",
 		"-f", "null", "-")
 	if err := command.Run(); err != nil {
 		return AudioInfo{}, err

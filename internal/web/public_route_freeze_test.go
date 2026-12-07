@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/es94111/vidora/internal/share"
 	"github.com/es94111/vidora/internal/transport"
 )
 
@@ -115,6 +116,27 @@ func TestUnknownAPIPathsAreNotFound(t *testing.T) {
 		recorder := request(t, server, http.MethodGet, target)
 		if recorder.Code != http.StatusNotFound {
 			t.Errorf("%s must be 404, got %d", target, recorder.Code)
+		}
+	}
+}
+
+func TestAudioBackgroundRouteAuthorization(t *testing.T) {
+	fixture := newShareServer(t)
+	videoID := fixture.seedVideo()
+	video, err := fixture.store.GetVideo(t.Context(), videoID, nil)
+	if err != nil || video == nil {
+		t.Fatalf("read seeded media: %v", err)
+	}
+	solo := fixture.shareLink(share.VideoScope(videoID), map[string]any{})
+	folder := fixture.shareLink(share.FolderScope(textOf(video["folder_id"])), map[string]any{"video_ids": []any{videoID}})
+	for _, target := range []string{
+		"/api/audio-backgrounds", "/api/audio-backgrounds/private/image",
+		"/s/" + solo + "/background", "/s/" + folder + "/videos/" + videoID + "/background",
+	} {
+		for _, method := range []string{http.MethodGet, http.MethodHead} {
+			if response := fixture.do(method, target, "", nil); response.Code != http.StatusUnauthorized {
+				t.Errorf("%s %s without authorization = %d, want 401", method, target, response.Code)
+			}
 		}
 	}
 }

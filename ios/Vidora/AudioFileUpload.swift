@@ -20,13 +20,22 @@ private struct AudioUploadEnvelope: Decodable, Sendable {
     let upload: Upload
 }
 
+struct AudioUploadCheckpoint: Sendable {
+    let videoID: String
+    var uploadID: String?
+
+    var uploadPath: String? {
+        uploadID.map { "/api/videos/\(videoID)/uploads/\($0)" }
+    }
+}
+
 extension APIClient {
     @MainActor
     func uploadAudioFile(
         _ file: URL,
         folderID: String?,
-        draftID: String?,
-        progress: @MainActor (String, Double) -> Void
+        checkpoint: AudioUploadCheckpoint?,
+        progress: @MainActor (AudioUploadCheckpoint, Double) -> Void
     ) async throws -> VideoRoute {
         let scoped = file.startAccessingSecurityScopedResource()
         defer { if scoped { file.stopAccessingSecurityScopedResource() } }
@@ -37,26 +46,46 @@ extension APIClient {
         let handle = try FileHandle(forReadingFrom: file)
         defer { try? handle.close() }
 
-        let id: String
-        if let draftID {
-            id = draftID
+        var current: AudioUploadCheckpoint
+        if let checkpoint {
+            current = checkpoint
         } else {
             let created: VideoDetailResponse = try await send("POST", "/api/videos",
                 body: AudioDraft(title: title, folderId: folderID))
-            id = created.video.id
+            current = AudioUploadCheckpoint(videoID: created.video.id)
         }
-        progress(id, 0)
+        let id = current.videoID
+        progress(current, 0)
         let base = "/api/videos/\(id)/uploads"
-        let started: AudioUploadEnvelope = try await send("POST", base,
-            body: AudioUploadRequest(filename: filename, contentType: "application/octet-stream", size: size))
-        let path = "\(base)/\(started.upload.uploadId)"
-        let chunk = max(1, min(started.upload.chunkSize ?? 4 * 1024 * 1024, 8 * 1024 * 1024))
-        var offset = started.upload.offset
-        var retries = 0
         do {
+            var existing: AudioUploadEnvelope?
+            if let path = current.uploadPath {
+                do {
+                    existing = try await get(path)
+                } catch let error as APIError where error.kind == .notFound {
+                    // A completed request may have lost its response. Confirm
+                    // the audio before creating a replacement upload session.
+                    let verified = try await video(id)
+                    if verified.hasMedia, verified.playback?.background != nil {
+                        return VideoRoute(id: id, title: verified.displayTitle)
+                    }
+                }
+            }
+            let started: AudioUploadEnvelope
+            if let existing {
+                started = existing
+            } else {
+                started = try await send("POST", base,
+                    body: AudioUploadRequest(filename: filename, contentType: "application/octet-stream", size: size))
+            }
+            current.uploadID = started.upload.uploadId
+            guard let path = current.uploadPath, (0...size).contains(started.upload.offset) else { throw APIError.decoding }
+            let chunk = max(1, min(started.upload.chunkSize ?? 4 * 1024 * 1024, 8 * 1024 * 1024))
+            var offset = started.upload.offset
+            var retries = 0
+            progress(current, Double(offset) / Double(size))
             while offset < size {
                 try Task.checkCancellation()
-                guard offset >= 0 else { throw APIError.decoding }
                 try handle.seek(toOffset: UInt64(offset))
                 let length = Int(min(Int64(chunk), size - offset))
                 guard let bytes = try handle.read(upToCount: length), bytes.count == length else {
@@ -70,29 +99,36 @@ extension APIClient {
                     offset = result.upload.offset
                     retries = 0
                 } catch let error as APIError {
-                    guard case .network = error, retries < 3 else { throw error }
+                    guard [.network, .conflict].contains(error.kind), retries < 3 else { throw error }
                     retries += 1
                     try await Task.sleep(for: .milliseconds(350 * retries))
-                    let current: AudioUploadEnvelope = try await get(path)
-                    offset = current.upload.offset
+                    let status: AudioUploadEnvelope = try await get(path)
+                    guard (0...size).contains(status.upload.offset) else { throw APIError.decoding }
+                    offset = status.upload.offset
                 }
-                progress(id, Double(offset) / Double(size))
+                progress(current, Double(offset) / Double(size))
             }
-            guard offset == size else { throw APIError.decoding }
+            try Task.checkCancellation()
             let completed: VideoDetailResponse
             do {
-                completed = try await send("POST", path + "/complete", body: nil as EmptyBody?, timeout: 60)
+                completed = try await send("POST", path + "/complete", body: nil as EmptyBody?, timeout: 300)
             } catch let error as APIError {
                 guard case .network = error, let verified = try? await video(id),
                       verified.hasMedia, verified.playback?.background != nil else { throw error }
                 return VideoRoute(id: id, title: verified.displayTitle)
             }
             return VideoRoute(id: id, title: completed.video.displayTitle)
-        } catch {
-            Task.detached {
-                let _: EmptyResponse? = try? await self.send("DELETE", path, body: nil as EmptyBody?)
-            }
-            throw error
+        } catch is CancellationError {
+            let canceled = current
+            Task.detached { await self.cancelAudioUpload(canceled) }
+            current.uploadID = nil
+            progress(current, 0)
+            throw CancellationError()
         }
+    }
+
+    func cancelAudioUpload(_ checkpoint: AudioUploadCheckpoint) async {
+        guard let path = checkpoint.uploadPath else { return }
+        let _: EmptyResponse? = try? await send("DELETE", path, body: nil as EmptyBody?)
     }
 }
