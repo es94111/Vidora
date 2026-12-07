@@ -22,19 +22,6 @@ const readingStorageTimeout = 15 * time.Second
 
 var errSavedSpeechDamaged = errors.New("saved speech object does not match its receipt")
 
-// The receipt contains only metering and integrity metadata. Write it before
-// the immutable MP3 so a new worker can discover both after a failed commit.
-type readingSpeechReceipt struct {
-	Size        int64
-	SHA256      string
-	FailureCode string
-	ElapsedMS   int64
-	Estimated   int64
-	Reported    *int64
-	HTTPStatus  int
-	ProviderID  string
-}
-
 func speechChecksum(data []byte) string {
 	digest := sha256.Sum256(data)
 	return hex.EncodeToString(digest[:])
@@ -107,7 +94,7 @@ func (s *Server) generateReadingSpeechPart(ctx context.Context, g *store.Reading
 		failure = readingvoice.SavedFailure(readingvoice.CodeInvalidAudio)
 	}
 	var validationErr error
-	receipt := readingSpeechReceipt{ElapsedMS: time.Since(started).Milliseconds(), Estimated: int64(utf8.RuneCountInString(spoken))}
+	receipt := readingvoice.SavedReceipt{ElapsedMS: time.Since(started).Milliseconds(), Estimated: int64(utf8.RuneCountInString(spoken))}
 	if failure == nil {
 		receipt.Reported, receipt.HTTPStatus, receipt.ProviderID = result.ReportedChars, result.UpstreamStatus, result.ProviderRequestID
 		// The saved identity must reflect the actual synthesis.
@@ -131,6 +118,7 @@ func (s *Server) generateReadingSpeechPart(ctx context.Context, g *store.Reading
 			}
 		}
 	}
+	// Write the receipt first so recovery can discover both objects after a failed commit.
 	encoded, err := json.Marshal(receipt)
 	if err == nil {
 		err = s.writeSpeechObject(ctx, work.StagingKey+".json", "application/json", encoded)
@@ -160,7 +148,7 @@ func (s *Server) recoverReadingSpeechPart(ctx context.Context, g *store.ReadingS
 	if errors.Is(err, os.ErrNotExist) {
 		// No receipt after the previous worker's bounded lease. We cannot
 		// know whether the provider accepted the request.
-		receipt := readingSpeechReceipt{FailureCode: readingvoice.CodeTimeout}
+		receipt := readingvoice.SavedReceipt{FailureCode: readingvoice.CodeTimeout}
 		record := s.recordReadingReceipt(g, work, receipt)
 		_ = s.store.FailReadingSpeechPart(ctx, work, store.ReadingSpeechProblem{Code: receipt.FailureCode, EventID: record, NeedsNewAttempt: true})
 		return record, readingvoice.SavedFailure(receipt.FailureCode)
@@ -189,14 +177,14 @@ func (s *Server) recoverReadingSpeechPart(ctx context.Context, g *store.ReadingS
 	return recordID, s.publishReadingReceipt(ctx, g, work, receipt)
 }
 
-func (s *Server) failReadingReceipt(ctx context.Context, work *store.ReadingSpeechWork, receipt readingSpeechReceipt, recordID string) error {
+func (s *Server) failReadingReceipt(ctx context.Context, work *store.ReadingSpeechWork, receipt readingvoice.SavedReceipt, recordID string) error {
 	return s.store.FailReadingSpeechPart(ctx, work, store.ReadingSpeechProblem{Code: receipt.FailureCode,
 		EventID: recordID, UpstreamStatus: receipt.HTTPStatus, NeedsNewAttempt: true})
 }
 
-func (s *Server) readReadingReceipt(ctx context.Context, key string) (readingSpeechReceipt, error) {
-	var receipt readingSpeechReceipt
-	data, err := s.readSpeechObject(ctx, key+".json", 4096)
+func (s *Server) readReadingReceipt(ctx context.Context, key string) (readingvoice.SavedReceipt, error) {
+	var receipt readingvoice.SavedReceipt
+	data, err := s.readSpeechObject(ctx, key+".json", readingvoice.MaxSavedReceiptBytes)
 	if err != nil {
 		return receipt, err
 	}
@@ -206,7 +194,7 @@ func (s *Server) readReadingReceipt(ctx context.Context, key string) (readingSpe
 	return receipt, nil
 }
 
-func (s *Server) recordReadingReceipt(g *store.ReadingSpeechGeneration, work *store.ReadingSpeechWork, receipt readingSpeechReceipt) string {
+func (s *Server) recordReadingReceipt(g *store.ReadingSpeechGeneration, work *store.ReadingSpeechWork, receipt readingvoice.SavedReceipt) string {
 	event := readingGenerationEvent(g, work)
 	event.Kind, event.ServiceID, event.ErrorSource = "tts", "reading-tts-"+g.Provider, "reading-tts"
 	event.ServiceName = "朗讀 TTS / " + readingvoice.DisplayName(g.Provider)
@@ -251,7 +239,7 @@ func (s *Server) trackSavedSpeechEvent(event usage.TrackEvent) string {
 }
 
 func (s *Server) publishReadingReceipt(ctx context.Context, g *store.ReadingSpeechGeneration,
-	work *store.ReadingSpeechWork, receipt readingSpeechReceipt) error {
+	work *store.ReadingSpeechWork, receipt readingvoice.SavedReceipt) error {
 	revision, _, err := s.readSpeechDocument(ctx, g.ReadingSpeechDocument)
 	if err == nil && revision != g.Revision {
 		_ = s.store.StaleReadingSpeech(ctx, g.ID)
@@ -331,7 +319,7 @@ func (s *Server) reconcileReadingReceipts(ctx context.Context) {
 			}
 			// After the entire attempt window a missing receipt only tells
 			// us the cost is unknown. It cannot justify another TTS call.
-			receipt = readingSpeechReceipt{FailureCode: readingvoice.CodeTimeout}
+			receipt = readingvoice.SavedReceipt{FailureCode: readingvoice.CodeTimeout}
 		} else if err != nil {
 			s.logReadingSpeechError(ctx, err)
 			continue

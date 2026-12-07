@@ -1,0 +1,20 @@
+# MUST-5 僅允許備份工作建置使用的來源檔案。
+**
+!go.mod
+!go.sum
+!cmd/
+!cmd/vidora-restic/
+!cmd/vidora-restic/*.go
+!internal/
+!internal/**
+**/.git
+**/.env*
+**/*.env
+**/.aws
+**/.ssh
+**/*.pem
+**/*.key
+**/*.log
+**/*.test
+**/test-results
+**/playwright-report

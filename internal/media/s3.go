@@ -331,10 +331,16 @@ func (s *S3Storage) do(request *http.Request) (*http.Response, error) {
 		}
 		body, _ := io.ReadAll(io.LimitReader(response.Body, 4096))
 		response.Body.Close()
-		return nil, s3StatusError(request.Method, response.StatusCode, body)
+		err := s3StatusError(request.Method, response.StatusCode, body)
+		if response.StatusCode == http.StatusNotFound {
+			return nil, s3NotFound{err}
+		}
+		return nil, err
 	}
 	return response, nil
 }
+
+type s3NotFound struct{ error }
 
 // s3StatusError renders one failed S3 response. S3 answers errors with an
 // XML document carrying a stable Code and a human-readable Message; both
