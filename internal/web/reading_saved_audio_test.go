@@ -385,3 +385,63 @@ func TestSavedReadingSpeechPrivateS3RepairAndOrphanCleanup(t *testing.T) {
 		t.Fatalf("retired part remains readable: %v", err)
 	}
 }
+
+func TestLegacySavedReadingWaitsForAlreadyClaimedPart(t *testing.T) {
+	f := makeSavedSpeechFixture(t, savedLocalStorage(t))
+	id := textOf(f.start("background-owned", "reuse", "", false, 202)["id"])
+	ctx := context.Background()
+	work, err := f.server.store.ClaimReadingSpeechPart(ctx, id, 0)
+	if err != nil || work == nil {
+		t.Fatalf("claim: %v %v", work, err)
+	}
+	g := f.version(id)
+	started, release := make(chan struct{}), make(chan struct{})
+	f.provider.onCall = func(_ int32) error {
+		close(started)
+		<-release
+		return nil
+	}
+	background := make(chan error, 1)
+	go func() {
+		_, err := f.server.generateReadingSpeechPart(ctx, g, work, "spoken text")
+		background <- err
+	}()
+	<-started
+	reply := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		reply <- adminRequest(t, f.server, http.MethodPost, strings.TrimSuffix(f.base, "/generations"), f.cookie,
+			"application/json", map[string]any{"kind": "transcript_original", "provider": "openai", "revision": f.revision, "part": 0})
+	}()
+	select {
+	case early := <-reply:
+		close(release)
+		<-background
+		t.Fatalf("legacy request returned %d before the shared lease settled", early.Code)
+	case <-time.After(100 * time.Millisecond):
+		close(release)
+	}
+	if err := <-background; err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case response := <-reply:
+		if response.Code != http.StatusOK || response.Header().Get("Content-Type") != "audio/mpeg" || f.provider.calls.Load() != 1 {
+			t.Fatalf("leased part = %d %s, calls %d", response.Code, response.Body, f.provider.calls.Load())
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("waiting HTTP request did not receive the committed MP3")
+	}
+}
+
+func TestAdminCanClearSavedReadingSpeechWithJSONContentType(t *testing.T) {
+	f := makeSavedSpeechFixture(t, savedLocalStorage(t))
+	id := f.complete()
+	path := "/api/admin/users/" + f.owner + "/reading-speech"
+	if resp := adminRequest(t, f.server, http.MethodDelete, path, f.cookie, "", nil); resp.Code != http.StatusUnsupportedMediaType {
+		t.Fatalf("admin clear without a type = %d", resp.Code)
+	}
+	if resp := adminRequest(t, f.server, http.MethodDelete, path, f.cookie, "application/json", nil); resp.Code != http.StatusOK || !strings.Contains(resp.Body.String(), "cleared") {
+		t.Fatalf("admin clear = %d %s", resp.Code, resp.Body.String())
+	}
+	f.request(http.MethodGet, f.base+"/"+id+"/parts/0", nil, 404)
+}

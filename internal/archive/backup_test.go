@@ -520,6 +520,30 @@ func TestRestoreIncludesPrivateReadingSpeech(t *testing.T) {
 	if err := service.Store.FinishReadingSpeechPart(ctx, g, part, int64(len(audio)), hex.EncodeToString(digest[:])); err != nil {
 		t.Fatal(err)
 	}
+	staged, err := service.Store.StartReadingSpeech(ctx, store.StartReadingSpeech{
+		Document:  store.ReadingSpeechDocument{Owner: "owner", VideoID: video["id"].(string), Kind: "summary_zh"},
+		RequestID: "archive-staging", Total: 1, Part: -1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	attempt, err := service.Store.ClaimReadingSpeechPart(ctx, staged.ID, 0)
+	if err != nil || attempt == nil {
+		t.Fatalf("claim staging: %v %v", attempt, err)
+	}
+	if err := service.Store.MarkReadingSpeechDispatched(ctx, attempt); err != nil {
+		t.Fatal(err)
+	}
+	stagedPath := filepath.Join(service.Config.DataDir, "media", attempt.StagingKey)
+	if err := os.MkdirAll(filepath.Dir(stagedPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for path, bytes := range map[string][]byte{stagedPath: audio, stagedPath + ".json": []byte("{\"Reported\":44}")} {
+		if err := os.WriteFile(path, bytes, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
 	path := buildBackup(t, service)
 	if err := os.WriteFile(disk, []byte("different media"), 0o600); err != nil {
 		t.Fatal(err)
@@ -531,6 +555,13 @@ func TestRestoreIncludesPrivateReadingSpeech(t *testing.T) {
 	if err != nil || !bytes.Equal(restored, audio) {
 		t.Fatalf("restored private audio = %q, %v", restored, err)
 	}
+	for path, expected := range map[string][]byte{stagedPath: audio, stagedPath + ".json": []byte("{\"Reported\":44}")} {
+		data, err := os.ReadFile(path)
+		if err != nil || !bytes.Equal(data, expected) {
+			t.Fatalf("private staging %s = %q, %v", filepath.Base(path), data, err)
+		}
+	}
+
 	_, refs, err := CheckDB(ctx, service.Config.DatabasePath(), service.Key, nil)
 	if err != nil || !slices.Contains(refs, part.StagingKey) {
 		t.Fatalf("restored DB does not reference private audio: %v, %v", refs, err)

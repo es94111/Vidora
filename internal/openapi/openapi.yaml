@@ -1874,7 +1874,7 @@ paths:
     delete:
       operationId: adminClearUserReadingSpeech
       summary: 清除指定帳號的朗讀音檔
-      description: 依使用者管理權限收回離場帳號的朗讀版本，並排入私有物件清理。
+      description: 依使用者管理權限收回離場帳號的朗讀版本，並排入私有物件清理。空請求仍須帶 application/json 的 Content-Type。
       tags: [admin]
       x-vidora-auth-level: admin
       parameters:
@@ -4737,6 +4737,13 @@ paths:
                 request_id: { $ref: "#/components/schemas/SavedReadingRequestID" }
                 confirmed: { type: boolean }
                 expected_generation_id: { type: string }
+              if:
+                properties:
+                  mode: { const: regenerate }
+              then:
+                required: [confirmed]
+                properties:
+                  confirmed: { const: true }
       responses:
         "200":
           { $ref: "#/components/responses/SavedReadingVersion" }
@@ -4853,6 +4860,15 @@ paths:
         "200":
           description: 已授權的回應標頭
           headers:
+            Content-Length:
+              description: 所要求的音訊位元組數。
+              schema: { type: integer, minimum: 0 }
+            X-Reading-Speech-Parts:
+              description: 此版本總段數。
+              schema: { type: integer, minimum: 1 }
+            X-Reading-Voice-Id:
+              description: ElevenLabs 實際使用的音色 ID。
+              schema: { $ref: "#/components/schemas/ReadingVoiceID" }
             Accept-Ranges:
               description: 支援位元組範圍。
               schema: { type: string, const: bytes }
@@ -4862,6 +4878,15 @@ paths:
         "206":
           description: 指定範圍的回應標頭
           headers:
+            Content-Length:
+              description: 所要求的音訊位元組數。
+              schema: { type: integer, minimum: 0 }
+            X-Reading-Speech-Parts:
+              description: 此版本總段數。
+              schema: { type: integer, minimum: 1 }
+            X-Reading-Voice-Id:
+              description: ElevenLabs 實際使用的音色 ID。
+              schema: { $ref: "#/components/schemas/ReadingVoiceID" }
             Accept-Ranges:
               description: 支援位元組範圍。
               schema: { type: string, const: bytes }
@@ -7125,6 +7150,9 @@ components:
     SavedReadingAudioPart:
       description: 授權的私有 MP3 分段。
       headers:
+        Content-Length:
+          description: 所要求的音訊位元組數。
+          schema: { type: integer, minimum: 0 }
         Accept-Ranges:
           description: 支援位元組範圍。
           schema: { type: string, const: bytes }

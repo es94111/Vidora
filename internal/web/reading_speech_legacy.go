@@ -1,9 +1,11 @@
 package web
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/es94111/vidora/internal/admin"
 	"github.com/es94111/vidora/internal/readingvoice"
@@ -80,6 +82,21 @@ func (s *Server) serveLegacySavedSpeech(w http.ResponseWriter, r *http.Request,
 			return
 		}
 	}
+	if part.State == "working" {
+		part, err = s.waitForLegacySpeechPart(ctx, g.ID, index)
+		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			if errors.Is(err, context.DeadlineExceeded) {
+				s.writeReadingSynthesisFailure(w, provider, readingvoice.SavedFailure(readingvoice.CodeServiceBusy), "")
+			} else {
+				s.savedSpeechAPIError(w, err)
+			}
+			return
+		}
+	}
+
 	switch part.State {
 	case "ready":
 		audio, err := s.savedSpeechBytes(ctx, g, part)
@@ -109,6 +126,26 @@ func (s *Server) serveLegacySavedSpeech(w http.ResponseWriter, r *http.Request,
 		s.writeReadingSynthesisFailure(w, provider, failure, part.EventID)
 	default:
 		s.writeReadingSynthesisFailure(w, provider, readingvoice.SavedFailure(readingvoice.CodeServiceBusy), "")
+	}
+}
+
+// A background worker or another Vidora instance can already hold this
+// part's lease. Wait for its MP3 within the legacy client's request deadline.
+func (s *Server) waitForLegacySpeechPart(parent context.Context, generationID string, part int) (store.ReadingSpeechPart, error) {
+	ctx, cancel := context.WithTimeout(parent, 64*time.Second)
+	defer cancel()
+	tick := time.NewTicker(200 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		current, err := s.store.ReadingSpeechPart(ctx, generationID, part)
+		if err != nil || current.State != "working" {
+			return current, err
+		}
+		select {
+		case <-ctx.Done():
+			return current, ctx.Err()
+		case <-tick.C:
+		}
 	}
 }
 

@@ -48,7 +48,6 @@ const (
 )
 
 var (
-	adminSpeechClearPattern    = regexp.MustCompile(`^users/([^/]+)/reading-speech$`)
 	adminUserPattern           = regexp.MustCompile(`^users/([^/]+)$`)
 	adminUserSessionsPattern   = regexp.MustCompile(`^users/([^/]+)/revoke-sessions$`)
 	adminServicePattern        = regexp.MustCompile(`^services/([^/]+)$`)
@@ -751,8 +750,8 @@ func (s *Server) adminWrite(ctx context.Context, method, suffix string,
 	if match := adminJobActionPattern.FindStringSubmatch(suffix); match != nil && method == http.MethodPost {
 		return s.adminJobAction(ctx, match[1], match[2], actor)
 	}
-	if match := adminSpeechClearPattern.FindStringSubmatch(suffix); match != nil && method == http.MethodDelete {
-		email := strings.ToLower(strings.TrimSpace(match[1]))
+	if target, ok := access.ReadingSpeechClearAccount(suffix); ok && method == http.MethodDelete {
+		email := strings.ToLower(strings.TrimSpace(target))
 		if access.Role(actor) == "operator" && access.Role(email) != "" {
 			return 0, nil, admin.New(http.StatusForbidden, "營運角色只能管理一般使用者。")
 		}
