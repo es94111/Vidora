@@ -29,7 +29,27 @@ export async function loadReadingVoices(videoId: string, provider: CloudReadingV
       "id" in voice && typeof voice.id === "string" && voice.id &&
       "name" in voice && typeof voice.name === "string" && voice.name));
   const notice = "notice" in data && typeof data.notice === "string" ? data.notice : "";
-  return { voices, notice };
+  const defaultVoiceId = "default_voice_id" in data && typeof data.default_voice_id === "string"
+    ? data.default_voice_id
+    : "";
+  return { voices, notice, defaultVoiceId };
+}
+
+export const READING_VOICE_SETTINGS_CHANGED = "vidora-reading-voice-settings-changed";
+export const ELEVENLABS_VOICE_LOAD_ERROR = "無法載入音色，請重新選擇朗讀服務後再試。";
+
+export function elevenLabsDefaultLabel(voices: CloudVoiceOption[], defaultVoiceId: string): string {
+  const name = voices.find(({ id }) => id === defaultVoiceId)?.name;
+  return name ? `預設音色（${name}）` : "選擇音色";
+}
+
+export async function readingResponseError(response: Response, fallback: string): Promise<string> {
+  const data: unknown = await response.json().catch(() => null);
+  if (!data || typeof data !== "object") return fallback;
+  const message = "error" in data && typeof data.error === "string" ? data.error : fallback;
+  const nextStep = "next_step" in data && typeof data.next_step === "string" ? data.next_step : "";
+  const eventId = "event_id" in data && typeof data.event_id === "string" ? data.event_id : "";
+  return message + (nextStep ? ` ${nextStep}` : "") + (eventId ? `（事件編號 ${eventId}）` : "");
 }
 
 export const READING_VOICE_LOAD_ERROR = "無法載入音色清單，可先使用預設音色。";
@@ -255,16 +275,7 @@ export function createReadingAudio(onStatus: (status: CloudReadingStatus) => voi
         signal: controller.signal,
       });
       if (!response.ok) {
-        const data: unknown = await response.json().catch(() => null);
-        let message = data && typeof data === "object" && "error" in data && typeof data.error === "string"
-          ? data.error
-          : "語音生成失敗，請稍後再試。";
-        // The server recorded this attempt; its event code lets an
-        // administrator find the exact row.
-        const eventId = data && typeof data === "object" && "event_id" in data && typeof data.event_id === "string"
-          ? data.event_id
-          : "";
-        if (eventId) message = `${message}（事件編號 ${eventId}）`;
+        const message = await readingResponseError(response, "語音生成失敗，請稍後再試。");
         if (playback !== active) return;
         if (response.status === 429 || response.status >= 500) {
           const seconds = Number(response.headers.get("Retry-After"));

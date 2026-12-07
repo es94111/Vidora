@@ -86,6 +86,7 @@ const ReportProblemDialog = loadDialogOnDemand(() => import("../feedback/ReportP
 const TranslationPreviewDialog = loadDialogOnDemand(() => import("../captions/TranslationPreviewDialog.vue"));
 const ShareManagerDialog = loadDialogOnDemand(() => import("../sharing/ShareManagerDialog.vue"));
 const RenameVideoDialog = loadDialogOnDemand(() => import("./RenameVideoDialog.vue"));
+const ReadingVoiceSettingsDialog = loadDialogOnDemand(() => import("../reading/ReadingVoiceSettingsDialog.vue"));
 const WorkspaceAppearanceDialog = loadDialogOnDemand(() => import("./WorkspaceAppearanceDialog.vue"));
 const WorkspaceShortcutsDialog = loadDialogOnDemand(() => import("./WorkspaceShortcutsDialog.vue"));
 const VideoDownloadOptions = loadOnDemand(() => import("../jobs/VideoDownloadOptions.vue"));
@@ -498,6 +499,7 @@ const renameTarget = ref<{ id: string; title: string } | null>(null);
 const tagsTargetId = ref("");
 const tagsDialogOpen = ref(false);
 const appearanceOpen = ref(false);
+const readingVoiceSettingsOpen = ref(false);
 const shortcutsOpen = ref(false);
 
 function openRenameDialog(): void {
@@ -823,6 +825,7 @@ const audioExportMounted = mountOnFirstUse(() => audioExportOpen.value);
 const reportProblemMounted = mountOnFirstUse(() => reportProblemOpen.value);
 const renameDialogMounted = mountOnFirstUse(() => renameTarget.value !== null);
 const shareManagerMounted = mountOnFirstUse(() => shareTarget.value !== null);
+const readingVoiceSettingsMounted = mountOnFirstUse(() => readingVoiceSettingsOpen.value);
 const appearanceMounted = mountOnFirstUse(() => appearanceOpen.value);
 const shortcutsMounted = mountOnFirstUse(() => shortcutsOpen.value);
 const uploadDialogMounted = mountOnFirstUse(() => addVideoOpen.value);
@@ -947,6 +950,7 @@ async function logout(): Promise<void> {
             <span id="sessionEmail" class="session-email">{{ sessionEmail }}</span>
           </span>
           <nav class="session-actions" aria-label="帳號選項">
+            <button v-if="session.isAuthenticated" id="readingVoiceSettingsButton" class="session-action" type="button" @click="readingVoiceSettingsOpen = true">設定</button>
             <AccountSecurityPanel :after-logout="props.afterLogout" :has-workspace-draft="store.guardActive" />
             <AskPromptReviewEntry v-if="sessionVisible && libraryLoaded" />
             <a class="session-action" href="/history" title="查看觀看紀錄">
@@ -1318,6 +1322,11 @@ async function logout(): Promise<void> {
       mode="video"
       :target="shareTarget"
       @close="shareTarget = null"
+    />
+    <ReadingVoiceSettingsDialog
+      v-if="readingVoiceSettingsMounted"
+      :open="readingVoiceSettingsOpen && session.isAuthenticated"
+      @request-close="readingVoiceSettingsOpen = false"
     />
     <WorkspaceAppearanceDialog v-if="appearanceMounted" :open="appearanceOpen" @request-close="appearanceOpen = false" />
     <WorkspaceShortcutsDialog v-if="shortcutsMounted" :open="shortcutsOpen" @request-close="shortcutsOpen = false" />

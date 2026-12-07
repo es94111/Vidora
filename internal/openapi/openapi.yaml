@@ -4570,7 +4570,7 @@ paths:
       x-vidora-auth-level: session
       parameters:
         - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
-        - { name: provider, in: query, required: true, schema: { type: string, enum: [openai, elevenlabs] }, description: 已啟用的語音服務。 }
+        - { name: provider, in: query, required: true, schema: { type: string, enum: [openai, elevenlabs, gemini] }, description: 已啟用的語音服務。 }
       responses:
         "200":
           description: 可用音色與通知
@@ -4588,7 +4588,8 @@ paths:
                       properties:
                         id: { type: string, description: 朗讀要求使用的音色 ID。 }
                         name: { type: string, description: 顯示名稱。 }
-                  notice: { type: string, description: 音色清單為空或暫時無法取得時的提示。 }
+                  notice: { type: string, description: 新增或選擇音色的提示。 }
+                  default_voice_id: { type: string, description: ElevenLabs 帳號預設或伺服器備援音色的 ID。無預設時省略。 }
         "4XX":
           $ref: "#/components/responses/Error"
         default:
@@ -4611,23 +4612,27 @@ paths:
               required: [kind, provider, revision, part]
               properties:
                 kind: { type: string, description: 閱讀文件的種類。 }
-                provider: { type: string, enum: [openai, elevenlabs], description: 已啟用的語音服務。 }
-                voice: { type: string, maxLength: 80, description: 音色清單中的 ID。省略或留空使用服務預設音色。ElevenLabs 未指定預設音色時使用帳號清單中的第一個音色。 }
+                provider: { type: string, enum: [openai, elevenlabs, gemini], description: 已啟用的語音服務。 }
+                voice: { type: string, description: 明確選擇的音色 ID。ElevenLabs 先修剪空白並驗證 1 至 80 字元，省略或留空時依序使用帳號與伺服器預設。兩者皆空時要求選擇音色。 }
                 revision: { type: string, description: 閱讀文件回傳的 speech_revision。 }
                 part: { type: integer, minimum: 0, description: 從零開始的語音段落索引。 }
+                request_id: { type: string, description: 選填，用來分組同一次朗讀的各段及重試。 }
       responses:
         "200":
           description: 指定段落的語音。
           headers:
+            X-Reading-Event-Id:
+              description: 朗讀用量事件編號。
+              schema: { type: string }
             X-Reading-Speech-Parts:
               description: 這份文件的語音段落總數。
               schema: { type: integer, minimum: 1 }
           content:
             audio/mpeg: {}
         "4XX":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/ReadingSynthesisError"
         default:
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/ReadingSynthesisError"
   /api/videos/{videoId}/reading/client-events:
     post:
       operationId: reportReadingClientEvent
@@ -5476,6 +5481,115 @@ paths:
           $ref: "#/components/responses/Error"
         default:
           $ref: "#/components/responses/Error"
+  /api/user/reading-voice-presets:
+    get:
+      operationId: listReadingVoicePresets
+      summary: 讀取帳號的 ElevenLabs 音色與預設
+      description: 只讀取登入者在 Vidora 儲存的設定。
+      tags: [ai]
+      x-vidora-auth-level: session
+      responses:
+        "200": { $ref: "#/components/responses/ReadingVoicePreferences" }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      operationId: createReadingVoicePreset
+      summary: 新增 ElevenLabs 音色
+      description: 只驗證格式。每個帳號最多可儲存 30 個，音色 ID 區分大小寫。
+      tags: [ai]
+      x-vidora-auth-level: session
+      requestBody:
+        $ref: "#/components/requestBodies/ReadingVoicePreset"
+      responses:
+        "200": { $ref: "#/components/responses/ReadingVoicePreferences" }
+        "409": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/user/reading-voice-presets/{voiceId}:
+    put:
+      operationId: updateReadingVoicePreset
+      summary: 修改 ElevenLabs 音色的 ID 或名稱
+      description: 修改 ID 時一併更新指向該音色的帳號預設。
+      tags: [ai]
+      x-vidora-auth-level: session
+      parameters:
+        - name: voiceId
+          in: path
+          required: true
+          schema: { $ref: "#/components/schemas/ReadingVoiceID" }
+          description: 已儲存的音色 ID。
+      requestBody:
+        $ref: "#/components/requestBodies/ReadingVoicePreset"
+      responses:
+        "200": { $ref: "#/components/responses/ReadingVoicePreferences" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: deleteReadingVoicePreset
+      summary: 刪除 ElevenLabs 音色
+      description: 刪除目前帳號預設時，一併清除該帳號的預設。
+      tags: [ai]
+      x-vidora-auth-level: session
+      parameters:
+        - name: voiceId
+          in: path
+          required: true
+          schema: { $ref: "#/components/schemas/ReadingVoiceID" }
+          description: 已儲存的音色 ID。
+      responses:
+        "200": { $ref: "#/components/responses/ReadingVoicePreferences" }
+        "404": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/user/reading-voice-default:
+    put:
+      operationId: setDefaultReadingVoice
+      summary: 設定或清除帳號的 ElevenLabs 預設音色
+      tags: [ai]
+      x-vidora-auth-level: session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [voice_id]
+              additionalProperties: false
+              properties:
+                voice_id:
+                  description: 帳號已存的音色 ID。空字串清除帳號預設。
+                  anyOf:
+                    - { $ref: "#/components/schemas/ReadingVoiceID" }
+                    - { const: "" }
+      responses:
+        "200": { $ref: "#/components/responses/ReadingVoicePreferences" }
+        "404": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/user/reading-voice-preview:
+    post:
+      operationId: previewReadingVoice
+      summary: 試聽自己的 ElevenLabs 音色
+      description: 使用登入者已存的音色合成固定短句。試聽另記用量，音訊只在此回應中提供。
+      tags: [ai]
+      x-vidora-auth-level: session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [voice_id]
+              additionalProperties: false
+              properties:
+                voice_id: { $ref: "#/components/schemas/ReadingVoiceID" }
+      responses:
+        "200":
+          description: 試聽語音。
+          headers:
+            X-Reading-Event-Id:
+              description: 試聽用量事件編號。
+              schema: { type: string }
+          content:
+            audio/mpeg: {}
+        default: { $ref: "#/components/responses/ReadingSynthesisError" }
   /api/user/sessions:
     get:
       operationId: listUserSessions
@@ -6376,6 +6490,15 @@ paths:
           $ref: "#/components/responses/Error"
 components:
   schemas:
+    ReadingVoiceID:
+      type: string
+      pattern: "^[A-Za-z0-9_-]{1,80}$"
+      description: 區分大小寫的 ElevenLabs Voice ID。寫入時修剪前後空白。
+    ReadingVoiceLabel:
+      type: string
+      minLength: 1
+      maxLength: 80
+      description: 音色名稱。寫入時修剪前後空白。
     AskPromptOperationOK:
       type: object
       required: [ok]
@@ -6657,7 +6780,52 @@ components:
           scopes:
             openid: OpenID Connect 身分
             email: 讀取 Google 帳號電子郵件
+  requestBodies:
+    ReadingVoicePreset:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [voice_id, label]
+            additionalProperties: false
+            properties:
+              voice_id: { $ref: "#/components/schemas/ReadingVoiceID" }
+              label: { $ref: "#/components/schemas/ReadingVoiceLabel" }
   responses:
+    ReadingVoicePreferences:
+      description: 登入者已儲存的 ElevenLabs 音色與帳號預設。
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [presets, default_voice_id]
+            properties:
+              presets:
+                type: array
+                maxItems: 30
+                items:
+                  type: object
+                  required: [provider, voice_id, label, created_at, updated_at]
+                  properties:
+                    provider: { type: string, const: elevenlabs }
+                    voice_id: { $ref: "#/components/schemas/ReadingVoiceID" }
+                    label: { $ref: "#/components/schemas/ReadingVoiceLabel" }
+                    created_at: { type: string, format: date-time }
+                    updated_at: { type: string, format: date-time }
+              default_voice_id: { type: string, description: 帳號預設音色 ID。空字串表示尚未設定。 }
+    ReadingSynthesisError:
+      description: 朗讀或試聽失敗。供應商錯誤使用安全分類，事件編號可在管理後台查詢。
+      content:
+        application/json:
+          schema:
+            allOf:
+              - { $ref: "#/components/schemas/ErrorEnvelope" }
+              - type: object
+                properties:
+                  event_id: { type: string, description: 朗讀事件編號。 }
+                  error_code: { type: string, description: 穩定的錯誤分類。 }
+                  next_step: { type: string, description: 對應分類的處理提示。 }
     ReadingTTSSettings:
       description: 朗讀語音金鑰的狀態、來源與指紋
       content:

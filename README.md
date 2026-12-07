@@ -184,17 +184,15 @@ vidora-archive encrypt-storage archive /isolated/old-backup.zip /isolated/conver
 
 完整管理員可在「管理後台 → AI 設定 → 服務與金鑰 → 朗讀語音（TTS）」分別儲存 OpenAI、ElevenLabs 和 Gemini 的 API 金鑰。伺服器使用 `VIDORA_KEY_ENCRYPTION_KEY` 加密後儲存，修改會在下一次請求生效。留白會保留原金鑰。未儲存或清除後，伺服器會使用對應的 `VIDORA_OPENAI_TTS_API_KEY`、`VIDORA_ELEVENLABS_TTS_API_KEY` 或 `VIDORA_GEMINI_TTS_API_KEY` 環境變數。若透過 Docker Compose 修改環境變數，請依下方步驟重建容器。 [保留目前映像的重建步驟](#從網頁更新-docker-compose)
 
-在網頁或 iPhone 開啟「閱讀摘要與逐字稿」，先選「朗讀服務」，再從「音色」選單選擇。OpenAI 顯示目前模型可用的內建音色。ElevenLabs 顯示該金鑰可存取的音色。Gemini 顯示 Google 的預建音色。若限制 ElevenLabs 金鑰權限，請開啟 Text to Speech 和 Voices 的讀取權限。 [ElevenLabs 音色清單](https://elevenlabs.io/docs/api-reference/voices/search)
+登入 Vidora 網頁後，在側欄選「設定 → 朗讀語音」，貼上 ElevenLabs My Voices 的 Voice ID 並命名。每個帳號可保存 30 個音色，可修改名稱與 ID、試聽、刪除或選為預設。重新登入或換瀏覽器會讀取同一份帳號資料。試聽以固定短句合成，可能消耗 ElevenLabs 額度，並在後台另記用量。 [ElevenLabs My Voices](https://elevenlabs.io/docs/help-center/product/voices/my-voices/how-do-i-share-a-voice)
 
-OpenAI 預設使用 `gpt-4o-mini-tts` 和 `marin`，可用 `VIDORA_OPENAI_TTS_MODEL` 和 `VIDORA_OPENAI_TTS_VOICE` 調整。使用 `tts-1` 或 `tts-1-hd` 時，留空或指定不相容的音色會使用 `alloy`。音色只能從模型目錄中選擇，OpenAI API 不接受自訂音色。 [OpenAI 語音](https://developers.openai.com/api/docs/guides/text-to-speech)
+在網頁或 iPhone 開啟「閱讀摘要與逐字稿」，先選「朗讀服務」，再選音色。OpenAI 和 Gemini 使用內建音色。ElevenLabs 依序使用本次選定的音色、Vidora 帳號預設或伺服器備援音色。三者都未指定時，請在網頁新增或選擇音色。儲存與列出音色只讀寫 Vidora 資料庫，使用者按試聽或朗讀才送出 ElevenLabs 合成請求。管理員可用事件編號在後台查詢供應商錯誤的分類。 [ElevenLabs 合成 API](https://elevenlabs.io/docs/api-reference/text-to-speech/convert/)
 
-ElevenLabs 可用 `VIDORA_ELEVENLABS_TTS_MODEL` 調整模型，預設使用 `eleven_multilingual_v2`。`VIDORA_ELEVENLABS_TTS_VOICE_ID` 留空時，Vidora 從該帳號的音色清單選擇第一個可用音色。若指定過 George 等舊音色，可清空這個值，或換成目前帳號可用的音色 ID。 [ElevenLabs 舊音色停用說明](https://elevenlabs.io/docs/help-center/product/voices/my-voices/what-are-default-voices)
+OpenAI 預設使用 `gpt-4o-mini-tts` 和 `marin`，可用 `VIDORA_OPENAI_TTS_MODEL` 和 `VIDORA_OPENAI_TTS_VOICE` 調整。使用 `tts-1` 或 `tts-1-hd` 時，留空或指定不相容的音色會使用 `alloy`。 [OpenAI 語音](https://developers.openai.com/api/docs/guides/text-to-speech)
 
-ElevenLabs 也可以使用不在帳號清單中的音色：在閱讀視窗選 ElevenLabs 後，於「自訂音色代碼」貼上 Voice ID（例如從 Voice Library 共享到帳號的音色），Vidora 會直接以該代碼合成，不需先出現在清單中；若該代碼未與帳號共享或已停用，合成會回報音色無法使用，請改用其他音色。自訂代碼只會送給 ElevenLabs，切換朗讀服務時會自動清除。
+ElevenLabs 的 `VIDORA_ELEVENLABS_TTS_MODEL` 預設為 `eleven_multilingual_v2`。`VIDORA_ELEVENLABS_TTS_VOICE_ID` 可留空或指定全站備援音色 ID。備援 ID 格式有誤時，Vidora 仍可用格式合法的個人音色合成。API 金鑰須有 Text to Speech 權限，使用分享音色前請確認該音色可在金鑰所屬工作區使用。 [ElevenLabs 金鑰權限](https://elevenlabs.io/docs/overview/administration/workspaces/api-keys)
 
-Gemini 預設使用 `gemini-2.5-flash-preview-tts` 和 `Kore`，可用 `VIDORA_GEMINI_TTS_MODEL` 和 `VIDORA_GEMINI_TTS_VOICE` 調整；音色限 Google 預建清單（Kore、Puck、Zephyr 等）。Gemini 回傳的是原始 PCM 音訊，Vidora 會在伺服器以 ffmpeg 轉成 MP3，因此使用 Gemini 朗讀的伺服器需要安裝 ffmpeg。 [Gemini 語音生成](https://ai.google.dev/gemini-api/docs/speech-generation)
-
-使用者選擇雲端語音並按下朗讀後，伺服器才會將所選文件的文字逐段送到供應商。供應商可能按用量收費。朗讀沿用 Ask AI 的限流參數，以帳號獨立計數。網頁的瀏覽器語音與 iPhone 語音可直接使用。
+使用雲端語音朗讀時，伺服器會將文件逐段送到供應商。朗讀與試聽共用既有的每帳號限流。網頁的瀏覽器語音與 iPhone 語音可直接使用。
 
 ### AI 模型呼叫與重試限制
 

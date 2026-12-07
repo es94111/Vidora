@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"regexp"
 	"slices"
@@ -29,15 +30,16 @@ const (
 var speechTimeout = 65 * time.Second
 
 var (
-	ErrUnavailable  = errors.New("speech provider unavailable")
-	ErrBusy         = errors.New("speech provider busy")
-	ErrGeneration   = errors.New("speech generation failed")
-	ErrVoice        = errors.New("speech voice unavailable")
-	ErrCatalog      = errors.New("speech voice catalog unavailable")
-	ErrEmptyCatalog = errors.New("speech voice catalog is empty")
+	ErrUnavailable = errors.New("speech provider unavailable")
+	ErrBusy        = errors.New("speech provider busy")
+	ErrGeneration  = errors.New("speech generation failed")
+	ErrVoice       = errors.New("speech voice unavailable")
 )
 
 var elevenLabsVoiceID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,80}$`)
+
+// ValidElevenLabsVoiceID checks the shape of an already trimmed, case-sensitive ID.
+func ValidElevenLabsVoiceID(voiceID string) bool { return elevenLabsVoiceID.MatchString(voiceID) }
 
 type provider struct {
 	label        string
@@ -70,12 +72,11 @@ func DisplayName(name string) string {
 }
 
 type Client struct {
-	admin       *admin.Service
-	providers   map[string]provider
-	http        *http.Client
-	slots       chan struct{}
-	catalogSlot chan struct{}
-	eleven      cachedVoices
+	admin                    *admin.Service
+	providers                map[string]provider
+	http                     *http.Client
+	slots                    chan struct{}
+	elevenLabsDefaultInvalid bool
 	// pcmToMP3 converts Gemini's raw PCM answer into MP3; it is a field so
 	// tests can substitute a fake converter instead of requiring ffmpeg.
 	pcmToMP3 func(ctx context.Context, pcm []byte) ([]byte, error)
@@ -97,8 +98,15 @@ func New(getenv func(string) string, management *admin.Service) *Client {
 	if !containsVoice(geminiVoices, geminiVoice) {
 		geminiVoice = "Kore"
 	}
+	elevenLabsDefault := option("VIDORA_ELEVENLABS_TTS_VOICE_ID", "")
+	elevenLabsDefaultInvalid := elevenLabsDefault != "" && !ValidElevenLabsVoiceID(elevenLabsDefault)
+	if elevenLabsDefaultInvalid {
+		slog.Warn("ElevenLabs 預設音色 ID 格式不正確", "setting", "VIDORA_ELEVENLABS_TTS_VOICE_ID")
+		elevenLabsDefault = ""
+	}
 	return &Client{
-		admin: management,
+		admin:                    management,
+		elevenLabsDefaultInvalid: elevenLabsDefaultInvalid,
 		providers: map[string]provider{
 			OpenAI: {
 				label:  "OpenAI",
@@ -109,7 +117,7 @@ func New(getenv func(string) string, management *admin.Service) *Client {
 				label:        "ElevenLabs",
 				envKey:       option("VIDORA_ELEVENLABS_TTS_API_KEY", ""),
 				model:        option("VIDORA_ELEVENLABS_TTS_MODEL", "eleven_multilingual_v2"),
-				defaultVoice: option("VIDORA_ELEVENLABS_TTS_VOICE_ID", ""),
+				defaultVoice: elevenLabsDefault,
 			},
 			Gemini: {
 				label:        "Gemini",
@@ -118,9 +126,8 @@ func New(getenv func(string) string, management *admin.Service) *Client {
 				defaultVoice: geminiVoice,
 			},
 		},
-		pcmToMP3:    ffmpegPCMToMP3,
-		slots:       make(chan struct{}, 4),
-		catalogSlot: make(chan struct{}, 1),
+		pcmToMP3: ffmpegPCMToMP3,
+		slots:    make(chan struct{}, 4),
 		http: &http.Client{
 			Timeout: speechTimeout,
 			// Refuse redirects so a provider credential stays on its own host.
@@ -141,7 +148,7 @@ func (c *Client) Providers(ctx context.Context) []string {
 
 func (c *Client) configuredProvider(ctx context.Context, name string) (provider, string, error) {
 	p, ok := c.providers[name]
-	if !ok || (name == ElevenLabs && !validElevenLabsDefault(p.defaultVoice)) {
+	if !ok {
 		return provider{}, "", ErrUnavailable
 	}
 	key, _, err := c.resolveKey(ctx, name)
@@ -200,6 +207,12 @@ func (c *Client) Synthesize(ctx context.Context, name, voice, text string) (*Res
 	started := time.Now()
 	ctx, cancel := context.WithTimeout(ctx, speechTimeout)
 	defer cancel()
+	if name == ElevenLabs && voice != "" {
+		voice = strings.TrimSpace(voice)
+		if !ValidElevenLabsVoiceID(voice) {
+			return nil, c.fail(name, newFailure(CodeVoiceIDInvalid, ErrVoice))
+		}
+	}
 	p, key, err := c.configuredProvider(ctx, name)
 	if err != nil {
 		return nil, c.fail(name, newFailure(CodeUnavailable, ErrUnavailable))
@@ -218,13 +231,11 @@ func (c *Client) Synthesize(ctx context.Context, name, voice, text string) (*Res
 	if voice == "" {
 		voice = p.defaultVoice
 	}
-	if resolved, err := c.resolveVoice(ctx, name, p, key, voice); err != nil {
-		if failure, ok := err.(*Failure); ok {
-			return nil, c.fail(name, failure)
-		}
-		return nil, err
-	} else {
-		voice = resolved
+	if name == ElevenLabs && voice == "" {
+		return nil, c.fail(name, newFailure(CodeVoiceRequired, ErrVoice))
+	}
+	if name != ElevenLabs && voice != p.defaultVoice && !containsVoice(builtinVoices(name, p), voice) {
+		return nil, c.fail(name, newFailure(CodeVoiceUnavailable, ErrVoice))
 	}
 	select {
 	case c.slots <- struct{}{}:
@@ -313,43 +324,6 @@ func (c *Client) Synthesize(ctx context.Context, name, voice, text string) (*Res
 	return result, nil
 }
 
-// resolveVoice validates the requested voice for a provider and resolves an
-// empty request to the provider default or the first catalog voice.
-func (c *Client) resolveVoice(ctx context.Context, name string, p provider, key, voice string) (string, error) {
-	switch {
-	case voice != "" && voice == p.defaultVoice:
-		return voice, nil
-	case name == ElevenLabs && voice != "":
-		// A custom ElevenLabs voice ID (for example a Voice Library voice
-		// shared with this account) is not in the account catalog, so a
-		// well-formed ID is tried directly instead of being rejected for
-		// missing catalog membership; a catalog outage must not block it
-		// either. ElevenLabs answers an unusable ID with 400/404, which
-		// Synthesize classifies from the response.
-		if !elevenLabsVoiceID.MatchString(voice) {
-			return "", newFailure(CodeVoiceIDInvalid, ErrVoice)
-		}
-		return voice, nil
-	}
-	options := c.voiceOptions(ctx, name, p, key)
-	if err := ctx.Err(); err != nil {
-		return "", err
-	}
-	if options.Notice != "" {
-		return "", newFailure(CodeCatalog, ErrCatalog)
-	}
-	if voice == "" {
-		if len(options.Voices) == 0 {
-			return "", newFailure(CodeVoiceUnavailable, ErrEmptyCatalog)
-		}
-		return options.Voices[0].ID, nil
-	}
-	if !containsVoice(options.Voices, voice) {
-		return "", newFailure(CodeVoiceUnavailable, ErrVoice)
-	}
-	return voice, nil
-}
-
 func isMP3(data []byte) bool {
 	return len(data) >= 4 && (string(data[:3]) == "ID3" ||
 		(data[0] == 0xff && data[1]&0xe0 == 0xe0))
@@ -357,8 +331,4 @@ func isMP3(data []byte) bool {
 
 func containsVoice(voices []Voice, id string) bool {
 	return slices.ContainsFunc(voices, func(voice Voice) bool { return voice.ID == id })
-}
-
-func validElevenLabsDefault(voice string) bool {
-	return voice == "" || elevenLabsVoiceID.MatchString(voice)
 }

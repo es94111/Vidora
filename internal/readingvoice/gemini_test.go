@@ -124,68 +124,6 @@ func TestGeminiSpeechFailures(t *testing.T) {
 	}
 }
 
-func TestElevenLabsCustomVoiceSkipsCatalog(t *testing.T) {
-	ctx := context.Background()
-	env := map[string]string{"VIDORA_ELEVENLABS_TTS_API_KEY": "eleven-fixture"}
-	client := New(func(name string) string { return env[name] }, nil)
-	catalogs, speeches := 0, 0
-	client.http.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
-		switch {
-		case r.Method == http.MethodGet && r.URL.Path == "/v2/voices":
-			catalogs++
-			return &http.Response{StatusCode: http.StatusForbidden, Body: io.NopCloser(strings.NewReader(""))}, nil
-		case r.Method == http.MethodPost && r.URL.Path == "/v1/text-to-speech/SharedVoice42" &&
-			r.Header.Get("xi-api-key") == "eleven-fixture":
-			speeches++
-			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("ID3-custom"))}, nil
-		default:
-			t.Fatalf("unexpected request: %s %s", r.Method, r.URL)
-			return nil, nil
-		}
-	})
-	result, err := client.Synthesize(ctx, ElevenLabs, "SharedVoice42", "你好")
-	if err != nil || string(result.Audio) != "ID3-custom" {
-		t.Fatalf("custom voice synthesis: %v, %v", result, err)
-	}
-	if catalogs != 0 || speeches != 1 {
-		t.Fatalf("a custom voice ID must not consult the catalog: catalogs %d, speeches %d", catalogs, speeches)
-	}
-}
-
-func TestElevenLabsCustomVoiceErrors(t *testing.T) {
-	ctx := context.Background()
-	env := map[string]string{"VIDORA_ELEVENLABS_TTS_API_KEY": "eleven-fixture"}
-	for _, tc := range []struct {
-		name   string
-		status int
-		want   error
-	}{
-		{"unknown voice", http.StatusNotFound, ErrVoice},
-		{"rejected voice", http.StatusBadRequest, ErrVoice},
-		{"provider error", http.StatusInternalServerError, ErrGeneration},
-		{"rate limited", http.StatusTooManyRequests, ErrBusy},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			client := New(func(name string) string { return env[name] }, nil)
-			client.http.Transport = roundTripFunc(func(*http.Request) (*http.Response, error) {
-				return &http.Response{StatusCode: tc.status, Body: io.NopCloser(strings.NewReader("confidential"))}, nil
-			})
-			if _, err := client.Synthesize(ctx, ElevenLabs, "SharedVoice42", "你好"); !errors.Is(err, tc.want) {
-				t.Fatalf("status %d: error %v, want %v", tc.status, err, tc.want)
-			}
-		})
-	}
-	client := New(func(name string) string { return env[name] }, nil)
-	calls := 0
-	client.http.Transport = roundTripFunc(func(*http.Request) (*http.Response, error) {
-		calls++
-		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("ID3-x"))}, nil
-	})
-	if _, err := client.Synthesize(ctx, ElevenLabs, "../SharedVoice42", "你好"); !errors.Is(err, ErrVoice) || calls != 0 {
-		t.Fatalf("malformed custom voice ID: error %v, calls %d", err, calls)
-	}
-}
-
 func TestOpenAISelectedCatalogVoices(t *testing.T) {
 	ctx := context.Background()
 	env := map[string]string{"VIDORA_OPENAI_TTS_API_KEY": "openai-fixture"}

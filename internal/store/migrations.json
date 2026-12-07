@@ -1,6 +1,6 @@
 {
  "generated_by": "vidora/migrations.py (frozen at v1.46.0)",
- "latest_version": 66,
+ "latest_version": 67,
  "placeholders": {
   "now": "{{now}}",
   "uuid": "{{uuid}}"
@@ -1888,6 +1888,21 @@
    "statements": [
     {
      "sql": "CREATE TABLE IF NOT EXISTS reading_client_event_claims (\n    owner TEXT NOT NULL,\n    event_key TEXT NOT NULL,\n    error_id TEXT NOT NULL,\n    created_at TEXT NOT NULL,\n    PRIMARY KEY (owner, event_key)\n)",
+     "params": []
+    }
+   ]
+  },
+  {
+   "version": 67,
+   "name": "reading_voice_presets",
+   "in_place": true,
+   "statements": [
+    {
+     "sql": "CREATE TABLE IF NOT EXISTS reading_voice_presets (\n    owner TEXT NOT NULL,\n    provider TEXT NOT NULL,\n    voice_id TEXT NOT NULL CHECK (length(voice_id) BETWEEN 1 AND 80),\n    label TEXT NOT NULL CHECK (length(label) BETWEEN 1 AND 80),\n    created_at TEXT NOT NULL,\n    updated_at TEXT NOT NULL,\n    PRIMARY KEY (owner, provider, voice_id)\n)",
+     "params": []
+    },
+    {
+     "sql": "CREATE TABLE IF NOT EXISTS reading_voice_defaults (\n    owner TEXT NOT NULL,\n    provider TEXT NOT NULL,\n    voice_id TEXT NOT NULL,\n    PRIMARY KEY (owner, provider),\n    FOREIGN KEY (owner, provider, voice_id) REFERENCES reading_voice_presets(owner, provider, voice_id)\n        ON UPDATE CASCADE ON DELETE CASCADE\n)",
      "params": []
     }
    ]

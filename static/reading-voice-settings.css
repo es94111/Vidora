@@ -1,0 +1,57 @@
+.reading-voice-settings {
+  display: grid;
+  gap: var(--sp-3);
+}
+
+.reading-voice-settings h3,
+.reading-voice-settings p {
+  margin: 0;
+}
+
+.reading-voice-settings fieldset {
+  display: grid;
+  gap: var(--sp-2);
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.reading-voice-settings form label {
+  display: grid;
+  gap: var(--sp-1);
+  min-inline-size: 0;
+}
+
+.reading-voice-settings legend {
+  padding: 0;
+  padding-block-end: var(--sp-2);
+  font-weight: 600;
+}
+
+.reading-voice-settings ul {
+  display: grid;
+  gap: var(--sp-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.reading-voice-settings li {
+  display: grid;
+  gap: var(--sp-1);
+  overflow-wrap: anywhere;
+  border-block-start: 1px solid var(--line);
+  padding-block-start: var(--sp-2);
+}
+
+.reading-voice-settings .reading-voice-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.reading-voice-settings audio {
+  width: 100%;
+}

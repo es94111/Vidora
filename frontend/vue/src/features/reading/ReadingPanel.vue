@@ -15,8 +15,11 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import {
   CLOUD_READING_VOICES,
+  ELEVENLABS_VOICE_LOAD_ERROR,
   READING_VOICE_LOAD_ERROR,
+  READING_VOICE_SETTINGS_CHANGED,
   createReadingAudio,
+  elevenLabsDefaultLabel,
   isCloudReadingVoice,
   loadReadingVoices,
   readingAudioActive,
@@ -91,15 +94,16 @@ const speechVoiceProvider = ref<"browser" | CloudReadingVoice>("browser");
 const cloudProviders = computed(() => (reading.reading?.speechProviders ?? []).filter(isCloudReadingVoice));
 const hasVoiceChoices = computed(() => reading.reading?.speechVoiceChoices === true);
 const cloudVoice = ref("");
-const customVoiceId = ref("");
-const customVoiceIdValid = computed(() => /^[A-Za-z0-9_-]{1,80}$/.test(customVoiceId.value.trim()));
-/** A valid custom ElevenLabs voice ID wins over the catalog dropdown; it is
- * only ever sent to ElevenLabs, never carried across providers. */
-const effectiveCloudVoice = computed(() => {
-  if (speechVoiceProvider.value === "elevenlabs" && customVoiceIdValid.value) {
-    return customVoiceId.value.trim();
-  }
-  return cloudVoice.value;
+const elevenLabsVoice = ref("");
+const elevenLabsDefault = ref("");
+const voiceSettingsVersion = ref(0);
+const usesElevenLabs = computed(() => speechVoiceProvider.value === "elevenlabs");
+const selectedCloudVoice = computed({
+  get: () => usesElevenLabs.value ? elevenLabsVoice.value : cloudVoice.value,
+  set: (voice: string) => {
+    if (usesElevenLabs.value) elevenLabsVoice.value = voice;
+    else cloudVoice.value = voice;
+  },
 });
 const cloudVoices = ref<CloudVoiceOption[]>([]);
 const voicesLoading = ref(false);
@@ -115,6 +119,10 @@ const currentSpeechActive = computed(() => usesCloud.value
 const currentSpeechAvailable = computed(() => usesCloud.value
   ? Boolean(speechScope.value && speechRevision.value && speechText.value)
   : speechCanSpeak.value);
+const canToggleSpeech = computed(() => currentSpeechAvailable.value && (
+  !usesElevenLabs.value || !hasVoiceChoices.value || currentSpeechActive.value ||
+  (!voicesLoading.value && Boolean(elevenLabsVoice.value || elevenLabsDefault.value))
+));
 const cloudNotice = computed(() => {
   const provider = speechVoiceProvider.value;
   return provider === "browser"
@@ -134,13 +142,13 @@ function toggleSpeech(): void {
   } else if (["paused", "ready", "retry"].includes(currentSpeechState.value)) {
     if (usesCloud.value) cloud.resume();
     else resumeSpeech();
-  } else if (currentSpeechAvailable.value && !readingAudioBusy(currentSpeechState.value)) {
+  } else if (canToggleSpeech.value && !readingAudioBusy(currentSpeechState.value)) {
     document.querySelector<HTMLVideoElement>("#videoPlayer")?.pause();
     if (provider === "browser") startSpeech();
     else if (speechRevision.value) {
       cloud.start({
         videoId: speechScope.value, kind: speechKind.value, provider,
-        revision: speechRevision.value, voice: hasVoiceChoices.value ? effectiveCloudVoice.value : undefined,
+        revision: speechRevision.value, voice: hasVoiceChoices.value ? selectedCloudVoice.value || elevenLabsDefault.value : undefined,
       }, speechRate.value);
     }
   }
@@ -156,9 +164,10 @@ watch(cloudProviders, (providers) => {
   if (provider !== "browser" && !providers.includes(provider)) speechVoiceProvider.value = "browser";
 }, { flush: "sync" });
 watch(speechVoiceProvider, stopCurrentSpeech, { flush: "sync" });
-watch([speechVoiceProvider, speechScope, hasVoiceChoices], async ([provider, videoId, supported], _, onCleanup) => {
+watch(() => session.info?.email, () => { elevenLabsVoice.value = ""; });
+watch([speechVoiceProvider, speechScope, hasVoiceChoices, voiceSettingsVersion], async ([provider, videoId, supported], _, onCleanup) => {
   cloudVoice.value = "";
-  customVoiceId.value = "";
+  elevenLabsDefault.value = "";
   cloudVoices.value = [];
   voicesLoading.value = false;
   voicesNotice.value = "";
@@ -167,20 +176,34 @@ watch([speechVoiceProvider, speechScope, hasVoiceChoices], async ([provider, vid
   onCleanup(() => controller.abort());
   voicesLoading.value = true;
   try {
-    const { voices, notice } = await loadReadingVoices(videoId, provider, controller.signal);
+    const { voices, notice, defaultVoiceId } = await loadReadingVoices(videoId, provider, controller.signal);
     if (controller.signal.aborted) return;
     cloudVoices.value = voices;
     voicesNotice.value = notice;
+    if (provider === "elevenlabs") {
+      elevenLabsDefault.value = defaultVoiceId;
+      if (!voices.some(({ id }) => id === elevenLabsVoice.value)) elevenLabsVoice.value = "";
+    }
   } catch {
-    if (!controller.signal.aborted) voicesNotice.value = READING_VOICE_LOAD_ERROR;
+    if (controller.signal.aborted) return;
+    if (provider === "elevenlabs") elevenLabsVoice.value = "";
+    voicesNotice.value = provider === "elevenlabs" ? ELEVENLABS_VOICE_LOAD_ERROR : READING_VOICE_LOAD_ERROR;
   } finally {
     if (!controller.signal.aborted) voicesLoading.value = false;
   }
 }, { flush: "sync" });
 watch([speechScope, speechKind, speechRevision], cloud.stop, { flush: "sync" });
-onMounted(() => window.addEventListener("pagehide", cloud.stop));
+function refreshVoiceSettings(): void {
+  if (usesElevenLabs.value) voiceSettingsVersion.value++;
+}
+
+onMounted(() => {
+  window.addEventListener("pagehide", cloud.stop);
+  window.addEventListener(READING_VOICE_SETTINGS_CHANGED, refreshVoiceSettings);
+});
 onBeforeUnmount(() => {
   window.removeEventListener("pagehide", cloud.stop);
+  window.removeEventListener(READING_VOICE_SETTINGS_CHANGED, refreshVoiceSettings);
   cloud.stop();
 });
 
@@ -273,7 +296,7 @@ function openOutput(mode: "embed" | "export"): void {
             class="small-primary"
             type="button"
             data-testid="reading-speech-toggle"
-            :disabled="!currentSpeechAvailable"
+            :disabled="!canToggleSpeech"
             :aria-disabled="readingAudioBusy(currentSpeechState) ? 'true' : undefined"
             @click="toggleSpeech"
           >{{ toggleLabel }}</button>
@@ -291,24 +314,10 @@ function openOutput(mode: "embed" | "export"): void {
         </label>
         <label v-if="usesCloud && hasVoiceChoices" class="reading-speech-option" for="readingCloudVoice">
           <span>音色</span>
-          <select id="readingCloudVoice" v-model="cloudVoice" data-testid="reading-cloud-voice" :disabled="currentSpeechActive || voicesLoading">
-            <option value="">預設音色</option>
+          <select id="readingCloudVoice" v-model="selectedCloudVoice" data-testid="reading-cloud-voice" :disabled="currentSpeechActive || voicesLoading">
+            <option value="">{{ usesElevenLabs ? elevenLabsDefaultLabel(cloudVoices, elevenLabsDefault) : "預設音色" }}</option>
             <option v-for="voice in cloudVoices" :key="voice.id" :value="voice.id">{{ voice.name }}</option>
           </select>
-        </label>
-        <label v-if="usesCloud && hasVoiceChoices && speechVoiceProvider === 'elevenlabs'" class="reading-speech-option" for="readingCustomVoice">
-          <span>自訂音色代碼</span>
-          <input
-            id="readingCustomVoice"
-            v-model="customVoiceId"
-            type="text"
-            data-testid="reading-custom-voice"
-            :disabled="currentSpeechActive"
-            maxlength="80"
-            spellcheck="false"
-            autocomplete="off"
-            placeholder="貼上 ElevenLabs Voice ID"
-          >
         </label>
         <label v-if="!usesCloud && speechSupported" class="reading-speech-option" for="readingSpeechVoice">
           <span>語音</span>
@@ -324,12 +333,6 @@ function openOutput(mode: "embed" | "export"): void {
           </select>
         </label>
       </div>
-      <p v-if="usesCloud && speechVoiceProvider === 'elevenlabs' && customVoiceId.trim() && !customVoiceIdValid" class="reading-speech-status" role="alert">
-        音色代碼格式不正確：限 1–80 個英文字母、數字、連字號或底線，將改用上方選單的音色。
-      </p>
-      <p v-else-if="usesCloud && speechVoiceProvider === 'elevenlabs' && customVoiceIdValid" class="reading-speech-status">
-        將使用自訂音色代碼朗讀；若該音色未與你的 ElevenLabs 帳號共享，合成會失敗並提示音色無法使用。
-      </p>
       <p v-if="usesCloud && (voicesLoading || voicesNotice)" class="reading-speech-status" role="status">
         {{ voicesLoading ? "載入音色…" : voicesNotice }}
       </p>
