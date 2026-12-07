@@ -56,15 +56,17 @@ var funcMethods = map[string][]string{
 // bare-item routing (e.g. jobActionPath's /api/jobs/ → retry|cancel only)
 // must NOT emit a phantom item route.
 var singleItemRoutes = map[string]bool{
-	"apiGet /api/videos/":                       true, // apiVideoItem(segments[0])
-	"apiGet /api/jobs/":                         true, // apiJobItem(rest)（!Contains(rest,"/")）
-	"apiPut /api/videos/":                       true, // apiUpdateVideo(rest)
-	"apiPut /api/folders/":                      true, // apiUpdateFolder(rest)
-	"apiDelete /api/videos/":                    true, // apiDeleteVideo(rest)
-	"apiDelete /api/folders/":                   true, // apiDeleteFolder(rest)
-	"apiDelete /api/user/sessions/":             true, // apiUserRevokeSession(jti)
-	"mediaRoutes /media/":                       true, // serveMedia(segments[0])
-	"chatGenerationPath /api/chat/generations/": true, // apiChatGeneration(generationID)
+	"apiGet /api/videos/":                        true, // apiVideoItem(segments[0])
+	"apiGet /api/jobs/":                          true, // apiJobItem(rest)（!Contains(rest,"/")）
+	"apiPut /api/videos/":                        true, // apiUpdateVideo(rest)
+	"apiPut /api/folders/":                       true, // apiUpdateFolder(rest)
+	"apiDelete /api/videos/":                     true, // apiDeleteVideo(rest)
+	"apiDelete /api/folders/":                    true, // apiDeleteFolder(rest)
+	"apiPut /api/user/reading-voice-presets/":    true, // apiReadingVoicePresets(voiceID)
+	"apiDelete /api/user/reading-voice-presets/": true, // apiReadingVoicePresets(voiceID)
+	"apiDelete /api/user/sessions/":              true, // apiUserRevokeSession(jti)
+	"mediaRoutes /media/":                        true, // serveMedia(segments[0])
+	"chatGenerationPath /api/chat/generations/":  true, // apiChatGeneration(generationID)
 }
 
 // dispatcherBases compose segment-switch cases into full templates.

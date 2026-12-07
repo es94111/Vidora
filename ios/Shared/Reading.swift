@@ -59,4 +59,5 @@ struct ReadingVoiceOptions: Decodable, Sendable {
 struct ReadingSpeechPart: Sendable {
     let data: Data
     let total: Int
+    let resolvedVoiceID: String?
 }

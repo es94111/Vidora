@@ -50,7 +50,32 @@ func (s *Server) apiReadingVoices(w http.ResponseWriter, r *http.Request, videoI
 		s.writeError(w, http.StatusServiceUnavailable, "伺服器尚未設定此語音服務。")
 		return
 	}
-	w.Header().Set("Cache-Control", "private, no-store")
+	if provider == readingvoice.ElevenLabs {
+		preferences, err := s.store.ReadingVoicePreferences(r.Context(), owner, provider)
+		if err != nil {
+			s.storeFailure(w, err)
+			return
+		}
+		voices := make([]readingvoice.Voice, 0, len(preferences.Presets)+len(options.Voices))
+		for _, preset := range preferences.Presets {
+			voices = append(voices, readingvoice.Voice{ID: preset.VoiceID, Name: preset.Label})
+		}
+		for _, fallback := range options.Voices {
+			if !slices.ContainsFunc(voices, func(voice readingvoice.Voice) bool { return voice.ID == fallback.ID }) {
+				voices = append(voices, fallback)
+			}
+		}
+		options.Voices = voices
+		if preferences.DefaultVoiceID != "" {
+			options.DefaultVoiceID = preferences.DefaultVoiceID
+		}
+		switch {
+		case len(voices) == 0:
+			options.Notice = "請到「設定 → 朗讀語音」新增 ElevenLabs 音色。"
+		case options.DefaultVoiceID == "":
+			options.Notice = "請選擇音色，或到「設定 → 朗讀語音」設為預設。"
+		}
+	}
 	writeJSON(w, http.StatusOK, options)
 }
 
@@ -75,7 +100,7 @@ func (s *Server) apiReadingSpeech(w http.ResponseWriter, r *http.Request, videoI
 	if raw, supplied := payload["voice"]; supplied {
 		var valid bool
 		voice, valid = raw.(string)
-		if !valid || len(voice) > 80 {
+		if !valid || (provider != readingvoice.ElevenLabs && len(voice) > 80) {
 			s.writeError(w, http.StatusBadRequest, "音色格式不正確。")
 			return
 		}
@@ -129,60 +154,83 @@ func (s *Server) apiReadingSpeech(w http.ResponseWriter, r *http.Request, videoI
 		s.writeError(w, http.StatusBadRequest, "這個段落沒有可朗讀的內容。")
 		return
 	}
+	if provider == readingvoice.ElevenLabs && voice == "" {
+		voice, err = s.store.DefaultReadingVoice(r.Context(), owner, provider)
+		if err != nil {
+			s.storeFailure(w, err)
+			return
+		}
+	}
+	s.serveReadingSynthesis(w, r, provider, voice, parts[part], usage.TrackEvent{
+		Owner: owner, Operation: "reading_tts", VideoID: videoID,
+		RequestID: requestID, SegmentRef: fmt.Sprintf("part:%d", part),
+	}, len(parts))
+}
+
+func (s *Server) serveReadingSynthesis(w http.ResponseWriter, r *http.Request, provider, voice, text string,
+	event usage.TrackEvent, parts int) {
 	started := time.Now()
-	result, err := s.readingSpeech.Synthesize(r.Context(), provider, voice, parts[part])
-	eventCode := s.trackReadingSpeech(owner, videoID, provider, requestID, part, parts[part], started, result, err)
+	result, err := s.readingSpeech.Synthesize(r.Context(), provider, voice, text)
+	recordID := s.trackReadingSpeech(event, provider, text, started, result, err)
 	if err != nil && r.Context().Err() != nil {
-		// The listener is gone; the attempt is already recorded as
-		// cancelled, and there is nobody to answer.
+		// The listener is gone; the attempt is already recorded as cancelled.
+		return
+	}
+	if err == nil {
+		w.Header().Set("Content-Type", "audio/mpeg")
+		w.Header().Set("Cache-Control", "private, no-store")
+		if parts > 0 {
+			w.Header().Set("X-Reading-Speech-Parts", strconv.Itoa(parts))
+			if provider == readingvoice.ElevenLabs && readingvoice.ValidElevenLabsVoiceID(result.Voice) {
+				w.Header().Set("X-Reading-Voice-Id", result.Voice)
+			}
+		}
+		if eventCode := admin.EventCode(recordID); eventCode != "" {
+			w.Header().Set("X-Reading-Event-Id", eventCode)
+		}
+		_, _ = w.Write(result.Audio)
 		return
 	}
 	var failure *readingvoice.Failure
 	errors.As(err, &failure)
+	status, message := http.StatusBadGateway, "語音生成失敗，請稍後再試，或請管理員檢查服務設定。"
 	switch {
 	case errors.Is(err, readingvoice.ErrBusy):
-		payload := map[string]any{"error": "語音服務忙碌，請稍後再試。", "retry_after": 10}
-		if eventCode != "" {
-			payload["event_id"] = eventCode
-		}
-		w.Header().Set("Retry-After", "10")
-		writeJSON(w, http.StatusTooManyRequests, payload)
+		status, message = http.StatusTooManyRequests, "語音服務忙碌，請稍後再試。"
 	case errors.Is(err, readingvoice.ErrUnavailable):
-		s.writeSpeechError(w, http.StatusServiceUnavailable, "伺服器尚未設定此語音服務。", eventCode, failure)
+		status, message = http.StatusServiceUnavailable, "伺服器尚未設定此語音服務。"
 	case errors.Is(err, readingvoice.ErrVoice):
-		message := "目前所選語音服務無法使用這個音色，請重新選擇。"
-		if failure != nil && failure.Message != "" {
-			message = failure.Message
-		}
-		s.writeSpeechError(w, http.StatusBadRequest, message, eventCode, failure)
-	case errors.Is(err, readingvoice.ErrEmptyCatalog):
-		s.writeSpeechError(w, http.StatusBadRequest, "ElevenLabs 帳號目前沒有可用音色，請管理員先在 ElevenLabs 加入或建立音色。", eventCode, failure)
-	case errors.Is(err, readingvoice.ErrCatalog):
-		s.writeSpeechError(w, http.StatusServiceUnavailable, "暫時無法確認 ElevenLabs 音色，請稍後重試。", eventCode, failure)
-	case err != nil:
-		message := "語音生成失敗，請稍後再試，或請管理員檢查服務設定。"
-		if failure != nil && failure.Message != "" {
-			message = failure.Message
-		}
-		s.writeSpeechError(w, http.StatusBadGateway, message, eventCode, failure)
-	default:
-		w.Header().Set("Content-Type", "audio/mpeg")
-		w.Header().Set("Cache-Control", "private, no-store")
-		w.Header().Set("X-Reading-Speech-Parts", strconv.Itoa(len(parts)))
-		if eventCode != "" {
-			w.Header().Set("X-Reading-Event-Id", eventCode)
-		}
-		_, _ = w.Write(result.Audio)
+		status, message = http.StatusBadRequest, "目前所選語音服務無法使用這個音色，請重新選擇。"
+	case provider == readingvoice.ElevenLabs && failure != nil && failure.Code == readingvoice.CodeUnknown &&
+		(failure.HTTPStatus == http.StatusBadRequest || failure.HTTPStatus == http.StatusNotFound):
+		// Preserve the historic client status even when the upstream answer
+		// supplies no evidence that the rejected request has a voice problem.
+		status = http.StatusBadRequest
 	}
+	if failure != nil && failure.Message != "" {
+		message = failure.Message
+	}
+	s.writeSpeechError(w, status, message, recordID, failure)
 }
 
 // writeSpeechError is writeError plus the event code (and the classified
 // next step when there is one), so the listener can quote the code to an
 // administrator who can find this exact attempt.
-func (s *Server) writeSpeechError(w http.ResponseWriter, status int, message, eventCode string, failure *readingvoice.Failure) {
+func (s *Server) writeSpeechError(w http.ResponseWriter, status int, message, recordID string, failure *readingvoice.Failure) {
 	payload := map[string]any{"error": message}
-	if eventCode != "" {
-		payload["event_id"] = eventCode
+	if status == http.StatusTooManyRequests {
+		w.Header().Set("Retry-After", "10")
+		payload["retry_after"] = 10
+	}
+	if recordID == "" {
+		recordID = store.NewUUID()
+		s.logger.Error("朗讀語音的事件未寫入資料庫", "error_id", recordID,
+			"event_id", admin.EventCode(recordID), "http_status", status)
+	}
+	payload["event_id"] = admin.EventCode(recordID)
+	if status >= http.StatusInternalServerError {
+		// Use the full service_errors row ID for the standard error envelope.
+		payload["error_id"] = recordID
 	}
 	if failure != nil {
 		if failure.Code != "" {
@@ -196,29 +244,22 @@ func (s *Server) writeSpeechError(w http.ResponseWriter, status int, message, ev
 }
 
 // trackReadingSpeech records one synthesis attempt in the AI usage log
-// (never charging the question quota) and returns the event code the client
-// may quote. Recording runs on a short detached context and is best effort:
+// (never charging the question quota) and returns the shared usage and
+// error record ID. Recording runs on a short detached context and is best effort:
 // a tracking failure is logged inside TrackQuiet and can neither fail the
 // request nor make it repeat the upstream call.
-func (s *Server) trackReadingSpeech(owner, videoID, provider, requestID string, part int64, text string,
-	started time.Time, result *readingvoice.Result, failure error) string {
+func (s *Server) trackReadingSpeech(event usage.TrackEvent, provider, text string, started time.Time,
+	result *readingvoice.Result, failure error) string {
 	if s.usage == nil {
 		return ""
 	}
 	estimated := int64(utf8.RuneCountInString(text))
-	event := usage.TrackEvent{
-		Owner:          owner,
-		Operation:      "reading_tts",
-		Kind:           "tts",
-		ServiceID:      "reading-tts-" + provider,
-		ServiceName:    "朗讀 TTS / " + readingvoice.DisplayName(provider),
-		VideoID:        videoID,
-		RequestID:      requestID,
-		SegmentRef:     fmt.Sprintf("part:%d", part),
-		DurationMS:     time.Since(started).Milliseconds(),
-		EstimatedChars: &estimated,
-		ErrorSource:    "reading-tts",
-	}
+	event.Kind = "tts"
+	event.ServiceID = "reading-tts-" + provider
+	event.ServiceName = "朗讀 TTS / " + readingvoice.DisplayName(provider)
+	event.DurationMS = time.Since(started).Milliseconds()
+	event.EstimatedChars = &estimated
+	event.ErrorSource = "reading-tts"
 	switch {
 	case result != nil:
 		event.Status = usage.StatusSuccess
@@ -262,5 +303,5 @@ func (s *Server) trackReadingSpeech(owner, videoID, provider, requestID string, 
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	return admin.EventCode(s.usage.TrackQuiet(ctx, event))
+	return s.usage.TrackQuiet(ctx, event)
 }

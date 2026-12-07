@@ -74,9 +74,8 @@ func (c *Client) Settings(ctx context.Context) (Settings, error) {
 		if err != nil {
 			return Settings{}, err
 		}
-		if name == ElevenLabs && !validElevenLabsDefault(c.providers[name].defaultVoice) {
-			status.Configured = false
-			status.Error = "伺服器設定的 ElevenLabs 預設音色 ID 格式不正確。"
+		if name == ElevenLabs && c.elevenLabsDefaultInvalid && status.Error == "" {
+			status.Error = "伺服器設定的 ElevenLabs 預設音色 ID 格式不正確，請修正或清空。"
 		}
 		result.Providers = append(result.Providers, status)
 	}

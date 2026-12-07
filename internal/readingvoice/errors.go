@@ -25,7 +25,7 @@ const (
 	CodeStorageFailed    = "storage_failed"
 	CodeServiceBusy      = "service_busy"
 	CodeUnavailable      = "provider_unavailable"
-	CodeCatalog          = "catalog_unavailable"
+	CodeVoiceRequired    = "voice_required"
 	CodeUnknown          = "unknown"
 )
 
@@ -47,7 +47,7 @@ var codeText = map[string][2]string{
 	CodeStorageFailed:    {"音訊處理失敗，無法完成轉檔。", "請重試；若持續發生，請管理員檢查伺服器設定。"},
 	CodeServiceBusy:      {"語音服務忙碌中。", "請稍後再試。"},
 	CodeUnavailable:      {"語音服務尚未設定完成。", "請管理員先設定 API 金鑰。"},
-	CodeCatalog:          {"暫時無法確認音色清單。", "請稍後重試。"},
+	CodeVoiceRequired:    {"請先選擇 ElevenLabs 音色。", "可到「設定 → 朗讀語音」新增音色或設為預設。"},
 	CodeUnknown:          {"語音生成失敗。", "請稍後再試。"},
 }
 
@@ -96,14 +96,12 @@ func newFailure(code string, err error) *Failure {
 // sentinelFor maps a code back to the sentinel the web layer switches on.
 func sentinelFor(code string) error {
 	switch code {
-	case CodeVoiceIDInvalid, CodeVoiceUnavailable:
+	case CodeVoiceIDInvalid, CodeVoiceUnavailable, CodeVoiceRequired:
 		return ErrVoice
 	case CodeRateLimited, CodeServiceBusy:
 		return ErrBusy
 	case CodeUnavailable:
 		return ErrUnavailable
-	case CodeCatalog:
-		return ErrCatalog
 	default:
 		return ErrGeneration
 	}
@@ -211,24 +209,24 @@ func clipField(value string) string {
 // the classification tests pin down are recognised, everything else falls
 // through to the HTTP status mapping.
 func elevenLabsCode(raw string) (string, bool) {
-	text := strings.ToLower(strings.TrimSpace(raw))
-	switch {
-	case text == "":
-		return "", false
-	case strings.Contains(text, "voice") && strings.Contains(text, "invalid"):
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "invalid_voice_id":
 		return CodeVoiceIDInvalid, true
-	case text == "voice_not_found" || text == "voice_access_denied":
+	case "voice_not_found", "voice_access_denied":
 		return CodeVoiceUnavailable, true
-	case strings.Contains(text, "quota") || strings.Contains(text, "credit") ||
-		strings.Contains(text, "balance") || strings.Contains(text, "insufficient") ||
-		strings.Contains(text, "payment") || strings.Contains(text, "billing"):
+	case "quota_exceeded", "insufficient_credits", "insufficient_balance", "payment_required",
+		"subscription_required", "plan_limit_reached", "paid_plan_required":
 		return CodeQuotaExceeded, true
-	case strings.Contains(text, "rate_limit") || strings.Contains(text, "too_many_requests"):
+	case "rate_limit_exceeded", "concurrent_limit_exceeded", "rate_limit_reached",
+		"too_many_requests", "too_many_concurrent_requests", "system_busy":
 		return CodeRateLimited, true
-	case strings.Contains(text, "unauthorized") || strings.Contains(text, "authentication") ||
-		strings.Contains(text, "api_key") || strings.Contains(text, "permission"):
+	case "invalid_api_key", "missing_api_key", "invalid_authorization_header", "unauthorized",
+		"sign_in_required", "forbidden", "insufficient_permissions", "workspace_access_denied",
+		"workspace_not_found", "missing_permissions", "permission_denied", "authentication_error", "authorization_error":
 		return CodeAuthPermission, true
-	case strings.Contains(text, "model"):
+	case "model_not_found", "model_not_allowed", "model_access_denied", "invalid_model_id", "unsupported_model", "invalid_model",
+		"invalid_parameters", "missing_required_field", "invalid_voice_settings", "invalid_output_format",
+		"invalid_text", "empty_text", "text_too_short", "text_too_long", "max_character_limit_exceeded":
 		return CodeModelParameter, true
 	}
 	return "", false
@@ -244,15 +242,11 @@ func classifyStatus(providerName string, status int) string {
 		return CodeAuthPermission
 	case status == http.StatusPaymentRequired:
 		return CodeQuotaExceeded
-	case status == http.StatusBadRequest:
-		if providerName == ElevenLabs {
-			return CodeVoiceUnavailable
-		}
+	case providerName == ElevenLabs && (status == http.StatusRequestTimeout || status == http.StatusGatewayTimeout):
+		return CodeTimeout
+	case providerName == ElevenLabs && status == http.StatusUnprocessableEntity:
 		return CodeModelParameter
-	case status == http.StatusNotFound:
-		if providerName == ElevenLabs {
-			return CodeVoiceUnavailable
-		}
+	case providerName != ElevenLabs && (status == http.StatusBadRequest || status == http.StatusNotFound):
 		return CodeModelParameter
 	case status >= 500 && status <= 599:
 		return CodeUpstream5xx
@@ -291,6 +285,15 @@ func failureForStatus(providerName string, status int, body []byte, header http.
 		code = classifyStatus(providerName, status)
 	}
 	failure := newFailure(code, sentinelFor(code))
+	if providerName == ElevenLabs {
+		switch code {
+		case CodeVoiceUnavailable:
+			failure.Message = "ElevenLabs 無法使用所選音色。"
+			failure.NextStep = "請確認音色代碼，並在 Vidora 金鑰所屬工作區的 My Voices 確認可用，或改選其他音色。"
+		case CodeAuthPermission:
+			failure.NextStep = "請管理員確認 Vidora 使用的金鑰、所屬工作區與 Text to Speech 權限。"
+		}
+	}
 	failure.HTTPStatus = status
 	failure.ProviderRequestID = requestID
 	return failure

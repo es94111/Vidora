@@ -41,6 +41,22 @@ struct DecodingTests {
         }
     }
 
+    @Test func readingVoiceOptionsDecodeAccountPresetsAndServerFallback() throws {
+        let options = try decode(ReadingVoiceOptions.self, """
+        {"voices":[{"id":"PersonalVoice","name":"我的音色"},{"id":"SiteVoice","name":"伺服器預設音色"}],
+         "default_voice_id":"PersonalVoice"}
+        """)
+        #expect(options.voices.map(\.id) == ["PersonalVoice", "SiteVoice"])
+        #expect(options.voices.first?.name == "我的音色")
+        #expect(options.notice == nil)
+
+        let noDefault = try decode(ReadingVoiceOptions.self, """
+        {"voices":[],"notice":"請到「設定 → 朗讀語音」新增 ElevenLabs 音色。"}
+        """)
+        #expect(noDefault.voices.isEmpty)
+        #expect(noDefault.notice?.contains("新增 ElevenLabs 音色") == true)
+    }
+
     @Test @MainActor func readingVoicePreservesCodeLiterals() {
         let document = ReadingDocument(kind: "summary_original", title: "Summary", body: """
             ## Code

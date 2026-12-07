@@ -7,6 +7,7 @@
   <title>Vidora — 影片學習工作區</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
   <link rel="stylesheet" href="/static/app.css">
+  <link rel="stylesheet" href="/static/reading-voice-settings.css">
   <link rel="stylesheet" href="/static/share-manager.css">
   <link rel="stylesheet" href="/static/timezone.css">
   <script src="/static/timezone.js" defer></script>
@@ -120,6 +121,7 @@
           <span class="session-identity"><span class="session-name" id="sessionName" hidden></span><span class="session-email" id="sessionEmail"></span></span>
           <span class="session-actions">
             <a class="text-button" href="/history">觀看紀錄</a>
+            <button class="text-button" id="readingVoiceSettingsButton" type="button" hidden>設定</button>
             <button class="text-button" id="securityButton" type="button"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-shield"/></svg><span>安全性</span></button>
             <button class="text-button" id="logoutButton" type="button"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-log-out"/></svg><span>登出</span></button>
           </span>
@@ -426,6 +428,13 @@
     <p id="importResolutionCountdown" role="timer">剩餘 300 秒</p>
     <div class="playlist-preview-actions" id="importResolutionOptions" role="group" aria-label="下載解析度"></div>
     <div class="add-video-footer"><button class="outline-button" id="cancelImportResolution" type="button">返回</button></div>
+  </dialog>
+  <dialog class="app-dialog reading-dialog" id="readingVoiceSettingsDialog" aria-labelledby="readingVoiceSettingsTitle">
+    <div class="reading-dialog-header">
+      <h2 id="readingVoiceSettingsTitle">設定</h2>
+      <button class="icon-button" id="closeReadingVoiceSettingsButton" type="button" aria-label="關閉設定"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-x"/></svg></button>
+    </div>
+    <div id="readingVoiceSettingsContent"></div>
   </dialog>
   <dialog class="app-dialog reading-dialog" id="readingDialog" aria-labelledby="readingTitle">
     <div class="reading-dialog-header">

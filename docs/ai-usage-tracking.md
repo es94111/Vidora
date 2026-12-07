@@ -36,7 +36,7 @@
 | 翻譯 | `translate`、`translate_preview`、`unify_terms`、`title` | chat | 既有 `Call` | — |
 | 轉錄（背景 job） | `transcribe` | transcription | 新增 `Track`，每個 failover candidate 一筆 attempt | 段落以 `clip:<n>` 記入 `segment_ref`；job 路徑保留 job ID 與 request 分組 |
 | 轉錄（同步路徑） | `transcribe` | transcription | 新增 `Track` | 無 job，`request_id` 留空，列以自身 id 分組 |
-| 朗讀 TTS 生成／試聽 | `reading_tts` | tts | 新增 `Track` | 不計入問答配額；字元用量分「供應商回報」（`reported_chars`）與「估計」（`estimated_chars`，該段 rune 數），未知留空 |
+| 朗讀 TTS 生成／試聽 | `reading_tts`／`reading_tts_preview` | tts | `Track` | 試聽以固定短句呼叫，獨立記錄且無影片 ID。 不計入問答配額；字元用量分「供應商回報」（`reported_chars`）與「估計」（`estimated_chars`，該段 rune 數），未知留空 |
 | 朗讀前端事件 | `client_event` | —（僅 service_errors） | 新增端點 `POST /api/videos/:videoID/reading/client-events` | 只寫 service_errors（來源 `reading-client`），不寫 usage 列 |
 
 轉錄在 speech 層（`TranscribeVideo` 內部逐 clip 重試）不可見，attempt
@@ -48,12 +48,12 @@
 供應商回報字元成本（ElevenLabs `character-cost` 標頭）、上游 HTTP 狀態
 與耗時；錯誤為 `*Failure`，帶穩定代碼、固定繁中摘要、下一步建議與
 上游狀態，`Unwrap` 回既有 sentinel（`ErrVoice`／`ErrBusy`／
-`ErrUnavailable`／`ErrCatalog`／`ErrGeneration`）。
+`ErrUnavailable`／`ErrGeneration`）。
 
 穩定代碼：`voice_id_invalid`、`voice_unavailable`、`model_or_parameter`、
 `auth_or_permission`、`quota_exceeded`、`rate_limited`、`upstream_5xx`、
 `timeout`、`network_error`、`invalid_audio`、`storage_failed`、
-`service_busy`、`provider_unavailable`、`catalog_unavailable`、`unknown`。
+`service_busy`、`provider_unavailable`、`voice_required`、`unknown`。
 
 ElevenLabs 錯誤 body 只讀上限 8192 bytes 供分類、永不儲存；allowlist
 只取 `detail.code`（優先）→ `detail.status` → HTTP 狀態映射；

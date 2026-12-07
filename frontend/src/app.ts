@@ -821,6 +821,7 @@ function renderSession() {
   $<HTMLSpanElement>("#sessionEmail").textContent = email;
   $<HTMLDivElement>("#globalSession").title = email ? `已登入：${email}` : "";
   $<HTMLDivElement>("#globalSession").hidden = !state.session.auth_enabled;
+  $<HTMLButtonElement>("#readingVoiceSettingsButton").hidden = !state.session.authenticated;
   $<HTMLDivElement>("#appShell").classList.toggle("authenticated", Boolean(state.session.auth_enabled));
 }
 
@@ -4691,6 +4692,8 @@ let readingCloudStatus: import("./reading-audio.js").CloudReadingStatus = { stat
 let readingRequest = 0;
 let readingVoiceChoices = false;
 let readingVoiceRequest: AbortController | undefined;
+let readingVoiceSettingsRequest: AbortController | undefined;
+let readingElevenLabsVoice = "";
 
 function readingSelectOption(label: string, value: string): HTMLOptionElement {
   const option = document.createElement("option");
@@ -4725,12 +4728,19 @@ async function changeReadingCloudProvider(): Promise<void> {
   const controller = readingVoiceRequest = new AbortController();
   renderReadingCloud();
   try {
-    const { voices, notice } = await module.loadReadingVoices(videoId, provider, controller.signal);
+    const { voices, notice, defaultVoiceId } = await module.loadReadingVoices(videoId, provider, controller.signal);
     if (controller.signal.aborted) return;
-    $("#readingCloudVoice").append(...voices.map(({ id, name }) => readingSelectOption(name, id)));
+    const select = $<HTMLSelectElement>("#readingCloudVoice");
+    select.append(...voices.map(({ id, name }) => readingSelectOption(name, id)));
+    if (provider === "elevenlabs") {
+      select.options[0].text = module.elevenLabsDefaultLabel(voices, defaultVoiceId);
+      readingElevenLabsVoice = module.availableReadingVoice(voices, readingElevenLabsVoice);
+      select.value = readingElevenLabsVoice;
+    }
     readingVoiceNotice(notice);
   } catch {
-    if (!controller.signal.aborted) readingVoiceNotice(module.READING_VOICE_LOAD_ERROR);
+    if (controller.signal.aborted) return;
+    readingVoiceNotice(provider === "elevenlabs" ? module.ELEVENLABS_VOICE_LOAD_ERROR : module.READING_VOICE_LOAD_ERROR);
   } finally {
     if (readingVoiceRequest === controller) {
       readingVoiceRequest = undefined;
@@ -4749,8 +4759,10 @@ function renderReadingCloud(): void {
   const active = readingAudioModule.readingAudioActive(activity);
   const documentItem = state.readingDocuments.find((item) => item.kind === state.activeReadingKind);
   provider.disabled = active;
-  $<HTMLSelectElement>("#readingCloudVoice").disabled = active || readingVoiceRequest !== undefined;
-  toggle.disabled = !provider.value || !documentItem?.speech_revision || readingAudioModule.readingAudioBusy(activity);
+  const voice = $<HTMLSelectElement>("#readingCloudVoice");
+  voice.disabled = active || readingVoiceRequest !== undefined;
+  const loadingVoices = provider.value === "elevenlabs" && readingVoiceRequest !== undefined && !active;
+  toggle.disabled = !provider.value || !documentItem?.speech_revision || loadingVoices || readingAudioModule.readingAudioBusy(activity);
   toggle.textContent = readingAudioModule.readingAudioLabel(activity);
   $<HTMLButtonElement>("#readingCloudStop").disabled = !active;
   const label = provider.selectedOptions.item(0)?.textContent;
@@ -4778,6 +4790,22 @@ function toggleReadingCloud(): void {
         videoId: state.video.id, kind: documentItem.kind, provider, revision: documentItem.speech_revision,
         voice: readingVoiceChoices ? $<HTMLSelectElement>("#readingCloudVoice").value : undefined,
       });
+  }
+}
+
+async function openReadingVoiceSettings(opener: HTMLButtonElement): Promise<void> {
+  if (!state.session.authenticated) return;
+  readingVoiceSettingsRequest?.abort();
+  const controller = readingVoiceSettingsRequest = new AbortController();
+  const dialog = $<HTMLDialogElement>("#readingVoiceSettingsDialog");
+  const content = $<HTMLDivElement>("#readingVoiceSettingsContent");
+  content.textContent = "載入中…";
+  openDialog(dialog, opener);
+  try {
+    const module = await import("./reading-voice-settings.js");
+    if (!controller.signal.aborted && dialog.open) module.mountReadingVoiceSettings(content, controller.signal);
+  } catch {
+    if (!controller.signal.aborted && dialog.open) content.textContent = "無法載入朗讀語音設定，請重新開啟。";
   }
 }
 
@@ -4809,6 +4837,13 @@ async function openReading() {
       try {
         const module = readingAudioModule ?? await import("./reading-audio.js");
         if (!current()) return;
+        if (!readingAudioModule) {
+          window.addEventListener(module.READING_VOICE_SETTINGS_CHANGED, () => {
+            if ($<HTMLDialogElement>("#readingDialog").open && $<HTMLSelectElement>("#readingCloudProvider").value === "elevenlabs") {
+              void changeReadingCloudProvider();
+            }
+          });
+        }
         readingAudioModule = module;
         readingVoiceChoices = result.speech_voice_choices === true;
         const providers = result.speech_providers.filter(module.isCloudReadingVoice);
@@ -7092,6 +7127,19 @@ function wireEvents() {
     }
   });
   $<HTMLSelectElement>("#readingCloudProvider").addEventListener("change", changeReadingCloudProvider);
+  $<HTMLSelectElement>("#readingCloudVoice").addEventListener("change", (event) => {
+    if ($<HTMLSelectElement>("#readingCloudProvider").value === "elevenlabs") {
+      readingElevenLabsVoice = (event.currentTarget as HTMLSelectElement).value;
+      renderReadingCloud();
+    }
+  });
+  $<HTMLButtonElement>("#readingVoiceSettingsButton").addEventListener("click", (event) => {
+    void openReadingVoiceSettings(event.currentTarget as HTMLButtonElement);
+  });
+  $<HTMLButtonElement>("#closeReadingVoiceSettingsButton").addEventListener("click", () => closeDialogById("#readingVoiceSettingsDialog"));
+  $<HTMLDialogElement>("#readingVoiceSettingsDialog").addEventListener("close", () => {
+    readingVoiceSettingsRequest?.abort();
+  });
   $<HTMLButtonElement>("#readingCloudToggle").addEventListener("click", toggleReadingCloud);
   $<HTMLButtonElement>("#readingCloudStop").addEventListener("click", () => readingCloudAudio?.stop());
   window.addEventListener("pagehide", () => readingCloudAudio?.stop());

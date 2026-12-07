@@ -31,7 +31,7 @@ final class ReadingSpeech: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesizerD
         let document: ReadingDocument
         let revision: String
         let provider: ReadingVoice
-        let voiceID: String?
+        var voiceID: String?
         let errorMessage: (Error) -> String?
         var part = 0
         var total = 0
@@ -146,6 +146,9 @@ final class ReadingSpeech: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesizerD
                 guard let self, self.cloud?.id == active.id else { return }
                 self.pending = nil
                 self.cloud?.total = part.total
+                if active.provider == .elevenlabs, active.voiceID == nil {
+                    self.cloud?.voiceID = part.resolvedVoiceID
+                }
                 try self.activateAudioSession()
                 let audio = try AVAudioPlayer(data: part.data, fileTypeHint: AVFileType.mp3.rawValue)
                 self.audio = audio

@@ -38,11 +38,11 @@ func TestElevenLabsErrorClassification(t *testing.T) {
 			`{"detail":{"status":"insufficient_balance"}}`,
 			CodeQuotaExceeded, "", ErrGeneration},
 		{"unknown code falls back to status", 400,
-			`{"detail":{"code":"some_future_code","status":"also_unknown"}}`,
-			CodeVoiceUnavailable, "", ErrVoice},
+			`{"detail":{"code":"some_new_model_error","status":"also_unknown"}}`,
+			CodeUnknown, "", ErrGeneration},
 		{"non JSON body falls back to status", 404,
 			`<html>not found</html>`,
-			CodeVoiceUnavailable, "", ErrVoice},
+			CodeUnknown, "", ErrGeneration},
 		{"request id with URL shape is dropped", 400,
 			`{"detail":{"code":"voice_not_found","request_id":"https://evil.example/x?sig=secret"}}`,
 			CodeVoiceUnavailable, "", ErrVoice},
@@ -50,6 +50,25 @@ func TestElevenLabsErrorClassification(t *testing.T) {
 			CodeAuthPermission, "", ErrGeneration},
 		{"server error by status", 503, ``,
 			CodeUpstream5xx, "", ErrGeneration},
+		{"valid legacy status follows unknown code", 400, `{"detail":{"code":"future_error","status":"voice_not_found"}}`,
+			CodeVoiceUnavailable, "", ErrVoice},
+		{"invalid voice ID", 400, `{"detail":{"code":"invalid_voice_id"}}`,
+			CodeVoiceIDInvalid, "", ErrVoice},
+		{"invalid voice settings is a parameter error", 400, `{"detail":{"code":"invalid_voice_settings"}}`,
+			CodeModelParameter, "", ErrGeneration},
+		{"workspace permission is distinct from quota", 403, `{"detail":{"code":"insufficient_permissions"}}`,
+			CodeAuthPermission, "", ErrGeneration},
+		{"workspace not found", 404, `{"detail":{"code":"workspace_not_found"}}`,
+			CodeAuthPermission, "", ErrGeneration},
+		{"model access denied", 403, `{"detail":{"code":"model_access_denied"}}`,
+			CodeModelParameter, "", ErrGeneration},
+		{"validation error response", 422, `{"detail":[{"loc":["body","model_id"],"msg":"invalid"}]}`,
+			CodeModelParameter, "", ErrGeneration},
+		{"payment required", 402, `{"detail":{"code":"insufficient_credits"}}`,
+			CodeQuotaExceeded, "", ErrGeneration},
+		{"concurrency limit", 429, `{"detail":{"code":"concurrent_limit_exceeded"}}`,
+			CodeRateLimited, "", ErrBusy},
+		{"upstream timeout", 504, ``, CodeTimeout, "", ErrGeneration},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			failure := failureForStatus(ElevenLabs, tc.status, []byte(tc.body), nil)
@@ -106,7 +125,7 @@ func TestSynthesizeClassifiesUpstreamStatuses(t *testing.T) {
 		{OpenAI, 429, ``, CodeRateLimited, ErrBusy},
 		{OpenAI, 500, ``, CodeUpstream5xx, ErrGeneration},
 		{ElevenLabs, 400, `{"detail":{"code":"model_not_allowed"}}`, CodeModelParameter, ErrGeneration},
-		{ElevenLabs, 404, ``, CodeVoiceUnavailable, ErrVoice},
+		{ElevenLabs, 404, ``, CodeUnknown, ErrGeneration},
 		{ElevenLabs, 429, `{"detail":{"status":"rate_limit_reached"}}`, CodeRateLimited, ErrBusy},
 	} {
 		t.Run(tc.provider+"/"+http.StatusText(tc.status), func(t *testing.T) {
@@ -120,7 +139,7 @@ func TestSynthesizeClassifiesUpstreamStatuses(t *testing.T) {
 			case OpenAI:
 				voice = "marin" // default voice, skips the catalog
 			case ElevenLabs:
-				voice = "Voice123" // custom ID, skips the catalog
+				voice = "1AKkSX7KMPHIWuz76m0n"
 			}
 			_, err := client.Synthesize(context.Background(), tc.provider, voice, "你好")
 			var failure *Failure

@@ -282,6 +282,9 @@ func (s *Server) apiGet(w http.ResponseWriter, r *http.Request, path string) {
 	}
 	// Literal paths first, in the order do_GET tests them.
 	switch path {
+	case "/api/user/reading-voice-presets":
+		s.apiReadingVoicePresets(w, r, "")
+		return
 	case "/api/config":
 		s.apiConfig(w, r)
 		return
@@ -369,6 +372,12 @@ func (s *Server) apiPost(w http.ResponseWriter, r *http.Request, path string) {
 		}
 	}
 	switch path {
+	case "/api/user/reading-voice-presets":
+		s.apiReadingVoicePresets(w, r, "")
+		return
+	case "/api/user/reading-voice-preview":
+		s.apiPreviewReadingVoice(w, r)
+		return
 	case "/api/feedback":
 		s.apiCreateProblemReport(w, r)
 		return
@@ -444,6 +453,9 @@ func (s *Server) apiPut(w http.ResponseWriter, r *http.Request, path string) {
 		return
 	}
 	switch path {
+	case "/api/user/reading-voice-default":
+		s.apiDefaultReadingVoice(w, r)
+		return
 	case "/api/push-device":
 		s.apiRegisterPushDevice(w, r)
 		return
@@ -452,6 +464,10 @@ func (s *Server) apiPut(w http.ResponseWriter, r *http.Request, path string) {
 		return
 	case "/api/correction-lexicon":
 		s.apiSaveCorrectionLexicon(w, r)
+		return
+	}
+	if voiceID, ok := strings.CutPrefix(path, "/api/user/reading-voice-presets/"); ok {
+		s.apiReadingVoicePresets(w, r, voiceID)
 		return
 	}
 	if rest, ok := strings.CutPrefix(path, "/api/folders/"); ok {
@@ -480,6 +496,10 @@ func (s *Server) apiPut(w http.ResponseWriter, r *http.Request, path string) {
 
 func (s *Server) apiDelete(w http.ResponseWriter, r *http.Request, path string) {
 	if !s.requireAPIAccess(w, r) {
+		return
+	}
+	if voiceID, ok := strings.CutPrefix(path, "/api/user/reading-voice-presets/"); ok {
+		s.apiReadingVoicePresets(w, r, voiceID)
 		return
 	}
 	if rest, ok := strings.CutPrefix(path, "/api/user/sessions/"); ok && deviceJTI.MatchString(rest) {
