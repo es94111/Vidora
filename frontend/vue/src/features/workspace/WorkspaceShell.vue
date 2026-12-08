@@ -1278,7 +1278,7 @@ async function logout(): Promise<void> {
                 v-if="audioNeedsProcessing"
                 type="button"
                 class="tool-button"
-                :disabled="startingAudio || captions.videoId !== currentVideo?.id"
+                :disabled="startingAudio || session.capabilitiesPending || captions.videoId !== currentVideo?.id"
                 :title="REPROCESS_COPY.readyTitle"
                 @click="startAudioProcessing"
               >開始處理</button>

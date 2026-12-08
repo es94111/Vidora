@@ -18,9 +18,11 @@ import {
   WORKSPACE_SIDEBAR_COLLAPSED_KEY,
   WORKSPACE_SIDEBAR_WIDTH_KEY,
 } from "@/features/workspace/layoutPreferences";
-import type { WorkspaceLibraryClient } from "@/api/clients/workspace";
+import { createWorkspaceClient, type WorkspaceLibraryClient } from "@/api/clients/workspace";
 import type { FolderListItem, VideoDetailInfo, VideoListItem } from "@/api/types";
-import { installMediaStubEnv, type MediaStubEnv } from "../player/helpers";
+import { REPROCESS_COPY } from "@/features/captions/reprocess";
+import { decodePlayerMedia } from "@/features/player/playback";
+import { deferred, installMediaStubEnv, type MediaStubEnv } from "../player/helpers";
 
 // W07 shell behaviour: P03/X09 (<video> identity across panel toggles, list
 // updates and theme changes), L09 (delete/replace release the old source via
@@ -286,6 +288,37 @@ describe("features/workspace/WorkspaceShell — L09 delete / source replace", ()
 });
 
 describe("features/workspace/WorkspaceShell — entries and copy", () => {
+  it("waits for AI capabilities before letting the player process a saved audio file", async () => {
+    const library = useLibraryStore();
+    const client = clientDouble();
+    library.setClient(client);
+    const config = await client.getConfig();
+    const pending = deferred<typeof config>();
+    await useSessionStore().load({
+      ...createWorkspaceClient(),
+      getSession: client.getSession,
+      getConfig: () => pending.promise,
+    }, { waitForCapabilities: false });
+
+    const wrapper = mountShell();
+    library.currentVideo = detail(ID_A, {
+      filename: "recording.m4a",
+      playerMedia: decodePlayerMedia({
+        id: ID_A, media_key: "key-a", playback: {
+          state: "ready", webm_url: "/media/recording",
+          background: { image_url: "/static/audio-backgrounds/misty-lake.webp" },
+        },
+      }),
+    });
+    await flushPromises();
+
+    const start = wrapper.get(`button[title="${REPROCESS_COPY.readyTitle}"]`).element as HTMLButtonElement;
+    expect(start.disabled).toBe(true);
+    pending.resolve({ ...config, aiAvailable: true, transcriptionAvailable: true });
+    await flushPromises();
+    expect(start.disabled).toBe(false);
+  });
+
   it("protects the new-folder name while the form is open", async () => {
     const store = useLibraryStore();
     store.setClient(clientDouble());
