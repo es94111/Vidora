@@ -268,6 +268,12 @@ extension APIClient {
         return response.job
     }
 
+    func startProcessing(videoID: String, language: LanguageSelection) async throws -> Job? {
+        let response: JobResponse = try await send("POST", "/api/videos/\(videoID)/process",
+            body: TranscribeRequest(languageSelection: language))
+        return response.job
+    }
+
     func startTranslationPreview(videoID: String) async throws -> Job? {
         let response: JobResponse = try await send("POST", "/api/videos/\(videoID)/jobs",
             query: [URLQueryItem(name: "kind", value: "translate_preview")], body: EmptyBody())

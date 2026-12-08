@@ -39,6 +39,7 @@ import type {
 } from "../../api/types";
 import type { ChunkSender } from "./chunkSender";
 import { CHUNK_CANCELLED_MESSAGE } from "./chunkSender";
+import { isSupportedAudioFile } from "./fileValidation";
 
 /** Legacy default chunk size (app.ts:2352): 4 MiB. */
 export const DEFAULT_UPLOAD_CHUNK_BYTES = 4 * 1024 ** 2;
@@ -104,7 +105,7 @@ export interface UploadApiClient {
     params: { filename: string; contentType: string; size: number },
     signal?: AbortSignal,
   ): Promise<UploadInfo>;
-  getUpload(videoId: string, uploadId: string, signal?: AbortSignal): Promise<UploadInfo>;
+  getUpload(videoId: string, uploadId: string, signal?: AbortSignal, includeFinalizing?: boolean): Promise<UploadInfo>;
   cancelUpload(videoId: string, uploadId: string, signal?: AbortSignal): Promise<void>;
   completeUpload(videoId: string, uploadId: string, query: string, signal?: AbortSignal): Promise<UploadCompleteInfo>;
   getVideo(videoId: string, signal?: AbortSignal): Promise<VideoDetailInfo>;
@@ -144,6 +145,7 @@ interface UploadSessionRecord {
   size: number;
   lastModified: number;
   previousMediaKey: string;
+  previousJobId?: string | null;
 }
 
 /* ── error helpers (legacy AppUploadError semantics) ────────────────────── */
@@ -270,8 +272,51 @@ export function createUploadService(deps: UploadServiceDeps): UploadService {
         videoId = createdVideo.id;
       }
       task.videoId = videoId;
+      const audio = isSupportedAudioFile(file);
       checkAborted();
       void task.refreshLibrary?.(videoId, "preparing").catch(() => undefined);
+      const confirmStatus = async (entry: UploadSessionRecord): Promise<UploadInfo> => {
+        const read = () => deps.client.getUpload(entry.videoId, entry.uploadId, signal, audio);
+        if (!audio) return read();
+        const deadline = Date.now() + 300_000;
+        while (Date.now() < deadline) {
+          let delay = 3_000;
+          try {
+            const current = await read();
+            if (!current.finalizing) return current;
+          } catch (cause) {
+            if (!isUploadRetryable(cause)) throw cause;
+            if (httpStatusOf(cause) === 429) delay = uploadRetryDelayMs(cause, 1);
+          }
+          task.statusText = "正在確認音檔儲存與排程…";
+          await sleep(delay, signal);
+          checkAborted();
+        }
+        throw new Error("暫時無法確認音檔是否已儲存。請稍後查看媒體庫與處理工作。");
+      };
+      const recoverJob = async (entry: UploadSessionRecord): Promise<JobDetailInfo | null> => {
+        if (audio && (!task.autoProcess || entry.previousJobId === undefined)) return null;
+        const latest = await deps.client.getVideoJob(entry.videoId, signal).catch(() => null);
+        if (audio && (latest?.kind !== "pipeline" || latest.id === entry.previousJobId)) return null;
+        return probedJobDetail(latest);
+      };
+      const finish = async (result: UploadCompleteInfo): Promise<void> => {
+        deleteSession(result.video.id);
+        task.result = result;
+        task.phase = "done";
+        task.progressPercent = 100;
+        if (audio) {
+          task.statusText = result.job
+            ? "音檔已排入背景處理，進度可在「處理工作」查看。"
+            : task.autoProcess
+              ? "音檔已儲存，尚未確認排程。請查看「處理工作」或從播放器開始處理。"
+              : "音檔已儲存。語音轉錄或聊天服務尚未就緒，可稍後開始處理。";
+        } else {
+          task.statusText = result.job ? UPLOAD_COPY.doneWithJob : UPLOAD_COPY.doneWithoutJob;
+        }
+        notify("success", task.statusText);
+        void await task.refreshLibrary?.(result.video.id, "complete").catch(() => undefined);
+      };
 
       // ── app.ts:2334-2356: resume, replace or create the upload session.
       let session = sessions.get(videoId) ?? null;
@@ -288,18 +333,31 @@ export function createUploadService(deps: UploadServiceDeps): UploadService {
       }
       if (session) {
         try {
-          const current = await deps.client.getUpload(videoId, session.uploadId, signal);
+          const current = await confirmStatus(session);
           session.offset = current.offset;
           session.chunkSize = current.chunkSize || session.chunkSize;
           session.size = current.size;
         } catch (cause) {
           if (httpStatusOf(cause) !== 404) throw cause;
+          if (audio) {
+            const saved = await deps.client.getVideo(videoId, signal).catch(() => null);
+            checkAborted();
+            if (saved?.mediaKey && saved.mediaKey !== session.previousMediaKey) {
+              await finish({ video: saved, job: await recoverJob(session) });
+              return;
+            }
+          }
           sessions.delete(videoId);
           session = null;
         }
       }
       if (!session) {
         const target = createdVideo ?? await deps.client.getVideo(videoId, signal);
+        let previousJobId: string | null | undefined;
+        if (audio && task.autoProcess) {
+          previousJobId = createdVideo ? null : await deps.client.getVideoJob(videoId, signal)
+            .then((job) => job?.id ?? null).catch(() => undefined);
+        }
         checkAborted();
         const created = await deps.client.createUpload(videoId, {
           filename: file.name,
@@ -315,6 +373,7 @@ export function createUploadService(deps: UploadServiceDeps): UploadService {
           size: file.size,
           lastModified: file.lastModified || 0,
           previousMediaKey: target.mediaKey,
+          previousJobId,
         };
         sessions.set(videoId, session);
       }
@@ -401,47 +460,39 @@ export function createUploadService(deps: UploadServiceDeps): UploadService {
         } catch (cause) {
           if (isCancelled(cause)) throw cause;
           const offset = errorOffsetOf(cause);
-          if (httpStatusOf(cause) === 409) {
-            if (!Number.isFinite(offset)) {
-              // F05: only an incomplete upload carries an offset; an active
-              // job must not loop — confirm through the media_key change.
-              const candidate = await deps.client.getVideo(videoId, signal).catch(() => null);
-              if (candidate?.mediaKey && candidate.mediaKey !== active.previousMediaKey) {
-                result = {
-                  video: candidate,
-                  job: probedJobDetail(await deps.client.getVideoJob(videoId, signal).catch(() => null)),
-                };
-                break;
-              }
-              throw cause;
-            }
+          const status = httpStatusOf(cause);
+          if (status === 409 && Number.isFinite(offset)) {
             active.offset = offset;
             task.offset = offset;
             task.phase = "uploading";
             continue;
           }
-          if (httpStatusOf(cause) === 404) {
-            // The session may be gone because a previous complete succeeded.
-            // Legacy app.ts:2454-2466 treats *any* probe failure as "no
-            // status": the media_key confirmation below must still run (F05).
-            const current = await deps.client
-              .getUpload(videoId, active.uploadId, signal)
-              .catch(() => null);
-            if (current) {
+          if (status === 404 || status === 409) {
+            // An audio finalizer owns the session until saving and queueing
+            // reach a result. Poll that claim before looking up its media.
+            const current = status === 404 || audio ? await confirmStatus(active).catch((probeError: unknown) => {
+              if (audio && httpStatusOf(probeError) !== 404) throw probeError;
+              return null;
+            }) : null;
+            if (current && (status === 404 || (audio && current.offset === file.size && retries < 5))) {
               active.offset = current.offset;
               task.offset = current.offset;
-              task.phase = "uploading";
+              if (status === 409) {
+                retries += 1;
+                await sleep(uploadRetryDelayMs(cause, retries), signal);
+                checkAborted();
+              }
               continue;
             }
             const candidate = await deps.client.getVideo(videoId, signal).catch(() => null);
             if (candidate?.mediaKey && candidate.mediaKey !== active.previousMediaKey) {
               result = {
                 video: candidate,
-                job: probedJobDetail(await deps.client.getVideoJob(videoId, signal).catch(() => null)),
+                job: await recoverJob(active),
               };
               break;
             }
-            deleteSession(videoId);
+            if (status === 404) deleteSession(videoId);
             throw cause;
           }
           if (!isUploadRetryable(cause)) throw cause;
@@ -453,7 +504,7 @@ export function createUploadService(deps: UploadServiceDeps): UploadService {
           checkAborted();
           let current: UploadInfo | null = null;
           try {
-            current = await deps.client.getUpload(videoId, active.uploadId, signal);
+            current = await confirmStatus(active);
           } catch (statusCause) {
             if (httpStatusOf(statusCause) !== 404) throw statusCause;
           }
@@ -467,7 +518,7 @@ export function createUploadService(deps: UploadServiceDeps): UploadService {
             if (video.mediaKey && video.mediaKey !== active.previousMediaKey) {
               result = {
                 video,
-                job: probedJobDetail(await deps.client.getVideoJob(videoId, signal).catch(() => null)),
+                job: await recoverJob(active),
               };
               break;
             }
@@ -477,13 +528,7 @@ export function createUploadService(deps: UploadServiceDeps): UploadService {
         }
       }
 
-      deleteSession(videoId);
-      task.result = result;
-      task.phase = "done";
-      task.progressPercent = 100;
-      task.statusText = result?.job ? UPLOAD_COPY.doneWithJob : UPLOAD_COPY.doneWithoutJob;
-      notify("success", task.statusText);
-      void await task.refreshLibrary?.(videoId, "complete").catch(() => undefined);
+      await finish(result);
     } catch (cause) {
       if (isCancelled(cause)) {
         task.phase = "cancelled";

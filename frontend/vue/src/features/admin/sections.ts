@@ -24,6 +24,7 @@ export type AdminSectionId =
   | "budgets"
   | "alerts"
   | "backups"
+  | "restic"
   | "google-drive"
   | "mega-s4"
   | "cloudflare-tunnel"
@@ -66,6 +67,7 @@ export const SECTIONS: Record<AdminSectionId, AdminSectionSpec> = {
   roles: { title: "管理角色", description: "管理角色僅能由部署環境授予。每次 API 都重新驗證權限，無法在網頁自行升級。" },
   alerts: { title: "異常通知", description: "集中追蹤失敗率、卡住工作、請求配額及預算警示；可啟用自訂 HTTPS Webhook。" },
   backups: { title: "網站備份與復原", description: "排程資料庫與本機媒體備份，支援備份檔上傳、驗證、下載與安全還原。", create: "立即備份" },
+  restic: { title: "Restic 備份", description: "將資料庫與媒體加密備份至 MEGA S4 私有貯體。" },
   "google-drive": { title: "Google Drive 備份", description: "連接 Google 帳號，每部影片各自備份到一個資料夾，內含影片原檔與字幕檔。" },
   "mega-s4": { title: "MEGA S4 儲存", description: "設定 MEGA S4 連線，讓影片原檔存放在 S4 bucket，並可把本機備份上傳到同一 bucket。" },
   "cloudflare-tunnel": { title: "Cloudflare Tunnel", description: "讓 Vidora 自行管理 cloudflared：服務健康時 tunnel 在線，本機健康檢查失敗時自動中斷 tunnel，讓流量改走健康的 replica。" },
@@ -85,6 +87,7 @@ export const SECTION_CAPABILITIES: Record<string, string> = {
   "ask-prompts": "settings.read",
   retention: "settings.read",
   "google-drive": "settings.read",
+  restic: "backups.read",
   "mega-s4": "settings.read",
   "cloudflare-tunnel": "settings.read",
   pricing: "pricing.read",
@@ -221,7 +224,7 @@ export const NAV_GROUPS: readonly AdminNavGroup[] = [
     topics: [
       { label: "錯誤與回報", sections: ["errors", "feedback", "alerts", "quality", "jobs"] },
       { label: "系統狀態", sections: ["overview", "health", "updates", "cloudflare-tunnel"] },
-      { label: "備份與復原", sections: ["backups", "google-drive", "mega-s4"] },
+      { label: "備份與復原", sections: ["backups", "restic", "google-drive", "mega-s4"] },
       { label: "管理紀錄與政策", sections: ["audit", "retention", "api-rate-limits"] },
     ],
   },

@@ -16,8 +16,14 @@ private struct AudioUploadEnvelope: Decodable, Sendable {
         let uploadId: String
         let offset: Int64
         let chunkSize: Int?
+        let finalizing: Bool?
     }
     let upload: Upload
+}
+
+struct AudioUploadResult: Decodable, Sendable {
+    let video: VideoDetail
+    let job: Job?
 }
 
 struct AudioUploadCheckpoint: Sendable {
@@ -35,8 +41,9 @@ extension APIClient {
         _ file: URL,
         folderID: String?,
         checkpoint: AudioUploadCheckpoint?,
+        language: LanguageSelection?,
         progress: @MainActor (AudioUploadCheckpoint, Double) -> Void
-    ) async throws -> VideoRoute {
+    ) async throws -> AudioUploadResult {
         let scoped = file.startAccessingSecurityScopedResource()
         defer { if scoped { file.stopAccessingSecurityScopedResource() } }
         let title = file.deletingPathExtension().lastPathComponent
@@ -57,18 +64,52 @@ extension APIClient {
         let id = current.videoID
         progress(current, 0)
         let base = "/api/videos/\(id)/uploads"
+        var completionQuery: [URLQueryItem] = []
+        if let language {
+            let selection = String(decoding: try JSONEncoder().encode(language), as: UTF8.self)
+            completionQuery = [.init(name: "auto_process", value: "1"),
+                               .init(name: "language_selection", value: selection)]
+        }
+
+        func completedAudio() async throws -> AudioUploadResult? {
+            let saved = try await video(id)
+            guard saved.hasMedia, saved.playback?.background != nil else { return nil }
+            let job = language == nil ? nil : try? await latestJob(videoID: id)
+            return AudioUploadResult(video: saved, job: job?.kind == "pipeline" ? job : nil)
+        }
+
+        func confirmedStatus(_ path: String) async throws -> AudioUploadEnvelope {
+            let query = [URLQueryItem(name: "include_finalizing", value: "1")]
+            let deadline = Date().addingTimeInterval(300)
+            while Date() < deadline {
+                var delay = 3
+                do {
+                    let current: AudioUploadEnvelope = try await get(path, query: query)
+                    if current.upload.finalizing != true { return current }
+                } catch let error as APIError {
+                    switch error.kind {
+                    case .network, .unavailable, .server, .decoding:
+                        break
+                    case .rateLimited:
+                        delay = min(60, max(1, error.retryAfter ?? 5))
+                    default:
+                        throw error
+                    }
+                }
+                try await Task.sleep(for: .seconds(delay))
+            }
+            throw APIError(kind: .network, status: 0, message: "暫時無法確認音檔是否已儲存。請稍後查看媒體庫與處理工作。")
+        }
+
         do {
             var existing: AudioUploadEnvelope?
             if let path = current.uploadPath {
                 do {
-                    existing = try await get(path)
+                    existing = try await confirmedStatus(path)
                 } catch let error as APIError where error.kind == .notFound {
                     // A completed request may have lost its response. Confirm
                     // the audio before creating a replacement upload session.
-                    let verified = try await video(id)
-                    if verified.hasMedia, verified.playback?.background != nil {
-                        return VideoRoute(id: id, title: verified.displayTitle)
-                    }
+                    if let completed = try await completedAudio() { return completed }
                 }
             }
             let started: AudioUploadEnvelope
@@ -109,15 +150,30 @@ extension APIClient {
                 progress(current, Double(offset) / Double(size))
             }
             try Task.checkCancellation()
-            let completed: VideoDetailResponse
-            do {
-                completed = try await send("POST", path + "/complete", body: nil as EmptyBody?, timeout: 300)
-            } catch let error as APIError {
-                guard case .network = error, let verified = try? await video(id),
-                      verified.hasMedia, verified.playback?.background != nil else { throw error }
-                return VideoRoute(id: id, title: verified.displayTitle)
+            let confirmUntil = Date().addingTimeInterval(300)
+            while true {
+                do {
+                    return try await send("POST", path + "/complete", query: completionQuery,
+                                          body: nil as EmptyBody?, timeout: 300)
+                } catch let error as APIError {
+                    switch error.kind {
+                    case .rateLimited:
+                        break
+                    case .network, .notFound, .conflict, .unavailable, .server, .decoding:
+                        do {
+                            let active = try await confirmedStatus(path)
+                            guard active.upload.offset == size else { throw error }
+                        } catch let statusError as APIError where statusError.kind == .notFound {
+                            guard let completed = try await completedAudio() else { throw error }
+                            return completed
+                        }
+                    default:
+                        throw error
+                    }
+                    guard Date() < confirmUntil else { throw error }
+                    try await Task.sleep(for: .seconds(min(15, max(1, error.retryAfter ?? 3))))
+                }
             }
-            return VideoRoute(id: id, title: completed.video.displayTitle)
         } catch is CancellationError {
             let canceled = current
             Task.detached { await self.cancelAudioUpload(canceled) }

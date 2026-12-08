@@ -9,12 +9,13 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 	_ "time/tzdata"
 )
 
-const usage = "vidora-restic schedule | init | backup | snapshots | check | restore <snapshot-id>"
+const usage = "vidora-restic schedule | serve | health | init | backup | snapshots | check | restore <snapshot-id>"
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -33,12 +34,23 @@ func run(ctx context.Context, args []string) error {
 	if (args[0] == "restore" && len(args) != 2) || (args[0] != "restore" && len(args) != 1) {
 		return errors.New(usage)
 	}
-	sourceRequired := args[0] == "schedule" || args[0] == "backup" || args[0] == "init"
+	if args[0] == "health" {
+		return checkControlHealth(ctx)
+	}
+	sourceRequired := args[0] == "schedule" || args[0] == "serve" || args[0] == "backup" || args[0] == "init"
 	settings, err := loadConfig(sourceRequired)
 	if err != nil {
 		return err
 	}
-	if args[0] == "schedule" {
+	if args[0] == "schedule" || args[0] == "serve" {
+		unlock, err := lockFile(filepath.Join(settings.workDir, ".scheduler.lock"))
+		if err != nil {
+			return err
+		}
+		defer unlock()
+		if args[0] == "serve" {
+			return serveControl(ctx, settings)
+		}
 		return schedule(ctx)
 	}
 	unlock, err := lockWorkDir(settings.workDir)
@@ -53,7 +65,7 @@ func run(ctx context.Context, args []string) error {
 			slog.Info("Restic 儲存庫已初始化")
 		}
 	case "backup":
-		err = settings.backup(ctx)
+		_, err = settings.backup(ctx, "")
 	case "snapshots":
 		var snapshots []resticSnapshot
 		snapshots, err = settings.snapshots(ctx, completeTag)

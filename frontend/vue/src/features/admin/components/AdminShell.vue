@@ -59,6 +59,7 @@ import PricingPanel from "./panels/PricingPanel.vue";
 import ReportsPanel from "./panels/ReportsPanel.vue";
 import AlertsPanel from "./panels/AlertsPanel.vue";
 import BackupsPanel from "./panels/BackupsPanel.vue";
+import ResticPanel from "./panels/ResticPanel.vue";
 import GoogleDrivePanel from "./panels/GoogleDrivePanel.vue";
 import MegaS4Panel from "./panels/MegaS4Panel.vue";
 import TunnelPanel from "./panels/TunnelPanel.vue";
@@ -125,6 +126,7 @@ const PANELS: Record<AdminSectionId, Component> = {
   budgets: ReportsPanel,
   alerts: AlertsPanel,
   backups: BackupsPanel,
+  restic: ResticPanel,
   "google-drive": GoogleDrivePanel,
   "mega-s4": MegaS4Panel,
   "cloudflare-tunnel": TunnelPanel,

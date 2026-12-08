@@ -270,6 +270,10 @@ struct MainTabs: View {
                 case .video(let route):
                     tab = .library
                     libraryPath.append(.video(route))
+                case .audio(let route, let notice):
+                    tab = .library
+                    libraryPath.append(.video(route))
+                    library.notice = notice
                 case .playlist:
                     tab = .library
                 }

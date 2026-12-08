@@ -397,6 +397,33 @@ func (r *UploadRegistry) Get(id, videoID, owner string) *UploadSession {
 	return r.sessionFromRow(row)
 }
 
+// FinalizingAudioStatus is visible after Take, including when storage has
+// already consumed the temporary file. The transfer is complete at this point.
+func (r *UploadRegistry) FinalizingAudioStatus(id, videoID, owner string) (map[string]any, error) {
+	if !validUploadID(id) || r.Store == nil {
+		return nil, nil
+	}
+	now := r.now()
+	row, err := r.Store.GetFinalizingAudioUpload(uploadContext(), id, videoID, owner, now)
+	if err != nil || row == nil {
+		return nil, err
+	}
+	session := &UploadSession{
+		ID: row.ID, Filename: row.Filename, Size: row.Size, ChunkSize: row.ChunkSize,
+		received: row.Size, expiresAt: row.ExpiresAt,
+	}
+	result := session.Payload(now)
+	result["finalizing"] = true
+	return result, nil
+}
+
+// FinishAudioUpload drops the claim after the media and optional processing
+// job have reached a result. A crash leaves the row reclaimable by its TTL.
+func (r *UploadRegistry) FinishAudioUpload(session *UploadSession) error {
+	_, err := r.Store.DeleteUploadSession(uploadContext(), session.ID)
+	return err
+}
+
 // Status reports the current offset, or nil once the session expired. The
 // snapshot may race a concurrent cancel; the next mutating call fails closed.
 func (s *UploadSession) Status(now time.Time) map[string]any {

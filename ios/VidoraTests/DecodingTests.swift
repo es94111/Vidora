@@ -1,6 +1,101 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import Vidora
+
+private final class AudioUploadProtocol: URLProtocol, @unchecked Sendable {
+    private static let finalizingPolls = Mutex(0)
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+
+    override func startLoading() {
+        guard let url = request.url else { return }
+        let job = #"{"id":"queued-audio","kind":"pipeline","video_id":"a","status":"queued","progress":0}"#
+        let audio = #"{"id":"a","title":"Recording","has_media":true,"playback":{"state":"ready","webm_url":"/media/a","background":{"id":"misty-lake","name":"Lake","category":"landscape","image_url":"/static/audio-backgrounds/misty-lake.webp","thumbnail_url":"/static/audio-backgrounds/misty-lake-thumb.webp"}}}"#
+        let draft = #"{"video":{"id":"a","title":"Recording","has_media":false}}"#
+        let initial = #"{"upload":{"upload_id":"u","offset":0,"chunk_size":4}}"#
+        let chunk = #"{"upload":{"upload_id":"u","offset":4,"chunk_size":4}}"#
+        let status: Int
+        let body: String
+        switch (request.httpMethod, url.path) {
+        case ("POST", "/api/videos"):
+            if url.host == "finalizing.example.test" { Self.finalizingPolls.withLock { $0 = 0 } }
+            (status, body) = (201, draft)
+        case ("POST", "/api/videos/a/uploads"):
+            (status, body) = (201, initial)
+        case ("PUT", "/api/videos/a/uploads/u"):
+            (status, body) = (200, chunk)
+        case ("POST", "/api/videos/a/uploads/u/complete"):
+            let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            let automatic = query.first { $0.name == "auto_process" }?.value
+            let language = query.first { $0.name == "language_selection" }?.value
+            if url.host == "media-only.example.test" {
+                (status, body) = query.isEmpty ? (201, "{\"video\":\(audio),\"job\":null}") : (422, "{}")
+            } else if automatic == "1", let language,
+                      let selection = try? JSONSerialization.jsonObject(with: Data(language.utf8)) as? [String: Any],
+                      selection["mode"] as? String == "fixed", selection["ids"] as? [String] == ["ja"] {
+                if url.host == "lost-response.example.test" {
+                    (status, body) = (409, #"{"error":"processing already active"}"#)
+                } else if url.host == "finalizing.example.test" {
+                    (status, body) = (507, #"{"error":"missing temporary file"}"#)
+                } else {
+                    (status, body) = (201, "{\"video\":\(audio),\"job\":\(job)}")
+                }
+            } else {
+                (status, body) = (422, #"{"error":"missing audio pipeline language"}"#)
+            }
+        case ("GET", "/api/videos/a/uploads/u") where url.host == "finalizing.example.test":
+            let optedIn = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
+                .contains(URLQueryItem(name: "include_finalizing", value: "1")) == true
+            if optedIn {
+                let poll = Self.finalizingPolls.withLock { count in
+                    count += 1
+                    return count
+                }
+                switch poll {
+                case 2:
+                    (status, body) = (200, #"{"upload":{"upload_id":"u","offset":4,"chunk_size":4,"finalizing":true}}"#)
+                case 1, 3:
+                    (status, body) = (503, "{}")
+                default:
+                    (status, body) = (404, "{}")
+                }
+            } else {
+                (status, body) = (422, #"{"error":"missing finalizing opt-in"}"#)
+            }
+        case ("GET", "/api/videos/a") where url.host == "lost-response.example.test" || url.host == "finalizing.example.test":
+            (status, body) = (200, "{\"video\":\(audio)}")
+        case ("GET", "/api/videos/a/job") where url.host == "lost-response.example.test" || url.host == "finalizing.example.test":
+            (status, body) = (200, "{\"job\":\(job)}")
+        default:
+            (status, body) = (404, "{}")
+        }
+        let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1",
+                                       headerFields: ["Content-Type": "application/json"])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
+
+struct AudioUploadTests {
+    @MainActor @Test(arguments: ["processed.example.test", "media-only.example.test", "lost-response.example.test", "finalizing.example.test"])
+    func completesAudioUploads(host: String) async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [AudioUploadProtocol.self]
+        let client = APIClient(baseURL: URL(string: "https://\(host)")!, sessionToken: nil, configuration: configuration)
+        let file = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).mp3")
+        try Data([1, 2, 3, 4]).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let language: LanguageSelection? = host == "media-only.example.test" ? nil : .fixed("ja")
+        let result = try await client.uploadAudioFile(file, folderID: nil, checkpoint: nil,
+                                                      language: language) { _, _ in }
+        #expect(result.video.hasMedia)
+        #expect(result.job?.id == (language == nil ? nil : "queued-audio"))
+    }
+}
 
 struct DecodingTests {
     private func decode<T: Decodable>(_ type: T.Type, _ json: String) throws -> T {

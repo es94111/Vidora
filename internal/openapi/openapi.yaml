@@ -773,6 +773,66 @@ paths:
           $ref: "#/components/responses/Error"
         default:
           $ref: "#/components/responses/Error"
+  /api/admin/restic:
+    get:
+      operationId: adminGetRestic
+      summary: 查看 Restic 備份
+      description: 需要 backups.read。查看獨立備份服務狀態、每日排程、最近執行結果與已驗證快照。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: Restic 備份狀態
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ResticStatus" }
+        "4XX": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/admin/restic/schedule:
+    put:
+      operationId: adminSaveResticSchedule
+      summary: 儲存 Restic 備份排程
+      description: 需要 backups.write。啟停每日備份或調整臺北時間。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ResticSchedule" }
+      responses:
+        "200":
+          description: 儲存後的備份狀態
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ResticStatus" }
+        "4XX": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/admin/restic/run:
+    post:
+      operationId: adminRunResticBackup
+      summary: 立即執行 Restic 備份
+      description: 需要 backups.write。工作在獨立容器背景執行，接受請求後可查詢備份狀態。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false }
+      responses:
+        "202":
+          description: 已接受備份請求
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ResticRun" }
+        "409": { $ref: "#/components/responses/Error" }
+        "4XX": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
   /api/admin/backups:
     get:
       operationId: adminListBackups
@@ -6605,6 +6665,7 @@ paths:
       parameters:
         - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
         - { name: uploadId, in: path, required: true, schema: { type: string }, description: 上傳工作階段 ID。 }
+        - { name: include_finalizing, in: query, schema: { type: string, const: "1" }, description: 傳入 1 可查詢正在儲存與確認排程的音檔。此時回傳 finalizing，offset 為檔案大小。 }
       responses:
         "200":
           description: 上傳狀態
@@ -6614,7 +6675,11 @@ paths:
                 type: object
                 required: [upload]
                 properties:
-                  upload: { type: object, description: 上傳工作階段狀態。 }
+                  upload:
+                    type: object
+                    description: 上傳工作階段狀態。
+                    properties:
+                      finalizing: { type: boolean, const: true, description: 音檔正在儲存與確認排程。 }
         "4XX":
           $ref: "#/components/responses/Error"
         default:
@@ -6673,12 +6738,14 @@ paths:
     post:
       operationId: completeUpload
       summary: 完成上傳
-      description: 提交組裝完成的檔案。音檔驗證可解碼後保存原檔，並可選擇自動排入處理。
+      description: 提交組裝完成的檔案。音檔驗證可解碼後保存原檔，並可選擇自動排入處理。連線中斷時，可查詢同一個上傳 ID 是否仍在儲存。
       tags: [uploads]
       x-vidora-auth-level: session
       parameters:
         - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
         - { name: uploadId, in: path, required: true, schema: { type: string }, description: 上傳工作階段 ID。 }
+        - { name: auto_process, in: query, schema: { type: string }, description: 傳入 1 或 true，AI 就緒時排入自動處理。 }
+        - { name: language_selection, in: query, schema: { type: string }, description: 以 JSON 字串傳送語音語言選擇。 }
       requestBody:
         required: false
         content:
@@ -7016,6 +7083,43 @@ components:
       description: 已驗證擁有者的音檔禁止快取。
       schema: { type: string, const: "private, no-store" }
   schemas:
+    ResticSchedule:
+      type: object
+      required: [enabled, time]
+      additionalProperties: false
+      properties:
+        enabled: { type: boolean }
+        time: { type: string, pattern: "^(0[0-9]|1[0-9]|2[0-3]):[0-5][0-9]$", description: 臺北時間。 }
+    ResticRun:
+      type: object
+      required: [id, trigger, status, started_at]
+      properties:
+        id: { type: string }
+        trigger: { type: string, enum: [manual, scheduled] }
+        status: { type: string, enum: [running, succeeded, failed] }
+        started_at: { type: string, format: date-time }
+        finished_at: { type: string, format: date-time }
+        snapshot_id: { type: string, pattern: "^[a-f0-9]{64}$" }
+        message: { type: string, description: 可顯示的失敗摘要。 }
+    ResticStatus:
+      type: object
+      required: [availability, timezone, snapshots]
+      properties:
+        availability: { type: string, enum: [unconfigured, worker_unavailable, checking, repository_unavailable, ready] }
+        timezone: { type: string, const: Asia/Taipei }
+        schedule: { $ref: "#/components/schemas/ResticSchedule" }
+        next_run_at: { type: string, format: date-time }
+        last_run: { $ref: "#/components/schemas/ResticRun" }
+        snapshots:
+          type: array
+          maxItems: 20
+          description: 最近已驗證的完整快照。
+          items:
+            type: object
+            required: [id, time]
+            properties:
+              id: { type: string, pattern: "^[a-f0-9]{64}$" }
+              time: { type: string, format: date-time }
     PlaybackMediaStatus:
       type: object
       additionalProperties: true

@@ -80,10 +80,9 @@ final class APIClient: Sendable {
         return encoder
     }()
 
-    init(baseURL: URL, sessionToken: String?) {
+    init(baseURL: URL, sessionToken: String?, configuration: URLSessionConfiguration = .ephemeral) {
         self.baseURL = baseURL
         self.sessionToken = sessionToken
-        let configuration = URLSessionConfiguration.ephemeral
         // The session cookie is set by hand on every request; nothing the
         // server sends back should be stored or replayed by URLSession.
         configuration.httpShouldSetCookies = false

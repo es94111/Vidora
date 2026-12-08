@@ -3,6 +3,7 @@ import UniformTypeIdentifiers
 
 enum ImportOutcome {
     case video(VideoRoute)
+    case audio(VideoRoute, notice: String)
     case playlist(Int)
 }
 
@@ -250,6 +251,7 @@ struct ImportView: View {
         guard audioTask == nil else { return }
         let client = app.client
         let folder = folderID
+        let language = app.config.canTranscribe && app.config.canUseAI ? languageID.languageSelection : nil
         error = nil
         audioProgress = 0
         audioTask = Task {
@@ -258,13 +260,23 @@ struct ImportView: View {
                 audioProgress = nil
             }
             do {
-                let route = try await client.uploadAudioFile(file, folderID: folder, checkpoint: audioCheckpoint) { checkpoint, progress in
+                let result = try await client.uploadAudioFile(file, folderID: folder, checkpoint: audioCheckpoint,
+                                                              language: language) { checkpoint, progress in
                     audioCheckpoint = checkpoint
                     audioProgress = progress
                 }
                 guard !Task.isCancelled, client === app.client else { return }
                 audioCheckpoint = nil
-                onFinished(.video(route))
+                let route = VideoRoute(id: result.video.id, title: result.video.displayTitle)
+                let notice: String
+                if result.job != nil {
+                    notice = "音檔已排入背景處理，結果可在「工作」查看。"
+                } else if language != nil {
+                    notice = "音檔已儲存，尚未確認排程。請查看「工作」或從播放器開始處理。"
+                } else {
+                    notice = "音檔已儲存。語音轉錄或聊天服務尚未就緒，可稍後開始處理。"
+                }
+                onFinished(.audio(route, notice: notice))
                 dismiss()
             } catch is CancellationError {
                 error = "音檔上傳已取消。"

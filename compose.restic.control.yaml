@@ -1,0 +1,16 @@
+# 與 compose.restic.yaml 一起載入。主機位址須為私有網路的介面位址。
+services:
+  backup:
+    command: [serve]
+    environment:
+      VIDORA_RESTIC_CONTROL_TOKEN: ${VIDORA_RESTIC_CONTROL_TOKEN:?設定兩個服務共用的控制金鑰}
+    ports:
+      - target: 8080
+        published: "${VIDORA_RESTIC_CONTROL_PORT:-18081}"
+        host_ip: ${VIDORA_RESTIC_CONTROL_IP:?設定 Oracle 的私有網路位址}
+        protocol: tcp
+    healthcheck:
+      test: [CMD, /usr/local/bin/vidora-restic, health]
+      interval: 30s
+      timeout: 4s
+      retries: 3

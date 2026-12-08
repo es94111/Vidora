@@ -43,20 +43,20 @@ type mediaObject struct {
 	SHA256      string `json:"sha256"`
 }
 
-func (c config) backup(ctx context.Context) error {
+func (c config) backup(ctx context.Context, runTag string) (resticSnapshot, error) {
 	source, err := c.sourceStorage()
 	if err != nil {
-		return err
+		return resticSnapshot{}, err
 	}
 	stage, err := newStageDir(c.workDir, capturePrefix)
 	if err != nil {
-		return err
+		return resticSnapshot{}, err
 	}
 	defer os.RemoveAll(stage)
 	slog.Info("開始匯出 PostgreSQL 與媒體清單")
 	snapshot, err := exportDatabase(ctx, stage)
 	if err != nil {
-		return err
+		return resticSnapshot{}, err
 	}
 	result := manifest{
 		Version: 1, CapturedAt: snapshot.At.UTC(), SchemaVersion: snapshot.SchemaVersion,
@@ -65,51 +65,53 @@ func (c config) backup(ctx context.Context) error {
 	}
 	result.DatabaseSHA256, err = hashFile(ctx, filepath.Join(stage, dumpFile))
 	if err != nil {
-		return err
+		return resticSnapshot{}, err
 	}
 	dataset := filepath.Join(c.workDir, ".vidora-restic-dataset")
 	previous := cachedObjects(dataset, result.Source)
 	slog.Info("開始讀取備份媒體", "required", len(snapshot.RequiredMediaKeys))
 	result.Objects, err = stageMedia(ctx, source, stage, dataset, previous, snapshot, c.limitKiB*1024)
 	if err != nil {
-		return err
+		return resticSnapshot{}, err
 	}
 	raw, err := json.MarshalIndent(result, "", "  ")
 	if err != nil {
-		return err
+		return resticSnapshot{}, err
 	}
 	if err := os.WriteFile(filepath.Join(stage, manifestFile), raw, 0o600); err != nil {
-		return err
+		return resticSnapshot{}, err
 	}
 	// The whole dataset is replaceable local cache. Hard links in stage keep
 	// verified bytes alive while the previous directory is removed.
 	if err := os.RemoveAll(dataset); err != nil {
-		return err
+		return resticSnapshot{}, err
 	}
 	if err := os.Rename(stage, dataset); err != nil {
-		return err
+		return resticSnapshot{}, err
 	}
-	runTag := "vidora-run-" + strings.TrimPrefix(filepath.Base(stage), capturePrefix)
+	if runTag == "" {
+		runTag = "vidora-run-" + strings.TrimPrefix(filepath.Base(stage), capturePrefix)
+	}
 	slog.Info("開始上傳 Restic 加密快照", "objects", len(result.Objects))
 	if _, err := c.restic(ctx, dataset, "backup", "--host", "vidora-restic", "--ignore-ctime", "--tag", pendingTag+","+runTag, "."); err != nil {
-		return err
+		return resticSnapshot{}, err
 	}
 	if _, err := c.restic(ctx, "", "check"); err != nil {
-		return err
+		return resticSnapshot{}, err
 	}
 	_, tagErr := c.restic(ctx, "", "tag", "--tag", pendingTag+","+runTag, "--remove", pendingTag, "--add", completeTag)
 	complete, err := c.snapshots(ctx, completeTag+","+runTag)
 	if err != nil {
-		return errors.Join(tagErr, err)
+		return resticSnapshot{}, errors.Join(tagErr, err)
 	}
 	if len(complete) != 1 || !fullDigest(complete[0].ID) {
-		return errors.Join(tagErr, errors.New("找不到本次已完成的 Restic 快照"))
+		return resticSnapshot{}, errors.Join(tagErr, errors.New("找不到本次已完成的 Restic 快照"))
 	}
 	if tagErr != nil {
 		slog.Warn("已確認新快照完成，Restic 整理標籤時回報錯誤", "error", tagErr)
 	}
 	slog.Info("完成 Vidora 備份", "snapshot", complete[0].ID, "objects", len(result.Objects), "captured_at", result.CapturedAt)
-	return nil
+	return complete[0], nil
 }
 
 func exportDatabase(ctx context.Context, stage string) (store.BackupSnapshot, error) {

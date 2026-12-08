@@ -96,6 +96,7 @@ import {
   type AdminWebSearchData,
 } from "./types";
 import type { AdminSectionId } from "./sections";
+import { decodeResticStatus, type ResticSchedule, type ResticStatus } from "./restic";
 
 /** Legacy usage-event sentinel for "no video" groups (admin.ts:2028). */
 export const USAGE_NO_VIDEO = "__none__";
@@ -258,6 +259,8 @@ export interface AdminApi {
   backupMegaS4(): Promise<AdminActionResult>;
   /** POST /api/admin/megas4/migrate — 啟動既有本機影片搬移到 bucket 的背景作業。 */
   migrateMegaS4(): Promise<AdminActionResult>;
+  saveResticSchedule(body: ResticSchedule): Promise<AdminActionResult>;
+  runResticBackup(): Promise<AdminActionResult>;
   /** GET /api/admin/tunnel — 只讀狀態（狀態輪詢用，不經 section 載入路徑）。 */
   getTunnel(signal?: AbortSignal): Promise<AdminTunnelStatus>;
   /** PUT /api/admin/tunnel — token 留空表示不變更；儲存立即生效、不需重啟。 */
@@ -303,6 +306,7 @@ export type AdminSectionResult =
   | { kind: "jobs"; data: AdminListPayload<AdminJobRow> }
   | { kind: "alerts"; data: AdminListPayload<AdminAlertRow> }
   | { kind: "backups"; data: AdminListPayload<AdminBackupRow> }
+  | { kind: "restic"; data: ResticStatus }
   | { kind: "pricing"; data: AdminListPayload<AdminPricingRow> }
   | { kind: "costs"; data: AdminCostsData }
   | { kind: "quality"; data: AdminQualityData }
@@ -391,6 +395,8 @@ export function createAdminApi(options: AdminApiOptions): AdminApi {
         return { kind: "alerts", data: await readList("/api/admin/alerts" + listQueryString(query), decodeAlertRow, signal) };
       case "backups":
         return { kind: "backups", data: await readList("/api/admin/backups" + listQueryString(query), decodeBackupRow, signal) };
+      case "restic":
+        return { kind: "restic", data: await read("/api/admin/restic", decodeResticStatus, signal) };
       case "pricing":
         return { kind: "pricing", data: await readList("/api/admin/pricing" + listQueryString(query), decodePricingRow, signal) };
       case "costs":
@@ -540,6 +546,8 @@ export function createAdminApi(options: AdminApiOptions): AdminApi {
         acknowledge_separate_secrets: true,
       }),
     deleteBackup: (backupId) => mutate(`/api/admin/backups/${encodeURIComponent(backupId)}`, "DELETE"),
+    saveResticSchedule: (body) => mutate("/api/admin/restic/schedule", "PUT", body),
+    runResticBackup: () => mutate("/api/admin/restic/run", "POST", {}),
 
     connectGDrive: () => mutate("/api/admin/gdrive/connect", "POST", {}),
     syncGDrive: () => mutate("/api/admin/gdrive/sync", "POST"),

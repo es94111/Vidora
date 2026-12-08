@@ -45,6 +45,7 @@ import (
 	"github.com/es94111/vidora/internal/push"
 	"github.com/es94111/vidora/internal/quality"
 	"github.com/es94111/vidora/internal/readingvoice"
+	"github.com/es94111/vidora/internal/resticcontrol"
 	"github.com/es94111/vidora/internal/search"
 	"github.com/es94111/vidora/internal/share"
 	"github.com/es94111/vidora/internal/store"
@@ -106,6 +107,7 @@ type Options struct {
 	// Backups, Shares, Search and Activity back the PR-11d admin routes. A nil
 	// service answers 503 like an unwired database.
 	Backups  *archive.Service
+	Restic   *resticcontrol.Client
 	Shares   *share.Service
 	Search   *search.Service
 	Activity *activity.Service
@@ -187,6 +189,7 @@ type Server struct {
 	alerts                 *alerts.Service
 	pricing                *pricing.Service
 	backups                *archive.Service
+	restic                 *resticcontrol.Client
 	shares                 *share.Service
 	search                 *search.Service
 	activity               *activity.Service
@@ -287,6 +290,7 @@ func New(options Options) (*Server, error) {
 		alerts:                 options.Alerts,
 		pricing:                options.Pricing,
 		backups:                options.Backups,
+		restic:                 options.Restic,
 		shares:                 options.Shares,
 		search:                 options.Search,
 		activity:               options.Activity,

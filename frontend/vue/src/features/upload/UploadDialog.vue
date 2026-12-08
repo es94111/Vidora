@@ -39,7 +39,6 @@ import {
 } from "./language";
 import {
   inspectUploadFile,
-  isSupportedAudioFile,
   selectedFileLabel,
 } from "./fileValidation";
 import { folderSelectOptions, resolveActiveFolderId } from "./folderTarget";
@@ -81,7 +80,7 @@ const catalogue = ref<LanguageCatalogueInfo | null>(null);
 const maxUploadBytes = computed(() =>
   session.capabilities?.maxUploadBytes || 2 * 1024 ** 3);
 const autoProcess = computed(() =>
-  Boolean(session.capabilities?.aiAvailable && session.capabilities?.transcriptionAvailable && !isSupportedAudioFile(selectedFile.value)));
+  Boolean(session.capabilities?.aiAvailable && session.capabilities?.transcriptionAvailable));
 const languageOptions = computed(() => languageCatalogue(catalogue.value));
 const maxCandidates = computed(() => maxLanguageCandidates(catalogue.value));
 const languageNote = computed(() =>

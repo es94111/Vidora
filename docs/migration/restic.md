@@ -9,7 +9,7 @@ PostgreSQL + 正式媒體貯體 → 備份容器 → Restic → 私有備份貯�
 
 ## 建置與部署
 
-以 `compose.restic.yaml` 部署成 Oracle 節點上單獨的 Coolify Docker Compose 應用程式。映像以 UID/GID `65532:65532` 執行。先掛載加密磁碟，建立該 UID/GID 擁有、權限 `0700` 的專用目錄。首次要有空間放全部參照媒體、資料庫匯出及 Restic 暫存。日常更新會核對本機副本再重用，還原另外預留一份完整容量。
+以 `compose.restic.yaml` 部署成 Oracle 節點上單獨的 Coolify Docker Compose 應用程式。使用網頁管理時另載入 `compose.restic.control.yaml`。映像以 UID/GID `65532:65532` 執行。先掛載加密磁碟，建立該 UID/GID 擁有、權限 `0700` 的專用目錄。首次要有空間放全部參照媒體、資料庫匯出及 Restic 暫存。日常更新會核對本機副本再重用，還原另外預留一份完整容量。
 
 在 Mac 上用 Docker Desktop 演練時，選 Docker 的 Linux 宗卷作為測試工作目錄。這次本機驗收在 macOS 檔案共享的掛載上遇到 Restic `EIO`，改用 Linux 宗卷後完成備份。Oracle 以原生 Linux 加密磁碟掛載。
 
@@ -33,15 +33,24 @@ trivy image --image-src docker --scanners vuln --exit-code 1 \
 | `RESTIC_PASSWORD` 或 `RESTIC_PASSWORD_FILE` | 備份密碼，以 Coolify 執行期機密注入，並在密碼管理器保存。使用檔案時填容器內可讀的路徑，例如 `/work/restic-password`，檔案權限 `0600` |
 | `VIDORA_BACKUP_VIDORA_IMAGE` | 建議記錄來源 Vidora 映像標籤或 digest，供還原使用 |
 | `VIDORA_BACKUP_AT`、`VIDORA_BACKUP_LIMIT_KIB` | 預設臺北時間 `23:40`。媒體下載與 Restic 傳輸各限 `5120` KiB/s。PostgreSQL 匯出使用獨立連線 |
+| `VIDORA_RESTIC_CONTROL_IP`、`VIDORA_RESTIC_CONTROL_PORT` | 使用網頁管理時，將備份服務綁定在 Oracle 的私有介面，預設埠為 `18081` |
+| `VIDORA_RESTIC_CONTROL_TOKEN` | 至少 32 個字元的隨機服務憑證，注入備份容器與兩個 Vidora 伺服器的執行環境 |
+| `VIDORA_RESTIC_CONTROL_URL` | 兩個 Vidora 伺服器使用相同的備份服務來源。跨主機可使用 Oracle 的 Tailscale 私有 IP 與上述連接埠 |
 
-先在獨立測試貯體使用合成資料完整執行 `init`、`backup`、`check` 和 `restore`。在正式備份貯體初始化一次。容器內排程每天自動執行，也可用以下命令手動執行。Coolify 的應用程式日誌會記錄開始階段、錯誤及完整快照 ID。工作目錄鎖會拒絕重疊執行。
+先在獨立測試貯體使用合成資料完整執行 `init`、`backup`、`check` 和 `restore`。在正式備份貯體初始化一次。啟動前核對兩個 Vidora 容器都能從私有網路連到服務。Coolify 應用程式日誌會記錄開始階段、錯誤及完整快照 ID。工作目錄鎖會拒絕重疊執行。
 
 ```sh
-docker compose -f compose.restic.yaml up -d
 docker compose -f compose.restic.yaml run --rm backup init
 docker compose -f compose.restic.yaml run --rm backup backup
 docker compose -f compose.restic.yaml run --rm backup snapshots
+docker compose -f compose.restic.yaml -f compose.restic.control.yaml up -d
 ```
+
+## 網頁管理
+
+進入「管理後台 → 備份與復原 → Restic 備份」。具備 `backups.read` 可查看最近結果、下一次執行時間與最近 20 份完整快照 ID。其餘完整快照可用 `snapshots` 查詢。具備 `backups.write` 可儲存每日排程或立即備份。備份服務首次啟動時每日時間為臺北 23:40，驗收通過後再從網頁啟用。已保存的排程與最後一次執行狀態隨加密工作目錄保留。排程遇到其他備份或維護工作時稍後重試。若容器在備份期間重新啟動，服務會核對該次工作的完整快照，再顯示成功或中斷結果。
+
+僅使用命令列的部署可單獨載入 `compose.restic.yaml`，容器會依 `VIDORA_BACKUP_AT` 每日執行。切換到網頁管理時，用兩個 Compose 檔更新同一個備份服務。
 
 PostgreSQL 匯出和媒體鍵以同一個唯讀資料快照擷取。下載核對 ETag、大小和 SHA-256。已保存的朗讀另以資料庫校驗資料核對，執行中的朗讀則在成功收據與音檔相符後一併備份。媒體下載逾時、媒體被更換或必要物件缺失時，依失敗原因重跑，上一份完整快照仍可選。重跑會清理先前中斷時留下的程式暫存目錄。上傳與 Restic 儲存庫結構檢查成功後標記快照為 `vidora-complete`。維運命令 `check` 可另行讀回並驗證儲存庫的全部資料。既有資料庫備份的 30 天可作為新貯體的容量估算基準。日後規劃清理時先從 `restic forget --dry-run` 核對範圍，並保留還原驗證紀錄。
 

@@ -179,7 +179,7 @@ export interface WorkspaceUploadApi {
     signal?: AbortSignal,
   ): Promise<UploadInfo>;
   /** GET /api/videos/{id}/uploads/{upload_id} (app.ts:859-861 getUpload). */
-  getUpload(videoId: string, uploadId: string, signal?: AbortSignal): Promise<UploadInfo>;
+  getUpload(videoId: string, uploadId: string, signal?: AbortSignal, includeFinalizing?: boolean): Promise<UploadInfo>;
   /** DELETE /api/videos/{id}/uploads/{upload_id} (app.ts:863-868 cancelUpload). */
   cancelUpload(videoId: string, uploadId: string, signal?: AbortSignal): Promise<void>;
   /**
@@ -812,9 +812,9 @@ export function createWorkspaceClient(options: WorkspaceClientOptions = {}): Wor
       return upload;
     },
 
-    getUpload: (videoId, uploadId, signal) =>
+    getUpload: (videoId, uploadId, signal, includeFinalizing) =>
       read(
-        `/api/videos/${encodeURIComponent(videoId)}/uploads/${encodeURIComponent(uploadId)}`,
+        `/api/videos/${encodeURIComponent(videoId)}/uploads/${encodeURIComponent(uploadId)}${includeFinalizing ? "?include_finalizing=1" : ""}`,
         decodeUploadStatus,
         signal,
       ),
