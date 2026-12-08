@@ -39,6 +39,16 @@ struct VideoView: View {
         _model = State(initialValue: VideoModel(route: route))
     }
 
+    private var processingTitle: String {
+        guard model.audioBackground != nil else { return "重新轉錄" }
+        return model.detail?.segments.isEmpty == true ? "開始處理" : "重新處理音檔"
+    }
+
+    private var processingDisabled: Bool {
+        !(model.detail?.hasMedia ?? false) || !app.config.canTranscribe
+            || (model.audioBackground != nil && !app.config.canUseAI) || (model.job?.isActive ?? false)
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             playerArea
@@ -46,6 +56,11 @@ struct VideoView: View {
                 AudioTransportControls(player: model.player, onBackgrounds: { showBackgrounds = true })
             }
             captionStrip
+            if model.audioBackground != nil, model.detail?.segments.isEmpty == true, !(model.job?.isActive ?? false) {
+                Button("開始處理") { showTranscribe = true }
+                    .buttonStyle(.bordered)
+                    .disabled(processingDisabled)
+            }
             Button {
                 showReading = true
             } label: {
@@ -91,9 +106,9 @@ struct VideoView: View {
                     Button {
                         if PushManager.shared.shouldOfferPrimer { showPrimer = true } else { showTranscribe = true }
                     } label: {
-                        Label("重新轉錄", systemImage: "waveform")
+                        Label(processingTitle, systemImage: "waveform")
                     }
-                    .disabled(!(model.detail?.hasMedia ?? false) || !app.config.canTranscribe || (model.job?.isActive ?? false))
+                    .disabled(processingDisabled)
                     Button {
                         confirmRetranslate = true
                     } label: {
@@ -127,7 +142,7 @@ struct VideoView: View {
         .animation(.default, value: model.notice)
         .pushPrimer(isPresented: $showPrimer) { showTranscribe = true }
         .sheet(isPresented: $showTranscribe) {
-            TranscribeSheet { language in
+            TranscribeSheet(title: processingTitle, replacingSubtitles: model.detail?.segments.isEmpty == false) { language in
                 Task { await model.transcribe(language: language, app: app) }
             }
             .presentationDetents([.medium])
@@ -336,6 +351,8 @@ struct NoticeToast: View {
 }
 
 struct TranscribeSheet: View {
+    let title: String
+    let replacingSubtitles: Bool
     let start: (LanguageSelection) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var languageID: String?
@@ -346,10 +363,12 @@ struct TranscribeSheet: View {
                 Section {
                     LanguagePicker(languageID: $languageID)
                 } footer: {
-                    Text("重新轉錄會以新的逐字稿取代目前字幕（舊版本可在網頁版的版本紀錄還原），人工修改過的小節會保留。完成後若已允許通知，會推播告訴你。")
+                    if replacingSubtitles {
+                        Text("重新處理會以新的逐字稿取代目前字幕（舊版本可在網頁版的版本紀錄還原），人工修改過的小節會保留。")
+                    }
                 }
             }
-            .navigationTitle("重新轉錄")
+            .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }

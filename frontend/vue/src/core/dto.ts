@@ -141,6 +141,7 @@ export interface UploadInfo {
   offset: number;
   chunkSize: number | null;
   size: number;
+  finalizing?: true;
 }
 
 export interface SubtitleRevisionInfo {
@@ -322,6 +323,7 @@ export function decodeUploadInfo(value: unknown): UploadInfo | null {
     offset,
     chunkSize: chunkSize !== null && chunkSize > 0 ? chunkSize : null,
     size,
+    ...(value.finalizing === true ? { finalizing: true } : {}),
   };
 }
 

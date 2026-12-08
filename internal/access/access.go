@@ -180,6 +180,9 @@ func ReadingSpeechClearAccount(suffix string) (string, bool) {
 func EndpointCapability(method, suffix string) string {
 	switch method {
 	case "GET":
+		if suffix == "restic" {
+			return "backups.read"
+		}
 		if suffix == "ask-prompts" || askPromptRoundPattern.MatchString(suffix) {
 			return "settings.read"
 		}
@@ -214,6 +217,9 @@ func EndpointCapability(method, suffix string) string {
 			return "backups.read"
 		}
 	case "POST":
+		if suffix == "restic/run" {
+			return "backups.write"
+		}
 		if suffix == "ask-prompts/rounds" || askPromptRunPattern.MatchString(suffix) {
 			return "settings.write"
 		}
@@ -265,6 +271,9 @@ func EndpointCapability(method, suffix string) string {
 			}
 		}
 	case "PUT":
+		if suffix == "restic/schedule" {
+			return "backups.write"
+		}
 		if suffix == "ask-prompts/active" || askPromptReviewPattern.MatchString(suffix) {
 			return "settings.write"
 		}

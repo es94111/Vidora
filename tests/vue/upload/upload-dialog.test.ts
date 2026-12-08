@@ -13,7 +13,6 @@ import { useToast } from "@/composables/useToast";
 import type { WorkspaceImportApi, WorkspaceLibraryClient } from "@/api/clients/workspace";
 import type {
   LanguageCatalogueInfo,
-  UploadCompleteInfo,
   UploadInfo,
   VideoDetailInfo,
   VideoListItem,
@@ -98,7 +97,7 @@ function importDouble(overrides: Partial<WorkspaceImportApi> = {}): WorkspaceImp
 
 interface UploadDoubleOptions {
   chunk?: ChunkSender;
-  complete?: () => Promise<UploadCompleteInfo>;
+  complete?: UploadApiClient["completeUpload"];
 }
 
 function uploadDouble(options: UploadDoubleOptions = {}): UploadApiClient {
@@ -281,6 +280,29 @@ describe("features/upload/UploadDialog — legacy dialog copy and gates (F06)", 
 
     expect(tasks).toHaveLength(0);
     expect(useToast().toasts.value.map((item) => item.message)).toContain("候選語言至少需要兩種。");
+  });
+
+  it.each(["mp3", "m4a", "wav"])("requests the full pipeline for %s with the selected language", async (extension) => {
+    const session = useSessionStore();
+    session.capabilities = { ...session.capabilities!, aiAvailable: true, transcriptionAvailable: true };
+    const queries: URLSearchParams[] = [];
+    const { wrapper, tasks } = mountDialog({
+      complete: async (_videoId, _uploadId, query) => {
+        queries.push(new URLSearchParams(query));
+        return { video: detail(VIDEO_ID, { mediaKey: "audio-key" }), job: null };
+      },
+    });
+    await flushPromises();
+    await wrapper.get("#importLanguageMode").setValue("fixed");
+    await wrapper.get("#transcriptionLanguageSelect").setValue("ja");
+    pickFile(wrapper, fileOf(8, `recording.${extension}`, "application/octet-stream"));
+    await flushPromises();
+    await wrapper.get("#fileUploadForm").trigger("submit");
+    await until(() => tasks[0]?.phase === "done");
+
+    expect(queries).toHaveLength(1);
+    expect(queries[0].get("auto_process")).toBe("1");
+    expect(JSON.parse(queries[0].get("language_selection") ?? "null")).toEqual({ mode: "fixed", ids: ["ja"] });
   });
 });
 

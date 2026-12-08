@@ -636,7 +636,7 @@ defineExpose({
         :disabled="reprocessDisabled"
         :title="reprocessTitle"
         @click="reprocessAll"
-      >{{ REPROCESS_COPY.button }}</button>
+      >{{ library.currentVideo?.playerMedia?.playback?.background && segments.length === 0 ? "開始處理" : REPROCESS_COPY.button }}</button>
     </div>
 
     <div v-if="segments.length === 0" class="transcript-empty" data-testid="transcript-empty">

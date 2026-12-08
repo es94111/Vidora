@@ -84,6 +84,15 @@ func (s *Store) GetUploadSession(ctx context.Context, id, videoID, owner string)
 		id, videoID, owner, UploadStateActive))
 }
 
+// GetFinalizingAudioUpload finds an audio upload claimed by a finalizer,
+// which may be on another application instance.
+func (s *Store) GetFinalizingAudioUpload(ctx context.Context, id, videoID, owner string, now time.Time) (*UploadRecord, error) {
+	return uploadOrNil(s.db.QueryRowContext(ctx,
+		"SELECT "+uploadColumns+" FROM upload_sessions "+
+			"WHERE id = ? AND video_id = ? AND owner = ? AND state = ? AND expires_at > ? AND media_type LIKE 'audio/%'",
+		id, videoID, owner, UploadStateTaken, FormatTimestamp(now)))
+}
+
 // FindUploadSessionByPath returns the session row owning path, any state.
 func (s *Store) FindUploadSessionByPath(ctx context.Context, path string) (*UploadRecord, error) {
 	return uploadOrNil(s.db.QueryRowContext(ctx,

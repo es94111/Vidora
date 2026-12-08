@@ -175,6 +175,11 @@ func (s *Server) adminAPI(w http.ResponseWriter, r *http.Request) {
 	var result any
 	var err error
 	switch {
+	case r.Method == http.MethodGet && suffix == "restic",
+		r.Method == http.MethodPut && suffix == "restic/schedule",
+		r.Method == http.MethodPost && suffix == "restic/run":
+		w.Header().Set("Cache-Control", "no-store")
+		status, result, err = s.adminRestic(w, r, actor)
 	case suffix == "gdrive/callback" && r.Method == http.MethodGet:
 		s.adminGDriveCallback(w, r)
 		return

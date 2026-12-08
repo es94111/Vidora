@@ -34,6 +34,7 @@ import { createAudioExportClient } from "../audio/audioExport";
 import StudyNotesShelf from "../notes/StudyNotesShelf.vue";
 import AccountSecurityPanel from "../account/components/AccountSecurityPanel.vue";
 import { videoDownloadPath } from "../jobs/download";
+import { REPROCESS_COPY, runVideoProcessing } from "../captions/reprocess";
 import {
   libraryErrorMessage,
   useLibraryStore,
@@ -471,6 +472,33 @@ onBeforeUnmount(() => {
 /* ── study topbar (app.ts:1013-1028 renderVideoTitle, :2085-2087) ────── */
 
 const currentVideo = computed(() => store.currentVideo);
+const startingAudio = ref(false);
+const audioNeedsProcessing = computed(() =>
+  Boolean(currentVideo.value?.playerMedia?.playback?.background && currentVideo.value.segmentCount === 0
+    && !jobs.activeJobs.some((job) => job.videoId === currentVideo.value?.id)));
+
+async function startAudioProcessing(): Promise<void> {
+  const video = currentVideo.value;
+  if (!video || captions.videoId !== video.id || !audioNeedsProcessing.value || startingAudio.value) return;
+  startingAudio.value = true;
+  try {
+    const queued = await runVideoProcessing({
+      hasMedia: video.hasMedia,
+      transcriptionAvailable: Boolean(session.capabilities?.transcriptionAvailable),
+      aiAvailable: Boolean(session.capabilities?.aiAvailable),
+      hasSegments: captions.segments.length > 0,
+      language: captions.language,
+      confirm: () => false, // A revision appeared. The subtitle editor can confirm a rerun.
+      isCurrent: () => currentVideo.value?.id === video.id && currentVideo.value.mediaKey === video.mediaKey,
+      notify: (message, isError) => toast.show(isError ? "error" : "success", message),
+      start: async (selection) => { await captions.startVideoProcessing(selection); },
+    });
+    if (queued) await jobs.refreshActive();
+  } finally {
+    startingAudio.value = false;
+  }
+}
+
 const audioExportClient = createAudioExportClient(createWorkspaceClient());
 const audioExportTargetId = ref("");
 const audioExportOpen = ref(false);
@@ -1246,6 +1274,14 @@ async function logout(): Promise<void> {
                 @upload-media="openUploadReplace"
                 @open-caption-style="openPanelById('caption-settings')"
               />
+              <button
+                v-if="audioNeedsProcessing"
+                type="button"
+                class="tool-button"
+                :disabled="startingAudio || session.capabilitiesPending || captions.videoId !== currentVideo?.id"
+                :title="REPROCESS_COPY.readyTitle"
+                @click="startAudioProcessing"
+              >開始處理</button>
               <StudyNotesShelf class="workspace-notes-shelf" />
             </div>
             <aside

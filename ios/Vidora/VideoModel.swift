@@ -45,6 +45,7 @@ final class VideoModel {
     @ObservationIgnored private var backgroundSave: UIBackgroundTaskIdentifier = .invalid
     @ObservationIgnored private var lastReportedJobID: String?
     @ObservationIgnored private var stopRequested = false
+    @ObservationIgnored private var startingTranscription = false
 
     init(route: VideoRoute) {
         videoID = route.id
@@ -271,11 +272,19 @@ final class VideoModel {
     }
 
     func transcribe(language: LanguageSelection, app: AppModel) async {
+        guard !startingTranscription else { return }
+        startingTranscription = true
+        defer { startingTranscription = false }
         do {
-            if let started = try await app.client.startTranscription(videoID: videoID, language: language) {
-                job = started
+            if audioBackground != nil {
+                job = try await app.client.startProcessing(videoID: videoID, language: language)
+                notice = "音檔已排入背景處理，進度可在「工作」查看。"
+            } else {
+                if let started = try await app.client.startTranscription(videoID: videoID, language: language) {
+                    job = started
+                }
+                notice = "已排入背景轉錄，進度可在「工作」查看。"
             }
-            notice = "已排入背景轉錄，進度可在「工作」查看。"
             startPolling(app: app)
         } catch {
             notice = app.message(for: error)

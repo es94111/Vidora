@@ -228,6 +228,17 @@ func (s *Server) apiUploadStatus(w http.ResponseWriter, r *http.Request, videoID
 	}
 	session := s.uploads.Get(uploadID, videoID, owner)
 	if session == nil {
+		if r.URL.Query().Get("include_finalizing") == "1" {
+			finalizing, err := s.uploads.FinalizingAudioStatus(uploadID, videoID, owner)
+			if err != nil {
+				s.storeFailure(w, err)
+				return
+			}
+			if finalizing != nil {
+				writeJSON(w, http.StatusOK, map[string]any{"upload": finalizing})
+				return
+			}
+		}
 		s.writeError(w, http.StatusNotFound, "找不到這個上傳工作；它可能已完成或已過期。")
 		return
 	}
@@ -359,6 +370,13 @@ func (s *Server) apiCompleteUpload(w http.ResponseWriter, r *http.Request, video
 	updated, job, finalErr := s.finalizeUpload(r, videoID, owner, session.SessionPath(), session.Filename, session.MediaType, query)
 	if finalErr != nil {
 		_ = os.Remove(session.SessionPath())
+	}
+	if media.AudioContentType(session.Filename) != "" {
+		if err := s.uploads.FinishAudioUpload(session); err != nil {
+			s.logger.Warn("無法清理音檔完成紀錄", "upload_id", uploadID, "error", err)
+		}
+	}
+	if finalErr != nil {
 		s.writeUploadRejection(w, finalErr)
 		return
 	}
@@ -417,6 +435,10 @@ func (s *Server) finalizeUpload(r *http.Request, videoID, owner, temporary, file
 		}
 		durationMS = audio.DurationMS
 		switcher.Audio = &audio
+		// Once validation succeeds, finish publishing this recording and its
+		// job even if the client loses the completion response. Storage.Save
+		// already runs with its own transfer timeout.
+		ctx = context.WithoutCancel(ctx)
 	} else {
 		var probed bool
 		durationMS, probed = speech.ProbeDurationMS(ctx, temporary)

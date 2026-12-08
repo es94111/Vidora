@@ -55,6 +55,9 @@ beforeEach(() => {
       return Promise.resolve(jsonResponse(200, { registration_open: true }));
     }
     if (url.pathname === "/api/admin/gdrive") return Promise.resolve(jsonResponse(200, { connected: true }));
+    if (url.pathname === "/api/admin/restic") {
+      return Promise.resolve(jsonResponse(200, { availability: "unconfigured", timezone: "Asia/Taipei", snapshots: [] }));
+    }
     if (url.pathname === "/api/app-version") {
       return Promise.resolve(jsonResponse(200, { revision: "a".repeat(64), version: "2.4.1" }));
     }
@@ -80,7 +83,7 @@ describe("admin grouped navigation", () => {
 
     await wrapper.get('.admin-topic-nav a[href="#backups"]').trigger("click");
     await flushPromises();
-    expect(wrapper.findAll(".admin-view-nav a").map((link) => link.attributes("href"))).toEqual(["#backups", "#google-drive", "#mega-s4"]);
+    expect(wrapper.findAll(".admin-view-nav a").map((link) => link.attributes("href"))).toEqual(["#backups", "#restic", "#google-drive", "#mega-s4"]);
     expect(fetchCalls).toContain("GET /api/admin/backups");
     expect(fetchCalls).not.toContain("GET /api/admin/gdrive");
 
@@ -88,6 +91,15 @@ describe("admin grouped navigation", () => {
     await vi.waitFor(() => expect(wrapper?.get("h1").text()).toBe("服務錯誤紀錄"));
     window.history.forward();
     await vi.waitFor(() => expect(wrapper?.get("h1").text()).toBe("網站備份與復原"));
+  });
+
+  it("opens the Restic management page before a worker has been configured", async () => {
+    window.history.replaceState(null, "", "/admin#restic");
+    wrapper = mount(AdminShell, { global: { plugins: [createPinia()] } });
+    await flushPromises();
+    expect(wrapper.get("h1").text()).toBe("Restic 備份");
+    expect(wrapper.text()).toContain("請先在 Coolify 部署獨立的 Restic 備份服務");
+    expect(fetchCalls).toContain("GET /api/admin/restic");
   });
 
   it("loads the Google Drive view directly after authorization returns", async () => {

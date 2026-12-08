@@ -575,6 +575,68 @@ describe("features/upload/service — F05 完成回應遺失", () => {
     expect(log.getVideoJob).toEqual([VIDEO_ID]);
   });
 
+  it.each([404, 409, 503, 507])("waits for a claimed audio upload after HTTP %d", async (status) => {
+    let probes = 0;
+    const { client, log } = makeClient({
+      getUpload: async (_videoId, uploadId, _signal, includeFinalizing) => {
+        expect(includeFinalizing).toBe(true);
+        probes += 1;
+        if (probes === 1 || probes === 3) throw createHttpError(503, {});
+        if (probes > 9) throw createHttpError(404, {});
+        return { uploadId, offset: 8, chunkSize: 8, size: 8, finalizing: true };
+      },
+      getVideo: async (videoId) => detail(videoId, { mediaKey: probes > 9 ? "saved-audio" : "" }),
+      getVideoJob: async () => probes > 9 ? job() : null,
+      completeUpload: async (videoId, uploadId, query) => {
+        log.completeUpload.push({ videoId, uploadId, query });
+        throw createHttpError(status, {});
+      },
+    });
+    const { sender } = scriptedSender([okAfter(8)]);
+    const { service } = makeService(client, sender);
+    const task = service.enqueue({
+      file: fileOf(8, "recording.wav", "audio/wav"),
+      targetVideoId: VIDEO_ID,
+      folderId: null,
+      autoProcess: true,
+      languageSelection: { mode: "auto", ids: [] },
+      fallbackChunkSize: 8,
+    });
+    await until(() => task.phase === "done");
+    expect(task.result?.job?.id).toBe("job-1");
+    expect(probes).toBe(10);
+    expect(log.createUpload).toHaveLength(1);
+    expect(log.completeUpload).toHaveLength(1);
+  });
+
+  it.each([false, true])("does not report a previous job for a replaced audio upload (AI available: %s)", async (autoProcess) => {
+    let saved = false;
+    const { client, log } = makeClient({
+      getVideo: async () => detail(VIDEO_ID, { mediaKey: saved ? "new-audio" : "old-media" }),
+      getVideoJob: async () => job({ id: "old-job", status: "completed" }),
+      completeUpload: async (videoId, uploadId, query) => {
+        log.completeUpload.push({ videoId, uploadId, query });
+        saved = true;
+        throw createHttpError(409, { error: "completion response lost" });
+      },
+    });
+    const { sender } = scriptedSender([okAfter(8)]);
+    const { service, notices } = makeService(client, sender);
+    const task = service.enqueue({
+      file: new File([new Uint8Array(8)], "recording.mp3", { type: "audio/mpeg" }),
+      targetVideoId: VIDEO_ID,
+      folderId: "f-1",
+      autoProcess,
+      languageSelection: autoProcess ? { mode: "auto", ids: [] } : null,
+      fallbackChunkSize: 8,
+    });
+    await until(() => task.phase === "done");
+    expect(task.result?.video.mediaKey).toBe("new-audio");
+    expect(task.result?.job).toBeNull();
+    expect(log.completeUpload).toHaveLength(1);
+    expect(notices[0]).toContain(autoProcess ? "尚未確認排程" : "服務尚未就緒");
+  });
+
   it("fails instead of looping when the session vanished and the media never changed", async () => {
     const { client, log } = makeClient({
       completeUpload: async (videoId, uploadId, query) => {

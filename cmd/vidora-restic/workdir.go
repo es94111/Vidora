@@ -11,6 +11,12 @@ import (
 const capturePrefix = ".vidora-restic-capture-"
 const restorePrefix = ".vidora-restic-restore-"
 
+var errWorkDirBusy = errors.New("已有備份或維護工作正在執行")
+
+func lockWorkDir(root string) (func(), error) {
+	return lockFile(filepath.Join(root, ".lock"))
+}
+
 // The caller holds the workspace lock. Only this tool's temporary directories
 // from a previous interrupted run are eligible for removal.
 func newStageDir(root, prefix string) (string, error) {

@@ -23,6 +23,7 @@ interface AppUploadInfo {
   offset: number;
   chunk_size?: number;
   size: number;
+  finalizing?: true;
 }
 
 interface AppUploadStatus {
@@ -38,6 +39,7 @@ interface AppUploadSession {
   size: number;
   lastModified: number;
   previousMediaKey: string;
+  previousJobId?: string | null;
 }
 
 interface AppUploadResult {
@@ -886,8 +888,9 @@ async function createUpload(videoId: string, file: File) {
   });
 }
 
-async function getUpload(videoId: string, uploadId: string) {
-  return request<AppUploadStatus>(`/api/videos/${videoId}/uploads/${uploadId}`);
+async function getUpload(videoId: string, uploadId: string, includeFinalizing = false) {
+  const query = includeFinalizing ? "?include_finalizing=1" : "";
+  return request<AppUploadStatus>(`/api/videos/${videoId}/uploads/${uploadId}${query}`);
 }
 
 async function cancelUpload(session: AppUploadSession | null) {
@@ -2689,8 +2692,8 @@ async function uploadVideo(file: File | null | undefined) {
     return;
   }
   const button = $<HTMLButtonElement>("#uploadVideoButton");
-  const autoProcess = Boolean(state.config.ai_available && state.config.transcription_available &&
-    !/\.(mp3|m4a|wav)$/i.test(file.name));
+  const audio = /\.(mp3|m4a|wav)$/i.test(file.name);
+  const autoProcess = Boolean(state.config.ai_available && state.config.transcription_available);
   // Validate before the target video is created so a bad selection leaves no trace.
   const selection = autoProcess ? checkedLanguageSelection("import") : null;
   if (autoProcess && !selection) return;
@@ -2710,6 +2713,32 @@ async function uploadVideo(file: File | null | undefined) {
       state.uploadTargetId = videoId;
     }
     void refreshLibraryInBackground(videoId).catch(() => {});
+    const confirmStatus = async (entry: AppUploadSession): Promise<AppUploadStatus> => {
+      const read = () => getUpload(entry.videoId, entry.uploadId, audio);
+      if (!audio) return read();
+      const deadline = Date.now() + 300_000;
+      while (Date.now() < deadline) {
+        let delay = 3;
+        try {
+          const current = await read();
+          if (!current.upload.finalizing) return current;
+        } catch (cause: unknown) {
+          const status = (cause as AppUploadError).status;
+          if (status === 429) delay = retryDelay(cause as AppUploadError, 1);
+          else if (status && status < 500) throw cause;
+        }
+        $<HTMLDivElement>("#uploadStatus").textContent = "正在確認音檔儲存與排程…";
+        await wait(delay);
+      }
+      throw new Error("暫時無法確認音檔是否已儲存。請稍後查看媒體庫與處理工作。");
+    };
+    const recoverJob = async (entry: AppUploadSession): Promise<AppJob | null> => {
+      if (audio && (!autoProcess || entry.previousJobId === undefined)) return null;
+      const latest = await request<AppJobResponse>(`/api/videos/${entry.videoId}/job`).then(({ job }) => job).catch(() => null);
+      if (audio && (latest?.kind !== "pipeline" || latest.id === entry.previousJobId)) return null;
+      return latest || null;
+    };
+    let result: AppUploadResult | null = null;
     let session = state.uploadSession;
     const sameFile = session
       && session.videoId === videoId
@@ -2723,18 +2752,31 @@ async function uploadVideo(file: File | null | undefined) {
     }
     if (session) {
       try {
-        const current = await getUpload(videoId, session.uploadId);
+        const current = await confirmStatus(session);
         session.offset = current.upload.offset;
         session.chunkSize = current.upload.chunk_size || session.chunkSize;
         session.size = current.upload.size;
       } catch (error: unknown) {
         if ((error as AppRequestError).status !== 404) throw error;
-        state.uploadSession = null;
-        session = null;
+        if (audio) {
+          const saved = await request<AppVideoResponse>(`/api/videos/${videoId}`).catch(() => null);
+          if (saved?.video?.media_key && saved.video.media_key !== session.previousMediaKey) {
+            result = { video: saved.video, job: await recoverJob(session) };
+          }
+        }
+        if (!result) {
+          state.uploadSession = null;
+          session = null;
+        }
       }
     }
     if (!session) {
       const target = createdVideo ?? (await request<AppVideoResponse>(`/api/videos/${videoId}`)).video;
+      let previousJobId: string | null | undefined;
+      if (audio && autoProcess) {
+        previousJobId = createdVideo ? null : await request<AppJobResponse>(`/api/videos/${videoId}/job`)
+          .then(({ job }) => job?.id ?? null).catch(() => undefined);
+      }
       const created = await createUpload(videoId, file!);
       session = {
         videoId,
@@ -2745,6 +2787,7 @@ async function uploadVideo(file: File | null | undefined) {
         size: file.size,
         lastModified: file.lastModified || 0,
         previousMediaKey: target.media_key || "",
+        previousJobId,
       };
       state.uploadSession = session;
     }
@@ -2764,7 +2807,6 @@ async function uploadVideo(file: File | null | undefined) {
     reportProgress(0);
 
     let retries = 0;
-    let result: AppUploadResult | null = null;
     while (!result) {
       while (session.offset < file.size) {
         const start = session.offset;
@@ -2810,34 +2852,30 @@ async function uploadVideo(file: File | null | undefined) {
         result = await completeUpload(session, query);
       } catch (error: unknown) {
         const offset = Number((error as AppUploadError).payload?.offset);
-        if ((error as AppUploadError).status === 409) {
-          // Only an incomplete upload carries an offset; an active job must not loop.
-          if (!Number.isFinite(offset)) {
-            const candidate = await request<AppVideoResponse>(`/api/videos/${videoId}`).catch(() => null);
-            if (candidate?.video?.media_key && candidate.video.media_key !== session.previousMediaKey) {
-              const jobPayload = await request<AppJobResponse>(`/api/videos/${videoId}/job`).catch(() => ({}) as AppJobResponse);
-              result = { video: candidate.video, job: jobPayload.job || null };
-              break;
-            }
-            throw error;
-          }
+        const status = (error as AppUploadError).status;
+        if (status === 409 && Number.isFinite(offset)) {
           session.offset = offset;
           continue;
         }
-        if ((error as AppUploadError).status === 404) {
-          // The session may be gone because a previous complete request succeeded.
-          const current = await getUpload(videoId, session.uploadId).catch(() => null);
-          if (current) {
+        if (status === 404 || status === 409) {
+          const current = status === 404 || audio ? await confirmStatus(session).catch((probeError: unknown) => {
+            if (audio && (probeError as AppRequestError).status !== 404) throw probeError;
+            return null;
+          }) : null;
+          if (current && (status === 404 || (audio && current.upload.offset === file.size && retries < 5))) {
             session.offset = current.upload.offset;
+            if (status === 409) {
+              retries += 1;
+              await wait(retryDelay(error as AppUploadError, retries));
+            }
             continue;
           }
           const candidate = await request<AppVideoResponse>(`/api/videos/${videoId}`).catch(() => null);
           if (candidate?.video?.media_key && candidate.video.media_key !== session.previousMediaKey) {
-            const jobPayload = await request<AppJobResponse>(`/api/videos/${videoId}/job`).catch(() => ({}) as AppJobResponse);
-            result = { video: candidate.video, job: jobPayload.job || null };
+            result = { video: candidate.video, job: await recoverJob(session) };
             break;
           }
-          state.uploadSession = null;
+          if (status === 404) state.uploadSession = null;
           throw error;
         }
         if (!(error as AppUploadError).network && (error as AppUploadError).status && (error as AppUploadError).status !== 429 && (error as AppUploadError).status! < 500) throw error;
@@ -2848,7 +2886,7 @@ async function uploadVideo(file: File | null | undefined) {
         await wait(delay);
         let current: AppUploadStatus | null = null;
         try {
-          current = await getUpload(videoId, session.uploadId);
+          current = await confirmStatus(session);
         } catch (statusError: unknown) {
           if ((statusError as AppRequestError).status !== 404) throw statusError;
         }
@@ -2859,8 +2897,7 @@ async function uploadVideo(file: File | null | undefined) {
         try {
           const video = await request<AppVideoResponse>(`/api/videos/${videoId}`);
           if (video.video?.media_key && video.video.media_key !== session.previousMediaKey) {
-            const jobPayload = await request<AppJobResponse>(`/api/videos/${videoId}/job`).catch(() => ({}) as AppJobResponse);
-            result = { video: video.video, job: jobPayload.job || null };
+            result = { video: video.video, job: await recoverJob(session) };
             break;
           }
         } catch { /* Retry through the complete endpoint. */ }
@@ -2870,7 +2907,15 @@ async function uploadVideo(file: File | null | undefined) {
     $<HTMLDialogElement>("#videoUrlDialog").close();
     state.uploadTargetId = null;
     state.uploadSession = null;
-    notify(result.job ? "影片已上傳，背景轉錄／翻譯／摘要／小節生成已開始" : "影片已上傳；目前只儲存影片，AI 處理尚未啟用");
+    if (audio) {
+      notify(result.job
+        ? "音檔已排入背景處理，進度可在「處理工作」查看。"
+        : autoProcess
+          ? "音檔已儲存，尚未確認排程。請查看「處理工作」或從播放器開始處理。"
+          : "音檔已儲存。語音轉錄或聊天服務尚未就緒，可稍後開始處理。");
+    } else {
+      notify(result.job ? "影片已上傳，背景轉錄／翻譯／摘要／小節生成已開始" : "影片已上傳；目前只儲存影片，AI 處理尚未啟用");
+    }
     await refreshLibraryInBackground(videoId, () => browsingRevision === libraryBrowsingRevision).catch(() => {});
   } catch (error: unknown) {
     $<HTMLDivElement>("#uploadStatus").textContent = (error as Error).message;
@@ -6286,8 +6331,11 @@ function renderProcessingStatus(job: AppJob | null) {
   const active = Boolean(job && ["queued", "running"].includes(job.status));
   const aiUnavailable = !state.config.ai_available;
   const transcriptionUnavailable = !state.config.transcription_available;
-  $<HTMLButtonElement>("#processVideoButton").disabled = !state.video?.has_media || aiUnavailable || transcriptionUnavailable || active;
-  $<HTMLButtonElement>("#processVideoButton").title = transcriptionUnavailable
+  const processButton = $<HTMLButtonElement>("#processVideoButton");
+  processButton.textContent = state.video?.playback?.background && !activeSegments().length
+    ? "開始處理" : "重新執行轉錄、翻譯、摘要與小節生成";
+  processButton.disabled = !state.video?.has_media || aiUnavailable || transcriptionUnavailable || active;
+  processButton.title = transcriptionUnavailable
     ? TRANSCRIPTION_KEY_HINT
     : aiUnavailable
       ? AI_KEY_HINT

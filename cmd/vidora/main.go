@@ -46,6 +46,7 @@ import (
 	"github.com/es94111/vidora/internal/pricing"
 	"github.com/es94111/vidora/internal/push"
 	"github.com/es94111/vidora/internal/quality"
+	"github.com/es94111/vidora/internal/resticcontrol"
 	"github.com/es94111/vidora/internal/search"
 	"github.com/es94111/vidora/internal/share"
 	"github.com/es94111/vidora/internal/store"
@@ -218,6 +219,13 @@ func run() error {
 		}
 		options.Sessions = auth.NewManager(storeHandle)
 		options.Admin = adminService
+		if origin := os.Getenv(resticcontrol.URLEnv); origin != "" {
+			client, err := resticcontrol.NewClient(origin, os.Getenv(resticcontrol.TokenEnv))
+			if err != nil {
+				logger.Warn("無法啟用 Restic 管理介面", "error", err)
+			}
+			options.Restic = client
+		}
 		options.LoginLimits = auth.NewLoginLimits(storeHandle, time.Now)
 		options.RateLimits = auth.NewRateLimits(storeHandle, time.Now)
 		options.Pricing = pricingService
