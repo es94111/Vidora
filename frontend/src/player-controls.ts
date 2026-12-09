@@ -20,6 +20,7 @@ interface PlayerControlSegment {
   end: number;
   title: string;
   node: HTMLSpanElement;
+  hoverFill: HTMLSpanElement;
   fill: HTMLSpanElement;
 }
 
@@ -103,7 +104,10 @@ interface Window {
     preview.hidden = true;
     const frame = element("span", "player-seek-frame");
     frame.hidden = true;
+    const titleLabel = element("span", "player-seek-title");
+    const timeLabel = element("span", "player-seek-time");
     const label = element("span", "player-seek-label");
+    label.append(titleLabel, timeLabel);
     preview.append(frame, label);
     const playhead = element("span", "player-playhead");
     playhead.setAttribute("aria-hidden", "true");
@@ -141,6 +145,7 @@ interface Window {
     container.append(controls);
     let chapters: PlayerControlChapter[] = [];
     let segments: PlayerControlSegment[] = [];
+    let previewSegment: PlayerControlSegment | undefined;
     let duration = -1;
     let signature = "";
     let scrubbing = false;
@@ -235,6 +240,7 @@ interface Window {
     const timelineDuration = () => mediaDuration() || Math.max(0, ...chapters.map((item) => item.end_ms / 1000));
     function renderTrack() {
       duration = timelineDuration();
+      hidePreview();
       segments = [];
       track.replaceChildren();
       let cursor = 0;
@@ -243,9 +249,10 @@ interface Window {
         const node = element("span", "player-chapter-segment");
         node.style.left = `${duration ? start / duration * 100 : 0}%`;
         node.style.width = `${duration ? (end - start) / duration * 100 : 100}%`;
+        const hoverFill = element("span", "player-chapter-preview-fill");
         const fill = element("span", "player-chapter-fill");
-        node.append(fill); track.append(node);
-        segments.push({ start, end, title, node, fill });
+        node.append(hoverFill, fill); track.append(node);
+        segments.push({ start, end, title, node, hoverFill, fill });
       }
       chapters.forEach((item) => {
         const start = Math.max(cursor, Math.min(duration, item.start_ms / 1000));
@@ -333,7 +340,7 @@ interface Window {
       const full = document.fullscreenElement === container || document.webkitFullscreenElement === container;
       fullscreen.setAttribute("aria-label", full ? "離開全螢幕" : "全螢幕");
       fullscreen.title = full ? "離開全螢幕（F）" : "全螢幕（F）";
-      if (!usable) { preview.hidden = true; scrubbing = false; audio?.close(); }
+      if (!usable) { hidePreview(); scrubbing = false; audio?.close(); }
       updateChrome();
     }
     async function togglePlayback() {
@@ -353,9 +360,24 @@ interface Window {
       } catch (_) { onError("無法開啟全螢幕，請繼續使用頁內播放器。"); }
       sync();
     }
+    function hidePreview() {
+      preview.hidden = true;
+      previewSegment?.node.classList.toggle("is-previewed", false);
+      previewSegment = undefined;
+    }
     function showPreview(position: number, fraction: number) {
       const current = chapterAt(position);
-      label.textContent = `${current?.title ? `${current.title} · ` : ""}${time(position)}`;
+      if (current !== previewSegment) {
+        previewSegment?.node.classList.toggle("is-previewed", false);
+        current?.node.classList.toggle("is-previewed", true);
+        previewSegment = current;
+      }
+      if (current) current.hoverFill.style.width = `${(position - current.start) / (current.end - current.start) * 100}%`;
+      const title = current?.title || "";
+      if (titleLabel.textContent !== title) titleLabel.textContent = title;
+      titleLabel.hidden = !title;
+      const previewTime = time(position);
+      if (timeLabel.textContent !== previewTime) timeLabel.textContent = previewTime;
       const cell = boardCell(position);
       preview.classList.toggle("has-frame", Boolean(cell));
       frame.hidden = !cell;
@@ -405,13 +427,13 @@ interface Window {
       else scheduleBoardPoll(Number(next.retry_after) >= 0 ? next.retry_after : 5);
     }
     timeline.addEventListener("pointermove", (event) => {
-      if (slider.disabled) return;
+      if (slider.disabled || (event.pointerType === "touch" && !scrubbing)) return;
       const rect = slider.getBoundingClientRect();
       if (!rect.width) return;
       const fraction = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
       showPreview(fraction * duration, fraction);
     });
-    timeline.addEventListener("pointerleave", () => { if (!scrubbing) preview.hidden = true; });
+    timeline.addEventListener("pointerleave", () => { if (!scrubbing) hidePreview(); });
     slider.addEventListener("input", () => {
       if (slider.disabled || !available() || !canInteract()) { scrubbing = false; sync(); return; }
       const position = Math.max(0, Math.min(mediaDuration(), Number(slider.value) || 0));
@@ -421,7 +443,7 @@ interface Window {
       updateProgress(position);
       showPreview(position, position / duration);
     });
-    function finishScrubbing() { scrubbing = false; preview.hidden = true; activity(); sync(); }
+    function finishScrubbing() { scrubbing = false; hidePreview(); activity(); sync(); }
     ["change", "blur", "pointercancel", "lostpointercapture"].forEach((event) => slider.addEventListener(event, finishScrubbing));
     volume.addEventListener("input", () => {
       if (volume.disabled || !canInteract()) return;
@@ -452,7 +474,7 @@ interface Window {
     ["loadedmetadata", "durationchange", "timeupdate", "play", "pause", "ended", "seeking", "seeked", "volumechange", "ratechange"]
       .forEach((event) => player.addEventListener(event, sync));
     ["loadstart", "emptied", "error"].forEach((event) => player.addEventListener(event, () => {
-      scrubbing = false; preview.hidden = true; audio?.close(); sync();
+      scrubbing = false; hidePreview(); audio?.close(); sync();
     }));
     ["fullscreenchange", "webkitfullscreenchange"].forEach((event) => document.addEventListener(event, sync));
     sync();
@@ -466,7 +488,7 @@ interface Window {
           .map((item) => ({ start_ms: item.start_ms, end_ms: item.end_ms, title: String(item.title || "") }))
           .sort((a, b) => a.start_ms - b.start_ms);
         const next = JSON.stringify(list);
-        if (next !== signature) { chapters = list; signature = next; preview.hidden = true; scrubbing = false; renderTrack(); }
+        if (next !== signature) { chapters = list; signature = next; renderTrack(); }
         sync();
       },
     };

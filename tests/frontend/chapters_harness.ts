@@ -483,12 +483,19 @@ for (const outcome of ["completed", "failed", "cancelled"]) {
     assert.ok(seek.getAttribute("aria-valuetext")!.includes(title));
   }
   await page.control(".player-timeline").dispatch("pointermove", { clientX: 400 });
-  assert.equal(page.control(".player-seek-preview").textContent, "實作 · 0:45");
+  assert.equal(page.control(".player-seek-title").textContent, "實作");
+  assert.equal(page.control(".player-seek-time").textContent, "0:45");
+  assert.equal(segments[1].classList.contains("is-previewed"), true);
+  assert.equal(segments[1].querySelector(".player-chapter-preview-fill")!.style.width, "50%");
   await page.control(".player-timeline").dispatch("pointermove", { clientX: 100 });
-  assert.equal(page.control(".player-seek-preview").textContent, `${sample().chapters[0].title} · 0:00`);
+  assert.equal(page.control(".player-seek-title").textContent, sample().chapters[0].title);
+  assert.equal(page.control(".player-seek-time").textContent, "0:00");
+  assert.equal(segments[1].classList.contains("is-previewed"), false);
+  assert.equal(segments[0].classList.contains("is-previewed"), true);
   assert.equal(page.stage.querySelectorAll("img").length, 0, "Hover titles are also text, not HTML");
   await page.control(".player-timeline").dispatch("pointerleave");
   assert.equal(page.control(".player-seek-preview").hidden, true);
+  assert.equal(segments[0].classList.contains("is-previewed"), false);
   seek.value = "40.5"; await seek.dispatch("input");
   assert.equal(page.player.currentTime, 40.5); assert.equal(page.player.paused, true);
   assert.equal(page.player.playCount, 0, "Scrubbing never autoplays a paused video");

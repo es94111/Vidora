@@ -8,7 +8,7 @@
  * C14: `needs_update` renders the legacy staleness line and a manual save
  * never erases the marker (it is server state).
  */
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount } from "@vue/test-utils";
 import { createPinia, type Pinia } from "pinia";
 import ChaptersPanel from "@/features/chapters/ChaptersPanel.vue";
@@ -19,6 +19,7 @@ import { CHAPTER_JOB_COPY, CHAPTER_PANEL_COPY, CHAPTER_SAVE_COPY } from "@/featu
 import { decodeVideoDetail, type ChapterInfo, type VideoDetailInfo } from "@/api/types";
 import fixtures from "../captions/fixtures/subtitle-fixtures.json";
 import { fakeClient, httpFailure, type RecordedRequest } from "../captions/helpers";
+import { deferred } from "../player/helpers";
 
 let pinia: Pinia;
 let requests: RecordedRequest[];
@@ -127,6 +128,25 @@ describe("C12 — 開面板只讀取、生成需明確觸發", () => {
     expect(methods.filter((path) => path.includes("/chapters/generate"))).toHaveLength(0);
     expect(wrapper.find("[data-testid='chapters-panel']").exists()).toBe(true);
     expect(wrapper.text()).toContain("開場");
+  });
+
+  it("resumes a job when the panel opens during the player's chapter read", async () => {
+    const response = deferred<ChapterInfo>();
+    const getChapters = vi.fn(() => response.promise);
+    const listJobs = vi.fn(async () => []);
+    const { client } = fakeClient({ onRequest: (entry) => requests.push(entry) });
+    const store = useChaptersStore(pinia);
+    store.setClient({ ...client, getChapters, listJobs });
+    store.attach({ id: "A" });
+
+    const timelineRead = store.load(false);
+    await store.load();
+    expect(getChapters).toHaveBeenCalledExactlyOnceWith("A");
+    response.resolve(chaptersPayload);
+    await timelineRead;
+
+    expect(listJobs).toHaveBeenCalledExactlyOnceWith(false);
+    expect(store.chapters).toEqual(chaptersPayload.chapters);
   });
 
   it("the generate button needs subtitles + the AI key (canGenerate, C12)", async () => {

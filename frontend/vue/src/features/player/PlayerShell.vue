@@ -36,7 +36,7 @@ import { usePlayerShortcuts } from "./usePlayerShortcuts";
 import { useWatchReporter, type WatchTarget } from "../watch/useWatchReporter";
 import { useEngineLoader } from "../../composables/useEngineLoader";
 import { toControlsStoryboard, sameMediaIdentity, type PlayerMedia, type ResumeLookup, type StoryboardInfo, type UnavailableNoticer, type PlaybackReadiness } from "./playback";
-import type { ChapterEntry, ChapterRequestFn, ControlsStoryboard } from "../../adapters/classicEngines";
+import type { ChapterEntry, ChapterRequestFn, ControlsChapter, ControlsStoryboard } from "../../adapters/classicEngines";
 import type { CaptionsData, CaptionsPresentation, CaptionsStyleSchemaSource, CaptionsValues } from "../../adapters/classicEngines";
 import type { FetchLike } from "../../api/transport";
 
@@ -64,6 +64,7 @@ const props = defineProps({
   },
   /** Optional style-panel leaf host handed to the captions engine. */
   captionsPanel: { type: Object as PropType<HTMLElement | null>, default: null },
+  timelineChapters: { type: Array as PropType<readonly ControlsChapter[] | null>, default: null },
   chaptersRequest: { type: Function as PropType<ChapterRequestFn | null>, default: null },
   chaptersCanGenerate: { type: Function as PropType<(() => boolean) | null>, default: null },
   chaptersReadOnly: { type: Boolean, default: false },
@@ -98,6 +99,7 @@ const videoPlayer = ref<InstanceType<typeof VideoPlayer> | null>(null);
 const controlsHost = ref<InstanceType<typeof ControlsHost> | null>(null);
 const captionsHost = ref<InstanceType<typeof CaptionsHost> | null>(null);
 const chaptersHost = ref<InstanceType<typeof ChaptersHost> | null>(null);
+const hostedChapters = ref<readonly ControlsChapter[]>([]);
 
 const playerEl = computed<HTMLVideoElement | null>(() => videoPlayer.value?.videoEl ?? null);
 const trackEl = computed<HTMLTrackElement | null>(() => videoPlayer.value?.trackEl ?? null);
@@ -117,13 +119,7 @@ function seekTo(milliseconds: number): void {
 }
 
 function onChapterChange(chapters: ChapterEntry[]): void {
-  // Legacy `onChange: playerControls.setChapters` (app.ts:3303): one owner
-  // feeds the timeline; the chapters engine never talks to controls directly.
-  controlsHost.value?.setChapters(chapters.map((item) => ({
-    start_ms: item.start_ms,
-    end_ms: item.end_ms,
-    title: item.title,
-  })));
+  hostedChapters.value = chapters;
   emit("chapter-change", chapters);
 }
 
@@ -249,9 +245,6 @@ defineExpose({
   syncControls(): void {
     controlsHost.value?.sync();
   },
-  setChapters(chapters: readonly ChapterEntry[]): void {
-    onChapterChange([...chapters]);
-  },
 });
 </script>
 
@@ -316,6 +309,7 @@ defineExpose({
       ref="controlsHost"
       :player="playerEl"
       :container="wrapEl"
+      :chapters="timelineChapters ?? hostedChapters"
       :load-engine="loadEngine"
       :global-scope="globalScope"
       :can-interact="canInteract"
