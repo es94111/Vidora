@@ -104,7 +104,7 @@ jobs:
           VIDORA_TEST_LARGE_SQLITE: "1"
         run: >
           go test -tags 'sqlite_fts5 sqlite_json1' -count=1 -timeout 600s -p 4
-          ./cmd/vidora ./internal/{db,dbmigrate,store,share,account,usage,alerts,costs,admin,pricing,auth,activity,web}
+          ./cmd/vidora ./internal/{db,dbmigrate,store,share,account,usage,alerts,costs,admin,pricing,auth,activity,tunnel,web}
 
   frontend:
     name: Frontend

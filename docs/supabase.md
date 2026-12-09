@@ -39,7 +39,7 @@ VIDORA_DATABASE_URL=postgres://postgres.<project-ref>:<password>@aws-0-<region>.
 ```
 
 - `sslmode=verify-full` 是建議值。不寫 `sslmode` 也可以：程式偵測到 Supabase 主機時會自動套用同等級的驗證 TLS（TLS 1.2 以上、驗證憑證與主機名），並移除 pgx 預設 prefer 模式的明文 fallback。
-- Transaction pooler（port 6543）也能用：程式會自動改用 simple protocol 以避開 transaction pooling 不支援 prepared statements 的限制。但 Vidora 是長駐伺服器、應用程式只開一條連線，且離線匯入工具使用 COPY API，**建議統一使用 Session pooler（5432）**。
+- Transaction pooler（port 6543）會使用 simple protocol，避開 transaction pooling 不支援 prepared statements 的限制。Vidora 長駐服務的主要連線池最多使用一條連線，就緒檢查與 Tunnel 設定共用另一個最多一條連線的唯讀探測池。離線匯入工具使用 COPY API，**建議統一使用 Session pooler（5432）**。
 
 ## 啟動與 schema
 

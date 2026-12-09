@@ -88,6 +88,8 @@ type Options struct {
 	BuildCommit string
 	// DB is optional; when nil /healthz reports the database as disabled.
 	DB *sql.DB
+	// ReadinessDB optionally isolates readiness queries from the application pool.
+	ReadinessDB *sql.DB
 	// Policy is the canonical-origin transport policy. When nil it is read from
 	// the environment, so a misconfigured deployment fails at startup.
 	Policy *transport.Policy
@@ -179,6 +181,7 @@ type Server struct {
 	revision               string
 	build                  ClientBuild
 	db                     *sql.DB
+	readinessDB            *sql.DB
 	policy                 transport.Policy
 	loginLimits            *auth.LoginLimits
 	rateLimits             *auth.RateLimits
@@ -280,6 +283,7 @@ func New(options Options) (*Server, error) {
 		version:                strings.TrimSpace(options.Version),
 		revision:               strings.TrimSpace(options.Revision),
 		db:                     options.DB,
+		readinessDB:            options.ReadinessDB,
 		policy:                 policy,
 		loginLimits:            options.LoginLimits,
 		rateLimits:             options.RateLimits,

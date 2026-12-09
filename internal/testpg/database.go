@@ -17,6 +17,14 @@ import (
 
 func URL(t testing.TB) string {
 	t.Helper()
+	url, _ := URLWithDisconnect(t)
+	return url
+}
+
+// URLWithDisconnect returns an isolated database and a function that blocks
+// new connections and terminates existing sessions to that database only.
+func URLWithDisconnect(t testing.TB) (string, func()) {
+	t.Helper()
 	base := os.Getenv("VIDORA_TEST_POSTGRES_URL")
 	if base == "" {
 		t.Skip("set VIDORA_TEST_POSTGRES_URL to run real PostgreSQL tests")
@@ -50,7 +58,21 @@ func URL(t testing.TB) string {
 		}
 	})
 	baseURL.Path = "/" + name
-	return baseURL.String()
+	return baseURL.String(), func() {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if _, err := admin.Exec(ctx, "ALTER DATABASE "+quoted+" ALLOW_CONNECTIONS false"); err != nil {
+			t.Fatal(db.PostgresError(err))
+		}
+		var terminated bool
+		if err := admin.QueryRow(ctx, "SELECT COALESCE(bool_and(pg_terminate_backend(pid, 5000)), true) FROM pg_stat_activity WHERE datname = $1", name).Scan(&terminated); err != nil {
+			t.Fatal(db.PostgresError(err))
+		}
+		if !terminated {
+			t.Fatal("failed to disconnect sessions from test database")
+		}
+	}
 }
 
 // OpenForParity runs an existing behavioral fixture against SQLite by default

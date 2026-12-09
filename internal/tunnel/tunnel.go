@@ -26,6 +26,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/es94111/vidora/internal/db"
 )
 
 // SecretLabel names the sealed token blob for the cipher binding.
@@ -81,6 +83,8 @@ type Config struct {
 // supervisor that acts on it.
 type Service struct {
 	Handle *sql.DB
+	// ConfigDB optionally isolates supervisor reads from administrator operations.
+	ConfigDB *sql.DB
 	// Seal and Open encrypt the tunnel token with the deployment key.
 	// Both are required: the token is stored sealed or not at all.
 	Seal func(plain string) (string, error)
@@ -109,11 +113,15 @@ func (s *Service) now() time.Time {
 	return s.Now().UTC()
 }
 
+type settingsReader interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
 // readSettings reads the single settings row, or an empty payload before
 // the first save.
-func (s *Service) readSettings(ctx context.Context) (settings, error) {
+func readSettings(ctx context.Context, handle settingsReader) (settings, error) {
 	var payload string
-	err := s.Handle.QueryRowContext(ctx,
+	err := handle.QueryRowContext(ctx,
 		"SELECT payload FROM tunnel_settings WHERE id = 1").Scan(&payload)
 	if errors.Is(err, sql.ErrNoRows) {
 		return settings{}, nil
@@ -145,7 +153,7 @@ func (s *Service) saveSettings(ctx context.Context, stored settings) error {
 func (s *Service) updateSettings(ctx context.Context, mutate func(*settings) error) error {
 	s.settingsMu.Lock()
 	defer s.settingsMu.Unlock()
-	stored, err := s.readSettings(ctx)
+	stored, err := readSettings(ctx, s.Handle)
 	if err != nil {
 		return err
 	}
@@ -169,11 +177,26 @@ func (s *Service) attachedSupervisor() *Supervisor {
 	return s.supervisor
 }
 
+func (s *Service) readConfigSettings(ctx context.Context) (settings, error) {
+	if s.ConfigDB == nil {
+		return readSettings(ctx, s.Handle)
+	}
+	if !db.IsPostgres(s.ConfigDB) {
+		return readSettings(ctx, s.ConfigDB)
+	}
+	tx, err := s.ConfigDB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return settings{}, err
+	}
+	defer tx.Rollback()
+	return readSettings(ctx, tx)
+}
+
 // Config loads the supervisor's view of the settings: enabled, plus the
 // token opened from its sealed form. A disabled row never opens the
 // token, so a stopped tunnel cannot leak it into a child env by accident.
 func (s *Service) Config(ctx context.Context) (Config, error) {
-	stored, err := s.readSettings(ctx)
+	stored, err := s.readConfigSettings(ctx)
 	if err != nil {
 		return Config{}, err
 	}
@@ -196,7 +219,7 @@ func (s *Service) Config(ctx context.Context) (Config, error) {
 // Get renders the stored settings plus the supervisor's live state for
 // the admin API.
 func (s *Service) Get(ctx context.Context) (Status, error) {
-	stored, err := s.readSettings(ctx)
+	stored, err := readSettings(ctx, s.Handle)
 	if err != nil {
 		return Status{}, err
 	}

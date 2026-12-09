@@ -86,9 +86,7 @@ func LatestVersion() int {
 // never been migrated. It mirrors vidora.migrations.current_version.
 func CurrentVersion(ctx context.Context, handle *sql.DB) (int, error) {
 	if db.IsPostgres(handle) {
-		return postgresCurrentVersion(func(query string, fields ...any) error {
-			return handle.QueryRowContext(ctx, query).Scan(fields...)
-		})
+		return CurrentPostgresVersion(ctx, handle)
 	}
 	var present int
 	err := handle.QueryRowContext(ctx,
@@ -105,6 +103,16 @@ func CurrentVersion(ctx context.Context, handle *sql.DB) (int, error) {
 		return 0, err
 	}
 	return version, nil
+}
+
+// CurrentPostgresVersion reads the PostgreSQL schema version through a DB
+// or a transaction. The caller controls the transaction's access mode.
+func CurrentPostgresVersion(ctx context.Context, reader interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}) (int, error) {
+	return postgresCurrentVersion(func(query string, fields ...any) error {
+		return reader.QueryRowContext(ctx, query).Scan(fields...)
+	})
 }
 
 // Populated reports whether the database already contains user tables, which
