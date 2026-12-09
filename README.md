@@ -487,32 +487,11 @@ trivy image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 \
 
 `.trivyignore.yaml` 只列出經過評估的個別檔案，並在 `statement` 寫明理由（目前只有上游 yt-dlp 內建的範例金鑰）；`paths` 讓規則在其他檔案維持生效，不會掩蓋自家的洩漏。
 
-### 自架 macOS runner
+### GitHub 代管執行器
 
-Go 與前端 CI、Security 掃描、GitHub Release 工作使用自架 macOS ARM64 runner。PostgreSQL 整合測試、容器掃描與 Docker 映像檔發佈使用 GitHub 代管 Linux runner。Docker 發佈分別在原生 x64、ARM64 runner 建置平台映像，使用私人儲存庫的 GitHub Actions 用量。
+Go、前端、PostgreSQL 整合測試、安全掃描與發版工作使用 GitHub 代管 Ubuntu 執行器。容器建置和掃描分別在原生 x64 與 ARM64 執行器上執行。
 
-安裝（每台機器只需一次；`TOKEN` 以 `gh api -X POST repos/es94111/Vidora/actions/runners/registration-token --jq .token` 取得）：
-
-```sh
-cd ~ && mkdir -p actions-runner-vidora && cd actions-runner-vidora
-curl -fsSL -o runner.tar.gz \
-  https://github.com/actions/runner/releases/download/v2.338.2/actions-runner-osx-arm64-2.338.2.tar.gz
-tar xzf runner.tar.gz
-./config.sh --url https://github.com/es94111/Vidora --token "$TOKEN" \
-  --name vidora-mac --labels macOS,ARM64 --unattended --replace
-./svc.sh install
-./svc.sh start
-```
-
-`./svc.sh install` 會建立登入時自動啟動的 LaunchAgent（`~/Library/LaunchAgents/actions.runner.es94111-Vidora.vidora-mac.plist`），重新開機後會自行連回 GitHub；`./svc.sh status`、`stop`、`start` 可控制服務，日誌在 `~/Library/Logs/actions.runner.es94111-Vidora.vidora-mac/`。
-
-同一台機器只註冊一個 runner：再開一個終端機用 `./run.sh` 跑第二個 runner，兩者標籤相同會互相搶工作、共用同一個系統暫存目錄，而且終端機一關工作就中斷，它的工作目錄一旦損壞（例如殘留 `refs/heads/main 2`）還會讓 `actions/checkout` 失敗於 `fatal: bad object`。要移除多餘的 runner，先停掉它的程序，再以 `gh api -X POST repos/es94111/Vidora/actions/runners/remove-token --jq .token` 取得 token 後執行 `./config.sh remove --token "$TOKEN"`。
-
-`actions/setup-python` 在 macOS 上會固定把工具目錄指到 `/Users/runner/hostedtoolcache`（上游 `v7.1.0` 仍是如此），自架 runner 沒有 root 權限建立該目錄而失敗，因此工作流程改用 `astral-sh/setup-uv` 取得 `uv`，以 `uvx semgrep==1.187.0` 執行 Semgrep，不需要預先在這台 Mac 安裝 Python 或 pip 套件。Go 與前端版本分別由 `actions/setup-go`（讀 `go.mod`）與 `actions/setup-node` 提供；三處 `setup-go` 都設了 `check-latest: true`，會取得該次要版本的最新修補版，不會沿用 runner 工具快取裡較舊的修補版，否則 `govulncheck` 會回報已在新修補版修正的標準函式庫弱點（例如 GO-2026-6859）。這一步需要連得到 Go 的版本清單。
-
-Security 工作使用固定的 uv `0.13.10`（與 `.github/workflows/security.yml` 的 `version` 釘版同步，升版時兩處一起更新；以 CI 驗證通過的版本為準）。不要省略版本或改為 `latest`：解析最新版會在檢查工具快取前下載版本清單，清單連線失敗時連已快取的工具都無法使用。固定完整版本可直接重用對應的工具快取；全新 runner 或快取清空後仍需要正常的 HTTPS 下載連線與可信任的憑證，不可關閉 TLS 或下載檔案的校驗驗證。
-
-服務是由最小環境啟動，工作需要的工具必須位於 runner 目錄 `.path` 檔案所列的 `PATH` 中（`gh`、`docker`、`git` 等；Homebrew 的 `/opt/homebrew/bin` 與 Docker CLI 所在的 `~/.docker/bin` 都不在預設 `PATH`）。修改 `.path` 或 `.env` 後要 `./svc.sh stop && ./svc.sh start` 才會生效。`gh` 由工作流程提供的 `GH_TOKEN` 認證，不需要在 runner 上登入。
+Go 由 `actions/setup-go` 依 `go.mod` 選用該次要版本的最新修補版，Node 由 `actions/setup-node` 提供。測試時安裝 FFmpeg 以執行媒體整合案例。Semgrep 透過 `astral-sh/setup-uv` 安裝並以 `uvx` 執行，工具版本固定在 `.github/workflows/security.yml`。
 
 Compose 設定檢查只展開一般服務與更新 overlay，不會啟動容器或連線 Docker daemon。Docker 映像檔發佈的兩個平台工作各自使用一個 BuildKit builder，並將每個 builder 的工作平行度限制為 1。兩個平台的確切映像 digest 都通過 Trivy 後，才合併多架構 manifest。
 `main` 建置負責更新 `main` 和 `latest` 映像標籤，版本建置發布對應的版本標籤。GitHub Release 在版本映像完成後建立。
@@ -527,7 +506,7 @@ gh workflow run docker-publish.yml --ref main -f release_tag=v1.33.0
 
 補發預設只建置 gzip 映像。要一併重建該版本的 zstd 映像，可加上 `-f publish_zstd=true`。
 
-同理，`gitleaks-action` 會把下載中的壓縮檔寫到 `$TMPDIR/gitleaks.tmp`，系統暫存目錄在自架 runner 上不會自動清空，殘檔會讓之後每次執行都失敗於 `Destination file path ... already exists`。`security.yml` 的 Secret scan 步驟把 `TMPDIR` 指到每個工作專屬的 `$RUNNER_TEMP`，殘檔會隨工作結束被清掉，同時執行的多個工作也不會互搶同一個檔名。遇到類似「動作把狀態寫到固定路徑」的問題時，都可以比照處理。
+`security.yml` 的 Secret scan 將下載中的 Gitleaks 壓縮檔寫到每個工作專屬的暫存目錄。
 
 注意事項：
 

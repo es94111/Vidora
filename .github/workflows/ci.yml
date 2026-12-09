@@ -16,7 +16,7 @@ concurrency:
 jobs:
   go:
     name: Go
-    runs-on: [self-hosted, macOS, ARM64]
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - name: Check out repository
@@ -28,12 +28,8 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-          # go.mod 只寫到次版號（go 1.27）；自架 runner 的工具快取會一直沿用先前裝好的
-          # 修補版，標準函式庫的弱點修補（如 GO-2026-6859）便遲遲不會生效，因此每次都取最新修補版。
+          # 取 go.mod 次版號的最新修補版，讓標準函式庫的安全修補及時生效。
           check-latest: true
-          # 自架 runner 的 GOMODCACHE 已持久存在磁碟上；還原 Actions 快取反而會
-          # 因 tar 覆寫唯讀模組檔失敗並拖慢工作，直接使用本機模組快取即可。
-          cache: false
 
       - name: Check formatting
         shell: bash
@@ -61,6 +57,11 @@ jobs:
           go build -tags 'sqlite_fts5 sqlite_json1' -o "$RUNNER_TEMP/vidora-archive" ./cmd/vidora-archive
           go build -tags 'sqlite_fts5 sqlite_json1' -o "$RUNNER_TEMP/vidora-updater" ./cmd/vidora-updater
           go build -o "$RUNNER_TEMP/vidora-mcp" ./cmd/vidora-mcp
+
+      - name: Install FFmpeg for media integration tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends ffmpeg
 
       - name: Run test suite
         run: go test -tags 'sqlite_fts5 sqlite_json1' -count=1 -timeout 300s ./...
@@ -108,7 +109,7 @@ jobs:
 
   frontend:
     name: Frontend
-    runs-on: [self-hosted, macOS, ARM64]
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - name: Check out repository
@@ -120,8 +121,8 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "26"
-          # npm 的 Actions 快取封檔高達數 GB，還原經常超時；自架 runner 的
-          # ~/.npm 已是持久本機快取，不再經 Actions 快取往返。
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
 
       - name: Install frontend dependencies
         run: npm ci --no-audit --no-fund
