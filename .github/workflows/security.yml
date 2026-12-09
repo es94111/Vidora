@@ -18,7 +18,7 @@ concurrency:
 jobs:
   dependency-audit:
     name: Dependency audit
-    runs-on: [self-hosted, macOS, ARM64]
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - name: Check out repository
@@ -26,9 +26,6 @@ jobs:
         with:
           persist-credentials: false
 
-      # 自架 runner 的 GOMODCACHE 與 ~/.npm 已持久存在磁碟上；經 Actions 快取
-      # 往返反而會因 tar 覆寫唯讀模組檔失敗、還原與儲存數 GB 封檔而拖慢工作，
-      # 甚至吃掉整個 timeout 預算，直接使用本機快取即可（與 ci.yml 相同處理）。
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -36,7 +33,6 @@ jobs:
           # go.mod 只寫到次版號；取最新修補版，govulncheck 才不會一直被工具快取裡
           # 較舊修補版的標準函式庫弱點（如 GO-2026-6859）擋下。
           check-latest: true
-          cache: false
 
       - name: Set up Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -95,7 +91,7 @@ jobs:
 
   secret-scan:
     name: Secret scan
-    runs-on: [self-hosted, macOS, ARM64]
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: read
@@ -107,9 +103,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # gitleaks-action 會把下載中的 tar 檔寫到 $TMPDIR/gitleaks.tmp；自架 runner 的系統暫存
-      # 目錄不會被清空，殘檔會讓下一次執行失敗（Destination file path ... already exists）。
-      # 改用每個 job 專屬、由 runner 每次重建的 $RUNNER_TEMP，並讓平行 job 互不干擾。
+      # 下載中的 Gitleaks 壓縮檔存放在每個工作專屬的暫存目錄。
       - name: Scan Git history
         uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
         env:
@@ -121,7 +115,7 @@ jobs:
 
   sast:
     name: Semgrep SAST
-    runs-on: [self-hosted, macOS, ARM64]
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - name: Check out repository
@@ -161,7 +155,7 @@ jobs:
 
   workflow-audit:
     name: Workflow security audit
-    runs-on: [self-hosted, macOS, ARM64]
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - name: Check out repository
