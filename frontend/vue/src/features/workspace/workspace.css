@@ -187,6 +187,12 @@
     white-space: nowrap;
   }
 
+  .app-shell .workspace-mobile-favorite {
+    flex: none;
+    width: var(--h-control);
+    height: var(--h-control);
+  }
+
   .app-shell .workspace-mobile-add {
     display: inline-flex;
     flex: none;

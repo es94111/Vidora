@@ -99,6 +99,9 @@ interface LibraryRefreshOptions {
 }
 
 type GuardKind = "draft" | "transfer";
+type VideoMetadata = Partial<Pick<VideoListItem,
+  "title" | "translatedTitle" | "favorite" | "tags" | "folderId" | "durationMs" | "lastPlayedMs">>;
+type VideoDetailEdit = VideoMetadata & Partial<Pick<VideoDetailInfo, "folderArchived" | "settings">>;
 
 /** Legacy `(error as Error).message` surfacing (every app.ts catch clause),
  *  over the shared error model: ApiError values are plain objects (5.3). */
@@ -157,6 +160,11 @@ export const useLibraryStore = defineStore("library", () => {
   const moveUndos: Ref<MoveUndoInfo[]> = ref([]);
   const selectedIds: Ref<Set<string>> = ref(new Set<string>());
   const currentVideo: Ref<VideoDetailInfo | null> = ref(null);
+  const pendingVideoId = ref<string | null>(null);
+  const videoEdits = ref(new Map<string, VideoMetadata>());
+  const folderNames = ref(new Map<string, string>());
+  const savingOrderFolderId = ref<string | null>(null);
+  const savingOrder = computed(() => savingOrderFolderId.value !== null && savingOrderFolderId.value === currentFolderId.value);
   const mutating: Ref<boolean> = ref(false);
   const status: Ref<LibraryStatus> = ref("idle");
   const errorMessage: Ref<string> = ref("");
@@ -167,6 +175,15 @@ export const useLibraryStore = defineStore("library", () => {
   /* ── generations + abort (L07/X10/G14) ─────────────────────────────── */
   let refreshGeneration = 0;
   let openGeneration = 0;
+  let selectionIntent = 0;
+  let orderGeneration = 0;
+  let loadedQuery: string | null = null;
+  // A read started before a write may return older metadata.
+  let listEdits: {
+    videos: Map<string, VideoMetadata>;
+    folders: Map<string, Partial<FolderListItem>>;
+  } | null = null;
+  const detailEdits = new Map<string, Set<VideoDetailEdit>>();
   let browsingRevision = 0;
   let activeRefresh: Promise<void> | null = null;
   let refreshAbort: AbortController | null = null;
@@ -227,14 +244,30 @@ export const useLibraryStore = defineStore("library", () => {
 
   /* ── derived (legacy pure judgements) ───────────────────────────────── */
 
-  const folders: ComputedRef<FolderListItem[]> = computed(() =>
-    archived.value ? archivedFolders.value : activeFolders.value);
+  const folders = computed(() => {
+    const items = archived.value ? archivedFolders.value : activeFolders.value;
+    if (!folderNames.value.size) return items;
+    return items.map((folder) => {
+      const name = folderNames.value.get(folder.id);
+      return name === undefined ? folder : { ...folder, name };
+    });
+  });
+
+  function withVideoEdit<T extends VideoListItem>(video: T): T {
+    const edit = videoEdits.value.get(video.id);
+    return edit ? { ...video, ...edit } : video;
+  }
+
+  const displayedVideo = computed(() => currentVideo.value ? withVideoEdit(currentVideo.value) : null);
+  const pendingVideo = computed(() => pendingVideoId.value
+    ? videos.value.find((video) => video.id === pendingVideoId.value) ?? null
+    : null);
 
   const libraryFilterActive: ComputedRef<boolean> = computed(() =>
     Boolean(search.value.trim()) || tags.value.length > 0);
 
   /** app.ts:1522-1530 visibleLibraryVideos (server-side search, folder order). */
-  const visibleVideos: ComputedRef<VideoListItem[]> = computed(() => {
+  const orderedVideos = computed(() => {
     if (libraryFilterActive.value) return videos.value;
     const inFolder = videos.value.filter(
       (video) => !currentFolderId.value || video.folderId === currentFolderId.value);
@@ -245,10 +278,14 @@ export const useLibraryStore = defineStore("library", () => {
   });
 
   /** app.ts:1532-1536 canReorderLibrary. */
+  const visibleVideos = computed(() =>
+    videoEdits.value.size ? orderedVideos.value.map(withVideoEdit) : orderedVideos.value);
+  const videoPositions = computed(() => new Map(orderedVideos.value.map((video, index) => [video.id, index])));
+
   const canReorder: ComputedRef<boolean> = computed(() =>
     Boolean(currentFolderId.value) && folderOrderFolderId.value === currentFolderId.value
       && Number.isInteger(folderOrderRevision.value) && folderOrder.value.length <= 1000
-      && !archived.value && !libraryFilterActive.value && !mutating.value);
+      && !archived.value && !libraryFilterActive.value && !mutating.value && savingOrderFolderId.value === null);
 
   /** app.ts:1566 — undos expire with the server-provided window. */
   const activeMoveUndos: ComputedRef<MoveUndoInfo[]> = computed(() => {
@@ -332,6 +369,10 @@ export const useLibraryStore = defineStore("library", () => {
    * made while the refresh was in flight always wins (app.ts:1282-1285).
    * app.ts:1249-1323 refreshVideos.
    */
+  function libraryQuery(): VideoListQuery {
+    return { archived: archived.value, search: search.value.trim(), tags: tags.value };
+  }
+
   async function loadLibrary(
     preferredId: string | null | undefined = currentVideo.value?.id,
     options: LibraryRefreshOptions = {},
@@ -339,14 +380,13 @@ export const useLibraryStore = defineStore("library", () => {
     void options.saveProgress; // The player checkpoints when its media actually changes.
     const generation = ++refreshGeneration;
     const openSnapshot = openGeneration;
+    const openingAtStart = pendingVideoId.value !== null;
     refreshAbort?.abort();
     const controller = new AbortController();
     refreshAbort = controller;
-    const query: VideoListQuery = {
-      archived: archived.value,
-      search: search.value,
-      tags: tags.value,
-    };
+    const query = libraryQuery();
+    const edits = { videos: new Map<string, VideoMetadata>(), folders: new Map<string, Partial<FolderListItem>>() };
+    listEdits = edits;
     status.value = "loading";
     try {
       const [activeFolderPayload, archivedFolderPayload, videoPayload] = await Promise.all([
@@ -355,10 +395,18 @@ export const useLibraryStore = defineStore("library", () => {
         api().listAllVideos(query, controller.signal),
       ]);
       if (generation !== refreshGeneration) return; // a newer refresh already won
-      activeFolders.value = activeFolderPayload.folders;
-      archivedFolders.value = archivedFolderPayload.folders;
-      videos.value = videoPayload.videos;
-      updateAvailableTags(query, videoPayload.videos);
+      const withFolderEdit = (folder: FolderListItem) => {
+        const edit = edits.folders.get(folder.id);
+        return edit ? { ...folder, ...edit } : folder;
+      };
+      activeFolders.value = activeFolderPayload.folders.map(withFolderEdit);
+      archivedFolders.value = archivedFolderPayload.folders.map(withFolderEdit);
+      videos.value = videoPayload.videos.map((video) => {
+        const edit = edits.videos.get(video.id);
+        return edit ? { ...video, ...edit } : video;
+      });
+      loadedQuery = JSON.stringify(query);
+      updateAvailableTags(query, videos.value);
       libraryTotal.value = videoPayload.total;
       if (!folders.value.some((folder) => folder.id === currentFolderId.value)) {
         // Invalid/missing folder ids fall back safely (X32/5.6).
@@ -367,16 +415,8 @@ export const useLibraryStore = defineStore("library", () => {
       selectedIds.value = new Set(visibleSelection.value);
       const folderId = currentFolderId.value;
       // Show the rows while ordering and undo controls catch up.
-      const orderRequest = folderId
-        ? api().getFolderOrder(folderId, controller.signal)
-        : Promise.resolve({ videos: [], revision: null });
       await Promise.all([
-        orderRequest.then((ordered) => {
-          if (generation !== refreshGeneration || currentFolderId.value !== folderId) return;
-          folderOrder.value = ordered.videos;
-          folderOrderRevision.value = ordered.revision;
-          folderOrderFolderId.value = folderId;
-        }),
+        folderId && !savingOrder.value ? loadFolderOrder(folderId, controller.signal) : undefined,
         api().listMoveUndos(controller.signal).then((undos) => {
           if (generation === refreshGeneration) moveUndos.value = undos;
         }),
@@ -392,9 +432,11 @@ export const useLibraryStore = defineStore("library", () => {
         errorMessage.value = libraryErrorMessage(cause);
       }
       throw cause;
+    } finally {
+      if (listEdits === edits) listEdits = null;
     }
     // The viewer may have switched videos while this refresh was in flight.
-    if (options.listOnly || openSnapshot !== openGeneration) return;
+    if (options.listOnly || openingAtStart || pendingVideoId.value || openSnapshot !== openGeneration) return;
     const canAutoSelect = options.canAutoSelect;
     if (canAutoSelect && preferredId) {
       await openVideo(preferredId, () => {
@@ -420,25 +462,54 @@ export const useLibraryStore = defineStore("library", () => {
 
   function clearCurrentVideo(): void {
     if (currentVideo.value) browsingRevision += 1;
-    openGeneration += 1;
-    openAbort?.abort();
+    cancelVideoOpen();
     currentVideo.value = null;
     showVideoInAddressBar("");
     saveLibrarySelection();
+  }
+
+  function cancelVideoOpen(): void {
+    selectionIntent += 1;
+    openGeneration += 1;
+    openAbort?.abort();
+    pendingVideoId.value = null;
+  }
+
+  function trackDetailEdits(videoId: string) {
+    const patch: VideoDetailEdit = {};
+    const reads = detailEdits.get(videoId) ?? new Set<VideoDetailEdit>();
+    detailEdits.set(videoId, reads);
+    reads.add(patch);
+    return {
+      patch,
+      release: () => {
+        reads.delete(patch);
+        if (!reads.size) detailEdits.delete(videoId);
+      },
+    };
   }
 
   async function openVideo(videoId: string, allowAutomaticOpen?: () => boolean): Promise<void> {
     const previousVideoId = currentVideo.value?.id ?? "";
     if (allowAutomaticOpen && !allowAutomaticOpen()) return;
     const switching = previousVideoId !== videoId;
-    if (!allowAutomaticOpen && switching && guardActive("draft")) {
+    let intent = selectionIntent;
+    if (!allowAutomaticOpen) {
+      if (pendingVideoId.value === videoId) return;
+      if (pendingVideoId.value) {
+        cancelVideoOpen();
+        showVideoInAddressBar(previousVideoId);
+        if (!switching) return;
+      }
+      intent = ++selectionIntent;
+    }
+    const draftAtStart = switching && !allowAutomaticOpen && guardActive("draft");
+    if (draftAtStart) {
       const pendingGeneration = openGeneration;
       const pendingHash = window.location.hash;
-      const accepted = await confirmFn(LIBRARY_COPY.draftLeaveConfirm, {
-        title: "放棄編輯變更？", label: "放棄並切換", destructive: true,
-      });
-      if (pendingGeneration !== openGeneration || window.location.hash !== pendingHash
-        || (currentVideo.value?.id ?? "") !== previousVideoId) return;
+      const accepted = await confirmDraftSwitch();
+      if (intent !== selectionIntent || pendingGeneration !== openGeneration
+        || window.location.hash !== pendingHash || (currentVideo.value?.id ?? "") !== previousVideoId) return;
       if (!accepted) {
         showVideoInAddressBar(previousVideoId);
         return;
@@ -448,6 +519,7 @@ export const useLibraryStore = defineStore("library", () => {
     const beginOpen = (): number => {
       openAbort?.abort();
       openAbort = controller;
+      pendingVideoId.value = switching && !allowAutomaticOpen ? videoId : null;
       showVideoInAddressBar(videoId);
       return ++openGeneration;
     };
@@ -455,42 +527,54 @@ export const useLibraryStore = defineStore("library", () => {
     // An upload only takes over the player after its detail is ready and the
     // viewer's selection and draft state still allow it.
     let generation = allowAutomaticOpen ? openGeneration : beginOpen();
-    let video: VideoDetailInfo;
+    const read = trackDetailEdits(videoId);
     try {
       const saving = playbackProgress.waitFor(videoId);
       if (saving) {
         await saving;
         if (generation !== openGeneration) return;
       }
-      video = await api().getVideo(videoId, controller.signal);
-    } catch (cause) {
-      if (!allowAutomaticOpen && generation === openGeneration && !isCancelled(cause)) {
-        showVideoInAddressBar(previousVideoId);
+      const video = await api().getVideo(videoId, controller.signal);
+      if (generation !== openGeneration || (allowAutomaticOpen ? !allowAutomaticOpen() : intent !== selectionIntent)) return;
+      if (!allowAutomaticOpen && switching && !draftAtStart && guardActive("draft")) {
+        const accepted = await confirmDraftSwitch();
+        if (intent !== selectionIntent || generation !== openGeneration) return;
+        if (!accepted) {
+          showVideoInAddressBar(previousVideoId);
+          return;
+        }
       }
+      if (allowAutomaticOpen) generation = beginOpen();
+      const opened = { ...video, ...read.patch };
+      currentVideo.value = opened;
+      if (allowAutomaticOpen && !switching) return;
+      currentFolderId.value = opened.folderId || currentFolderId.value;
+      saveLibrarySelection();
+      if (opened.folderId && folderOrderFolderId.value !== opened.folderId && !savingOrder.value) {
+        void loadFolderOrder(opened.folderId).catch(() => {});
+      }
+    } catch (cause) {
+      if (generation !== openGeneration) return;
+      if (!allowAutomaticOpen && !isCancelled(cause)) showVideoInAddressBar(previousVideoId);
       throw cause;
-    }
-    if (generation !== openGeneration || (allowAutomaticOpen && !allowAutomaticOpen())) return;
-    if (allowAutomaticOpen) generation = beginOpen();
-    currentVideo.value = video;
-    if (allowAutomaticOpen && !switching) return;
-    currentFolderId.value = video.folderId || currentFolderId.value;
-    saveLibrarySelection();
-    if (video.folderId && folderOrderFolderId.value !== video.folderId) {
-      refreshFolderOrderInBackground(video.folderId, generation);
+    } finally {
+      read.release();
+      if (!allowAutomaticOpen && generation === openGeneration) pendingVideoId.value = null;
     }
   }
 
-  /** app.ts:1839-1851 — order refetch re-sorts the sidebar only. */
-  function refreshFolderOrderInBackground(folderId: string, generation: number): void {
-    void (async () => {
-      try {
-        const ordered = await api().getFolderOrder(folderId);
-        if (generation !== openGeneration || currentFolderId.value !== folderId) return;
-        folderOrder.value = ordered.videos;
-        folderOrderRevision.value = ordered.revision;
-        folderOrderFolderId.value = folderId;
-      } catch { /* the videos already rendered in whatever order they arrived */ }
-    })();
+  async function loadFolderOrder(folderId: string, signal?: AbortSignal): Promise<void> {
+    const request = ++orderGeneration;
+    const isCurrent = () => request === orderGeneration && !signal?.aborted && currentFolderId.value === folderId;
+    try {
+      const ordered = await api().getFolderOrder(folderId, signal);
+      if (!isCurrent()) return;
+      folderOrder.value = ordered.videos;
+      folderOrderRevision.value = ordered.revision;
+      folderOrderFolderId.value = folderId;
+    } catch (cause) {
+      if (isCurrent()) throw cause;
+    }
   }
 
   /** app.ts:6744-6768 openVideoFromHash — deep link wins over saved prefs. */
@@ -501,10 +585,12 @@ export const useLibraryStore = defineStore("library", () => {
     const controller = new AbortController();
     openAbort = controller;
     const generation = ++openGeneration;
+    pendingVideoId.value = videoId;
     const isCurrent = () => generation === openGeneration && currentHashVideoId() === videoId;
     let opened = false;
+    const read = trackDetailEdits(videoId);
     try {
-      const video = await api().getVideo(videoId, controller.signal);
+      const video = { ...await api().getVideo(videoId, controller.signal), ...read.patch };
       if (isCurrent()) {
         archived.value = Boolean(video.folderArchived);
         currentFolderId.value = video.folderId || null;
@@ -520,6 +606,9 @@ export const useLibraryStore = defineStore("library", () => {
         showVideoInAddressBar("");
         return false;
       }
+    } finally {
+      read.release();
+      if (generation === openGeneration) pendingVideoId.value = null;
     }
     if (!opened) return generation !== openGeneration;
     // Load the sidebar independently so a sidebar failure leaves the player available.
@@ -530,7 +619,11 @@ export const useLibraryStore = defineStore("library", () => {
   /** app.ts:6776-6780 — back/forward and manual hash edits reselect. */
   function handleHashChange(): void {
     const videoId = currentHashVideoId();
-    if (!videoId || videoId === currentVideo.value?.id) return;
+    if (!videoId || videoId === currentVideo.value?.id) {
+      selectionIntent += 1;
+      if (pendingVideoId.value) cancelVideoOpen();
+      return;
+    }
     // A replacement deep link still defines the opening folder context.
     const open = status.value === "idle" && !currentVideo.value ? bootstrap() : openVideo(videoId);
     void open.catch(parkError);
@@ -596,17 +689,41 @@ export const useLibraryStore = defineStore("library", () => {
     browsingRevision += 1;
     archived.value = next;
     currentFolderId.value = null;
+    cancelVideoOpen();
+    showVideoInAddressBar(currentVideo.value?.id ?? "");
     await runRefresh(undefined);
+  }
+
+  function confirmDraftSwitch(): boolean | Promise<boolean> {
+    return confirmFn(LIBRARY_COPY.draftLeaveConfirm, {
+      title: "放棄編輯變更？", label: "放棄並切換", destructive: true,
+    });
   }
 
   /** app.ts:1677-1688 folder row click. */
   async function selectFolder(folderId: string): Promise<void> {
+    if (pendingVideoId.value) {
+      cancelVideoOpen();
+      showVideoInAddressBar(currentVideo.value?.id ?? "");
+    }
+    const intent = ++selectionIntent;
+    if (currentVideo.value && guardActive("draft")) {
+      const accepted = await confirmDraftSwitch();
+      if (!accepted || intent !== selectionIntent) return;
+    }
     browsingRevision += 1;
     currentFolderId.value = folderId;
     selectedIds.value = new Set();
+    orderGeneration += 1;
     folderOrder.value = [];
-    saveLibrarySelection();
-    await runRefresh(null);
+    folderOrderRevision.value = null;
+    folderOrderFolderId.value = null;
+    clearCurrentVideo();
+    if (loadedQuery !== JSON.stringify(libraryQuery())) {
+      await runRefresh(null);
+    } else if (!savingOrder.value) {
+      await loadFolderOrder(folderId);
+    }
   }
 
   /* ── folders (app.ts:1348-1360, :1451-1520) ─────────────────────────── */
@@ -625,13 +742,16 @@ export const useLibraryStore = defineStore("library", () => {
   async function createFolder(name: string): Promise<void> {
     const trimmed = name.trim();
     if (!trimmed) return;
+    const currentBrowsing = browsingRevision;
     const folder = await api().createFolder(trimmed);
-    currentFolderId.value = folder.id;
-    try {
-      await runRefresh();
-    } catch (cause) {
-      if (!isCancelled(cause)) lastError.value = libraryErrorMessage(cause);
+    if (!activeFolders.value.some((item) => item.id === folder.id)) {
+      activeFolders.value = [...activeFolders.value, folder];
     }
+    if (currentBrowsing === browsingRevision && !archived.value) {
+      currentFolderId.value = folder.id;
+      saveLibrarySelection();
+    }
+    void runRefresh(undefined, { listOnly: true }).catch(parkError);
     lastNotice.value = LIBRARY_COPY.folderCreated;
   }
 
@@ -640,9 +760,18 @@ export const useLibraryStore = defineStore("library", () => {
    *  their exact state effects (archive jumps to the archived tab, restore
    *  lands on the folder and re-saves the selection). */
   async function renameFolder(folderId: string, name: string): Promise<void> {
-    await api().updateFolder(folderId, { name });
-    await runRefresh();
-    lastNotice.value = LIBRARY_COPY.folderNameUpdated;
+    if (folderNames.value.has(folderId)) return;
+    folderNames.value.set(folderId, name);
+    try {
+      const updated = await api().updateFolder(folderId, { name });
+      const patch = updated ?? { name };
+      listEdits?.folders.set(folderId, patch);
+      activeFolders.value = activeFolders.value.map((folder) => folder.id === folderId ? { ...folder, ...patch } : folder);
+      archivedFolders.value = archivedFolders.value.map((folder) => folder.id === folderId ? { ...folder, ...patch } : folder);
+      lastNotice.value = LIBRARY_COPY.folderNameUpdated;
+    } finally {
+      folderNames.value.delete(folderId);
+    }
   }
 
   async function archiveFolder(folder: FolderListItem, isCurrent?: () => boolean): Promise<boolean> {
@@ -746,33 +875,50 @@ export const useLibraryStore = defineStore("library", () => {
     if (!canReorder.value || videoId === targetId) return;
     const folderId = currentFolderId.value;
     if (!folderId) return;
-    const order = [...folderOrder.value];
+    const previous = folderOrder.value;
+    const revision = folderOrderRevision.value;
+    const order = [...previous];
     const from = order.indexOf(videoId);
     const to = order.indexOf(targetId);
     if (from < 0 || to < 0) return;
     order.splice(from, 1);
     order.splice(to, 0, videoId);
-    mutating.value = true;
+    orderGeneration += 1;
+    savingOrderFolderId.value = folderId;
+    folderOrder.value = order;
+    let orderConflict = false;
     try {
-      await api().putFolderOrder(folderId, order, folderOrderRevision.value);
-      await runRefresh(currentVideo.value?.id, { saveProgress: false });
-      lastNotice.value = LIBRARY_COPY.orderSaved;
-    } catch (cause) {
-      if (httpStatusOf(cause) === 409) {
-        folderOrderRevision.value = null;
-        await runRefresh(currentVideo.value?.id, { saveProgress: false }).catch(() => {});
+      let saved: string[] | void;
+      try {
+        saved = await api().putFolderOrder(folderId, order, revision);
+      } catch (cause) {
+        orderConflict = httpStatusOf(cause) === 409;
+        if (folderOrderFolderId.value === folderId) {
+          folderOrder.value = previous;
+          if (orderConflict || isTransientFailure(cause)) folderOrderRevision.value = null;
+        }
+        throw cause;
       }
-      throw cause;
+      if (currentFolderId.value === folderId) {
+        folderOrder.value = saved ?? order;
+        folderOrderFolderId.value = folderId;
+        folderOrderRevision.value = null;
+      }
+      lastNotice.value = LIBRARY_COPY.orderSaved;
     } finally {
-      mutating.value = false;
+      const currentFolder = currentFolderId.value;
+      if (currentFolder === folderId && folderOrderRevision.value === null) {
+        await loadFolderOrder(currentFolder).catch(parkError);
+      }
+      savingOrderFolderId.value = null;
+      if (orderConflict) void runRefresh(undefined, { listOnly: true }).catch(parkError);
     }
   }
 
   /** app.ts:1597 ordering target for the ↑/↓ controls (visible-list relative). */
   function reorderNeighbor(videoId: string, direction: -1 | 1): string | null {
-    const list = visibleVideos.value;
-    const index = list.findIndex((video) => video.id === videoId);
-    return list[index + direction]?.id ?? null;
+    const index = videoPositions.value.get(videoId);
+    return index === undefined ? null : orderedVideos.value[index + direction]?.id ?? null;
   }
 
   /* ── video updates (app.ts:4396-4408, :5689-5695, :6240-6248) ───────── */
@@ -780,11 +926,39 @@ export const useLibraryStore = defineStore("library", () => {
   /** app.ts:4396-4408 updateVideo. */
   async function updateVideo(values: VideoUpdateValues, videoId = currentVideo.value?.id): Promise<void> {
     if (!videoId) return;
-    const updated = await api().updateVideo(videoId, values);
-    if (currentVideo.value?.id === videoId) {
-      currentVideo.value = { ...currentVideo.value, ...updated };
+    if (videoEdits.value.has(videoId)) throw new Error("正在儲存這部影片，請稍後再試。");
+    const video = currentVideo.value?.id === videoId
+      ? currentVideo.value : videos.value.find((item) => item.id === videoId);
+    const preview: VideoMetadata = {};
+    if (values.title !== undefined) {
+      preview.title = values.title;
+      if (video?.title !== values.title) preview.translatedTitle = null;
     }
-    videos.value = videos.value.map((video) => (video.id === videoId ? { ...video, ...updated } : video));
+    if (values.favorite !== undefined) preview.favorite = values.favorite;
+    if (values.tags !== undefined) preview.tags = values.tags;
+    videoEdits.value.set(videoId, preview);
+    try {
+      const updated = await api().updateVideo(videoId, values);
+      const patch: VideoMetadata = {};
+      if (values.title !== undefined) {
+        patch.title = updated.title;
+        patch.translatedTitle = updated.translatedTitle;
+      }
+      if (values.favorite !== undefined) patch.favorite = updated.favorite;
+      if (values.tags !== undefined) patch.tags = updated.tags;
+      if (values.folderId !== undefined) patch.folderId = updated.folderId;
+      if (values.durationMs !== undefined) patch.durationMs = updated.durationMs;
+      if (values.lastPlayedMs !== undefined) patch.lastPlayedMs = updated.lastPlayedMs;
+      const detailPatch: VideoDetailEdit = { ...patch };
+      if (values.folderId !== undefined) detailPatch.folderArchived = updated.folderArchived;
+      if (values.settings !== undefined) detailPatch.settings = updated.settings;
+      if (listEdits) listEdits.videos.set(videoId, { ...listEdits.videos.get(videoId), ...patch });
+      for (const edit of detailEdits.get(videoId) ?? []) Object.assign(edit, detailPatch);
+      if (currentVideo.value?.id === videoId) currentVideo.value = { ...currentVideo.value, ...detailPatch };
+      videos.value = videos.value.map((video) => (video.id === videoId ? { ...video, ...patch } : video));
+    } finally {
+      videoEdits.value.delete(videoId);
+    }
     if (values.tags !== undefined) {
       const queryTags = tags.value;
       const target = archived.value ? archivedTagOptions : activeTagOptions;
@@ -801,7 +975,7 @@ export const useLibraryStore = defineStore("library", () => {
   /** app.ts:5689-5695 toggleFavorite. */
   async function toggleFavorite(): Promise<void> {
     const video = currentVideo.value;
-    if (!video) return;
+    if (!video || videoEdits.value.has(video.id)) return;
     await updateVideo({ favorite: !video.favorite });
     lastNotice.value = video.favorite ? LIBRARY_COPY.favoriteRemoved : LIBRARY_COPY.favoriteAdded;
   }
@@ -809,10 +983,14 @@ export const useLibraryStore = defineStore("library", () => {
   /** app.ts:6240-6248 — single-video cross-folder move. */
   async function moveCurrentVideoToFolder(folderId: string): Promise<void> {
     const video = currentVideo.value;
-    if (!video || !folderId || folderId === video.folderId) return;
+    if (!video || !folderId || folderId === video.folderId || videoEdits.value.has(video.id)) return;
+    const currentBrowsing = browsingRevision;
     await updateVideo({ folderId }, video.id);
-    currentFolderId.value = folderId;
-    await runRefresh(video.id);
+    if (currentBrowsing === browsingRevision) {
+      currentFolderId.value = folderId;
+      saveLibrarySelection();
+    }
+    void runRefresh(undefined, { listOnly: true }).catch(parkError);
     lastNotice.value = LIBRARY_COPY.videoFolderMoved;
   }
 
@@ -905,6 +1083,11 @@ export const useLibraryStore = defineStore("library", () => {
     moveUndos,
     selectedIds,
     currentVideo,
+    displayedVideo,
+    pendingVideoId,
+    pendingVideo,
+    videoEdits,
+    savingOrder,
     mutating,
     status,
     errorMessage,

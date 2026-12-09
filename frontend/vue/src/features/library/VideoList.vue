@@ -38,9 +38,11 @@ function toggleSelection(videoId: string): void {
 
 function move(videoId: string, direction: -1 | 1): void {
   const targetId = store.reorderNeighbor(videoId, direction);
+  const folderId = store.currentFolderId;
   if (!targetId) return;
   void runLibraryAction(async () => {
     await store.reorderVideo(videoId, targetId);
+    if (store.currentFolderId !== folderId) return;
     // app.ts:1625-1626 — keep the viewer's place in the list after a reorder.
     document.querySelector<HTMLElement>(`[data-library-video="${videoId}"]`)?.focus();
   });
@@ -74,7 +76,7 @@ function onDragEnd(): void {
 }
 
 function neighborDisabled(video: VideoListItem, direction: -1 | 1): boolean {
-  return store.mutating || store.reorderNeighbor(video.id, direction) === null;
+  return !store.canReorder || store.reorderNeighbor(video.id, direction) === null;
 }
 </script>
 
@@ -87,7 +89,7 @@ function neighborDisabled(video: VideoListItem, direction: -1 | 1): boolean {
       v-for="video in store.visibleVideos"
       :key="video.id"
       class="library-video-row"
-      :draggable="!store.mutating"
+      :draggable="store.canReorder"
       @dragstart="onDragStart($event, video.id)"
       @dragover="onDragOver"
       @drop="onDrop($event, video.id)"
@@ -103,7 +105,9 @@ function neighborDisabled(video: VideoListItem, direction: -1 | 1): boolean {
       >
       <button
         class="nav-video"
-        :class="{ active: store.currentVideo?.id === video.id }"
+        :class="{ active: store.currentVideo?.id === video.id, 'video-pending': store.pendingVideoId === video.id }"
+        :aria-busy="store.pendingVideoId === video.id ? 'true' : undefined"
+        :aria-current="store.currentVideo?.id === video.id ? 'true' : undefined"
         type="button"
         :data-library-video="video.id"
         :title="videoTitleAttribute(video)"
@@ -111,7 +115,7 @@ function neighborDisabled(video: VideoListItem, direction: -1 | 1): boolean {
       >
         <span class="nav-thumb">{{ videoThumbGlyph(video) }}</span>
         <span class="nav-video-title">{{ videoTitleText(video) }}</span>
-        <span class="nav-video-details" :title="videoDetailsTitle(video)">{{ videoDetailsText(video) }}</span>
+        <span class="nav-video-details" :title="videoDetailsTitle(video)">{{ store.pendingVideoId === video.id ? '開啟中…' : videoDetailsText(video) }}</span>
       </button>
       <div v-if="store.currentFolderId && !store.archived && !store.libraryFilterActive" class="library-order-controls">
         <button

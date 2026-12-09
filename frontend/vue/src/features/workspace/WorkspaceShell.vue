@@ -24,6 +24,7 @@
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type PropType } from "vue";
 import BaseDialog from "../../components/BaseDialog.vue";
+import BaseLoading from "../../components/BaseLoading.vue";
 import { loadDialogOnDemand } from "../../components/loadDialogOnDemand";
 import { loadOnDemand, mountOnFirstUse } from "../../components/loadOnDemand";
 import { runLibraryAction, useLibraryNotifier } from "../library/notify";
@@ -502,8 +503,14 @@ async function startAudioProcessing(): Promise<void> {
 const audioExportClient = createAudioExportClient(createWorkspaceClient());
 const audioExportTargetId = ref("");
 const audioExportOpen = ref(false);
-const titleShown = computed(() => videoTitleText(currentVideo.value));
-const titleOriginal = computed(() => collapseSpaces(currentVideo.value?.title ?? ""));
+const titleShown = computed(() => videoTitleText(store.displayedVideo));
+const titleOriginal = computed(() => collapseSpaces(store.displayedVideo?.title ?? ""));
+const openingLabel = computed(() => store.pendingVideo
+  ? `正在開啟「${videoTitleText(store.pendingVideo)}」…`
+  : "正在開啟影片…");
+const updatingVideo = computed(() => Boolean(currentVideo.value && store.videoEdits.has(currentVideo.value.id)));
+const favorite = computed(() => store.displayedVideo?.favorite === true);
+const favoriteLabel = computed(() => favorite.value ? "移除我的最愛" : "加入我的最愛");
 const titleDiffers = computed(() => Boolean(titleOriginal.value) && titleOriginal.value !== titleShown.value);
 const breadcrumbText = computed(() =>
   titleDiffers.value ? `${titleShown.value}（原文：${titleOriginal.value}）` : titleShown.value);
@@ -639,7 +646,7 @@ function onMoveTargetChange(event: Event): void {
   if (!(target instanceof HTMLSelectElement)) return;
   const folderId = target.value;
   const video = currentVideo.value;
-  if (!video || !folderId || folderId === video.folderId) return;
+  if (!video || localMoveTarget.value || updatingVideo.value || !folderId || folderId === video.folderId) return;
   localMoveTarget.value = folderId;
   void runLibraryAction(async () => {
     try {
@@ -827,8 +834,8 @@ const sidebarStyle = computed(() => ({
 
 watch(
   () => currentVideo.value?.id ?? "",
-  () => {
-    closeMobileLibrary(mobileViewport.value && mobileLibraryOpen.value);
+  (id) => {
+    if (id) closeMobileLibrary(mobileViewport.value && mobileLibraryOpen.value);
   },
 );
 
@@ -1026,11 +1033,23 @@ async function logout(): Promise<void> {
         <span class="workspace-mobile-title" :title="currentVideo ? titleShown : '選擇影片'">
           {{ currentVideo ? titleShown : "選擇影片" }}
         </span>
+        <button
+          v-if="mobileViewport && currentVideo"
+          id="mobileFavoriteButton"
+          class="icon-button favorite-button workspace-mobile-favorite"
+          type="button"
+          :aria-label="favoriteLabel"
+          :aria-pressed="favorite"
+          :aria-busy="updatingVideo ? 'true' : undefined"
+          :disabled="updatingVideo"
+          @click="toggleFavorite"
+        >{{ favorite ? '★' : '☆' }}</button>
         <button id="mobileAddVideoButton" class="workspace-mobile-add" type="button" @click="openAddVideo">
           <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-plus"/></svg>
           <span>新增</span>
         </button>
       </header>
+      <BaseLoading v-if="store.pendingVideoId" class="workspace-action-status" :label="openingLabel" />
       <div id="emptyState" class="empty-state" :hidden="currentVideo !== null" :inert="mobileViewport && askPanelOpen ? true : undefined">
         <h1>今天，想學點什麼？<br><em>從你選擇的影片開始。</em></h1>
         <p class="empty-copy">從影片庫選擇一部影片，或加入新的學習素材。<br class="desktop-only">不會自動開啟影片，學習步調由你決定。</p>
@@ -1090,6 +1109,7 @@ async function logout(): Promise<void> {
         class="study-view"
         :class="{ 'assistant-collapsed': !askPanelOpen }"
         :hidden="currentVideo === null"
+        :inert="store.pendingVideoId ? true : undefined"
       >
         <header class="topbar" :inert="mobileViewport && askPanelOpen ? true : undefined">
           <div class="workspace-info">
@@ -1099,18 +1119,20 @@ async function logout(): Promise<void> {
                 id="favoriteButton"
                 class="icon-button favorite-button"
                 type="button"
-                aria-label="加入我的最愛"
-                :aria-pressed="currentVideo?.favorite ? 'true' : 'false'"
-                :title="currentVideo?.favorite ? '移除我的最愛' : '加入我的最愛'"
+                :aria-label="favoriteLabel"
+                :aria-pressed="favorite"
+                :aria-busy="updatingVideo ? 'true' : undefined"
+                :title="favoriteLabel"
+                :disabled="updatingVideo"
                 @click="toggleFavorite"
-              >{{ currentVideo?.favorite ? '★' : '☆' }}</button>
+              >{{ favorite ? '★' : '☆' }}</button>
             </div>
             <p id="videoOriginalTitle" class="video-original-title" :hidden="!titleDiffers">{{ titleDiffers ? `原文：${titleOriginal}` : '' }}</p>
             <span id="breadcrumbTitle" class="sr-only">{{ breadcrumbText }}</span>
-            <div v-if="currentVideo && currentVideo.tags.length" class="tag-editor">
+            <div v-if="store.displayedVideo?.tags.length" class="tag-editor">
               <span class="tag-chips">
                 <button
-                  v-for="tag in currentVideo.tags"
+                  v-for="tag in store.displayedVideo.tags"
                   :key="tag"
                   class="tag-label"
                   type="button"
@@ -1182,7 +1204,8 @@ async function logout(): Promise<void> {
                         id="moveVideoFolderSelect"
                         aria-label="將影片移至資料夾"
                         :value="moveTarget"
-                        :disabled="store.mutating"
+                        :disabled="updatingVideo || store.mutating"
+                        :aria-busy="localMoveTarget ? 'true' : undefined"
                         @change="onMoveTargetChange"
                       >
                         <option
@@ -1191,6 +1214,7 @@ async function logout(): Promise<void> {
                           :value="folder.id"
                         >{{ folder.name }}</option>
                       </select>
+                      <span v-if="localMoveTarget" class="library-hint" role="status">正在移動影片…</span>
                     </label>
                   </div>
                 </section>

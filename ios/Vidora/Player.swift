@@ -60,7 +60,6 @@ final class PlayerController {
     private(set) var durationMs = 0
     private(set) var isPlaying = false
     private(set) var canPlayWebM = false
-    @ObservationIgnored let webView: WKWebView
     @ObservationIgnored var onProgress: ((Int?, Bool) -> Void)?
     @ObservationIgnored private var pageReady = false
     @ObservationIgnored private var pendingPlayback: (sources: [URL], startMs: Int?)?
@@ -68,12 +67,12 @@ final class PlayerController {
     @ObservationIgnored private var sentCaptions: [CaptionCue]?
     @ObservationIgnored private var handler: MessageProxy?
 
-    init() {
+    @ObservationIgnored lazy var webView: WKWebView = {
         let configuration = WKWebViewConfiguration()
         configuration.allowsInlineMediaPlayback = true
         configuration.mediaTypesRequiringUserActionForPlayback = []
         configuration.websiteDataStore = .nonPersistent()
-        webView = WKWebView(frame: .zero, configuration: configuration)
+        let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.isOpaque = false
         webView.backgroundColor = .black
         webView.scrollView.isScrollEnabled = false
@@ -82,7 +81,8 @@ final class PlayerController {
         handler = proxy
         configuration.userContentController.add(proxy, name: "vidora")
         proxy.owner = self
-    }
+        return webView
+    }()
 
     /// Loads the player page on the server's origin, so the session cookie
     /// set here travels with every media request.
@@ -130,10 +130,12 @@ final class PlayerController {
 
     func seek(to milliseconds: Int, play: Bool = true) {
         currentMs = max(0, milliseconds)
+        guard pageReady else { return }
         webView.evaluateJavaScript("window.vidoraPlayer.seek(\(currentMs), \(play))")
     }
 
     func pause() {
+        guard pageReady else { return }
         webView.evaluateJavaScript("window.vidoraPlayer.pause()")
     }
 

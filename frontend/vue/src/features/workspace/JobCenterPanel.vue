@@ -187,14 +187,14 @@ function isActionPending(jobId: string): boolean {
             type="button"
             :disabled="isActionPending(job.id)"
             @click="runAction(job, 'cancel')"
-          >取消</button>
+          >{{ isActionPending(job.id) ? '正在送出取消…' : '取消' }}</button>
           <button
             v-if="job.status === 'failed' || job.status === 'cancelled'"
             class="text-button"
             type="button"
             :disabled="isActionPending(job.id)"
             @click="runAction(job, 'retry')"
-          >重試</button>
+          >{{ isActionPending(job.id) ? '正在重試…' : '重試' }}</button>
         </div>
       </article>
     </div>

@@ -16,7 +16,7 @@ struct ChaptersView: View {
                 } actions: {
                     Button("產生小節") { Task { await model.generateChapters(app: app) } }
                         .buttonStyle(.borderedProminent)
-                        .disabled(!canGenerate)
+                        .disabled(!canGenerate || model.jobActionMessage != nil)
                 }
             } else {
                 List {
@@ -48,7 +48,7 @@ struct ChaptersView: View {
                     }
                     Section {
                         Button("重新產生小節") { confirmRegenerate = true }
-                            .disabled(!canGenerate)
+                            .disabled(!canGenerate || model.jobActionMessage != nil)
                     }
                 }
                 .listStyle(.plain)

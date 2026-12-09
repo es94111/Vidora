@@ -19,7 +19,9 @@ final class VideoModel {
     private(set) var pendingQuestion: String?
     private(set) var pendingFrame: Data?
     private(set) var capturingFrame = false
-    private(set) var isLoading = false
+    private(set) var isLoading = true
+    private(set) var captionLines: [SubtitleLine] = []
+    private(set) var jobActionMessage: String?
     private(set) var preparingCopy = false
     /// How far the server has prepared the copy, 0–99, when it reports it.
     private(set) var copyProgress: Int?
@@ -45,7 +47,11 @@ final class VideoModel {
     @ObservationIgnored private var backgroundSave: UIBackgroundTaskIdentifier = .invalid
     @ObservationIgnored private var lastReportedJobID: String?
     @ObservationIgnored private var stopRequested = false
-    @ObservationIgnored private var startingTranscription = false
+    @ObservationIgnored private var visitGeneration = 0
+    @ObservationIgnored private var loadGeneration = 0
+    @ObservationIgnored private var chapterGeneration = 0
+    @ObservationIgnored private var jobGeneration = 0
+    @ObservationIgnored private var jobReadGeneration = 0
 
     init(route: VideoRoute) {
         videoID = route.id
@@ -63,25 +69,53 @@ final class VideoModel {
             playbackProgress = nil
             needsFreshPlayer = false
         }
-        isLoading = detail == nil
-        defer { isLoading = false }
+        loadGeneration += 1
+        let load = loadGeneration
+        let visit = visitGeneration
         let client = app.client
-        let controller = player
+        isLoading = detail == nil
+        defer { if load == loadGeneration { isLoading = false } }
+
+        async let latest: Void = loadLatestJob(app: app)
+        async let chapterUpdate: Void = loadChapters(app: app)
         await app.playbackProgress.waitFor(videoID: videoID, client: client)
-        guard playbackVisitOpen, player === controller, !Task.isCancelled, client === app.client else { return }
+        guard load == loadGeneration, isCurrent(visit, client: client, app: app) else { return }
         do {
             let loaded = try await client.video(videoID)
-            guard playbackVisitOpen, player === controller, !Task.isCancelled, client === app.client else { return }
+            guard load == loadGeneration, isCurrent(visit, client: client, app: app) else { return }
             apply(loaded, app: app)
             error = nil
         } catch {
+            guard load == loadGeneration, isCurrent(visit, client: client, app: app) else { return }
             self.error = app.message(for: error)
         }
-        if let latest = try? await app.client.latestJob(videoID: videoID) {
-            job = latest
-            if latest.isActive { startPolling(app: app) }
-        }
-        await loadChapters(app: app)
+        isLoading = false
+        _ = await (latest, chapterUpdate)
+    }
+
+    private func isCurrent(_ visit: Int, client: APIClient, app: AppModel) -> Bool {
+        playbackVisitOpen && visit == visitGeneration && client === app.client && !Task.isCancelled
+    }
+
+    private func readLatestJob(app: AppModel) async -> (job: Job, read: Int, action: Int)? {
+        guard jobActionMessage == nil else { return nil }
+        let client = app.client
+        let visit = visitGeneration
+        let action = jobGeneration
+        jobReadGeneration += 1
+        let read = jobReadGeneration
+        guard let latest = try? await client.latestJob(videoID: videoID),
+              isCurrent(visit, client: client, app: app),
+              read == jobReadGeneration, action == jobGeneration, jobActionMessage == nil else { return nil }
+        return (latest, read, action)
+    }
+
+    private func loadLatestJob(app: AppModel) async {
+        let load = loadGeneration
+        guard let result = await readLatestJob(app: app), load == loadGeneration,
+              result.read == jobReadGeneration, result.action == jobGeneration else { return }
+        job = result.job
+        if result.job.isActive { startPolling(app: app) }
     }
 
     private func apply(_ loaded: VideoDetail, app: AppModel) {
@@ -106,13 +140,21 @@ final class VideoModel {
     private func reloadDetail(app: AppModel) async {
         let controller = player
         let client = app.client
+        let visit = visitGeneration
+        let load = loadGeneration
         guard playbackVisitOpen, let loaded = try? await client.video(videoID),
-              playbackVisitOpen, player === controller, client === app.client else { return }
+              load == loadGeneration, player === controller, isCurrent(visit, client: client, app: app) else { return }
         apply(loaded, app: app)
     }
 
     func loadChapters(app: AppModel) async {
-        chapters = try? await app.client.chapters(videoID: videoID)
+        chapterGeneration += 1
+        let request = chapterGeneration
+        let visit = visitGeneration
+        let client = app.client
+        let current = try? await client.chapters(videoID: videoID)
+        guard request == chapterGeneration, isCurrent(visit, client: client, app: app) else { return }
+        chapters = current
     }
 
     // MARK: Playback
@@ -188,20 +230,25 @@ final class VideoModel {
 
     /// Keeps the native fullscreen captions on the subtitles chosen here.
     private func syncCaptions() {
-        let lines = SubtitleLines.build(
+        captionLines = SubtitleLines.build(
             segments: detail?.segments ?? [], cues: detail?.translationCues ?? [], mode: captionMode)
-        player.setCaptions(CaptionTrack.cues(lines: lines))
+        player.setCaptions(CaptionTrack.cues(lines: captionLines))
     }
 
     // MARK: Jobs
 
     func startPolling(app: AppModel) {
         pollTask?.cancel()
+        let client = app.client
+        let visit = visitGeneration
         pollTask = Task {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(3))
-                guard !Task.isCancelled else { return }
-                guard let latest = try? await app.client.latestJob(videoID: videoID) else { continue }
+                guard isCurrent(visit, client: client, app: app) else { return }
+                guard let result = await readLatestJob(app: app) else { continue }
+                guard isCurrent(visit, client: client, app: app) else { return }
+                guard result.read == jobReadGeneration, result.action == jobGeneration else { continue }
+                let latest = result.job
                 let wasActive = job?.isActive ?? false
                 job = latest
                 if !latest.isActive {
@@ -214,6 +261,9 @@ final class VideoModel {
 
     func stop() {
         playbackVisitOpen = false
+        visitGeneration += 1
+        loadGeneration += 1
+        jobActionMessage = nil
         needsFreshPlayer = needsFreshPlayer || playerLoaded || playerLoadTask != nil
         playerLoaded = false
         playerLoadTask?.cancel()
@@ -251,15 +301,22 @@ final class VideoModel {
     private func jobFinished(_ finished: Job, app: AppModel) async {
         guard lastReportedJobID != finished.id else { return }
         lastReportedJobID = finished.id
-        await reloadDetail(app: app)
-        await loadChapters(app: app)
+        let client = app.client
+        let visit = visitGeneration
+        let request = jobGeneration
+        async let reload: Void = reloadDetail(app: app)
+        async let chapterUpdate: Void = loadChapters(app: app)
+        _ = await (reload, chapterUpdate)
+        guard isCurrent(visit, client: client, app: app), request == jobGeneration else { return }
         switch finished.status {
         case "completed":
             if finished.kind == "translate_preview", let previewID = finished.translationPreviewId {
                 do {
-                    preview = try await app.client.translationPreview(videoID: videoID, previewID: previewID)
+                    let loaded = try await client.translationPreview(videoID: videoID, previewID: previewID)
+                    guard isCurrent(visit, client: client, app: app), request == jobGeneration else { return }
+                    preview = loaded
                 } catch {
-                    notice = app.message(for: error)
+                    if isCurrent(visit, client: client, app: app) { notice = app.message(for: error) }
                 }
             } else {
                 notice = "\(finished.kindLabel)已完成。"
@@ -272,44 +329,54 @@ final class VideoModel {
     }
 
     func transcribe(language: LanguageSelection, app: AppModel) async {
-        guard !startingTranscription else { return }
-        startingTranscription = true
-        defer { startingTranscription = false }
-        do {
-            if audioBackground != nil {
-                job = try await app.client.startProcessing(videoID: videoID, language: language)
-                notice = "音檔已排入背景處理，進度可在「工作」查看。"
-            } else {
-                if let started = try await app.client.startTranscription(videoID: videoID, language: language) {
-                    job = started
-                }
-                notice = "已排入背景轉錄，進度可在「工作」查看。"
-            }
-            startPolling(app: app)
-        } catch {
-            notice = app.message(for: error)
+        let audio = audioBackground != nil
+        await startJob(app: app, pending: audio ? "正在送出音檔處理…" : "正在送出轉錄…",
+                       success: audio ? "音檔已排入背景處理，進度可在「工作」查看。" : "已排入背景轉錄，進度可在「工作」查看。") { client in
+            if audio { return try await client.startProcessing(videoID: videoID, language: language) }
+            return try await client.startTranscription(videoID: videoID, language: language)
         }
     }
 
     func retranslate(app: AppModel) async {
+        await startJob(app: app, pending: "正在送出翻譯…",
+                       success: "已在背景產生候選翻譯；完成後可逐段比較再決定是否套用。") { client in
+            try await client.startTranslationPreview(videoID: videoID)
+        }
+    }
+
+    private func startJob(app: AppModel, pending: String, success: String,
+                          start: (APIClient) async throws -> Job?) async {
+        guard jobActionMessage == nil else { return }
+        let visit = visitGeneration
+        let client = app.client
+        jobGeneration += 1
+        jobActionMessage = pending
+        defer { if visit == visitGeneration { jobActionMessage = nil } }
         do {
-            if let started = try await app.client.startTranslationPreview(videoID: videoID) {
-                job = started
-            }
-            notice = "已在背景產生候選翻譯；完成後可逐段比較再決定是否套用。"
+            let started = try await start(client)
+            guard isCurrent(visit, client: client, app: app) else { return }
+            if let started { job = started }
+            notice = success
             startPolling(app: app)
         } catch {
-            notice = app.message(for: error)
+            if isCurrent(visit, client: client, app: app) { notice = app.message(for: error) }
         }
     }
 
     func cancelJob(app: AppModel) async {
-        guard let job, job.isActive else { return }
+        guard let job, job.isActive, jobActionMessage == nil else { return }
+        let visit = visitGeneration
+        let client = app.client
+        jobGeneration += 1
+        jobActionMessage = "正在送出取消…"
+        defer { if visit == visitGeneration { jobActionMessage = nil } }
         do {
-            try await app.client.perform(.cancel, jobID: job.id)
-            self.job = try? await app.client.latestJob(videoID: videoID)
+            try await client.perform(.cancel, jobID: job.id)
+            let latest = try? await client.latestJob(videoID: videoID)
+            guard isCurrent(visit, client: client, app: app) else { return }
+            self.job = latest
         } catch {
-            notice = app.message(for: error)
+            if isCurrent(visit, client: client, app: app) { notice = app.message(for: error) }
         }
     }
 
@@ -327,9 +394,17 @@ final class VideoModel {
 
     /// Opened from a notification while this video was on screen.
     func refreshAfterNotification(app: AppModel) async {
-        if let latest = try? await app.client.latestJob(videoID: videoID) {
+        let client = app.client
+        let visit = visitGeneration
+        let request = jobGeneration
+        let result = await readLatestJob(app: app)
+        guard isCurrent(visit, client: client, app: app),
+              request == jobGeneration, jobActionMessage == nil else { return }
+        if let result, result.read == jobReadGeneration, result.action == jobGeneration {
+            let latest = result.job
             let wasActive = job?.isActive ?? false
             job = latest
+            if latest.isActive && !wasActive { startPolling(app: app) }
             if wasActive && !latest.isActive {
                 pollTask?.cancel()
                 await jobFinished(latest, app: app)
@@ -446,16 +521,10 @@ final class VideoModel {
     // MARK: Chapters
 
     func generateChapters(app: AppModel) async {
-        do {
-            let revision = chapters?.revision ?? 0
-            let overwrite = !(chapters?.chapters.isEmpty ?? true)
-            if let started = try await app.client.generateChapters(videoID: videoID, expectedRevision: revision, overwrite: overwrite) {
-                job = started
-            }
-            notice = "已在背景產生 AI 小節。"
-            startPolling(app: app)
-        } catch {
-            notice = app.message(for: error)
+        let revision = chapters?.revision ?? 0
+        let overwrite = !(chapters?.chapters.isEmpty ?? true)
+        await startJob(app: app, pending: "正在送出小節生成…", success: "已在背景產生 AI 小節。") { client in
+            try await client.generateChapters(videoID: videoID, expectedRevision: revision, overwrite: overwrite)
         }
     }
 }

@@ -7,13 +7,10 @@ struct SubtitlesView: View {
     @State private var follow = true
     @State private var editing: SubtitleLine?
 
-    private var lines: [SubtitleLine] {
-        SubtitleLines.build(segments: model.detail?.segments ?? [], cues: model.detail?.translationCues ?? [], mode: mode)
-    }
-
     var body: some View {
-        let lines = self.lines
+        let lines = model.captionLines
         let active = SubtitleLines.activeIndex(in: lines, at: model.player.currentMs)
+        let activeID = active.map { lines[$0].id }
         VStack(spacing: 0) {
             HStack {
                 Picker("字幕", selection: $mode) {
@@ -40,8 +37,8 @@ struct SubtitlesView: View {
             } else {
                 ScrollViewReader { proxy in
                     List {
-                        ForEach(Array(lines.enumerated()), id: \.element.id) { index, line in
-                            SubtitleRow(line: line, isActive: index == active) {
+                        ForEach(lines) { line in
+                            SubtitleRow(line: line, isActive: activeID == line.id) {
                                 model.seek(to: line.startMs)
                             } edit: {
                                 editing = line

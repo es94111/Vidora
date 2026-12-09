@@ -26,6 +26,13 @@ struct FolderPromptRequest: Identifiable, Equatable {
         }
     }
 
+    var pendingLabel: String {
+        switch purpose {
+        case .create: "正在建立資料夾…"
+        case .rename: "正在儲存名稱…"
+        }
+    }
+
     var initialName: String {
         switch purpose {
         case .create: ""
@@ -34,36 +41,72 @@ struct FolderPromptRequest: Identifiable, Equatable {
     }
 }
 
-private struct FolderNamePrompt: ViewModifier {
-    @Binding var request: FolderPromptRequest?
-    let save: (FolderPromptRequest, String) -> Void
-    @State private var name = ""
+private struct FolderNameForm: View {
+    let request: FolderPromptRequest
+    let save: (FolderPromptRequest, String) async -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var name: String
+    @State private var saving = false
+    @FocusState private var nameFocused: Bool
 
-    func body(content: Content) -> some View {
-        content
-            .alert(request?.title ?? "", isPresented: Binding(
-                get: { request != nil },
-                set: { if !$0 { request = nil } }
-            )) {
-                TextField("資料夾名稱", text: $name)
-                Button("取消", role: .cancel) { request = nil }
-                Button(request?.confirmLabel ?? "儲存") {
-                    if let current = request { save(current, name) }
-                    request = nil
+    init(request: FolderPromptRequest, save: @escaping (FolderPromptRequest, String) async -> Void) {
+        self.request = request
+        self.save = save
+        _name = State(initialValue: request.initialName)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    if saving {
+                        LabeledContent("資料夾名稱", value: FolderName.clean(name))
+                        ProgressView(request.pendingLabel)
+                    } else {
+                        TextField("資料夾名稱", text: $name)
+                            .focused($nameFocused)
+                            .submitLabel(.done)
+                            .onSubmit(submit)
+                    }
+                } footer: {
+                    Text("名稱最多 \(FolderName.maxLength) 字，不能與其他資料夾重複。")
                 }
-            } message: {
-                Text("名稱最多 \(FolderName.maxLength) 字，不能與其他資料夾重複。")
             }
-            .onChange(of: request?.id) { _, _ in
-                name = request?.initialName ?? ""
+            .navigationTitle(request.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }.disabled(saving)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(request.confirmLabel, action: submit)
+                        .disabled(saving || FolderName.clean(name).isEmpty)
+                }
             }
+            .onAppear { nameFocused = true }
+        }
+        .interactiveDismissDisabled(saving)
+        .presentationDetents([.medium])
+    }
+
+    private func submit() {
+        let submitted = FolderName.clean(name)
+        guard !saving, !submitted.isEmpty else { return }
+        saving = true
+        Task {
+            await save(request, submitted)
+            dismiss()
+        }
     }
 }
 
 extension View {
     func folderNamePrompt(_ request: Binding<FolderPromptRequest?>,
-                          save: @escaping (FolderPromptRequest, String) -> Void) -> some View {
-        modifier(FolderNamePrompt(request: request, save: save))
+                          onDismiss: (() -> Void)? = nil,
+                          save: @escaping (FolderPromptRequest, String) async -> Void) -> some View {
+        sheet(item: request, onDismiss: onDismiss) { action in
+            FolderNameForm(request: action, save: save)
+        }
     }
 }
 
@@ -81,21 +124,28 @@ struct MoveRequest: Identifiable {
 /// Picks the folder to move videos into, or creates one and moves there.
 struct MoveToFolderSheet: View {
     let request: MoveRequest
-    let onMoved: () -> Void
+    let onMoved: ([VideoSummary]) -> Void
 
     @Environment(AppModel.self) private var app
     @Environment(LibraryModel.self) private var library
     @Environment(\.dismiss) private var dismiss
     @State private var moving = false
     @State private var prompt: FolderPromptRequest?
+    @State private var createdDestination: Folder?
+    @State private var moveError: String?
 
     var body: some View {
         NavigationStack {
             List {
+                if let moveError {
+                    Text(moveError).foregroundStyle(.red)
+                }
                 Section {
                     ForEach(library.activeFolders) { folder in
                         let current = folder.id == request.currentFolderID
                         Button {
+                            guard !moving else { return }
+                            moving = true
                             Task { await move(to: folder) }
                         } label: {
                             HStack {
@@ -128,16 +178,17 @@ struct MoveToFolderSheet: View {
                     Button("取消") { dismiss() }.disabled(moving)
                 }
                 if moving {
-                    ToolbarItem(placement: .confirmationAction) { ProgressView() }
+                    ToolbarItem(placement: .confirmationAction) { ProgressView("移動中…") }
                 }
             }
-            .folderNamePrompt($prompt) { _, name in
-                Task {
-                    moving = true
-                    defer { moving = false }
-                    if let created = await library.createFolder(named: name, app: app) {
-                        await move(to: created)
-                    }
+            .folderNamePrompt($prompt, onDismiss: moveToCreatedFolder) { _, name in
+                guard !moving else { return }
+                moving = true
+                moveError = nil
+                createdDestination = await library.createFolder(named: name, app: app)
+                if createdDestination == nil {
+                    moveError = library.notice
+                    moving = false
                 }
             }
             .interactiveDismissDisabled(moving)
@@ -145,12 +196,20 @@ struct MoveToFolderSheet: View {
         }
     }
 
+    private func moveToCreatedFolder() {
+        guard let folder = createdDestination else { return }
+        createdDestination = nil
+        Task { await move(to: folder) }
+    }
+
     private func move(to folder: Folder) async {
-        moving = true
+        moveError = nil
         defer { moving = false }
-        if await library.move(request.videoIDs, to: folder, app: app) {
+        if let result = await library.move(request.videoIDs, to: folder, app: app) {
+            onMoved(result.videos)
             dismiss()
-            onMoved()
+        } else {
+            moveError = library.notice
         }
     }
 }
@@ -162,9 +221,9 @@ struct MoveToFolderSheet: View {
 /// elsewhere in the meantime reloads the latest order instead of overwriting it.
 struct ReorderFolderSheet: View {
     let folder: Folder
+    let onSaved: ([VideoSummary]) -> Void
 
     @Environment(AppModel.self) private var app
-    @Environment(LibraryModel.self) private var library
     @Environment(\.dismiss) private var dismiss
     @State private var videos: [VideoSummary] = []
     @State private var revision = 0
@@ -221,13 +280,17 @@ struct ReorderFolderSheet: View {
     }
 
     private func save() async {
+        guard !saving else { return }
+        let client = app.client
         saving = true
         defer { saving = false }
         do {
-            _ = try await app.client.reorderFolder(folder.id, videoIDs: videos.map(\.id), expectedRevision: revision)
-            await library.changed(app: app)
+            let ordered = try await client.reorderFolder(folder.id, videoIDs: videos.map(\.id), expectedRevision: revision)
+            guard client === app.client else { return }
+            onSaved(ordered)
             dismiss()
         } catch let failure as APIError where failure.kind == .conflict || failure.kind == .invalidRequest {
+            guard client === app.client else { return }
             await load()
             error = "資料夾已在其他地方變更，已載入最新順序，請再調整一次。"
         } catch {

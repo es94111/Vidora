@@ -18,6 +18,9 @@ struct LibraryView: View {
 
     var body: some View {
         List {
+            if library.creatingFolder {
+                ProgressView("正在建立資料夾…")
+            }
             if let error = library.error {
                 Label(error, systemImage: "exclamationmark.triangle")
                     .foregroundStyle(.red)
@@ -67,18 +70,16 @@ struct LibraryView: View {
             }
         }
         .folderNamePrompt($prompt) { request, name in
-            Task {
-                switch request.purpose {
-                case .create:
-                    _ = await library.createFolder(named: name, app: app)
-                case .rename(let folder):
-                    await library.rename(folder, to: name, app: app)
-                }
+            switch request.purpose {
+            case .create:
+                _ = await library.createFolder(named: name, app: app)
+            case .rename(let folder):
+                await library.rename(folder, to: name, app: app)
             }
         }
         .archiveConfirmation($archiving)
         .sheet(item: $moving) { request in
-            MoveToFolderSheet(request: request) {}
+            MoveToFolderSheet(request: request) { search.applyMoved($0) }
         }
     }
 
@@ -94,7 +95,8 @@ struct LibraryView: View {
             Section("資料夾") {
                 ForEach(library.activeFolders) { folder in
                     NavigationLink(value: LibraryRoute.videos(.folder(folder))) {
-                        FolderRow(name: folder.displayName, systemImage: "folder", count: folder.videoCount)
+                        FolderRow(name: folder.displayName, systemImage: "folder", count: folder.videoCount,
+                                  pending: library.folderActionLabel(folder.id))
                     }
                     .swipeActions(edge: .trailing) {
                         Button("封存") { archiving = folder }
@@ -122,7 +124,8 @@ struct LibraryView: View {
                 DisclosureGroup(isExpanded: $showArchived) {
                     ForEach(library.archivedFolders) { folder in
                         NavigationLink(value: LibraryRoute.videos(.folder(folder))) {
-                            FolderRow(name: folder.displayName, systemImage: "archivebox", count: folder.videoCount)
+                            FolderRow(name: folder.displayName, systemImage: "archivebox", count: folder.videoCount,
+                                  pending: library.folderActionLabel(folder.id))
                         }
                         .swipeActions(edge: .trailing) {
                             Button("還原") { Task { await library.setArchived(folder, false, app: app) } }
@@ -214,6 +217,9 @@ struct FolderVideosView: View {
 
     var body: some View {
         List(selection: selecting ? $selection : nil) {
+            if let id = scope.folderID, let pending = library.folderActionLabel(id) {
+                ProgressView(pending)
+            }
             if isArchived, let folder {
                 Section {
                     Label("這個資料夾已封存，裡面的影片不會出現在影片庫與「全部影片」。", systemImage: "archivebox")
@@ -222,6 +228,7 @@ struct FolderVideosView: View {
                     Button("還原資料夾") {
                         Task { await library.setArchived(folder, false, app: app) }
                     }
+                    .disabled(library.folderActionLabel(folder.id) != nil)
                 }
             }
             if let error = model.error {
@@ -276,18 +283,19 @@ struct FolderVideosView: View {
         }
         .folderNamePrompt($prompt) { request, name in
             if case .rename(let target) = request.purpose {
-                Task { await library.rename(target, to: name, app: app) }
+                await library.rename(target, to: name, app: app)
             }
         }
         .archiveConfirmation($archiving) { dismiss() }
         .sheet(item: $moving) { request in
-            MoveToFolderSheet(request: request) {
+            MoveToFolderSheet(request: request) { moved in
+                model.applyMoved(moved)
                 selection = []
                 selecting = false
             }
         }
         .sheet(item: $reordering) { folder in
-            ReorderFolderSheet(folder: folder)
+            ReorderFolderSheet(folder: folder, onSaved: model.applySavedOrder)
         }
     }
 
@@ -436,12 +444,15 @@ struct FolderRow: View {
     let name: String
     let systemImage: String
     let count: Int?
+    var pending: String?
 
     var body: some View {
         HStack {
             Label(name, systemImage: systemImage)
             Spacer()
-            if let count {
+            if let pending {
+                Text(pending).font(.caption).foregroundStyle(.secondary)
+            } else if let count {
                 Text("\(count)")
                     .font(.callout.monospacedDigit())
                     .foregroundStyle(.secondary)

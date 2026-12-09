@@ -164,7 +164,7 @@ describe("S07 folder selection", () => {
     expect(harness.state.statusText.value).toBe("觀看已停止。");
   });
 
-  it("ignores an already-queued second selection while one is loading (share.ts:1249)", async () => {
+  it("shows pending selection immediately and lets the last click win", async () => {
     const gate = deferred<ShareViewerView | null>();
     const requested: string[] = [];
     const harness = createHarness({
@@ -180,13 +180,16 @@ describe("S07 folder selection", () => {
     await vi.advanceTimersByTimeAsync(0);
 
     const first = harness.state.selectFolderVideo("video-a");
+    expect(harness.state.pendingVideoId.value).toBe("video-a");
+    expect(await harness.state.selectFolderVideo("video-a")).toBe(false);
     const second = harness.state.selectFolderVideo("video-b");
+    expect(harness.state.pendingVideoId.value).toBe("video-b");
+    await expect(second).resolves.toBe(true);
     gate.resolve(viewWithExtras("video-a"));
-    await first;
-    await second;
-    // Legacy `choosingVideo` guard: the second click is dropped entirely.
-    expect(requested).toEqual(["video-a"]);
-    expect(harness.state.view.value?.id).toBe("video-a");
+    await expect(first).resolves.toBe(false);
+    expect(requested).toEqual(["video-a", "video-b"]);
+    expect(harness.state.view.value?.id).toBe("video-b");
+    expect(harness.state.pendingVideoId.value).toBeNull();
   });
 });
 
