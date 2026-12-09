@@ -22,6 +22,7 @@ import { useEngineLoader } from "../../composables/useEngineLoader";
 const props = defineProps({
   player: { type: Object as PropType<HTMLVideoElement | null>, default: null },
   container: { type: Object as PropType<HTMLElement | null>, default: null },
+  chapters: { type: Array as PropType<readonly ControlsChapter[]>, default: () => [] },
   /** Engine loader (test seam); defaults to the shared classic loader. */
   loadEngine: { type: Function as PropType<(() => Promise<void>) | null>, default: null },
   globalScope: { type: Object as PropType<object | null>, default: null },
@@ -62,6 +63,7 @@ const engineLoader = useEngineLoader();
           created.dispose();
           return null;
         }
+        created.setChapters(props.chapters);
         instance.value = created;
         status.value = "ready";
         return created;
@@ -93,6 +95,8 @@ const engineLoader = useEngineLoader();
       { immediate: true, flush: "post" },
     );
 
+    watch(() => props.chapters, (chapters) => instance.value?.setChapters(chapters), { flush: "post" });
+
     onBeforeUnmount(disposeEngine);
 
     defineExpose({
@@ -100,9 +104,6 @@ const engineLoader = useEngineLoader();
       lastError,
       ensureEngine,
       handle: (): PlayerControlsHandle | null => instance.value?.handle ?? null,
-      setChapters(chapters: readonly ControlsChapter[]): void {
-        instance.value?.setChapters(chapters);
-      },
       setStoryboard(board: ControlsStoryboard | null): void {
         instance.value?.setStoryboard(board);
       },

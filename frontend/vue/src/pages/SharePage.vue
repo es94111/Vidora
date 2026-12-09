@@ -18,7 +18,7 @@ import ThemeToggle from "../components/ThemeToggle.vue";
 import BaseLoading from "../components/BaseLoading.vue";
 import { loadOnDemand, mountOnFirstUse } from "../components/loadOnDemand";
 import { createShareClient, type ShareClient } from "../api/clients/share";
-import { readClassicEngine, isCaptionsGlobalApi, type ChapterEntry } from "../adapters/classicEngines";
+import { readClassicEngine, isCaptionsGlobalApi } from "../adapters/classicEngines";
 import { createUpdateNoticeService, type UpdateNoticeService } from "../composables/useUpdateNotice";
 import type { ResumePosition } from "../core/updateResume";
 import { windowStorage } from "../core/storage";
@@ -408,10 +408,7 @@ function seekChapter(milliseconds: number): void {
   video.play().catch(() => undefined);
 }
 
-function onChapterChange(chapters: ChapterEntry[]): void {
-  // share.ts:243 — the controls timeline gets its rows from the engine.
-  shellRef.value?.setChapters(chapters);
-}
+const timelineChapters = computed(() => state.chaptersEnabled.value ? state.chapters.value?.chapters ?? [] : []);
 
 watch(
   () => [state.chapters.value, state.chaptersEnabled.value] as const,
@@ -804,6 +801,7 @@ const viewLabel = computed(() => state.viewTitle.value || SHARE_PAGE_TITLE);
                     :captions-data="state.captionsProvider"
                     :captions-schema="state.captionsSchemaProvider"
                     :captions-panel="stylePanelRef?.panelHost ?? null"
+                    :timeline-chapters="timelineChapters"
                     :chapters-read-only="true"
                     :chapters-request="null"
                     :show-chapters-host="false"
@@ -812,7 +810,6 @@ const viewLabel = computed(() => state.viewTitle.value || SHARE_PAGE_TITLE);
                     @notice="onPlayerNotice"
                     @style-input="onStyleInput($event.values, $event.event)"
                     @presentation-change="onPresentationChange"
-                    @chapter-change="onChapterChange"
                   />
                   <ShareCaptionBar
                     :prefs="state.captionPrefs"
@@ -852,8 +849,7 @@ const viewLabel = computed(() => state.viewTitle.value || SHARE_PAGE_TITLE);
                     <svg class="icon" aria-hidden="true"><use href="#i-close"/></svg>
                   </button>
                 </div>
-                <!-- Deferred panels stay mounted after first use. The chapter
-                     host also serves the player timeline, so it mounts eagerly. -->
+                <!-- Deferred panels stay mounted after first use. -->
                 <ShareAskPanel
                   v-if="askMounted"
                   :model="askModel"
@@ -874,7 +870,6 @@ const viewLabel = computed(() => state.viewTitle.value || SHARE_PAGE_TITLE);
                     :request="null"
                     :read-only="true"
                     @seek="seekChapter"
-                    @change="onChapterChange"
                   />
                 </section>
                 <ShareCaptionStylePanel

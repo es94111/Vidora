@@ -4,6 +4,8 @@ import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import WorkspaceShell from "@/features/workspace/WorkspaceShell.vue";
 import { useLibraryStore } from "@/stores/library";
+import { useChaptersStore } from "@/stores/chapters";
+import ControlsHost from "@/features/player/ControlsHost.vue";
 import { useSessionStore } from "@/stores/session";
 import { useToast } from "@/composables/useToast";
 import VideoTagsDialog from "@/features/library/VideoTagsDialog.vue";
@@ -906,6 +908,28 @@ describe("features/workspace/WorkspaceShell — workspace shell integrations", (
     wrapper.findComponent(ReportProblemDialog).vm.$emit("submitted", { id: "report-1" });
     await flushPromises();
     expect(useToast().toasts.value.map((item) => item.message)).toContain("已收到回報，謝謝你提供資訊。");
+  });
+
+  it("loads the selected video's saved chapters into the player before opening the panel", async () => {
+    const getChapters = vi.fn(async (videoId: string) => ({
+      videoId, revision: 1, enabled: true, needsUpdate: false,
+      chapters: [{ id: "intro", title: "開場", startMs: 0, endMs: 45_000, points: [] }],
+    }));
+    const listJobs = vi.fn(async () => []);
+    useChaptersStore().setClient({ ...createWorkspaceClient(), getChapters, listJobs });
+    const library = useLibraryStore();
+    library.setClient(clientDouble());
+    library.currentVideo = detail(ID_A);
+
+    const wrapper = mountShell(true);
+    await flushPromises();
+
+    expect(getChapters).toHaveBeenCalledExactlyOnceWith(ID_A);
+    expect(listJobs).not.toHaveBeenCalled();
+    expect(wrapper.getComponent(ControlsHost).props("chapters")).toEqual([
+      { title: "開場", start_ms: 0, end_ms: 45_000 },
+    ]);
+    expect(wrapper.find('[data-testid="chapters-panel"]').exists()).toBe(false);
   });
 
   it("does not mount the classic chapters host under the workspace player", async () => {

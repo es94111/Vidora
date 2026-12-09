@@ -80,6 +80,7 @@ watch(
       && (now < item.endMs || (index === list.length - 1 && now === item.endMs)));
     currentIndex.value = active;
   },
+  { immediate: true },
 );
 
 function seek(milliseconds: number): void {

@@ -48,6 +48,7 @@ export const useChaptersStore = defineStore("chapters", () => {
   const videoId = ref("");
   let scope = 0;
   let loadSequence = 0;
+  let resumeJobAfterLoad = false;
   let pollSequence = 0;
   let pollTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -128,10 +129,17 @@ export const useChaptersStore = defineStore("chapters", () => {
   }
 
   /** chapters.ts:278-298 `load` — GET only; never an AI call (C12). */
-  async function load(resume = true): Promise<void> {    const forVideoId = videoId.value;
-    if (!forVideoId || loading.value || saving.value) return;
+  async function load(resume = true): Promise<void> {
+    const forVideoId = videoId.value;
+    if (!forVideoId || saving.value) return;
+    // Opening the panel during the player's GET also restores the job.
+    if (loading.value) {
+      resumeJobAfterLoad ||= resume;
+      return;
+    }
     const token = scope;
     const requestId = ++loadSequence;
+    resumeJobAfterLoad = resume;
     loading.value = true;
     try {
       const result = await api().getChapters(forVideoId);
@@ -139,7 +147,7 @@ export const useChaptersStore = defineStore("chapters", () => {
       data.value = result;
       // chapters.ts load(): the notice is NOT cleared here — the job-end and
       // reload copies must survive the follow-up GET (poll() relies on it).
-      if (resume && !job.value) {
+      if (resumeJobAfterLoad && !job.value) {
         const jobs = await api().listJobs(false);
         if (!isCurrent(token, forVideoId) || requestId !== loadSequence) return;
         job.value = jobs.find((item) =>

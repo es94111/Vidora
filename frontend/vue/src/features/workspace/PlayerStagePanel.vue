@@ -36,7 +36,6 @@ import { useReadingStore } from "../../stores/reading";
 import { useAskStore } from "../../stores/ask";
 import { useStudyNotesStore } from "../../stores/studyNotes";
 import { createVideoFrameSource } from "../ask/frameCapture";
-import type { ChapterEntry } from "../../adapters/classicEngines";
 
 const props = defineProps({
   /** Engine-loader seam (P4 contract); null = the shared loader. */
@@ -80,6 +79,7 @@ watch(
     const video = store.currentVideo;
     captions.attach(video);
     chapters.attach(video);
+    if (video?.hasMedia && !chapters.data) void chapters.load(false);
     reading.attach(video);
     // W10 Ask AI (app.ts:2060-2062 + :2147): the conversation switches with
     // the video and its history reloads beside the player — never in it.
@@ -114,28 +114,17 @@ ask.setFrameSource(createVideoFrameSource(
 onBeforeUnmount(() => {
   captions.setSeekHandler(null);
   chapters.setSeekHandler(null);
+  chapters.detach();
   studyNotes.setSeekHandler(null);
   ask.setSeekHandler(null);
   ask.setFrameSource(null);
 });
 
-// The chapters timeline gets its rows from the chapters store — one owner,
-// exactly like legacy `onChange: playerControls.setChapters` (app.ts:3303).
-// The chapters list UI is the ChaptersPanel tool panel; PlayerShell's fallback
-// ChaptersHost is switched off via `show-chapters-host` (an empty `#chapters`
-// slot would still render that fallback).
-watch(
-  () => chapters.chapters,
-  (list) => {
-    const entries: ChapterEntry[] = list.map((item) => ({
-      title: item.title,
-      points: [...item.points],
-      start_ms: item.startMs,
-      end_ms: item.endMs,
-    }));
-    shellRef.value?.setChapters(entries);
-  },
-);
+const timelineChapters = computed(() => chapters.chapters.map((item) => ({
+  title: item.title,
+  start_ms: item.startMs,
+  end_ms: item.endMs,
+})));
 
 // Playhead mirror for split-at-position/current highlight (chapters.ts:93) and
 // the Ask AI time badge (app.ts:4379-4395 `updateAskTimeBadge`).
@@ -249,6 +238,7 @@ defineExpose({ releaseMedia });
       :captions-schema="schemaProvider"
       :load-engine="props.loadEngine"
       :update-notice="props.updateNotice"
+      :timeline-chapters="timelineChapters"
       :show-chapters-host="false"
       @notice="noticeText = $event"
       @style-input="captions.applyStyleValues($event.values)"
