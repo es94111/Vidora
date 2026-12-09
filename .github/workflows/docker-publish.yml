@@ -11,6 +11,10 @@ on:
         required: false
         type: string
         default: ""
+      expected_revision:
+        description: "Full commit SHA required for the selected release tag"
+        required: true
+        type: string
       publish_zstd:
         description: "Also publish the zstd variant of the selected version tag"
         type: boolean
@@ -42,7 +46,7 @@ concurrency:
 
 jobs:
   prepare:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, macOS, ARM64]
     outputs:
       version: ${{ steps.version.outputs.version }}
       tag: ${{ steps.version.outputs.tag }}
@@ -70,6 +74,10 @@ jobs:
         run: |
           set -euo pipefail
           tag="${RELEASE_TAG:-}"
+          if [[ "$tag" != v1.119.0 || "$EXPECTED_REVISION" != 643886660fcabc2e50a9f6c1d6bbcfe655ee90e9 || "$PUBLISH_ZSTD" != true ]]; then
+            echo "::error::This recovery workflow only publishes the verified v1.119.0 release and zstd variant"
+            exit 1
+          fi
           if [[ -z "$tag" && "$GITHUB_REF_TYPE" == "tag" ]]; then
             tag="$GITHUB_REF_NAME"
           fi
@@ -116,9 +124,9 @@ jobs:
       matrix:
         include:
           - arch: amd64
-            runner: [ubuntu-latest]
+            runner: [self-hosted, macOS, ARM64]
           - arch: arm64
-            runner: [ubuntu-24.04-arm]
+            runner: [self-hosted, macOS, ARM64]
     runs-on: ${{ matrix.runner }}
     steps:
       - name: Check out the selected revision
@@ -126,6 +134,42 @@ jobs:
         with:
           ref: ${{ needs.prepare.outputs.revision }}
           persist-credentials: false
+
+      - &setup-node
+        name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26"
+          package-manager-cache: false
+
+      - &docker-client
+        name: Configure Docker Desktop client for CI
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          host="$(docker context inspect desktop-linux --format '{{.Endpoints.docker.Host}}')"
+          if [[ "$host" != unix://* || ! -S "${host#unix://}" ]]; then
+            echo "::error::Docker Desktop socket is unavailable"
+            exit 1
+          fi
+          cfg="$(mktemp -d "$RUNNER_TEMP/vidora-docker-ci.XXXXXXXX")"
+          bin="$cfg/bin"
+          mkdir "$bin"
+          plugins="$(docker --context desktop-linux info --format '{{json .ClientInfo.Plugins}}')"
+          node "$GITHUB_WORKSPACE/scripts/ci/docker-config-init.ts" "$plugins" > "$cfg/config.json"
+          install -m 0600 "$GITHUB_WORKSPACE/scripts/ci/docker-credential-store.ts" "$bin/docker-credential-store.ts"
+          {
+            printf '#!/bin/sh\n'
+            printf 'exec node "%s/docker-credential-store.ts" "$@"\n' "$bin"
+          } > "$bin/docker-credential-osxkeychain"
+          chmod 0700 "$bin/docker-credential-osxkeychain"
+          {
+            echo "DOCKER_CONFIG=$cfg"
+            echo "DOCKER_CREDENTIAL_FILE=$cfg/credentials.json"
+            echo "DOCKER_HOST=$host"
+          } >> "$GITHUB_ENV"
+          echo "$bin" >> "$GITHUB_PATH"
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -305,8 +349,18 @@ jobs:
 
   publish:
     needs: [prepare, build]
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, macOS, ARM64]
     steps:
+      - name: Check out the selected revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.revision }}
+          persist-credentials: false
+
+      - *setup-node
+
+      - *docker-client
+
       - name: Download both platform digests
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
