@@ -63,13 +63,14 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends ffmpeg
 
+      # 對齊 PostgreSQL 整合工作的套件上限，讓代管主機完成 SQLite 測試。
       - name: Run test suite
-        run: go test -tags 'sqlite_fts5 sqlite_json1' -count=1 -timeout 300s ./...
+        run: go test -tags 'sqlite_fts5 sqlite_json1' -count=1 -timeout 600s ./...
 
       # 交易與連線池的競態只在 -race 下才會顯現；範圍刻意限縮在併發路徑，
       # 避免把整個測試套件（含較慢的媒體案例）的時間乘上數倍。
       - name: Run race detector on concurrent paths
-        run: go test -tags 'sqlite_fts5 sqlite_json1' -race -count=1 -timeout 300s ./internal/web/ ./internal/store/ ./internal/share/
+        run: go test -tags 'sqlite_fts5 sqlite_json1' -race -count=1 -timeout 600s ./internal/web/ ./internal/store/ ./internal/share/
 
   postgres:
     name: PostgreSQL 19 and SQLCipher migration

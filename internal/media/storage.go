@@ -242,6 +242,9 @@ var contentTypes = map[string]string{
 	".html": "text/html",
 	".css":  "text/css",
 	".js":   "text/javascript",
+	// The Python compatibility fixture treats backup files as generic bytes.
+	// Some system MIME databases register .bak as application/x-trash.
+	".bak": "application/octet-stream",
 }
 
 // ContentTypeFor guesses a media type from a filename, matching Python's
