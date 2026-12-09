@@ -5,18 +5,28 @@ struct JobsView: View {
     @State private var jobs: [Job] = []
     @State private var error: String?
     @State private var loaded = false
+    @State private var pending: [String: String] = [:]
+    @State private var actionError: String?
+    @State private var loadGeneration = 0
 
     var body: some View {
         List {
-            if let error {
+            if let error = actionError ?? error {
                 Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
             }
             ForEach(jobs) { job in
                 NavigationLink(value: VideoRoute(id: job.videoId, title: job.displayVideoTitle)) {
-                    JobRow(job: job)
+                    VStack(alignment: .leading) {
+                        JobRow(job: job)
+                        if let message = pending[job.id] {
+                            ProgressView(message).font(.caption)
+                        }
+                    }
                 }
                 .swipeActions(edge: .trailing) {
-                    if job.isActive {
+                    if pending[job.id] != nil {
+                        EmptyView()
+                    } else if job.isActive {
                         Button("取消", role: .destructive) { Task { await perform(.cancel, job) } }
                     } else if job.status == "failed" || job.status == "cancelled" {
                         Button("重試") { Task { await perform(.retry, job) } }
@@ -39,27 +49,39 @@ struct JobsView: View {
             await load()
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(jobs.contains(where: \.isActive) ? 3 : 15))
-                await load()
+                if !Task.isCancelled { await load() }
             }
         }
     }
 
     private func load() async {
+        loadGeneration += 1
+        let request = loadGeneration
+        let client = app.client
         do {
-            jobs = try await app.client.jobs(activeOnly: false)
+            let fetched = try await client.jobs(activeOnly: false)
+            guard request == loadGeneration, client === app.client, !Task.isCancelled else { return }
+            jobs = fetched
             error = nil
         } catch {
+            guard request == loadGeneration, client === app.client, !Task.isCancelled else { return }
             self.error = app.message(for: error)
         }
         loaded = true
     }
 
     private func perform(_ action: JobAction, _ job: Job) async {
+        guard pending[job.id] == nil else { return }
+        let client = app.client
+        pending[job.id] = action == .cancel ? "正在送出取消…" : "正在重試…"
+        actionError = nil
+        defer { pending[job.id] = nil }
         do {
-            try await app.client.perform(action, jobID: job.id)
+            try await client.perform(action, jobID: job.id)
+            guard client === app.client else { return }
             await load()
         } catch {
-            self.error = app.message(for: error)
+            if client === app.client { actionError = app.message(for: error) }
         }
     }
 }

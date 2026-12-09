@@ -62,7 +62,8 @@ const emit = defineEmits<{
               class="nav-video share-video-row"
               type="button"
               :aria-current="row.selected ? 'true' : 'false'"
-              :class="{ active: row.selected }"
+              :class="{ active: row.selected, 'video-pending': state.pendingVideoId.value === row.id }"
+              :aria-busy="state.pendingVideoId.value === row.id ? 'true' : undefined"
               :data-shared-video="row.id"
               data-testid="share-video-row"
               @click="emit('select', row.id)"
@@ -74,7 +75,7 @@ const emit = defineEmits<{
                   <span class="share-video-duration">{{ row.durationLabel }}</span>
                   <span class="share-video-progress" :data-state="row.progressState">{{ row.progressLabel }}</span>
                 </span>
-                <span class="share-video-state">{{ row.selected ? SHARE_VIEWER_COPY.videoSelected : SHARE_VIEWER_COPY.videoChoose }}</span>
+                <span class="share-video-state">{{ state.pendingVideoId.value === row.id ? '開啟中…' : row.selected ? SHARE_VIEWER_COPY.videoSelected : SHARE_VIEWER_COPY.videoChoose }}</span>
               </span>
             </button>
             <div v-else class="nav-video share-video-row" :aria-current="row.selected ? 'true' : 'false'" :class="{ active: row.selected }">

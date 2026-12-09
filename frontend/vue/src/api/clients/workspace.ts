@@ -136,7 +136,7 @@ export interface WorkspaceLibraryClient extends WorkspaceClient {
   /** POST /api/folders `{ name }` (app.ts:1350-1354 createFolder). */
   createFolder(name: string, signal?: AbortSignal): Promise<FolderListItem>;
   /** PUT /api/folders/{id} `{ name?, archived? }` (app.ts:1493-1496 updateFolder). */
-  updateFolder(folderId: string, values: FolderUpdateValues, signal?: AbortSignal): Promise<void>;
+  updateFolder(folderId: string, values: FolderUpdateValues, signal?: AbortSignal): Promise<FolderListItem | void>;
   /** DELETE /api/folders/{id} (app.ts:1512 deleteFolder). */
   deleteFolder(folderId: string, expectedRevision: number, signal?: AbortSignal): Promise<FolderDeleteResultInfo>;
   /** GET /api/folders/{id}/order (app.ts:1265, :1843). */
@@ -147,7 +147,7 @@ export interface WorkspaceLibraryClient extends WorkspaceClient {
     videoIds: readonly string[],
     expectedRevision: number | null,
     signal?: AbortSignal,
-  ): Promise<void>;
+  ): Promise<string[] | void>;
   /** GET /api/videos/move-undos (app.ts:1257). */
   listMoveUndos(signal?: AbortSignal): Promise<MoveUndoInfo[]>;
   /** POST /api/videos/move-undos/{id}/undo (app.ts:1585). */
@@ -709,11 +709,13 @@ export function createWorkspaceClient(options: WorkspaceClientOptions = {}): Wor
     },
 
     updateFolder: async (folderId, values, signal) => {
-      void await write(`/api/folders/${encodeURIComponent(folderId)}`, {
+      const result = await write(`/api/folders/${encodeURIComponent(folderId)}`, {
         method: "PUT",
         body: folderUpdateBody(values),
+        decode: decodeFolderResponse,
         signal,
       });
+      return result?.folder;
     },
 
     deleteFolder: async (folderId, expectedRevision, signal) => {
@@ -730,11 +732,13 @@ export function createWorkspaceClient(options: WorkspaceClientOptions = {}): Wor
       read(`/api/folders/${encodeURIComponent(folderId)}/order`, decodeFolderOrder, signal),
 
     putFolderOrder: async (folderId, videoIds, expectedRevision, signal) => {
-      void await write(`/api/folders/${encodeURIComponent(folderId)}/order`, {
+      const result = await write(`/api/folders/${encodeURIComponent(folderId)}/order`, {
         method: "PUT",
         body: { video_ids: [...videoIds], expected_revision: expectedRevision },
+        decode: decodeFolderOrder,
         signal,
       });
+      return result?.videos;
     },
 
     listMoveUndos: (signal) =>

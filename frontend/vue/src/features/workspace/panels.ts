@@ -24,6 +24,7 @@ import {
   type ComputedRef,
 } from "vue";
 import { loadOnDemand } from "../../components/loadOnDemand";
+import BaseLoading from "../../components/BaseLoading.vue";
 
 export type WorkspacePanelPlacement = "sidebar" | "stage" | "tool";
 export type WorkspacePanelLoadMethod = "eager" | "lazy";
@@ -87,7 +88,7 @@ export function resolveWorkspacePanelComponent(descriptor: WorkspacePanelDescrip
   const source = descriptor.source;
   const resolved: Component = source.load === "eager"
     ? source.component
-    : loadOnDemand(async () => ({ default: await source.component() }));
+    : loadOnDemand(async () => ({ default: await source.component() }), { loading: BaseLoading });
   resolvedCache.set(descriptor.id, resolved);
   return resolved;
 }

@@ -45,7 +45,7 @@ struct VideoView: View {
     }
 
     private var processingDisabled: Bool {
-        !(model.detail?.hasMedia ?? false) || !app.config.canTranscribe
+        model.jobActionMessage != nil || !(model.detail?.hasMedia ?? false) || !app.config.canTranscribe
             || (model.audioBackground != nil && !app.config.canUseAI) || (model.job?.isActive ?? false)
     }
 
@@ -71,8 +71,12 @@ struct VideoView: View {
             .disabled(model.detail == nil)
             .padding(.horizontal)
             .accessibilityIdentifier("video-reading")
+            if let pending = model.jobActionMessage {
+                ProgressView(pending).font(.callout).padding(.horizontal)
+            }
             if let job = model.job, job.isActive {
                 JobBanner(job: job) { Task { await model.cancelJob(app: app) } }
+                    .disabled(model.jobActionMessage != nil)
             }
             Picker("檢視", selection: $panel) {
                 ForEach(Panel.allCases) { Text($0.label).tag($0) }
@@ -114,7 +118,8 @@ struct VideoView: View {
                     } label: {
                         Label("重新翻譯（先比較）", systemImage: "character.bubble")
                     }
-                    .disabled((model.detail?.segments.isEmpty ?? true) || !app.config.canUseAI || (model.job?.isActive ?? false))
+                    .disabled(model.jobActionMessage != nil || (model.detail?.segments.isEmpty ?? true)
+                              || !app.config.canUseAI || (model.job?.isActive ?? false))
                     Divider()
                     Button {
                         moving = MoveRequest(videoIDs: [model.videoID], currentFolderID: model.detail?.folderId)
@@ -170,7 +175,7 @@ struct VideoView: View {
             }
         }
         .sheet(item: $moving) { request in
-            MoveToFolderSheet(request: request) {
+            MoveToFolderSheet(request: request) { _ in
                 Task { await model.load(app: app) }
             }
         }
@@ -229,7 +234,7 @@ struct VideoView: View {
             switch playerMessage {
             case .some(let message):
                 VStack(spacing: 8) {
-                    if model.preparingCopy || model.player.state == .loading { ProgressView().tint(.white) }
+                    if model.isLoading || model.preparingCopy || playerPreparing { ProgressView().tint(.white) }
                     Text(message)
                         .font(.callout)
                         .multilineTextAlignment(.center)
@@ -245,12 +250,17 @@ struct VideoView: View {
         .frame(maxWidth: .infinity)
     }
 
+    private var playerPreparing: Bool {
+        model.detail?.hasMedia == true && (model.player.state == .idle || model.player.state == .loading)
+    }
+
     private var playerMessage: String? {
-        if model.isLoading { return nil }
+        if model.isLoading { return "正在載入影片…" }
         guard let detail = model.detail else { return model.error }
         if !detail.hasMedia {
             return model.job?.isActive == true ? "影片下載中，完成後即可播放。" : "這部影片還沒有影片檔。"
         }
+        if playerPreparing { return "正在準備播放…" }
         if model.player.state == .unplayable {
             return model.preparingCopy
                 ? "正在準備 iPhone 可播放的版本…" + (model.copyProgress.map { " \($0)%" } ?? "")
@@ -261,7 +271,7 @@ struct VideoView: View {
 
     @ViewBuilder
     private var captionStrip: some View {
-        let lines = SubtitleLines.build(segments: model.detail?.segments ?? [], cues: model.detail?.translationCues ?? [], mode: model.captionMode)
+        let lines = model.captionLines
         if let index = SubtitleLines.activeIndex(in: lines, at: model.player.currentMs) {
             VStack(spacing: 2) {
                 Text(lines[index].primary)

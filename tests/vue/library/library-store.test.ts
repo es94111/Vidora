@@ -8,7 +8,7 @@ import {
   type LibrarySelectionPreference,
 } from "@/stores/library";
 import type { WorkspaceLibraryClient } from "@/api/clients/workspace";
-import { createHttpError } from "@/api/errors";
+import { createHttpError, createNetworkError, createTimeoutError } from "@/api/errors";
 import type {
   AppConfigInfo,
   FolderListItem,
@@ -879,5 +879,154 @@ describe("stores/library — hash + open races (L06/L07) and L09 guards", () => 
     next.resolve(other);
     await selecting;
     expect(store.currentVideo?.id).toBe(ID_B);
+  });
+});
+
+
+describe("immediate library feedback", () => {
+  it("shows a pending video and leaves the newest selection in charge", async () => {
+    const slow = deferred<VideoDetailInfo>();
+    const store = useLibraryStore();
+    const getVideo = vi.fn(async (id: string) => id === ID_B ? slow.promise : detail(id));
+    store.setClient(clientDouble({ getVideo }));
+    await store.openVideo(ID_A);
+    const first = store.openVideo(ID_B);
+    expect(store.pendingVideoId).toBe(ID_B);
+    expect(store.currentVideo?.id).toBe(ID_A);
+    await store.openVideo(ID_B);
+    await store.openVideo(ID_C);
+    slow.resolve(detail(ID_B));
+    await first;
+    expect(getVideo.mock.calls.map(([id]) => id)).toEqual([ID_A, ID_B, ID_C]);
+    expect(store.currentVideo?.id).toBe(ID_C);
+    expect(store.pendingVideoId).toBeNull();
+  });
+
+  it("lets the latest selection wait for its own draft confirmation", async () => {
+    const secondDetail = deferred<VideoDetailInfo>();
+    const lastConfirm = deferred<boolean>();
+    const confirm = vi.fn()
+      .mockReturnValueOnce(true)
+      .mockReturnValueOnce(lastConfirm.promise);
+    const store = useLibraryStore();
+    store.setClient(clientDouble({
+      getVideo: (id) => id === ID_B ? secondDetail.promise : Promise.resolve(detail(id)),
+    }));
+    store.currentVideo = detail(ID_A);
+    store.registerGuardProbe("draft", () => true);
+    store.setConfirm(confirm);
+    const second = store.openVideo(ID_B);
+    await flush();
+    expect(store.pendingVideoId).toBe(ID_B);
+    const last = store.openVideo(ID_C);
+    secondDetail.resolve(detail(ID_B));
+    await second;
+    expect(store.currentVideo?.id).toBe(ID_A);
+    lastConfirm.resolve(true);
+    await last;
+    expect(store.currentVideo?.id).toBe(ID_C);
+  });
+
+  it("rechecks drafts that appeared during video loading", async () => {
+    const detailGate = deferred<VideoDetailInfo>();
+    const store = useLibraryStore();
+    store.setClient(clientDouble({ getVideo: () => detailGate.promise }));
+    store.currentVideo = detail(ID_A);
+    store.setConfirm(() => false);
+    let dirty = false;
+    store.registerGuardProbe("late-draft", () => dirty);
+    const open = store.openVideo(ID_B);
+    dirty = true;
+    detailGate.resolve(detail(ID_B));
+    await open;
+    expect(store.currentVideo?.id).toBe(ID_A);
+    expect(store.pendingVideoId).toBeNull();
+  });
+
+  it.each([createNetworkError(), createTimeoutError(3000)])(
+    "previews favorite once and restores it after a $kind error", async (failure) => {
+    const gate = deferred<VideoDetailInfo>();
+    const store = useLibraryStore();
+    const updateVideo = vi.fn(() => gate.promise);
+    store.setClient(clientDouble({ updateVideo }));
+    store.currentVideo = detail(ID_A);
+    store.videos = [listItem(ID_A)];
+    const first = store.toggleFavorite();
+    await store.toggleFavorite();
+    expect(updateVideo).toHaveBeenCalledTimes(1);
+    expect(store.displayedVideo?.favorite).toBe(true);
+    expect(store.visibleVideos[0].favorite).toBe(true);
+    gate.reject(failure);
+    await expect(first).rejects.toBe(failure);
+    expect(store.displayedVideo?.favorite).toBe(false);
+    expect(store.visibleVideos[0].favorite).toBe(false);
+  });
+
+  it("keeps a confirmed rename when an older list request finishes", async () => {
+    const list = deferred<{ videos: VideoListItem[]; total: number }>();
+    const write = deferred<VideoDetailInfo>();
+    const store = useLibraryStore();
+    store.setClient(clientDouble({ listAllVideos: () => list.promise, updateVideo: () => write.promise }));
+    store.currentVideo = detail(ID_A, { translatedTitle: "舊譯名" });
+    store.videos = [listItem(ID_A, { translatedTitle: "舊譯名" })];
+    const refresh = store.refresh(undefined, { listOnly: true });
+    const edit = store.updateVideo({ title: "暫時名稱" });
+    expect(store.displayedVideo?.title).toBe("暫時名稱");
+    expect(store.displayedVideo?.translatedTitle).toBeNull();
+    expect(store.visibleVideos[0].translatedTitle).toBeNull();
+    write.resolve(detail(ID_A, { title: "儲存後名稱" }));
+    await edit;
+    list.resolve({ videos: [listItem(ID_A)], total: 1 });
+    await refresh;
+    expect(store.visibleVideos[0].title).toBe("儲存後名稱");
+  });
+
+  it("updates folder membership after an ordering conflict", async () => {
+    let changedOnServer = false;
+    const store = useLibraryStore();
+    store.setClient(clientDouble({
+      listFolders: async (archived) => ({ folders: archived ? [] : [folder("f-1")] }),
+      listAllVideos: async () => ({
+        videos: changedOnServer
+          ? [listItem(ID_B, { folderId: "f-1" }), listItem(ID_C, { folderId: "f-1" })]
+          : [listItem(ID_A, { folderId: "f-1" }), listItem(ID_B, { folderId: "f-1" })],
+        total: 2,
+      }),
+      getFolderOrder: async () => changedOnServer
+        ? { videos: [ID_C, ID_B], revision: 7 }
+        : { videos: [ID_A, ID_B], revision: 6 },
+      putFolderOrder: async () => {
+        changedOnServer = true;
+        throw createHttpError(409, { message: "資料夾已變更" });
+      },
+    }));
+    await store.refresh(null);
+    await expect(store.reorderVideo(ID_B, ID_A)).rejects.toBeTruthy();
+    await flush();
+    expect(store.visibleVideos.map((video) => video.id)).toEqual([ID_C, ID_B]);
+    expect(store.folderOrderRevision).toBe(7);
+  });
+
+  it("filters already loaded rows on folder click and reads only its ordering", async () => {
+    const order = deferred<FolderOrderInfo>();
+    const listAllVideos = vi.fn(async () => ({
+      videos: [listItem(ID_A), listItem(ID_B, { folderId: "f-2" })], total: 2,
+    }));
+    const getFolderOrder = vi.fn(async (id: string) => id === "f-2"
+      ? order.promise
+      : { videos: [ID_A], revision: 1 });
+    const store = useLibraryStore();
+    store.setClient(clientDouble({
+      listFolders: async (archived) => ({ folders: archived ? [] : [folder("f-1"), folder("f-2")] }),
+      listAllVideos,
+      getFolderOrder,
+    }));
+    await store.refresh(null);
+    const pending = store.selectFolder("f-2");
+    expect(store.visibleVideos.map((video) => video.id)).toEqual([ID_B]);
+    expect(listAllVideos).toHaveBeenCalledTimes(1);
+    order.resolve({ videos: [ID_B], revision: 2 });
+    await pending;
+    expect(store.folderOrderRevision).toBe(2);
   });
 });

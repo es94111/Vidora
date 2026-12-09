@@ -100,3 +100,22 @@ struct FolderNameTests {
         #expect(FolderName.clean(String(repeating: "a", count: 120)).count == 120)
     }
 }
+
+
+@MainActor
+struct FolderFeedbackTests {
+    @Test func appliesTheSavedOrderBeforeAnotherListRequest() {
+        let model = VideoListModel(scope: VideoScope(folderID: "f1", title: "課程"))
+        let ordered = (0..<44).reversed().map {
+            VideoSummary(id: "v\($0)", title: "影片 \($0)", folderId: "f1")
+        }
+        model.applySavedOrder(ordered)
+        #expect(model.loaded)
+        #expect(model.total == 44)
+        #expect(model.videos == Array(ordered.prefix(40)))
+
+        model.applyMoved([VideoSummary(id: "v43", title: "影片 43", folderId: "f2")])
+        #expect(model.videos.first?.id == "v42")
+        #expect(model.total == 43)
+    }
+}

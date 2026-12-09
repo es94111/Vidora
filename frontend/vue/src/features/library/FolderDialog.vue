@@ -133,17 +133,18 @@ function remove(): void {
           maxlength="120"
           required
           autocomplete="off"
-          :disabled="archived()"
+          :disabled="archived() || pending"
           data-dialog-autofocus
         >
       </label>
       <p id="folderDialogScope" class="folder-dialog-scope">{{ scopeText() }}</p>
       <p id="folderDialogError" class="folder-dialog-error" :hidden="!errorText" role="alert">{{ errorText }}</p>
+      <p v-if="pending" class="folder-dialog-scope" role="status">處理中…</p>
       <div class="folder-dialog-actions">
-        <button v-if="!archived()" class="primary-button" type="submit" id="folderSaveButton">儲存名稱</button>
-        <button v-if="!archived()" class="text-button" type="button" id="folderArchiveButton" @click="archive">封存</button>
-        <button v-if="archived()" class="text-button" type="button" id="folderRestoreButton" @click="restore">還原</button>
-        <button v-if="archived()" class="text-button folder-dialog-danger" type="button" id="folderDeleteButton" @click="remove">永久刪除</button>
+        <button v-if="!archived()" class="primary-button" type="submit" id="folderSaveButton" :disabled="pending">儲存名稱</button>
+        <button v-if="!archived()" class="text-button" type="button" id="folderArchiveButton" :disabled="pending" @click="archive">封存</button>
+        <button v-if="archived()" class="text-button" type="button" id="folderRestoreButton" :disabled="pending" @click="restore">還原</button>
+        <button v-if="archived()" class="text-button folder-dialog-danger" type="button" id="folderDeleteButton" :disabled="pending" @click="remove">永久刪除</button>
       </div>
     </form>
   </BaseDialog>

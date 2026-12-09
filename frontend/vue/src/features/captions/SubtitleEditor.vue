@@ -427,9 +427,12 @@ async function importFile(event: Event): Promise<void> {
   }
 }
 
+const processingRequest = ref<"transcribe" | "reprocess" | null>(null);
+
 /** app.ts:3430-3444 `runTranscription` (guards + notices verbatim). */
 function transcribe(): void {
   void (async () => {
+    if (processingRequest.value) return;
     const video = library.currentVideo;
     if (!video?.hasMedia) {
       toast.show("error", "請先上傳影片");
@@ -446,6 +449,7 @@ function transcribe(): void {
       toast.show("error", selection.error);
       return;
     }
+    processingRequest.value = "transcribe";
     try {
       await captions.startVideoJob("transcribe", { language_selection: selection }, "");
       toast.show("success", session.capabilities?.aiAvailable
@@ -453,6 +457,8 @@ function transcribe(): void {
         : "已排入背景轉錄；完成後字幕會自動更新，可關閉頁面稍後回來");
     } catch (cause) {
       toast.show("error", failureMessage(cause));
+    } finally {
+      processingRequest.value = null;
     }
   })();
 }
@@ -526,7 +532,7 @@ const reprocessActive = computed(() =>
   jobs.activeJobs.some((job) => job.videoId === captions.videoId));
 const reprocessDisabled = computed(() => {
   const video = library.currentVideo;
-  return !video?.hasMedia
+  return processingRequest.value !== null || !video?.hasMedia
     || !session.capabilities?.aiAvailable
     || !session.capabilities?.transcriptionAvailable
     || reprocessActive.value;
@@ -538,13 +544,11 @@ const reprocessTitle = computed(() => {
 });
 
 /** app.ts:5670-5683 `startVideoProcessing` through the shared flow module. */
-let reprocessing = false;
-
 async function reprocessAll(): Promise<void> {
-  if (reprocessing) return;
+  if (processingRequest.value) return;
   const videoId = captions.videoId;
   const revision = captions.baseRevision;
-  reprocessing = true;
+  processingRequest.value = "reprocess";
   try {
     await runVideoProcessing({
       hasMedia: Boolean(library.currentVideo?.hasMedia),
@@ -562,7 +566,7 @@ async function reprocessAll(): Promise<void> {
       },
     });
   } finally {
-    reprocessing = false;
+    processingRequest.value = null;
   }
 }
 
@@ -636,7 +640,7 @@ defineExpose({
         :disabled="reprocessDisabled"
         :title="reprocessTitle"
         @click="reprocessAll"
-      >{{ library.currentVideo?.playerMedia?.playback?.background && segments.length === 0 ? "開始處理" : REPROCESS_COPY.button }}</button>
+      >{{ processingRequest === "reprocess" ? "正在送出…" : library.currentVideo?.playerMedia?.playback?.background && segments.length === 0 ? "開始處理" : REPROCESS_COPY.button }}</button>
     </div>
 
     <div v-if="segments.length === 0" class="transcript-empty" data-testid="transcript-empty">
@@ -645,7 +649,9 @@ defineExpose({
       <span>支援 ASS、SRT、WebVTT、JSON 與純文字</span>
       <div class="empty-actions">
         <button class="outline-button" type="button" @click="fileInput?.click()">匯入字幕</button>
-        <button class="text-button" type="button" title="需要 FFmpeg 與 AI API 金鑰" @click="transcribe">自動轉錄 <span>✳</span></button>
+        <button class="text-button" type="button" title="需要 FFmpeg 與 AI API 金鑰" :disabled="processingRequest !== null"
+          :aria-busy="processingRequest === 'transcribe' ? 'true' : undefined"
+          @click="transcribe">{{ processingRequest === "transcribe" ? "正在送出轉錄…" : "自動轉錄" }} <span>✳</span></button>
       </div>
     </div>
     <input

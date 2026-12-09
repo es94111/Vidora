@@ -119,6 +119,7 @@ function closeVideoTags(): void {
         </div>
       </section>
       <VideoList />
+      <p v-if="store.savingOrder" class="library-hint" role="status">正在儲存順序…</p>
       <div
         id="libraryBulkActions"
         class="library-bulk-actions"
@@ -147,7 +148,7 @@ function closeVideoTags(): void {
           type="button"
           :disabled="store.mutating || store.selectionCount === 0 || store.activeFolders.filter((item) => !item.archived).length === 0"
           @click="moveSelected"
-        >移動</button>
+        >{{ store.mutating ? '處理中…' : '移動' }}</button>
         <button
           id="clearVideoSelection"
           class="text-button"

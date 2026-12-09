@@ -125,6 +125,7 @@ export interface ShareViewerState {
   rows: ComputedRef<ShareVideoRowView[]>;
   listCountLabel: ComputedRef<string>;
   listRefreshBusy: Ref<boolean>;
+  pendingVideoId: Ref<string | null>;
   listVisible: ComputedRef<boolean>;
   selectionHintText: ComputedRef<string>;
   selectionHintVisible: ComputedRef<boolean>;
@@ -189,7 +190,7 @@ export function createShareViewerState(deps: ShareViewerStateDeps): ShareViewerS
   const selectionTick = ref(0);
   const generationTick = ref(0);
   let currentViewId = "";
-  let choosingVideo = false;
+  let videoSelection: AbortController | null = null;
   let refreshingFolder = false;
   let requestedResumeOnce = readResumeVideoId(deps.locationSearch());
 
@@ -209,6 +210,7 @@ export function createShareViewerState(deps: ShareViewerStateDeps): ShareViewerS
   const folderTitle = ref<string>(SHARE_VIEWER_COPY.listTitle);
   const videos = ref<ShareViewerVideoItem[]>([]);
   const listRefreshBusy = ref(false);
+  const pendingVideoId = ref<string | null>(null);
   const view = ref<ShareViewerView | null>(null);
   const viewTitle = ref(SHARE_PAGE_TITLE);
   const originalTitle = ref("");
@@ -703,17 +705,28 @@ export function createShareViewerState(deps: ShareViewerStateDeps): ShareViewerS
   }
 
   /* ── folder interactions (share.ts:1247-1300) ────────────────────────── */
+  function cancelVideoSelection(): void {
+    videoSelection?.abort();
+    videoSelection = null;
+    pendingVideoId.value = null;
+  }
+
   async function selectFolderVideo(id: string, options?: { fromResumeLink: boolean }): Promise<boolean> {
-    if (!folderMode || !ensureActive() || choosingVideo) return false;
+    if (!folderMode || !ensureActive() || pendingVideoId.value === id) return false;
+    if (options?.fromResumeLink && videoSelection) return false;
     if (!videos.value.some((item) => item.id === id)) return false;
+    cancelVideoSelection();
     if (id === selectedVideo && playbackVisible.value) return true;
-    choosingVideo = true;
+    const controller = new AbortController();
+    videoSelection = controller;
+    pendingVideoId.value = id;
     const scope = generation;
+    const isCurrent = () => scope === generation && videoSelection === controller;
     let received = false;
     try {
-      const next = await deps.client.getView(id);
+      const next = await deps.client.getView(id, controller.signal);
       received = true;
-      if (scope !== generation || !active.value || !videos.value.some((item) => item.id === id)) return false;
+      if (!isCurrent() || !ensureActive() || !videos.value.some((item) => item.id === id)) return false;
       clearTimers();
       clearMedia();
       selectedVideo = id;
@@ -721,7 +734,7 @@ export function createShareViewerState(deps: ShareViewerStateDeps): ShareViewerS
       renderView(next);
       return playbackVisible.value;
     } catch (error) {
-      if (scope !== generation) return false;
+      if (!isCurrent() || !ensureActive()) return false;
       if (!received && retainDuringReconnect(error)) return false;
       if (options?.fromResumeLink && !received && isApiError(error) && error.kind === "http" && error.status === 410) {
         await refreshFolder();
@@ -730,7 +743,7 @@ export function createShareViewerState(deps: ShareViewerStateDeps): ShareViewerS
       stopPlayback(stopMessage(error));
       return false;
     } finally {
-      if (scope === generation) choosingVideo = false;
+      if (isCurrent()) cancelVideoSelection();
     }
   }
 
@@ -744,6 +757,9 @@ export function createShareViewerState(deps: ShareViewerStateDeps): ShareViewerS
       const folder = await deps.client.getFolder();
       received = true;
       if (scope !== generation || !active.value) return;
+      if (pendingVideoId.value && !(folder?.videos ?? []).some((item) => item.id === pendingVideoId.value)) {
+        cancelVideoSelection();
+      }
       if (selectedVideo && !(folder?.videos ?? []).some((item) => item.id === selectedVideo)) {
         clearTimers();
         clearMedia();
@@ -779,7 +795,7 @@ export function createShareViewerState(deps: ShareViewerStateDeps): ShareViewerS
     googleEmail.value = "";
     folderMode = false;
     folderModeRef.value = false;
-    choosingVideo = false;
+    cancelVideoSelection();
     refreshingFolder = false;
     listRefreshBusy.value = false;
     selectedVideo = null;
@@ -852,6 +868,7 @@ export function createShareViewerState(deps: ShareViewerStateDeps): ShareViewerS
     rows,
     listCountLabel,
     listRefreshBusy,
+    pendingVideoId,
     listVisible,
     selectionHintText,
     selectionHintVisible,

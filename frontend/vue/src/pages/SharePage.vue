@@ -15,6 +15,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import PlayerShell from "../features/player/PlayerShell.vue";
 import ThemeToggle from "../components/ThemeToggle.vue";
+import BaseLoading from "../components/BaseLoading.vue";
 import { loadOnDemand, mountOnFirstUse } from "../components/loadOnDemand";
 import { createShareClient, type ShareClient } from "../api/clients/share";
 import { readClassicEngine, isCaptionsGlobalApi, type ChapterEntry } from "../adapters/classicEngines";
@@ -35,8 +36,8 @@ import ShareCaptionStylePanel from "../features/sharing/viewer/ShareCaptionStyle
 import ShareUpdateNotice from "../features/sharing/viewer/ShareUpdateNotice.vue";
 
 const TimezoneToggle = loadOnDemand(() => import("../components/TimezoneToggle.vue"));
-const ShareAskPanel = loadOnDemand(() => import("../features/sharing/viewer/ShareAskPanel.vue"));
-const ShareReadingPanel = loadOnDemand(() => import("../features/sharing/viewer/ShareReadingPanel.vue"));
+const ShareAskPanel = loadOnDemand(() => import("../features/sharing/viewer/ShareAskPanel.vue"), { loading: BaseLoading });
+const ShareReadingPanel = loadOnDemand(() => import("../features/sharing/viewer/ShareReadingPanel.vue"), { loading: BaseLoading });
 
 /* ── page seams (one page instance = one share scope) ─────────────────── */
 
@@ -709,6 +710,7 @@ const viewLabel = computed(() => state.viewTitle.value || SHARE_PAGE_TITLE);
         @toggle="toggleList()"
       />
       <main class="main-area" aria-labelledby="shareTitle">
+        <BaseLoading v-if="state.pendingVideoId.value" label="正在開啟影片…" />
         <section class="study-view" :class="{ 'assistant-collapsed': !dockVisible }" data-testid="share-study-view">
           <header class="topbar">
             <div class="workspace-info">
@@ -856,6 +858,7 @@ const viewLabel = computed(() => state.viewTitle.value || SHARE_PAGE_TITLE);
                   v-if="askMounted"
                   :model="askModel"
                   :duration-ms="durationMs"
+                  v-show="dockTab === 'ask'"
                   :visible="dockTab === 'ask'"
                   @seek="seekShared"
                 />
@@ -882,6 +885,7 @@ const viewLabel = computed(() => state.viewTitle.value || SHARE_PAGE_TITLE);
                 />
                 <ShareReadingPanel
                   v-if="readingMounted"
+                  v-show="dockTab === 'reading'"
                   :visible="dockTab === 'reading'"
                   :reading="state.view.value?.reading ?? null"
                 />
