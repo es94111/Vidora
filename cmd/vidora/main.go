@@ -176,6 +176,14 @@ func run() error {
 	if handle != nil {
 		defer handle.Close()
 	}
+	var probeDB *sql.DB
+	if handle != nil && db.IsPostgres(handle) {
+		probeDB, err = db.OpenPostgresProbe(conf.DatabaseURL)
+		if err != nil {
+			return fmt.Errorf("無法設定 PostgreSQL 就緒檢查連線：%w", err)
+		}
+		defer probeDB.Close()
+	}
 
 	// Slow, retryable housekeeping that must not delay the moment the listener
 	// accepts connections runs after Serve starts (see below). During a
@@ -197,6 +205,7 @@ func run() error {
 		Revision:    conf.Revision,
 		BuildCommit: conf.BuildCommit,
 		DB:          handle,
+		ReadinessDB: probeDB,
 		Logger:      logger,
 	}
 	if storeHandle != nil {
@@ -295,6 +304,7 @@ func run() error {
 			func(ciphertext string) (string, error) {
 				return adminService.OpenSecret(ciphertext, tunnel.SecretLabel)
 			})
+		tunnelService.ConfigDB = probeDB
 		options.Tunnel = tunnelService
 
 		options.Backups = archiveService

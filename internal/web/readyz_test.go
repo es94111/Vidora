@@ -1,11 +1,20 @@
 package web
 
 import (
+	"context"
 	"database/sql"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/es94111/vidora/internal/db"
+	"github.com/es94111/vidora/internal/store"
+	"github.com/es94111/vidora/internal/testpg"
+	"github.com/es94111/vidora/internal/transport"
 )
 
 // TestProbesIgnoreProxyHeaders pins the probe exemption: liveness and
@@ -63,5 +72,60 @@ func TestCompatManifestRouteIsRemoved(t *testing.T) {
 	recorder := request(t, server, http.MethodGet, "/api/compat")
 	if recorder.Code != http.StatusNotFound {
 		t.Fatalf("compat route = %d, want 404", recorder.Code)
+	}
+}
+
+func TestReadyzUsesIndependentPool(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	path := filepath.Join(t.TempDir(), "readiness.sqlite3")
+	open := func() (*sql.DB, error) {
+		return db.Open(ctx, path, make([]byte, 32), db.Options{})
+	}
+	openProbe := open
+	var disconnect func()
+	if os.Getenv("VIDORA_TEST_POSTGRES_URL") != "" {
+		dsn, stop := testpg.URLWithDisconnect(t)
+		disconnect = stop
+		open = func() (*sql.DB, error) { return db.OpenPostgres(ctx, dsn) }
+		openProbe = func() (*sql.DB, error) { return db.OpenPostgresProbe(dsn) }
+	}
+	mainDB, err := open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mainDB.Close()
+	if _, err := store.Apply(ctx, mainDB); err != nil {
+		t.Fatal(err)
+	}
+	probeDB, err := openProbe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer probeDB.Close()
+	mainDB.SetMaxOpenConns(1)
+	server, err := New(Options{
+		StaticDir: "../../static", Version: "9.9.9", DB: mainDB,
+		ReadinessDB: probeDB, Policy: &transport.Policy{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	busy, err := mainDB.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer busy.Close()
+	if got := request(t, server, http.MethodGet, "/readyz"); got.Code != http.StatusOK {
+		t.Fatalf("readyz with main connection held = %d, want 200", got.Code)
+	}
+	if disconnect != nil {
+		disconnect()
+	} else if err := probeDB.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got := request(t, server, http.MethodGet, "/readyz"); got.Code != http.StatusServiceUnavailable {
+		t.Fatalf("readyz with probe database unavailable = %d, want 503", got.Code)
 	}
 }

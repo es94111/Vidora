@@ -36,6 +36,19 @@ func OpenPostgres(ctx context.Context, dsn string) (*sql.DB, error) {
 	return handle, nil
 }
 
+// OpenPostgresProbe builds a separate, lazy pool for read-only health and
+// configuration queries. A busy application connection cannot block it,
+// and failure to establish a probe connection does not delay boot.
+func OpenPostgresProbe(dsn string) (*sql.DB, error) {
+	conf, err := postgresConfig(dsn)
+	if err != nil {
+		return nil, err
+	}
+	handle := sql.OpenDB(postgresConnector{stdlib.GetConnector(*conf)})
+	handle.SetMaxOpenConns(1)
+	return handle, nil
+}
+
 // ConnectPostgres gives the offline importer native transaction and COPY APIs.
 func ConnectPostgres(ctx context.Context, dsn string) (*pgx.Conn, error) {
 	conf, err := postgresConfig(dsn)
