@@ -111,6 +111,13 @@ func (c config) backup(ctx context.Context, runTag string) (resticSnapshot, erro
 		slog.Warn("已確認新快照完成，Restic 整理標籤時回報錯誤", "error", tagErr)
 	}
 	slog.Info("完成 Vidora 備份", "snapshot", complete[0].ID, "objects", len(result.Objects), "captured_at", result.CapturedAt)
+	if err := c.applyRetention(ctx); err != nil {
+		// The new snapshot is verified; retention retries on the next run.
+		slog.Error("Restic 保留政策清理失敗，下次備份再試", "error", err)
+	} else {
+		slog.Info("Restic 保留政策清理完成", "keep_daily", retentionKeepDaily,
+			"keep_weekly", retentionKeepWeekly, "keep_monthly", retentionKeepMonthly)
+	}
 	return complete[0], nil
 }
 

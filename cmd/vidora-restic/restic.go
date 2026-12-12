@@ -18,6 +18,39 @@ import (
 const pendingTag = "vidora-pending"
 const completeTag = "vidora-complete"
 
+// Retention policy for completed snapshots: keep the last 7 daily,
+// 12 weekly and 3 monthly snapshots. Restic keeps a snapshot when any
+// rule matches, so this retains roughly three months of history with
+// daily granularity for the most recent week.
+const (
+	retentionKeepDaily   = 7
+	retentionKeepWeekly  = 12
+	retentionKeepMonthly = 3
+)
+
+func retentionForgetArgs() []string {
+	return []string{"forget", "--tag", completeTag,
+		"--keep-daily", strconv.Itoa(retentionKeepDaily),
+		"--keep-weekly", strconv.Itoa(retentionKeepWeekly),
+		"--keep-monthly", strconv.Itoa(retentionKeepMonthly)}
+}
+
+// applyRetention forgets snapshots outside the retention policy and
+// prunes their data. Incomplete (pending) snapshots from failed runs
+// keep only the most recent one for debugging. The caller treats a
+// retention failure as non-fatal: the new snapshot is already safe and
+// the next run retries.
+func (c config) applyRetention(ctx context.Context) error {
+	if _, err := c.restic(ctx, "", retentionForgetArgs()...); err != nil {
+		return err
+	}
+	if _, err := c.restic(ctx, "", "forget", "--tag", pendingTag, "--keep-last", "1"); err != nil {
+		return err
+	}
+	_, err := c.restic(ctx, "", "prune")
+	return err
+}
+
 type resticSnapshot struct {
 	ID   string   `json:"id"`
 	Time string   `json:"time"`
