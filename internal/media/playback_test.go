@@ -306,7 +306,7 @@ func TestPlaybackRemoveOrphansKeepsCurrentPendingAndYoungCopies(t *testing.T) {
 	cache.state.pending[busy] = true
 	cache.state.mu.Unlock()
 
-	if removed := cache.RemoveOrphans(map[string]bool{current: true}, time.Hour); removed != 1 {
+	if removed, _ := cache.RemoveOrphans(map[string]bool{current: true}, time.Hour); removed != 1 {
 		t.Fatalf("removed = %d, want only the orphan", removed)
 	}
 	if _, err := os.Stat(filepath.Join(root, orphan+PlaybackExtension)); !os.IsNotExist(err) {

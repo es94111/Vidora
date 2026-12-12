@@ -126,6 +126,19 @@ func (s *Server) startGDriveSync(ctx context.Context) (int, any, error) {
 		if err := s.gdrive.FinishSync(background, report, runErr); err != nil {
 			s.logger.Error("Google Drive 備份狀態寫入失敗", "error", err)
 		}
+		// The sync snapshot may have included a video deleted while the
+		// run was in flight; its copy could have been uploaded or
+		// re-registered after the delete. Reconcile those orphans into
+		// the pending-deletion outbox and attempt them now (the sweep
+		// retries whatever is left).
+		if s.store != nil {
+			driveIDs, err := s.store.ReconcileDeletedVideoOrphans(background)
+			if err != nil {
+				s.logger.Error("Google Drive 備份孤兒清理失敗", "error", err)
+			} else {
+				s.discardDriveFiles(background, driveIDs)
+			}
+		}
 	}()
 	return http.StatusAccepted, map[string]any{"accepted": true, "total": len(files)}, nil
 }

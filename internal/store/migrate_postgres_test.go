@@ -130,8 +130,8 @@ func TestPostgresInPlaceUpgradeFromV59(t *testing.T) {
 	if err != nil {
 		t.Fatalf("in-place upgrade from v59 must not refuse: %v", err)
 	}
-	if !slices.Equal(applied, []int{60, 61, 62, 63, 64, 65, 66, 67, 68, 69}) {
-		t.Fatalf("applied %v, want exactly [60 61 62 63 64 65 66 67 68 69]", applied)
+	if !slices.Equal(applied, []int{60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70}) {
+		t.Fatalf("applied %v, want exactly [60 61 62 63 64 65 66 67 68 69 70]", applied)
 	}
 	var name string
 	if err := handle.QueryRowContext(ctx,
@@ -329,8 +329,8 @@ func TestPostgresInPlaceUpgradeFromV60(t *testing.T) {
 	if err != nil {
 		t.Fatalf("in-place upgrade from v60 must not refuse: %v", err)
 	}
-	if !slices.Equal(applied, []int{61, 62, 63, 64, 65, 66, 67, 68, 69}) {
-		t.Fatalf("applied %v, want exactly [61 62 63 64 65 66 67 68 69]", applied)
+	if !slices.Equal(applied, []int{61, 62, 63, 64, 65, 66, 67, 68, 69, 70}) {
+		t.Fatalf("applied %v, want exactly [61 62 63 64 65 66 67 68 69 70]", applied)
 	}
 	if _, err := handle.ExecContext(ctx,
 		"INSERT INTO tunnel_settings(id, payload, updated_at) VALUES (1, '{}', 'now')"); err != nil {
@@ -409,8 +409,8 @@ func TestPostgresReadingTTSGeminiProviderUpgradeFromV63(t *testing.T) {
 	if err != nil {
 		t.Fatalf("in-place upgrade from v63 must not refuse: %v", err)
 	}
-	if !slices.Equal(applied, []int{64, 65, 66, 67, 68, 69}) {
-		t.Fatalf("applied %v, want exactly [64 65 66 67 68 69]", applied)
+	if !slices.Equal(applied, []int{64, 65, 66, 67, 68, 69, 70}) {
+		t.Fatalf("applied %v, want exactly [64 65 66 67 68 69 70]", applied)
 	}
 	if _, err := handle.ExecContext(ctx,
 		"INSERT INTO reading_tts_keys(provider, ciphertext, fingerprint) VALUES ('gemini', 'ciphertext', 'fingerprint')"); err != nil {
@@ -469,8 +469,8 @@ func TestPostgresAIUsageTrackingFieldsUpgradeFromV64(t *testing.T) {
 	if err != nil {
 		t.Fatalf("in-place upgrade from v64 must not refuse: %v", err)
 	}
-	if !slices.Equal(applied, []int{65, 66, 67, 68, 69}) {
-		t.Fatalf("applied %v, want exactly [65 66 67 68 69]", applied)
+	if !slices.Equal(applied, []int{65, 66, 67, 68, 69, 70}) {
+		t.Fatalf("applied %v, want exactly [65 66 67 68 69 70]", applied)
 	}
 	var requestID string
 	var upstreamStatus sql.NullInt64
@@ -534,8 +534,8 @@ func TestPostgresReadingClientEventClaimsUpgradeFromV65(t *testing.T) {
 	if err != nil {
 		t.Fatalf("in-place upgrade from v65 must not refuse: %v", err)
 	}
-	if !slices.Equal(applied, []int{66, 67, 68, 69}) {
-		t.Fatalf("applied %v, want exactly [66 67 68 69]", applied)
+	if !slices.Equal(applied, []int{66, 67, 68, 69, 70}) {
+		t.Fatalf("applied %v, want exactly [66 67 68 69 70]", applied)
 	}
 	if _, err := handle.ExecContext(ctx,
 		"INSERT INTO reading_client_event_claims(owner, event_key, error_id, created_at) "+

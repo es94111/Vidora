@@ -6,8 +6,13 @@
 //     before they touch the database and never leave the server in a response.
 //   - Uploads use the resumable protocol, because video originals are large and
 //     a single multipart request would restart from zero on any hiccup.
-//   - The Drive folder is append-only from our side: a backup never deletes a
-//     file the operator may still need, even when the local source is gone.
+//   - The Drive folder is append-only from our side during backup: a sync
+//     never deletes a file the operator may still need, even when the local
+//     source is gone. The one exception is an explicit user deletion of the
+//     video itself, which propagates to the backup copy (DeleteFile) so
+//     "delete" does not silently leave the original and subtitles behind;
+//     failures there are retried from the pending-deletion outbox, never
+//     by the sync.
 package gdrive
 
 import (
@@ -572,6 +577,23 @@ func (s *Service) MoveFileToFolder(ctx context.Context, fileID, folderID string)
 	return s.doJSON(ctx, http.MethodPatch, fileURL+"?"+query.Encode(), nil, "", nil)
 }
 
+// DeleteFile permanently removes one backup file this app created. It is
+// only called when the user explicitly deletes the video the file backs
+// up; the sync path stays append-only. A file that is already gone (404)
+// is success, so outbox retries are idempotent. The drive.file scope
+// covers files the app created, which is every file in the backup folder.
+func (s *Service) DeleteFile(ctx context.Context, fileID string) error {
+	if fileID == "" {
+		return errors.New("Google Drive 檔案識別碼不得為空。")
+	}
+	err := s.doJSON(ctx, http.MethodDelete,
+		s.Endpoints.API+"/files/"+url.PathEscape(fileID), nil, "", nil)
+	if isNotFound(err) {
+		return nil
+	}
+	return err
+}
+
 // UploadFile streams one file into the folder with the resumable protocol and
 // returns its Drive file id. The opener is called per attempt so a retried
 // request never reads a half-consumed stream.
@@ -667,7 +689,7 @@ func (s *Service) uploadFile(ctx context.Context, folderID, name, mime string, s
 // failures are recorded per file, while a dead grant or a dropped connection
 // stops the whole run once with one error. A remembered Drive id that
 // now answers 404 heals within the run: a vanished backup folder is recreated
-// and a vanished cloud copy is re-uploaded; the backup still never deletes.
+// and a vanished cloud copy is re-uploaded; the sync itself still never deletes.
 func (s *Service) Sync(ctx context.Context, files []SyncFile, progress func(SyncReport)) (SyncReport, error) {
 	report := SyncReport{Total: len(files), Progress: SyncProgress{Total: len(files)}}
 	mark := func() {
@@ -788,7 +810,7 @@ func (s *Service) Sync(ctx context.Context, files []SyncFile, progress func(Sync
 				}
 				// The remembered Drive copy is gone (deleted or trashed in
 				// Drive). Forget the dead id and re-upload below; the backup
-				// still never deletes and simply re-creates the vanished copy.
+				// still never deletes during sync and simply re-creates the vanished copy.
 				driveID = ""
 			}
 		}
@@ -839,13 +861,39 @@ func (s *Service) Sync(ctx context.Context, files []SyncFile, progress func(Sync
 }
 
 func (s *Service) recordFile(ctx context.Context, file SyncFile, driveID, status, syncedAt, message string) {
-	_, _ = s.Handle.ExecContext(ctx,
+	tx, err := s.Handle.BeginTx(ctx, nil)
+	if err != nil {
+		return
+	}
+	defer tx.Rollback()
+	// A re-backup with changed content uploads a new Drive file and this
+	// upsert replaces the registered id. The superseded copy still exists
+	// in Drive (the sync never deletes), so its id is preserved for the
+	// explicit-deletion path instead of being lost with the overwrite.
+	var existingVideoID, existingDriveID string
+	err = tx.QueryRowContext(ctx,
+		"SELECT video_id, drive_file_id FROM gdrive_media WHERE media_key = ?",
+		file.MediaKey).Scan(&existingVideoID, &existingDriveID)
+	if err == nil && existingDriveID != "" && driveID != "" && existingDriveID != driveID {
+		videoID := file.VideoID
+		if videoID == "" {
+			videoID = existingVideoID
+		}
+		_, _ = tx.ExecContext(ctx,
+			"INSERT INTO gdrive_superseded_files (drive_file_id, media_key, video_id, created_at) "+
+				"VALUES (?, ?, ?, ?) ON CONFLICT(drive_file_id) DO NOTHING",
+			existingDriveID, file.MediaKey, videoID, s.now().Format(time.RFC3339))
+	}
+	if _, err := tx.ExecContext(ctx,
 		"INSERT INTO gdrive_media (media_key, video_id, drive_file_id, name, size, checksum, status, synced_at, error) "+
 			"VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "+
 			"ON CONFLICT(media_key) DO UPDATE SET video_id = excluded.video_id, drive_file_id = excluded.drive_file_id, "+
 			"name = excluded.name, size = excluded.size, checksum = excluded.checksum, status = excluded.status, "+
 			"synced_at = excluded.synced_at, error = excluded.error",
-		file.MediaKey, file.VideoID, driveID, file.Name, file.Size, file.Checksum, status, syncedAt, truncate(message, 500))
+		file.MediaKey, file.VideoID, driveID, file.Name, file.Size, file.Checksum, status, syncedAt, truncate(message, 500)); err != nil {
+		return
+	}
+	_ = tx.Commit()
 }
 
 // BeginSync stores the initial progress before the background worker starts.

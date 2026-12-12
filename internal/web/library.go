@@ -413,8 +413,10 @@ func (s *Server) apiDeleteFolder(w http.ResponseWriter, r *http.Request, folderI
 		s.writeError(w, http.StatusNotFound, "找不到這個資料夾。")
 		return
 	}
-	removed := s.discardMedia(summary["media_keys"])
+	removed := s.discardMedia(r.Context(), summary["media_keys"])
+	s.discardDriveFiles(r.Context(), summary["drive_file_ids"])
 	delete(summary, "media_keys")
+	delete(summary, "drive_file_ids")
 	payload := map[string]any{"deleted": true, "media_removed": removed}
 	for key, value := range summary {
 		payload[key] = value
@@ -514,33 +516,20 @@ func (s *Server) apiDeleteVideo(w http.ResponseWriter, r *http.Request, videoID 
 		s.writeError(w, http.StatusConflict, "影片正在背景處理，完成前不能刪除。")
 		return
 	}
-	mediaKeys, err := s.store.DeleteVideo(r.Context(), videoID, &owner)
+	mediaKeys, driveFileIDs, err := s.store.DeleteVideo(r.Context(), videoID, &owner)
 	if err != nil {
 		s.storeFailure(w, err)
 		return
 	}
+	// Objects are deleted now where possible; anything that fails stays
+	// in the pending-deletion outbox for the background sweep, so the
+	// response reports the video deleted either way.
+	removed := s.discardMedia(r.Context(), mediaKeys)
+	s.discardDriveFiles(r.Context(), driveFileIDs)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"deleted":       true,
-		"media_removed": s.discardMedia(mediaKeys),
+		"media_removed": removed,
 	})
-}
-
-// discardMedia deletes stored objects, counting the ones that disappeared. A
-// missing object is not an error: the row is gone either way.
-func (s *Server) discardMedia(keys any) int {
-	storage := s.mediaStorage()
-	if storage == nil {
-		return 0
-	}
-	removed := 0
-	for _, key := range stringList(keys) {
-		if err := storage.Delete(key); err != nil {
-			s.logger.Warn("無法刪除媒體物件", "key", key, "error", err)
-			continue
-		}
-		removed++
-	}
-	return removed
 }
 
 // truthy reads a SQLite boolean that may arrive as bool or integer.

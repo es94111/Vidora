@@ -336,7 +336,7 @@ func (s *Store) ConsumePlaylistImportPreview(ctx context.Context, previewID stri
 	// 否則重試會把整批重複匯入（CreateURLImportJob 的 rollback 同款契約）。
 	rollback := func() {
 		for index := len(created) - 1; index >= 0; index-- {
-			_, _ = s.DeleteVideo(ctx, created[index], &owner)
+			_, _, _ = s.DeleteVideo(ctx, created[index], &owner)
 		}
 	}
 	summary := ""
@@ -475,7 +475,7 @@ func (s *Store) CreateURLImportJob(ctx context.Context, owner, sourceURL, title 
 	}
 	videoID := textOf(video["id"])
 	rollback := func() {
-		if _, deleteErr := s.DeleteVideo(ctx, videoID, &owner); deleteErr != nil {
+		if _, _, deleteErr := s.DeleteVideo(ctx, videoID, &owner); deleteErr != nil {
 			_ = deleteErr
 		}
 	}

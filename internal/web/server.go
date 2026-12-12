@@ -231,6 +231,7 @@ type Server struct {
 
 	askPromptLearningActive atomic.Bool
 	readingSpeechActive     atomic.Bool
+	pendingDeletionsActive  atomic.Bool
 }
 
 // New validates the options and builds the router.
