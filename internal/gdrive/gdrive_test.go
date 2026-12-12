@@ -1246,3 +1246,36 @@ func TestDeleteFilePropagatesExplicitDeletion(t *testing.T) {
 		t.Fatal("empty file id must be rejected")
 	}
 }
+
+// TestRecordFilePreservesSupersededBackupID proves a subtitle re-backup
+// does not lose the previous Drive file id: explicit video deletion must
+// be able to remove every retained copy, not only the latest.
+func TestRecordFilePreservesSupersededBackupID(t *testing.T) {
+	stub := newStubGoogle(t)
+	service, _ := testService(t, stub)
+	ctx := context.Background()
+	file := SyncFile{MediaKey: "caption:video-1", VideoID: "video-1",
+		Name: "caption.vtt", Size: 10, Checksum: "sum-1"}
+	service.recordFile(ctx, file, "drive-caption-1", "synced", "2026-02-01T12:00:00Z", "")
+	file.Checksum = "sum-2"
+	service.recordFile(ctx, file, "drive-caption-2", "synced", "2026-02-01T13:00:00Z", "")
+
+	var current string
+	if err := handleOf(service).QueryRowContext(ctx,
+		"SELECT drive_file_id FROM gdrive_media WHERE media_key = 'caption:video-1'").
+		Scan(&current); err != nil {
+		t.Fatal(err)
+	}
+	if current != "drive-caption-2" {
+		t.Fatalf("registered id = %q, want the latest", current)
+	}
+	var superseded string
+	if err := handleOf(service).QueryRowContext(ctx,
+		"SELECT drive_file_id FROM gdrive_superseded_files WHERE video_id = 'video-1'").
+		Scan(&superseded); err != nil {
+		t.Fatalf("superseded id not preserved: %v", err)
+	}
+	if superseded != "drive-caption-1" {
+		t.Fatalf("superseded id = %q, want drive-caption-1", superseded)
+	}
+}

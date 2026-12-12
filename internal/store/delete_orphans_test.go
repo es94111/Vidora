@@ -244,3 +244,90 @@ func TestPendingDeletionOutboxLifecycle(t *testing.T) {
 		t.Fatalf("failed row = %#v", pending[0])
 	}
 }
+
+func TestDeleteVideoIncludesSupersededDriveCopies(t *testing.T) {
+	ctx := context.Background()
+	handle := buildAtVersion(t, 70)
+	data := New(handle)
+	owner := "owner@example.com"
+	video, err := data.CreateVideo(ctx, "字幕改版影片", nil, nil, owner, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	videoID, _ := video["id"].(string)
+	seedOrphanRows(t, data, videoID)
+	if _, err := handle.ExecContext(ctx,
+		"INSERT INTO gdrive_superseded_files (drive_file_id, media_key, video_id, created_at) "+
+			"VALUES ('drive-caption-old', 'caption:' || ?, ?, 'now')", videoID, videoID); err != nil {
+		t.Fatal(err)
+	}
+
+	_, driveIDs, err := data.DeleteVideo(ctx, videoID, &owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"drive-original", "drive-caption", "drive-caption-old"} {
+		if !slices.Contains(driveIDs, want) {
+			t.Fatalf("drive ids = %v, missing superseded %s", driveIDs, want)
+		}
+	}
+	if got := countRows(t, data, "SELECT COUNT(*) FROM gdrive_superseded_files"); got != 0 {
+		t.Fatalf("gdrive_superseded_files rows = %d, want 0", got)
+	}
+}
+
+func TestReconcileDeletedVideoOrphans(t *testing.T) {
+	ctx := context.Background()
+	handle := buildAtVersion(t, 70)
+	data := New(handle)
+	owner := "owner@example.com"
+	video, err := data.CreateVideo(ctx, "還在的影片", nil, nil, owner, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	videoID, _ := video["id"].(string)
+	seedOrphanRows(t, data, videoID)
+	// Rows recreated by writes that raced a deletion (e.g. a Drive sync
+	// uploading a just-deleted video's subtitle after the delete commit).
+	raced := []string{
+		"INSERT INTO gdrive_media (media_key, video_id, drive_file_id, name, status) " +
+			"VALUES ('caption:video-gone', 'video-gone', 'drive-raced', 'caption.vtt', 'synced')",
+		"INSERT INTO gdrive_superseded_files (drive_file_id, media_key, video_id, created_at) " +
+			"VALUES ('drive-raced-old', 'caption:video-gone', 'video-gone', 'now')",
+		"INSERT INTO shared_video_history (viewer_email, share_id, video_id, position_ms, updated_at) " +
+			"VALUES ('viewer@example.com', 'share-gone', 'video-gone', 1, 'now')",
+		"INSERT INTO problem_reports (owner, video_id, video_title, description, created_at) " +
+			"VALUES ('owner@example.com', 'video-gone', '標題', '內容', 'now')",
+	}
+	for _, statement := range raced {
+		if _, err := handle.ExecContext(ctx, statement); err != nil {
+			t.Fatalf("seed raced orphan: %v", err)
+		}
+	}
+
+	driveIDs, err := data.ReconcileDeletedVideoOrphans(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"drive-raced", "drive-raced-old"} {
+		if !slices.Contains(driveIDs, want) {
+			t.Fatalf("reconciled drive ids = %v, missing %s", driveIDs, want)
+		}
+	}
+	if got := countRows(t, data, "SELECT COUNT(*) FROM gdrive_media"); got != 2 {
+		t.Fatalf("gdrive_media rows = %d, want the live video's 2", got)
+	}
+	if got := countRows(t, data, "SELECT COUNT(*) FROM gdrive_superseded_files"); got != 0 {
+		t.Fatalf("gdrive_superseded_files rows = %d, want 0", got)
+	}
+	if got := countRows(t, data, "SELECT COUNT(*) FROM shared_video_history"); got != 1 {
+		t.Fatalf("shared_video_history rows = %d, want 1", got)
+	}
+	if got := countRows(t, data, "SELECT COUNT(*) FROM problem_reports"); got != 2 {
+		t.Fatalf("problem_reports rows = %d, want 2", got)
+	}
+	pending, err := data.ListPendingDeletions(ctx, 100)
+	if err != nil || len(pending) != 2 {
+		t.Fatalf("pending = %#v (%v), want both raced Drive files owed", pending, err)
+	}
+}

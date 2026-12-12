@@ -861,13 +861,39 @@ func (s *Service) Sync(ctx context.Context, files []SyncFile, progress func(Sync
 }
 
 func (s *Service) recordFile(ctx context.Context, file SyncFile, driveID, status, syncedAt, message string) {
-	_, _ = s.Handle.ExecContext(ctx,
+	tx, err := s.Handle.BeginTx(ctx, nil)
+	if err != nil {
+		return
+	}
+	defer tx.Rollback()
+	// A re-backup with changed content uploads a new Drive file and this
+	// upsert replaces the registered id. The superseded copy still exists
+	// in Drive (the sync never deletes), so its id is preserved for the
+	// explicit-deletion path instead of being lost with the overwrite.
+	var existingVideoID, existingDriveID string
+	err = tx.QueryRowContext(ctx,
+		"SELECT video_id, drive_file_id FROM gdrive_media WHERE media_key = ?",
+		file.MediaKey).Scan(&existingVideoID, &existingDriveID)
+	if err == nil && existingDriveID != "" && driveID != "" && existingDriveID != driveID {
+		videoID := file.VideoID
+		if videoID == "" {
+			videoID = existingVideoID
+		}
+		_, _ = tx.ExecContext(ctx,
+			"INSERT INTO gdrive_superseded_files (drive_file_id, media_key, video_id, created_at) "+
+				"VALUES (?, ?, ?, ?) ON CONFLICT(drive_file_id) DO NOTHING",
+			existingDriveID, file.MediaKey, videoID, s.now().Format(time.RFC3339))
+	}
+	if _, err := tx.ExecContext(ctx,
 		"INSERT INTO gdrive_media (media_key, video_id, drive_file_id, name, size, checksum, status, synced_at, error) "+
 			"VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "+
 			"ON CONFLICT(media_key) DO UPDATE SET video_id = excluded.video_id, drive_file_id = excluded.drive_file_id, "+
 			"name = excluded.name, size = excluded.size, checksum = excluded.checksum, status = excluded.status, "+
 			"synced_at = excluded.synced_at, error = excluded.error",
-		file.MediaKey, file.VideoID, driveID, file.Name, file.Size, file.Checksum, status, syncedAt, truncate(message, 500))
+		file.MediaKey, file.VideoID, driveID, file.Name, file.Size, file.Checksum, status, syncedAt, truncate(message, 500)); err != nil {
+		return
+	}
+	_ = tx.Commit()
 }
 
 // BeginSync stores the initial progress before the background worker starts.

@@ -2025,6 +2025,14 @@
     {
      "sql": "DELETE FROM gdrive_media WHERE video_id <> '' AND video_id NOT IN (SELECT id FROM videos)",
      "params": []
+    },
+    {
+     "sql": "CREATE TABLE IF NOT EXISTS gdrive_superseded_files (\n    drive_file_id TEXT PRIMARY KEY,\n    media_key TEXT NOT NULL DEFAULT '',\n    video_id TEXT NOT NULL DEFAULT '',\n    created_at TEXT NOT NULL DEFAULT ''\n)",
+     "params": []
+    },
+    {
+     "sql": "CREATE INDEX IF NOT EXISTS gdrive_superseded_video ON gdrive_superseded_files(video_id)",
+     "params": []
     }
    ]
   }

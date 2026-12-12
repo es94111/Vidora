@@ -145,3 +145,45 @@ func TestDiscardMediaFailureLandsInOutbox(t *testing.T) {
 		t.Fatalf("pending = %#v, want b.mp4 owed with one failed attempt", pending)
 	}
 }
+
+// TestSweepPendingDeletionsDoesNotStarveBehindUnavailableBackend seeds a
+// full batch of Drive deletions that cannot run (no account connected)
+// ahead of one storage deletion: the stuck rows must rotate behind it
+// instead of blocking it forever.
+func TestSweepPendingDeletionsDoesNotStarveBehindUnavailableBackend(t *testing.T) {
+	ctx := context.Background()
+	server, records, storage := pendingDeletionServer(t)
+	for i := 0; i < pendingDeletionBatch; i++ {
+		if _, err := records.DB().ExecContext(ctx,
+			"INSERT INTO pending_object_deletions (kind, object_key, created_at, updated_at) "+
+				"VALUES ('gdrive', ?, '2026-01-01T00:00:00.000000+00:00', '2026-01-01T00:00:00.000000+00:00')",
+			"drive-stuck-"+strings.Repeat("x", 1)+string(rune('a'+i%26))+string(rune('0'+i/26))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := records.DB().ExecContext(ctx,
+		"INSERT INTO pending_object_deletions (kind, object_key, created_at, updated_at) "+
+			"VALUES ('storage', 'a.mp4', '2026-01-02T00:00:00.000000+00:00', '2026-01-02T00:00:00.000000+00:00')"); err != nil {
+		t.Fatal(err)
+	}
+
+	server.SweepPendingDeletions(ctx)
+	server.SweepPendingDeletions(ctx)
+	if storage.objects["a.mp4"] {
+		t.Fatal("storage deletion starved behind unavailable Drive rows")
+	}
+	pending, err := records.ListPendingDeletions(ctx, pendingDeletionBatch+10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pending) != pendingDeletionBatch {
+		t.Fatalf("pending = %d rows, want the %d stuck Drive rows only",
+			len(pending), pendingDeletionBatch)
+	}
+	for _, item := range pending {
+		if item.Attempts != 0 {
+			t.Fatalf("stuck row %s burned %d attempts while disconnected",
+				item.ObjectKey, item.Attempts)
+		}
+	}
+}

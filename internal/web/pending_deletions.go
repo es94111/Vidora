@@ -140,6 +140,13 @@ func (s *Server) SweepPendingDeletions(ctx context.Context) {
 	if s.store == nil {
 		return
 	}
+	// Rows orphaned by writes that raced a video deletion (a Drive sync
+	// uploading a just-deleted video's copy, a share-history save) are
+	// reconciled into the outbox first, so this same pass can delete the
+	// bytes they reference.
+	if _, err := s.store.ReconcileDeletedVideoOrphans(ctx); err != nil {
+		s.logger.Warn("清理刪除影片孤兒列失敗", "error", err)
+	}
 	pending, err := s.store.ListPendingDeletions(ctx, pendingDeletionBatch)
 	if err != nil {
 		s.logger.Warn("讀取待刪物件佇列失敗", "error", err)
@@ -153,8 +160,14 @@ func (s *Server) SweepPendingDeletions(ctx context.Context) {
 		if errors.Is(err, gdrive.ErrNotConnected) || errors.Is(err, gdrive.ErrReauthRequired) ||
 			errors.Is(err, errStorageNotConfigured) {
 			// Nothing can succeed until an administrator reconnects the
-			// account (or a backend is configured); leave the row and its
-			// attempt count untouched.
+			// account (or a backend is configured). The attempt count is
+			// left untouched, but updated_at is stamped so the row
+			// rotates behind deletions that can make progress instead of
+			// starving them behind the batch limit.
+			if touchErr := s.store.TouchPendingDeletion(ctx, item.Kind, item.ObjectKey); touchErr != nil {
+				s.logger.Warn("待刪物件輪替紀錄失敗", "kind", item.Kind,
+					"key", item.ObjectKey, "error", touchErr)
+			}
 			s.logger.Warn("待刪物件的後端尚未就緒，保留紀錄等待", "kind", item.Kind,
 				"key", item.ObjectKey, "error", err)
 			continue

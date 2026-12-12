@@ -60,9 +60,11 @@ func (s *Store) EnqueuePendingDeletions(ctx context.Context, kind string, keys [
 	})
 }
 
-// ListPendingDeletions returns the oldest owed deletions first, so a
-// permanently failing object cannot starve newer ones behind it forever:
-// the sweep still attempts every row it lists.
+// ListPendingDeletions returns owed deletions least-recently-attempted
+// first. Every attempt — failed, or skipped because its backend is
+// unavailable — stamps updated_at, so a block of stuck rows rotates to
+// the back of the queue instead of starving every later deletion behind
+// the batch limit forever.
 func (s *Store) ListPendingDeletions(ctx context.Context, limit int) ([]PendingDeletion, error) {
 	if limit <= 0 {
 		limit = 100
@@ -70,7 +72,7 @@ func (s *Store) ListPendingDeletions(ctx context.Context, limit int) ([]PendingD
 	var pending []PendingDeletion
 	err := s.query(ctx,
 		"SELECT kind, object_key, attempts, last_error, created_at "+
-			"FROM pending_object_deletions ORDER BY created_at, kind, object_key LIMIT ?",
+			"FROM pending_object_deletions ORDER BY updated_at, created_at, kind, object_key LIMIT ?",
 		[]any{limit},
 		func(rows *sql.Rows) error {
 			var item PendingDeletion
@@ -106,6 +108,73 @@ func (s *Store) FailPendingDeletion(ctx context.Context, kind, key string, cause
 	return err
 }
 
+// TouchPendingDeletion stamps a row the sweep skipped because its backend
+// is unavailable (Drive disconnected, no storage configured), rotating it
+// behind rows that can make progress without recording a failed attempt.
+func (s *Store) TouchPendingDeletion(ctx context.Context, kind, key string) error {
+	_, err := s.db.ExecContext(ctx,
+		"UPDATE pending_object_deletions SET updated_at = ? WHERE kind = ? AND object_key = ?",
+		s.timestamp(), kind, key)
+	return err
+}
+
+// ReconcileDeletedVideoOrphans removes no-foreign-key rows whose video is
+// already gone, however they got there: a Drive backup sync that captured
+// a video before deletion and uploaded or re-registered its copy after
+// the delete transaction, or a share-history/report write racing the
+// delete. Orphaned Drive file ids are written to the pending-deletion
+// outbox in the same transaction and returned so the caller can attempt
+// them immediately; the sweep retries whatever remains.
+func (s *Store) ReconcileDeletedVideoOrphans(ctx context.Context) ([]string, error) {
+	var driveIDs []string
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		rows, err := tx.Query(
+			"SELECT drive_file_id FROM gdrive_media " +
+				"WHERE video_id <> '' AND drive_file_id <> '' " +
+				"AND video_id NOT IN (SELECT id FROM videos) " +
+				"UNION SELECT drive_file_id FROM gdrive_superseded_files " +
+				"WHERE video_id <> '' AND drive_file_id <> '' " +
+				"AND video_id NOT IN (SELECT id FROM videos)")
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return err
+			}
+			if id != "" {
+				driveIDs = append(driveIDs, id)
+			}
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		rows.Close()
+		if err := s.enqueuePendingDeletionsTx(tx, PendingDeletionGDrive, driveIDs); err != nil {
+			return err
+		}
+		for _, statement := range []string{
+			"DELETE FROM gdrive_media WHERE video_id <> '' AND video_id NOT IN (SELECT id FROM videos)",
+			"DELETE FROM gdrive_superseded_files WHERE video_id <> '' AND video_id NOT IN (SELECT id FROM videos)",
+			"DELETE FROM shared_video_history WHERE video_id NOT IN (SELECT id FROM videos) " +
+				"OR share_id NOT IN (SELECT id FROM video_shares)",
+			"DELETE FROM problem_reports WHERE video_id <> '' AND video_id NOT IN (SELECT id FROM videos)",
+		} {
+			if _, err := tx.Exec(statement); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return driveIDs, nil
+}
+
 // purgeVideoOrphansTx removes the rows that reference a video without a
 // foreign key, so the videos-table cascade cannot reach them: share watch
 // history (viewer emails and progress), problem reports (title and
@@ -122,9 +191,14 @@ func (s *Store) FailPendingDeletion(ctx context.Context, kind, key string, cause
 // both tables in SQLite to add one is far riskier than deleting in the
 // transaction that already owns the video row.
 func (s *Store) purgeVideoOrphansTx(tx *sql.Tx, videoPredicate string, args []any) ([]string, error) {
+	// Current and superseded backup copies alike: a subtitle re-backup
+	// replaces the registered file id, and the earlier copy must not
+	// survive an explicit deletion just because it was superseded.
 	rows, err := tx.Query(
-		"SELECT drive_file_id FROM gdrive_media WHERE "+videoPredicate+" AND drive_file_id <> ''",
-		args...)
+		"SELECT drive_file_id FROM gdrive_media WHERE "+videoPredicate+" AND drive_file_id <> '' "+
+			"UNION SELECT drive_file_id FROM gdrive_superseded_files WHERE "+videoPredicate+
+			" AND drive_file_id <> ''",
+		append(append([]any{}, args...), args...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -144,7 +218,7 @@ func (s *Store) purgeVideoOrphansTx(tx *sql.Tx, videoPredicate string, args []an
 		return nil, err
 	}
 	rows.Close()
-	for _, table := range []string{"shared_video_history", "problem_reports", "gdrive_media"} {
+	for _, table := range []string{"shared_video_history", "problem_reports", "gdrive_media", "gdrive_superseded_files"} {
 		if _, err := tx.Exec("DELETE FROM "+table+" WHERE "+videoPredicate, args...); err != nil {
 			return nil, err
 		}
