@@ -47,7 +47,8 @@ func (c config) applyRetention(ctx context.Context) error {
 	if _, err := c.restic(ctx, "", "forget", "--tag", pendingTag, "--keep-last", "1"); err != nil {
 		return err
 	}
-	_, err := c.restic(ctx, "", "prune")
+	// Prune refuses the single-connection limit used elsewhere.
+	_, err := c.resticConnections(ctx, 2, "prune")
 	return err
 }
 
@@ -58,9 +59,18 @@ type resticSnapshot struct {
 }
 
 func (c config) restic(ctx context.Context, dir string, args ...string) ([]byte, error) {
+	return c.resticIn(ctx, dir, 1, args...)
+}
+
+func (c config) resticConnections(ctx context.Context, connections int, args ...string) ([]byte, error) {
+	return c.resticIn(ctx, "", connections, args...)
+}
+
+func (c config) resticIn(ctx context.Context, dir string, connections int, args ...string) ([]byte, error) {
 	limit := strconv.FormatInt(c.limitKiB, 10)
 	flags := []string{"--cache-dir", filepath.Join(c.workDir, "restic-cache"),
-		"--limit-upload", limit, "--limit-download", limit, "-o", "s3.connections=1", "-o", "s3.bucket-lookup=path"}
+		"--limit-upload", limit, "--limit-download", limit,
+		"-o", "s3.connections=" + strconv.Itoa(connections), "-o", "s3.bucket-lookup=path"}
 	return runCommand(ctx, dir, os.Environ(), "restic", append(flags, args...)...)
 }
 
