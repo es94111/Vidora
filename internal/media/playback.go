@@ -816,15 +816,18 @@ func (c *PlaybackCache) waitFor(sourceID string) error {
 // the source ids that must stay. A copy still being encoded, one whose
 // object-store mirror is still uploading, or one younger than minAge, is
 // kept, because the caller's list may predate it. A removed copy's mirror
-// object is deleted with it. It returns how many copies were removed.
-func (c *PlaybackCache) RemoveOrphans(current map[string]bool, minAge time.Duration) int {
+// object is deleted with it; mirror keys whose deletion failed are
+// returned so the caller can record them in the pending-deletion outbox
+// instead of orphaning them in the bucket.
+func (c *PlaybackCache) RemoveOrphans(current map[string]bool, minAge time.Duration) (int, []string) {
 	matches, err := filepath.Glob(filepath.Join(c.root, "*"+PlaybackExtension))
 	if err != nil {
-		return 0
+		return 0, nil
 	}
 	// File times come from the real clock, so the cutoff must as well.
 	cutoff := time.Now().Add(-minAge)
 	removed := 0
+	var failedMirrors []string
 	for _, path := range matches {
 		sourceID := strings.TrimSuffix(filepath.Base(path), PlaybackExtension)
 		if current[sourceID] {
@@ -845,17 +848,89 @@ func (c *PlaybackCache) RemoveOrphans(current map[string]bool, minAge time.Durat
 			removed++
 			// The object-store mirror belongs to the same orphan: delete
 			// it alongside the local file so superseded copies do not
-			// accumulate in the bucket. A failed delete only leaves a
-			// regenerable mirror behind, so it is not worth reporting.
+			// accumulate in the bucket.
 			if _, ok := c.publishTarget(); ok {
-				_ = c.originals.Delete(CopyObjectKey(sourceID))
+				if err := c.originals.Delete(CopyObjectKey(sourceID)); err != nil {
+					failedMirrors = append(failedMirrors, CopyObjectKey(sourceID))
+				}
 				c.state.mu.Lock()
 				delete(c.published, sourceID)
 				c.state.mu.Unlock()
 			}
 		}
 	}
-	return removed
+	return removed, failedMirrors
+}
+
+// RemoveOrphanMirrors deletes mirrored copies in the object store whose
+// source is no longer current, including mirrors whose local copy is
+// already gone — the case RemoveOrphans cannot see, because it walks the
+// local directory. current is the caller's database-derived set of source
+// ids that must stay; a mirror is deleted only when its source id is
+// absent from that set, it is not being encoded or uploaded, and the
+// object is at least minAge old, so a mirror published after the caller
+// read the database is never mistaken for an orphan. Only keys shaped
+// exactly like a copy mirror (playback/<source id>.mp4) are considered;
+// anything else under the prefix is left alone. Mirror keys whose
+// deletion failed are returned for the pending-deletion outbox. A backend
+// that cannot list, or that never mirrors, reports nothing.
+func (c *PlaybackCache) RemoveOrphanMirrors(ctx context.Context, current map[string]bool, minAge time.Duration) (int, []string) {
+	if _, ok := c.publishTarget(); !ok {
+		return 0, nil
+	}
+	lister, ok := c.originals.(Lister)
+	if !ok {
+		return 0, nil
+	}
+	objects, err := lister.List(ctx, PlaybackObjectPrefix)
+	if err != nil {
+		logging.Emit(c.Logf, logging.LevelWarn, "列出播放副本鏡像失敗，略過本次孤兒掃除：%v", err)
+		return 0, nil
+	}
+	cutoff := time.Now().Add(-minAge)
+	removed := 0
+	var failed []string
+	for _, object := range objects {
+		sourceID, shaped := mirrorSourceID(object.Key)
+		if !shaped || current[sourceID] {
+			continue
+		}
+		c.state.mu.Lock()
+		pending := c.state.pending[sourceID]
+		publishing := c.publishing[sourceID]
+		c.state.mu.Unlock()
+		if pending || publishing {
+			continue
+		}
+		// An object without a usable timestamp is treated as young:
+		// deleting on missing evidence is how a live mirror disappears.
+		if object.Modified.IsZero() || object.Modified.After(cutoff) {
+			continue
+		}
+		if err := c.originals.Delete(object.Key); err != nil {
+			failed = append(failed, object.Key)
+			continue
+		}
+		removed++
+		c.state.mu.Lock()
+		delete(c.published, sourceID)
+		c.state.mu.Unlock()
+	}
+	return removed, failed
+}
+
+// mirrorSourceID extracts the source id from a mirror object key, reporting
+// false for anything that is not exactly playback/<source id>.mp4.
+func mirrorSourceID(key string) (string, bool) {
+	rest, ok := strings.CutPrefix(key, PlaybackObjectPrefix)
+	if !ok || !strings.HasSuffix(rest, PlaybackExtension) {
+		return "", false
+	}
+	sourceID := strings.TrimSuffix(rest, PlaybackExtension)
+	if sourceID == "" || strings.Contains(sourceID, "/") {
+		return "", false
+	}
+	return sourceID, true
 }
 
 // RemoveLegacy deletes the WebM copies releases before 1.91.0 produced; no URL

@@ -160,7 +160,7 @@ func TestSavedReadingSpeechRejectsUnplayableReplacementAndReconcilesCost(t *test
 	if count, _ := f.costs(); count != callsBefore {
 		t.Fatalf("unexpected amount before recovery: %d", count)
 	}
-	if _, err := f.server.store.DeleteVideo(ctx, f.videoID, &f.owner); err != nil {
+	if _, _, err := f.server.store.DeleteVideo(ctx, f.videoID, &f.owner); err != nil {
 		t.Fatal(err)
 	}
 	f.server.store.SetClock(func() time.Time { return time.Now().Add(25 * time.Hour) })

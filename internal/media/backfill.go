@@ -73,7 +73,20 @@ func (b *PlaybackBackfill) Tick(ctx context.Context) error {
 				current[b.Cache.SourceID(source.MediaKey, source.Revision)] = true
 			}
 		}
-		b.Cache.RemoveOrphans(current, playbackOrphanMinAge)
+		_, failedLocal := b.Cache.RemoveOrphans(current, playbackOrphanMinAge)
+		// Mirrors whose local copy is already gone are invisible to the
+		// directory walk above; sweep the bucket prefix against the same
+		// database-derived current set.
+		_, failedMirrors := b.Cache.RemoveOrphanMirrors(ctx, current, playbackOrphanMinAge)
+		// A mirror that could not be deleted is owed, not orphaned: the
+		// pending-deletion outbox retries it until it is gone.
+		failed := append(failedLocal, failedMirrors...)
+		if len(failed) > 0 {
+			if err := b.Store.EnqueuePendingDeletions(ctx, store.PendingDeletionStorage, failed); err != nil {
+				logging.Emit(b.Cache.Logf, logging.LevelWarn,
+					"記錄待刪播放副本鏡像失敗（%d 個）：%v", len(failed), err)
+			}
+		}
 		b.lastSweep = now
 	}
 	if b.Cache.Busy() || !b.roomForCopy() {

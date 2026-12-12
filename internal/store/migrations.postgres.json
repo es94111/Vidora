@@ -1,6 +1,6 @@
 {
   "generated_by": "PostgreSQL 19 port of the frozen Vidora schema steps",
-  "latest_version": 69,
+  "latest_version": 70,
   "placeholders": {
     "now": "{{now}}",
     "uuid": "{{uuid}}"
@@ -1881,6 +1881,37 @@
         },
         {
           "sql": "CREATE INDEX IF NOT EXISTS idx_audio_background_owner ON audio_background_images(owner, created_at, id)",
+          "params": []
+        }
+      ]
+    },
+    {
+      "version": 70,
+      "name": "delete_orphan_cleanup",
+      "in_place": true,
+      "statements": [
+        {
+          "sql": "CREATE TABLE IF NOT EXISTS pending_object_deletions (\n    kind TEXT COLLATE \"C\" NOT NULL CHECK (kind IN ('storage', 'gdrive')),\n    object_key TEXT COLLATE \"C\" NOT NULL,\n    attempts BIGINT NOT NULL DEFAULT 0,\n    last_error TEXT COLLATE \"C\" NOT NULL DEFAULT '',\n    created_at TEXT COLLATE \"C\" NOT NULL DEFAULT '',\n    updated_at TEXT COLLATE \"C\" NOT NULL DEFAULT '',\n    PRIMARY KEY (kind, object_key)\n)",
+          "params": []
+        },
+        {
+          "sql": "CREATE INDEX IF NOT EXISTS idx_pending_object_deletions_created ON pending_object_deletions(created_at, kind, object_key)",
+          "params": []
+        },
+        {
+          "sql": "DELETE FROM shared_video_history WHERE video_id NOT IN (SELECT id FROM videos) OR share_id NOT IN (SELECT id FROM video_shares)",
+          "params": []
+        },
+        {
+          "sql": "DELETE FROM problem_reports WHERE video_id <> '' AND video_id NOT IN (SELECT id FROM videos)",
+          "params": []
+        },
+        {
+          "sql": "INSERT INTO pending_object_deletions (kind, object_key, created_at) SELECT 'gdrive', drive_file_id, '{{now}}' FROM gdrive_media WHERE video_id <> '' AND drive_file_id <> '' AND video_id NOT IN (SELECT id FROM videos) ON CONFLICT (kind, object_key) DO NOTHING",
+          "params": []
+        },
+        {
+          "sql": "DELETE FROM gdrive_media WHERE video_id <> '' AND video_id NOT IN (SELECT id FROM videos)",
           "params": []
         }
       ]

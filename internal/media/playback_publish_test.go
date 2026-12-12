@@ -180,7 +180,7 @@ func TestPlaybackRemoveOrphansDeletesTheMirror(t *testing.T) {
 	key := waitForPublished(t, cache, sourceID)
 	waitForMirrorSettled(t, cache, sourceID)
 
-	if removed := cache.RemoveOrphans(map[string]bool{}, 0); removed != 1 {
+	if removed, _ := cache.RemoveOrphans(map[string]bool{}, 0); removed != 1 {
 		t.Fatalf("RemoveOrphans removed %d, want 1", removed)
 	}
 	if _, err := os.Stat(filepath.Join(bucket.Root, filepath.FromSlash(key))); !os.IsNotExist(err) {
@@ -254,7 +254,7 @@ func TestPlaybackCopyIsMirroredToVerifyingS3(t *testing.T) {
 	}
 
 	waitForMirrorSettled(t, cache, sourceID)
-	if removed := cache.RemoveOrphans(map[string]bool{}, 0); removed != 1 {
+	if removed, _ := cache.RemoveOrphans(map[string]bool{}, 0); removed != 1 {
 		t.Fatalf("RemoveOrphans removed %d, want 1", removed)
 	}
 	if store.hasObject(key) {

@@ -59,6 +59,20 @@ type OriginReporter interface {
 	StreamOrigin() string
 }
 
+// ListedObject is one object a Lister reports.
+type ListedObject struct {
+	Key      string
+	Modified time.Time
+}
+
+// Lister is implemented by backends that can enumerate objects under a
+// prefix (S3 ListObjectsV2). The playback orphan sweep uses it to find
+// mirrored copies whose local file is already gone; a backend without it
+// simply never runs that sweep.
+type Lister interface {
+	List(ctx context.Context, prefix string) ([]ListedObject, error)
+}
+
 // Uploader is implemented by backends that can receive a streamed object
 // under a key without consuming a local file, unlike Save (which moves the
 // source into storage). S3Storage.Upload is the implementation; callers

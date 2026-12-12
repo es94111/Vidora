@@ -237,6 +237,28 @@ func (s *Store) DeleteFolder(ctx context.Context, folderID string, owner *string
 			return err
 		}
 		rows.Close()
+		// Same orphan contract as DeleteVideo: rows without a foreign key
+		// to videos are removed here, and every object (media originals
+		// and Drive backup copies) is owed in the pending-deletion outbox
+		// before the video rows disappear.
+		driveIDs, err := s.purgeVideoOrphansTx(tx,
+			"video_id IN (SELECT id FROM videos WHERE folder_id = ?)", []any{folderID})
+		if err != nil {
+			return err
+		}
+		storageKeys := make([]string, 0, len(mediaKeys))
+		for _, key := range mediaKeys {
+			if text, ok := key.(string); ok {
+				storageKeys = append(storageKeys, text)
+			}
+		}
+		if err := s.enqueuePendingDeletionsTx(tx, PendingDeletionStorage, storageKeys); err != nil {
+			return err
+		}
+		driveFileIDs := make([]any, 0, len(driveIDs))
+		for _, id := range driveIDs {
+			driveFileIDs = append(driveFileIDs, id)
+		}
 		for {
 			outcome, err := tx.Exec(
 				db.DeleteBatchSQL("videos", "id", "folder_id = ?", "500"),
@@ -256,9 +278,10 @@ func (s *Store) DeleteFolder(ctx context.Context, folderID string, owner *string
 			return err
 		}
 		result = map[string]any{
-			"folder_id":  folderID,
-			"name":       name,
-			"media_keys": mediaKeys,
+			"folder_id":      folderID,
+			"name":           name,
+			"media_keys":     mediaKeys,
+			"drive_file_ids": driveFileIDs,
 		}
 		for key, value := range counts {
 			result[key] = value
@@ -600,10 +623,17 @@ func cleanGlossary(value any) []any {
 	return glossary
 }
 
-// DeleteVideo removes a video and reports every stored media key the caller must
-// delete, including retired sources that were replaced earlier.
-func (s *Store) DeleteVideo(ctx context.Context, videoID string, owner *string) ([]string, error) {
+// DeleteVideo removes a video and reports every stored media key and Google
+// Drive backup file id the caller should delete right away, including
+// retired sources that were replaced earlier. Both sets are also recorded
+// in the pending-deletion outbox inside the same transaction (write-ahead),
+// so an object the caller fails to delete — or never gets to because the
+// process dies — is retried by the background sweep instead of orphaned.
+// Rows that reference the video without a foreign key (share watch
+// history, problem reports, the Drive registry) are deleted here too.
+func (s *Store) DeleteVideo(ctx context.Context, videoID string, owner *string) ([]string, []string, error) {
 	keys := []string{}
+	var driveIDs []string
 	err := s.tx(ctx, func(tx *sql.Tx) error {
 		var mediaKey sql.NullString
 		var folderID sql.NullString
@@ -637,6 +667,13 @@ func (s *Store) DeleteVideo(ctx context.Context, videoID string, owner *string) 
 			return err
 		}
 		rows.Close()
+		driveIDs, err = s.purgeVideoOrphansTx(tx, "video_id = ?", []any{videoID})
+		if err != nil {
+			return err
+		}
+		if err := s.enqueuePendingDeletionsTx(tx, PendingDeletionStorage, keys); err != nil {
+			return err
+		}
 		if _, err := tx.Exec("DELETE FROM videos WHERE id = ?", videoID); err != nil {
 			return err
 		}
@@ -647,12 +684,12 @@ func (s *Store) DeleteVideo(ctx context.Context, videoID string, owner *string) 
 		return nil
 	})
 	if err == ErrNotFound {
-		return nil, ErrNotFound
+		return nil, nil, ErrNotFound
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return keys, nil
+	return keys, driveIDs, nil
 }
 
 // ownerClause is the SQL fragment that limits a query to one owner.

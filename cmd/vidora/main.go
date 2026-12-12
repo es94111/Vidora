@@ -553,6 +553,8 @@ func run() error {
 	defer stopLearning()
 	stopReadingSpeech := server.StartReadingSpeechWorker(ctx, gates.claimJobs)
 	defer stopReadingSpeech()
+	stopPendingDeletions := server.StartPendingDeletionSweep(ctx, gates.claimJobs)
+	defer stopPendingDeletions()
 
 	// Handlers are registered by web.New, so the worker pool only starts once
 	// every kind has somewhere to go.
@@ -575,6 +577,7 @@ func run() error {
 	signals.set(func() {
 		server.SetAskPromptLearningActive(false)
 		server.SetReadingSpeechActive(false)
+		server.SetPendingDeletionsActive(false)
 		if options.Jobs != nil {
 			options.Jobs.Drain()
 		}
@@ -594,6 +597,7 @@ func run() error {
 		}
 		server.SetAskPromptLearningActive(true)
 		server.SetReadingSpeechActive(true)
+		server.SetPendingDeletionsActive(true)
 		if options.Jobs != nil {
 			options.Jobs.Activate(ctx)
 		}

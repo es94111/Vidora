@@ -529,6 +529,57 @@ func (s *S3Storage) DownloadTo(key, destination string) error {
 	return target.Close()
 }
 
+// List enumerates every object under prefix with ListObjectsV2, following
+// continuation tokens until the listing is complete. A token that fails
+// to advance aborts the listing instead of looping forever against a
+// broken endpoint.
+func (s *S3Storage) List(ctx context.Context, prefix string) ([]ListedObject, error) {
+	var objects []ListedObject
+	token := ""
+	for {
+		query := url.Values{
+			"list-type": {"2"},
+			"prefix":    {prefix},
+		}
+		if token != "" {
+			query.Set("continuation-token", token)
+		}
+		request, err := http.NewRequestWithContext(ctx, http.MethodGet,
+			s.bucketURL()+"?"+query.Encode(), nil)
+		if err != nil {
+			return nil, err
+		}
+		response, err := s.do(request)
+		if err != nil {
+			return nil, err
+		}
+		var document struct {
+			XMLName               xml.Name `xml:"ListBucketResult"`
+			IsTruncated           bool     `xml:"IsTruncated"`
+			NextContinuationToken string   `xml:"NextContinuationToken"`
+			Contents              []struct {
+				Key          string    `xml:"Key"`
+				LastModified time.Time `xml:"LastModified"`
+			} `xml:"Contents"`
+		}
+		decodeErr := xml.NewDecoder(io.LimitReader(response.Body, 32<<20)).Decode(&document)
+		response.Body.Close()
+		if decodeErr != nil {
+			return nil, fmt.Errorf("S3 列出物件失敗：%w", decodeErr)
+		}
+		for _, entry := range document.Contents {
+			objects = append(objects, ListedObject{Key: entry.Key, Modified: entry.LastModified})
+		}
+		if !document.IsTruncated {
+			return objects, nil
+		}
+		if document.NextContinuationToken == "" || document.NextContinuationToken == token {
+			return nil, errors.New("S3 列出物件失敗：分頁標記未前進")
+		}
+		token = document.NextContinuationToken
+	}
+}
+
 // Delete removes the object; a missing object is not an error.
 func (s *S3Storage) Delete(key string) error {
 	request, err := http.NewRequest(http.MethodDelete, s.objectURL(key), nil)

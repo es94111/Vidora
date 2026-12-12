@@ -163,6 +163,10 @@ func newStubGoogle(t *testing.T) *stubGoogle {
 			return
 		}
 		switch r.Method {
+		case http.MethodDelete:
+			delete(stub.fileParents, fileID)
+			stub.deleteCalls++
+			w.WriteHeader(http.StatusNoContent)
 		case http.MethodGet:
 			_ = json.NewEncoder(w).Encode(map[string][]string{"parents": stub.fileParents[fileID]})
 		case http.MethodPatch:
@@ -1206,5 +1210,39 @@ func TestFinishSyncAfterReconnectRecordsAbortNotFailure(t *testing.T) {
 	}
 	if !status.Connected {
 		t.Fatalf("status = %+v, want the reconnect kept", status)
+	}
+}
+
+// TestDeleteFilePropagatesExplicitDeletion covers the one deletion the
+// append-only backup allows: removing a backup copy because the user
+// deleted the video. A file already gone is success so outbox retries
+// stay idempotent.
+func TestDeleteFilePropagatesExplicitDeletion(t *testing.T) {
+	stub := newStubGoogle(t)
+	service, _ := testService(t, stub)
+	ctx := context.Background()
+	if _, err := service.ConnectSeeded(ctx); err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	stub.mu.Lock()
+	stub.fileParents["file-backup"] = []string{"folder-1"}
+	stub.mu.Unlock()
+
+	if err := service.DeleteFile(ctx, "file-backup"); err != nil {
+		t.Fatalf("delete backup file: %v", err)
+	}
+	stub.mu.Lock()
+	_, stillThere := stub.fileParents["file-backup"]
+	calls := stub.deleteCalls
+	stub.mu.Unlock()
+	if stillThere || calls != 1 {
+		t.Fatalf("file still present=%v delete calls=%d, want gone after 1 call", stillThere, calls)
+	}
+	// Retrying the same deletion (the outbox may replay it) is success.
+	if err := service.DeleteFile(ctx, "file-backup"); err != nil {
+		t.Fatalf("delete already-gone file: %v", err)
+	}
+	if err := service.DeleteFile(ctx, ""); err == nil {
+		t.Fatal("empty file id must be rejected")
 	}
 }
