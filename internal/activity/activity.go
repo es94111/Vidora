@@ -188,7 +188,7 @@ func sourceSQL(answerLimit int) string {
 	parts := []string{
 		selectSQL("video_watch_activity w", watch),
 		selectSQL("user_login_activity l", login),
-		selectSQL("ai_activity a LEFT JOIN videos v ON v.id = a.video_id "+
+		selectSQL("ai_activity a LEFT JOIN videos v ON v.id = a.video_id AND v.owner = a.owner "+
 			"LEFT JOIN ai_activity_questions q ON q.activity_id = a.id", ai),
 		selectSQL("user_activity_log u LEFT JOIN videos uv ON uv.id = u.video_id AND uv.owner = u.owner "+
 			"WHERE u.source = 'web'", operation("web")),

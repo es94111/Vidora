@@ -116,19 +116,34 @@ func (s *Store) InsertAPITokenCapped(ctx context.Context, row APIToken, limit in
 	return row, true, nil
 }
 
+// PairOutcome says what InsertOAuthTokenPair did.
+type PairOutcome int
+
+const (
+	// PairStored means the new pair was written (and the parent rotated).
+	PairStored PairOutcome = iota
+	// PairRevoked means the grant or the account was revoked: nothing written.
+	PairRevoked
+	// PairReplayed means the parent refresh token was already rotated: a
+	// second use of it, which the caller treats as theft.
+	PairReplayed
+)
+
 // InsertOAuthTokenPair stores a newly issued OAuth access and refresh token in
 // one write transaction, but only while the grant is still alive: the parent
 // refresh row (parentID, empty for a code exchange) must not be revoked, and
 // the account must not have been signed out everywhere at or after chainStart
-// (unix seconds: when the code was issued, or when the parent was). A revoke
-// that lands while a refresh is in flight therefore cannot be undone by the
-// new pair. ok=false means nothing was written.
-func (s *Store) InsertOAuthTokenPair(ctx context.Context, access, refresh APIToken, parentID string, chainStart int64) (bool, error) {
-	ok := false
+// (unix seconds: when the code was issued, or when the parent was). The parent
+// is rotated in the same transaction, so a revoke that lands mid-refresh cannot
+// be undone by the new pair, and a refresh that fails (dropped connection,
+// database error) leaves the parent usable instead of looking like a replay.
+func (s *Store) InsertOAuthTokenPair(ctx context.Context, access, refresh APIToken, parentID string, chainStart int64, now time.Time) (PairOutcome, error) {
+	outcome := PairRevoked
 	err := s.tx(ctx, func(tx *sql.Tx) error {
 		if parentID != "" {
-			var revokedAt string
-			err := tx.QueryRowContext(ctx, "SELECT revoked_at FROM api_tokens WHERE id = ?", parentID).Scan(&revokedAt)
+			var revokedAt, rotatedAt string
+			err := tx.QueryRowContext(ctx, "SELECT revoked_at, rotated_at FROM api_tokens WHERE id = ?",
+				parentID).Scan(&revokedAt, &rotatedAt)
 			if errors.Is(err, sql.ErrNoRows) {
 				return nil
 			}
@@ -136,6 +151,10 @@ func (s *Store) InsertOAuthTokenPair(ctx context.Context, access, refresh APITok
 				return err
 			}
 			if revokedAt != "" {
+				return nil
+			}
+			if rotatedAt != "" {
+				outcome = PairReplayed
 				return nil
 			}
 		}
@@ -147,6 +166,21 @@ func (s *Store) InsertOAuthTokenPair(ctx context.Context, access, refresh APITok
 		}
 		if revokedBefore.Valid && chainStart <= revokedBefore.Int64 {
 			return nil
+		}
+		if parentID != "" {
+			stamp := FormatTimestamp(now)
+			result, err := tx.ExecContext(ctx,
+				"UPDATE api_tokens SET rotated_at = ? WHERE id = ? AND kind = ? AND rotated_at = '' AND revoked_at = '' "+
+					"AND expires_at > ?", stamp, parentID, APITokenKindRefresh, stamp)
+			if err != nil {
+				return err
+			}
+			if affected, err := result.RowsAffected(); err != nil {
+				return err
+			} else if affected != 1 {
+				outcome = PairRevoked
+				return nil
+			}
 		}
 		for _, row := range []APIToken{access, refresh} {
 			if strings.TrimSpace(row.TokenHash) == "" || strings.TrimSpace(row.Owner) == "" || row.ExpiresAt == "" {
@@ -167,10 +201,26 @@ func (s *Store) InsertOAuthTokenPair(ctx context.Context, access, refresh APITok
 				return err
 			}
 		}
-		ok = true
+		outcome = PairStored
 		return nil
 	})
-	return ok, err
+	if err != nil {
+		return PairRevoked, err
+	}
+	return outcome, nil
+}
+
+// TouchOAuthFamily records a use of an OAuth grant on its live refresh row,
+// which outlives the hourly access tokens, so the grant list can show when the
+// tool last used it.
+func (s *Store) TouchOAuthFamily(ctx context.Context, family string, at time.Time) error {
+	if strings.TrimSpace(family) == "" {
+		return nil
+	}
+	_, err := s.db.ExecContext(ctx,
+		"UPDATE api_tokens SET last_used_at = ? WHERE family_id = ? AND kind = ? AND revoked_at = '' AND rotated_at = ''",
+		FormatTimestamp(at), family, APITokenKindRefresh)
+	return err
 }
 
 // APITokenByHash looks a credential up by its digest. found=false covers an

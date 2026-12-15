@@ -209,28 +209,34 @@ func TestRefreshCannotOutliveRevokeDuringRotation(t *testing.T) {
 	if err != nil || !found {
 		t.Fatalf("refresh row: %v %v", found, err)
 	}
-	// The refresh was consumed, then the grant was revoked before the new pair
-	// was stored: the store must refuse the pair.
-	if _, err := server.store.ConsumeRefreshToken(ctx, row.ID, time.Now()); err != nil {
-		t.Fatalf("consume: %v", err)
-	}
-	if _, err := server.store.RevokeOAuthGrants(ctx, apiTestUser, row.ClientID); err != nil {
-		t.Fatalf("revoke: %v", err)
-	}
 	expires := time.Now().Add(time.Hour).UTC().Format("2006-01-02T15:04:05.000000+00:00")
 	pair := func(kind, hash string) store.APIToken {
 		return store.APIToken{Owner: apiTestUser, Kind: kind, TokenHash: hash, ClientID: row.ClientID,
 			FamilyID: row.FamilyID, ExpiresAt: expires}
 	}
-	stored, err := server.store.InsertOAuthTokenPair(ctx, pair(store.APITokenKindAccess, "a1"),
-		pair(store.APITokenKindRefresh, "r1"), row.ID, time.Now().Unix())
-	if err != nil || stored {
-		t.Fatalf("pair after revoke stored = %v (%v)", stored, err)
+	// A cancelled request rolls back: the parent stays usable, not "replayed".
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := server.store.InsertOAuthTokenPair(cancelled, pair(store.APITokenKindAccess, "c1"),
+		pair(store.APITokenKindRefresh, "c2"), row.ID, time.Now().Unix(), time.Now()); err == nil {
+		t.Fatal("a cancelled context must fail the transaction")
+	}
+	if again, _, _ := server.store.APITokenByHash(ctx, row.TokenHash); again.RotatedAt != "" {
+		t.Fatal("a failed refresh must leave the parent unrotated")
+	}
+	// The grant is revoked while a refresh is in flight: the pair is refused.
+	if _, err := server.store.RevokeOAuthGrants(ctx, apiTestUser, row.ClientID); err != nil {
+		t.Fatalf("revoke: %v", err)
+	}
+	outcome, err := server.store.InsertOAuthTokenPair(ctx, pair(store.APITokenKindAccess, "a1"),
+		pair(store.APITokenKindRefresh, "r1"), row.ID, time.Now().Unix(), time.Now())
+	if err != nil || outcome != store.PairRevoked {
+		t.Fatalf("pair after revoke outcome = %v (%v)", outcome, err)
 	}
 	var count int
-	_ = server.store.DB().QueryRowContext(ctx, "SELECT COUNT(*) FROM api_tokens WHERE token_hash IN ('a1', 'r1')").Scan(&count)
+	_ = server.store.DB().QueryRowContext(ctx, "SELECT COUNT(*) FROM api_tokens WHERE token_hash IN ('a1', 'r1', 'c1', 'c2')").Scan(&count)
 	if count != 0 {
-		t.Fatalf("rows written after revoke = %d", count)
+		t.Fatalf("rows written = %d", count)
 	}
 }
 
@@ -315,5 +321,62 @@ func TestActivityCSVCutsLongAnswers(t *testing.T) {
 	}
 	if !strings.Contains(string(body), strings.Repeat("答", 1000)) || strings.Contains(string(body), strings.Repeat("答", 1001)) {
 		t.Fatal("the CSV must carry exactly the first 1000 characters of the answer")
+	}
+}
+
+func TestJunkRefreshTokensDoNotSpendGrantBudget(t *testing.T) {
+	server, manager, _ := apiTestServer(t)
+	cookie := signedIn(t, manager, apiTestUser)
+	clientID, tokens := oauthTokensFor(t, server, cookie)
+	server.apiAccess.oauth = apitoken.NewLimiter(1, time.Minute, 64, nil)
+	for i := 0; i < 3; i++ {
+		got := tokenRequest(t, server, url.Values{"grant_type": {"refresh_token"}, "client_id": {clientID},
+			"refresh_token": {"vdr_junk_" + strings.Repeat("x", i+10)}})
+		if got.Code != http.StatusBadRequest {
+			t.Fatalf("junk refresh %d status = %d", i, got.Code)
+		}
+	}
+	got := tokenRequest(t, server, url.Values{"grant_type": {"refresh_token"}, "client_id": {clientID},
+		"refresh_token": {tokens["refresh_token"].(string)}})
+	if got.Code != http.StatusOK {
+		t.Fatalf("real refresh after junk status = %d, body = %s", got.Code, got.Body)
+	}
+}
+
+func TestOAuthGrantShowsLastUse(t *testing.T) {
+	server, manager, _ := apiTestServer(t)
+	ctx := context.Background()
+	cookie := signedIn(t, manager, apiTestUser)
+	_, tokens := oauthTokensFor(t, server, cookie)
+	if got := apiCall(t, server, http.MethodGet, "/api/v1/videos", bearer(tokens["access_token"].(string)), nil, ""); got.Code != http.StatusOK {
+		t.Fatalf("access call status = %d, body = %s", got.Code, got.Body)
+	}
+	grants, err := server.store.ListOAuthGrants(ctx, apiTestUser, time.Now())
+	if err != nil || len(grants) != 1 || grants[0].LastUsedAt == "" {
+		t.Fatalf("grant last use missing: %v (%v)", grants, err)
+	}
+}
+
+func TestAIActivityDoesNotShowAnotherOwnersLiveTitle(t *testing.T) {
+	server, manager, _ := apiTestServer(t)
+	ctx := context.Background()
+	cookie := signedIn(t, manager, apiTestUser)
+	theirs, err := server.store.CreateVideo(ctx, "別人的即時標題", nil, nil, adminTestStaff, "")
+	if err != nil {
+		t.Fatalf("create video: %v", err)
+	}
+	ask := server.store.BeginAskActivity(ctx, apiTestUser, theirs["id"].(string), "問題？", 0, "req-other", "")
+	ask.Finish(ctx, "error")
+	// The owner renames it later: the asker keeps the title they saw, not the new one.
+	if _, err := server.store.DB().ExecContext(ctx, "UPDATE videos SET title = ? WHERE id = ?",
+		"改名後的私人標題", theirs["id"]); err != nil {
+		t.Fatalf("rename: %v", err)
+	}
+	own := apiCall(t, server, http.MethodGet, "/api/user/activity?type=ai", nil, cookie, "")
+	if own.Code != http.StatusOK {
+		t.Fatalf("own activity status = %d, body = %s", own.Code, own.Body)
+	}
+	if strings.Contains(own.Body.String(), "改名後的私人標題") {
+		t.Fatalf("AI activity leaks another owner's live title: %s", own.Body)
 	}
 }

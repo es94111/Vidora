@@ -236,6 +236,11 @@ func (s *Server) authenticateBearer(w http.ResponseWriter, r *http.Request, scop
 		if err := s.store.TouchAPIToken(r.Context(), row.ID, now); err != nil {
 			s.logger.Warn("無法更新 API 權杖使用時間", "error", err)
 		}
+		if row.Kind == store.APITokenKindAccess {
+			if err := s.store.TouchOAuthFamily(r.Context(), row.FamilyID, now); err != nil {
+				s.logger.Warn("無法更新 OAuth 授權使用時間", "error", err)
+			}
+		}
 	}
 	return &apiPrincipal{
 		Email:     row.Owner,

@@ -782,17 +782,6 @@ func (s *Server) oauthToken(w http.ResponseWriter, r *http.Request) {
 		oauthError(w, http.StatusUnauthorized, "invalid_client", "client_id 無效。")
 		return
 	}
-	// The tight budget is per address, client and grant, so many users of one
-	// hosted client do not share it.
-	grantKey := "code"
-	if refresh := values.Get("refresh_token"); refresh != "" {
-		grantKey = apitoken.Hash(refresh)[:16]
-	}
-	if retry := s.apiAccess.oauth.Allow("token:" + loginIP + ":" + clientID + ":" + grantKey); retry > 0 {
-		w.Header().Set("Retry-After", itoa(retry))
-		oauthError(w, http.StatusTooManyRequests, "slow_down", "請求太頻繁，請稍後再試。")
-		return
-	}
 	switch values.Get("grant_type") {
 	case "authorization_code":
 		s.oauthExchangeCode(w, r, values, clientID)
@@ -922,13 +911,22 @@ func (s *Server) issueOAuthTokens(w http.ResponseWriter, r *http.Request, email,
 	refreshRow.TokenHash = apitoken.Hash(refresh)
 	refreshRow.TokenHint = apitoken.Hint(refresh)
 	refreshRow.ExpiresAt = store.FormatTimestamp(familyExpires)
-	stored, err := s.store.InsertOAuthTokenPair(r.Context(), accessRow, refreshRow, parentID, chainStart)
+	if parentID != "" {
+		refreshRow.LastUsedAt = store.FormatTimestamp(now)
+	}
+	outcome, err := s.store.InsertOAuthTokenPair(r.Context(), accessRow, refreshRow, parentID, chainStart, now)
 	if err != nil {
 		s.logger.Error("簽發 OAuth 權杖失敗", "error", err)
 		s.writeError(w, http.StatusInternalServerError, MessageInternal)
 		return
 	}
-	if !stored {
+	switch outcome {
+	case store.PairReplayed:
+		_ = s.store.RevokeAPITokenFamily(r.Context(), familyID)
+		s.auditAPI(r.Context(), email, "oauth.refresh_replay", clientID, "family="+familyID)
+		oauthError(w, http.StatusBadRequest, "invalid_grant", "更新權杖已使用過，這項授權已全部撤銷。")
+		return
+	case store.PairRevoked:
 		oauthError(w, http.StatusBadRequest, "invalid_grant", "這項授權已撤銷。")
 		return
 	}
@@ -998,17 +996,16 @@ func (s *Server) oauthRefresh(w http.ResponseWriter, r *http.Request, values url
 		oauthError(w, http.StatusBadRequest, "invalid_target", "resource 與授權時不同。")
 		return
 	}
-	won, err := s.store.ConsumeRefreshToken(r.Context(), row.ID, now)
-	if err != nil {
-		s.writeError(w, http.StatusInternalServerError, MessageInternal)
+	// The tight budget is per grant, charged only for a real refresh token, so
+	// made-up tokens cannot fill the limiter and many users of one hosted
+	// client do not share it. tokenIP still caps each address.
+	if retry := s.apiAccess.oauth.Allow("token:family:" + row.FamilyID); retry > 0 {
+		w.Header().Set("Retry-After", itoa(retry))
+		oauthError(w, http.StatusTooManyRequests, "slow_down", "請求太頻繁，請稍後再試。")
 		return
 	}
-	if !won {
-		_ = s.store.RevokeAPITokenFamily(r.Context(), row.FamilyID)
-		s.auditAPI(r.Context(), row.Owner, "oauth.refresh_replay", row.ClientID, "family="+row.FamilyID)
-		oauthError(w, http.StatusBadRequest, "invalid_grant", "更新權杖已使用過，這項授權已全部撤銷。")
-		return
-	}
+	// The refresh row is rotated inside issueOAuthTokens' transaction, so a
+	// failure from here on leaves it usable for a retry.
 	granted, ok := s.grantableScopes(w, r, row.Owner, scopes)
 	if !ok {
 		_ = s.store.RevokeAPITokenFamily(r.Context(), row.FamilyID)
@@ -1028,7 +1025,9 @@ func (s *Server) oauthRevoke(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, loginIP, _, _ := RequestInfo(r)
-	if retry := s.apiAccess.oauth.Allow("revoke:" + loginIP); retry > 0 {
+	// Revocation must keep working for hosted clients that revoke for many
+	// users from shared addresses, so it gets the loose per-address cap.
+	if retry := s.apiAccess.tokenIP.Allow("revoke:" + loginIP); retry > 0 {
 		w.Header().Set("Retry-After", itoa(retry))
 		oauthError(w, http.StatusTooManyRequests, "slow_down", "請求太頻繁，請稍後再試。")
 		return
