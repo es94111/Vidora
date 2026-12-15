@@ -118,8 +118,9 @@ func selectSQL(source string, expressions map[string]string) string {
 }
 
 // sourceSQL renders activity._source: watch rows, login rows and Ask AI rows
-// projected into one shape.
-func sourceSQL() string {
+// projected into one shape. answerLimit > 0 cuts stored Ask AI answers to that
+// many characters (the CSV export), so a large export stays bounded in memory.
+func sourceSQL(answerLimit int) string {
 	watch := map[string]string{}
 	for _, field := range append(append([]string{}, commonFields...), detailFields["watch"]...) {
 		switch field {
@@ -162,6 +163,9 @@ func sourceSQL() string {
 	ai["question"] = "q.question"
 	ai["snapshot_time_ms"] = "q.snapshot_time_ms"
 	ai["answer"] = "q.answer"
+	if answerLimit > 0 {
+		ai["answer"] = "SUBSTR(q.answer, 1, " + strconv.Itoa(answerLimit) + ")"
+	}
 	ai["total_tokens"] = "CASE WHEN a.input_tokens IS NOT NULL AND a.output_tokens IS NOT NULL " +
 		"THEN a.input_tokens + a.output_tokens END"
 
@@ -186,15 +190,21 @@ func sourceSQL() string {
 		selectSQL("user_login_activity l", login),
 		selectSQL("ai_activity a LEFT JOIN videos v ON v.id = a.video_id "+
 			"LEFT JOIN ai_activity_questions q ON q.activity_id = a.id", ai),
-		selectSQL("user_activity_log u LEFT JOIN videos uv ON uv.id = u.video_id "+
+		selectSQL("user_activity_log u LEFT JOIN videos uv ON uv.id = u.video_id AND uv.owner = u.owner "+
 			"WHERE u.source = 'web'", operation("web")),
-		selectSQL("user_activity_log u LEFT JOIN videos uv ON uv.id = u.video_id "+
+		selectSQL("user_activity_log u LEFT JOIN videos uv ON uv.id = u.video_id AND uv.owner = u.owner "+
 			"WHERE u.source <> 'web'", operation("api")),
 	}
 	return "(" + strings.Join(parts, " UNION ALL ") + ") activity"
 }
 
-var source = sourceSQL()
+var source = sourceSQL(0)
+
+// csvAnswerLimit is how much of each Ask AI answer the CSV export carries; the
+// full answer stays readable in the console. 10000 rows stay near 30 MB.
+const csvAnswerLimit = 1000
+
+var exportSource = sourceSQL(csvAnswerLimit)
 
 // filters builds the WHERE clauses and arguments activity._filters produces.
 func (s *Service) filters(query map[string]string) ([]string, []any, error) {
@@ -294,6 +304,10 @@ func page(query map[string]string, maximum int) (int, int, error) {
 
 // ListRecords is activity.list_records.
 func (s *Service) ListRecords(ctx context.Context, actor string, query map[string]string, maximum int) (map[string]any, error) {
+	return s.listRecords(ctx, actor, query, maximum, source)
+}
+
+func (s *Service) listRecords(ctx context.Context, actor string, query map[string]string, maximum int, source string) (map[string]any, error) {
 	if err := s.requireFullAdmin(ctx, actor); err != nil {
 		return nil, err
 	}
@@ -413,7 +427,7 @@ func (s *Service) ExportCSV(ctx context.Context, actor string, query map[string]
 	}
 	copied["limit"] = "10000"
 	copied["offset"] = "0"
-	result, err := s.ListRecords(ctx, actor, copied, 10000)
+	result, err := s.listRecords(ctx, actor, copied, 10000, exportSource)
 	if err != nil {
 		return nil, 0, err
 	}

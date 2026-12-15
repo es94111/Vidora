@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/es94111/vidora/internal/apitoken"
+	"github.com/es94111/vidora/internal/store"
 )
 
 func ensureAdminUser(t *testing.T, server *Server, email string) {
@@ -178,5 +179,141 @@ func TestBadTokensFromSharedAddressDoNotLockOutValidKeys(t *testing.T) {
 	}
 	if got := apiCall(t, server, http.MethodGet, "/api/v1/me", bearer(secret), nil, ""); got.Code != http.StatusOK {
 		t.Fatalf("valid key from the same address status = %d", got.Code)
+	}
+}
+
+func TestUserActivityHidesOtherOwnersVideoTitles(t *testing.T) {
+	server, manager, _ := apiTestServer(t)
+	ctx := context.Background()
+	cookie := signedIn(t, manager, apiTestUser)
+	secret, _ := createPAT(t, server, cookie, `{"name":"agent"}`)
+	theirs, _ := server.store.CreateVideo(ctx, "別人的秘密標題", nil, nil, adminTestStaff, "")
+	if got := apiCall(t, server, http.MethodGet, "/api/v1/videos/"+theirs["id"].(string), bearer(secret), nil, ""); got.Code != http.StatusNotFound {
+		t.Fatalf("other owner's video status = %d", got.Code)
+	}
+	own := apiCall(t, server, http.MethodGet, "/api/user/activity?type=api", nil, cookie, "")
+	if own.Code != http.StatusOK {
+		t.Fatalf("own activity status = %d, body = %s", own.Code, own.Body)
+	}
+	if strings.Contains(own.Body.String(), "別人的秘密標題") {
+		t.Fatalf("own activity leaks another owner's title: %s", own.Body)
+	}
+}
+
+func TestRefreshCannotOutliveRevokeDuringRotation(t *testing.T) {
+	server, manager, _ := apiTestServer(t)
+	ctx := context.Background()
+	cookie := signedIn(t, manager, apiTestUser)
+	_, tokens := oauthTokensFor(t, server, cookie)
+	row, found, err := server.store.APITokenByHash(ctx, apitoken.Hash(tokens["refresh_token"].(string)))
+	if err != nil || !found {
+		t.Fatalf("refresh row: %v %v", found, err)
+	}
+	// The refresh was consumed, then the grant was revoked before the new pair
+	// was stored: the store must refuse the pair.
+	if _, err := server.store.ConsumeRefreshToken(ctx, row.ID, time.Now()); err != nil {
+		t.Fatalf("consume: %v", err)
+	}
+	if _, err := server.store.RevokeOAuthGrants(ctx, apiTestUser, row.ClientID); err != nil {
+		t.Fatalf("revoke: %v", err)
+	}
+	expires := time.Now().Add(time.Hour).UTC().Format("2006-01-02T15:04:05.000000+00:00")
+	pair := func(kind, hash string) store.APIToken {
+		return store.APIToken{Owner: apiTestUser, Kind: kind, TokenHash: hash, ClientID: row.ClientID,
+			FamilyID: row.FamilyID, ExpiresAt: expires}
+	}
+	stored, err := server.store.InsertOAuthTokenPair(ctx, pair(store.APITokenKindAccess, "a1"),
+		pair(store.APITokenKindRefresh, "r1"), row.ID, time.Now().Unix())
+	if err != nil || stored {
+		t.Fatalf("pair after revoke stored = %v (%v)", stored, err)
+	}
+	var count int
+	_ = server.store.DB().QueryRowContext(ctx, "SELECT COUNT(*) FROM api_tokens WHERE token_hash IN ('a1', 'r1')").Scan(&count)
+	if count != 0 {
+		t.Fatalf("rows written after revoke = %d", count)
+	}
+}
+
+func TestScopeDeniedCallsCountAgainstKeyBudget(t *testing.T) {
+	server, manager, _ := apiTestServer(t)
+	cookie := signedIn(t, manager, apiTestUser)
+	secret, _ := createPAT(t, server, cookie, `{"name":"agent"}`)
+	server.apiAccess.perToken = apitoken.NewLimiter(2, time.Minute, 64, nil)
+	for i := 0; i < 2; i++ {
+		if got := apiCall(t, server, http.MethodGet, "/api/v1/admin/overview", bearer(secret), nil, ""); got.Code != http.StatusForbidden {
+			t.Fatalf("denied call %d status = %d", i, got.Code)
+		}
+	}
+	if got := apiCall(t, server, http.MethodGet, "/api/v1/admin/overview", bearer(secret), nil, ""); got.Code != http.StatusTooManyRequests {
+		t.Fatalf("denied call over budget status = %d", got.Code)
+	}
+}
+
+func TestOAuthTokenBudgetIsPerGrantNotPerAddress(t *testing.T) {
+	server, manager, _ := apiTestServer(t)
+	// Budget 2 per key: the old per-address key would refuse the 3rd token call.
+	server.apiAccess.oauth = apitoken.NewLimiter(2, time.Minute, 64, nil)
+	redirect := "https://client.example/callback"
+	clientID := registerClient(t, server, redirect)
+	verifier, challenge := pkcePair()
+	refreshTokens := []string{}
+	// Two users of one hosted client behind one address.
+	for _, email := range []string{apiTestUser, adminTestStaff} {
+		location := authorize(t, server, signedIn(t, manager, email), url.Values{
+			"response_type": {"code"}, "client_id": {clientID}, "redirect_uri": {redirect},
+			"code_challenge": {challenge}, "code_challenge_method": {"S256"}, "scope": {"vidora.read"},
+		}, "approve")
+		issued := tokenRequest(t, server, url.Values{"grant_type": {"authorization_code"}, "client_id": {clientID},
+			"code": {location.Query().Get("code")}, "redirect_uri": {redirect}, "code_verifier": {verifier}})
+		if issued.Code != http.StatusOK {
+			t.Fatalf("exchange status = %d, body = %s", issued.Code, issued.Body)
+		}
+		refreshTokens = append(refreshTokens, decodeObject(t, issued)["refresh_token"].(string))
+	}
+	for _, refresh := range refreshTokens {
+		got := tokenRequest(t, server, url.Values{"grant_type": {"refresh_token"}, "client_id": {clientID},
+			"refresh_token": {refresh}})
+		if got.Code != http.StatusOK {
+			t.Fatalf("refresh status = %d, body = %s", got.Code, got.Body)
+		}
+	}
+}
+
+func TestOAuthGrantListShowsApprovalTime(t *testing.T) {
+	server, manager, _ := apiTestServer(t)
+	ctx := context.Background()
+	cookie := signedIn(t, manager, apiTestUser)
+	clientID, tokens := oauthTokensFor(t, server, cookie)
+	before, _ := server.store.ListOAuthGrants(ctx, apiTestUser, time.Now())
+	if len(before) != 1 {
+		t.Fatalf("grants = %v", before)
+	}
+	time.Sleep(10 * time.Millisecond)
+	if got := tokenRequest(t, server, url.Values{"grant_type": {"refresh_token"}, "client_id": {clientID},
+		"refresh_token": {tokens["refresh_token"].(string)}}); got.Code != http.StatusOK {
+		t.Fatalf("refresh status = %d", got.Code)
+	}
+	after, _ := server.store.ListOAuthGrants(ctx, apiTestUser, time.Now())
+	if len(after) != 1 || after[0].CreatedAt != before[0].CreatedAt {
+		t.Fatalf("approval time moved on refresh: before %v after %v", before, after)
+	}
+}
+
+func TestActivityCSVCutsLongAnswers(t *testing.T) {
+	server, _, _ := apiTestServer(t)
+	ctx := context.Background()
+	video, err := server.store.CreateVideo(ctx, "長回答", nil, nil, apiTestUser, "")
+	if err != nil {
+		t.Fatalf("create video: %v", err)
+	}
+	ask := server.store.BeginAskActivity(ctx, apiTestUser, video["id"].(string), "問題？", 0, "req-long", "")
+	ask.Answer = strings.Repeat("答", 5000)
+	ask.Finish(ctx, "success")
+	body, _, err := server.activity.ExportCSV(ctx, adminTestStaff, map[string]string{"type": "ai"})
+	if err != nil {
+		t.Fatalf("export: %v", err)
+	}
+	if !strings.Contains(string(body), strings.Repeat("答", 1000)) || strings.Contains(string(body), strings.Repeat("答", 1001)) {
+		t.Fatal("the CSV must carry exactly the first 1000 characters of the answer")
 	}
 }

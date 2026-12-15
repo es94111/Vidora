@@ -80,6 +80,10 @@ type apiAccess struct {
 	perToken *apitoken.Limiter
 	failures *apitoken.Limiter
 	oauth    *apitoken.Limiter
+	// tokenIP is a loose per-address cap on /oauth/token. Hosted AI clients
+	// refresh for many users from a few shared addresses, so the tight budget
+	// (oauth) is keyed by client and grant instead.
+	tokenIP  *apitoken.Limiter
 	register *apitoken.Limiter
 	now      func() time.Time
 }
@@ -89,7 +93,8 @@ func newAPIAccess() *apiAccess {
 		perToken: apitoken.NewLimiter(apitoken.RequestsPerMinute, time.Minute, apiLimiterCapacity, nil),
 		failures: apitoken.NewLimiter(apiFailureLimit, time.Minute, apiFailureLimiterEntries, nil),
 		oauth:    apitoken.NewLimiter(30, time.Minute, apiLimiterCapacity, nil),
-		register: apitoken.NewLimiter(10, time.Hour, apiLimiterCapacity, nil),
+		tokenIP:  apitoken.NewLimiter(600, time.Minute, apiLimiterCapacity, nil),
+		register: apitoken.NewLimiter(60, time.Hour, apiLimiterCapacity, nil),
 		now:      time.Now,
 	}
 }
@@ -211,17 +216,19 @@ func (s *Server) authenticateBearer(w http.ResponseWriter, r *http.Request, scop
 	} else if revoked {
 		return reject()
 	}
+	// Charge the per-key budget before the guest and scope checks, so a valid
+	// key cannot hammer endpoints it may not use without being limited.
+	if retry := s.apiAccess.perToken.Allow("token:" + row.ID); retry > 0 {
+		w.Header().Set("Cache-Control", "no-store")
+		writeThrottled(w, messageAPIThrottled, retry)
+		return nil
+	}
 	if account.Role(r.Context(), s.store, row.Owner) == account.RoleGuest {
 		writeBearerError(w, r, http.StatusForbidden, "insufficient_scope", messageAPIGuest, "", mcp)
 		return nil
 	}
 	if scope != "" && !apitoken.HasScope(row.Scopes, scope) {
 		writeBearerError(w, r, http.StatusForbidden, "insufficient_scope", messageAPIScope, scope, mcp)
-		return nil
-	}
-	if retry := s.apiAccess.perToken.Allow("token:" + row.ID); retry > 0 {
-		w.Header().Set("Cache-Control", "no-store")
-		writeThrottled(w, messageAPIThrottled, retry)
 		return nil
 	}
 	w.Header().Set("X-RateLimit-Limit", strconv.Itoa(apitoken.RequestsPerMinute))

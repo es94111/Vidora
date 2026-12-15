@@ -116,6 +116,63 @@ func (s *Store) InsertAPITokenCapped(ctx context.Context, row APIToken, limit in
 	return row, true, nil
 }
 
+// InsertOAuthTokenPair stores a newly issued OAuth access and refresh token in
+// one write transaction, but only while the grant is still alive: the parent
+// refresh row (parentID, empty for a code exchange) must not be revoked, and
+// the account must not have been signed out everywhere at or after chainStart
+// (unix seconds: when the code was issued, or when the parent was). A revoke
+// that lands while a refresh is in flight therefore cannot be undone by the
+// new pair. ok=false means nothing was written.
+func (s *Store) InsertOAuthTokenPair(ctx context.Context, access, refresh APIToken, parentID string, chainStart int64) (bool, error) {
+	ok := false
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		if parentID != "" {
+			var revokedAt string
+			err := tx.QueryRowContext(ctx, "SELECT revoked_at FROM api_tokens WHERE id = ?", parentID).Scan(&revokedAt)
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			if revokedAt != "" {
+				return nil
+			}
+		}
+		var revokedBefore sql.NullInt64
+		err := tx.QueryRowContext(ctx, "SELECT revoked_before FROM revoked_accounts WHERE email = ?",
+			strings.ToLower(strings.TrimSpace(access.Owner))).Scan(&revokedBefore)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if revokedBefore.Valid && chainStart <= revokedBefore.Int64 {
+			return nil
+		}
+		for _, row := range []APIToken{access, refresh} {
+			if strings.TrimSpace(row.TokenHash) == "" || strings.TrimSpace(row.Owner) == "" || row.ExpiresAt == "" {
+				return validationf("API 權杖資料不完整。")
+			}
+			if row.ID == "" {
+				row.ID = newUUID()
+			}
+			if row.CreatedAt == "" {
+				row.CreatedAt = s.timestamp()
+			}
+			row.Owner = strings.ToLower(strings.TrimSpace(row.Owner))
+			if _, err := tx.ExecContext(ctx,
+				"INSERT INTO api_tokens ("+apiTokenColumns+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+				row.ID, row.Owner, row.Kind, row.Name, row.TokenHash, row.TokenHint, row.Scopes, row.ClientID,
+				row.FamilyID, row.Resource, row.CreatedAt, row.ExpiresAt, row.FamilyExpiresAt, row.LastUsedAt,
+				row.RotatedAt, row.RevokedAt); err != nil {
+				return err
+			}
+		}
+		ok = true
+		return nil
+	})
+	return ok, err
+}
+
 // APITokenByHash looks a credential up by its digest. found=false covers an
 // unknown digest; revocation and expiry are the caller's to judge.
 func (s *Store) APITokenByHash(ctx context.Context, hash string) (APIToken, bool, error) {
@@ -246,11 +303,16 @@ type OAuthGrant struct {
 }
 
 // ListOAuthGrants lists, per client, the owner's live refresh-token grants.
+// created_at is when the user approved the grant (the family's first row) and
+// last_used_at the latest use of any of its tokens, not the last rotation.
 func (s *Store) ListOAuthGrants(ctx context.Context, owner string, now time.Time) ([]OAuthGrant, error) {
 	grants := []OAuthGrant{}
 	byClient := map[string]int{}
 	err := s.query(ctx,
-		"SELECT t.client_id, COALESCE(c.client_name, ''), t.scopes, t.created_at, t.last_used_at, t.family_expires_at "+
+		"SELECT t.client_id, COALESCE(c.client_name, ''), t.scopes, "+
+			"COALESCE((SELECT MIN(f.created_at) FROM api_tokens f WHERE f.family_id = t.family_id AND f.family_id <> ''), t.created_at), "+
+			"COALESCE((SELECT MAX(f.last_used_at) FROM api_tokens f WHERE f.family_id = t.family_id AND f.family_id <> ''), t.last_used_at), "+
+			"t.family_expires_at "+
 			"FROM api_tokens t LEFT JOIN oauth_clients c ON c.client_id = t.client_id "+
 			"WHERE t.owner = ? AND t.kind = ? AND t.revoked_at = '' AND t.rotated_at = '' AND t.expires_at > ? "+
 			"ORDER BY t.created_at DESC, t.id",

@@ -70,7 +70,13 @@ async function create(): Promise<void> {
     status.value = trimmed ? status.value : "請先為金鑰取個名字，例如使用的 AI 工具名稱。";
     return;
   }
-  const lifetime = Math.max(1, Math.min(Math.floor(days.value), maxDays.value));
+  // An empty or non-numeric box must not silently become a one-day key.
+  const requested = Number(days.value);
+  if (String(days.value).trim() === "" || !Number.isInteger(requested) || requested < 1) {
+    status.value = `有效天數請填 1 到 ${maxDays.value} 之間的整數。`;
+    return;
+  }
+  const lifetime = Math.min(requested, maxDays.value);
   const scopes: ApiScope[] = adminScope.value ? ["vidora.read", "vidora.admin"] : ["vidora.read"];
   if (adminScope.value) {
     const accepted = await confirmAction("這把金鑰擁有和你的管理員帳號一樣的權限，請只交給你信任的工具。", {
@@ -189,7 +195,7 @@ onBeforeUnmount(() => {
       <li v-if="state && !state.tokens.length" class="security-empty">還沒有任何 API 金鑰。</li>
       <li v-for="token in state?.tokens ?? []" :key="token.id" class="security-item">
         <div class="security-item-main">
-          <strong>{{ token.name }} <span class="security-badge">…{{ token.hint }}</span></strong>
+          <strong>{{ token.name }} <span class="security-badge">{{ token.hint }}</span></strong>
           <span>權限：{{ describeScopes(token.scopes) }}</span>
           <span>到期：{{ formatTime(token.expiresAt) }} · 最近使用：{{ token.lastUsedAt ? formatTime(token.lastUsedAt) : '尚未使用' }}</span>
         </div>

@@ -764,7 +764,7 @@ func (s *Server) oauthToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, loginIP, _, _ := RequestInfo(r)
-	if retry := s.apiAccess.oauth.Allow("token:" + loginIP); retry > 0 {
+	if retry := s.apiAccess.tokenIP.Allow("token:" + loginIP); retry > 0 {
 		w.Header().Set("Retry-After", itoa(retry))
 		oauthError(w, http.StatusTooManyRequests, "slow_down", "請求太頻繁，請稍後再試。")
 		return
@@ -780,6 +780,17 @@ func (s *Server) oauthToken(w http.ResponseWriter, r *http.Request) {
 	clientID := values.Get("client_id")
 	if _, _, found := s.loadClient(r, clientID); !found {
 		oauthError(w, http.StatusUnauthorized, "invalid_client", "client_id 無效。")
+		return
+	}
+	// The tight budget is per address, client and grant, so many users of one
+	// hosted client do not share it.
+	grantKey := "code"
+	if refresh := values.Get("refresh_token"); refresh != "" {
+		grantKey = apitoken.Hash(refresh)[:16]
+	}
+	if retry := s.apiAccess.oauth.Allow("token:" + loginIP + ":" + clientID + ":" + grantKey); retry > 0 {
+		w.Header().Set("Retry-After", itoa(retry))
+		oauthError(w, http.StatusTooManyRequests, "slow_down", "請求太頻繁，請稍後再試。")
 		return
 	}
 	switch values.Get("grant_type") {
@@ -843,7 +854,7 @@ func (s *Server) oauthExchangeCode(w http.ResponseWriter, r *http.Request, value
 	}
 	familyID := store.NewUUID()
 	familyExpires := now.Add(oauthFamilyLifetime(scopes))
-	s.issueOAuthTokens(w, r, request.Email, clientID, scopes, resource, familyID, familyExpires)
+	s.issueOAuthTokens(w, r, request.Email, clientID, scopes, resource, familyID, familyExpires, "", request.IssuedAt)
 }
 
 // oauthFamilyLifetime is how long a grant may be refreshed: 90 days for read,
@@ -879,8 +890,12 @@ func (s *Server) grantableScopes(w http.ResponseWriter, r *http.Request, email s
 	return granted, true
 }
 
+// issueOAuthTokens mints and stores a new access and refresh token. parentID is
+// the refresh row being rotated (empty for a code exchange) and chainStart is
+// when the grant step began (unix seconds); the store refuses the pair if the
+// grant or the account was revoked in the meantime.
 func (s *Server) issueOAuthTokens(w http.ResponseWriter, r *http.Request, email, clientID string, scopes []string,
-	resource, familyID string, familyExpires time.Time) {
+	resource, familyID string, familyExpires time.Time, parentID string, chainStart int64) {
 	now := s.apiAccess.now().UTC()
 	access, errA := apitoken.Mint(apitoken.PrefixAccess)
 	refresh, errB := apitoken.Mint(apitoken.PrefixRefresh)
@@ -907,15 +922,14 @@ func (s *Server) issueOAuthTokens(w http.ResponseWriter, r *http.Request, email,
 	refreshRow.TokenHash = apitoken.Hash(refresh)
 	refreshRow.TokenHint = apitoken.Hint(refresh)
 	refreshRow.ExpiresAt = store.FormatTimestamp(familyExpires)
-	if _, err := s.store.InsertAPIToken(r.Context(), accessRow); err != nil {
-		s.logger.Error("簽發 OAuth 存取權杖失敗", "error", err)
+	stored, err := s.store.InsertOAuthTokenPair(r.Context(), accessRow, refreshRow, parentID, chainStart)
+	if err != nil {
+		s.logger.Error("簽發 OAuth 權杖失敗", "error", err)
 		s.writeError(w, http.StatusInternalServerError, MessageInternal)
 		return
 	}
-	if _, err := s.store.InsertAPIToken(r.Context(), refreshRow); err != nil {
-		s.logger.Error("簽發 OAuth 更新權杖失敗", "error", err)
-		_ = s.store.RevokeAPITokenFamily(r.Context(), familyID)
-		s.writeError(w, http.StatusInternalServerError, MessageInternal)
+	if !stored {
+		oauthError(w, http.StatusBadRequest, "invalid_grant", "這項授權已撤銷。")
 		return
 	}
 	_ = s.store.PruneAPITokens(r.Context(), now)
@@ -1000,7 +1014,11 @@ func (s *Server) oauthRefresh(w http.ResponseWriter, r *http.Request, values url
 		_ = s.store.RevokeAPITokenFamily(r.Context(), row.FamilyID)
 		return
 	}
-	s.issueOAuthTokens(w, r, row.Owner, clientID, granted, row.Resource, row.FamilyID, familyExpires)
+	chainStart := int64(0)
+	if created, err := store.ParseTimestamp(row.CreatedAt); err == nil {
+		chainStart = created.Unix()
+	}
+	s.issueOAuthTokens(w, r, row.Owner, clientID, granted, row.Resource, row.FamilyID, familyExpires, row.ID, chainStart)
 }
 
 // oauthRevoke answers POST /oauth/revoke (RFC 7009). It always answers 200 so
