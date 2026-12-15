@@ -3,7 +3,7 @@ module github.com/es94111/vidora
 go 1.27
 
 require (
-	github.com/coder/websocket v1.8.15
+	github.com/coder/websocket v1.8.16
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/klauspost/compress v1.20.5
 	github.com/mutecomm/go-sqlcipher/v4 v4.4.2
