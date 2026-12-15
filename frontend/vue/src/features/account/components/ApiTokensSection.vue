@@ -8,7 +8,7 @@
  * - Admin scope is offered only to console staff, capped at maxAdminDays;
  *   the server enforces the same rules and stays the final authority.
  */
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { errorPresentation } from "../../../api/errors";
 import { useWorkspaceConfirm } from "../../workspace/confirmation";
 import {
@@ -39,6 +39,15 @@ const copied = ref(false);
 let generation = 0;
 
 const maxDays = computed(() => (adminScope.value ? state.value?.maxAdminDays ?? 30 : state.value?.maxDays ?? 365));
+// A guest account cannot use the API: the server refuses with 403, and the
+// section then shows that instead of a form that cannot work.
+const unavailable = ref(false);
+
+// Ticking admin lowers the maximum: bring the days box down with it.
+watch(maxDays, (limit) => {
+  if (Number.isInteger(Number(days.value)) && Number(days.value) > limit) days.value = limit;
+});
+
 const atLimit = computed(() => (state.value ? state.value.tokens.length >= state.value.limit : true));
 
 function describeScopes(scopes: string[]): string {
@@ -60,6 +69,8 @@ async function load(): Promise<void> {
     status.value = "";
   } catch (cause) {
     if (run !== generation) return;
+    const failure = cause as { kind?: string; status?: number };
+    unavailable.value = failure?.kind === "http" && failure.status === 403;
     status.value = errorPresentation(cause).message;
   }
 }
@@ -174,6 +185,8 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
+    <p v-if="unavailable" class="security-status" role="status">{{ status }}</p>
+    <template v-else>
     <form class="api-token-form" @submit.prevent="create">
       <label>
         <span>名稱</span>
@@ -215,5 +228,6 @@ onBeforeUnmount(() => {
         <button type="button" class="text-button" :disabled="busy" @click="revokeGrant(grant)">取消授權</button>
       </li>
     </ul>
+    </template>
   </section>
 </template>

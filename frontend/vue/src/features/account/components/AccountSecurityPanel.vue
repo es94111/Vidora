@@ -103,7 +103,7 @@ onBeforeUnmount(() => {
       <ApiTokensSection v-if="open" :api="props.apiTokens" :format-time="(value) => formatTime(value)" />
       <ActivityLogSection v-if="open" :api="props.activityLog" :format-time="(value) => formatTime(value)" />
       <section class="security-global-logout">
-        <p>登出會結束這個工作階段；登出所有裝置會讓其他瀏覽器也重新登入。</p>
+        <p>登出會結束這個工作階段；登出所有裝置會讓其他瀏覽器也重新登入，並讓所有 API 金鑰與已授權的 AI 工具失效。</p>
         <button type="button" class="text-button security-logout-everywhere" @click="logoutEverywhere">登出所有裝置</button>
         <button type="button" class="text-button" @click="logout">登出</button>
       </section>

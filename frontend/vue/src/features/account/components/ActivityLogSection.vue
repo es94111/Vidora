@@ -88,8 +88,8 @@ onBeforeUnmount(() => {
       <div>
         <h3>我的操作紀錄</h3>
         <p>
-          最近 {{ page?.retentionDays ?? 90 }} 天你在網頁上的變更、AI 工具用你的金鑰做的每一次存取，以及 Ask AI 的提問與回答。
-          網頁與 AI 工具只記錄做了什麼和對象，不記錄內容。完整管理員也看得到這些紀錄。
+          你在網頁上的變更、AI 工具用你的金鑰做的每一次存取，以及 Ask AI 的提問與回答。
+          網頁與 AI 工具只記錄做了什麼和對象，不記錄內容。
         </p>
       </div>
       <label class="activity-log-filter">

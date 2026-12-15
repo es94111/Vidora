@@ -311,6 +311,8 @@ func (s *Server) mcpCallTool(w http.ResponseWriter, r *http.Request, principal *
 		path = "/api/folders"
 	case "list_jobs":
 		path = "/api/jobs"
+		query.Set("active", "1")
+		query.Set("limit", strconv.Itoa(v1DefaultPageSize))
 	case "get_job":
 		path = "/api/jobs/" + stringArg("job_id")
 	case "admin_api_request":

@@ -151,7 +151,7 @@ describe("logout (A09)", () => {
     });
     await h.security.loadAll();
     await h.security.logout(true);
-    expect(h.confirm).toHaveBeenCalledWith("目前在其他瀏覽器開啟的 Vidora 也需要重新登入。",
+    expect(h.confirm).toHaveBeenCalledWith("目前在其他瀏覽器開啟的 Vidora 也需要重新登入，所有 API 金鑰與已授權的 AI 工具也會失效，需要重新設定。",
       expect.objectContaining({ label: "登出所有裝置" }));
     expect(h.calls.some((call) => call.path === "/auth/logout?all=1")).toBe(true); // everywhere adds ?all=1
     expect(h.security.sessions.value).toHaveLength(0); // A09: cleared, not repainted

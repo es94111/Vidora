@@ -141,7 +141,7 @@ func (s *Server) apiV1Read(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rawQuery := r.URL.RawQuery
-	if target == "/api/videos" {
+	if target == "/api/videos" || target == "/api/jobs" {
 		normalized, message := normalizeV1Paging(r.URL.Query())
 		if message != "" {
 			s.writeError(w, http.StatusBadRequest, message)
@@ -164,7 +164,7 @@ const (
 	v1MaxOffset       = 100000
 )
 
-// normalizeV1Paging bounds the video list: /api/v1 never returns an unbounded
+// normalizeV1Paging bounds the video and job lists: /api/v1 never returns an unbounded
 // page (OWASP API4, unrestricted resource consumption).
 func normalizeV1Paging(values url.Values) (string, string) {
 	limit := v1DefaultPageSize

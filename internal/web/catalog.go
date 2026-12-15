@@ -60,12 +60,34 @@ func (s *Server) apiJobsList(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, http.StatusInternalServerError, MessageInternal)
 		return
 	}
-	jobs, err := s.store.ListJobs(r.Context(), queryFlag(r, "active"), &owner)
+	// The workspace reads the whole list; /api/v1 and MCP always send a page.
+	limit, offset := 0, 0
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed < 1 || parsed > 200 {
+			s.writeError(w, http.StatusBadRequest, "limit 必須介於 1 到 200。")
+			return
+		}
+		limit = parsed
+		if raw := r.URL.Query().Get("offset"); raw != "" {
+			parsed, err := strconv.Atoi(raw)
+			if err != nil || parsed < 0 || parsed > 100000 {
+				s.writeError(w, http.StatusBadRequest, "offset 必須介於 0 到 100000。")
+				return
+			}
+			offset = parsed
+		}
+	}
+	jobs, total, err := s.store.ListJobsPage(r.Context(), queryFlag(r, "active"), &owner, limit, offset)
 	if err != nil {
 		s.storeFailure(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"jobs": jobs})
+	payload := map[string]any{"jobs": jobs}
+	if limit > 0 {
+		payload["total"], payload["limit"], payload["offset"] = total, limit, offset
+	}
+	writeJSON(w, http.StatusOK, payload)
 }
 
 // apiJobItem returns one processing job.

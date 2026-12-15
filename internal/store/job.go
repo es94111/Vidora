@@ -416,6 +416,13 @@ func (s *Store) LatestJob(ctx context.Context, videoID string, owner *string) (m
 
 // ListJobs returns jobs newest-first, optionally only the active ones.
 func (s *Store) ListJobs(ctx context.Context, activeOnly bool, owner *string) ([]map[string]any, error) {
+	jobs, _, err := s.ListJobsPage(ctx, activeOnly, owner, 0, 0)
+	return jobs, err
+}
+
+// ListJobsPage is ListJobs with a page: limit > 0 returns at most limit jobs
+// after offset, newest first, with the total count; limit 0 returns all.
+func (s *Store) ListJobsPage(ctx context.Context, activeOnly bool, owner *string, limit, offset int) ([]map[string]any, int, error) {
 	clauses := []string{}
 	args := []any{}
 	if activeOnly {
@@ -425,21 +432,32 @@ func (s *Store) ListJobs(ctx context.Context, activeOnly bool, owner *string) ([
 		clauses = append(clauses, "j.owner = ?")
 		args = append(args, *owner)
 	}
-	statement := "SELECT j.*, v.title AS video_title, v.translated_title AS video_translated_title FROM processing_jobs j " +
-		"JOIN videos v ON v.id = j.video_id"
+	from := " FROM processing_jobs j JOIN videos v ON v.id = j.video_id"
 	if len(clauses) > 0 {
-		statement += " WHERE " + strings.Join(clauses, " AND ")
+		from += " WHERE " + strings.Join(clauses, " AND ")
 	}
-	statement += " ORDER BY j.created_at DESC"
-	rows, err := s.getRows(ctx, statement, args...)
+	statement := "SELECT j.*, v.title AS video_title, v.translated_title AS video_translated_title" + from +
+		" ORDER BY j.created_at DESC, j.id DESC"
+	pageArgs := args
+	if limit > 0 {
+		statement += " LIMIT ? OFFSET ?"
+		pageArgs = append(append([]any{}, args...), limit, offset)
+	}
+	rows, err := s.getRows(ctx, statement, pageArgs...)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	jobs := make([]map[string]any, 0, len(rows))
 	for _, row := range rows {
 		jobs = append(jobs, JobPayload(row))
 	}
-	return jobs, nil
+	total := len(jobs)
+	if limit > 0 {
+		if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*)"+from, args...).Scan(&total); err != nil {
+			return nil, 0, err
+		}
+	}
+	return jobs, total, nil
 }
 
 // AddJobEvent appends one redacted diagnostic line. It returns nil when the job

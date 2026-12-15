@@ -597,3 +597,65 @@ func TestRESTAdminHeadActsLikeGet(t *testing.T) {
 		t.Fatalf("HEAD admin status = %d", got.Code)
 	}
 }
+
+func TestJobListsArePagedAndMCPShowsActiveOnly(t *testing.T) {
+	server, manager, _ := apiTestServer(t)
+	ctx := context.Background()
+	cookie := signedIn(t, manager, apiTestUser)
+	secret, _ := createPAT(t, server, cookie, `{"name":"agent"}`)
+	owner := apiTestUser
+	ids := []string{}
+	for i := 0; i < 3; i++ {
+		video, _ := server.store.CreateVideo(ctx, "工作影片", nil, nil, apiTestUser, "")
+		job, err := server.store.CreateJob(ctx, store.JobOptions{VideoID: video["id"].(string), Owner: &owner})
+		if err != nil {
+			t.Fatalf("create job: %v", err)
+		}
+		ids = append(ids, job["id"].(string))
+	}
+	if _, err := server.store.DB().ExecContext(ctx, "UPDATE processing_jobs SET status = 'completed' WHERE id = ?", ids[0]); err != nil {
+		t.Fatalf("finish job: %v", err)
+	}
+	paged := apiCall(t, server, http.MethodGet, "/api/v1/jobs?limit=2", bearer(secret), nil, "")
+	if paged.Code != http.StatusOK {
+		t.Fatalf("v1 jobs status = %d, body = %s", paged.Code, paged.Body)
+	}
+	body := decodeObject(t, paged)
+	if len(body["jobs"].([]any)) != 2 || body["total"] != float64(3) {
+		t.Fatalf("v1 jobs page = %v", body)
+	}
+	reply := mcpCall(t, server, secret, `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"list_jobs","arguments":{}}}`)
+	text := reply["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	if strings.Contains(text, ids[0]) || !strings.Contains(text, ids[1]) {
+		t.Fatalf("list_jobs should list active jobs only: %s", text)
+	}
+}
+
+func TestUnauthorizedChallengeAsksForReadOnly(t *testing.T) {
+	server, _, _ := apiTestServer(t)
+	got := apiCall(t, server, http.MethodPost, "/mcp", map[string]string{"Content-Type": "application/json"}, nil, `{"jsonrpc":"2.0","id":1,"method":"ping"}`)
+	if got.Code != http.StatusUnauthorized || !strings.Contains(got.Header().Get("WWW-Authenticate"), `scope="vidora.read"`) {
+		t.Fatalf("challenge = %d %q", got.Code, got.Header().Get("WWW-Authenticate"))
+	}
+}
+
+func TestClientRevokingItsOldTokenDoesNotBlockNewCode(t *testing.T) {
+	server, manager, _ := apiTestServer(t)
+	cookie := signedIn(t, manager, apiTestUser)
+	clientID, old := oauthTokensFor(t, server, cookie)
+	redirect := "https://client.example/callback"
+	verifier, challenge := pkcePair()
+	location := authorize(t, server, cookie, url.Values{
+		"response_type": {"code"}, "client_id": {clientID}, "redirect_uri": {redirect},
+		"code_challenge": {challenge}, "code_challenge_method": {"S256"}, "scope": {"vidora.read"},
+	}, "approve")
+	if got := apiCall(t, server, http.MethodPost, "/oauth/revoke", map[string]string{"Content-Type": "application/x-www-form-urlencoded"}, nil,
+		url.Values{"client_id": {clientID}, "token": {old["access_token"].(string)}}.Encode()); got.Code != http.StatusOK {
+		t.Fatalf("client revoke status = %d", got.Code)
+	}
+	got := tokenRequest(t, server, url.Values{"grant_type": {"authorization_code"}, "client_id": {clientID},
+		"code": {location.Query().Get("code")}, "redirect_uri": {redirect}, "code_verifier": {verifier}})
+	if got.Code != http.StatusOK {
+		t.Fatalf("new code refused after the client revoked its old token: %d %s", got.Code, got.Body)
+	}
+}

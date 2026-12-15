@@ -4224,9 +4224,13 @@ paths:
     get:
       operationId: listJobs
       summary: 工作清單
-      description: 列出背景工作。
+      description: 列出背景工作，新的在前。帶 limit 時分頁並回傳 total；/api/v1 一律分頁（預設 50 筆）。
       tags: [jobs]
       x-vidora-auth-level: session
+      parameters:
+        - { name: active, in: query, required: false, schema: { type: string }, example: "1", description: 設為 1 時只列排隊中與處理中的工作。 }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 200 }, description: 每頁筆數，最多 200。 }
+        - { name: offset, in: query, required: false, schema: { type: integer, minimum: 0, maximum: 100000, default: 0 }, description: 略過的筆數，搭配 limit 使用。 }
       responses:
         "200":
           description: 工作清單
@@ -4250,6 +4254,9 @@ paths:
                         status: { type: string, description: 工作狀態。 }
                         video_title: { type: string, description: 影片的原始標題。 }
                         video_translated_title: { type: string, description: 影片的翻譯標題。尚無譯名時回傳空字串。 }
+                  total: { type: integer, description: 符合條件的工作總數（分頁時回傳）。 }
+                  limit: { type: integer, description: 本頁筆數上限（分頁時回傳）。 }
+                  offset: { type: integer, description: 略過的筆數（分頁時回傳）。 }
         "4XX":
           $ref: "#/components/responses/Error"
         default:
@@ -8166,7 +8173,7 @@ paths:
     get:
       operationId: v1ListJobs
       summary: 工作清單
-      description: '列出背景工作。
+      description: '列出背景工作，新的在前。帶 limit 時分頁並回傳 total；/api/v1 一律分頁（預設 50 筆）。
 
 
         以 API 金鑰或 OAuth 存取權杖呼叫（權限範圍 vidora.read）。與網頁版共用同一份資料與擁有者檢查，只能讀取自己的內容。'
@@ -8174,6 +8181,31 @@ paths:
       - ai-api
       - jobs
       x-vidora-auth-level: token
+      parameters:
+      - name: active
+        in: query
+        required: false
+        schema:
+          type: string
+        example: '1'
+        description: 設為 1 時只列排隊中與處理中的工作。
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 200
+        description: 每頁筆數，最多 200。
+      - name: offset
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+          maximum: 100000
+          default: 0
+        description: 略過的筆數，搭配 limit 使用。
       responses:
         '200':
           description: 工作清單
@@ -8209,6 +8241,15 @@ paths:
                         video_translated_title:
                           type: string
                           description: 影片的翻譯標題。尚無譯名時回傳空字串。
+                  total:
+                    type: integer
+                    description: 符合條件的工作總數（分頁時回傳）。
+                  limit:
+                    type: integer
+                    description: 本頁筆數上限（分頁時回傳）。
+                  offset:
+                    type: integer
+                    description: 略過的筆數（分頁時回傳）。
         4XX:
           $ref: '#/components/responses/Error'
         default:

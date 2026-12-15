@@ -169,15 +169,14 @@ func (s *Store) InsertOAuthTokenPair(ctx context.Context, access, refresh APITok
 		if parentID == "" {
 			// A code exchange: refuse it if the user revoked this client's
 			// grant after the code was issued (within the code's lifetime).
-			var found int
+			var revokedAt string
 			err := tx.QueryRowContext(ctx,
-				"SELECT 1 FROM api_tokens WHERE owner = ? AND client_id = ? AND kind IN (?, ?) AND revoked_at <> '' "+
-					"AND revoked_at >= ? LIMIT 1",
-				access.Owner, access.ClientID, APITokenKindAccess, APITokenKindRefresh, chainStart).Scan(&found)
-			if err == nil {
+				"SELECT payload FROM auth_ephemeral WHERE key = ? AND kind = ? AND expires_at > ?",
+				oauthGrantRevokeKey(access.Owner, access.ClientID), oauthGrantRevokeKind, FormatTimestamp(now)).Scan(&revokedAt)
+			if err == nil && revokedAt >= chainStart {
 				return nil
 			}
-			if !errors.Is(err, sql.ErrNoRows) {
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return err
 			}
 		}
@@ -316,6 +315,17 @@ func (s *Store) RevokeAPITokenFamily(ctx context.Context, family string) error {
 	return err
 }
 
+// oauthGrantRevokeKind marks, in auth_ephemeral, when an owner last revoked
+// one client's grant; oauthGrantRevokeMemory outlasts any authorization code.
+const (
+	oauthGrantRevokeKind   = "oauth_grant_revoked"
+	oauthGrantRevokeMemory = 10 * time.Minute
+)
+
+func oauthGrantRevokeKey(owner, clientID string) string {
+	return strings.ToLower(strings.TrimSpace(owner)) + "\n" + clientID
+}
+
 // RevokeOAuthGrants revokes every live OAuth credential the owner granted to
 // one client. It reports how many listed grants (live refresh rows) it ended;
 // 0 means there was none and nothing was changed.
@@ -329,6 +339,15 @@ func (s *Store) RevokeOAuthGrants(ctx context.Context, owner, clientID string) (
 		if err := tx.QueryRowContext(ctx,
 			"SELECT COUNT(*) FROM api_tokens WHERE owner = ? AND client_id = ? AND kind = ? AND revoked_at = '' "+
 				"AND rotated_at = '' AND expires_at > ?", owner, clientID, APITokenKindRefresh, now).Scan(&grants); err != nil {
+			return err
+		}
+		// Remember the revocation for longer than an authorization code
+		// lives, so a code issued before it cannot bring the grant back.
+		if _, err := tx.ExecContext(ctx,
+			"INSERT INTO auth_ephemeral (key, kind, payload, expires_at) VALUES (?, ?, ?, ?) "+
+				"ON CONFLICT (key, kind) DO UPDATE SET payload = excluded.payload, expires_at = excluded.expires_at",
+			oauthGrantRevokeKey(owner, clientID), oauthGrantRevokeKind, now,
+			FormatTimestamp(s.now().Add(oauthGrantRevokeMemory))); err != nil {
 			return err
 		}
 		if grants == 0 {

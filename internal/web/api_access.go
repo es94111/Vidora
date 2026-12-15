@@ -114,6 +114,12 @@ func writeBearerError(w http.ResponseWriter, r *http.Request, status int, code, 
 	if code != "" {
 		parts = append(parts, `error="`+code+`"`)
 	}
+	if scope == "" && status == http.StatusUnauthorized {
+		// MCP clients ask for the challenge's scope first, else every scope
+		// the metadata lists. Name read-only, so a staff member's tool only
+		// gets admin rights when it asks for them on purpose.
+		scope = apitoken.ScopeRead
+	}
 	if scope != "" {
 		parts = append(parts, `scope="`+scope+`"`)
 	}
