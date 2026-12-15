@@ -39,7 +39,7 @@ func (s *Server) requireTokenManager(w http.ResponseWriter, r *http.Request) (*a
 		s.writeError(w, http.StatusNotFound, messageAPIDisabled)
 		return nil, false
 	}
-	if principalOf(r) != nil || r.Header.Get("Authorization") != "" {
+	if principalOf(r) != nil || hasBearerHeader(r) {
 		// Credential management is cookie-only on purpose.
 		s.writeError(w, http.StatusForbidden, "API 金鑰只能在登入後的帳號設定頁管理。")
 		return nil, false

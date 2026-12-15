@@ -46,6 +46,14 @@ const (
 
 type apiPrincipalKey struct{}
 
+// hasBearerHeader reports an Authorization header with the Bearer scheme, even
+// a malformed one. Other schemes (a proxy's Basic login) are not API
+// credentials and do not block cookie-only pages.
+func hasBearerHeader(r *http.Request) bool {
+	scheme, _, _ := strings.Cut(strings.TrimSpace(r.Header.Get("Authorization")), " ")
+	return strings.EqualFold(scheme, "Bearer")
+}
+
 // apiPrincipal is one verified bearer credential.
 type apiPrincipal struct {
 	Email     string

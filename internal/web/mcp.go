@@ -316,7 +316,7 @@ func (s *Server) mcpCallTool(w http.ResponseWriter, r *http.Request, principal *
 	case "get_job":
 		path = "/api/jobs/" + stringArg("job_id")
 	case "admin_api_request":
-		s.mcpAdminRequest(w, r, principal, message.ID, args)
+		s.mcpAdminRequest(w, r, principal, message.ID, message.Params, args)
 		return
 	}
 	inner := internalRequest(withPrincipal(r, principal), http.MethodGet, path, query.Encode())
@@ -388,7 +388,7 @@ func (s *Server) mcpRelay(w http.ResponseWriter, id json.RawMessage, recorder *m
 	mcpToolText(w, id, text, recorder.Code >= 400)
 }
 
-func (s *Server) mcpAdminRequest(w http.ResponseWriter, r *http.Request, principal *apiPrincipal, id json.RawMessage, args map[string]any) {
+func (s *Server) mcpAdminRequest(w http.ResponseWriter, r *http.Request, principal *apiPrincipal, id, params json.RawMessage, args map[string]any) {
 	method, _ := args["method"].(string)
 	path, _ := args["path"].(string)
 	record := func(status int, target string) {
@@ -425,9 +425,16 @@ func (s *Server) mcpAdminRequest(w http.ResponseWriter, r *http.Request, princip
 		// adminAPI accepts only application/json for changes, so a change
 		// without a body (DELETE, a bare POST action) still sends "{}".
 		payload = []byte("{}")
-		if body, present := args["body"]; present && method != http.MethodDelete {
-			if encoded, err := json.Marshal(body); err == nil {
-				payload = encoded
+		if _, present := args["body"]; present && method != http.MethodDelete {
+			// Forward the body exactly as the tool sent it: decoding it into
+			// float64 and encoding again would bend large integers.
+			var raw struct {
+				Arguments struct {
+					Body json.RawMessage `json:"body"`
+				} `json:"arguments"`
+			}
+			if json.Unmarshal(params, &raw) == nil && len(raw.Arguments.Body) > 0 {
+				payload = raw.Arguments.Body
 			}
 		}
 	}

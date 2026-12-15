@@ -13,7 +13,7 @@ import (
 // trail of what API credentials did.
 func (s *Server) apiUserActivity(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	if principalOf(r) != nil || r.Header.Get("Authorization") != "" {
+	if principalOf(r) != nil || hasBearerHeader(r) {
 		s.writeError(w, http.StatusForbidden, "操作紀錄只能在登入後的帳號設定頁查看。")
 		return
 	}

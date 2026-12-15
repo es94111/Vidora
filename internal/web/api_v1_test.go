@@ -416,9 +416,8 @@ func TestOAuthAuthorizationCodeFlow(t *testing.T) {
 	if tokens["scope"] != "vidora.read" {
 		t.Fatalf("a member must be down-scoped to read, got %v", tokens["scope"])
 	}
-	if replay := tokenRequest(t, server, exchange); replay.Code != http.StatusBadRequest {
-		t.Fatalf("code replay status = %d", replay.Code)
-	}
+	// A replayed code also revokes this grant; TestReusedCodeRevokesTheGrantItIssued
+	// covers that, so this flow does not replay it.
 	access := tokens["access_token"].(string)
 	me := apiCall(t, server, http.MethodGet, "/api/v1/me", bearer(access), nil, "")
 	if me.Code != http.StatusOK || decodeObject(t, me)["token_type"] != "oauth" {

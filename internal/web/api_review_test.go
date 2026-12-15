@@ -726,3 +726,102 @@ func TestGrantRevokeEarlierInSameSecondDoesNotBlockNewConsent(t *testing.T) {
 		t.Fatalf("consent given after the revoke was refused: %d %s", got.Code, got.Body)
 	}
 }
+
+func TestReusedCodeRevokesTheGrantItIssued(t *testing.T) {
+	server, manager, _ := apiTestServer(t)
+	cookie := signedIn(t, manager, apiTestUser)
+	redirect := "https://client.example/callback"
+	clientID := registerClient(t, server, redirect)
+	verifier, challenge := pkcePair()
+	location := authorize(t, server, cookie, url.Values{
+		"response_type": {"code"}, "client_id": {clientID}, "redirect_uri": {redirect},
+		"code_challenge": {challenge}, "code_challenge_method": {"S256"}, "scope": {"vidora.read"},
+	}, "approve")
+	exchange := url.Values{"grant_type": {"authorization_code"}, "client_id": {clientID},
+		"code": {location.Query().Get("code")}, "redirect_uri": {redirect}, "code_verifier": {verifier}}
+	first := tokenRequest(t, server, exchange)
+	if first.Code != http.StatusOK {
+		t.Fatalf("first exchange status = %d, body = %s", first.Code, first.Body)
+	}
+	access := decodeObject(t, first)["access_token"].(string)
+	if again := tokenRequest(t, server, exchange); again.Code != http.StatusBadRequest {
+		t.Fatalf("second exchange status = %d", again.Code)
+	}
+	if got := apiCall(t, server, http.MethodGet, "/api/v1/videos", bearer(access), nil, ""); got.Code != http.StatusUnauthorized {
+		t.Fatalf("token from a reused code status = %d, want 401", got.Code)
+	}
+}
+
+func TestBasicAuthFromProxyDoesNotBlockKeyPage(t *testing.T) {
+	server, manager, _ := apiTestServer(t)
+	cookie := signedIn(t, manager, apiTestUser)
+	basic := map[string]string{"Authorization": "Basic dXNlcjpwYXNz"}
+	for _, path := range []string{"/api/user/api-tokens", "/api/user/activity"} {
+		if got := apiCall(t, server, http.MethodGet, path, basic, cookie, ""); got.Code != http.StatusOK {
+			t.Fatalf("%s with a proxy Basic header status = %d, body = %s", path, got.Code, got.Body)
+		}
+		if got := apiCall(t, server, http.MethodGet, path, map[string]string{"Authorization": "Bearer junk"}, cookie, ""); got.Code != http.StatusForbidden {
+			t.Fatalf("%s with a bearer header status = %d, want 403", path, got.Code)
+		}
+	}
+}
+
+func TestRESTAdminRefusesUnsupportedMethods(t *testing.T) {
+	server, manager, _ := apiTestServer(t)
+	ctx := context.Background()
+	staff := signedIn(t, manager, adminTestStaff)
+	adminKey, _ := createPAT(t, server, staff, `{"name":"admin","scopes":["vidora.admin"]}`)
+	for _, method := range []string{http.MethodOptions, http.MethodPatch} {
+		if got := apiCall(t, server, method, "/api/v1/admin/users", bearer(adminKey), nil, ""); got.Code != http.StatusMethodNotAllowed {
+			t.Fatalf("%s status = %d, want 405", method, got.Code)
+		}
+	}
+	var count int
+	if err := server.store.DB().QueryRowContext(ctx, "SELECT COUNT(*) FROM admin_audit WHERE action = 'api.admin_request'").Scan(&count); err != nil {
+		t.Fatalf("audit: %v", err)
+	}
+	if count != 0 {
+		t.Fatalf("unsupported methods wrote %d admin audit rows", count)
+	}
+}
+
+func TestMCPAdminBodyIsForwardedAsSent(t *testing.T) {
+	server, manager, _ := apiTestServer(t)
+	ensureAdminUser(t, server, apiTestUser)
+	staff := signedIn(t, manager, adminTestStaff)
+	adminKey, _ := createPAT(t, server, staff, `{"name":"admin","scopes":["vidora.admin"]}`)
+	body := `{"monthly_limit":1e3}`
+	rest := apiCall(t, server, http.MethodPut, "/api/v1/admin/users/"+apiTestUser,
+		map[string]string{"Authorization": "Bearer " + adminKey, "Content-Type": "application/json"}, nil, body)
+	reply := mcpCall(t, server, adminKey, `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"admin_api_request","arguments":{"method":"PUT","path":"/api/admin/users/`+apiTestUser+`","body":`+body+`}}}`)
+	result, ok := reply["result"].(map[string]any)
+	if !ok {
+		t.Fatalf("mcp reply = %v", reply)
+	}
+	if (rest.Code >= 400) != (result["isError"] == true) {
+		t.Fatalf("REST status %d and MCP isError %v disagree on the same body", rest.Code, result["isError"])
+	}
+}
+
+func TestDemotingToGuestRevokesKeys(t *testing.T) {
+	server, manager, _ := apiTestServer(t)
+	ctx := context.Background()
+	ensureAdminUser(t, server, apiTestUser)
+	cookie := signedIn(t, manager, apiTestUser)
+	createPAT(t, server, cookie, `{"name":"agent"}`)
+	staff := signedIn(t, manager, adminTestStaff)
+	adminKey, _ := createPAT(t, server, staff, `{"name":"admin","scopes":["vidora.admin"]}`)
+	got := apiCall(t, server, http.MethodPut, "/api/v1/admin/users/"+apiTestUser,
+		map[string]string{"Authorization": "Bearer " + adminKey, "Content-Type": "application/json"}, nil, `{"membership_role":"guest"}`)
+	if got.Code >= 400 {
+		t.Fatalf("demote status = %d, body = %s", got.Code, got.Body)
+	}
+	var live int
+	if err := server.store.DB().QueryRowContext(ctx,
+		"SELECT COUNT(*) FROM api_tokens WHERE owner = ? AND revoked_at = ''", apiTestUser).Scan(&live); err != nil {
+		t.Fatalf("count: %v", err)
+	}
+	if live != 0 {
+		t.Fatalf("%d keys still live after the demotion to guest", live)
+	}
+}

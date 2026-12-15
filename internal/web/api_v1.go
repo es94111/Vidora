@@ -249,6 +249,13 @@ func (s *Server) apiV1Admin(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, http.StatusRequestURITooLong, "查詢參數過長。")
 		return
 	}
+	switch r.Method {
+	case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodDelete:
+	default:
+		w.Header().Set("Allow", "GET, HEAD, POST, PUT, DELETE")
+		s.writeError(w, http.StatusMethodNotAllowed, "不支援這個 HTTP 方法。")
+		return
+	}
 	method := r.Method
 	if method == http.MethodHead {
 		// adminAPI treats every method but GET as a change; HEAD is a read, and

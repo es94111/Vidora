@@ -472,7 +472,11 @@ func (s *Store) InsertOAuthClient(ctx context.Context, client OAuthClient) error
 // InsertOAuthClientCapped registers one client unless limit clients already
 // exist; the count and the insert share one write transaction, so concurrent
 // registrations cannot all pass the check. ok=false means the cap was reached.
-func (s *Store) InsertOAuthClientCapped(ctx context.Context, client OAuthClient, limit int) (bool, error) {
+//
+// When the table is full, the oldest registration that never completed an
+// authorization and was made before evictBefore gives way, so anonymous
+// registrations cannot hold the table full and lock every new tool out.
+func (s *Store) InsertOAuthClientCapped(ctx context.Context, client OAuthClient, limit int, evictBefore time.Time) (bool, error) {
 	if client.CreatedAt == "" {
 		client.CreatedAt = s.timestamp()
 	}
@@ -483,7 +487,18 @@ func (s *Store) InsertOAuthClientCapped(ctx context.Context, client OAuthClient,
 			return err
 		}
 		if count >= limit {
-			return nil
+			result, err := tx.ExecContext(ctx,
+				"DELETE FROM oauth_clients WHERE client_id = (SELECT c.client_id FROM oauth_clients c "+
+					"WHERE c.last_used_at = '' AND c.created_at < ? AND NOT EXISTS ("+
+					"SELECT 1 FROM api_tokens t WHERE t.client_id = c.client_id) "+
+					"ORDER BY c.created_at, c.client_id LIMIT 1)",
+				FormatTimestamp(evictBefore))
+			if err != nil {
+				return err
+			}
+			if gone, err := result.RowsAffected(); err != nil || gone == 0 || count > limit {
+				return err
+			}
 		}
 		if _, err := tx.ExecContext(ctx,
 			"INSERT INTO oauth_clients (client_id, client_name, redirect_uris, created_at, last_used_at) VALUES (?, ?, ?, ?, ?)",
@@ -521,14 +536,13 @@ func (s *Store) CountOAuthClients(ctx context.Context) (int, error) {
 // PruneOAuthClients deletes clients that are idle since the cutoff and hold no
 // live credential: registrations that never completed an authorization, and
 // clients whose grants were all revoked or expired. Neither pins the cap.
-func (s *Store) PruneOAuthClients(ctx context.Context, before, now time.Time) error {
-	cutoff := FormatTimestamp(before)
+func (s *Store) PruneOAuthClients(ctx context.Context, unusedBefore, usedBefore, now time.Time) error {
 	_, err := s.db.ExecContext(ctx,
 		"DELETE FROM oauth_clients WHERE ((last_used_at = '' AND created_at < ?) OR "+
 			"(last_used_at <> '' AND last_used_at < ?)) AND NOT EXISTS ("+
 			"SELECT 1 FROM api_tokens t WHERE t.client_id = oauth_clients.client_id "+
 			"AND t.revoked_at = '' AND t.expires_at > ?)",
-		cutoff, cutoff, FormatTimestamp(now))
+		FormatTimestamp(unusedBefore), FormatTimestamp(usedBefore), FormatTimestamp(now))
 	return err
 }
 

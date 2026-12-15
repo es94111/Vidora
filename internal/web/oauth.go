@@ -37,11 +37,15 @@ import (
 //   - Authorization responses carry iss (RFC 9207) against mix-up attacks.
 
 const (
-	oauthCodeTTL        = 60 * time.Second
-	oauthPendingTTL     = 10 * time.Minute
-	oauthConsentTTL     = 10 * time.Minute
-	oauthClientCap      = 500
-	oauthClientIdleTTL  = 24 * time.Hour
+	oauthCodeTTL       = 60 * time.Second
+	oauthPendingTTL    = 10 * time.Minute
+	oauthConsentTTL    = 10 * time.Minute
+	oauthClientCap     = 500
+	oauthClientIdleTTL = 24 * time.Hour
+	// A client that once completed an authorization is kept well past the
+	// longest grant, because AI tools cache their client_id and reuse it to
+	// reconnect after a revoke or an expired grant.
+	oauthUsedClientTTL  = 400 * 24 * time.Hour
 	oauthMaxRedirects   = 5
 	oauthMaxRedirectLen = 512
 	oauthMaxStateLen    = 1024
@@ -52,6 +56,11 @@ const (
 	ephemeralOAuthPending = "oauth_pending"
 	ephemeralOAuthConsent = "oauth_consent"
 	ephemeralOAuthCode    = "oauth_code"
+	// ephemeralOAuthCodeUsed remembers a spent code's grant for a while, so a
+	// second exchange of the same code revokes what the first one issued
+	// (OAuth 2.1 section 4.1.3).
+	ephemeralOAuthCodeUsed = "oauth_code_used"
+	oauthCodeUsedMemory    = 10 * time.Minute
 
 	oauthClientPrefix = "vdr_client_"
 )
@@ -278,7 +287,7 @@ func (s *Server) oauthRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := s.apiAccess.now().UTC()
-	_ = s.store.PruneOAuthClients(r.Context(), now.Add(-oauthClientIdleTTL), now)
+	_ = s.store.PruneOAuthClients(r.Context(), now.Add(-oauthClientIdleTTL), now.Add(-oauthUsedClientTTL), now)
 	suffix, err := randomOpaque()
 	if err != nil {
 		s.writeError(w, http.StatusInternalServerError, MessageInternal)
@@ -288,7 +297,7 @@ func (s *Server) oauthRegister(w http.ResponseWriter, r *http.Request) {
 	uris, _ := json.Marshal(metadata.RedirectURIs)
 	stored, err := s.store.InsertOAuthClientCapped(r.Context(), store.OAuthClient{
 		ClientID: clientID, ClientName: name, RedirectURIs: string(uris), CreatedAt: store.FormatTimestamp(now),
-	}, oauthClientCap)
+	}, oauthClientCap, now.Add(-oauthPendingTTL))
 	if err != nil {
 		s.logger.Error("註冊 OAuth 用戶端失敗", "error", err)
 		s.writeError(w, http.StatusInternalServerError, MessageInternal)
@@ -815,8 +824,19 @@ func (s *Server) oauthExchangeCode(w http.ResponseWriter, r *http.Request, value
 		return
 	}
 	var request oauthRequest
-	if !found || json.Unmarshal([]byte(payload), &request) != nil {
+	if !found {
+		s.revokeReusedCode(r, code, now)
 		oauthError(w, http.StatusBadRequest, "invalid_grant", "授權碼無效、已使用或已過期。")
+		return
+	}
+	if json.Unmarshal([]byte(payload), &request) != nil {
+		oauthError(w, http.StatusBadRequest, "invalid_grant", "授權碼無效、已使用或已過期。")
+		return
+	}
+	familyID := store.NewUUID()
+	if _, err := s.store.TryInsertAuthEphemeral(r.Context(), apitoken.Hash(code), ephemeralOAuthCodeUsed,
+		familyID+"\n"+request.Email+"\n"+request.ClientID, now.Add(oauthCodeUsedMemory)); err != nil {
+		s.writeError(w, http.StatusInternalServerError, MessageInternal)
 		return
 	}
 	redirect, redirectGiven := values.Get("redirect_uri"), values.Has("redirect_uri")
@@ -848,13 +868,30 @@ func (s *Server) oauthExchangeCode(w http.ResponseWriter, r *http.Request, value
 	if check != grantOK {
 		return
 	}
-	familyID := store.NewUUID()
 	familyExpires := now.Add(oauthFamilyLifetime(scopes))
 	chainStart := request.Issued
 	if chainStart == "" {
 		chainStart = store.FormatTimestamp(time.Unix(request.IssuedAt, 0))
 	}
 	s.issueOAuthTokens(w, r, request.Email, clientID, scopes, scopes, resource, familyID, familyExpires, "", chainStart)
+}
+
+// revokeReusedCode revokes the grant a spent code issued when the same code
+// comes back: one of the two exchanges is not the real client.
+func (s *Server) revokeReusedCode(r *http.Request, code string, now time.Time) {
+	marker, found, err := s.store.ConsumeAuthEphemeral(r.Context(), apitoken.Hash(code), ephemeralOAuthCodeUsed, now)
+	if err != nil || !found {
+		return
+	}
+	parts := strings.SplitN(marker, "\n", 3)
+	if len(parts) != 3 || parts[0] == "" {
+		return
+	}
+	if err := s.store.RevokeAPITokenFamily(r.Context(), parts[0]); err != nil {
+		s.logger.Error("撤銷重複使用授權碼的授權失敗", "error", err)
+		return
+	}
+	s.auditAPI(r.Context(), parts[1], "oauth.code_replay", parts[2], "family="+parts[0])
 }
 
 // oauthFamilyLifetime is how long a grant may be refreshed: 90 days for read,

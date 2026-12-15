@@ -417,6 +417,11 @@ func (s *Service) SaveUser(ctx context.Context, actor string, payload map[string
 			if err := cancelNotStartedJobs(ctx, tx, target, now); err != nil {
 				return err
 			}
+			// A guest cannot use the API; kill its keys and grants so a later
+			// promotion does not bring old credentials back to life.
+			if err := store.RevokeOwnerAPITokensTx(ctx, tx, target, now); err != nil {
+				return err
+			}
 		}
 		if enabled == 0 {
 			if _, err := tx.ExecContext(ctx,
