@@ -279,15 +279,6 @@ func (s *Server) oauthRegister(w http.ResponseWriter, r *http.Request) {
 	}
 	now := s.apiAccess.now().UTC()
 	_ = s.store.PruneOAuthClients(r.Context(), now.Add(-oauthClientIdleTTL), now)
-	count, err := s.store.CountOAuthClients(r.Context())
-	if err != nil {
-		s.writeError(w, http.StatusInternalServerError, MessageInternal)
-		return
-	}
-	if count >= oauthClientCap {
-		oauthError(w, http.StatusServiceUnavailable, "temporarily_unavailable", "已註冊的用戶端太多，請稍後再試。")
-		return
-	}
 	suffix, err := randomOpaque()
 	if err != nil {
 		s.writeError(w, http.StatusInternalServerError, MessageInternal)
@@ -295,11 +286,16 @@ func (s *Server) oauthRegister(w http.ResponseWriter, r *http.Request) {
 	}
 	clientID := oauthClientPrefix + suffix[:32]
 	uris, _ := json.Marshal(metadata.RedirectURIs)
-	if err := s.store.InsertOAuthClient(r.Context(), store.OAuthClient{
+	stored, err := s.store.InsertOAuthClientCapped(r.Context(), store.OAuthClient{
 		ClientID: clientID, ClientName: name, RedirectURIs: string(uris), CreatedAt: store.FormatTimestamp(now),
-	}); err != nil {
+	}, oauthClientCap)
+	if err != nil {
 		s.logger.Error("註冊 OAuth 用戶端失敗", "error", err)
 		s.writeError(w, http.StatusInternalServerError, MessageInternal)
+		return
+	}
+	if !stored {
+		oauthError(w, http.StatusServiceUnavailable, "temporarily_unavailable", "已註冊的用戶端太多，請稍後再試。")
 		return
 	}
 	w.Header().Set("Pragma", "no-cache")
@@ -408,13 +404,17 @@ func singleParam(values url.Values, key string) (string, bool) {
 // client or redirect URI could not be trusted: the error is shown here and the
 // browser is never redirected.
 func (s *Server) parseAuthorizeRequest(r *http.Request, values url.Values) (request oauthRequest, client store.OAuthClient, clientErr, redirectErr string) {
-	for _, key := range []string{"response_type", "client_id", "redirect_uri", "code_challenge",
-		"code_challenge_method", "scope", "state", "resource"} {
+	for _, key := range []string{"client_id", "redirect_uri"} {
 		if _, ok := singleParam(values, key); !ok {
-			if key == "client_id" || key == "redirect_uri" {
-				return request, client, "參數 " + key + " 重複。", ""
-			}
-			return request, client, "", "invalid_request"
+			return request, client, "參數 " + key + " 重複。", ""
+		}
+	}
+	// Other repeated parameters are only answered by redirect once the
+	// redirect_uri has been checked against the client's registration.
+	repeated := false
+	for _, key := range []string{"response_type", "code_challenge", "code_challenge_method", "scope", "state", "resource"} {
+		if _, ok := singleParam(values, key); !ok {
+			repeated = true
 		}
 	}
 	request.ClientID = values.Get("client_id")
@@ -438,6 +438,9 @@ func (s *Server) parseAuthorizeRequest(r *http.Request, values url.Values) (requ
 		return request, client, "返回網址（redirect_uri）與應用程式註冊的不一致。", ""
 	}
 	request.RedirectURI = requested
+	if repeated {
+		return request, client, "", "invalid_request"
+	}
 	request.State = values.Get("state")
 	if len(request.State) > oauthMaxStateLen || !oauthStatePattern.MatchString(request.State) {
 		request.State = ""
@@ -837,13 +840,13 @@ func (s *Server) oauthExchangeCode(w http.ResponseWriter, r *http.Request, value
 		oauthError(w, http.StatusBadRequest, "invalid_grant", "授權碼無效、已使用或已過期。")
 		return
 	}
-	scopes, ok := s.grantableScopes(w, r, request.Email, request.Scopes)
-	if !ok {
+	scopes, check := s.grantableScopes(w, r, request.Email, request.Scopes)
+	if check != grantOK {
 		return
 	}
 	familyID := store.NewUUID()
 	familyExpires := now.Add(oauthFamilyLifetime(scopes))
-	s.issueOAuthTokens(w, r, request.Email, clientID, scopes, resource, familyID, familyExpires, "", request.IssuedAt)
+	s.issueOAuthTokens(w, r, request.Email, clientID, scopes, scopes, resource, familyID, familyExpires, "", request.IssuedAt)
 }
 
 // oauthFamilyLifetime is how long a grant may be refreshed: 90 days for read,
@@ -858,15 +861,20 @@ func oauthFamilyLifetime(scopes []string) time.Duration {
 // grantableScopes re-checks the account at token time: it must still be an
 // active non-guest account, and admin scope is dropped if the console role is
 // gone.
-func (s *Server) grantableScopes(w http.ResponseWriter, r *http.Request, email string, scopes []string) ([]string, bool) {
+//
+// The second result is grantOK, grantDenied (the account can no longer hold
+// this grant: an answer was written and the caller may revoke it) or
+// grantFailed (an internal error was written: the grant must be left alone so
+// the client can retry).
+func (s *Server) grantableScopes(w http.ResponseWriter, r *http.Request, email string, scopes []string) ([]string, grantCheck) {
 	active, err := s.sessions.AccountActive(r.Context(), email)
 	if err != nil {
 		s.writeError(w, http.StatusInternalServerError, MessageInternal)
-		return nil, false
+		return nil, grantFailed
 	}
 	if !active || account.Role(r.Context(), s.store, email) == account.RoleGuest {
 		oauthError(w, http.StatusBadRequest, "invalid_grant", "這個帳號目前無法使用 API。")
-		return nil, false
+		return nil, grantDenied
 	}
 	granted := slices.Clone(scopes)
 	if !staffRole(email) {
@@ -874,16 +882,26 @@ func (s *Server) grantableScopes(w http.ResponseWriter, r *http.Request, email s
 	}
 	if len(granted) == 0 {
 		oauthError(w, http.StatusBadRequest, "invalid_scope", "這個帳號已沒有可授予的權限範圍。")
-		return nil, false
+		return nil, grantDenied
 	}
-	return granted, true
+	return granted, grantOK
 }
 
-// issueOAuthTokens mints and stores a new access and refresh token. parentID is
+type grantCheck int
+
+const (
+	grantOK grantCheck = iota
+	grantDenied
+	grantFailed
+)
+
+// issueOAuthTokens mints and stores a new access and refresh token. The access
+// token carries scopes; the refresh token keeps grantScopes, the whole grant,
+// so narrowing one refresh does not shrink the grant (RFC 6749 §6). parentID is
 // the refresh row being rotated (empty for a code exchange) and chainStart is
 // when the grant step began (unix seconds); the store refuses the pair if the
 // grant or the account was revoked in the meantime.
-func (s *Server) issueOAuthTokens(w http.ResponseWriter, r *http.Request, email, clientID string, scopes []string,
+func (s *Server) issueOAuthTokens(w http.ResponseWriter, r *http.Request, email, clientID string, scopes, grantScopes []string,
 	resource, familyID string, familyExpires time.Time, parentID string, chainStart int64) {
 	now := s.apiAccess.now().UTC()
 	access, errA := apitoken.Mint(apitoken.PrefixAccess)
@@ -911,6 +929,7 @@ func (s *Server) issueOAuthTokens(w http.ResponseWriter, r *http.Request, email,
 	refreshRow.TokenHash = apitoken.Hash(refresh)
 	refreshRow.TokenHint = apitoken.Hint(refresh)
 	refreshRow.ExpiresAt = store.FormatTimestamp(familyExpires)
+	refreshRow.Scopes = apitoken.JoinScopes(grantScopes)
 	if parentID != "" {
 		refreshRow.LastUsedAt = store.FormatTimestamp(now)
 	}
@@ -978,19 +997,20 @@ func (s *Server) oauthRefresh(w http.ResponseWriter, r *http.Request, values url
 		return
 	}
 	scopes := strings.Fields(row.Scopes)
+	var narrowed []string
 	if requested := values.Get("scope"); requested != "" {
-		narrowed, ok := apitoken.ParseScopes(requested)
-		if !ok || len(narrowed) == 0 {
+		parsed, ok := apitoken.ParseScopes(requested)
+		if !ok || len(parsed) == 0 {
 			oauthError(w, http.StatusBadRequest, "invalid_scope", "不支援的權限範圍。")
 			return
 		}
-		for _, scope := range narrowed {
+		for _, scope := range parsed {
 			if !slices.Contains(scopes, scope) {
 				oauthError(w, http.StatusBadRequest, "invalid_scope", "更新時不能擴大權限範圍。")
 				return
 			}
 		}
-		scopes = narrowed
+		narrowed = parsed
 	}
 	if requested := values.Get("resource"); requested != "" && requested != row.Resource {
 		oauthError(w, http.StatusBadRequest, "invalid_target", "resource 與授權時不同。")
@@ -1006,16 +1026,27 @@ func (s *Server) oauthRefresh(w http.ResponseWriter, r *http.Request, values url
 	}
 	// The refresh row is rotated inside issueOAuthTokens' transaction, so a
 	// failure from here on leaves it usable for a retry.
-	granted, ok := s.grantableScopes(w, r, row.Owner, scopes)
-	if !ok {
+	granted, check := s.grantableScopes(w, r, row.Owner, scopes)
+	switch check {
+	case grantFailed:
+		return
+	case grantDenied:
 		_ = s.store.RevokeAPITokenFamily(r.Context(), row.FamilyID)
 		return
+	}
+	access := granted
+	if narrowed != nil {
+		access = slices.DeleteFunc(slices.Clone(narrowed), func(v string) bool { return !slices.Contains(granted, v) })
+		if len(access) == 0 {
+			oauthError(w, http.StatusBadRequest, "invalid_scope", "這個帳號已沒有可授予的權限範圍。")
+			return
+		}
 	}
 	chainStart := int64(0)
 	if created, err := store.ParseTimestamp(row.CreatedAt); err == nil {
 		chainStart = created.Unix()
 	}
-	s.issueOAuthTokens(w, r, row.Owner, clientID, granted, row.Resource, row.FamilyID, familyExpires, row.ID, chainStart)
+	s.issueOAuthTokens(w, r, row.Owner, clientID, access, granted, row.Resource, row.FamilyID, familyExpires, row.ID, chainStart)
 }
 
 // oauthRevoke answers POST /oauth/revoke (RFC 7009). It always answers 200 so

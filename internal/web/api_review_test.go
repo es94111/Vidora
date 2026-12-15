@@ -380,3 +380,89 @@ func TestAIActivityDoesNotShowAnotherOwnersLiveTitle(t *testing.T) {
 		t.Fatalf("AI activity leaks another owner's live title: %s", own.Body)
 	}
 }
+
+func TestNarrowRefreshKeepsWholeGrant(t *testing.T) {
+	server, manager, _ := apiTestServer(t)
+	staff := signedIn(t, manager, adminTestStaff)
+	redirect := "https://client.example/callback"
+	clientID := registerClient(t, server, redirect)
+	verifier, challenge := pkcePair()
+	location := authorize(t, server, staff, url.Values{
+		"response_type": {"code"}, "client_id": {clientID}, "redirect_uri": {redirect},
+		"code_challenge": {challenge}, "code_challenge_method": {"S256"}, "scope": {"vidora.read vidora.admin"},
+	}, "approve")
+	issued := tokenRequest(t, server, url.Values{"grant_type": {"authorization_code"}, "client_id": {clientID},
+		"code": {location.Query().Get("code")}, "redirect_uri": {redirect}, "code_verifier": {verifier}})
+	if issued.Code != http.StatusOK {
+		t.Fatalf("exchange status = %d, body = %s", issued.Code, issued.Body)
+	}
+	refresh := decodeObject(t, issued)["refresh_token"].(string)
+	narrow := tokenRequest(t, server, url.Values{"grant_type": {"refresh_token"}, "client_id": {clientID},
+		"refresh_token": {refresh}, "scope": {"vidora.read"}})
+	if narrow.Code != http.StatusOK {
+		t.Fatalf("narrow refresh status = %d, body = %s", narrow.Code, narrow.Body)
+	}
+	narrowed := decodeObject(t, narrow)
+	if narrowed["scope"] != "vidora.read" {
+		t.Fatalf("narrowed access scope = %v", narrowed["scope"])
+	}
+	wide := tokenRequest(t, server, url.Values{"grant_type": {"refresh_token"}, "client_id": {clientID},
+		"refresh_token": {narrowed["refresh_token"].(string)}, "scope": {"vidora.read vidora.admin"}})
+	if wide.Code != http.StatusOK {
+		t.Fatalf("grant shrank after a narrow refresh: status = %d, body = %s", wide.Code, wide.Body)
+	}
+}
+
+func TestGrantListCombinesGrantsToOneClient(t *testing.T) {
+	server, _, _ := apiTestServer(t)
+	ctx := context.Background()
+	now := time.Now()
+	stamp := func(at time.Time) string { return store.FormatTimestamp(at) }
+	for i, scopes := range []string{"vidora.read vidora.admin", "vidora.read"} {
+		family := store.NewUUID()
+		created := now.Add(time.Duration(i) * time.Minute)
+		if _, err := server.store.InsertOAuthTokenPair(ctx,
+			store.APIToken{Owner: adminTestStaff, Kind: store.APITokenKindAccess, TokenHash: "a" + family, ClientID: "c1",
+				FamilyID: family, Scopes: scopes, CreatedAt: stamp(created), ExpiresAt: stamp(now.Add(time.Hour)),
+				FamilyExpiresAt: stamp(now.Add(time.Duration(30-i*20) * 24 * time.Hour))},
+			store.APIToken{Owner: adminTestStaff, Kind: store.APITokenKindRefresh, TokenHash: "r" + family, ClientID: "c1",
+				FamilyID: family, Scopes: scopes, CreatedAt: stamp(created), ExpiresAt: stamp(now.Add(time.Duration(30-i*20) * 24 * time.Hour)),
+				FamilyExpiresAt: stamp(now.Add(time.Duration(30-i*20) * 24 * time.Hour))},
+			"", now.Unix(), now); err != nil {
+			t.Fatalf("insert grant %d: %v", i, err)
+		}
+	}
+	grants, err := server.store.ListOAuthGrants(ctx, adminTestStaff, now)
+	if err != nil || len(grants) != 1 {
+		t.Fatalf("grants = %v (%v)", grants, err)
+	}
+	if !strings.Contains(grants[0].Scopes, "vidora.admin") {
+		t.Fatalf("combined grant hides the admin scope: %v", grants[0])
+	}
+}
+
+func TestAuthorizeRepeatedParamDoesNotRedirectBeforeCheckingClient(t *testing.T) {
+	server, manager, _ := apiTestServer(t)
+	cookie := signedIn(t, manager, apiTestUser)
+	got := apiCall(t, server, http.MethodGet, "/oauth/authorize?client_id=nobody&redirect_uri=https://evil.example/cb&state=a&state=b", nil, cookie, "")
+	if got.Code >= 300 && got.Code < 400 {
+		t.Fatalf("unknown client was redirected to %q", got.Header().Get("Location"))
+	}
+	redirect := "https://client.example/callback"
+	clientID := registerClient(t, server, redirect)
+	ok := apiCall(t, server, http.MethodGet, "/oauth/authorize?client_id="+clientID+"&redirect_uri="+url.QueryEscape(redirect)+"&state=a&state=b", nil, cookie, "")
+	location := ok.Header().Get("Location")
+	if !strings.HasPrefix(location, redirect+"?") || !strings.Contains(location, "error=invalid_request") {
+		t.Fatalf("checked client status = %d, location = %q", ok.Code, location)
+	}
+}
+
+func TestMCPListVideosRefusesCommaTags(t *testing.T) {
+	server, manager, _ := apiTestServer(t)
+	cookie := signedIn(t, manager, apiTestUser)
+	secret, _ := createPAT(t, server, cookie, `{"name":"agent"}`)
+	reply := mcpCall(t, server, secret, `{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"list_videos","arguments":{"tags":["a,b"]}}}`)
+	if _, failed := reply["error"]; !failed {
+		t.Fatalf("comma tag was not refused: %v", reply)
+	}
+}

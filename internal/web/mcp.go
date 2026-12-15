@@ -263,11 +263,20 @@ func (s *Server) mcpCallTool(w http.ResponseWriter, r *http.Request, principal *
 		if tags, ok := args["tags"].([]any); ok && len(tags) > 0 {
 			names := []string{}
 			for _, tag := range tags {
-				if text, ok := tag.(string); ok && !strings.Contains(text, ",") {
+				text, _ := tag.(string)
+				if strings.Contains(text, ",") {
+					// The REST filter is comma separated: refuse rather than
+					// silently widen the search.
+					mcpError(w, message.ID, -32602, "標籤名稱不能包含逗號。")
+					return
+				}
+				if strings.TrimSpace(text) != "" {
 					names = append(names, text)
 				}
 			}
-			query.Set("tags", strings.Join(names, ","))
+			if len(names) > 0 {
+				query.Set("tags", strings.Join(names, ","))
+			}
 		}
 		if archived, ok := args["archived"].(bool); ok {
 			query.Set("archived", strconv.FormatBool(archived))

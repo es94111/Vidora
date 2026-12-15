@@ -23,13 +23,15 @@ import (
 // webActivitySkipped are writes that are not user operations or are already
 // recorded elsewhere: playback heartbeats (watch history), Ask AI (stored
 // with its question and answer in ai_activity), upload chunks (the upload's
-// start and completion are recorded), previews that change nothing, and the
-// background push-device registration.
+// start and completion are recorded), previews that change nothing, reading-audio
+// failure telemetry, and the background push-device registration.
 var webActivitySkipped = []*regexp.Regexp{
 	regexp.MustCompile(`^POST /api/videos/[^/]+/watch$`),
 	regexp.MustCompile(`^POST /api/videos/[^/]+/ask$`),
 	regexp.MustCompile(`^PUT /api/videos/[^/]+/uploads/[^/]+$`),
 	regexp.MustCompile(`^POST /api/videos/[^/]+/subtitle-layouts?/preview$`),
+	regexp.MustCompile(`^POST /api/videos/[^/]+/subtitles/preview$`),
+	regexp.MustCompile(`^POST /api/videos/[^/]+/reading/client-events$`),
 	regexp.MustCompile(`^POST /api/user/reading-voice-preview$`),
 	regexp.MustCompile(`^(PUT|DELETE) /api/push-device$`),
 }
@@ -105,7 +107,7 @@ func (s *Server) withUserActivity(next http.Handler) http.Handler {
 			return
 		}
 		recorder := &statusRecorder{ResponseWriter: w}
-		next.ServeHTTP(recorder, r)
+		next.ServeHTTP(recorder, r.WithContext(context.WithValue(r.Context(), sessionCacheKey{}, &sessionCache{session: session})))
 		_, _, activityIP, _ := RequestInfo(r)
 		path := r.URL.Path
 		s.store.RecordUserActivity(r.Context(), store.UserActivity{

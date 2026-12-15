@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 )
@@ -352,7 +353,8 @@ type OAuthGrant struct {
 	ExpiresAt  string
 }
 
-// ListOAuthGrants lists, per client, the owner's live refresh-token grants.
+// ListOAuthGrants lists, per client, the owner's live refresh-token grants,
+// combining several grants to one client (all scopes, latest expiry).
 // created_at is when the user approved the grant (the family's first row) and
 // last_used_at the latest use of any of its tokens, not the last rotation.
 func (s *Store) ListOAuthGrants(ctx context.Context, owner string, now time.Time) ([]OAuthGrant, error) {
@@ -373,7 +375,26 @@ func (s *Store) ListOAuthGrants(ctx context.Context, owner string, now time.Time
 				&grant.LastUsedAt, &grant.ExpiresAt); err != nil {
 				return err
 			}
-			if _, seen := byClient[grant.ClientID]; seen {
+			if at, seen := byClient[grant.ClientID]; seen {
+				// One client can hold several live grants (approved twice):
+				// show their combined reach so no access is hidden.
+				merged := &grants[at]
+				scopes := strings.Fields(merged.Scopes)
+				for _, scope := range strings.Fields(grant.Scopes) {
+					if !slices.Contains(scopes, scope) {
+						scopes = append(scopes, scope)
+					}
+				}
+				merged.Scopes = strings.Join(scopes, " ")
+				if grant.CreatedAt < merged.CreatedAt {
+					merged.CreatedAt = grant.CreatedAt
+				}
+				if grant.LastUsedAt > merged.LastUsedAt {
+					merged.LastUsedAt = grant.LastUsedAt
+				}
+				if grant.ExpiresAt > merged.ExpiresAt {
+					merged.ExpiresAt = grant.ExpiresAt
+				}
 				return nil
 			}
 			byClient[grant.ClientID] = len(grants)
@@ -401,6 +422,33 @@ func (s *Store) InsertOAuthClient(ctx context.Context, client OAuthClient) error
 		"INSERT INTO oauth_clients (client_id, client_name, redirect_uris, created_at, last_used_at) VALUES (?, ?, ?, ?, ?)",
 		client.ClientID, client.ClientName, client.RedirectURIs, client.CreatedAt, client.LastUsedAt)
 	return err
+}
+
+// InsertOAuthClientCapped registers one client unless limit clients already
+// exist; the count and the insert share one write transaction, so concurrent
+// registrations cannot all pass the check. ok=false means the cap was reached.
+func (s *Store) InsertOAuthClientCapped(ctx context.Context, client OAuthClient, limit int) (bool, error) {
+	if client.CreatedAt == "" {
+		client.CreatedAt = s.timestamp()
+	}
+	ok := false
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		var count int
+		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM oauth_clients").Scan(&count); err != nil {
+			return err
+		}
+		if count >= limit {
+			return nil
+		}
+		if _, err := tx.ExecContext(ctx,
+			"INSERT INTO oauth_clients (client_id, client_name, redirect_uris, created_at, last_used_at) VALUES (?, ?, ?, ?, ?)",
+			client.ClientID, client.ClientName, client.RedirectURIs, client.CreatedAt, client.LastUsedAt); err != nil {
+			return err
+		}
+		ok = true
+		return nil
+	})
+	return ok, err
 }
 
 // OAuthClientByID loads one registered client.

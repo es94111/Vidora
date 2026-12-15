@@ -105,3 +105,24 @@ func TestPruneOAuthClientsKeepsClientsWithLiveGrants(t *testing.T) {
 		}
 	}
 }
+
+func TestInsertOAuthClientCappedHoldsUnderConcurrency(t *testing.T) {
+	handle, s := openStore(t)
+	ctx := context.Background()
+	if _, err := store.Apply(ctx, handle); err != nil {
+		t.Fatalf("apply migrations: %v", err)
+	}
+	var wg sync.WaitGroup
+	for i := 0; i < 20; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			_, _ = s.InsertOAuthClientCapped(ctx, store.OAuthClient{ClientID: fmt.Sprintf("client-%d", i), ClientName: "x", RedirectURIs: "[]"}, 5)
+		}(i)
+	}
+	wg.Wait()
+	count, err := s.CountOAuthClients(ctx)
+	if err != nil || count != 5 {
+		t.Fatalf("clients = %d (%v)", count, err)
+	}
+}
