@@ -152,7 +152,7 @@ func apiResourceAllowed(r *http.Request, resource string, mcp bool) bool {
 	case origin, origin + "/":
 		return true
 	case origin + "/mcp":
-		return true // MCP tools call the same read handlers.
+		return mcp
 	case origin + "/api/v1":
 		return !mcp
 	}
@@ -251,16 +251,34 @@ func (s *Server) authenticateBearer(w http.ResponseWriter, r *http.Request, scop
 	if row.Kind == store.APITokenKindAccess && row.FamilyID != "" {
 		budget = "family:" + row.FamilyID
 	}
+	principal := &apiPrincipal{
+		Email:     row.Owner,
+		Scopes:    row.Scopes,
+		TokenID:   row.ID,
+		Kind:      row.Kind,
+		ClientID:  row.ClientID,
+		ExpiresAt: expires,
+	}
+	recordDenied := func(status int) {
+		source := store.UserActivityAPI
+		if mcp {
+			source = store.UserActivityMCP
+		}
+		s.recordAPIActivity(r.Context(), r, principal, source, r.Method+" "+activityRoute(r.URL.Path), r.Method, r.URL.Path, status)
+	}
 	if retry := s.apiAccess.perToken.Allow(budget); retry > 0 {
 		w.Header().Set("Cache-Control", "no-store")
+		recordDenied(http.StatusTooManyRequests)
 		writeThrottled(w, messageAPIThrottled, retry)
 		return nil
 	}
 	if account.Role(r.Context(), s.store, row.Owner) == account.RoleGuest {
+		recordDenied(http.StatusForbidden)
 		writeBearerError(w, r, http.StatusForbidden, "insufficient_scope", messageAPIGuest, "", mcp)
 		return nil
 	}
 	if scope != "" && !apitoken.HasScope(row.Scopes, scope) {
+		recordDenied(http.StatusForbidden)
 		writeBearerError(w, r, http.StatusForbidden, "insufficient_scope", messageAPIScope, scope, mcp)
 		return nil
 	}
@@ -275,14 +293,7 @@ func (s *Server) authenticateBearer(w http.ResponseWriter, r *http.Request, scop
 			}
 		}
 	}
-	return &apiPrincipal{
-		Email:     row.Owner,
-		Scopes:    row.Scopes,
-		TokenID:   row.ID,
-		Kind:      row.Kind,
-		ClientID:  row.ClientID,
-		ExpiresAt: expires,
-	}
+	return principal
 }
 
 // credentialRevoked reports whether an API credential was issued at or before

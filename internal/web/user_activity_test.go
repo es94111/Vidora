@@ -18,6 +18,9 @@ func countActivity(t *testing.T, server *Server, where string, args ...any) int 
 }
 
 func TestActivityRouteHelpers(t *testing.T) {
+	if got := activityPath("/api/admin/users/a%40b.com/123/a@b.com", false); got != "/api/admin/users/{id}/123/{id}" {
+		t.Fatal(got)
+	}
 	for path, want := range map[string]string{
 		"/api/videos/9f1c2d3e4b5a/notes/12": "/api/videos/{id}/notes/{id}",
 		"/api/folders/abc12345def":          "/api/folders/{id}",
@@ -41,7 +44,6 @@ func TestActivityRouteHelpers(t *testing.T) {
 		{http.MethodPost, "/api/videos/abc12345/watch"},
 		{http.MethodPost, "/api/videos/abc12345/ask"},
 		{http.MethodPut, "/api/videos/abc12345/uploads/up12345678"},
-		{http.MethodPost, "/api/admin/users"},
 		{http.MethodPost, "/api/v1/videos"},
 		{http.MethodPost, "/auth/logout"},
 	} {
@@ -50,6 +52,7 @@ func TestActivityRouteHelpers(t *testing.T) {
 		}
 	}
 	for _, line := range [][2]string{
+		{http.MethodPost, "/api/admin/users"},
 		{http.MethodPost, "/api/folders"},
 		{http.MethodDelete, "/api/videos/abc12345"},
 		{http.MethodPut, "/api/videos/abc12345/notes/3"},
@@ -123,10 +126,22 @@ func TestUserActivityRecordsAIToolCalls(t *testing.T) {
 		apiTestUser, "/api/videos/"+videoID, tokenID); n != 1 {
 		t.Fatalf("mcp rows = %d", n)
 	}
+	apiCall(t, server, http.MethodGet, "/api/v1/admin/overview", bearer(secret), nil, "")
+	if n := countActivity(t, server, "token_id = ? AND source = 'api' AND status_code = 403", tokenID); n != 1 {
+		t.Fatalf("denied rows = %d", n)
+	}
+	mcpCall(t, server, secret, `{"jsonrpc":"2.0","id":4,"method":"ping"}`)
+	if n := countActivity(t, server, "token_id = ? AND source = 'mcp' AND action = 'ping'", tokenID); n != 1 {
+		t.Fatalf("ping rows = %d", n)
+	}
+	mcpCall(t, server, secret, `{"jsonrpc":`)
+	if n := countActivity(t, server, "token_id = ? AND source = 'mcp' AND action = 'invalid request' AND status_code = 400", tokenID); n != 1 {
+		t.Fatalf("malformed rows = %d", n)
+	}
 	// A read-only key asking for the admin tool is refused and still recorded.
 	mcpCall(t, server, secret, `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"admin_api_request","arguments":{"method":"GET","path":"/api/admin/users"}}}`)
 	if n := countActivity(t, server,
-		"owner = ? AND source = 'mcp' AND action = 'tool admin_api_request' AND status_code = 403", apiTestUser); n != 1 {
+		"owner = ? AND source = 'mcp' AND action = 'tool admin_api_request' AND method = 'POST' AND target = '/mcp' AND status_code = 403", apiTestUser); n != 1 {
 		t.Fatalf("refused mcp rows = %d", n)
 	}
 }

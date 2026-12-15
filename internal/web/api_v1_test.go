@@ -247,6 +247,9 @@ func TestAPIV1ExpiryRateLimitAndGuest(t *testing.T) {
 	if limited.Code != http.StatusTooManyRequests || limited.Header().Get("Retry-After") == "" {
 		t.Fatalf("over budget status = %d, retry = %q", limited.Code, limited.Header().Get("Retry-After"))
 	}
+	if n := countActivity(t, server, "owner = ? AND source = 'api' AND status_code = 429", apiTestUser); n != 1 {
+		t.Fatalf("throttled rows = %d", n)
+	}
 	server.apiAccess.perToken = apitoken.NewLimiter(60, time.Minute, 64, nil)
 
 	real := server.apiAccess.now
@@ -420,7 +423,8 @@ func TestOAuthAuthorizationCodeFlow(t *testing.T) {
 	// covers that, so this flow does not replay it.
 	access := tokens["access_token"].(string)
 	me := apiCall(t, server, http.MethodGet, "/api/v1/me", bearer(access), nil, "")
-	if me.Code != http.StatusOK || decodeObject(t, me)["token_type"] != "oauth" {
+	mcpCall(t, server, access, `{"jsonrpc":"2.0","id":1,"method":"ping"}`)
+	if me.Code != http.StatusUnauthorized {
 		t.Fatalf("oauth me status = %d, body = %s", me.Code, me.Body)
 	}
 
@@ -437,7 +441,7 @@ func TestOAuthAuthorizationCodeFlow(t *testing.T) {
 	if replay := tokenRequest(t, server, refresh); replay.Code != http.StatusBadRequest {
 		t.Fatalf("refresh replay status = %d", replay.Code)
 	}
-	if revoked := apiCall(t, server, http.MethodGet, "/api/v1/me", bearer(next["access_token"].(string)), nil, ""); revoked.Code != http.StatusUnauthorized {
+	if revoked := apiCall(t, server, http.MethodPost, "/mcp", bearer(next["access_token"].(string)), nil, ""); revoked.Code != http.StatusUnauthorized {
 		t.Fatalf("access token after replay status = %d", revoked.Code)
 	}
 	if again := tokenRequest(t, server, url.Values{"grant_type": {"refresh_token"}, "client_id": {clientID},

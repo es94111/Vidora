@@ -13,7 +13,7 @@ import (
 // User activity logging (store.RecordUserActivity).
 //
 // Every signed-in write under /api/ is recorded as an action and its object:
-// the method, the route with identifiers folded to {id}, the raw path, the
+// the method, the route with identifiers folded to {id}, the email-redacted path, the
 // video it touches and the status code. Bodies, query strings and changed
 // content are never stored. Browsing (GET/HEAD) is not recorded.
 //
@@ -48,12 +48,15 @@ func activityIDLike(segment string) bool {
 }
 
 // activityRoute folds identifiers to {id} so actions group by route.
-func activityRoute(path string) string {
+func activityRoute(path string) string { return activityPath(path, true) }
+
+// Keep object IDs in targets, but never email addresses.
+func activityPath(path string, foldIDs bool) string {
 	segments := strings.Split(path, "/")
 	for index, segment := range segments {
 		// An email address in a path (raw or percent-encoded) is folded too,
 		// so the route column never keeps one.
-		if activityIDLike(segment) || strings.Contains(segment, "@") ||
+		if (foldIDs && activityIDLike(segment)) || strings.Contains(segment, "@") ||
 			strings.Contains(strings.ToLower(segment), "%40") {
 			segments[index] = "{id}"
 		}
@@ -83,7 +86,7 @@ func webActivityRecorded(method, path string) bool {
 	case http.MethodGet, http.MethodHead, http.MethodOptions:
 		return false
 	}
-	if !strings.HasPrefix(path, "/api/") || strings.HasPrefix(path, "/api/admin") ||
+	if !strings.HasPrefix(path, "/api/") ||
 		strings.HasPrefix(path, "/api/v1/") || path == "/api/v1" {
 		return false
 	}
@@ -118,7 +121,7 @@ func (s *Server) withUserActivity(next http.Handler) http.Handler {
 			Source:     store.UserActivityWeb,
 			Action:     r.Method + " " + activityRoute(path),
 			Method:     r.Method,
-			Target:     path,
+			Target:     activityPath(path, false),
 			VideoID:    activityVideoID(path),
 			StatusCode: recorder.statusCode(),
 			IPAddress:  activityIP,
@@ -131,13 +134,16 @@ func (s *Server) recordAPIActivity(ctx context.Context, r *http.Request, princip
 	if s.store == nil || principal == nil {
 		return
 	}
+	if source == store.UserActivityMCP && (target == "" || method == "") {
+		method, target = r.Method, r.URL.Path
+	}
 	_, _, activityIP, _ := RequestInfo(r)
 	s.store.RecordUserActivity(ctx, store.UserActivity{
 		Owner:      principal.Email,
 		Source:     source,
 		Action:     action,
 		Method:     method,
-		Target:     target,
+		Target:     activityPath(target, false),
 		VideoID:    activityVideoID(target),
 		StatusCode: status,
 		TokenID:    principal.TokenID,
