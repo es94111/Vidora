@@ -46,8 +46,11 @@ var v1ReadRoutes = map[string]string{
 }
 
 var (
-	v1JobIDPattern     = regexp.MustCompile(`^[A-Za-z0-9-]{1,64}$`)
-	v1AdminPathPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_./-]{0,199}$`)
+	v1JobIDPattern = regexp.MustCompile(`^[A-Za-z0-9-]{1,64}$`)
+	// Admin routes carry ids and account emails (users/{email}); r.URL.Path is
+	// already decoded, so "@", "+" and capitals must pass. ".." and "//" are
+	// rejected separately.
+	v1AdminPathPattern = regexp.MustCompile(`^[a-z0-9][A-Za-z0-9_.@+~/-]{0,199}$`)
 )
 
 const maxV1QueryLength = 2048

@@ -425,6 +425,9 @@ func (s *Service) SaveUser(ctx context.Context, actor string, payload map[string
 				target, s.Now().Unix(), now); err != nil {
 				return err
 			}
+			if err := store.RevokeOwnerAPITokensTx(ctx, tx, target, now); err != nil {
+				return err
+			}
 		}
 		action := "user.update"
 		if creating {
@@ -467,6 +470,10 @@ func (s *Service) RevokeUser(ctx context.Context, actor, email string) (map[stri
 			"INSERT INTO revoked_accounts(email, revoked_before, revoked_at) VALUES (?, ?, ?) "+
 				"ON CONFLICT(email) DO UPDATE SET revoked_before = excluded.revoked_before, revoked_at = excluded.revoked_at",
 			email, s.Now().Unix(), now); err != nil {
+			return err
+		}
+		// API keys and OAuth grants die with the sessions.
+		if err := store.RevokeOwnerAPITokensTx(ctx, tx, email, now); err != nil {
 			return err
 		}
 		// Revoking every session also silences the account's iPhones.

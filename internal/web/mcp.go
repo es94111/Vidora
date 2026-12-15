@@ -3,9 +3,9 @@ package web
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"regexp"
 	"slices"
@@ -98,7 +98,7 @@ var mcpTools = []mcpTool{
 			"寫入與刪除會直接生效並寫入稽核紀錄。可用端點請見 /openapi.yaml 的 /api/v1/admin 區段。",
 		InputSchema: objectSchema(map[string]any{
 			"method": map[string]any{"type": "string", "enum": []string{"GET", "POST", "PUT", "DELETE"}},
-			"path":   map[string]any{"type": "string", "pattern": "^/api/admin/[a-z0-9][a-z0-9_./-]{0,199}$", "description": "例如 /api/admin/users"},
+			"path":   map[string]any{"type": "string", "pattern": "^/api/admin/[a-z0-9][A-Za-z0-9_.@+~/-]{0,199}$", "description": "例如 /api/admin/users"},
 			"query":  map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}},
 			"body":   map[string]any{"description": "JSON 請求內容（POST/PUT）"},
 		}, "method", "path"),
@@ -300,17 +300,62 @@ func (s *Server) mcpCallTool(w http.ResponseWriter, r *http.Request, principal *
 	inner := internalRequest(withPrincipal(r, principal), http.MethodGet, path, query.Encode())
 	inner.Body = http.NoBody
 	inner.ContentLength = 0
-	recorder := httptest.NewRecorder()
+	recorder := newMCPRecorder()
 	s.api(recorder, inner)
 	s.recordAPIActivity(r.Context(), r, principal, store.UserActivityMCP,
 		"tool "+tool.Name, http.MethodGet, path, recorder.Code)
 	s.mcpRelay(w, message.ID, recorder)
 }
 
+// errMCPResultTooLarge stops an inner handler once its answer passes
+// mcpResultLimit, so a large download is never buffered whole in memory.
+var errMCPResultTooLarge = errors.New("mcp result too large")
+
+// mcpRecorder captures an inner handler's answer for a tool result, keeping at
+// most mcpResultLimit bytes. Writes past the limit fail, which ends streaming
+// handlers early instead of holding a backup or export in memory.
+type mcpRecorder struct {
+	header      http.Header
+	Code        int
+	body        bytes.Buffer
+	overflow    bool
+	wroteHeader bool
+}
+
+func newMCPRecorder() *mcpRecorder {
+	return &mcpRecorder{header: http.Header{}, Code: http.StatusOK}
+}
+
+func (m *mcpRecorder) Header() http.Header { return m.header }
+
+func (m *mcpRecorder) WriteHeader(status int) {
+	if m.wroteHeader {
+		return
+	}
+	m.wroteHeader = true
+	m.Code = status
+}
+
+func (m *mcpRecorder) Write(p []byte) (int, error) {
+	m.WriteHeader(http.StatusOK)
+	if m.overflow {
+		return 0, errMCPResultTooLarge
+	}
+	if m.body.Len()+len(p) > mcpResultLimit {
+		m.overflow = true
+		m.body.Reset()
+		return 0, errMCPResultTooLarge
+	}
+	return m.body.Write(p)
+}
+
+// Flush is a no-op so handlers that flush still work.
+func (m *mcpRecorder) Flush() {}
+
 // mcpRelay turns an inner handler response into a tool result.
-func (s *Server) mcpRelay(w http.ResponseWriter, id json.RawMessage, recorder *httptest.ResponseRecorder) {
-	body := recorder.Body.Bytes()
-	if len(body) > mcpResultLimit {
+func (s *Server) mcpRelay(w http.ResponseWriter, id json.RawMessage, recorder *mcpRecorder) {
+	body := recorder.body.Bytes()
+	if recorder.overflow || len(body) > mcpResultLimit {
 		mcpToolText(w, id, "回應內容過大，請改用 REST API 分頁或指定較小的範圍。", true)
 		return
 	}
@@ -346,8 +391,15 @@ func (s *Server) mcpAdminRequest(w http.ResponseWriter, r *http.Request, princip
 		return
 	}
 	var payload []byte
-	if body, present := args["body"]; present && method != http.MethodGet && method != http.MethodDelete {
-		payload, _ = json.Marshal(body)
+	if method != http.MethodGet {
+		// adminAPI accepts only application/json for changes, so a change
+		// without a body (DELETE, a bare POST action) still sends "{}".
+		payload = []byte("{}")
+		if body, present := args["body"]; present && method != http.MethodDelete {
+			if encoded, err := json.Marshal(body); err == nil {
+				payload = encoded
+			}
+		}
 	}
 	inner := internalRequest(withPrincipal(r, principal), method, "/api/admin/"+suffix, query.Encode())
 	inner.Header.Del("Sec-Fetch-Site")
@@ -358,7 +410,7 @@ func (s *Server) mcpAdminRequest(w http.ResponseWriter, r *http.Request, princip
 	} else {
 		inner.Header.Del("Content-Type")
 	}
-	recorder := httptest.NewRecorder()
+	recorder := newMCPRecorder()
 	s.adminAPI(recorder, inner)
 	s.recordAPIActivity(r.Context(), r, principal, store.UserActivityMCP,
 		"tool admin_api_request", method, "/api/admin/"+suffix, recorder.Code)

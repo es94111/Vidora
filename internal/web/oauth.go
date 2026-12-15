@@ -278,7 +278,7 @@ func (s *Server) oauthRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := s.apiAccess.now().UTC()
-	_ = s.store.PruneOAuthClients(r.Context(), now.Add(-oauthClientIdleTTL))
+	_ = s.store.PruneOAuthClients(r.Context(), now.Add(-oauthClientIdleTTL), now)
 	count, err := s.store.CountOAuthClients(r.Context())
 	if err != nil {
 		s.writeError(w, http.StatusInternalServerError, MessageInternal)
@@ -326,6 +326,12 @@ type oauthRequest struct {
 	Scopes        []string `json:"scopes"`
 	State         string   `json:"state"`
 	Resource      string   `json:"resource"`
+	// RedirectSent records that the authorize request carried redirect_uri,
+	// which then must be repeated at the token endpoint (RFC 6749 4.1.3).
+	RedirectSent bool `json:"redirect_sent,omitempty"`
+	// IssuedAt is when the code was issued (unix seconds), so an account-wide
+	// sign-out after consent also kills the unexchanged code.
+	IssuedAt int64 `json:"iat,omitempty"`
 	// Bound at consent time.
 	Email string `json:"email,omitempty"`
 	JTI   string `json:"jti,omitempty"`
@@ -417,6 +423,7 @@ func (s *Server) parseAuthorizeRequest(r *http.Request, values url.Values) (requ
 		return request, client, "找不到這個應用程式（client_id 無效）。", ""
 	}
 	requested := values.Get("redirect_uri")
+	request.RedirectSent = requested != ""
 	if requested == "" && len(uris) == 1 {
 		requested = uris[0]
 	}
@@ -693,6 +700,7 @@ func (s *Server) oauthAuthorizeDecision(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	request.JTI = ""
+	request.IssuedAt = now.Unix()
 	encoded, _ := json.Marshal(request)
 	if _, err := s.store.TryInsertAuthEphemeral(r.Context(), apitoken.Hash(code), ephemeralOAuthCode,
 		string(encoded), now.Add(oauthCodeTTL)); err != nil {
@@ -804,8 +812,9 @@ func (s *Server) oauthExchangeCode(w http.ResponseWriter, r *http.Request, value
 		oauthError(w, http.StatusBadRequest, "invalid_grant", "授權碼無效、已使用或已過期。")
 		return
 	}
-	if request.ClientID != clientID || values.Get("redirect_uri") != request.RedirectURI ||
-		!pkceMatches(verifier, request.CodeChallenge) {
+	redirect, redirectGiven := values.Get("redirect_uri"), values.Has("redirect_uri")
+	redirectOK := redirect == request.RedirectURI || (!request.RedirectSent && !redirectGiven)
+	if request.ClientID != clientID || !redirectOK || !pkceMatches(verifier, request.CodeChallenge) {
 		oauthError(w, http.StatusBadRequest, "invalid_grant", "授權碼與用戶端、redirect_uri 或 code_verifier 不符。")
 		return
 	}
@@ -820,6 +829,13 @@ func (s *Server) oauthExchangeCode(w http.ResponseWriter, r *http.Request, value
 			return
 		}
 		resource = requested
+	}
+	if revoked, err := s.store.SessionRevocation(r.Context(), "", request.Email, request.IssuedAt); err != nil {
+		s.writeError(w, http.StatusInternalServerError, MessageInternal)
+		return
+	} else if revoked {
+		oauthError(w, http.StatusBadRequest, "invalid_grant", "授權碼無效、已使用或已過期。")
+		return
 	}
 	scopes, ok := s.grantableScopes(w, r, request.Email, request.Scopes)
 	if !ok {
@@ -940,7 +956,12 @@ func (s *Server) oauthRefresh(w http.ResponseWriter, r *http.Request, values url
 		return
 	}
 	familyExpires, err := store.ParseTimestamp(row.FamilyExpiresAt)
-	if row.RevokedAt != "" || err != nil || !now.Before(familyExpires) {
+	revoked, revErr := s.credentialRevoked(r.Context(), row.Owner, row.CreatedAt)
+	if revErr != nil {
+		s.writeError(w, http.StatusInternalServerError, MessageInternal)
+		return
+	}
+	if row.RevokedAt != "" || revoked || err != nil || !now.Before(familyExpires) {
 		oauthError(w, http.StatusBadRequest, "invalid_grant", "更新權杖已撤銷或過期。")
 		return
 	}

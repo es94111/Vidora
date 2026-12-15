@@ -73,6 +73,49 @@ func (s *Store) InsertAPIToken(ctx context.Context, row APIToken) (APIToken, err
 	return row, nil
 }
 
+// InsertAPITokenCapped inserts a credential only while the owner holds fewer
+// than limit live credentials of that kind. The count and the insert share one
+// write transaction (a single SQLite connection, or the Postgres transaction
+// lock), so parallel requests cannot pass the cap together. ok=false means the
+// cap was reached and nothing was written.
+func (s *Store) InsertAPITokenCapped(ctx context.Context, row APIToken, limit int, now time.Time) (APIToken, bool, error) {
+	if strings.TrimSpace(row.TokenHash) == "" || strings.TrimSpace(row.Owner) == "" || row.ExpiresAt == "" {
+		return APIToken{}, false, validationf("API 權杖資料不完整。")
+	}
+	if row.ID == "" {
+		row.ID = newUUID()
+	}
+	if row.CreatedAt == "" {
+		row.CreatedAt = s.timestamp()
+	}
+	row.Owner = strings.ToLower(strings.TrimSpace(row.Owner))
+	ok := false
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		var count int
+		if err := tx.QueryRowContext(ctx,
+			"SELECT COUNT(*) FROM api_tokens WHERE owner = ? AND kind = ? AND revoked_at = '' AND expires_at > ?",
+			row.Owner, row.Kind, FormatTimestamp(now)).Scan(&count); err != nil {
+			return err
+		}
+		if count >= limit {
+			return nil
+		}
+		if _, err := tx.ExecContext(ctx,
+			"INSERT INTO api_tokens ("+apiTokenColumns+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+			row.ID, row.Owner, row.Kind, row.Name, row.TokenHash, row.TokenHint, row.Scopes, row.ClientID,
+			row.FamilyID, row.Resource, row.CreatedAt, row.ExpiresAt, row.FamilyExpiresAt, row.LastUsedAt,
+			row.RotatedAt, row.RevokedAt); err != nil {
+			return err
+		}
+		ok = true
+		return nil
+	})
+	if err != nil || !ok {
+		return APIToken{}, false, err
+	}
+	return row, true, nil
+}
+
 // APITokenByHash looks a credential up by its digest. found=false covers an
 // unknown digest; revocation and expiry are the caller's to judge.
 func (s *Store) APITokenByHash(ctx context.Context, hash string) (APIToken, bool, error) {
@@ -127,6 +170,18 @@ func (s *Store) RevokeAPIToken(ctx context.Context, owner, kind, id string) (boo
 	}
 	affected, err := result.RowsAffected()
 	return affected == 1, err
+}
+
+// RevokeOwnerAPITokensTx revokes every live API credential of one account:
+// personal keys, OAuth access tokens and OAuth refresh tokens. Account-wide
+// sign-out, the console's "revoke sessions" and disabling an account call it
+// inside their own transaction, so a stolen key cannot outlive the response
+// to a compromise.
+func RevokeOwnerAPITokensTx(ctx context.Context, tx *sql.Tx, owner, at string) error {
+	_, err := tx.ExecContext(ctx,
+		"UPDATE api_tokens SET revoked_at = ? WHERE owner = ? AND revoked_at = ''",
+		at, strings.ToLower(strings.TrimSpace(owner)))
+	return err
 }
 
 // RevokeAPITokenFamily revokes every credential of one OAuth grant (its access
@@ -258,11 +313,17 @@ func (s *Store) CountOAuthClients(ctx context.Context) (int, error) {
 	return count, err
 }
 
-// PruneOAuthClients deletes clients registered before the cutoff that never
-// completed an authorization, so abandoned registrations do not pin the cap.
-func (s *Store) PruneOAuthClients(ctx context.Context, before time.Time) error {
+// PruneOAuthClients deletes clients that are idle since the cutoff and hold no
+// live credential: registrations that never completed an authorization, and
+// clients whose grants were all revoked or expired. Neither pins the cap.
+func (s *Store) PruneOAuthClients(ctx context.Context, before, now time.Time) error {
+	cutoff := FormatTimestamp(before)
 	_, err := s.db.ExecContext(ctx,
-		"DELETE FROM oauth_clients WHERE last_used_at = '' AND created_at < ?", FormatTimestamp(before))
+		"DELETE FROM oauth_clients WHERE ((last_used_at = '' AND created_at < ?) OR "+
+			"(last_used_at <> '' AND last_used_at < ?)) AND NOT EXISTS ("+
+			"SELECT 1 FROM api_tokens t WHERE t.client_id = oauth_clients.client_id "+
+			"AND t.revoked_at = '' AND t.expires_at > ?)",
+		cutoff, cutoff, FormatTimestamp(now))
 	return err
 }
 

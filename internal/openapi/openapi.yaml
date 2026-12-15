@@ -7611,7 +7611,7 @@ paths:
       operationId: oauthToken
       summary: OAuth 權杖端點
       description: |
-        authorization_code（需 code_verifier，且 redirect_uri 必須與授權時完全相同）與 refresh_token。
+        authorization_code（需 code_verifier；授權時帶了 redirect_uri 就必須帶上完全相同的值，授權時沒帶則可省略）與 refresh_token。
         存取權杖 1 小時；更新權杖每次使用都會輪替，重複使用舊的更新權杖會撤銷整個授權。
         授權最長 90 天，含 vidora.admin 時 30 天。每次簽發都會重新檢查帳號狀態與管理角色。
       tags: [oauth]

@@ -561,9 +561,10 @@ func truthy(value any) bool {
 	return true
 }
 
-// AccountActive reports whether the account may still sign in. API
-// credentials re-check it on every request, exactly like ReadSession does for
-// session cookies, so removing or disabling an account stops its tokens too.
+// AccountActive reports whether the account may still sign in (still allowed,
+// still enabled). API credentials re-check it on every request, so removing or
+// disabling an account stops its tokens too. It does not read the account-wide
+// sign-out mark; callers check that with store.SessionRevocation.
 func (m *Manager) AccountActive(ctx context.Context, email string) (bool, error) {
 	if m == nil {
 		return false, nil

@@ -96,7 +96,10 @@ func (s *Store) RevokeAccountSessions(ctx context.Context, email string, before 
 				"ON CONFLICT(email) DO UPDATE SET revoked_before = excluded.revoked_before, "+
 				"revoked_at = excluded.revoked_at",
 			email, moment, s.timestamp())
-		return err
+		if err != nil {
+			return err
+		}
+		return RevokeOwnerAPITokensTx(ctx, tx, email, s.timestamp())
 	})
 	if err != nil {
 		return 0, err

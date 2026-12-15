@@ -146,17 +146,21 @@ func (s *Server) authenticateBearer(w http.ResponseWriter, r *http.Request, scop
 	}
 	_, loginIP, _, _ := RequestInfo(r)
 	failKey := "ip:" + loginIP
-	if retry := s.apiAccess.failures.Peek(failKey); retry > 0 {
-		w.Header().Set("Cache-Control", "no-store")
-		writeThrottled(w, messageAPIThrottled, retry)
-		return nil
-	}
 	headers := r.Header.Values("Authorization")
 	if len(headers) == 0 {
 		writeBearerError(w, r, http.StatusUnauthorized, "", messageAPITokenMissing, "", mcp)
 		return nil
 	}
+	// The per-IP failure budget is charged and enforced only on failures, so
+	// another caller's bad tokens from a shared address (NAT, VPN, proxy)
+	// never lock out a valid credential. Credentials are high-entropy, so the
+	// budget slows abuse rather than guarding against guessing.
 	reject := func() *apiPrincipal {
+		if retry := s.apiAccess.failures.Peek(failKey); retry > 0 {
+			w.Header().Set("Cache-Control", "no-store")
+			writeThrottled(w, messageAPIThrottled, retry)
+			return nil
+		}
 		s.apiAccess.failures.Allow(failKey)
 		writeBearerError(w, r, http.StatusUnauthorized, "invalid_token", messageAPITokenInvalid, "", mcp)
 		return nil
@@ -200,6 +204,13 @@ func (s *Server) authenticateBearer(w http.ResponseWriter, r *http.Request, scop
 	if !active {
 		return reject()
 	}
+	if revoked, err := s.credentialRevoked(r.Context(), row.Owner, row.CreatedAt); err != nil {
+		s.logger.Error("確認 API 權杖撤銷狀態失敗", "error", err)
+		s.writeError(w, http.StatusInternalServerError, MessageInternal)
+		return nil
+	} else if revoked {
+		return reject()
+	}
 	if account.Role(r.Context(), s.store, row.Owner) == account.RoleGuest {
 		writeBearerError(w, r, http.StatusForbidden, "insufficient_scope", messageAPIGuest, "", mcp)
 		return nil
@@ -227,6 +238,19 @@ func (s *Server) authenticateBearer(w http.ResponseWriter, r *http.Request, scop
 		ClientID:  row.ClientID,
 		ExpiresAt: expires,
 	}
+}
+
+// credentialRevoked reports whether an API credential was issued at or before
+// the account's last account-wide sign-out (user "sign out everywhere", the
+// console's "revoke sessions", or disabling the account). Those actions also
+// revoke the rows themselves; this check keeps a credential dead even if a row
+// was missed. An unreadable timestamp counts as revoked.
+func (s *Server) credentialRevoked(ctx context.Context, owner, createdAt string) (bool, error) {
+	issued, err := store.ParseTimestamp(createdAt)
+	if err != nil {
+		return true, nil
+	}
+	return s.store.SessionRevocation(ctx, "", owner, issued.Unix())
 }
 
 // staffRole reports whether the account holds a deployment role that opens

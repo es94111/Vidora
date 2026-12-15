@@ -220,7 +220,7 @@ func (s *Server) apiTokensCreate(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, http.StatusInternalServerError, MessageInternal)
 		return
 	}
-	row, err := s.store.InsertAPIToken(r.Context(), store.APIToken{
+	row, inserted, err := s.store.InsertAPITokenCapped(r.Context(), store.APIToken{
 		Owner:     strings.ToLower(session.Email),
 		Kind:      store.APITokenKindPersonal,
 		Name:      name,
@@ -229,10 +229,14 @@ func (s *Server) apiTokensCreate(w http.ResponseWriter, r *http.Request) {
 		Scopes:    apitoken.JoinScopes(scopes),
 		CreatedAt: store.FormatTimestamp(now),
 		ExpiresAt: store.FormatTimestamp(now.Add(lifetime)),
-	})
+	}, apitoken.MaxPersonalTokens, now)
 	if err != nil {
 		s.logger.Error("建立 API 金鑰失敗", "error", err)
 		s.writeError(w, http.StatusInternalServerError, MessageInternal)
+		return
+	}
+	if !inserted {
+		s.writeError(w, http.StatusConflict, "每個帳號最多 "+itoa(apitoken.MaxPersonalTokens)+" 把有效的 API 金鑰，請先撤銷不用的金鑰。")
 		return
 	}
 	s.auditAPI(r.Context(), session.Email, "api_token.create", row.ID,
