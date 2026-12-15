@@ -592,6 +592,7 @@ func (s *Server) shareAsk(w http.ResponseWriter, r *http.Request, token, videoID
 		})
 		return nil
 	}
+	askRecord.Answer = answer
 	askRecord.Finish(ctx, "")
 	writeJSON(w, http.StatusOK, map[string]any{
 		"answer": answer, "sources": sources, "web_sources": webResults, "citations": citations,

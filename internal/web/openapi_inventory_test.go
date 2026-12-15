@@ -32,11 +32,14 @@ const (
 	authSession    authLevel = "session"
 	authAdmin      authLevel = "admin"
 	authShareToken authLevel = "share-token"
+	// /api/v1 and /mcp: bearer credential (API key or OAuth access token).
+	authToken      authLevel = "token"
+	authTokenAdmin authLevel = "token-admin"
 )
 
 func (l authLevel) valid() bool {
 	switch l {
-	case authPublic, authSession, authAdmin, authShareToken:
+	case authPublic, authSession, authAdmin, authShareToken, authToken, authTokenAdmin:
 		return true
 	}
 	return false
@@ -108,7 +111,7 @@ func TestOpenAPIOperationsAreStructurallyComplete(t *testing.T) {
 			seen[id] = routeKey(op.method, op.path)
 		}
 		if !op.authLevel.valid() {
-			t.Errorf("%s %s 的 x-vidora-auth-level 為 %q，必須是 public/session/admin/share-token", op.method, op.path, op.authLevel)
+			t.Errorf("%s %s 的 x-vidora-auth-level 為 %q，必須是 public/session/admin/share-token/token/token-admin", op.method, op.path, op.authLevel)
 		}
 		if len(op.tags) == 0 {
 			t.Errorf("%s %s 未標註 tags（功能域）", op.method, op.path)
@@ -263,6 +266,47 @@ func TestOpenAPIRoutesLinkedToImplementation(t *testing.T) {
 	for _, op := range oadOperations(t) {
 		if !documentedCoveredByDerived(op, derived) {
 			t.Errorf("%s %s 未對上任何分派推導模板（缺口：描述存在但無實作）", op.method, op.path)
+		}
+	}
+}
+
+// TestOpenAPIV1AdminMirrorComplete keeps /api/v1/admin in step with the
+// console: every documented /api/admin operation must have its generated
+// mirror (scripts/openapi-v1-mirror.py) with the admin-scoped credential.
+func TestOpenAPIV1AdminMirrorComplete(t *testing.T) {
+	ops := oadOperations(t)
+	byKey := map[string]oadOperation{}
+	for _, op := range ops {
+		byKey[routeKey(op.method, op.path)] = op
+	}
+	for _, op := range ops {
+		rest, ok := strings.CutPrefix(op.path, "/api/admin/")
+		if !ok {
+			continue
+		}
+		mirror, found := byKey[routeKey(op.method, "/api/v1/admin/"+rest)]
+		if !found {
+			t.Errorf("%s %s 缺少 /api/v1/admin 鏡像；請執行 python3 scripts/openapi-v1-mirror.py", op.method, op.path)
+			continue
+		}
+		if mirror.authLevel != authTokenAdmin {
+			t.Errorf("%s %s 的鏡像授權級別為 %q，應為 token-admin", op.method, mirror.path, mirror.authLevel)
+		}
+		wantID := "v1" + strings.ToUpper(op.raw["operationId"].(string)[:1]) + op.raw["operationId"].(string)[1:]
+		if mirror.raw["operationId"] != wantID {
+			t.Errorf("%s %s 的鏡像 operationId 為 %v，應為 %s（鏡像已過期？）", op.method, mirror.path, mirror.raw["operationId"], wantID)
+		}
+	}
+	for _, op := range ops {
+		if op.authLevel != authToken && op.authLevel != authTokenAdmin {
+			continue
+		}
+		security, _ := op.raw["security"].([]any)
+		if len(security) == 0 {
+			t.Errorf("%s %s 是 token 級端點卻沒有 security", op.method, op.path)
+		}
+		if !strings.HasPrefix(op.path, "/api/v1/") && op.path != "/mcp" {
+			t.Errorf("%s %s 是 token 級端點，但不在 /api/v1 或 /mcp 底下", op.method, op.path)
 		}
 	}
 }

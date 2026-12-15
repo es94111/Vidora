@@ -319,10 +319,7 @@ func (s *Service) ExportCSV(ctx context.Context, actor, kind string, query map[s
 		}
 		builder.WriteString(CSVLine(values))
 	}
-	if err := Audit(ctx, s.Store.DB(), actor, "logs.export", kind,
-		fmt.Sprintf("rows=%d; max=10000", len(items))); err != nil {
-		return nil, 0, err
-	}
+	// Exporting a log is not itself audited (owner decision, 2026-12-15).
 	return []byte(builder.String()), int(numberValue(result["total"])), nil
 }
 

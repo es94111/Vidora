@@ -275,6 +275,11 @@ func (s *Server) authCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	setCookie(w, auth.CookieName, token, int(auth.SessionTTL.Seconds()), secure)
 	setCookie(w, auth.StateCookieName, "", 0, secure)
+	if target := oauthResumeTarget(r); target != "" {
+		// An AI tool started an OAuth authorization before this sign-in.
+		redirect(w, target)
+		return
+	}
 	redirect(w, "/workspace")
 }
 

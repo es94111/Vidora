@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
 	"github.com/es94111/vidora/internal/access"
 	"github.com/es94111/vidora/internal/account"
@@ -64,12 +65,31 @@ func cookieValue(r *http.Request, name string) string {
 
 // sessionOf verifies the session cookie. A nil session with a nil error means
 // "not signed in", which is how ReadSession reports every rejection.
+//
+// A request that arrived through /api/v1 or /mcp carries a verified API
+// principal instead; it stands in for the cookie and the cookie is ignored.
 func (s *Server) sessionOf(r *http.Request) (*auth.Session, error) {
 	if s.sessions == nil || !s.sessions.Enabled() {
 		return nil, nil
 	}
+	if principal := principalOf(r); principal != nil {
+		return principal.session(), nil
+	}
+	if cached, ok := r.Context().Value(sessionCacheKey{}).(*sessionCache); ok && cached.used.CompareAndSwap(false, true) {
+		return cached.session, nil
+	}
 	return s.sessions.ReadSession(r.Context(), cookieValue(r, auth.CookieName))
 }
+
+// sessionCache hands the session that withUserActivity already resolved to the
+// handler's first sessionOf call, so a signed-in write checks the cookie once.
+// Later calls read it again, in case the handler ended the session.
+type sessionCache struct {
+	session *auth.Session
+	used    atomic.Bool
+}
+
+type sessionCacheKey struct{}
 
 // authEnabled reports whether Google sign-in is configured.
 func (s *Server) authEnabled() bool {

@@ -384,6 +384,13 @@ interface AdminActivityRow {
   total_tokens: number;
   snapshot_time_ms: number | null;
   question: string | null;
+  source?: string | null;
+  action?: string | null;
+  method?: string | null;
+  target?: string | null;
+  status_code?: number | null;
+  token_id?: string | null;
+  client_id?: string | null;
 }
 interface AdminActivityEvent {
   created_at: string;
@@ -761,7 +768,7 @@ const SECTIONS: Record<string, AdminSectionSpec> = {
   activity: { title: "使用者活動紀錄", eyebrow: "WATCH, SIGN IN & ASK", description: "查看最近 90 天的觀看、登入與 AI 使用紀錄；僅完整管理員可存取。", export: true },
   usage: { title: "AI 使用紀錄", eyebrow: "REQUESTS & UTILIZATION", description: "追蹤請求結果、模型、耗時與可取得的 Token 數量，不記錄提示詞或模型回答。", export: true },
   errors: { title: "服務錯誤紀錄", eyebrow: "ISSUES TO INVESTIGATE", description: "集中檢查 AI、背景工作與 HTTP 錯誤；確認排除後可標記為已處理。", export: true },
-  audit: { title: "管理稽核紀錄", eyebrow: "AN ACCOUNTABLE WORKSPACE", description: "檢視管理員操作的執行者、時間與變更摘要。稽核紀錄唯讀，匯出操作亦會被記錄。", export: true },
+  audit: { title: "管理稽核紀錄", eyebrow: "AN ACCOUNTABLE WORKSPACE", description: "檢視管理員操作的執行者、時間與變更摘要。稽核紀錄唯讀；檢視與匯出紀錄本身不另外記錄。", export: true },
   jobs: { title: "處理工作", eyebrow: "CROSS-WORKSPACE OPERATIONS", description: "檢視所有使用者的背景工作與處理日誌，可取消進行中的工作或重試失敗的工作。" },
   health: { title: "系統健康", eyebrow: "LOCAL SYSTEM READINESS", description: "檢查本機設定、儲存空間與必要相依項目。此處不是外部 AI 服務的即時健康探測。" },
   updates: { title: "系統更新", eyebrow: "UPDATE WITHOUT A SERVER LOGIN", description: "由完整管理員檢查並更新 Vidora Docker 映像，保留資料卷與設定，並追蹤重啟結果。" },
@@ -796,7 +803,7 @@ const FILTERS: Record<string, AdminFilterSpec[]> = {
   ],
   services: [], keys: [], backups: [], pricing: [],
   activity: [
-    { key: "type", label: "活動類型", choices: [["", "全部活動"], ["watch", "觀看紀錄"], ["login", "登入紀錄"], ["ai", "AI 使用紀錄"]] },
+    { key: "type", label: "活動類型", choices: [["", "全部活動"], ["watch", "觀看紀錄"], ["login", "登入紀錄"], ["ai", "AI 使用紀錄"], ["web", "網頁操作"], ["api", "AI 工具操作"]] },
     { key: "owner", label: "使用者", placeholder: "電子郵件、anonymous 或 unknown", type: "text" },
     { key: "video_id", label: "影片 ID", placeholder: "完整影片 ID", type: "text" },
     { key: "q", label: "搜尋紀錄", placeholder: "影片、提問、模型、登入 IP 或關鍵字", type: "search" },
@@ -1670,7 +1677,7 @@ function renderFilters(section: string) {
 function renderList(section: string, data: AdminListData) {
   const root = element("div");
   const notes: Record<string, string> = {
-    activity: "僅完整管理員可查看，保存最近 90 天並自動清理。觀看詳情含開始、暫停、跳轉、結束與播放回報；以實播時間累計，不計暫停或拖曳。AskAI 詳情包含提問全文與處理結果，清除個人對話不會刪除此紀錄。不保存 AI 回答或原始瀏覽器識別資訊。使用者為實際操作者；匿名／未知無法可靠跨工作階段辨識。依最後更新排序；日期篩選依紀錄開始時間，含起訖兩日（UTC）。升級前未收集的事件與提問無法還原。",
+    activity: "僅完整管理員可查看，保存最近 90 天並自動清理。觀看詳情含開始、暫停、跳轉、結束與播放回報；以實播時間累計，不計暫停或拖曳。AskAI 詳情包含提問全文與處理結果，清除個人對話不會刪除此紀錄。成功產生的 AI 回答最多保存 20,000 字，不保存原始瀏覽器識別資訊。使用者為實際操作者；匿名／未知無法可靠跨工作階段辨識。依最後更新排序；日期篩選依紀錄開始時間，含起訖兩日（UTC）。升級前未收集的事件與提問無法還原。",
     users: "管理角色由部署環境授權，無法在此授予或移除；營運僅可編輯一般使用者，唯讀角色顯示遮蔽紀錄。額度按 UTC 月份計算；留白代表不限次數，0 代表禁止新 AI 請求。",
     services: "環境服務唯讀，可建立自訂設定覆寫。同類型只允許一個預設服務；已有後台設定卻沒有啟用中的預設服務時，該能力會停用，不會自動改回環境服務。每個服務可設定失敗重試次數、錯誤等待秒數與 RPM／TPM／RPD 呼叫限制：超過 RPM／TPM 的請求會排隊依序送出，RPD 僅提醒不攔截。每個服務可指定同類型的備援服務：主服務無法使用（連線失敗、逾時、金鑰被拒、404、408、429 或 5xx）且自身重試用盡時，自動改用備援服務；內容過長等請求錯誤不會切換，備援亦可再指定備援、依序嘗試。每次實際執行的呼叫以執行服務記入 AI 使用紀錄。連線測試會讀取 models，並為對話服務送出 SAY HI 測試推論以顯示回覆；推論會計入 AI 使用紀錄與配額，但不保存提示詞或回覆。轉錄服務請使用測試轉錄驗證實際推論，音訊與逐字稿不會保存。",
     keys: "新增金鑰需要部署設定 VIDORA_KEY_ENCRYPTION_KEY，後端以 AES-GCM 加密儲存。環境金鑰只能檢視狀態；使用中的金鑰無法刪除，請先解除服務綁定。",
@@ -1772,7 +1779,7 @@ function quotaCell(user: AdminUserRow) {
 }
 
 function activityType(type: string) {
-  return ({ watch: "觀看紀錄", login: "登入紀錄", ai: "AI 使用紀錄" } as Record<string, string>)[type] || "未知活動";
+  return ({ watch: "觀看紀錄", login: "登入紀錄", ai: "AI 使用紀錄", web: "網頁操作", api: "AI 工具操作" } as Record<string, string>)[type] || "未知活動";
 }
 
 function activityOwner(row: AdminActivityRow) {
@@ -1816,6 +1823,12 @@ function activityFields(row: AdminActivityRow) {
       ["JA4 指紋", signals.ja4 || "未採集（僅在 Cloudflare Enterprise Bot Management 轉送 cf-ja4 時有值）"],
       ["訊號一致性", mismatch.length ? `⚠ 訊號矛盾，疑似偽造：${mismatch.join("、")}` : "一致", true],
       ["風險等級", row.risk], ["失敗原因", row.reason, true]);
+  }
+  else if (row.type === "web" || row.type === "api") {
+    fields.push(["結果", row.status === "failed" ? "失敗" : "成功"], ["動作", row.action], ["HTTP 方法", row.method],
+      ["對象", row.target], ["HTTP 狀態碼", row.status_code == null ? "—" : String(row.status_code)],
+      ["來源", row.source], ["IP 位址", row.ip_address]);
+    if (row.type === "api") fields.push(["金鑰 ID", row.token_id], ["AI 工具（OAuth 用戶端）", row.client_id]);
   }
   else fields.push(["請求狀態", ({ success: "成功", error: "失敗", blocked: "已阻擋", running: "進行中", retrieval: "字幕檢索", cancelled: "已取消" } as Record<string, string>)[row.status] || row.status],
     ["操作", row.operation], ["服務", row.service_name], ["服務類型", kindLabel(row.kind)], ["模型", row.model],
@@ -1899,11 +1912,13 @@ function showActivity(row: AdminActivityRow) {
 function activityRow(row: AdminActivityRow) {
   const activity = cellLines(row.type === "watch" ? "播放影片" : row.type === "login"
     ? `${row.device_type || "登入"} · ${row.device?.browser || "未知瀏覽器"} · ${row.ip_address || "—"}`
+    : row.type === "web" || row.type === "api" ? row.action || `${row.method || ""} ${row.target || ""}`.trim() || "—"
     : row.operation || kindLabel(row.kind), row.video_title || row.video_id);
   const result = element("div", "badge-stack");
   result.append(statusBadge(row.status));
   if (row.type === "watch") result.append(element("span", "cell-secondary", `觀看 ${activitySeconds(row.watch_seconds)} · 位置 ${activitySeconds(row.position)} / ${activitySeconds(row.duration)}`));
   else if (row.type === "ai") result.append(element("span", "cell-secondary", row.kind === "retrieval" ? "未呼叫模型 · 不計 AI 用量" : `${row.model || "—"} · ${duration(row.duration_ms)}`));
+  else if (row.type === "web" || row.type === "api") result.append(element("span", "cell-secondary", `HTTP ${row.status_code ?? "—"} · ${row.source || "—"}`));
   else if (row.reason) result.append(element("span", "cell-secondary", row.reason));
   if (row.type === "watch" && watchReporting(row).startsWith("回報中斷")) result.append(badge("回報中斷", "muted"));
   if (row.type === "login" && loginMismatchReasons(row).length) result.append(badge("裝置訊號矛盾", "warning"));

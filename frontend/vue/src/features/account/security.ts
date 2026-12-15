@@ -171,7 +171,7 @@ export function createAccountSecurity(deps: AccountSecurityDeps): AccountSecurit
       const dirty = deps.hasWorkspaceDraft?.() ?? false;
       if (everywhere || dirty) {
         const message = [
-          everywhere ? "目前在其他瀏覽器開啟的 Vidora 也需要重新登入。" : "",
+          everywhere ? "目前在其他瀏覽器開啟的 Vidora 也需要重新登入，所有 API 金鑰與已授權的 AI 工具也會失效，需要重新設定。" : "",
           dirty ? WORKSPACE_LOGOUT_DRAFT_WARNING : "",
         ].filter(Boolean).join("\n");
         const accepted = await deps.confirm?.(message, {

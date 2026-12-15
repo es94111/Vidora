@@ -39,14 +39,27 @@ var detailFields = map[string][]string{
 	"watch": {"session_id", "position", "duration", "watch_seconds", "progress", "event_count"},
 	"login": {"ip_address", "device_type", "reason", "risk", "_user_agent", "device_fp", "device_signals"},
 	"ai": {"operation", "kind", "service_name", "model", "input_tokens",
-		"output_tokens", "total_tokens", "duration_ms", "question", "snapshot_time_ms"},
+		"output_tokens", "total_tokens", "duration_ms", "question", "snapshot_time_ms", "answer"},
+	// web is a signed-in write in the workspace; api is an AI tool call made
+	// through /api/v1 or /mcp (reads included). Both record the action and
+	// the object only.
+	"web": {"source", "action", "method", "target", "status_code", "ip_address"},
+	"api": {"source", "action", "method", "target", "status_code", "token_id", "client_id", "ip_address"},
 }
 
-// allFields is activity._FIELDS: every value the UNION projects for every type.
+// activityKinds lists the record types in projection order.
+var activityKinds = []string{"watch", "login", "ai", "web", "api"}
+
+// allFields is activity._FIELDS: every value the UNION projects for every
+// type, each once.
 var allFields = func() []string {
 	result := append([]string{}, commonFields...)
-	for _, kind := range []string{"watch", "login", "ai"} {
-		result = append(result, detailFields[kind]...)
+	for _, kind := range activityKinds {
+		for _, field := range detailFields[kind] {
+			if !contains(result, field) {
+				result = append(result, field)
+			}
+		}
 	}
 	return result
 }()
@@ -54,6 +67,7 @@ var allFields = func() []string {
 var filterFields = []string{
 	"owner", "video_title", "id", "video_id", "operation",
 	"model", "service_name", "ip_address", "device_type", "device_fp", "status", "question",
+	"action", "target", "source",
 }
 
 // Service reads the activity history from the management database and records
@@ -92,7 +106,7 @@ func selectSQL(source string, expressions map[string]string) string {
 		switch field {
 		case "position", "duration", "watch_seconds", "progress":
 			expression = "CAST(NULL AS DOUBLE PRECISION)"
-		case "event_count", "input_tokens", "output_tokens", "total_tokens", "duration_ms", "snapshot_time_ms":
+		case "event_count", "input_tokens", "output_tokens", "total_tokens", "duration_ms", "snapshot_time_ms", "status_code":
 			expression = "CAST(NULL AS BIGINT)"
 		}
 		if value, ok := expressions[field]; ok {
@@ -104,8 +118,9 @@ func selectSQL(source string, expressions map[string]string) string {
 }
 
 // sourceSQL renders activity._source: watch rows, login rows and Ask AI rows
-// projected into one shape.
-func sourceSQL() string {
+// projected into one shape. answerLimit > 0 cuts stored Ask AI answers to that
+// many characters (the CSV export), so a large export stays bounded in memory.
+func sourceSQL(answerLimit int) string {
 	watch := map[string]string{}
 	for _, field := range append(append([]string{}, commonFields...), detailFields["watch"]...) {
 		switch field {
@@ -134,7 +149,7 @@ func sourceSQL() string {
 	ai := map[string]string{}
 	for _, field := range append([]string{"id", "created_at", "status", "video_id"}, detailFields["ai"]...) {
 		switch field {
-		case "total_tokens", "question", "snapshot_time_ms":
+		case "total_tokens", "question", "snapshot_time_ms", "answer":
 			continue
 		}
 		ai[field] = "a." + field
@@ -147,26 +162,56 @@ func sourceSQL() string {
 	ai["video_title"] = "COALESCE(v.title, a.video_title)"
 	ai["question"] = "q.question"
 	ai["snapshot_time_ms"] = "q.snapshot_time_ms"
+	ai["answer"] = "q.answer"
+	if answerLimit > 0 {
+		ai["answer"] = "SUBSTR(q.answer, 1, " + strconv.Itoa(answerLimit) + ")"
+	}
 	ai["total_tokens"] = "CASE WHEN a.input_tokens IS NOT NULL AND a.output_tokens IS NOT NULL " +
 		"THEN a.input_tokens + a.output_tokens END"
+
+	operation := func(kind string) map[string]string {
+		fields := map[string]string{
+			"id": "u.id", "owner": "u.owner", "viewer_type": "'account'",
+			"created_at": "u.created_at", "updated_at": "u.created_at",
+			"status":      "CASE WHEN u.status_code >= 400 THEN 'failed' ELSE 'success' END",
+			"video_id":    "u.video_id",
+			"video_title": "COALESCE(uv.title, '')",
+			"share_id":    "''",
+		}
+		fields["type"] = "'" + kind + "'"
+		for _, field := range detailFields[kind] {
+			fields[field] = "u." + field
+		}
+		return fields
+	}
 
 	parts := []string{
 		selectSQL("video_watch_activity w", watch),
 		selectSQL("user_login_activity l", login),
-		selectSQL("ai_activity a LEFT JOIN videos v ON v.id = a.video_id "+
+		selectSQL("ai_activity a LEFT JOIN videos v ON v.id = a.video_id AND v.owner = a.owner "+
 			"LEFT JOIN ai_activity_questions q ON q.activity_id = a.id", ai),
+		selectSQL("user_activity_log u LEFT JOIN videos uv ON uv.id = u.video_id AND uv.owner = u.owner "+
+			"WHERE u.source = 'web'", operation("web")),
+		selectSQL("user_activity_log u LEFT JOIN videos uv ON uv.id = u.video_id AND uv.owner = u.owner "+
+			"WHERE u.source <> 'web'", operation("api")),
 	}
 	return "(" + strings.Join(parts, " UNION ALL ") + ") activity"
 }
 
-var source = sourceSQL()
+var source = sourceSQL(0)
+
+// csvAnswerLimit is how much of each Ask AI answer the CSV export carries; the
+// full answer stays readable in the console. 10000 rows stay near 30 MB.
+const csvAnswerLimit = 1000
+
+var exportSource = sourceSQL(csvAnswerLimit)
 
 // filters builds the WHERE clauses and arguments activity._filters produces.
 func (s *Service) filters(query map[string]string) ([]string, []any, error) {
 	clauses := []string{"julianday(created_at) >= julianday(?)"}
 	args := []any{s.retentionStart()}
 	kind := query["type"]
-	if kind != "" && kind != "watch" && kind != "login" && kind != "ai" {
+	if kind != "" && !contains(activityKinds, kind) {
 		return nil, nil, admin.New(400, "活動類型篩選不正確。")
 	}
 	for _, field := range []string{"type", "owner", "video_id"} {
@@ -259,6 +304,10 @@ func page(query map[string]string, maximum int) (int, int, error) {
 
 // ListRecords is activity.list_records.
 func (s *Service) ListRecords(ctx context.Context, actor string, query map[string]string, maximum int) (map[string]any, error) {
+	return s.listRecords(ctx, actor, query, maximum, source)
+}
+
+func (s *Service) listRecords(ctx context.Context, actor string, query map[string]string, maximum int, source string) (map[string]any, error) {
 	if err := s.requireFullAdmin(ctx, actor); err != nil {
 		return nil, err
 	}
@@ -378,7 +427,7 @@ func (s *Service) ExportCSV(ctx context.Context, actor string, query map[string]
 	}
 	copied["limit"] = "10000"
 	copied["offset"] = "0"
-	result, err := s.ListRecords(ctx, actor, copied, 10000)
+	result, err := s.listRecords(ctx, actor, copied, 10000, exportSource)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -415,19 +464,20 @@ func (s *Service) ExportCSV(ctx context.Context, actor string, query map[string]
 		}
 		builder.WriteString(admin.CSVLine(values))
 	}
-	if err := admin.Audit(ctx, s.Admin.Store.DB(), actor, "logs.export", "activity",
-		fmt.Sprintf("rows=%d; max=10000", len(items))); err != nil {
-		return nil, 0, err
-	}
+	// Viewing and exporting are deliberately not audited (owner decision,
+	// 2026-12-15): the activity history records what users do, not what
+	// administrators read.
 	return []byte(builder.String()), intValueOf(result["total"]), nil
 }
 
-// Prune deletes watch and Ask AI rows past the retention window.
+// Prune deletes watch, Ask AI and user operation rows past the retention
+// window.
 func (s *Service) Prune(ctx context.Context) (map[string]int, error) {
 	counts := map[string]int{}
 	for _, table := range []struct{ kind, name string }{
 		{"watch", "video_watch_activity"},
 		{"ai", "ai_activity"},
+		{"operations", "user_activity_log"},
 	} {
 		affected, err := store.PurgeBatched(ctx, s.Admin.Store.DB(), table.name, "id",
 			"julianday(created_at) < julianday(?)", s.retentionStart())
@@ -538,4 +588,80 @@ func intValueOf(value any) int {
 	default:
 		return 0
 	}
+}
+
+// ownKinds are the record types a user may read about themselves.
+var ownKinds = []string{"web", "api", "ai"}
+
+// ownFields is what a user sees of their own records: never another
+// account's data, and no administrator-only device fingerprints.
+var ownFields = map[string][]string{
+	"web": {"source", "action", "method", "target", "status_code", "ip_address"},
+	"api": {"source", "action", "method", "target", "status_code", "token_id", "client_id", "ip_address"},
+	"ai":  {"operation", "model", "question", "answer", "snapshot_time_ms"},
+}
+
+// OwnRecords lists the signed-in user's own operations, AI tool calls and
+// Ask AI questions (with answers) from the last 90 days, newest first.
+// The owner comes from the verified session, never from the query.
+func (s *Service) OwnRecords(ctx context.Context, owner string, query map[string]string) (map[string]any, error) {
+	if s.Admin == nil || s.Admin.Store == nil {
+		return nil, admin.New(503, "活動紀錄尚未就緒。")
+	}
+	owner = strings.ToLower(strings.TrimSpace(owner))
+	if owner == "" {
+		return nil, admin.New(401, "請先登入。")
+	}
+	// The own view shows Ask AI questions, not every background AI usage row
+	// (transcription, summaries): those carry no question and stay in the
+	// admin view.
+	clauses := []string{"julianday(created_at) >= julianday(?)", "owner = ?", "viewer_type = 'account'",
+		"(type <> 'ai' OR question IS NOT NULL)"}
+	args := []any{s.retentionStart(), owner}
+	kind := query["type"]
+	switch {
+	case kind == "":
+		clauses = append(clauses, "type IN ('web', 'api', 'ai')")
+	case contains(ownKinds, kind):
+		clauses = append(clauses, "type = ?")
+		args = append(args, kind)
+	default:
+		return nil, admin.New(400, "活動類型篩選不正確。")
+	}
+	limit, offset, err := page(query, 100)
+	if err != nil {
+		return nil, err
+	}
+	where := " WHERE " + strings.Join(clauses, " AND ")
+	db := s.Admin.Store.DB()
+	var total int
+	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+source+where, args...).Scan(&total); err != nil {
+		return nil, err
+	}
+	rows, err := queryMaps(ctx, db, "SELECT * FROM "+source+where+
+		" ORDER BY julianday(created_at) DESC, id DESC LIMIT ? OFFSET ?",
+		append(args, limit, offset)...)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]map[string]any, 0, len(rows))
+	for _, row := range rows {
+		kind, _ := row["type"].(string)
+		details, known := ownFields[kind]
+		if !known {
+			continue
+		}
+		item := map[string]any{}
+		for _, field := range append([]string{"id", "type", "created_at", "status", "video_id", "video_title"}, details...) {
+			item[field] = row[field]
+		}
+		items = append(items, item)
+	}
+	return map[string]any{
+		"items":          items,
+		"total":          total,
+		"limit":          limit,
+		"offset":         offset,
+		"retention_days": RetentionDays,
+	}, nil
 }

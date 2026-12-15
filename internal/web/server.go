@@ -228,6 +228,7 @@ type Server struct {
 	clientEventsMu         sync.Mutex
 	clientEvents           map[string][]time.Time
 	immutableAssets        map[string]struct{}
+	apiAccess              *apiAccess
 
 	askPromptLearningActive atomic.Bool
 	readingSpeechActive     atomic.Bool
@@ -325,6 +326,7 @@ func New(options Options) (*Server, error) {
 		logger:                 logger,
 		mux:                    http.NewServeMux(),
 		assets:                 map[string]*cachedAsset{},
+		apiAccess:              newAPIAccess(),
 	}
 	server.SetReadingSpeechActive(true)
 	if server.version == "" {
@@ -350,7 +352,7 @@ func New(options Options) (*Server, error) {
 	// 拒收回應直接寫出、不會經過內層標頭 middleware，因此拒收路徑必須自己
 	// 套用安全性標頭（setSecurityHeaders）；內層正常回應仍由 withSecurityHeaders
 	// 覆蓋（它需要 withTransport 塞進 context 的 requestInfo）。
-	server.handler = server.withMiddleware(server.withTransport(server.withSecurityHeaders(server.mux)))
+	server.handler = server.withMiddleware(server.withTransport(server.withSecurityHeaders(server.withUserActivity(server.mux))))
 	return server, nil
 }
 
@@ -399,6 +401,40 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/videos/{videoId}/reading/speech/generations/{generationId}/parts/{part}", s.apiSavedReadingSpeech)
 	s.mux.HandleFunc("HEAD /api/videos/{videoId}/reading/speech/generations/{generationId}/parts/{part}", s.apiSavedReadingSpeech)
 	s.mux.HandleFunc("POST /api/videos/{videoId}/reading/speech/generations/{generationId}/retry", s.apiSavedReadingSpeech)
+	// /api/v1: bearer-only surface for AI tools (api_v1.go). Literal patterns
+	// keep the OpenAPI linkage test able to derive every route.
+	s.get("/api/v1/me", s.apiV1Me)
+	s.get("/api/v1/videos", s.apiV1Read)
+	s.get("/api/v1/videos/{videoId}", s.apiV1Read)
+	s.get("/api/v1/videos/{videoId}/chapters", s.apiV1Read)
+	s.get("/api/v1/videos/{videoId}/reading", s.apiV1Read)
+	s.get("/api/v1/videos/{videoId}/notes", s.apiV1Read)
+	s.get("/api/v1/videos/{videoId}/subtitle-revisions", s.apiV1Read)
+	s.get("/api/v1/videos/{videoId}/job", s.apiV1Read)
+	s.get("/api/v1/folders", s.apiV1Read)
+	s.get("/api/v1/jobs", s.apiV1Read)
+	s.get("/api/v1/jobs/{jobId}", s.apiV1Read)
+	s.get("/api/v1/jobs/{jobId}/logs", s.apiV1Read)
+	s.get("/api/v1/languages", s.apiV1Read)
+	s.mux.HandleFunc("/api/v1/admin/", s.apiV1Admin)
+	s.get("/.well-known/oauth-authorization-server", s.oauthServerMetadata)
+	s.get("/.well-known/oauth-protected-resource", s.oauthResourceMetadata)
+	s.get("/.well-known/oauth-protected-resource/mcp", s.oauthResourceMetadataMCP)
+	s.mux.HandleFunc("POST /mcp", s.mcpEndpoint)
+	s.mux.HandleFunc("GET /mcp", s.mcpEndpoint)
+	s.mux.HandleFunc("DELETE /mcp", s.mcpEndpoint)
+	s.mux.HandleFunc("POST /oauth/register", s.oauthRegister)
+	s.mux.HandleFunc("GET /oauth/authorize", s.oauthAuthorize)
+	s.mux.HandleFunc("POST /oauth/authorize", s.oauthAuthorizeDecision)
+	s.mux.HandleFunc("POST /oauth/token", s.oauthToken)
+	s.mux.HandleFunc("POST /oauth/revoke", s.oauthRevoke)
+	s.mux.HandleFunc("GET /api/user/api-tokens", s.apiTokensList)
+	s.mux.HandleFunc("POST /api/user/api-tokens", s.apiTokensCreate)
+	s.mux.HandleFunc("DELETE /api/user/api-tokens/{tokenId}", s.apiTokensRevoke)
+	s.mux.HandleFunc("GET /api/user/activity", s.apiUserActivity)
+	s.mux.HandleFunc("GET /api/user/oauth-grants", s.oauthGrantsList)
+	s.mux.HandleFunc("DELETE /api/user/oauth-grants/{clientId}", s.oauthGrantsRevoke)
+	s.mux.HandleFunc("/api/v1/", s.apiV1Fallback)
 	// The application surface. More specific patterns (the admin console and
 	// /api/app-version) win the mux precedence rules, so these catch the rest.
 	s.mux.HandleFunc("/api/", s.api)
