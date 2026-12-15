@@ -10,6 +10,7 @@ import (
 	"github.com/es94111/vidora/internal/access"
 	"github.com/es94111/vidora/internal/account"
 	"github.com/es94111/vidora/internal/apitoken"
+	"github.com/es94111/vidora/internal/store"
 )
 
 // /api/v1: the versioned surface for AI tools and scripts.
@@ -147,7 +148,10 @@ func (s *Server) apiV1Read(w http.ResponseWriter, r *http.Request) {
 	inner := internalRequest(withPrincipal(r, principal), http.MethodGet, target, rawQuery)
 	inner.Body = http.NoBody
 	inner.ContentLength = 0
-	s.api(w, inner)
+	recorder := &statusRecorder{ResponseWriter: w}
+	s.api(recorder, inner)
+	s.recordAPIActivity(r.Context(), r, principal, store.UserActivityAPI,
+		r.Pattern, http.MethodGet, r.URL.Path, recorder.statusCode())
 }
 
 const (
@@ -192,6 +196,8 @@ func (s *Server) apiV1Me(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, s.mePayload(r, principal))
+	s.recordAPIActivity(r.Context(), r, principal, store.UserActivityAPI,
+		"GET /api/v1/me", http.MethodGet, r.URL.Path, http.StatusOK)
 }
 
 // mePayload describes a verified credential (GET /api/v1/me, MCP whoami).
@@ -242,6 +248,8 @@ func (s *Server) apiV1Admin(w http.ResponseWriter, r *http.Request) {
 	inner := internalRequest(withPrincipal(r, principal), r.Method, "/api/admin/"+suffix, r.URL.RawQuery)
 	recorder := &statusRecorder{ResponseWriter: w}
 	s.adminAPI(recorder, inner)
+	s.recordAPIActivity(r.Context(), r, principal, store.UserActivityAPI,
+		r.Method+" "+activityRoute(r.URL.Path), r.Method, r.URL.Path, recorder.statusCode())
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		via := "personal-token:" + principal.TokenID
 		if principal.ClientID != "" {

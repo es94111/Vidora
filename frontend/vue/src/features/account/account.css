@@ -41,3 +41,8 @@
   .security-global-logout{flex-direction:column;align-items:flex-start}
   .security-item{flex-direction:column;align-items:flex-start}
 }
+.activity-log .security-section-head{display:flex;justify-content:space-between;align-items:flex-start;gap:var(--sp-3)}
+.activity-log-filter{display:flex;flex-direction:column;gap:var(--sp-1);color:var(--text-2);font-size:var(--fs-13)}
+.activity-log-target{overflow-wrap:anywhere;color:var(--text-2);font-size:var(--fs-13)}
+.activity-log-answer{margin-top:var(--sp-2);padding:var(--sp-2);border-radius:var(--r-sm,6px);background:var(--field);white-space:pre-wrap;overflow-wrap:anywhere;font-size:var(--fs-13);max-height:320px;overflow:auto}
+.activity-log-pager{display:flex;align-items:center;justify-content:flex-end;gap:var(--sp-3);margin-top:var(--sp-2);color:var(--text-2);font-size:var(--fs-13)}

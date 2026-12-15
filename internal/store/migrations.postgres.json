@@ -1,6 +1,6 @@
 {
   "generated_by": "PostgreSQL 19 port of the frozen Vidora schema steps",
-  "latest_version": 71,
+  "latest_version": 72,
   "placeholders": {
     "now": "{{now}}",
     "uuid": "{{uuid}}"
@@ -1951,6 +1951,29 @@
         },
         {
           "sql": "CREATE TABLE IF NOT EXISTS oauth_clients (\n    client_id TEXT COLLATE \"C\" PRIMARY KEY,\n    client_name TEXT COLLATE \"C\" NOT NULL DEFAULT '',\n    redirect_uris TEXT COLLATE \"C\" NOT NULL DEFAULT '',\n    created_at TEXT COLLATE \"C\" NOT NULL DEFAULT '',\n    last_used_at TEXT COLLATE \"C\" NOT NULL DEFAULT ''\n)",
+          "params": []
+        }
+      ]
+    },
+    {
+      "version": 72,
+      "name": "user_activity_log",
+      "in_place": true,
+      "statements": [
+        {
+          "sql": "CREATE TABLE IF NOT EXISTS user_activity_log (\n    id TEXT COLLATE \"C\" PRIMARY KEY,\n    owner TEXT COLLATE \"C\" NOT NULL DEFAULT '',\n    source TEXT COLLATE \"C\" NOT NULL DEFAULT '',\n    action TEXT COLLATE \"C\" NOT NULL DEFAULT '',\n    method TEXT COLLATE \"C\" NOT NULL DEFAULT '',\n    target TEXT COLLATE \"C\" NOT NULL DEFAULT '',\n    video_id TEXT COLLATE \"C\" NOT NULL DEFAULT '',\n    status_code INTEGER NOT NULL DEFAULT 0,\n    token_id TEXT COLLATE \"C\" NOT NULL DEFAULT '',\n    client_id TEXT COLLATE \"C\" NOT NULL DEFAULT '',\n    ip_address TEXT COLLATE \"C\" NOT NULL DEFAULT '',\n    created_at TEXT COLLATE \"C\" NOT NULL DEFAULT ''\n)",
+          "params": []
+        },
+        {
+          "sql": "CREATE INDEX IF NOT EXISTS user_activity_log_owner ON user_activity_log(owner, created_at)",
+          "params": []
+        },
+        {
+          "sql": "CREATE INDEX IF NOT EXISTS user_activity_log_created ON user_activity_log(created_at)",
+          "params": []
+        },
+        {
+          "sql": "ALTER TABLE ai_activity_questions ADD COLUMN answer TEXT COLLATE \"C\" NOT NULL DEFAULT ''",
           "params": []
         }
       ]

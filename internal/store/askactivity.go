@@ -33,6 +33,9 @@ type AskActivity struct {
 	Kind string
 	// Status is the outcome written when Finish is given no explicit status.
 	Status string
+	// Answer is the reply shown to the viewer, stored (capped at
+	// AskAnswerLimit characters) when Finish runs. Empty keeps no answer.
+	Answer string
 
 	store *Store
 	done  bool
@@ -154,6 +157,13 @@ func (a *AskActivity) Finish(ctx context.Context, status string) {
 			"(SELECT activity_id FROM ai_activity_questions WHERE request_key = ?)",
 		final, final, a.Kind, a.store.timestamp(), a.RequestKey); err != nil {
 		log.Printf("Unable to finalize Ask AI activity.")
+	}
+	if answer := strings.TrimSpace(a.Answer); answer != "" {
+		if _, err := a.store.DB().ExecContext(ctx,
+			"UPDATE ai_activity_questions SET answer = ? WHERE request_key = ?",
+			clip(answer, AskAnswerLimit), a.RequestKey); err != nil {
+			log.Printf("Unable to store Ask AI answer.")
+		}
 	}
 }
 

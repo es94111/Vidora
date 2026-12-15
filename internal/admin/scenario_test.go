@@ -473,8 +473,8 @@ func TestExportCSVNeutralisesFormulas(t *testing.T) {
 	if _, _, err := service.ExportCSV(ctx, adminStaff, "jobs", nil); StatusOf(err) != 404 {
 		t.Fatalf("unknown kind = %v", err)
 	}
-	if len(auditRows(t, service, "logs.export")) != 1 {
-		t.Fatal("export must be audited")
+	if len(auditRows(t, service, "logs.export")) != 0 {
+		t.Fatal("log export must not write an audit row")
 	}
 }
 

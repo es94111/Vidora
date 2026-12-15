@@ -844,6 +844,7 @@ func (s *Server) answerQuestion(ctx context.Context, w http.ResponseWriter, requ
 		return
 	}
 	// Record before writing: the client may read activity at once.
+	request.activity.Answer = answer
 	request.activity.Finish(ctx, "")
 	writeJSON(w, http.StatusOK, map[string]any{
 		"answer":      answer,

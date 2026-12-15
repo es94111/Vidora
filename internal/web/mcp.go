@@ -14,6 +14,7 @@ import (
 	"sync"
 
 	"github.com/es94111/vidora/internal/apitoken"
+	"github.com/es94111/vidora/internal/store"
 )
 
 // /mcp: a Model Context Protocol server over Streamable HTTP for AI tools.
@@ -231,6 +232,8 @@ func (s *Server) mcpCallTool(w http.ResponseWriter, r *http.Request, principal *
 		return
 	}
 	if !s.mcpToolAllowed(*tool, principal) {
+		s.recordAPIActivity(r.Context(), r, principal, store.UserActivityMCP,
+			"tool "+tool.Name, "", "", http.StatusForbidden)
 		mcpToolText(w, message.ID, messageAPIScope, true)
 		return
 	}
@@ -299,6 +302,8 @@ func (s *Server) mcpCallTool(w http.ResponseWriter, r *http.Request, principal *
 	inner.ContentLength = 0
 	recorder := httptest.NewRecorder()
 	s.api(recorder, inner)
+	s.recordAPIActivity(r.Context(), r, principal, store.UserActivityMCP,
+		"tool "+tool.Name, http.MethodGet, path, recorder.Code)
 	s.mcpRelay(w, message.ID, recorder)
 }
 
@@ -355,6 +360,8 @@ func (s *Server) mcpAdminRequest(w http.ResponseWriter, r *http.Request, princip
 	}
 	recorder := httptest.NewRecorder()
 	s.adminAPI(recorder, inner)
+	s.recordAPIActivity(r.Context(), r, principal, store.UserActivityMCP,
+		"tool admin_api_request", method, "/api/admin/"+suffix, recorder.Code)
 	if method != http.MethodGet {
 		via := "personal-token:" + principal.TokenID
 		if principal.ClientID != "" {

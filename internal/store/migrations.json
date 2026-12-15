@@ -1,6 +1,6 @@
 {
  "generated_by": "vidora/migrations.py (frozen at v1.46.0)",
- "latest_version": 71,
+ "latest_version": 72,
  "placeholders": {
   "now": "{{now}}",
   "uuid": "{{uuid}}"
@@ -2063,6 +2063,29 @@
     },
     {
      "sql": "CREATE TABLE IF NOT EXISTS oauth_clients (\n    client_id TEXT PRIMARY KEY,\n    client_name TEXT NOT NULL DEFAULT '',\n    redirect_uris TEXT NOT NULL DEFAULT '',\n    created_at TEXT NOT NULL DEFAULT '',\n    last_used_at TEXT NOT NULL DEFAULT ''\n)",
+     "params": []
+    }
+   ]
+  },
+  {
+   "version": 72,
+   "name": "user_activity_log",
+   "in_place": true,
+   "statements": [
+    {
+     "sql": "CREATE TABLE IF NOT EXISTS user_activity_log (\n    id TEXT PRIMARY KEY,\n    owner TEXT NOT NULL DEFAULT '',\n    source TEXT NOT NULL DEFAULT '',\n    action TEXT NOT NULL DEFAULT '',\n    method TEXT NOT NULL DEFAULT '',\n    target TEXT NOT NULL DEFAULT '',\n    video_id TEXT NOT NULL DEFAULT '',\n    status_code INTEGER NOT NULL DEFAULT 0,\n    token_id TEXT NOT NULL DEFAULT '',\n    client_id TEXT NOT NULL DEFAULT '',\n    ip_address TEXT NOT NULL DEFAULT '',\n    created_at TEXT NOT NULL DEFAULT ''\n)",
+     "params": []
+    },
+    {
+     "sql": "CREATE INDEX IF NOT EXISTS user_activity_log_owner ON user_activity_log(owner, created_at)",
+     "params": []
+    },
+    {
+     "sql": "CREATE INDEX IF NOT EXISTS user_activity_log_created ON user_activity_log(created_at)",
+     "params": []
+    },
+    {
+     "sql": "ALTER TABLE ai_activity_questions ADD COLUMN answer TEXT NOT NULL DEFAULT ''",
      "params": []
     }
    ]

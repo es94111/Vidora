@@ -535,6 +535,16 @@ export interface AdminActivityRow {
   totalTokens: number | null;
   snapshotTimeMs: number | null;
   question: string | null;
+  /** Ask AI reply, stored for questions asked after the logging upgrade. */
+  answer: string | null;
+  /** web | api | mcp on operation rows (type web / api). */
+  source: string | null;
+  action: string | null;
+  method: string | null;
+  target: string | null;
+  statusCode: number | null;
+  tokenId: string | null;
+  clientId: string | null;
 }
 
 function decodeDevice(value: unknown): AdminActivityDevice | null {
@@ -613,6 +623,14 @@ export function decodeActivityRow(value: unknown): AdminActivityRow | null {
     totalTokens: int(value.total_tokens),
     snapshotTimeMs: num(value.snapshot_time_ms),
     question: optStr(value.question),
+    answer: optStr(value.answer),
+    source: optStr(value.source),
+    action: optStr(value.action),
+    method: optStr(value.method),
+    target: optStr(value.target),
+    statusCode: int(value.status_code),
+    tokenId: optStr(value.token_id),
+    clientId: optStr(value.client_id),
   };
 }
 

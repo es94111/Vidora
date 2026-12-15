@@ -14,6 +14,7 @@
 import {
   activityOwner,
   activitySeconds,
+  activitySource,
   activityType,
   duration,
   kindLabel,
@@ -210,6 +211,23 @@ export function activityFields(row: AdminActivityRow, clock: AdminClock, now: nu
     );
     return fields;
   }
+  if (row.type === "web" || row.type === "api") {
+    fields.push(
+      { label: "結果", value: row.status === "success" ? "成功" : "失敗" },
+      { label: "來源", value: activitySource(row.source) },
+      { label: "動作", value: row.action, wide: true },
+      { label: "對象", value: row.target, wide: true },
+      { label: "HTTP 狀態碼", value: row.statusCode == null ? "—" : String(row.statusCode) },
+      { label: "IP 位址", value: row.ipAddress },
+    );
+    if (row.type === "api") {
+      fields.push(
+        { label: "金鑰 ID", value: row.tokenId },
+        { label: "OAuth 用戶端", value: row.clientId || "—（個人金鑰）" },
+      );
+    }
+    return fields;
+  }
   fields.push(
     { label: "請求狀態", value: AI_STATUS[row.status] || row.status },
     { label: "操作", value: row.operation },
@@ -227,6 +245,11 @@ export function activityFields(row: AdminActivityRow, clock: AdminClock, now: nu
     {
       label: "提問全文",
       value: row.question ?? "未收集（舊紀錄或非 AskAI 操作）",
+      wide: true,
+    },
+    {
+      label: "AI 回答全文",
+      value: row.answer || "未保存（舊紀錄、未產生回答或非 AskAI 操作）",
       wide: true,
     },
   );

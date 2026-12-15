@@ -22,7 +22,9 @@ import { createAccountSecurity, type AccountSecurity } from "../security";
 import DeviceSessionsDialog from "./DeviceSessionsDialog.vue";
 import LoginActivityDialog from "./LoginActivityDialog.vue";
 import ApiTokensSection from "./ApiTokensSection.vue";
+import ActivityLogSection from "./ActivityLogSection.vue";
 import type { ApiTokensApi } from "../api-tokens";
+import type { ActivityLogApi } from "../activity-log";
 
 const props = defineProps<{
   /** Injected API double for tests; defaults to the real account client. */
@@ -34,6 +36,7 @@ const props = defineProps<{
   hasWorkspaceDraft?: () => boolean;
   /** Injected API-key client double for tests. */
   apiTokens?: ApiTokensApi;
+  activityLog?: ActivityLogApi;
 }>();
 
 const toast = useToast();
@@ -98,6 +101,7 @@ onBeforeUnmount(() => {
       />
       <LoginActivityDialog :security="security" :format-time="(value) => formatTime(value)" />
       <ApiTokensSection v-if="open" :api="props.apiTokens" :format-time="(value) => formatTime(value)" />
+      <ActivityLogSection v-if="open" :api="props.activityLog" :format-time="(value) => formatTime(value)" />
       <section class="security-global-logout">
         <p>登出會結束這個工作階段；登出所有裝置會讓其他瀏覽器也重新登入。</p>
         <button type="button" class="text-button security-logout-everywhere" @click="logoutEverywhere">登出所有裝置</button>

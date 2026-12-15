@@ -12,6 +12,7 @@
 import {
   activityOwner,
   activitySeconds,
+  activitySource,
   activityType,
   alertKindLabel,
   backupStatusLabel,
@@ -330,7 +331,9 @@ export function activityRow(row: AdminActivityRow, clock: AdminClock, now: numbe
     ? cellLines("播放影片", row.videoTitle || row.videoId)
     : row.type === "login"
       ? cellLines(`${row.deviceType || "登入"} · ${row.device?.browser || "未知瀏覽器"} · ${row.ipAddress || "—"}`, row.videoTitle || row.videoId)
-      : cellLines(row.operation || kindLabel(row.kind), row.videoTitle || row.videoId);
+      : row.type === "web" || row.type === "api"
+        ? cellLines(row.action || "—", row.videoTitle || row.target)
+        : cellLines(row.operation || kindLabel(row.kind), row.videoTitle || row.videoId);
   if (row.type === "ai" && row.question) {
     activityCell.summary = true;
     activityCell.secondary = row.question.slice(0, 120) + (row.question.length > 120 ? "…" : "");
@@ -340,6 +343,8 @@ export function activityRow(row: AdminActivityRow, clock: AdminClock, now: numbe
   let note: string | undefined;
   if (row.type === "watch") {
     note = `觀看 ${activitySeconds(row.watchSeconds)} · 位置 ${activitySeconds(row.position)} / ${activitySeconds(row.duration)}`;
+  } else if (row.type === "web" || row.type === "api") {
+    note = `${activitySource(row.source)} · HTTP ${row.statusCode ?? "—"}`;
   } else if (row.type === "ai") {
     note = row.kind === "retrieval" ? "未呼叫模型 · 不計 AI 用量" : `${row.model || "—"} · ${duration(row.durationMs)}`;
   } else if (row.reason) {

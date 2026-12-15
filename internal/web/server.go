@@ -352,7 +352,7 @@ func New(options Options) (*Server, error) {
 	// 拒收回應直接寫出、不會經過內層標頭 middleware，因此拒收路徑必須自己
 	// 套用安全性標頭（setSecurityHeaders）；內層正常回應仍由 withSecurityHeaders
 	// 覆蓋（它需要 withTransport 塞進 context 的 requestInfo）。
-	server.handler = server.withMiddleware(server.withTransport(server.withSecurityHeaders(server.mux)))
+	server.handler = server.withMiddleware(server.withTransport(server.withSecurityHeaders(server.withUserActivity(server.mux))))
 	return server, nil
 }
 
@@ -431,6 +431,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/user/api-tokens", s.apiTokensList)
 	s.mux.HandleFunc("POST /api/user/api-tokens", s.apiTokensCreate)
 	s.mux.HandleFunc("DELETE /api/user/api-tokens/{tokenId}", s.apiTokensRevoke)
+	s.mux.HandleFunc("GET /api/user/activity", s.apiUserActivity)
 	s.mux.HandleFunc("GET /api/user/oauth-grants", s.oauthGrantsList)
 	s.mux.HandleFunc("DELETE /api/user/oauth-grants/{clientId}", s.oauthGrantsRevoke)
 	s.mux.HandleFunc("/api/v1/", s.apiV1Fallback)

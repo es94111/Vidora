@@ -71,6 +71,12 @@ curl -H "Authorization: Bearer $VIDORA_TOKEN" "$BASE/api/v1/videos/$VIDEO_ID/rea
 - 授權回應帶 `iss`（RFC 9207），權杖綁定 `resource`（RFC 8707）。
 - 同意頁有 CSP、禁止被嵌入，並綁定登入工作階段；別的工作階段拿到 request id 也無法核准。
 
+## 操作紀錄
+
+- 每一次 `/api/v1` 與 `/mcp` 呼叫（含讀取、被拒絕的工具呼叫）都會記錄：時間、帳號、金鑰 ID 或 OAuth 應用程式 ID、動作、對象路徑、HTTP 狀態碼與 IP。不保存回應內容。
+- 使用者可以在工作區「帳號安全」→「我的操作紀錄」看到自己的紀錄；完整管理員可以在後台「使用者活動紀錄」以「AI 工具操作」類型篩選。
+- 紀錄保留 90 天。`GET /api/user/activity` 只接受登入後的網頁工作階段，API 金鑰不能讀取自己的操作紀錄。
+
 ## 已知限制
 
 - 瀏覽器內的跨網域 JavaScript 用戶端不能直接呼叫（未開 CORS）。

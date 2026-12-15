@@ -99,7 +99,12 @@ export function protocolLabel(value: string): string {
 
 /** admin.ts:1753-1755. */
 export function activityType(type: string): string {
-  return ({ watch: "觀看紀錄", login: "登入紀錄", ai: "AI 使用紀錄" } as Record<string, string>)[type] || "未知活動";
+  return ({ watch: "觀看紀錄", login: "登入紀錄", ai: "AI 使用紀錄", web: "網頁操作", api: "AI 工具操作" } as Record<string, string>)[type] || "未知活動";
+}
+
+/** Where an operation row came from: the workspace, /api/v1 or MCP. */
+export function activitySource(source: string | null): string {
+  return ({ web: "網頁", api: "REST API", mcp: "MCP" } as Record<string, string>)[source || ""] || source || "—";
 }
 
 /** admin.ts:1757-1759 — anonymous/unknown viewers are never re-identified (M07). */
