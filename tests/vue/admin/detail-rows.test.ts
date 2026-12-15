@@ -40,6 +40,8 @@ const activityBase: AdminActivityRow = {
   risk: "high", reason: null, operation: null, serviceName: null,
   kind: "", model: null, durationMs: null, inputTokens: null, outputTokens: null,
   totalTokens: null, snapshotTimeMs: null, question: null,
+  answer: null, source: null, action: null, method: null, target: null,
+  statusCode: null, tokenId: null, clientId: null,
 };
 
 describe("activity detail masking (M07)", () => {
