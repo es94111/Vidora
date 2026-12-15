@@ -63,9 +63,11 @@ async function load(): Promise<void> {
   try {
     const [list, grantList] = await Promise.all([api.list(), api.listGrants()]);
     if (run !== generation) return;
+    // Only the first load sets the default; a reload after creating or
+    // revoking a key keeps the days the user typed.
+    if (!state.value) days.value = Math.min(days.value, list.defaultDays);
     state.value = list;
     grants.value = grantList;
-    days.value = Math.min(days.value, list.defaultDays);
     status.value = "";
   } catch (cause) {
     if (run !== generation) return;

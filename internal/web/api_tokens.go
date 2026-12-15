@@ -204,7 +204,7 @@ func (s *Server) apiTokensCreate(w http.ResponseWriter, r *http.Request) {
 		lifetime = time.Duration(days) * 24 * time.Hour
 	}
 	now := s.apiAccess.now().UTC()
-	_ = s.store.PruneAPITokens(r.Context(), now)
+	_ = s.store.PruneAPITokens(r.Context(), now.Add(-apiPruneGrace))
 	live, err := s.store.CountLiveAPITokens(r.Context(), session.Email, store.APITokenKindPersonal, now)
 	if err != nil {
 		s.logger.Error("計算 API 金鑰數量失敗", "error", err)

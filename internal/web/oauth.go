@@ -328,6 +328,9 @@ type oauthRequest struct {
 	// IssuedAt is when the code was issued (unix seconds), so an account-wide
 	// sign-out after consent also kills the unexchanged code.
 	IssuedAt int64 `json:"iat,omitempty"`
+	// Issued is the same moment as a full timestamp, so a grant revoke in the
+	// same second as the consent is still told apart by its microseconds.
+	Issued string `json:"issued,omitempty"`
 	// Bound at consent time.
 	Email string `json:"email,omitempty"`
 	JTI   string `json:"jti,omitempty"`
@@ -704,6 +707,7 @@ func (s *Server) oauthAuthorizeDecision(w http.ResponseWriter, r *http.Request) 
 	}
 	request.JTI = ""
 	request.IssuedAt = now.Unix()
+	request.Issued = store.FormatTimestamp(now)
 	encoded, _ := json.Marshal(request)
 	if _, err := s.store.TryInsertAuthEphemeral(r.Context(), apitoken.Hash(code), ephemeralOAuthCode,
 		string(encoded), now.Add(oauthCodeTTL)); err != nil {
@@ -846,8 +850,11 @@ func (s *Server) oauthExchangeCode(w http.ResponseWriter, r *http.Request, value
 	}
 	familyID := store.NewUUID()
 	familyExpires := now.Add(oauthFamilyLifetime(scopes))
-	s.issueOAuthTokens(w, r, request.Email, clientID, scopes, scopes, resource, familyID, familyExpires, "",
-		store.FormatTimestamp(time.Unix(request.IssuedAt, 0)))
+	chainStart := request.Issued
+	if chainStart == "" {
+		chainStart = store.FormatTimestamp(time.Unix(request.IssuedAt, 0))
+	}
+	s.issueOAuthTokens(w, r, request.Email, clientID, scopes, scopes, resource, familyID, familyExpires, "", chainStart)
 }
 
 // oauthFamilyLifetime is how long a grant may be refreshed: 90 days for read,
@@ -947,7 +954,7 @@ func (s *Server) issueOAuthTokens(w http.ResponseWriter, r *http.Request, email,
 		oauthError(w, http.StatusBadRequest, "invalid_grant", "這項授權已撤銷。")
 		return
 	}
-	_ = s.store.PruneAPITokens(r.Context(), now)
+	_ = s.store.PruneAPITokens(r.Context(), now.Add(-apiPruneGrace))
 	w.Header().Set("Pragma", "no-cache")
 	writeJSON(w, http.StatusOK, map[string]any{
 		"access_token":  access,

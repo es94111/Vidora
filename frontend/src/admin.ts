@@ -384,6 +384,13 @@ interface AdminActivityRow {
   total_tokens: number;
   snapshot_time_ms: number | null;
   question: string | null;
+  source?: string | null;
+  action?: string | null;
+  method?: string | null;
+  target?: string | null;
+  status_code?: number | null;
+  token_id?: string | null;
+  client_id?: string | null;
 }
 interface AdminActivityEvent {
   created_at: string;
@@ -796,7 +803,7 @@ const FILTERS: Record<string, AdminFilterSpec[]> = {
   ],
   services: [], keys: [], backups: [], pricing: [],
   activity: [
-    { key: "type", label: "活動類型", choices: [["", "全部活動"], ["watch", "觀看紀錄"], ["login", "登入紀錄"], ["ai", "AI 使用紀錄"]] },
+    { key: "type", label: "活動類型", choices: [["", "全部活動"], ["watch", "觀看紀錄"], ["login", "登入紀錄"], ["ai", "AI 使用紀錄"], ["web", "網頁操作"], ["api", "AI 工具操作"]] },
     { key: "owner", label: "使用者", placeholder: "電子郵件、anonymous 或 unknown", type: "text" },
     { key: "video_id", label: "影片 ID", placeholder: "完整影片 ID", type: "text" },
     { key: "q", label: "搜尋紀錄", placeholder: "影片、提問、模型、登入 IP 或關鍵字", type: "search" },
@@ -1772,7 +1779,7 @@ function quotaCell(user: AdminUserRow) {
 }
 
 function activityType(type: string) {
-  return ({ watch: "觀看紀錄", login: "登入紀錄", ai: "AI 使用紀錄" } as Record<string, string>)[type] || "未知活動";
+  return ({ watch: "觀看紀錄", login: "登入紀錄", ai: "AI 使用紀錄", web: "網頁操作", api: "AI 工具操作" } as Record<string, string>)[type] || "未知活動";
 }
 
 function activityOwner(row: AdminActivityRow) {
@@ -1816,6 +1823,12 @@ function activityFields(row: AdminActivityRow) {
       ["JA4 指紋", signals.ja4 || "未採集（僅在 Cloudflare Enterprise Bot Management 轉送 cf-ja4 時有值）"],
       ["訊號一致性", mismatch.length ? `⚠ 訊號矛盾，疑似偽造：${mismatch.join("、")}` : "一致", true],
       ["風險等級", row.risk], ["失敗原因", row.reason, true]);
+  }
+  else if (row.type === "web" || row.type === "api") {
+    fields.push(["結果", row.status === "failed" ? "失敗" : "成功"], ["動作", row.action], ["HTTP 方法", row.method],
+      ["對象", row.target], ["HTTP 狀態碼", row.status_code == null ? "—" : String(row.status_code)],
+      ["來源", row.source], ["IP 位址", row.ip_address]);
+    if (row.type === "api") fields.push(["金鑰 ID", row.token_id], ["AI 工具（OAuth 用戶端）", row.client_id]);
   }
   else fields.push(["請求狀態", ({ success: "成功", error: "失敗", blocked: "已阻擋", running: "進行中", retrieval: "字幕檢索", cancelled: "已取消" } as Record<string, string>)[row.status] || row.status],
     ["操作", row.operation], ["服務", row.service_name], ["服務類型", kindLabel(row.kind)], ["模型", row.model],
@@ -1899,11 +1912,13 @@ function showActivity(row: AdminActivityRow) {
 function activityRow(row: AdminActivityRow) {
   const activity = cellLines(row.type === "watch" ? "播放影片" : row.type === "login"
     ? `${row.device_type || "登入"} · ${row.device?.browser || "未知瀏覽器"} · ${row.ip_address || "—"}`
+    : row.type === "web" || row.type === "api" ? row.action || `${row.method || ""} ${row.target || ""}`.trim() || "—"
     : row.operation || kindLabel(row.kind), row.video_title || row.video_id);
   const result = element("div", "badge-stack");
   result.append(statusBadge(row.status));
   if (row.type === "watch") result.append(element("span", "cell-secondary", `觀看 ${activitySeconds(row.watch_seconds)} · 位置 ${activitySeconds(row.position)} / ${activitySeconds(row.duration)}`));
   else if (row.type === "ai") result.append(element("span", "cell-secondary", row.kind === "retrieval" ? "未呼叫模型 · 不計 AI 用量" : `${row.model || "—"} · ${duration(row.duration_ms)}`));
+  else if (row.type === "web" || row.type === "api") result.append(element("span", "cell-secondary", `HTTP ${row.status_code ?? "—"} · ${row.source || "—"}`));
   else if (row.reason) result.append(element("span", "cell-secondary", row.reason));
   if (row.type === "watch" && watchReporting(row).startsWith("回報中斷")) result.append(badge("回報中斷", "muted"));
   if (row.type === "login" && loginMismatchReasons(row).length) result.append(badge("裝置訊號矛盾", "warning"));

@@ -23,6 +23,8 @@ func TestActivityRouteHelpers(t *testing.T) {
 		"/api/folders/abc12345def":          "/api/folders/{id}",
 		"/api/videos/import-url/confirm":    "/api/videos/import-url/confirm",
 		"/api/user/reading-voice-presets":   "/api/user/reading-voice-presets",
+		"/api/shares/a@b.co/members":        "/api/shares/{id}/members",
+		"/api/shares/a%40b.co/members":      "/api/shares/{id}/members",
 	} {
 		if got := activityRoute(path); got != want {
 			t.Errorf("activityRoute(%q) = %q, want %q", path, got, want)

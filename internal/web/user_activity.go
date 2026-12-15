@@ -51,7 +51,10 @@ func activityIDLike(segment string) bool {
 func activityRoute(path string) string {
 	segments := strings.Split(path, "/")
 	for index, segment := range segments {
-		if activityIDLike(segment) {
+		// An email address in a path (raw or percent-encoded) is folded too,
+		// so the route column never keeps one.
+		if activityIDLike(segment) || strings.Contains(segment, "@") ||
+			strings.Contains(strings.ToLower(segment), "%40") {
 			segments[index] = "{id}"
 		}
 	}

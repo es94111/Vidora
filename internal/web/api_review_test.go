@@ -659,3 +659,70 @@ func TestClientRevokingItsOldTokenDoesNotBlockNewCode(t *testing.T) {
 		t.Fatalf("new code refused after the client revoked its old token: %d %s", got.Code, got.Body)
 	}
 }
+
+func TestRefreshDoesNotResetRequestBudget(t *testing.T) {
+	server, manager, _ := apiTestServer(t)
+	cookie := signedIn(t, manager, apiTestUser)
+	clientID, tokens := oauthTokensFor(t, server, cookie)
+	server.apiAccess.perToken = apitoken.NewLimiter(2, time.Minute, 64, nil)
+	for i := 0; i < 2; i++ {
+		if got := apiCall(t, server, http.MethodGet, "/api/v1/videos", bearer(tokens["access_token"].(string)), nil, ""); got.Code != http.StatusOK {
+			t.Fatalf("call %d status = %d", i, got.Code)
+		}
+	}
+	refreshed := tokenRequest(t, server, url.Values{"grant_type": {"refresh_token"}, "client_id": {clientID},
+		"refresh_token": {tokens["refresh_token"].(string)}})
+	if refreshed.Code != http.StatusOK {
+		t.Fatalf("refresh status = %d, body = %s", refreshed.Code, refreshed.Body)
+	}
+	fresh := decodeObject(t, refreshed)["access_token"].(string)
+	if got := apiCall(t, server, http.MethodGet, "/api/v1/videos", bearer(fresh), nil, ""); got.Code != http.StatusTooManyRequests {
+		t.Fatalf("fresh access token status = %d, want 429 because the grant's budget is spent", got.Code)
+	}
+}
+
+func TestRecentlyExpiredKeyKeepsItsOwn401(t *testing.T) {
+	server, manager, _ := apiTestServer(t)
+	ctx := context.Background()
+	cookie := signedIn(t, manager, apiTestUser)
+	server.apiAccess.failures = apitoken.NewLimiter(1, time.Minute, 64, nil)
+	first, _ := createPAT(t, server, cookie, `{"name":"old"}`)
+	second, _ := createPAT(t, server, cookie, `{"name":"older"}`)
+	past := store.FormatTimestamp(time.Now().Add(-time.Hour))
+	if _, err := server.store.DB().ExecContext(ctx, "UPDATE api_tokens SET expires_at = ? WHERE owner = ?", past, apiTestUser); err != nil {
+		t.Fatalf("expire: %v", err)
+	}
+	createPAT(t, server, cookie, `{"name":"new"}`)
+	for i, old := range []string{first, second} {
+		if got := apiCall(t, server, http.MethodGet, "/api/v1/videos", bearer(old), nil, ""); got.Code != http.StatusUnauthorized {
+			t.Fatalf("recently expired key call %d status = %d, want 401", i, got.Code)
+		}
+	}
+}
+
+func TestGrantRevokeEarlierInSameSecondDoesNotBlockNewConsent(t *testing.T) {
+	server, manager, _ := apiTestServer(t)
+	ctx := context.Background()
+	cookie := signedIn(t, manager, apiTestUser)
+	consent := time.Now().UTC().Truncate(time.Second).Add(600 * time.Millisecond)
+	server.apiAccess.now = func() time.Time { return consent }
+	redirect := "https://client.example/callback"
+	clientID := registerClient(t, server, redirect)
+	verifier, challenge := pkcePair()
+	location := authorize(t, server, cookie, url.Values{
+		"response_type": {"code"}, "client_id": {clientID}, "redirect_uri": {redirect},
+		"code_challenge": {challenge}, "code_challenge_method": {"S256"}, "scope": {"vidora.read"},
+	}, "approve")
+	revokedAt := consent.Truncate(time.Second).Add(200 * time.Millisecond)
+	if _, err := server.store.DB().ExecContext(ctx,
+		"INSERT INTO auth_ephemeral (key, kind, payload, expires_at) VALUES (?, 'oauth_grant_revoked', ?, ?)",
+		strings.ToLower(apiTestUser)+"\n"+clientID, store.FormatTimestamp(revokedAt),
+		store.FormatTimestamp(time.Now().Add(10*time.Minute))); err != nil {
+		t.Fatalf("mark: %v", err)
+	}
+	got := tokenRequest(t, server, url.Values{"grant_type": {"authorization_code"}, "client_id": {clientID},
+		"code": {location.Query().Get("code")}, "redirect_uri": {redirect}, "code_verifier": {verifier}})
+	if got.Code != http.StatusOK {
+		t.Fatalf("consent given after the revoke was refused: %d %s", got.Code, got.Body)
+	}
+}

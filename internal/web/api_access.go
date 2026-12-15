@@ -26,16 +26,20 @@ import (
 // reaches the context directly.
 
 const (
-	messageAPIDisabled       = "API 存取需要先啟用 Google 登入。"
-	messageAPITokenMissing   = "需要以 Authorization: Bearer 提供 API 金鑰或存取權杖。"
-	messageAPITokenInvalid   = "API 金鑰或存取權杖無效、已過期或已撤銷。"
-	messageAPIScope          = "這把金鑰沒有執行此操作所需的權限範圍。"
-	messageAPIThrottled      = "API 請求過於頻繁，請稍後再試。"
-	messageAPIGuest          = "訪客帳號無法使用 API。"
-	messageAPINotFound       = "找不到這個 API 端點。"
-	messageAPIAdminRole      = "此帳號沒有管理員角色，無法使用管理員權限範圍。"
-	apiFailureLimit          = 20
-	apiTouchInterval         = time.Minute
+	messageAPIDisabled     = "API 存取需要先啟用 Google 登入。"
+	messageAPITokenMissing = "需要以 Authorization: Bearer 提供 API 金鑰或存取權杖。"
+	messageAPITokenInvalid = "API 金鑰或存取權杖無效、已過期或已撤銷。"
+	messageAPIScope        = "這把金鑰沒有執行此操作所需的權限範圍。"
+	messageAPIThrottled    = "API 請求過於頻繁，請稍後再試。"
+	messageAPIGuest        = "訪客帳號無法使用 API。"
+	messageAPINotFound     = "找不到這個 API 端點。"
+	messageAPIAdminRole    = "此帳號沒有管理員角色，無法使用管理員權限範圍。"
+	apiFailureLimit        = 20
+	apiTouchInterval       = time.Minute
+	// apiPruneGrace keeps expired credentials a day before deleting them, so
+	// a client still sending one takes the per-row 401 path, not the shared
+	// per-address failure budget.
+	apiPruneGrace            = 24 * time.Hour
 	apiLimiterCapacity       = 10000
 	apiFailureLimiterEntries = 10000
 )
@@ -233,7 +237,13 @@ func (s *Server) authenticateBearer(w http.ResponseWriter, r *http.Request, scop
 	}
 	// Charge the per-key budget before the guest and scope checks, so a valid
 	// key cannot hammer endpoints it may not use without being limited.
-	if retry := s.apiAccess.perToken.Allow("token:" + row.ID); retry > 0 {
+	// Access tokens of one OAuth grant share one budget, so refreshing for a
+	// fresh access token does not reset the per-minute limit.
+	budget := "token:" + row.ID
+	if row.Kind == store.APITokenKindAccess && row.FamilyID != "" {
+		budget = "family:" + row.FamilyID
+	}
+	if retry := s.apiAccess.perToken.Allow(budget); retry > 0 {
 		w.Header().Set("Cache-Control", "no-store")
 		writeThrottled(w, messageAPIThrottled, retry)
 		return nil
