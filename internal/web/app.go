@@ -64,9 +64,15 @@ func cookieValue(r *http.Request, name string) string {
 
 // sessionOf verifies the session cookie. A nil session with a nil error means
 // "not signed in", which is how ReadSession reports every rejection.
+//
+// A request that arrived through /api/v1 or /mcp carries a verified API
+// principal instead; it stands in for the cookie and the cookie is ignored.
 func (s *Server) sessionOf(r *http.Request) (*auth.Session, error) {
 	if s.sessions == nil || !s.sessions.Enabled() {
 		return nil, nil
+	}
+	if principal := principalOf(r); principal != nil {
+		return principal.session(), nil
 	}
 	return s.sessions.ReadSession(r.Context(), cookieValue(r, auth.CookieName))
 }

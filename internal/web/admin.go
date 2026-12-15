@@ -76,7 +76,11 @@ var (
 func (s *Server) adminAPI(w http.ResponseWriter, r *http.Request) {
 	suffix := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/admin/"), "/")
 	var user *auth.Session
-	if s.sessions != nil && s.sessions.Enabled() {
+	if principal := principalOf(r); principal != nil {
+		// /api/v1/admin: a verified admin-scoped API credential. The checks
+		// below (deployment role, capability, full-admin gates) still apply.
+		user = principal.session()
+	} else if s.sessions != nil && s.sessions.Enabled() {
 		if cookie, err := r.Cookie(auth.CookieName); err == nil {
 			verified, err := s.sessions.ReadSession(r.Context(), cookie.Value)
 			if err != nil {

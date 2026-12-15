@@ -10,7 +10,10 @@ info:
     - 錯誤封套：JSON 端點的錯誤回應一律符合 ErrorEnvelope
       （`error` 必備；`error_id` 僅伺服器錯誤；`retry_after` 僅速率限制）。
     - 授權：各端點的授權級別以 `x-vidora-auth-level` 標註
-      （public／session／admin／share-token）。
+      （public／session／admin／share-token／token／token-admin）。
+    - AI 工具：`/api/v1`、`/mcp` 只接受 `Authorization: Bearer`（個人 API 金鑰或
+      OAuth 2.1 存取權杖）。token 級需 vidora.read（`/api/v1/me` 與 `/mcp` 任一範圍皆可），
+      token-admin 級需 vidora.admin 且帳號具管理角色，權限與管理主控台相同。
     - 語言：面向讀者的說明文字為繁體中文（zh-TW）。
   license:
     name: Proprietary
@@ -45,6 +48,10 @@ tags:
     description: 管理員 API /api/admin/…（契約 §13）
   - name: pages
     description: HTML 頁面路由（最小描述；不計入範例點算）
+  - name: ai-api
+    description: AI 工具用 API（/api/v1、/mcp）與 API 金鑰管理
+  - name: oauth
+    description: OAuth 2.1 授權伺服器與探索中繼資料
   - name: meta
     description: 全域端點：健康檢查、版本、描述文件（不計入範例點算）
 paths:
@@ -7071,6 +7078,5074 @@ paths:
         "4XX": { $ref: "#/components/responses/Error" }
         default: { $ref: "#/components/responses/Error" }
 
+  /api/v1/me:
+    get:
+      operationId: v1GetMe
+      summary: 目前的 API 身分
+      description: |
+        回報這把 API 金鑰或 OAuth 存取權杖代表的帳號、權限範圍、到期時間與速率限制。
+        任何權限範圍都可以呼叫。
+      tags: [ai-api]
+      x-vidora-auth-level: token
+      security: [{ vidoraApiKey: [] }, { vidoraOAuth: [] }]
+      responses:
+        "200":
+          description: 憑證資訊
+          content:
+            application/json:
+              example:
+                email: user@example.com
+                account_role: user
+                admin_role: null
+                scopes: [vidora.read]
+                token_type: personal
+                expires_at: "2027-03-15T00:00:00Z"
+                rate_limit: { requests_per_minute: 60 }
+              schema:
+                type: object
+                required: [email, account_role, admin_role, scopes, token_type, expires_at, rate_limit]
+                properties:
+                  email: { type: string, format: email, description: 憑證所屬帳號。 }
+                  account_role: { type: string, enum: [guest, user, admin], description: 產品角色。 }
+                  admin_role: { type: [string, "null"], enum: [admin, operator, viewer, null], description: 部署管理角色；沒有時為 null。 }
+                  admin_capabilities: { type: array, items: { type: string }, description: 管理角色擁有的能力（僅有管理角色時出現）。 }
+                  scopes: { type: array, items: { $ref: "#/components/schemas/ApiScope" }, description: 權限範圍。 }
+                  token_type: { type: string, enum: [personal, oauth], description: 個人 API 金鑰或 OAuth 存取權杖。 }
+                  expires_at: { type: string, format: date-time, description: 到期時間（UTC）。 }
+                  rate_limit:
+                    type: object
+                    required: [requests_per_minute]
+                    properties:
+                      requests_per_minute: { type: integer, description: 每把憑證每分鐘可用的請求數。 }
+        "401": { $ref: "#/components/responses/BearerUnauthorized" }
+        "403": { $ref: "#/components/responses/BearerForbidden" }
+        "429": { $ref: "#/components/responses/Throttled" }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/user/api-tokens:
+    get:
+      operationId: listApiTokens
+      summary: 我的 API 金鑰
+      description: |
+        列出目前帳號仍有效的個人 API 金鑰（只顯示末四碼）。只接受登入後的網頁工作階段，
+        API 金鑰本身不能管理金鑰。單人模式（未啟用 Google 登入）回傳 404。
+      tags: [ai-api]
+      x-vidora-auth-level: session
+      responses:
+        "200":
+          description: 金鑰清單與建立限制
+          content:
+            application/json:
+              example:
+                tokens:
+                  - { id: "0b6b1f8e-5a3c-4d4e-9b7a-1f2e3d4c5b6a", name: "Claude Desktop", hint: "vdr_pat_…a1B2", scopes: [vidora.read], created_at: "2026-12-15T00:00:00.000000+00:00", expires_at: "2027-03-15T00:00:00.000000+00:00", last_used_at: null }
+                limit: 10
+                admin_allowed: false
+                max_days: 365
+                max_admin_days: 30
+                default_days: 90
+                rate_limit_rpm: 60
+                available_scopes: [vidora.read, vidora.admin]
+              schema:
+                type: object
+                required: [tokens, limit, admin_allowed, max_days, max_admin_days, default_days, rate_limit_rpm, available_scopes]
+                properties:
+                  tokens: { type: array, items: { $ref: "#/components/schemas/ApiToken" }, description: 有效的金鑰。 }
+                  limit: { type: integer, description: 每個帳號最多可同時擁有的有效金鑰數。 }
+                  admin_allowed: { type: boolean, description: 這個帳號能否建立 vidora.admin 金鑰。 }
+                  max_days: { type: integer, description: 一般金鑰最長有效天數。 }
+                  max_admin_days: { type: integer, description: 管理員金鑰最長有效天數。 }
+                  default_days: { type: integer, description: 預設有效天數。 }
+                  rate_limit_rpm: { type: integer, description: 每把金鑰每分鐘請求上限。 }
+                  available_scopes: { type: array, items: { $ref: "#/components/schemas/ApiScope" }, description: 可選的權限範圍。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createApiToken
+      summary: 建立 API 金鑰
+      description: |
+        建立個人 API 金鑰。完整金鑰只會在這次回應出現一次，伺服器只保存雜湊。
+        預設 90 天、最長 365 天；含 vidora.admin 時預設與最長都是 30 天，且只有具管理角色的帳號能建立。
+        每個帳號最多 10 把有效金鑰。只接受登入後的網頁工作階段。
+      tags: [ai-api]
+      x-vidora-auth-level: session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 64, description: 方便辨識的名稱。 }
+                scopes: { type: array, minItems: 1, maxItems: 2, uniqueItems: true, items: { $ref: "#/components/schemas/ApiScope" }, description: "權限範圍，預設為 vidora.read。" }
+                expires_in_days: { type: integer, minimum: 1, maximum: 365, description: 有效天數。 }
+            example: { name: "Claude Desktop", scopes: [vidora.read], expires_in_days: 90 }
+      responses:
+        "201":
+          description: 已建立；secret 只顯示這一次
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [token, secret, notice]
+                properties:
+                  token: { $ref: "#/components/schemas/ApiToken" }
+                  secret: { type: string, example: vdr_pat_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-AbCdE, description: 完整金鑰。 }
+                  notice: { type: string, description: 保存提醒。 }
+        "409":
+          description: 已達有效金鑰上限
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/user/api-tokens/{tokenId}:
+    delete:
+      operationId: revokeApiToken
+      summary: 撤銷 API 金鑰
+      description: 立即撤銷自己的一把金鑰。別人的金鑰與不存在的金鑰一律回 404。只接受登入後的網頁工作階段。
+      tags: [ai-api]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: tokenId, in: path, required: true, schema: { type: string, pattern: "^[0-9a-fA-F-]{36}$" }, description: 金鑰 ID。 }
+      responses:
+        "200":
+          description: 已撤銷
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [revoked]
+                properties:
+                  revoked: { type: boolean, const: true }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/user/oauth-grants:
+    get:
+      operationId: listOAuthGrants
+      summary: 已授權的應用程式
+      description: 列出目前帳號以 OAuth 授權過、仍可更新權杖的應用程式。只接受登入後的網頁工作階段。
+      tags: [ai-api]
+      x-vidora-auth-level: session
+      responses:
+        "200":
+          description: 授權清單
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [grants]
+                properties:
+                  grants:
+                    type: array
+                    items:
+                      type: object
+                      required: [client_id, client_name, scopes, created_at, last_used_at, expires_at]
+                      properties:
+                        client_id: { type: string, description: 應用程式 ID。 }
+                        client_name: { type: string, description: 應用程式自稱的名稱（未經驗證）。 }
+                        scopes: { type: array, items: { $ref: "#/components/schemas/ApiScope" } }
+                        created_at: { type: string, description: 最近一次簽發時間。 }
+                        last_used_at: { type: [string, "null"], description: 最近使用時間。 }
+                        expires_at: { type: string, description: 授權到期時間。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/user/oauth-grants/{clientId}:
+    delete:
+      operationId: revokeOAuthGrant
+      summary: 撤銷應用程式授權
+      description: 撤銷這個帳號給某個應用程式的所有存取與更新權杖。只接受登入後的網頁工作階段。
+      tags: [ai-api]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: clientId, in: path, required: true, schema: { type: string, pattern: "^vdr_client_[A-Za-z0-9_-]{22,64}$" }, description: 應用程式 ID。 }
+      responses:
+        "200":
+          description: 已撤銷
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [revoked]
+                properties:
+                  revoked: { type: boolean, const: true }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /mcp:
+    post:
+      operationId: mcpMessage
+      summary: MCP（Model Context Protocol）端點
+      description: |
+        無狀態的 MCP Streamable HTTP 端點：每個 POST 帶一則 JSON-RPC 2.0 訊息，回應為一則 JSON。
+        支援 initialize、ping、tools/list、tools/call；通知與用戶端回應回傳 202。
+        支援的協定版本：2025-11-25、2025-06-18、2025-03-26（MCP-Protocol-Version 標頭）。
+        工具與 REST 共用同一組權限：vidora.read 提供唯讀工具，vidora.admin（限管理角色）另提供 admin_api_request。
+      tags: [ai-api]
+      x-vidora-auth-level: token
+      security: [{ vidoraApiKey: [] }, { vidoraOAuth: [] }]
+      parameters:
+        - { name: MCP-Protocol-Version, in: header, required: false, schema: { type: string, enum: ["2025-11-25", "2025-06-18", "2025-03-26"] }, description: 協商後的 MCP 協定版本。 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [jsonrpc]
+              properties:
+                jsonrpc: { type: string, const: "2.0" }
+                id: { type: [string, integer], description: 請求 ID；通知沒有 id。 }
+                method: { type: string, description: JSON-RPC 方法。 }
+                params: { type: object, description: 方法參數。 }
+            example: { jsonrpc: "2.0", id: 1, method: tools/list }
+      responses:
+        "200":
+          description: JSON-RPC 回應
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [jsonrpc, id]
+                properties:
+                  jsonrpc: { type: string, const: "2.0" }
+                  id: { type: [string, integer, "null"] }
+                  result: { type: object, description: 成功結果。 }
+                  error:
+                    type: object
+                    required: [code, message]
+                    properties:
+                      code: { type: integer }
+                      message: { type: string }
+        "202":
+          description: 已接受通知或回應，沒有內容
+        "401": { $ref: "#/components/responses/BearerUnauthorized" }
+        "403": { $ref: "#/components/responses/BearerForbidden" }
+        "429": { $ref: "#/components/responses/Throttled" }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+    get:
+      operationId: mcpStream
+      summary: MCP 事件串流（不提供）
+      description: 這是無狀態伺服器，不提供 SSE 事件串流，一律回傳 405。
+      tags: [ai-api]
+      x-vidora-auth-level: token
+      security: [{ vidoraApiKey: [] }, { vidoraOAuth: [] }]
+      responses:
+        "405": { $ref: "#/components/responses/MethodNotAllowed" }
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: mcpEndSession
+      summary: 結束 MCP 工作階段（不提供）
+      description: 這是無狀態伺服器，沒有工作階段可結束，一律回傳 405。
+      tags: [ai-api]
+      x-vidora-auth-level: token
+      security: [{ vidoraApiKey: [] }, { vidoraOAuth: [] }]
+      responses:
+        "405": { $ref: "#/components/responses/MethodNotAllowed" }
+        default:
+          $ref: "#/components/responses/Error"
+  /.well-known/oauth-authorization-server:
+    get:
+      operationId: oauthAuthorizationServerMetadata
+      summary: OAuth 授權伺服器中繼資料
+      description: RFC 8414 授權伺服器中繼資料。單人模式（未啟用 Google 登入）回傳 404。
+      tags: [oauth]
+      x-vidora-auth-level: public
+      security: []
+      responses:
+        "200":
+          description: 中繼資料
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [issuer, authorization_endpoint, token_endpoint, response_types_supported, code_challenge_methods_supported]
+                properties:
+                  issuer: { type: string, format: uri }
+                  authorization_endpoint: { type: string, format: uri }
+                  token_endpoint: { type: string, format: uri }
+                  registration_endpoint: { type: string, format: uri }
+                  revocation_endpoint: { type: string, format: uri }
+                  response_types_supported: { type: array, items: { type: string } }
+                  response_modes_supported: { type: array, items: { type: string } }
+                  grant_types_supported: { type: array, items: { type: string } }
+                  code_challenge_methods_supported: { type: array, items: { type: string } }
+                  token_endpoint_auth_methods_supported: { type: array, items: { type: string } }
+                  revocation_endpoint_auth_methods_supported: { type: array, items: { type: string } }
+                  scopes_supported: { type: array, items: { type: string } }
+                  authorization_response_iss_parameter_supported: { type: boolean }
+                  service_documentation: { type: string, format: uri }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /.well-known/oauth-protected-resource:
+    get:
+      operationId: oauthProtectedResourceMetadata
+      summary: 受保護資源中繼資料（API）
+      description: RFC 9728 受保護資源中繼資料，401 回應的 WWW-Authenticate 會指向這裡。單人模式回傳 404。
+      tags: [oauth]
+      x-vidora-auth-level: public
+      security: []
+      responses:
+        "200":
+          description: 中繼資料
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProtectedResourceMetadata" }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /.well-known/oauth-protected-resource/mcp:
+    get:
+      operationId: oauthProtectedResourceMetadataMcp
+      summary: 受保護資源中繼資料（MCP）
+      description: /mcp 的 RFC 9728 受保護資源中繼資料。單人模式回傳 404。
+      tags: [oauth]
+      x-vidora-auth-level: public
+      security: []
+      responses:
+        "200":
+          description: 中繼資料
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProtectedResourceMetadata" }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /oauth/register:
+    post:
+      operationId: oauthRegisterClient
+      summary: 動態註冊 OAuth 用戶端
+      description: |
+        RFC 7591 動態用戶端註冊，只接受公開用戶端（token_endpoint_auth_method=none）。
+        redirect_uri 必須是 https、本機迴路 http（127.0.0.1、::1、localhost），或原生應用程式的自訂 scheme，
+        不可含片段。每個 IP 每小時最多 10 次；從未完成授權的用戶端 24 小時後清除。
+      tags: [oauth]
+      x-vidora-auth-level: public
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [redirect_uris]
+              properties:
+                redirect_uris: { type: array, minItems: 1, maxItems: 5, items: { type: string, maxLength: 512 } }
+                client_name: { type: string, maxLength: 64 }
+                token_endpoint_auth_method: { type: string, enum: [none] }
+                grant_types: { type: array, items: { type: string, enum: [authorization_code, refresh_token] } }
+                response_types: { type: array, items: { type: string, enum: [code] } }
+                scope: { type: string }
+            example: { client_name: "Claude", redirect_uris: ["https://claude.ai/api/mcp/auth_callback"] }
+      responses:
+        "201":
+          description: 已註冊
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [client_id, client_id_issued_at, redirect_uris, token_endpoint_auth_method]
+                properties:
+                  client_id: { type: string }
+                  client_id_issued_at: { type: integer }
+                  client_name: { type: string }
+                  redirect_uris: { type: array, items: { type: string } }
+                  grant_types: { type: array, items: { type: string } }
+                  response_types: { type: array, items: { type: string } }
+                  token_endpoint_auth_method: { type: string, const: none }
+        "400": { $ref: "#/components/responses/OAuthError" }
+        "429": { $ref: "#/components/responses/OAuthError" }
+        "4XX":
+          $ref: "#/components/responses/OAuthError"
+        default:
+          $ref: "#/components/responses/Error"
+  /oauth/authorize:
+    get:
+      operationId: oauthAuthorize
+      summary: OAuth 授權端點
+      description: |
+        授權碼流程（OAuth 2.1，僅 PKCE S256）。尚未登入時先導向 Google 登入，登入後回到同意頁。
+        client_id 或 redirect_uri 無效時只顯示錯誤頁、不會導回；其他錯誤以 error、state、iss 參數導回 redirect_uri。
+        沒有管理角色的帳號要求 vidora.admin 時，只會授予 vidora.read。
+      tags: [oauth]
+      x-vidora-auth-level: public
+      security: []
+      parameters:
+        - { name: response_type, in: query, required: true, schema: { type: string, enum: [code] } }
+        - { name: client_id, in: query, required: true, schema: { type: string } }
+        - { name: redirect_uri, in: query, required: false, schema: { type: string } }
+        - { name: code_challenge, in: query, required: true, schema: { type: string, pattern: "^[A-Za-z0-9_-]{43}$" } }
+        - { name: code_challenge_method, in: query, required: true, schema: { type: string, enum: [S256] } }
+        - { name: scope, in: query, required: false, schema: { type: string }, description: 以空白分隔，預設 vidora.read。 }
+        - { name: state, in: query, required: false, schema: { type: string, maxLength: 1024 } }
+        - { name: resource, in: query, required: false, schema: { type: string }, description: RFC 8707 目標資源（站台根網址、/api/v1 或 /mcp）。 }
+        - { name: resume, in: query, required: false, schema: { type: string }, description: 登入後回到授權流程用的內部參數。 }
+      responses:
+        "200":
+          description: 同意頁（HTML）
+          content:
+            text/html:
+              schema: { type: string }
+        "302":
+          description: 尚未登入，導向登入頁
+        "303":
+          description: 以錯誤參數導回 redirect_uri
+        "4XX":
+          description: 錯誤頁（HTML）
+          content:
+            text/html:
+              schema: { type: string }
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: oauthAuthorizeDecision
+      summary: 送出同意結果
+      description: 同意頁的表單。request_id 只能用一次，且綁定顯示同意頁的那個登入工作階段。核准後以 code、state、iss 導回 redirect_uri。
+      tags: [oauth]
+      x-vidora-auth-level: public
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [request_id, decision]
+              properties:
+                request_id: { type: string }
+                decision: { type: string, enum: [approve, deny] }
+      responses:
+        "303":
+          description: 導回 redirect_uri
+        "4XX":
+          description: 錯誤頁（HTML）
+          content:
+            text/html:
+              schema: { type: string }
+        default:
+          $ref: "#/components/responses/Error"
+  /oauth/token:
+    post:
+      operationId: oauthToken
+      summary: OAuth 權杖端點
+      description: |
+        authorization_code（需 code_verifier，且 redirect_uri 必須與授權時完全相同）與 refresh_token。
+        存取權杖 1 小時；更新權杖每次使用都會輪替，重複使用舊的更新權杖會撤銷整個授權。
+        授權最長 90 天，含 vidora.admin 時 30 天。每次簽發都會重新檢查帳號狀態與管理角色。
+      tags: [oauth]
+      x-vidora-auth-level: public
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [grant_type, client_id]
+              properties:
+                grant_type: { type: string, enum: [authorization_code, refresh_token] }
+                client_id: { type: string }
+                code: { type: string }
+                redirect_uri: { type: string }
+                code_verifier: { type: string, minLength: 43, maxLength: 128 }
+                refresh_token: { type: string }
+                scope: { type: string }
+                resource: { type: string }
+      responses:
+        "200":
+          description: 已簽發權杖
+          headers:
+            Cache-Control: { schema: { type: string, const: no-store } }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [access_token, token_type, expires_in, refresh_token, scope]
+                properties:
+                  access_token: { type: string, example: vdr_at_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-AbCdE }
+                  token_type: { type: string, const: Bearer }
+                  expires_in: { type: integer }
+                  refresh_token: { type: string, example: vdr_rt_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-AbCdE }
+                  scope: { type: string }
+        "400": { $ref: "#/components/responses/OAuthError" }
+        "401": { $ref: "#/components/responses/OAuthError" }
+        "4XX":
+          $ref: "#/components/responses/OAuthError"
+        default:
+          $ref: "#/components/responses/Error"
+  /oauth/revoke:
+    post:
+      operationId: oauthRevoke
+      summary: 撤銷權杖
+      description: RFC 7009。撤銷更新權杖會連同整個授權一起撤銷；也可以用來撤銷外洩的個人 API 金鑰。不論權杖是否存在都回傳 200。
+      tags: [oauth]
+      x-vidora-auth-level: public
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token: { type: string }
+                token_type_hint: { type: string, enum: [access_token, refresh_token] }
+                client_id: { type: string }
+      responses:
+        "200":
+          description: 已處理
+        "4XX":
+          $ref: "#/components/responses/OAuthError"
+        default:
+          $ref: "#/components/responses/Error"
+  # >>> generated by scripts/openapi-v1-mirror.py — do not edit by hand
+  /api/v1/videos:
+    get:
+      operationId: v1ListVideos
+      summary: 影片清單
+      description: '分頁列出影片（含篩選與排序）。
+
+
+        以 API 金鑰或 OAuth 存取權杖呼叫（權限範圍 vidora.read）。與網頁版共用同一份資料與擁有者檢查，只能讀取自己的內容。'
+      tags:
+      - ai-api
+      - library
+      x-vidora-auth-level: token
+      parameters:
+      - name: folder_id
+        in: query
+        required: false
+        schema:
+          type: string
+        description: 限某資料夾。
+      - name: q
+        in: query
+        required: false
+        schema:
+          type: string
+        description: 搜尋詞。
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 200
+          default: 50
+        description: 每頁筆數，預設 50，最多 200。
+      - name: offset
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+          maximum: 100000
+          default: 0
+        description: 略過的筆數。
+      - name: tags
+        in: query
+        required: false
+        schema:
+          type: string
+        description: 以逗號分隔的標籤。
+      - name: tag_mode
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - and
+          - or
+        description: 標籤篩選模式。
+      - name: archived
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - 'true'
+          - 'false'
+          - '1'
+          - '0'
+        description: 只列封存或未封存的影片。
+      responses:
+        '200':
+          description: 影片清單
+          content:
+            application/json:
+              example:
+                videos:
+                - id: v-1
+                  title: 示範影片
+                total: 1
+              schema:
+                type: object
+                required:
+                - videos
+                - total
+                properties:
+                  videos:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/LibraryMediaItem'
+                    description: 媒體列。
+                  total:
+                    type: integer
+                    description: 總筆數。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.read
+  /api/v1/videos/{videoId}:
+    get:
+      operationId: v1GetVideo
+      summary: 影片詳情
+      description: '單一影片的完整資料（限擁有人）。
+
+
+        以 API 金鑰或 OAuth 存取權杖呼叫（權限範圍 vidora.read）。與網頁版共用同一份資料與擁有者檢查，只能讀取自己的內容。'
+      tags:
+      - ai-api
+      - library
+      x-vidora-auth-level: token
+      parameters:
+      - name: videoId
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 影片 ID。
+      responses:
+        '200':
+          description: 影片資料
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - video
+                properties:
+                  video:
+                    $ref: '#/components/schemas/LibraryMediaItem'
+        '404':
+          $ref: '#/components/responses/Error'
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.read
+  /api/v1/videos/{videoId}/chapters:
+    get:
+      operationId: v1GetVideoChapters
+      summary: 章節內容
+      description: '讀取影片章節。
+
+
+        以 API 金鑰或 OAuth 存取權杖呼叫（權限範圍 vidora.read）。與網頁版共用同一份資料與擁有者檢查，只能讀取自己的內容。'
+      tags:
+      - ai-api
+      - chapters
+      x-vidora-auth-level: token
+      parameters:
+      - name: videoId
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 影片 ID。
+      responses:
+        '200':
+          description: 章節內容
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 章節內容。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.read
+  /api/v1/videos/{videoId}/reading:
+    get:
+      operationId: v1GetVideoReading
+      summary: 閱讀摘要與逐字稿
+      description: '讀取影片的簡介、摘要與即時逐字稿，以及這些文件的朗讀選項。
+
+
+        以 API 金鑰或 OAuth 存取權杖呼叫（權限範圍 vidora.read）。與網頁版共用同一份資料與擁有者檢查，只能讀取自己的內容。'
+      tags:
+      - ai-api
+      - ai
+      x-vidora-auth-level: token
+      parameters:
+      - name: videoId
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 影片 ID。
+      responses:
+        '200':
+          description: 讀書文件
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - documents
+                - revision
+                - needs_update
+                - stale_kinds
+                - invalid_format_kinds
+                properties:
+                  documents:
+                    type: array
+                    description: 文件清單。
+                    items:
+                      type: object
+                      required:
+                      - kind
+                      - title
+                      - body
+                      - available
+                      properties:
+                        kind:
+                          type: string
+                          description: 文件種類。
+                        title:
+                          type: string
+                          description: 文件標題。
+                        body:
+                          type: string
+                          description: 文件內容。
+                        available:
+                          type: boolean
+                          description: 是否有可閱讀的內容。
+                        speech_revision:
+                          type: string
+                          description: 雲端朗讀使用的內容指紋。
+                  revision:
+                    type: integer
+                    description: 目前字幕修訂。
+                  needs_update:
+                    type: boolean
+                    description: 是否有舊版字幕產生的摘要。
+                  stale_kinds:
+                    type: array
+                    items:
+                      type: string
+                    description: 可閱讀的舊版摘要種類。
+                  invalid_format_kinds:
+                    type: array
+                    items:
+                      type: string
+                    description: 格式不正確的摘要種類。
+                  saved_speech:
+                    type: boolean
+                    description: 支援保存與重用朗讀音檔。
+                  speech_providers:
+                    type: array
+                    items:
+                      type: string
+                    description: 伺服器已設定的雲端語音。
+                  speech_voice_choices:
+                    type: boolean
+                    description: 是否支援在可用的雲端服務中選擇音色。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.read
+  /api/v1/videos/{videoId}/notes:
+    get:
+      operationId: v1ListVideoNotes
+      summary: 學習筆記清單
+      description: '列出影片的學習筆記。
+
+
+        以 API 金鑰或 OAuth 存取權杖呼叫（權限範圍 vidora.read）。與網頁版共用同一份資料與擁有者檢查，只能讀取自己的內容。'
+      tags:
+      - ai-api
+      - library
+      x-vidora-auth-level: token
+      parameters:
+      - name: videoId
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 影片 ID。
+      responses:
+        '200':
+          description: 筆記清單
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - notes
+                properties:
+                  notes:
+                    type: array
+                    items:
+                      type: object
+                    description: 筆記列。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.read
+  /api/v1/videos/{videoId}/subtitle-revisions:
+    get:
+      operationId: v1ListSubtitleRevisions
+      summary: 字幕修訂清單
+      description: '列出字幕的目前修訂與歷史版本。
+
+
+        以 API 金鑰或 OAuth 存取權杖呼叫（權限範圍 vidora.read）。與網頁版共用同一份資料與擁有者檢查，只能讀取自己的內容。'
+      tags:
+      - ai-api
+      - captions
+      x-vidora-auth-level: token
+      parameters:
+      - name: videoId
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 影片 ID。
+      responses:
+        '200':
+          description: 修訂清單
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - current_revision
+                - revisions
+                properties:
+                  current_revision:
+                    description: 目前修訂編號。
+                  revisions:
+                    type: array
+                    items:
+                      type: object
+                    description: 版本列。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.read
+  /api/v1/videos/{videoId}/job:
+    get:
+      operationId: v1GetVideoJob
+      summary: 影片最新工作
+      description: '讀取影片的最新背景工作（無工作時為 null）。
+
+
+        以 API 金鑰或 OAuth 存取權杖呼叫（權限範圍 vidora.read）。與網頁版共用同一份資料與擁有者檢查，只能讀取自己的內容。'
+      tags:
+      - ai-api
+      - jobs
+      x-vidora-auth-level: token
+      parameters:
+      - name: videoId
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 影片 ID。
+      responses:
+        '200':
+          description: 最新工作
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - job
+                properties:
+                  job:
+                    description: 工作資料；無工作為 null。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.read
+  /api/v1/folders:
+    get:
+      operationId: v1ListFolders
+      summary: 資料夾清單
+      description: '列出帳號的資料夾。
+
+
+        以 API 金鑰或 OAuth 存取權杖呼叫（權限範圍 vidora.read）。與網頁版共用同一份資料與擁有者檢查，只能讀取自己的內容。'
+      tags:
+      - ai-api
+      - library
+      x-vidora-auth-level: token
+      responses:
+        '200':
+          description: 資料夾清單
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - folders
+                properties:
+                  folders:
+                    type: array
+                    items:
+                      type: object
+                    description: 資料夾列。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.read
+  /api/v1/jobs:
+    get:
+      operationId: v1ListJobs
+      summary: 工作清單
+      description: '列出背景工作。
+
+
+        以 API 金鑰或 OAuth 存取權杖呼叫（權限範圍 vidora.read）。與網頁版共用同一份資料與擁有者檢查，只能讀取自己的內容。'
+      tags:
+      - ai-api
+      - jobs
+      x-vidora-auth-level: token
+      responses:
+        '200':
+          description: 工作清單
+          content:
+            application/json:
+              example:
+                jobs:
+                - id: j-1
+                  status: queued
+                  video_title: Final Presentation
+                  video_translated_title: 期末簡報
+              schema:
+                type: object
+                required:
+                - jobs
+                properties:
+                  jobs:
+                    type: array
+                    description: 工作列。
+                    items:
+                      type: object
+                      additionalProperties: true
+                      properties:
+                        id:
+                          type: string
+                          description: 工作 ID。
+                        status:
+                          type: string
+                          description: 工作狀態。
+                        video_title:
+                          type: string
+                          description: 影片的原始標題。
+                        video_translated_title:
+                          type: string
+                          description: 影片的翻譯標題。尚無譯名時回傳空字串。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.read
+  /api/v1/jobs/{jobId}:
+    get:
+      operationId: v1GetJob
+      summary: 工作詳情
+      description: '讀取單一工作。
+
+
+        以 API 金鑰或 OAuth 存取權杖呼叫（權限範圍 vidora.read）。與網頁版共用同一份資料與擁有者檢查，只能讀取自己的內容。'
+      tags:
+      - ai-api
+      - jobs
+      x-vidora-auth-level: token
+      parameters:
+      - name: jobId
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 工作 ID。
+      responses:
+        '200':
+          description: 工作資料
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - job
+                properties:
+                  job:
+                    type: object
+                    description: 工作資料。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.read
+  /api/v1/jobs/{jobId}/logs:
+    get:
+      operationId: v1GetJobLogs
+      summary: 工作紀錄
+      description: '讀取擁有者可見的工作事件。JSON 預設回傳最近 200 筆。文字下載預設回傳完整事件。
+
+
+        以 API 金鑰或 OAuth 存取權杖呼叫（權限範圍 vidora.read）。與網頁版共用同一份資料與擁有者檢查，只能讀取自己的內容。'
+      tags:
+      - ai-api
+      - jobs
+      x-vidora-auth-level: token
+      parameters:
+      - name: jobId
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 工作 ID。
+      - name: download
+        in: query
+        schema:
+          type: string
+        example: '1'
+        description: 設為 1 時下載工作日誌。
+      - name: limit
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 1000
+        description: 最多回傳最近幾筆事件。
+      responses:
+        '200':
+          description: 工作與事件
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - job
+                - events
+                properties:
+                  job:
+                    type: object
+                    description: 工作資料。
+                  events:
+                    type: array
+                    items:
+                      type: object
+                    description: 事件列。
+            text/plain:
+              schema:
+                type: string
+                description: 依事件順序匯出的工作日誌。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.read
+  /api/v1/languages:
+    get:
+      operationId: v1ListLanguages
+      summary: 語言與模式目錄
+      description: '列出轉錄／翻譯可用語言與模式。
+
+
+        以 API 金鑰或 OAuth 存取權杖呼叫（權限範圍 vidora.read）。與網頁版共用同一份資料與擁有者檢查，只能讀取自己的內容。'
+      tags:
+      - ai-api
+      - ai
+      x-vidora-auth-level: token
+      responses:
+        '200':
+          description: 目錄內容
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - languages
+                - modes
+                properties:
+                  languages:
+                    type: array
+                    items:
+                      type: object
+                    description: 語言列。
+                  modes:
+                    description: 語言模式。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.read
+  /api/v1/admin/activity:
+    get:
+      operationId: v1AdminGetActivity
+      summary: 觀看活動（全管限定）
+      description: '讀取觀看活動匯總（僅全管帳號；角色不足回 403）。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      responses:
+        '200':
+          description: 活動資料
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 活動資料（items）。
+        '403':
+          $ref: '#/components/responses/Error'
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/activity/watch/{videoId}/events:
+    get:
+      operationId: v1AdminGetWatchEvents
+      summary: 影片觀看事件（全管限定）
+      description: '讀取單一影片的觀看事件（僅全管帳號）。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      parameters:
+      - name: videoId
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 影片 ID。
+      responses:
+        '200':
+          description: 事件資料
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 事件資料（items）。
+        '403':
+          $ref: '#/components/responses/Error'
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/alerts:
+    get:
+      operationId: v1AdminListAlerts
+      summary: 警示清單
+      description: '列出警示。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      responses:
+        '200':
+          description: 警示清單
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 清單資料（items）。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/alerts/settings:
+    get:
+      operationId: v1AdminGetAlertSettings
+      summary: 警示設定
+      description: '讀取警示設定。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      responses:
+        '200':
+          description: 設定內容
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 設定內容。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+    put:
+      operationId: v1AdminUpdateAlertSettings
+      summary: 更新警示設定
+      description: '更新警示設定。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: 更新內容。
+      responses:
+        '200':
+          description: 操作結果
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 操作結果。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/alerts/{alertId}:
+    put:
+      operationId: v1AdminAckAlert
+      summary: 確認警示
+      description: '確認（ack）單一警示。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      parameters:
+      - name: alertId
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 警示 ID。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: 確認內容。
+      responses:
+        '200':
+          description: 操作結果
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 操作結果。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/api-rate-limits:
+    get:
+      operationId: v1AdminGetAPIRateLimits
+      summary: API 限流設定
+      description: '讀取 API 限流設定。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      responses:
+        '200':
+          description: 設定內容
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 設定內容。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+    put:
+      operationId: v1AdminUpdateAPIRateLimits
+      summary: 更新 API 限流設定
+      description: '更新 API 限流設定。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: 更新內容。
+      responses:
+        '200':
+          description: 操作結果
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 操作結果。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/ask-prompts:
+    get:
+      operationId: v1AdminReadAskPrompts
+      summary: 正式提示詞與評估清單
+      description: '完整管理員可檢視目前正式版本、歷史版本及評估。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      responses:
+        '200':
+          description: 操作結果
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AskPromptOverview'
+              example:
+                active:
+                  id: ''
+                  guidance: ''
+                  revision: 0
+                versions: []
+                rounds: []
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/ask-prompts/active:
+    put:
+      operationId: v1AdminActivateAskPrompt
+      summary: 套用或回滾正式提示詞
+      description: '套用已通過保留題驗證的候選，或回滾至歷史正式版本。以 expected_revision 避免覆蓋其他管理員的變更。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AskPromptActivation'
+      responses:
+        '200':
+          description: 操作結果
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AskPromptOperationOK'
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/ask-prompts/rounds:
+    post:
+      operationId: v1AdminCreateAskPromptRound
+      summary: 啟動開發評估
+      description: '以目前正式版本為基準，使用自建題與預設聊天模型產生及比較一個候選版本。本階段最多 28 次模型請求。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AskPromptRoundRequest'
+      responses:
+        '202':
+          description: 操作結果
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AskPromptRoundAccepted'
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/ask-prompts/rounds/{round_id}:
+    get:
+      operationId: v1AdminGetAskPromptRound
+      summary: 讀取評估結果
+      description: '顯示題目、基準及候選回答、AI 與人工評分、邀請名單和已提交的選擇。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      parameters:
+      - name: round_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: 操作結果
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AskPromptRoundDetail'
+              example:
+                round:
+                  id: 98925e51-a686-445e-8cba-3e7a2e91caa9
+                  actor: admin@example.com
+                  baseline_revision: 0
+                  baseline_guidance: ''
+                  model: evaluation-model
+                  dataset: synthetic-cases
+                  phase: development
+                  status: ready
+                  candidate: 逐項核對字幕。
+                  candidate_summary: 讓結論更容易追溯。
+                  requests: 28
+                  created_at: '2026-01-02T03:00:00Z'
+                  updated_at: '2026-01-02T03:05:00Z'
+                can_apply: false
+                cases:
+                - id: d01
+                  phase: development
+                  surface: workspace
+                  question: 影片介紹哪一種鏡頭？
+                  rubric: 依字幕回答焦距。
+                  cues:
+                  - start_ms: 10000
+                    end_ms: 15000
+                    source_text: 這是 50 毫米鏡頭。
+                votes:
+                - email: reviewer@example.com
+                  case_id: d01
+                  choice: candidate
+                  reason: 參考了字幕。
+                reviewers:
+                - email: reviewer@example.com
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/ask-prompts/rounds/{round_id}/cancel:
+    post:
+      operationId: v1AdminCancelAskPromptRound
+      summary: 停止評估或關閉評選
+      description: '停止等待中或執行中的評估，或關閉已完成的輪次。已保存的結果將保留。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      parameters:
+      - name: round_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AskPromptEmptyRequest'
+      responses:
+        '200':
+          description: 操作結果
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AskPromptOperationOK'
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/ask-prompts/rounds/{round_id}/review:
+    put:
+      operationId: v1AdminOverrideAskPromptScore
+      summary: 調整保留題評分
+      description: '逐題調整指定回答的四個人工判定，必須附理由。AI 原判定與格式檢查保留。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      parameters:
+      - name: round_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AskPromptScoreOverride'
+      responses:
+        '200':
+          description: 操作結果
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AskPromptOperationOK'
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/ask-prompts/rounds/{round_id}/reviewers:
+    put:
+      operationId: v1AdminSetAskPromptReviewers
+      summary: 設定受邀帳號
+      description: '以指定名單取代本輪開發評估的啟用參與者。空名單會撤銷全部邀請。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      parameters:
+      - name: round_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AskPromptReviewers'
+      responses:
+        '200':
+          description: 操作結果
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AskPromptOperationOK'
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/ask-prompts/rounds/{round_id}/validate:
+    post:
+      operationId: v1AdminValidateAskPromptRound
+      summary: 啟動保留題驗證
+      description: '關閉使用者評選，對本輪候選進行保留題驗證。本階段最多 18 次模型請求。驗證中斷且已登記模型請求時，須建立新一輪。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      parameters:
+      - name: round_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AskPromptEmptyRequest'
+      responses:
+        '202':
+          description: 操作結果
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AskPromptRoundAccepted'
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/audit:
+    get:
+      operationId: v1AdminGetAudit
+      summary: 稽核紀錄
+      description: '讀取管理稽核紀錄。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      responses:
+        '200':
+          description: 稽核清單
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 清單資料（items）。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/backups:
+    get:
+      operationId: v1AdminListBackups
+      summary: 備份清單
+      description: '列出備份。PostgreSQL 回應帶有 managed_by 為 coolify，備份及還原操作由 Coolify 管理。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      responses:
+        '200':
+          description: 備份清單
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 清單資料（items）。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+    post:
+      operationId: v1AdminCreateBackup
+      summary: 建立備份
+      description: '建立新備份。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: 備份選項。
+      responses:
+        '200':
+          description: 操作結果
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 操作結果。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/backups/secrets-manifest:
+    post:
+      operationId: v1AdminExportSecretsManifest
+      summary: 匯出環境設定與密鑰清單
+      description: '匯出「環境設定與密鑰」清單（vidora-secrets.json，含明文密鑰），需輸入 EXPORT 確認。伺服器只在下載請求當下即時組裝並串流回應，不會保存；稽核只記錄發生過匯出。回應為 JSON 附件下載。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - confirm
+              properties:
+                confirm:
+                  type: string
+                  const: EXPORT
+                  description: 確認詞，必須是 EXPORT。
+      responses:
+        '200':
+          description: 環境設定與密鑰清單（JSON 附件）
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 密鑰清單內容（vidora-secrets.json）。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/backups/secrets-manifest/check:
+    post:
+      operationId: v1AdminCheckSecretsManifest
+      summary: 比對環境設定與密鑰清單
+      description: '在記憶體中比對上傳的密鑰清單與目前部署環境：逐鍵只回報「已設定／未設定／清單未含」（set／missing／not_in_manifest），不比對也不回顯任何密鑰值；金鑰相符性只以 kek_check（match／mismatch／missing／absent）驗證 VIDORA_KEY_ENCRYPTION_KEY。回應只有名稱與狀態；上傳內容不會保存。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: 匯出的 vidora-secrets.json 內容。
+      responses:
+        '200':
+          description: 比對結果
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 比對結果（ok、kek_check、keys、required、extra_keys、warning）。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/backups/settings:
+    get:
+      operationId: v1AdminGetBackupSettings
+      summary: 備份設定
+      description: '讀取備份設定。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      responses:
+        '200':
+          description: 設定內容
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 設定內容。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+    put:
+      operationId: v1AdminUpdateBackupSettings
+      summary: 更新備份設定
+      description: '更新備份設定。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: 更新內容。
+      responses:
+        '200':
+          description: 操作結果
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 操作結果。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/backups/upload:
+    post:
+      operationId: v1AdminUploadBackup
+      summary: 上傳備份
+      description: '以原始二進位請求體上傳備份檔。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      requestBody:
+        required: true
+        content:
+          application/octet-stream: {}
+          application/x-tar: {}
+          application/vnd.vidora.backup: {}
+      responses:
+        '200':
+          description: 操作結果
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 操作結果。
+        '415':
+          $ref: '#/components/responses/Error'
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/backups/{backupId}:
+    delete:
+      operationId: v1AdminDeleteBackup
+      summary: 刪除備份
+      description: '刪除備份。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      parameters:
+      - name: backupId
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 備份 ID。
+      responses:
+        '200':
+          description: 操作結果
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 操作結果。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/backups/{backupId}/download:
+    get:
+      operationId: v1AdminDownloadBackup
+      summary: 下載備份
+      description: '下載備份檔（二進位內容）。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      parameters:
+      - name: backupId
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 備份 ID。
+      responses:
+        '200':
+          description: 備份內容
+          content:
+            application/octet-stream: {}
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/backups/{backupId}/{action}:
+    post:
+      operationId: v1AdminActOnBackup
+      summary: 備份操作
+      description: '驗證（`validate`）或還原（`restore`）備份。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      parameters:
+      - name: backupId
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 備份 ID。
+      - name: action
+        in: path
+        required: true
+        schema:
+          type: string
+          enum:
+          - validate
+          - restore
+        description: 操作類型。
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              description: 操作選項。
+      responses:
+        '200':
+          description: 操作結果
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 操作結果。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/budgets:
+    get:
+      operationId: v1AdminGetBudgets
+      summary: 預算設定
+      description: '讀取預算設定。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      responses:
+        '200':
+          description: 預算內容
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 預算內容。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+    put:
+      operationId: v1AdminUpdateBudgets
+      summary: 更新預算設定
+      description: '更新預算設定。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: 更新內容。
+      responses:
+        '200':
+          description: 操作結果
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 操作結果。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/costs:
+    get:
+      operationId: v1AdminGetCosts
+      summary: 成本統計
+      description: '讀取成本統計。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      responses:
+        '200':
+          description: 成本資料
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 成本資料（items）。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/errors:
+    get:
+      operationId: v1AdminListErrors
+      summary: 錯誤紀錄
+      description: '列出服務錯誤紀錄。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      responses:
+        '200':
+          description: 錯誤清單
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 清單資料（items）。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/errors/{errorId}:
+    put:
+      operationId: v1AdminUpdateError
+      summary: 更新錯誤紀錄
+      description: '更新錯誤紀錄（如標記處理）。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      parameters:
+      - name: errorId
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 錯誤 ID。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: 更新內容。
+      responses:
+        '200':
+          description: 操作結果
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 操作結果。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/export/activity:
+    get:
+      operationId: v1AdminExportActivity
+      summary: 匯出觀看活動（全管限定）
+      description: '匯出觀看活動 CSV（僅全管帳號）。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      responses:
+        '200':
+          description: CSV 內容
+          content:
+            text/csv:
+              schema:
+                type: string
+        '403':
+          $ref: '#/components/responses/Error'
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/export/{kind}:
+    get:
+      operationId: v1AdminExportCSV
+      summary: 匯出 CSV
+      description: '匯出紀錄 CSV（`usage`／`errors`／`audit`）。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      parameters:
+      - name: kind
+        in: path
+        required: true
+        schema:
+          type: string
+          enum:
+          - usage
+          - errors
+          - audit
+        description: 匯出類型。
+      responses:
+        '200':
+          description: CSV 內容
+          content:
+            text/csv:
+              schema:
+                type: string
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/feedback:
+    get:
+      operationId: v1AdminListFeedback
+      summary: 問題回報清單
+      description: '列出使用者問題回報。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      responses:
+        '200':
+          description: 回報清單
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 清單資料（items）。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/gdrive:
+    get:
+      operationId: v1AdminGetGDrive
+      summary: Google Drive 設定
+      description: '讀取 Google Drive 備援設定與狀態（含 `reauth_required`：授權被拒、需重新授權時為真）。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      responses:
+        '200':
+          description: 設定內容
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 設定內容。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/gdrive/callback:
+    get:
+      operationId: v1AdminGDriveCallback
+      summary: Google Drive 授權回呼
+      description: 'Google Drive OAuth 回呼（302 回設定頁）。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      responses:
+        '302':
+          description: 導回設定頁
+          headers:
+            Location:
+              schema:
+                type: string
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/gdrive/{action}:
+    post:
+      operationId: v1AdminGDriveAction
+      summary: Google Drive 操作
+      description: '連線或重新授權（`connect`）、中斷（`disconnect`）或同步（`sync`）Google Drive；授權失效時 `sync` 以 409 要求先重新授權，備份進行中 `connect` 與 `sync` 以 409 拒絕。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      parameters:
+      - name: action
+        in: path
+        required: true
+        schema:
+          type: string
+          enum:
+          - connect
+          - disconnect
+          - sync
+        description: 操作類型。
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              description: 操作選項。
+      responses:
+        '200':
+          description: 操作結果
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 操作結果。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/health:
+    get:
+      operationId: v1AdminGetHealth
+      summary: 系統健康
+      description: '讀取系統健康資訊。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      responses:
+        '200':
+          description: 健康資訊
+          content:
+            application/json:
+              example:
+                status: ok
+                uptime_seconds: 42
+              schema:
+                type: object
+                description: 健康資訊。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/jobs:
+    get:
+      operationId: v1AdminListJobs
+      summary: 工作管理清單
+      description: '列出全部背景工作。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      responses:
+        '200':
+          description: 工作清單
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 清單資料（items）。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/jobs/{jobId}/logs:
+    get:
+      operationId: v1AdminGetJobLogs
+      summary: 工作紀錄（管理）
+      description: '讀取工作事件紀錄（管理視角）。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      parameters:
+      - name: jobId
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 工作 ID。
+      responses:
+        '200':
+          description: 工作與事件
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 工作與事件資料。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/jobs/{jobId}/{action}:
+    post:
+      operationId: v1AdminActOnJob
+      summary: 工作操作（管理）
+      description: '重試（`retry`）或取消（`cancel`）工作。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      parameters:
+      - name: jobId
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 工作 ID。
+      - name: action
+        in: path
+        required: true
+        schema:
+          type: string
+          enum:
+          - retry
+          - cancel
+        description: 操作類型。
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              description: 操作選項。
+      responses:
+        '200':
+          description: 操作結果
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 操作結果。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/keys:
+    get:
+      operationId: v1AdminListKeys
+      summary: 金鑰清單
+      description: '列出 API 金鑰設定。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      responses:
+        '200':
+          description: 金鑰清單
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 清單資料（items）。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+    post:
+      operationId: v1AdminCreateKey
+      summary: 新增金鑰
+      description: '新增 API 金鑰設定。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: 金鑰設定。
+      responses:
+        '200':
+          description: 操作結果
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 操作結果。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/keys/{keyId}:
+    put:
+      operationId: v1AdminUpdateKey
+      summary: 更新金鑰
+      description: '更新 API 金鑰設定。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      parameters:
+      - name: keyId
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 金鑰 ID。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: 更新內容。
+      responses:
+        '200':
+          description: 操作結果
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 操作結果。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+    delete:
+      operationId: v1AdminDeleteKey
+      summary: 刪除金鑰
+      description: '刪除 API 金鑰設定。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      parameters:
+      - name: keyId
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 金鑰 ID。
+      responses:
+        '200':
+          description: 操作結果
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 操作結果。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/login-rate-limit:
+    get:
+      operationId: v1AdminGetLoginRateLimit
+      summary: 登入限流設定
+      description: '讀取登入限流設定。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      responses:
+        '200':
+          description: 設定內容
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 設定內容。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+    put:
+      operationId: v1AdminUpdateLoginRateLimit
+      summary: 更新登入限流設定
+      description: '更新登入限流設定。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: 更新內容。
+      responses:
+        '200':
+          description: 操作結果
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 操作結果。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/megas4:
+    get:
+      operationId: v1AdminGetMegaS4
+      summary: MEGA S4 設定
+      description: '讀取 MEGA S4 連線設定與狀態（secret key 只回報 `has_secret`，不回傳值）。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      responses:
+        '200':
+          description: 設定內容
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 設定內容。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+    put:
+      operationId: v1AdminUpdateMegaS4
+      summary: 更新 MEGA S4 設定
+      description: '更新 MEGA S4 連線設定；`secret_key` 留空表示不變更已儲存的金鑰。儲存後端變更需重啟才生效。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: 更新內容。
+      responses:
+        '200':
+          description: 操作結果
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 操作結果。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/megas4/{action}:
+    post:
+      operationId: v1AdminMegaS4Action
+      summary: MEGA S4 操作
+      description: '測試連線（`test`，可用請求內容帶入候選設定）、把最新一份本機備份上傳到 bucket（`backup`），或啟動既有本機影片搬移到 bucket 的背景作業（`migrate`，回 202 與搬移狀態，進度經 `GET /api/admin/megas4` 的 `migrate_*` 欄位輪詢；已有作業進行中回 409）。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      parameters:
+      - name: action
+        in: path
+        required: true
+        schema:
+          type: string
+          enum:
+          - test
+          - backup
+          - migrate
+        description: 操作類型。
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              description: 操作選項。
+      responses:
+        '200':
+          description: 操作結果
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 操作結果。
+        '202':
+          description: 搬移作業已啟動（僅 `migrate`）
+          content:
+            application/json:
+              schema:
+                type: object
+                description: MEGA S4 狀態，含 migrate_* 搬移進度欄位。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/membership/settings:
+    get:
+      operationId: v1AdminGetMembershipSettings
+      summary: 成員資格設定
+      description: '讀取成員資格（白名單）設定。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      responses:
+        '200':
+          description: 設定內容
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 設定內容。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+    post:
+      operationId: v1AdminUpdateMembershipSettings
+      summary: 更新成員資格設定
+      description: '更新成員資格（白名單）設定。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: 更新內容。
+      responses:
+        '200':
+          description: 操作結果
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 操作結果。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/model-limits:
+    get:
+      operationId: v1AdminGetModelLimits
+      summary: 模型限額目錄
+      description: '讀取模型限額（RPM／TPM／RPD）結構化目錄。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      responses:
+        '200':
+          description: 限額目錄
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 限額目錄。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+    put:
+      operationId: v1AdminUpdateModelLimits
+      summary: 更新模型限額目錄
+      description: '更新模型限額目錄（較大的請求體上限）。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: 限額目錄。
+      responses:
+        '200':
+          description: 操作結果
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 操作結果。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/overview:
+    get:
+      operationId: v1AdminGetOverview
+      summary: 管理總覽
+      description: '管理主控台總覽資料（需管理角色；唯讀角色內容經遮蔽）。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      responses:
+        '200':
+          description: 總覽資料
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 總覽資料。
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/pricing:
+    get:
+      operationId: v1AdminListPricing
+      summary: 價格清單
+      description: '列出價格設定。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      responses:
+        '200':
+          description: 價格清單
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 清單資料（items）。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+    post:
+      operationId: v1AdminCreatePricing
+      summary: 新增價格
+      description: '新增價格設定。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: 價格設定。
+      responses:
+        '200':
+          description: 操作結果
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 操作結果。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/pricing/catalog:
+    get:
+      operationId: v1AdminGetPricingCatalog
+      summary: 價格目錄
+      description: '讀取價格目錄。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      responses:
+        '200':
+          description: 目錄內容
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 目錄內容。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/pricing/sync:
+    post:
+      operationId: v1AdminSyncPricing
+      summary: 同步價格
+      description: '同步外部價格資料。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: 同步選項。
+      responses:
+        '200':
+          description: 操作結果
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 操作結果。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/pricing/{pricingId}:
+    put:
+      operationId: v1AdminUpdatePricing
+      summary: 更新價格
+      description: '更新價格設定。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      parameters:
+      - name: pricingId
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 價格 ID。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: 更新內容。
+      responses:
+        '200':
+          description: 操作結果
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 操作結果。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+    delete:
+      operationId: v1AdminDeletePricing
+      summary: 刪除價格
+      description: '刪除價格設定。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      parameters:
+      - name: pricingId
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 價格 ID。
+      responses:
+        '200':
+          description: 操作結果
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 操作結果。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/quality:
+    get:
+      operationId: v1AdminGetQuality
+      summary: 品質指標
+      description: '讀取品質指標。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      responses:
+        '200':
+          description: 品質資料
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 品質資料。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/reading-tts:
+    get:
+      operationId: v1AdminGetReadingTTS
+      summary: 朗讀語音設定
+      description: '完整管理員可查詢 OpenAI 和 ElevenLabs 的金鑰狀態與來源。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      responses:
+        '200':
+          $ref: '#/components/responses/ReadingTTSSettings'
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+    put:
+      operationId: v1AdminUpdateReadingTTS
+      summary: 更新朗讀語音金鑰
+      description: '儲存或清除供應商的加密金鑰。省略或留空會保留原設定。清除後可使用對應環境變數。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                openai_key:
+                  type: string
+                  maxLength: 512
+                  writeOnly: true
+                  description: 新的 OpenAI API 金鑰。
+                elevenlabs_key:
+                  type: string
+                  maxLength: 512
+                  writeOnly: true
+                  description: 新的 ElevenLabs API 金鑰。
+                clear_openai:
+                  type: boolean
+                  description: 清除已儲存的 OpenAI 金鑰。
+                clear_elevenlabs:
+                  type: boolean
+                  description: 清除已儲存的 ElevenLabs 金鑰。
+      responses:
+        '200':
+          $ref: '#/components/responses/ReadingTTSSettings'
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/restic:
+    get:
+      operationId: v1AdminGetRestic
+      summary: 查看 Restic 備份
+      description: '需要 backups.read。查看獨立備份服務狀態、每日排程、最近執行結果與已驗證快照。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      responses:
+        '200':
+          description: Restic 備份狀態
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResticStatus'
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/restic/run:
+    post:
+      operationId: v1AdminRunResticBackup
+      summary: 立即執行 Restic 備份
+      description: '需要 backups.write。工作在獨立容器背景執行，接受請求後可查詢備份狀態。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+      responses:
+        '202':
+          description: 已接受備份請求
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResticRun'
+        '409':
+          $ref: '#/components/responses/Error'
+        4XX:
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/restic/schedule:
+    put:
+      operationId: v1AdminSaveResticSchedule
+      summary: 儲存 Restic 備份排程
+      description: '需要 backups.write。啟停每日備份或調整臺北時間。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResticSchedule'
+      responses:
+        '200':
+          description: 儲存後的備份狀態
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResticStatus'
+        4XX:
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/retention:
+    get:
+      operationId: v1AdminGetRetention
+      summary: 保留設定
+      description: '讀取資料保留設定。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      responses:
+        '200':
+          description: 設定內容
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 設定內容。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+    put:
+      operationId: v1AdminUpdateRetention
+      summary: 更新保留設定
+      description: '更新資料保留設定。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: 更新內容。
+      responses:
+        '200':
+          description: 操作結果
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 操作結果。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/retention/cleanup:
+    post:
+      operationId: v1AdminRetentionCleanup
+      summary: 執行保留清理
+      description: '依保留設定清除過期資料。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              description: 清理選項。
+      responses:
+        '200':
+          description: 操作結果
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 操作結果。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/services:
+    get:
+      operationId: v1AdminListServices
+      summary: AI 服務清單
+      description: '列出 AI 服務組態。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      responses:
+        '200':
+          description: 服務清單
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 清單資料（items）。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+    post:
+      operationId: v1AdminCreateService
+      summary: 新增 AI 服務
+      description: '新增 AI 服務組態。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: 服務組態。
+      responses:
+        '200':
+          description: 操作結果
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 操作結果。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/services/models:
+    post:
+      operationId: v1AdminRefreshServiceModels
+      summary: 同步服務模型清單
+      description: '重新抓取服務可用模型清單。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: 目標服務。
+      responses:
+        '200':
+          description: 操作結果
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 操作結果。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/services/{serviceId}:
+    put:
+      operationId: v1AdminUpdateService
+      summary: 更新 AI 服務
+      description: '更新 AI 服務組態。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      parameters:
+      - name: serviceId
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 服務 ID。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: 更新內容。
+      responses:
+        '200':
+          description: 操作結果
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 操作結果。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+    delete:
+      operationId: v1AdminDeleteService
+      summary: 刪除 AI 服務
+      description: '刪除 AI 服務組態。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      parameters:
+      - name: serviceId
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 服務 ID。
+      responses:
+        '200':
+          description: 操作結果
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 操作結果。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/services/{serviceId}/test:
+    post:
+      operationId: v1AdminTestService
+      summary: 測試 AI 服務
+      description: '送出測試請求驗證服務組態。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      parameters:
+      - name: serviceId
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 服務 ID。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: 測試內容。
+      responses:
+        '200':
+          description: 測試結果
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 測試結果。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/services/{serviceId}/test-transcription:
+    post:
+      operationId: v1AdminTestTranscription
+      summary: 測試轉錄服務
+      description: '以音訊樣本測試轉錄服務（原始二進位請求體）。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      parameters:
+      - name: serviceId
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 服務 ID。
+      requestBody:
+        required: true
+        content:
+          application/octet-stream: {}
+      responses:
+        '200':
+          description: 測試結果
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 測試結果。
+        '415':
+          $ref: '#/components/responses/Error'
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/transcription-retries:
+    get:
+      operationId: v1AdminGetTranscriptionRetries
+      summary: 轉錄重試設定
+      description: '讀取轉錄重試設定。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      responses:
+        '200':
+          description: 設定內容
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 設定內容。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+    put:
+      operationId: v1AdminUpdateTranscriptionRetries
+      summary: 更新轉錄重試設定
+      description: '更新轉錄重試設定。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: 更新內容。
+      responses:
+        '200':
+          description: 操作結果
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 操作結果。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/tunnel:
+    get:
+      operationId: v1AdminGetTunnel
+      summary: Cloudflare Tunnel 設定
+      description: '讀取 Cloudflare Tunnel 整合設定與 supervisor 即時狀態（tunnel token 只回報 `has_token`，不回傳值）。`state` 為 `disabled`、`running`、`suspended-unhealthy`、`stopped` 或 `error`；`last_error` 為最近一次錯誤原因。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      responses:
+        '200':
+          description: 設定內容
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 設定內容。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+    put:
+      operationId: v1AdminUpdateTunnel
+      summary: 更新 Cloudflare Tunnel 設定
+      description: '更新 Cloudflare Tunnel 整合設定；`token` 留空表示不變更已儲存的 token。設定儲存後立即生效、不需重啟：啟用會啟動 supervisor（本機 /readyz 健康檢查通過後拉起 cloudflared），停用會立刻停止 cloudflared。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: 更新內容。
+      responses:
+        '200':
+          description: 操作結果
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 操作結果。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/updates:
+    get:
+      operationId: v1AdminGetUpdates
+      summary: 更新狀態
+      description: '讀取系統更新狀態。等待 Docker 更新器初始化或無法連線時，回應會提供未就緒狀態及處理提示。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      responses:
+        '200':
+          description: 更新狀態
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 更新狀態。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/updates/check:
+    post:
+      operationId: v1AdminCheckUpdates
+      summary: 檢查更新
+      description: '檢查可用更新。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              description: 檢查選項。
+      responses:
+        '200':
+          description: 操作結果
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 操作結果。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/updates/install:
+    post:
+      operationId: v1AdminInstallUpdates
+      summary: 安裝更新
+      description: '安裝可用更新。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              description: 安裝選項。
+      responses:
+        '200':
+          description: 操作結果
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 操作結果。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/usage:
+    get:
+      operationId: v1AdminGetUsage
+      summary: 用量統計
+      description: '讀取用量統計。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      responses:
+        '200':
+          description: 用量資料
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 用量資料（items）。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/users:
+    get:
+      operationId: v1AdminListUsers
+      summary: 使用者清單
+      description: '列出帳號與裝置概況。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      responses:
+        '200':
+          description: 使用者清單
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 清單資料（items）。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+    post:
+      operationId: v1AdminCreateUser
+      summary: 新增使用者
+      description: '新增受管理的使用者設定。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: 使用者設定。
+      responses:
+        '200':
+          description: 操作結果
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 操作結果。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/users/{email}:
+    put:
+      operationId: v1AdminUpdateUser
+      summary: 更新使用者
+      description: '更新使用者設定（環境白名單帳號受保護）。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      parameters:
+      - name: email
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 使用者信箱。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: 更新內容。
+      responses:
+        '200':
+          description: 操作結果
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 操作結果。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/users/{email}/reading-speech:
+    delete:
+      operationId: v1AdminClearUserReadingSpeech
+      summary: 清除指定帳號的朗讀音檔
+      description: '依使用者管理權限收回離場帳號的朗讀版本，並排入私有物件清理。空請求仍須帶 application/json 的 Content-Type。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      parameters:
+      - name: email
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 帳號信箱。
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: 已清除
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - cleared
+                properties:
+                  cleared:
+                    const: true
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+  /api/v1/admin/users/{email}/revoke-sessions:
+    post:
+      operationId: v1AdminRevokeUserSessions
+      summary: 撤銷使用者工作階段
+      description: '撤銷該使用者的全部工作階段。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      parameters:
+      - name: email
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 使用者信箱。
+      responses:
+        '200':
+          description: 操作結果
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 操作結果。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/users/{email}/shares:
+    get:
+      operationId: v1AdminListUserShares
+      summary: 使用者分享清單
+      description: '列出該使用者建立的分享連結。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      parameters:
+      - name: email
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 使用者信箱。
+      responses:
+        '200':
+          description: 分享清單
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 清單資料（items）。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/users/{email}/shares/{shareId}/revoke:
+    post:
+      operationId: v1AdminRevokeUserShare
+      summary: 撤銷使用者分享
+      description: '撤銷該使用者的指定分享連結。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      parameters:
+      - name: email
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 使用者信箱。
+      - name: shareId
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 分享連結 ID。
+      responses:
+        '200':
+          description: 操作結果
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 操作結果。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  /api/v1/admin/web-search:
+    get:
+      operationId: v1AdminGetWebSearch
+      summary: 網路搜尋設定
+      description: '讀取網路搜尋設定。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      responses:
+        '200':
+          description: 設定內容
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 設定內容。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+    put:
+      operationId: v1AdminUpdateWebSearch
+      summary: 更新網路搜尋設定
+      description: '更新網路搜尋設定。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: 更新內容。
+      responses:
+        '200':
+          description: 操作結果
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 操作結果。
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+  # <<< generated by scripts/openapi-v1-mirror.py
 components:
   parameters:
     AudioBackgroundRange:
@@ -7083,6 +12158,39 @@ components:
       description: 已驗證擁有者的音檔禁止快取。
       schema: { type: string, const: "private, no-store" }
   schemas:
+    ApiScope:
+      type: string
+      enum: [vidora.read, vidora.admin]
+      description: API 權限範圍。
+    ApiToken:
+      type: object
+      required: [id, name, hint, scopes, created_at, expires_at, last_used_at]
+      properties:
+        id: { type: string, description: 金鑰 ID。 }
+        name: { type: string, description: 名稱。 }
+        hint: { type: string, description: 金鑰前綴與末四碼。 }
+        scopes: { type: array, items: { $ref: "#/components/schemas/ApiScope" } }
+        created_at: { type: string, description: 建立時間（UTC）。 }
+        expires_at: { type: string, description: 到期時間（UTC）。 }
+        last_used_at: { type: [string, "null"], description: 最近使用時間（約每分鐘更新一次）。 }
+    ProtectedResourceMetadata:
+      type: object
+      required: [resource, authorization_servers]
+      properties:
+        resource: { type: string, format: uri }
+        authorization_servers: { type: array, items: { type: string, format: uri } }
+        scopes_supported: { type: array, items: { type: string } }
+        bearer_methods_supported: { type: array, items: { type: string } }
+        resource_name: { type: string }
+        resource_documentation: { type: string, format: uri }
+    OAuthErrorBody:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string, description: RFC 6749 錯誤代碼。 }
+        error_description: { type: string, description: 說明（繁體中文）。 }
+      examples:
+        - { error: invalid_grant, error_description: "授權碼無效、已使用或已過期。" }
     ResticSchedule:
       type: object
       required: [enabled, time]
@@ -7466,6 +12574,28 @@ components:
       description: |
         統一錯誤封套（契約 §1.2）。速率限制是唯一允許帶 `retry_after` 的錯誤。
   securitySchemes:
+    vidoraApiKey:
+      type: http
+      scheme: bearer
+      bearerFormat: vdr_pat_ / vdr_at_
+      description: |
+        AI 工具用的 Bearer 憑證：個人 API 金鑰（`vdr_pat_…`，在帳號設定頁建立）
+        或 OAuth 存取權杖（`vdr_at_…`）。只放在 `Authorization: Bearer` 標頭，
+        不接受 Cookie 或網址參數。每把憑證每分鐘 60 次。單人模式（未啟用 Google 登入）不提供。
+    vidoraOAuth:
+      type: oauth2
+      description: |
+        OAuth 2.1 授權碼流程（公開用戶端、PKCE S256、動態用戶端註冊）。
+        存取權杖 1 小時，更新權杖每次輪替；授權最長 90 天，含 vidora.admin 時 30 天。
+      oauth2MetadataUrl: /.well-known/oauth-authorization-server
+      flows:
+        authorizationCode:
+          authorizationUrl: /oauth/authorize
+          tokenUrl: /oauth/token
+          refreshUrl: /oauth/token
+          scopes:
+            vidora.read: 唯讀存取自己的影片、逐字稿、章節、閱讀模式、筆記、資料夾與工作狀態。
+            vidora.admin: 與帳號在管理主控台相同的管理權限（限具管理角色的帳號）。
     sessionCookie:
       type: apiKey
       in: cookie
@@ -7499,6 +12629,38 @@ components:
               voice_id: { $ref: "#/components/schemas/ReadingVoiceIDInput" }
               label: { $ref: "#/components/schemas/ReadingVoiceLabelInput" }
   responses:
+    BearerUnauthorized:
+      description: 缺少或無效的 Bearer 憑證（RFC 6750）。WWW-Authenticate 指向受保護資源中繼資料。
+      headers:
+        WWW-Authenticate:
+          description: 例如 `Bearer realm="vidora", resource_metadata="https://host/.well-known/oauth-protected-resource", error="invalid_token"`
+          schema: { type: string }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+    BearerForbidden:
+      description: 憑證有效但權限範圍不足、帳號是訪客，或帳號沒有管理角色。
+      headers:
+        WWW-Authenticate:
+          description: 含 `error="insufficient_scope"` 與需要的 scope。
+          schema: { type: string }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+    Throttled:
+      description: 超過每把憑證每分鐘 60 次，或來源 IP 驗證失敗太多次。
+      headers:
+        Retry-After: { schema: { type: integer }, description: 建議等待秒數。 }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+    OAuthError:
+      description: OAuth 錯誤（RFC 6749 §5.2 / RFC 7591 §3.2.2）。
+      headers:
+        Cache-Control: { schema: { type: string, const: no-store } }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/OAuthErrorBody" }
     AudioBackgroundImage:
       description: 完整背景圖片
       content:

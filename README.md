@@ -416,6 +416,12 @@ curl -i -H 'Range: bytes=0-1023' $BASE/media/$VIDEO_ID
 正式驗收（SC-004 衡量協定）需由**未參與開發的受試者**執行上述情境並計時
 （3 類端點各一、每端點 ≤30 分鐘）；上述素材即標準情境內容。
 
+## AI 工具 API（/api/v1 與 MCP）
+
+啟用 Google 登入後，使用者可以在工作區「帳號安全」建立個人 API 金鑰，或讓支援 MCP 授權的 AI 用戶端以 OAuth 2.1 取得權限，再透過 `/api/v1/*` 或 `/mcp` 存取 Vidora。一般使用者只能唯讀自己的影片庫；後台管理員可以另外取得 `vidora.admin`，權限與該帳號在後台一致。金鑰只存雜湊、每分鐘 60 次、可隨時撤銷。
+
+用法、權限範圍與安全設計見 [`docs/ai-api.md`](docs/ai-api.md)。
+
 ## 測試
 
 測試全部是 Go `testing` 與 Node 執行的 TypeScript 腳本，不再需要 Python。Go 測試使用 `httptest` 與用完即丟的 SQLCipher 資料庫，fixture 自動提供合成金鑰，不使用真實部署資料；測試不需要網路，AI、儲存與下載供應商都以模擬物件取代。前端測試需要在 `PATH` 中有 Node（22.18 以上、可直接執行 `.ts`；CI 固定 Node 26），缺少時 `go test` 會略過標記為需要 Node 的案例。原生 FTS5／JSON 支援由 `vidora-ciphercheck selfcheck` 驗證。

@@ -1,0 +1,248 @@
+package web
+
+import (
+	"context"
+	"database/sql"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/es94111/vidora/internal/access"
+	"github.com/es94111/vidora/internal/account"
+	"github.com/es94111/vidora/internal/apitoken"
+	"github.com/es94111/vidora/internal/auth"
+	"github.com/es94111/vidora/internal/store"
+)
+
+// Bearer authentication for programmatic clients: /api/v1 and /mcp.
+//
+// The verified credential becomes an apiPrincipal on the request context.
+// sessionOf and the admin console read it in place of the session cookie, so
+// every existing handler keeps doing its own object-level authorization
+// (owner scoping, admin capabilities) for API callers exactly as it does for
+// browser sessions (OWASP API1:2023 BOLA, API5:2023 BFLA). The principal can
+// only ever be set by authenticateBearer: no header, cookie or query value
+// reaches the context directly.
+
+const (
+	messageAPIDisabled       = "API 存取需要先啟用 Google 登入。"
+	messageAPITokenMissing   = "需要以 Authorization: Bearer 提供 API 金鑰或存取權杖。"
+	messageAPITokenInvalid   = "API 金鑰或存取權杖無效、已過期或已撤銷。"
+	messageAPIScope          = "這把金鑰沒有執行此操作所需的權限範圍。"
+	messageAPIThrottled      = "API 請求過於頻繁，請稍後再試。"
+	messageAPIGuest          = "訪客帳號無法使用 API。"
+	messageAPINotFound       = "找不到這個 API 端點。"
+	messageAPIAdminRole      = "此帳號沒有管理員角色，無法使用管理員權限範圍。"
+	apiFailureLimit          = 20
+	apiTouchInterval         = time.Minute
+	apiLimiterCapacity       = 10000
+	apiFailureLimiterEntries = 10000
+)
+
+type apiPrincipalKey struct{}
+
+// apiPrincipal is one verified bearer credential.
+type apiPrincipal struct {
+	Email     string
+	Scopes    string
+	TokenID   string
+	Kind      string
+	ClientID  string
+	ExpiresAt time.Time
+}
+
+// session presents the principal in the shape handlers already understand.
+// The JTI stays empty: cookie-only operations (device revocation, sign-out)
+// are never routed to API callers.
+func (p *apiPrincipal) session() *auth.Session {
+	return &auth.Session{
+		Email:     p.Email,
+		Subject:   "api:" + p.TokenID,
+		IssuedAt:  0,
+		ExpiresAt: p.ExpiresAt.Unix(),
+	}
+}
+
+func (p *apiPrincipal) has(scope string) bool { return apitoken.HasScope(p.Scopes, scope) }
+
+func principalOf(r *http.Request) *apiPrincipal {
+	principal, _ := r.Context().Value(apiPrincipalKey{}).(*apiPrincipal)
+	return principal
+}
+
+func withPrincipal(r *http.Request, principal *apiPrincipal) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), apiPrincipalKey{}, principal))
+}
+
+// apiAccess holds the in-process admission state for API callers.
+type apiAccess struct {
+	perToken *apitoken.Limiter
+	failures *apitoken.Limiter
+	oauth    *apitoken.Limiter
+	register *apitoken.Limiter
+	now      func() time.Time
+}
+
+func newAPIAccess() *apiAccess {
+	return &apiAccess{
+		perToken: apitoken.NewLimiter(apitoken.RequestsPerMinute, time.Minute, apiLimiterCapacity, nil),
+		failures: apitoken.NewLimiter(apiFailureLimit, time.Minute, apiFailureLimiterEntries, nil),
+		oauth:    apitoken.NewLimiter(30, time.Minute, apiLimiterCapacity, nil),
+		register: apitoken.NewLimiter(10, time.Hour, apiLimiterCapacity, nil),
+		now:      time.Now,
+	}
+}
+
+// resourceMetadataURL is the RFC 9728 document a 401 points clients at.
+func resourceMetadataURL(r *http.Request, mcp bool) string {
+	origin, _, _, _ := RequestInfo(r)
+	if mcp {
+		return origin + "/.well-known/oauth-protected-resource/mcp"
+	}
+	return origin + "/.well-known/oauth-protected-resource"
+}
+
+// writeBearerError answers 401/403 with an RFC 6750 §3 challenge.
+func writeBearerError(w http.ResponseWriter, r *http.Request, status int, code, message, scope string, mcp bool) {
+	parts := []string{`Bearer realm="vidora"`, `resource_metadata="` + resourceMetadataURL(r, mcp) + `"`}
+	if code != "" {
+		parts = append(parts, `error="`+code+`"`)
+	}
+	if scope != "" {
+		parts = append(parts, `scope="`+scope+`"`)
+	}
+	w.Header().Set("WWW-Authenticate", strings.Join(parts, ", "))
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, status, map[string]any{"error": message})
+}
+
+// apiResourceAllowed checks the audience an OAuth access token was issued for
+// (RFC 8707). Personal tokens carry no audience and are valid on the whole
+// API; an access token is valid on the resource it names or on the origin.
+func apiResourceAllowed(r *http.Request, resource string, mcp bool) bool {
+	if resource == "" {
+		return true
+	}
+	origin, _, _, _ := RequestInfo(r)
+	switch resource {
+	case origin, origin + "/":
+		return true
+	case origin + "/mcp":
+		return true // MCP tools call the same read handlers.
+	case origin + "/api/v1":
+		return !mcp
+	}
+	return false
+}
+
+// authenticateBearer verifies the bearer credential and enforces the required
+// scope and the per-credential request budget. It writes the failure response
+// and returns nil when the caller must stop.
+func (s *Server) authenticateBearer(w http.ResponseWriter, r *http.Request, scope string, mcp bool) *apiPrincipal {
+	if !s.authEnabled() || s.store == nil {
+		s.writeError(w, http.StatusNotFound, messageAPIDisabled)
+		return nil
+	}
+	_, loginIP, _, _ := RequestInfo(r)
+	failKey := "ip:" + loginIP
+	if retry := s.apiAccess.failures.Peek(failKey); retry > 0 {
+		w.Header().Set("Cache-Control", "no-store")
+		writeThrottled(w, messageAPIThrottled, retry)
+		return nil
+	}
+	headers := r.Header.Values("Authorization")
+	if len(headers) == 0 {
+		writeBearerError(w, r, http.StatusUnauthorized, "", messageAPITokenMissing, "", mcp)
+		return nil
+	}
+	reject := func() *apiPrincipal {
+		s.apiAccess.failures.Allow(failKey)
+		writeBearerError(w, r, http.StatusUnauthorized, "invalid_token", messageAPITokenInvalid, "", mcp)
+		return nil
+	}
+	if len(headers) != 1 {
+		return reject()
+	}
+	token := apitoken.FromAuthorization(headers[0])
+	prefix, err := apitoken.Kind(token)
+	if err != nil || prefix == apitoken.PrefixRefresh {
+		return reject()
+	}
+	digest := apitoken.Hash(token)
+	row, found, err := s.store.APITokenByHash(r.Context(), digest)
+	if err != nil {
+		s.logger.Error("讀取 API 權杖失敗", "error", err)
+		s.writeError(w, http.StatusInternalServerError, MessageInternal)
+		return nil
+	}
+	now := s.apiAccess.now()
+	wantKind := store.APITokenKindPersonal
+	if prefix == apitoken.PrefixAccess {
+		wantKind = store.APITokenKindAccess
+	}
+	if !found || !apitoken.HashesEqual(row.TokenHash, digest) || row.Kind != wantKind || row.RevokedAt != "" {
+		return reject()
+	}
+	expires, err := store.ParseTimestamp(row.ExpiresAt)
+	if err != nil || !now.Before(expires) {
+		return reject()
+	}
+	if !apiResourceAllowed(r, row.Resource, mcp) {
+		return reject()
+	}
+	active, err := s.sessions.AccountActive(r.Context(), row.Owner)
+	if err != nil {
+		s.logger.Error("確認 API 權杖帳號失敗", "error", err)
+		s.writeError(w, http.StatusInternalServerError, MessageInternal)
+		return nil
+	}
+	if !active {
+		return reject()
+	}
+	if account.Role(r.Context(), s.store, row.Owner) == account.RoleGuest {
+		writeBearerError(w, r, http.StatusForbidden, "insufficient_scope", messageAPIGuest, "", mcp)
+		return nil
+	}
+	if scope != "" && !apitoken.HasScope(row.Scopes, scope) {
+		writeBearerError(w, r, http.StatusForbidden, "insufficient_scope", messageAPIScope, scope, mcp)
+		return nil
+	}
+	if retry := s.apiAccess.perToken.Allow("token:" + row.ID); retry > 0 {
+		w.Header().Set("Cache-Control", "no-store")
+		writeThrottled(w, messageAPIThrottled, retry)
+		return nil
+	}
+	w.Header().Set("X-RateLimit-Limit", strconv.Itoa(apitoken.RequestsPerMinute))
+	if last, err := store.ParseTimestamp(row.LastUsedAt); err != nil || now.Sub(last) >= apiTouchInterval {
+		if err := s.store.TouchAPIToken(r.Context(), row.ID, now); err != nil {
+			s.logger.Warn("無法更新 API 權杖使用時間", "error", err)
+		}
+	}
+	return &apiPrincipal{
+		Email:     row.Owner,
+		Scopes:    row.Scopes,
+		TokenID:   row.ID,
+		Kind:      row.Kind,
+		ClientID:  row.ClientID,
+		ExpiresAt: expires,
+	}
+}
+
+// staffRole reports whether the account holds a deployment role that opens
+// the administration console (admin, operator or viewer).
+func staffRole(email string) bool { return access.Role(email) != "" }
+
+// auditAPI records one security-relevant API event. Failures are logged,
+// never surfaced: an audit outage must not leak into the caller's answer.
+func (s *Server) auditAPI(ctx context.Context, actor, action, target, detail string) {
+	if s.store == nil {
+		return
+	}
+	err := s.store.Transaction(ctx, func(tx *sql.Tx) error {
+		return account.Audit(ctx, tx, actor, action, target, detail)
+	})
+	if err != nil {
+		s.logger.Warn("無法寫入 API 稽核紀錄", "action", action, "error", err)
+	}
+}

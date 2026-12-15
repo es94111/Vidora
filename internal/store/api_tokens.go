@@ -1,0 +1,273 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"strings"
+	"time"
+)
+
+// API credentials for programmatic clients (migration v71): personal API
+// tokens, OAuth 2.1 access tokens and OAuth refresh tokens share one table.
+// Only the SHA-256 of a credential is stored — the raw value never reaches
+// the database — and every row carries its own absolute expiry.
+const (
+	APITokenKindPersonal = "pat"
+	APITokenKindAccess   = "oauth_access"
+	APITokenKindRefresh  = "oauth_refresh"
+)
+
+// APIToken is one stored credential row.
+type APIToken struct {
+	ID              string
+	Owner           string
+	Kind            string
+	Name            string
+	TokenHash       string
+	TokenHint       string
+	Scopes          string
+	ClientID        string
+	FamilyID        string
+	Resource        string
+	CreatedAt       string
+	ExpiresAt       string
+	FamilyExpiresAt string
+	LastUsedAt      string
+	RotatedAt       string
+	RevokedAt       string
+}
+
+const apiTokenColumns = "id, owner, kind, name, token_hash, token_hint, scopes, client_id, family_id, " +
+	"resource, created_at, expires_at, family_expires_at, last_used_at, rotated_at, revoked_at"
+
+func scanAPIToken(scan func(...any) error) (APIToken, error) {
+	var row APIToken
+	err := scan(&row.ID, &row.Owner, &row.Kind, &row.Name, &row.TokenHash, &row.TokenHint, &row.Scopes,
+		&row.ClientID, &row.FamilyID, &row.Resource, &row.CreatedAt, &row.ExpiresAt, &row.FamilyExpiresAt,
+		&row.LastUsedAt, &row.RotatedAt, &row.RevokedAt)
+	return row, err
+}
+
+// InsertAPIToken stores one credential. The caller supplies every field; an
+// empty id is replaced with a fresh UUID.
+func (s *Store) InsertAPIToken(ctx context.Context, row APIToken) (APIToken, error) {
+	if strings.TrimSpace(row.TokenHash) == "" || strings.TrimSpace(row.Owner) == "" || row.ExpiresAt == "" {
+		return APIToken{}, validationf("API 權杖資料不完整。")
+	}
+	if row.ID == "" {
+		row.ID = newUUID()
+	}
+	if row.CreatedAt == "" {
+		row.CreatedAt = s.timestamp()
+	}
+	row.Owner = strings.ToLower(strings.TrimSpace(row.Owner))
+	_, err := s.db.ExecContext(ctx,
+		"INSERT INTO api_tokens ("+apiTokenColumns+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+		row.ID, row.Owner, row.Kind, row.Name, row.TokenHash, row.TokenHint, row.Scopes, row.ClientID,
+		row.FamilyID, row.Resource, row.CreatedAt, row.ExpiresAt, row.FamilyExpiresAt, row.LastUsedAt,
+		row.RotatedAt, row.RevokedAt)
+	if err != nil {
+		return APIToken{}, err
+	}
+	return row, nil
+}
+
+// APITokenByHash looks a credential up by its digest. found=false covers an
+// unknown digest; revocation and expiry are the caller's to judge.
+func (s *Store) APITokenByHash(ctx context.Context, hash string) (APIToken, bool, error) {
+	row, err := scanAPIToken(s.db.QueryRowContext(ctx,
+		"SELECT "+apiTokenColumns+" FROM api_tokens WHERE token_hash = ?", hash).Scan)
+	if errors.Is(err, sql.ErrNoRows) {
+		return APIToken{}, false, nil
+	}
+	if err != nil {
+		return APIToken{}, false, err
+	}
+	return row, true, nil
+}
+
+// ListAPITokens returns one owner's live (unrevoked, unexpired) credentials of
+// one kind, newest first.
+func (s *Store) ListAPITokens(ctx context.Context, owner, kind string, now time.Time) ([]APIToken, error) {
+	rows := []APIToken{}
+	err := s.query(ctx,
+		"SELECT "+apiTokenColumns+" FROM api_tokens WHERE owner = ? AND kind = ? AND revoked_at = '' "+
+			"AND expires_at > ? ORDER BY created_at DESC, id",
+		[]any{strings.ToLower(strings.TrimSpace(owner)), kind, FormatTimestamp(now)},
+		func(result *sql.Rows) error {
+			row, err := scanAPIToken(result.Scan)
+			if err != nil {
+				return err
+			}
+			rows = append(rows, row)
+			return nil
+		})
+	return rows, err
+}
+
+// CountLiveAPITokens counts one owner's live credentials of one kind.
+func (s *Store) CountLiveAPITokens(ctx context.Context, owner, kind string, now time.Time) (int, error) {
+	var count int
+	err := s.db.QueryRowContext(ctx,
+		"SELECT COUNT(*) FROM api_tokens WHERE owner = ? AND kind = ? AND revoked_at = '' AND expires_at > ?",
+		strings.ToLower(strings.TrimSpace(owner)), kind, FormatTimestamp(now)).Scan(&count)
+	return count, err
+}
+
+// RevokeAPIToken revokes one of the owner's credentials. ok=false means no live
+// row with that id belongs to the owner, so one account can never revoke (or
+// probe) another account's credentials.
+func (s *Store) RevokeAPIToken(ctx context.Context, owner, kind, id string) (bool, error) {
+	result, err := s.db.ExecContext(ctx,
+		"UPDATE api_tokens SET revoked_at = ? WHERE id = ? AND owner = ? AND kind = ? AND revoked_at = ''",
+		s.timestamp(), id, strings.ToLower(strings.TrimSpace(owner)), kind)
+	if err != nil {
+		return false, err
+	}
+	affected, err := result.RowsAffected()
+	return affected == 1, err
+}
+
+// RevokeAPITokenFamily revokes every credential of one OAuth grant (its access
+// and refresh tokens).
+func (s *Store) RevokeAPITokenFamily(ctx context.Context, family string) error {
+	if strings.TrimSpace(family) == "" {
+		return nil
+	}
+	_, err := s.db.ExecContext(ctx,
+		"UPDATE api_tokens SET revoked_at = ? WHERE family_id = ? AND revoked_at = ''", s.timestamp(), family)
+	return err
+}
+
+// RevokeOAuthGrants revokes every OAuth credential the owner granted to one
+// client. It reports how many rows were revoked.
+func (s *Store) RevokeOAuthGrants(ctx context.Context, owner, clientID string) (int, error) {
+	result, err := s.db.ExecContext(ctx,
+		"UPDATE api_tokens SET revoked_at = ? WHERE owner = ? AND client_id = ? AND kind IN (?, ?) AND revoked_at = ''",
+		s.timestamp(), strings.ToLower(strings.TrimSpace(owner)), clientID, APITokenKindAccess, APITokenKindRefresh)
+	if err != nil {
+		return 0, err
+	}
+	affected, err := result.RowsAffected()
+	return int(affected), err
+}
+
+// ConsumeRefreshToken marks a live refresh token as rotated. Exactly one
+// concurrent caller wins; ok=false means it was already rotated, revoked or
+// expired, which the caller treats as possible replay.
+func (s *Store) ConsumeRefreshToken(ctx context.Context, id string, now time.Time) (bool, error) {
+	result, err := s.db.ExecContext(ctx,
+		"UPDATE api_tokens SET rotated_at = ? WHERE id = ? AND kind = ? AND rotated_at = '' AND revoked_at = '' "+
+			"AND expires_at > ?",
+		FormatTimestamp(now), id, APITokenKindRefresh, FormatTimestamp(now))
+	if err != nil {
+		return false, err
+	}
+	affected, err := result.RowsAffected()
+	return affected == 1, err
+}
+
+// TouchAPIToken records the last use of a credential.
+func (s *Store) TouchAPIToken(ctx context.Context, id string, at time.Time) error {
+	_, err := s.db.ExecContext(ctx, "UPDATE api_tokens SET last_used_at = ? WHERE id = ?", FormatTimestamp(at), id)
+	return err
+}
+
+// PruneAPITokens deletes credentials that expired before the cutoff.
+func (s *Store) PruneAPITokens(ctx context.Context, before time.Time) error {
+	_, err := s.db.ExecContext(ctx, "DELETE FROM api_tokens WHERE expires_at < ?", FormatTimestamp(before))
+	return err
+}
+
+// OAuthGrant summarises the live OAuth access one owner gave one client.
+type OAuthGrant struct {
+	ClientID   string
+	ClientName string
+	Scopes     string
+	CreatedAt  string
+	LastUsedAt string
+	ExpiresAt  string
+}
+
+// ListOAuthGrants lists, per client, the owner's live refresh-token grants.
+func (s *Store) ListOAuthGrants(ctx context.Context, owner string, now time.Time) ([]OAuthGrant, error) {
+	grants := []OAuthGrant{}
+	byClient := map[string]int{}
+	err := s.query(ctx,
+		"SELECT t.client_id, COALESCE(c.client_name, ''), t.scopes, t.created_at, t.last_used_at, t.family_expires_at "+
+			"FROM api_tokens t LEFT JOIN oauth_clients c ON c.client_id = t.client_id "+
+			"WHERE t.owner = ? AND t.kind = ? AND t.revoked_at = '' AND t.rotated_at = '' AND t.expires_at > ? "+
+			"ORDER BY t.created_at DESC, t.id",
+		[]any{strings.ToLower(strings.TrimSpace(owner)), APITokenKindRefresh, FormatTimestamp(now)},
+		func(result *sql.Rows) error {
+			var grant OAuthGrant
+			if err := result.Scan(&grant.ClientID, &grant.ClientName, &grant.Scopes, &grant.CreatedAt,
+				&grant.LastUsedAt, &grant.ExpiresAt); err != nil {
+				return err
+			}
+			if _, seen := byClient[grant.ClientID]; seen {
+				return nil
+			}
+			byClient[grant.ClientID] = len(grants)
+			grants = append(grants, grant)
+			return nil
+		})
+	return grants, err
+}
+
+// OAuthClient is one dynamically registered public client.
+type OAuthClient struct {
+	ClientID     string
+	ClientName   string
+	RedirectURIs string
+	CreatedAt    string
+	LastUsedAt   string
+}
+
+// InsertOAuthClient registers one client.
+func (s *Store) InsertOAuthClient(ctx context.Context, client OAuthClient) error {
+	if client.CreatedAt == "" {
+		client.CreatedAt = s.timestamp()
+	}
+	_, err := s.db.ExecContext(ctx,
+		"INSERT INTO oauth_clients (client_id, client_name, redirect_uris, created_at, last_used_at) VALUES (?, ?, ?, ?, ?)",
+		client.ClientID, client.ClientName, client.RedirectURIs, client.CreatedAt, client.LastUsedAt)
+	return err
+}
+
+// OAuthClientByID loads one registered client.
+func (s *Store) OAuthClientByID(ctx context.Context, id string) (OAuthClient, bool, error) {
+	var client OAuthClient
+	err := s.db.QueryRowContext(ctx,
+		"SELECT client_id, client_name, redirect_uris, created_at, last_used_at FROM oauth_clients WHERE client_id = ?",
+		id).Scan(&client.ClientID, &client.ClientName, &client.RedirectURIs, &client.CreatedAt, &client.LastUsedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return OAuthClient{}, false, nil
+	}
+	if err != nil {
+		return OAuthClient{}, false, err
+	}
+	return client, true, nil
+}
+
+// CountOAuthClients counts registered clients (the registration cap).
+func (s *Store) CountOAuthClients(ctx context.Context) (int, error) {
+	var count int
+	err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM oauth_clients").Scan(&count)
+	return count, err
+}
+
+// PruneOAuthClients deletes clients registered before the cutoff that never
+// completed an authorization, so abandoned registrations do not pin the cap.
+func (s *Store) PruneOAuthClients(ctx context.Context, before time.Time) error {
+	_, err := s.db.ExecContext(ctx,
+		"DELETE FROM oauth_clients WHERE last_used_at = '' AND created_at < ?", FormatTimestamp(before))
+	return err
+}
+
+// MarkOAuthClientUsed records a completed authorization for a client.
+func (s *Store) MarkOAuthClientUsed(ctx context.Context, id string, at time.Time) error {
+	_, err := s.db.ExecContext(ctx, "UPDATE oauth_clients SET last_used_at = ? WHERE client_id = ?", FormatTimestamp(at), id)
+	return err
+}

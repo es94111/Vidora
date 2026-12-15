@@ -62,6 +62,16 @@ func publicRouteExpectations() map[string]routeExpectation {
 		// iPhone app sign-in (v1.87.0): same "not configured" answer.
 		"GET /auth/mobile/start":  {status: http.StatusNotFound, body: "登入尚未設定"},
 		"POST /auth/mobile/token": {status: http.StatusNotFound, body: "登入尚未設定"},
+		// OAuth 2.1 for AI tools: public by protocol, but only offered once
+		// Google sign-in is on (single-user mode has no accounts to grant).
+		"GET /.well-known/oauth-authorization-server":   {status: http.StatusNotFound, body: messageAPIDisabled},
+		"GET /.well-known/oauth-protected-resource":     {status: http.StatusNotFound, body: messageAPIDisabled},
+		"GET /.well-known/oauth-protected-resource/mcp": {status: http.StatusNotFound, body: messageAPIDisabled},
+		"POST /oauth/register":                          {status: http.StatusNotFound, body: messageAPIDisabled},
+		"GET /oauth/authorize":                          {status: http.StatusNotFound, body: messageAPIDisabled},
+		"POST /oauth/authorize":                         {status: http.StatusNotFound, body: messageAPIDisabled},
+		"POST /oauth/token":                             {status: http.StatusNotFound, body: messageAPIDisabled},
+		"POST /oauth/revoke":                            {status: http.StatusNotFound, body: messageAPIDisabled},
 	}
 }
 

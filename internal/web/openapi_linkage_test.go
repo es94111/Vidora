@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -545,6 +546,15 @@ func deriveRoutes(t *testing.T) []derivedRoute {
 						}
 					}
 				}
+			}
+		}
+	}
+	// /api/v1/admin/* forwards to /api/admin/* (apiV1Admin): every admin
+	// shape is also served under the v1 mount, so mirror it.
+	if seenAdd["GET /api/v1/admin/{mount}"] {
+		for _, d := range slices.Clone(derived) {
+			if rest, ok := strings.CutPrefix(d.template, "/api/admin/"); ok && !strings.Contains(d.template, "{mount}") {
+				add([]string{d.method}, "/api/v1/admin/"+rest)
 			}
 		}
 	}

@@ -1,6 +1,6 @@
 {
   "generated_by": "PostgreSQL 19 port of the frozen Vidora schema steps",
-  "latest_version": 70,
+  "latest_version": 71,
   "placeholders": {
     "now": "{{now}}",
     "uuid": "{{uuid}}"
@@ -1920,6 +1920,37 @@
         },
         {
           "sql": "CREATE INDEX IF NOT EXISTS gdrive_superseded_video ON gdrive_superseded_files(video_id)",
+          "params": []
+        }
+      ]
+    },
+    {
+      "version": 71,
+      "name": "api_tokens_oauth",
+      "in_place": true,
+      "statements": [
+        {
+          "sql": "CREATE TABLE IF NOT EXISTS api_tokens (\n    id TEXT COLLATE \"C\" PRIMARY KEY,\n    owner TEXT COLLATE \"C\" NOT NULL DEFAULT '',\n    kind TEXT COLLATE \"C\" NOT NULL DEFAULT '',\n    name TEXT COLLATE \"C\" NOT NULL DEFAULT '',\n    token_hash TEXT COLLATE \"C\" NOT NULL DEFAULT '',\n    token_hint TEXT COLLATE \"C\" NOT NULL DEFAULT '',\n    scopes TEXT COLLATE \"C\" NOT NULL DEFAULT '',\n    client_id TEXT COLLATE \"C\" NOT NULL DEFAULT '',\n    family_id TEXT COLLATE \"C\" NOT NULL DEFAULT '',\n    resource TEXT COLLATE \"C\" NOT NULL DEFAULT '',\n    created_at TEXT COLLATE \"C\" NOT NULL DEFAULT '',\n    expires_at TEXT COLLATE \"C\" NOT NULL DEFAULT '',\n    family_expires_at TEXT COLLATE \"C\" NOT NULL DEFAULT '',\n    last_used_at TEXT COLLATE \"C\" NOT NULL DEFAULT '',\n    rotated_at TEXT COLLATE \"C\" NOT NULL DEFAULT '',\n    revoked_at TEXT COLLATE \"C\" NOT NULL DEFAULT ''\n)",
+          "params": []
+        },
+        {
+          "sql": "CREATE UNIQUE INDEX IF NOT EXISTS api_tokens_hash ON api_tokens(token_hash)",
+          "params": []
+        },
+        {
+          "sql": "CREATE INDEX IF NOT EXISTS api_tokens_owner ON api_tokens(owner, kind)",
+          "params": []
+        },
+        {
+          "sql": "CREATE INDEX IF NOT EXISTS api_tokens_family ON api_tokens(family_id)",
+          "params": []
+        },
+        {
+          "sql": "CREATE INDEX IF NOT EXISTS api_tokens_expiry ON api_tokens(expires_at)",
+          "params": []
+        },
+        {
+          "sql": "CREATE TABLE IF NOT EXISTS oauth_clients (\n    client_id TEXT COLLATE \"C\" PRIMARY KEY,\n    client_name TEXT COLLATE \"C\" NOT NULL DEFAULT '',\n    redirect_uris TEXT COLLATE \"C\" NOT NULL DEFAULT '',\n    created_at TEXT COLLATE \"C\" NOT NULL DEFAULT '',\n    last_used_at TEXT COLLATE \"C\" NOT NULL DEFAULT ''\n)",
           "params": []
         }
       ]
