@@ -825,3 +825,15 @@ func TestDemotingToGuestRevokesKeys(t *testing.T) {
 		t.Fatalf("%d keys still live after the demotion to guest", live)
 	}
 }
+
+func TestRefusedAPICallsAreOnTheTrail(t *testing.T) {
+	server, manager, _ := apiTestServer(t)
+	cookie := signedIn(t, manager, apiTestUser)
+	secret, _ := createPAT(t, server, cookie, `{"name":"agent"}`)
+	if got := apiCall(t, server, http.MethodGet, "/api/v1/videos?limit=9999", bearer(secret), nil, ""); got.Code != http.StatusBadRequest {
+		t.Fatalf("bad page size status = %d", got.Code)
+	}
+	if n := countActivity(t, server, "owner = ? AND source = 'api' AND status_code = 400", apiTestUser); n != 1 {
+		t.Fatalf("refused read calls recorded = %d, want 1", n)
+	}
+}

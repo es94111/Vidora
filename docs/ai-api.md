@@ -68,7 +68,7 @@ curl -H "Authorization: Bearer $VIDORA_TOKEN" "$BASE/api/v1/videos/$VIDEO_ID/rea
 - 中繼資料：`/.well-known/oauth-authorization-server`、`/.well-known/oauth-protected-resource`（及 `/mcp` 版本）。
 - 只接受公開用戶端（`token_endpoint_auth_method: none`），必須使用 PKCE S256，不支援 implicit 與 password grant。
 - `redirect_uri` 必須事先註冊並完全相符：https、本機迴路 http（`127.0.0.1`、`[::1]`、`localhost`，連接埠可變），或 App 自訂 scheme。`javascript:`、`data:`、`file:` 等一律拒絕。
-- 授權碼 60 秒內有效且只能用一次。更新權杖每次使用都會輪替，舊的更新權杖被重用時，整組授權立即撤銷。
+- 授權碼 60 秒內有效且只能用一次。同一個授權碼在 10 分鐘內被再次使用時，第一次換到的權杖會一併撤銷。更新權杖每次使用都會輪替，舊的更新權杖被重用時，整組授權立即撤銷。
 - 授權回應帶 `iss`（RFC 9207），權杖綁定 `resource`（RFC 8707）。
 - 同意頁有 CSP、禁止被嵌入，並綁定登入工作階段；別的工作階段拿到 request id 也無法核准。
 
@@ -81,6 +81,5 @@ curl -H "Authorization: Bearer $VIDORA_TOKEN" "$BASE/api/v1/videos/$VIDEO_ID/rea
 ## 已知限制
 
 - 瀏覽器內的跨網域 JavaScript 用戶端不能直接呼叫（未開 CORS）。
-- 授權碼重放時會拒絕，但不會回頭撤銷第一次換到的權杖（更新權杖重放則會撤銷整組）。
 - 速率限制在單一程序記憶體內計算；多個實例並行時，每個實例各自計算。
 - `vidora.admin` 權限很大，請只交給可信任的工具，並保持較短的有效期。

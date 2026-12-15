@@ -178,3 +178,26 @@ func TestAuthorizedClientOutlivesItsGrantForReconnect(t *testing.T) {
 		t.Fatal("a once-authorized client was pruned two days after its grant ended")
 	}
 }
+
+func TestFamilyRevokedAheadCannotStoreItsFirstPair(t *testing.T) {
+	handle, s := openStore(t)
+	ctx := context.Background()
+	if _, err := store.Apply(ctx, handle); err != nil {
+		t.Fatalf("apply migrations: %v", err)
+	}
+	now := time.Now().UTC()
+	family := store.NewUUID()
+	if err := s.RevokeOAuthFamilyAhead(ctx, family, now.Add(10*time.Minute)); err != nil {
+		t.Fatalf("revoke ahead: %v", err)
+	}
+	stamp := store.FormatTimestamp
+	outcome, err := s.InsertOAuthTokenPair(ctx,
+		store.APIToken{Owner: "u@example.test", Kind: store.APITokenKindAccess, TokenHash: "a" + family, ClientID: "c1",
+			FamilyID: family, Scopes: "vidora.read", ExpiresAt: stamp(now.Add(time.Hour)), FamilyExpiresAt: stamp(now.Add(24 * time.Hour))},
+		store.APIToken{Owner: "u@example.test", Kind: store.APITokenKindRefresh, TokenHash: "r" + family, ClientID: "c1",
+			FamilyID: family, Scopes: "vidora.read", ExpiresAt: stamp(now.Add(24 * time.Hour)), FamilyExpiresAt: stamp(now.Add(24 * time.Hour))},
+		"", stamp(now), now)
+	if err != nil || outcome != store.PairRevoked {
+		t.Fatalf("pair for a family revoked ahead = %v (%v), want refused", outcome, err)
+	}
+}

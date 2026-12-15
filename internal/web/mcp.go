@@ -218,6 +218,8 @@ func (s *Server) mcpCallTool(w http.ResponseWriter, r *http.Request, principal *
 		Arguments map[string]any `json:"arguments"`
 	}
 	if err := json.Unmarshal(message.Params, &params); err != nil || params.Name == "" {
+		s.recordAPIActivity(r.Context(), r, principal, store.UserActivityMCP,
+			"tool (invalid call)", "", "", http.StatusBadRequest)
 		mcpError(w, message.ID, -32602, "tools/call 參數無效。")
 		return
 	}

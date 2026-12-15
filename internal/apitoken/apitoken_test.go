@@ -100,3 +100,19 @@ func TestLimiterWindowAndCapacity(t *testing.T) {
 		t.Fatalf("capacity exceeded: %d buckets", len(limiter.buckets))
 	}
 }
+
+func TestLimiterKeepsThrottledKeyWhenFull(t *testing.T) {
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	limiter := NewLimiter(2, time.Minute, 2, func() time.Time { return now })
+	limiter.Allow("throttled")
+	limiter.Allow("throttled")
+	now = now.Add(time.Second)
+	limiter.Allow("other")
+	for i := 0; i < 5; i++ {
+		now = now.Add(time.Second)
+		limiter.Allow("new" + string(rune('a'+i)))
+	}
+	if limiter.Allow("throttled") == 0 {
+		t.Fatal("a flood of new keys reset a throttled key's budget")
+	}
+}

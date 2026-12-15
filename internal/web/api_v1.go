@@ -131,20 +131,27 @@ func (s *Server) apiV1Read(w http.ResponseWriter, r *http.Request) {
 	if principal == nil {
 		return
 	}
+	// Refusals after the key checked out are on the trail too, so the owner
+	// can see a key being used to probe.
+	refuse := func(status int, message string) {
+		s.writeError(w, status, message)
+		s.recordAPIActivity(r.Context(), r, principal, store.UserActivityAPI,
+			r.Pattern, http.MethodGet, r.URL.Path, status)
+	}
 	if len(r.URL.RawQuery) > maxV1QueryLength {
-		s.writeError(w, http.StatusRequestURITooLong, "查詢參數過長。")
+		refuse(http.StatusRequestURITooLong, "查詢參數過長。")
 		return
 	}
 	target := v1ReadPath(r.Pattern, r.PathValue)
 	if target == "" {
-		s.writeError(w, http.StatusNotFound, messageAPINotFound)
+		refuse(http.StatusNotFound, messageAPINotFound)
 		return
 	}
 	rawQuery := r.URL.RawQuery
 	if target == "/api/videos" || target == "/api/jobs" {
 		normalized, message := normalizeV1Paging(r.URL.Query())
 		if message != "" {
-			s.writeError(w, http.StatusBadRequest, message)
+			refuse(http.StatusBadRequest, message)
 			return
 		}
 		rawQuery = normalized
@@ -235,18 +242,25 @@ func (s *Server) apiV1Admin(w http.ResponseWriter, r *http.Request) {
 	if principal == nil {
 		return
 	}
+	refused := func(status int) {
+		s.recordAPIActivity(r.Context(), r, principal, store.UserActivityAPI,
+			r.Method+" "+activityRoute(r.URL.Path), r.Method, r.URL.Path, status)
+	}
 	if !staffRole(principal.Email) {
 		writeBearerError(w, r, http.StatusForbidden, "insufficient_scope", messageAPIAdminRole, "", false)
+		refused(http.StatusForbidden)
 		return
 	}
 	suffix, ok := strings.CutPrefix(r.URL.Path, "/api/v1/admin/")
 	if !ok || !v1AdminPathPattern.MatchString(suffix) || strings.Contains(suffix, "..") ||
 		strings.Contains(suffix, "//") || !canonicalPath(r.URL.Path) {
 		s.writeError(w, http.StatusNotFound, messageAPINotFound)
+		refused(http.StatusNotFound)
 		return
 	}
 	if len(r.URL.RawQuery) > maxV1QueryLength {
 		s.writeError(w, http.StatusRequestURITooLong, "查詢參數過長。")
+		refused(http.StatusRequestURITooLong)
 		return
 	}
 	switch r.Method {
@@ -254,6 +268,7 @@ func (s *Server) apiV1Admin(w http.ResponseWriter, r *http.Request) {
 	default:
 		w.Header().Set("Allow", "GET, HEAD, POST, PUT, DELETE")
 		s.writeError(w, http.StatusMethodNotAllowed, "不支援這個 HTTP 方法。")
+		refused(http.StatusMethodNotAllowed)
 		return
 	}
 	method := r.Method

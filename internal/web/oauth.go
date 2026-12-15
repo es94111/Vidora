@@ -887,7 +887,9 @@ func (s *Server) revokeReusedCode(r *http.Request, code string, now time.Time) {
 	if len(parts) != 3 || parts[0] == "" {
 		return
 	}
-	if err := s.store.RevokeAPITokenFamily(r.Context(), parts[0]); err != nil {
+	// The first exchange may not have stored its tokens yet: the mark makes
+	// it refuse to, as well as revoking anything already stored.
+	if err := s.store.RevokeOAuthFamilyAhead(r.Context(), parts[0], now.Add(oauthCodeUsedMemory)); err != nil {
 		s.logger.Error("撤銷重複使用授權碼的授權失敗", "error", err)
 		return
 	}

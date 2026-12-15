@@ -75,21 +75,41 @@ func (l *Limiter) Peek(key string) int {
 	return max(1, int(math.Ceil(oldest.Add(l.window).Sub(now).Seconds())))
 }
 
-// evict drops expired buckets, then the stalest live one if still full.
+// evict drops expired buckets, then the stalest live one if still full. A
+// bucket at its limit is a caller being throttled: it goes only when every
+// live bucket is at its limit, so a flood of new keys cannot reset it.
 func (l *Limiter) evict(cutoff time.Time) {
-	var stalest string
-	var stalestAt time.Time
+	var stalest, stalestFull string
+	var stalestAt, stalestFullAt time.Time
 	for key, hits := range l.buckets {
 		if len(hits) == 0 || !hits[len(hits)-1].After(cutoff) {
 			delete(l.buckets, key)
 			continue
 		}
 		last := hits[len(hits)-1]
+		live := 0
+		for _, hit := range hits {
+			if hit.After(cutoff) {
+				live++
+			}
+		}
+		if live >= l.limit {
+			if stalestFull == "" || last.Before(stalestFullAt) {
+				stalestFull, stalestFullAt = key, last
+			}
+			continue
+		}
 		if stalest == "" || last.Before(stalestAt) {
 			stalest, stalestAt = key, last
 		}
 	}
-	if len(l.buckets) >= l.capacity && stalest != "" {
+	if len(l.buckets) < l.capacity {
+		return
+	}
+	if stalest == "" {
+		stalest = stalestFull
+	}
+	if stalest != "" {
 		delete(l.buckets, stalest)
 	}
 }

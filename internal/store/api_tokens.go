@@ -179,6 +179,15 @@ func (s *Store) InsertOAuthTokenPair(ctx context.Context, access, refresh APITok
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return err
 			}
+			var marked int
+			if err := tx.QueryRowContext(ctx,
+				"SELECT COUNT(*) FROM auth_ephemeral WHERE key = ? AND kind = ? AND expires_at > ?",
+				access.FamilyID, oauthFamilyRevokeKind, FormatTimestamp(now)).Scan(&marked); err != nil {
+				return err
+			}
+			if marked > 0 {
+				return nil
+			}
 		}
 		if parentID != "" {
 			stamp := FormatTimestamp(now)
@@ -313,6 +322,31 @@ func (s *Store) RevokeAPITokenFamily(ctx context.Context, family string) error {
 	_, err := s.db.ExecContext(ctx,
 		"UPDATE api_tokens SET revoked_at = ? WHERE family_id = ? AND revoked_at = ''", s.timestamp(), family)
 	return err
+}
+
+// oauthFamilyRevokeKind marks, in auth_ephemeral, a grant family revoked
+// before its first tokens were stored (a reused authorization code racing the
+// first exchange), so the pending exchange cannot store them afterwards.
+const oauthFamilyRevokeKind = "oauth_family_revoked"
+
+// RevokeOAuthFamilyAhead revokes a family's tokens and remembers the revoke
+// until the given time, so a code exchange still in flight for that family
+// cannot store a live pair later.
+func (s *Store) RevokeOAuthFamilyAhead(ctx context.Context, family string, until time.Time) error {
+	if strings.TrimSpace(family) == "" {
+		return nil
+	}
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx,
+			"INSERT INTO auth_ephemeral (key, kind, payload, expires_at) VALUES (?, ?, '', ?) "+
+				"ON CONFLICT (key, kind) DO UPDATE SET expires_at = excluded.expires_at",
+			family, oauthFamilyRevokeKind, FormatTimestamp(until)); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx,
+			"UPDATE api_tokens SET revoked_at = ? WHERE family_id = ? AND revoked_at = ''", s.timestamp(), family)
+		return err
+	})
 }
 
 // oauthGrantRevokeKind marks, in auth_ephemeral, when an owner last revoked
@@ -486,7 +520,10 @@ func (s *Store) InsertOAuthClientCapped(ctx context.Context, client OAuthClient,
 		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM oauth_clients").Scan(&count); err != nil {
 			return err
 		}
-		if count >= limit {
+		if count > limit {
+			return nil
+		}
+		if count == limit {
 			result, err := tx.ExecContext(ctx,
 				"DELETE FROM oauth_clients WHERE client_id = (SELECT c.client_id FROM oauth_clients c "+
 					"WHERE c.last_used_at = '' AND c.created_at < ? AND NOT EXISTS ("+
@@ -496,7 +533,7 @@ func (s *Store) InsertOAuthClientCapped(ctx context.Context, client OAuthClient,
 			if err != nil {
 				return err
 			}
-			if gone, err := result.RowsAffected(); err != nil || gone == 0 || count > limit {
+			if gone, err := result.RowsAffected(); err != nil || gone == 0 {
 				return err
 			}
 		}
