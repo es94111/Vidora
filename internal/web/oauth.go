@@ -846,7 +846,8 @@ func (s *Server) oauthExchangeCode(w http.ResponseWriter, r *http.Request, value
 	}
 	familyID := store.NewUUID()
 	familyExpires := now.Add(oauthFamilyLifetime(scopes))
-	s.issueOAuthTokens(w, r, request.Email, clientID, scopes, scopes, resource, familyID, familyExpires, "", request.IssuedAt)
+	s.issueOAuthTokens(w, r, request.Email, clientID, scopes, scopes, resource, familyID, familyExpires, "",
+		store.FormatTimestamp(time.Unix(request.IssuedAt, 0)))
 }
 
 // oauthFamilyLifetime is how long a grant may be refreshed: 90 days for read,
@@ -899,10 +900,10 @@ const (
 // token carries scopes; the refresh token keeps grantScopes, the whole grant,
 // so narrowing one refresh does not shrink the grant (RFC 6749 §6). parentID is
 // the refresh row being rotated (empty for a code exchange) and chainStart is
-// when the grant step began (unix seconds); the store refuses the pair if the
+// when the grant step began (a timestamp); the store refuses the pair if the
 // grant or the account was revoked in the meantime.
 func (s *Server) issueOAuthTokens(w http.ResponseWriter, r *http.Request, email, clientID string, scopes, grantScopes []string,
-	resource, familyID string, familyExpires time.Time, parentID string, chainStart int64) {
+	resource, familyID string, familyExpires time.Time, parentID, chainStart string) {
 	now := s.apiAccess.now().UTC()
 	access, errA := apitoken.Mint(apitoken.PrefixAccess)
 	refresh, errB := apitoken.Mint(apitoken.PrefixRefresh)
@@ -930,9 +931,6 @@ func (s *Server) issueOAuthTokens(w http.ResponseWriter, r *http.Request, email,
 	refreshRow.TokenHint = apitoken.Hint(refresh)
 	refreshRow.ExpiresAt = store.FormatTimestamp(familyExpires)
 	refreshRow.Scopes = apitoken.JoinScopes(grantScopes)
-	if parentID != "" {
-		refreshRow.LastUsedAt = store.FormatTimestamp(now)
-	}
 	outcome, err := s.store.InsertOAuthTokenPair(r.Context(), accessRow, refreshRow, parentID, chainStart, now)
 	if err != nil {
 		s.logger.Error("簽發 OAuth 權杖失敗", "error", err)
@@ -1042,11 +1040,7 @@ func (s *Server) oauthRefresh(w http.ResponseWriter, r *http.Request, values url
 			return
 		}
 	}
-	chainStart := int64(0)
-	if created, err := store.ParseTimestamp(row.CreatedAt); err == nil {
-		chainStart = created.Unix()
-	}
-	s.issueOAuthTokens(w, r, row.Owner, clientID, access, granted, row.Resource, row.FamilyID, familyExpires, row.ID, chainStart)
+	s.issueOAuthTokens(w, r, row.Owner, clientID, access, granted, row.Resource, row.FamilyID, familyExpires, row.ID, row.CreatedAt)
 }
 
 // oauthRevoke answers POST /oauth/revoke (RFC 7009). It always answers 200 so

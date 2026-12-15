@@ -134,11 +134,13 @@ const (
 // one write transaction, but only while the grant is still alive: the parent
 // refresh row (parentID, empty for a code exchange) must not be revoked, and
 // the account must not have been signed out everywhere at or after chainStart
-// (unix seconds: when the code was issued, or when the parent was). The parent
+// (a timestamp: when the code was issued, or when the parent was), and for a
+// code exchange the user must not have revoked this client's grant since the
+// code was issued. The parent
 // is rotated in the same transaction, so a revoke that lands mid-refresh cannot
 // be undone by the new pair, and a refresh that fails (dropped connection,
 // database error) leaves the parent usable instead of looking like a replay.
-func (s *Store) InsertOAuthTokenPair(ctx context.Context, access, refresh APIToken, parentID string, chainStart int64, now time.Time) (PairOutcome, error) {
+func (s *Store) InsertOAuthTokenPair(ctx context.Context, access, refresh APIToken, parentID, chainStart string, now time.Time) (PairOutcome, error) {
 	outcome := PairRevoked
 	err := s.tx(ctx, func(tx *sql.Tx) error {
 		if parentID != "" {
@@ -159,14 +161,25 @@ func (s *Store) InsertOAuthTokenPair(ctx context.Context, access, refresh APITok
 				return nil
 			}
 		}
-		var revokedBefore sql.NullInt64
-		err := tx.QueryRowContext(ctx, "SELECT revoked_before FROM revoked_accounts WHERE email = ?",
-			strings.ToLower(strings.TrimSpace(access.Owner))).Scan(&revokedBefore)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		if revoked, err := credentialRevokedBy(ctx, tx, access.Owner, chainStart); err != nil {
 			return err
-		}
-		if revokedBefore.Valid && chainStart <= revokedBefore.Int64 {
+		} else if revoked {
 			return nil
+		}
+		if parentID == "" {
+			// A code exchange: refuse it if the user revoked this client's
+			// grant after the code was issued (within the code's lifetime).
+			var found int
+			err := tx.QueryRowContext(ctx,
+				"SELECT 1 FROM api_tokens WHERE owner = ? AND client_id = ? AND kind IN (?, ?) AND revoked_at <> '' "+
+					"AND revoked_at >= ? LIMIT 1",
+				access.Owner, access.ClientID, APITokenKindAccess, APITokenKindRefresh, chainStart).Scan(&found)
+			if err == nil {
+				return nil
+			}
+			if !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
 		}
 		if parentID != "" {
 			stamp := FormatTimestamp(now)
@@ -303,17 +316,30 @@ func (s *Store) RevokeAPITokenFamily(ctx context.Context, family string) error {
 	return err
 }
 
-// RevokeOAuthGrants revokes every OAuth credential the owner granted to one
-// client. It reports how many rows were revoked.
+// RevokeOAuthGrants revokes every live OAuth credential the owner granted to
+// one client. It reports how many listed grants (live refresh rows) it ended;
+// 0 means there was none and nothing was changed.
 func (s *Store) RevokeOAuthGrants(ctx context.Context, owner, clientID string) (int, error) {
-	result, err := s.db.ExecContext(ctx,
-		"UPDATE api_tokens SET revoked_at = ? WHERE owner = ? AND client_id = ? AND kind IN (?, ?) AND revoked_at = ''",
-		s.timestamp(), strings.ToLower(strings.TrimSpace(owner)), clientID, APITokenKindAccess, APITokenKindRefresh)
-	if err != nil {
-		return 0, err
-	}
-	affected, err := result.RowsAffected()
-	return int(affected), err
+	owner = strings.ToLower(strings.TrimSpace(owner))
+	now := s.timestamp()
+	grants := 0
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		// Count what the grant list shows (live, unrotated refresh rows), so a
+		// grant that is no longer listed answers "not found".
+		if err := tx.QueryRowContext(ctx,
+			"SELECT COUNT(*) FROM api_tokens WHERE owner = ? AND client_id = ? AND kind = ? AND revoked_at = '' "+
+				"AND rotated_at = '' AND expires_at > ?", owner, clientID, APITokenKindRefresh, now).Scan(&grants); err != nil {
+			return err
+		}
+		if grants == 0 {
+			return nil
+		}
+		_, err := tx.ExecContext(ctx,
+			"UPDATE api_tokens SET revoked_at = ? WHERE owner = ? AND client_id = ? AND kind IN (?, ?) AND revoked_at = '' "+
+				"AND expires_at > ?", now, owner, clientID, APITokenKindAccess, APITokenKindRefresh, now)
+		return err
+	})
+	return grants, err
 }
 
 // ConsumeRefreshToken marks a live refresh token as rotated. Exactly one

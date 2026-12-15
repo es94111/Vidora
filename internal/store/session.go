@@ -50,6 +50,51 @@ func (s *Store) SessionRevocation(ctx context.Context, fingerprint, email string
 	return issuedAt <= revokedBefore.Int64, nil
 }
 
+// singleRowQuerier is satisfied by *sql.DB and *sql.Tx.
+type singleRowQuerier interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+// credentialRevokedBy reports whether a credential created at the given
+// timestamp predates the account's last account-wide sign-out. The mark is a
+// whole second, so a credential from that same second counts as revoked only
+// if it was created no later than the sign-out itself (revoked_at, which has
+// microseconds): a key minted just after a sign-out stays usable.
+func credentialRevokedBy(ctx context.Context, q singleRowQuerier, email, created string) (bool, error) {
+	issued, err := ParseTimestamp(created)
+	if err != nil {
+		return true, nil
+	}
+	var revokedBefore sql.NullInt64
+	var revokedAt string
+	err = q.QueryRowContext(ctx, "SELECT revoked_before, revoked_at FROM revoked_accounts WHERE email = ?",
+		strings.ToLower(strings.TrimSpace(email))).Scan(&revokedBefore, &revokedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !revokedBefore.Valid {
+		return false, nil
+	}
+	second := issued.Unix()
+	if second != revokedBefore.Int64 {
+		return second < revokedBefore.Int64, nil
+	}
+	at, err := ParseTimestamp(revokedAt)
+	if err != nil {
+		return true, nil
+	}
+	return !issued.After(at), nil
+}
+
+// CredentialRevoked reports whether an API credential created at the given
+// timestamp was cut off by an account-wide sign-out.
+func (s *Store) CredentialRevoked(ctx context.Context, email, created string) (bool, error) {
+	return credentialRevokedBy(ctx, s.db, email, created)
+}
+
 // RevokeSession remembers a signed-out cookie so it stops working immediately.
 // Calling it twice is safe.
 func (s *Store) RevokeSession(ctx context.Context, fingerprint, email, expiresAt string) (bool, error) {

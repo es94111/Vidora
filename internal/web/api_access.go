@@ -267,11 +267,7 @@ func (s *Server) authenticateBearer(w http.ResponseWriter, r *http.Request, scop
 // revoke the rows themselves; this check keeps a credential dead even if a row
 // was missed. An unreadable timestamp counts as revoked.
 func (s *Server) credentialRevoked(ctx context.Context, owner, createdAt string) (bool, error) {
-	issued, err := store.ParseTimestamp(createdAt)
-	if err != nil {
-		return true, nil
-	}
-	return s.store.SessionRevocation(ctx, "", owner, issued.Unix())
+	return s.store.CredentialRevoked(ctx, owner, createdAt)
 }
 
 // staffRole reports whether the account holds a deployment role that opens

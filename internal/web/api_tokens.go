@@ -327,6 +327,6 @@ func (s *Server) oauthGrantsRevoke(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, http.StatusNotFound, "找不到這個授權。")
 		return
 	}
-	s.auditAPI(r.Context(), session.Email, "oauth_grant.revoke", clientID, "tokens="+itoa(count))
+	s.auditAPI(r.Context(), session.Email, "oauth_grant.revoke", clientID, "grants="+itoa(count))
 	writeJSON(w, http.StatusOK, map[string]any{"revoked": true})
 }

@@ -249,7 +249,13 @@ func (s *Server) apiV1Admin(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, http.StatusRequestURITooLong, "查詢參數過長。")
 		return
 	}
-	inner := internalRequest(withPrincipal(r, principal), r.Method, "/api/admin/"+suffix, r.URL.RawQuery)
+	method := r.Method
+	if method == http.MethodHead {
+		// adminAPI treats every method but GET as a change; HEAD is a read, and
+		// the server drops the body of a HEAD answer.
+		method = http.MethodGet
+	}
+	inner := internalRequest(withPrincipal(r, principal), method, "/api/admin/"+suffix, r.URL.RawQuery)
 	// A change with no body (a DELETE, a bare POST action) is sent as "{}" so
 	// adminAPI's JSON-only rule does not refuse it, matching the MCP admin tool.
 	if r.Method != http.MethodGet && r.Method != http.MethodHead && r.ContentLength == 0 &&

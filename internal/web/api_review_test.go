@@ -218,7 +218,7 @@ func TestRefreshCannotOutliveRevokeDuringRotation(t *testing.T) {
 	cancelled, cancel := context.WithCancel(ctx)
 	cancel()
 	if _, err := server.store.InsertOAuthTokenPair(cancelled, pair(store.APITokenKindAccess, "c1"),
-		pair(store.APITokenKindRefresh, "c2"), row.ID, time.Now().Unix(), time.Now()); err == nil {
+		pair(store.APITokenKindRefresh, "c2"), row.ID, row.CreatedAt, time.Now()); err == nil {
 		t.Fatal("a cancelled context must fail the transaction")
 	}
 	if again, _, _ := server.store.APITokenByHash(ctx, row.TokenHash); again.RotatedAt != "" {
@@ -229,7 +229,7 @@ func TestRefreshCannotOutliveRevokeDuringRotation(t *testing.T) {
 		t.Fatalf("revoke: %v", err)
 	}
 	outcome, err := server.store.InsertOAuthTokenPair(ctx, pair(store.APITokenKindAccess, "a1"),
-		pair(store.APITokenKindRefresh, "r1"), row.ID, time.Now().Unix(), time.Now())
+		pair(store.APITokenKindRefresh, "r1"), row.ID, row.CreatedAt, time.Now())
 	if err != nil || outcome != store.PairRevoked {
 		t.Fatalf("pair after revoke outcome = %v (%v)", outcome, err)
 	}
@@ -428,7 +428,7 @@ func TestGrantListCombinesGrantsToOneClient(t *testing.T) {
 			store.APIToken{Owner: adminTestStaff, Kind: store.APITokenKindRefresh, TokenHash: "r" + family, ClientID: "c1",
 				FamilyID: family, Scopes: scopes, CreatedAt: stamp(created), ExpiresAt: stamp(now.Add(time.Duration(30-i*20) * 24 * time.Hour)),
 				FamilyExpiresAt: stamp(now.Add(time.Duration(30-i*20) * 24 * time.Hour))},
-			"", now.Unix(), now); err != nil {
+			"", stamp(now), now); err != nil {
 			t.Fatalf("insert grant %d: %v", i, err)
 		}
 	}
@@ -534,5 +534,66 @@ func TestMCPWhoamiIsOnTheTrail(t *testing.T) {
 		"SELECT COUNT(*) FROM user_activity_log WHERE owner = ? AND action = 'tool whoami'", apiTestUser).Scan(&count)
 	if count != 1 {
 		t.Fatalf("whoami trail rows = %d", count)
+	}
+}
+
+func TestRevokedClientCannotExchangePendingCode(t *testing.T) {
+	server, manager, _ := apiTestServer(t)
+	ctx := context.Background()
+	cookie := signedIn(t, manager, apiTestUser)
+	clientID, _ := oauthTokensFor(t, server, cookie)
+	redirect := "https://client.example/callback"
+	verifier, challenge := pkcePair()
+	location := authorize(t, server, cookie, url.Values{
+		"response_type": {"code"}, "client_id": {clientID}, "redirect_uri": {redirect},
+		"code_challenge": {challenge}, "code_challenge_method": {"S256"}, "scope": {"vidora.read"},
+	}, "approve")
+	if count, err := server.store.RevokeOAuthGrants(ctx, apiTestUser, clientID); err != nil || count != 1 {
+		t.Fatalf("revoke = %d (%v)", count, err)
+	}
+	got := tokenRequest(t, server, url.Values{"grant_type": {"authorization_code"}, "client_id": {clientID},
+		"code": {location.Query().Get("code")}, "redirect_uri": {redirect}, "code_verifier": {verifier}})
+	if got.Code != http.StatusBadRequest {
+		t.Fatalf("code exchanged after the grant was revoked: status = %d, body = %s", got.Code, got.Body)
+	}
+	if again, _ := server.store.RevokeOAuthGrants(ctx, apiTestUser, clientID); again != 0 {
+		t.Fatalf("second revoke found %d grants", again)
+	}
+}
+
+func TestKeyMintedJustAfterSignOutInSameSecondWorks(t *testing.T) {
+	server, manager, _ := apiTestServer(t)
+	ctx := context.Background()
+	cookie := signedIn(t, manager, apiTestUser)
+	secret, _ := createPAT(t, server, cookie, `{"name":"agent"}`)
+	now := time.Now()
+	// The account was signed out everywhere earlier in this same second.
+	if _, err := server.store.DB().ExecContext(ctx,
+		"INSERT INTO revoked_accounts(email, revoked_before, revoked_at) VALUES (?, ?, ?)",
+		apiTestUser, now.Unix(), store.FormatTimestamp(now.Add(-time.Microsecond))); err != nil {
+		t.Fatalf("sign-out mark: %v", err)
+	}
+	if _, err := server.store.DB().ExecContext(ctx, "UPDATE api_tokens SET created_at = ? WHERE owner = ?",
+		store.FormatTimestamp(now), apiTestUser); err != nil {
+		t.Fatalf("created_at: %v", err)
+	}
+	if got := apiCall(t, server, http.MethodGet, "/api/v1/videos", bearer(secret), nil, ""); got.Code != http.StatusOK {
+		t.Fatalf("key minted after the sign-out status = %d", got.Code)
+	}
+	if _, err := server.store.DB().ExecContext(ctx, "UPDATE revoked_accounts SET revoked_at = ? WHERE email = ?",
+		store.FormatTimestamp(now.Add(time.Microsecond)), apiTestUser); err != nil {
+		t.Fatalf("move mark: %v", err)
+	}
+	if got := apiCall(t, server, http.MethodGet, "/api/v1/videos", bearer(secret), nil, ""); got.Code != http.StatusUnauthorized {
+		t.Fatalf("key minted before the sign-out status = %d", got.Code)
+	}
+}
+
+func TestRESTAdminHeadActsLikeGet(t *testing.T) {
+	server, manager, _ := apiTestServer(t)
+	staff := signedIn(t, manager, adminTestStaff)
+	adminKey, _ := createPAT(t, server, staff, `{"name":"admin","scopes":["vidora.admin"]}`)
+	if got := apiCall(t, server, http.MethodHead, "/api/v1/admin/overview", bearer(adminKey), nil, ""); got.Code != http.StatusOK {
+		t.Fatalf("HEAD admin status = %d", got.Code)
 	}
 }
