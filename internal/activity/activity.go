@@ -612,7 +612,11 @@ func (s *Service) OwnRecords(ctx context.Context, owner string, query map[string
 	if owner == "" {
 		return nil, admin.New(401, "請先登入。")
 	}
-	clauses := []string{"julianday(created_at) >= julianday(?)", "owner = ?", "viewer_type = 'account'"}
+	// The own view shows Ask AI questions, not every background AI usage row
+	// (transcription, summaries): those carry no question and stay in the
+	// admin view.
+	clauses := []string{"julianday(created_at) >= julianday(?)", "owner = ?", "viewer_type = 'account'",
+		"(type <> 'ai' OR question IS NOT NULL)"}
 	args := []any{s.retentionStart(), owner}
 	kind := query["type"]
 	switch {

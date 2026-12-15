@@ -1,6 +1,7 @@
 package web
 
 import (
+	"io"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -249,6 +250,14 @@ func (s *Server) apiV1Admin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	inner := internalRequest(withPrincipal(r, principal), r.Method, "/api/admin/"+suffix, r.URL.RawQuery)
+	// A change with no body (a DELETE, a bare POST action) is sent as "{}" so
+	// adminAPI's JSON-only rule does not refuse it, matching the MCP admin tool.
+	if r.Method != http.MethodGet && r.Method != http.MethodHead && r.ContentLength == 0 &&
+		r.Header.Get("Transfer-Encoding") == "" && len(r.TransferEncoding) == 0 {
+		inner.Body = io.NopCloser(strings.NewReader("{}"))
+		inner.ContentLength = 2
+		inner.Header.Set("Content-Type", "application/json")
+	}
 	recorder := &statusRecorder{ResponseWriter: w}
 	s.adminAPI(recorder, inner)
 	s.recordAPIActivity(r.Context(), r, principal, store.UserActivityAPI,

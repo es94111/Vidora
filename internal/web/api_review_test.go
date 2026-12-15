@@ -466,3 +466,73 @@ func TestMCPListVideosRefusesCommaTags(t *testing.T) {
 		t.Fatalf("comma tag was not refused: %v", reply)
 	}
 }
+
+func TestExpiredTokensBehindOneAddressStillGet401(t *testing.T) {
+	server, manager, _ := apiTestServer(t)
+	ctx := context.Background()
+	cookie := signedIn(t, manager, apiTestUser)
+	server.apiAccess.failures = apitoken.NewLimiter(2, time.Minute, 64, nil)
+	secrets := []string{}
+	for i := 0; i < 4; i++ {
+		secret, _ := createPAT(t, server, cookie, `{"name":"agent`+strings.Repeat("x", i)+`"}`)
+		secrets = append(secrets, secret)
+	}
+	past := store.FormatTimestamp(time.Now().Add(-time.Hour))
+	if _, err := server.store.DB().ExecContext(ctx, "UPDATE api_tokens SET expires_at = ? WHERE owner = ?", past, apiTestUser); err != nil {
+		t.Fatalf("expire: %v", err)
+	}
+	for i, secret := range secrets {
+		got := apiCall(t, server, http.MethodGet, "/api/v1/videos", bearer(secret), nil, "")
+		if got.Code != http.StatusUnauthorized {
+			t.Fatalf("expired key %d status = %d, want the 401 that asks for a new token", i, got.Code)
+		}
+	}
+}
+
+func TestOwnActivityShowsAskQuestionsNotBackgroundUsage(t *testing.T) {
+	server, manager, _ := apiTestServer(t)
+	ctx := context.Background()
+	cookie := signedIn(t, manager, apiTestUser)
+	now := store.FormatTimestamp(time.Now())
+	if _, err := server.store.DB().ExecContext(ctx,
+		"INSERT INTO ai_usage(id, owner, kind, model, operation, status, created_at, activity_actor, activity_viewer_type) "+
+			"VALUES ('bg1', ?, 'chat', 'm', 'summary', 'success', ?, ?, 'account')", apiTestUser, now, apiTestUser); err != nil {
+		t.Fatalf("usage: %v", err)
+	}
+	video, _ := server.store.CreateVideo(ctx, "提問影片", nil, nil, apiTestUser, "")
+	ask := server.store.BeginAskActivity(ctx, apiTestUser, video["id"].(string), "真正的問題？", 0, "req-own", "")
+	ask.Finish(ctx, "success")
+	own := apiCall(t, server, http.MethodGet, "/api/user/activity?type=ai", nil, cookie, "")
+	if own.Code != http.StatusOK {
+		t.Fatalf("own activity status = %d, body = %s", own.Code, own.Body)
+	}
+	items := decodeObject(t, own)["items"].([]any)
+	if len(items) != 1 || items[0].(map[string]any)["question"] != "真正的問題？" {
+		t.Fatalf("own AI activity = %v", items)
+	}
+}
+
+func TestRESTAdminAcceptsBodylessChange(t *testing.T) {
+	server, manager, _ := apiTestServer(t)
+	ensureAdminUser(t, server, apiTestUser)
+	staff := signedIn(t, manager, adminTestStaff)
+	adminKey, _ := createPAT(t, server, staff, `{"name":"admin","scopes":["vidora.admin"]}`)
+	got := apiCall(t, server, http.MethodPost, "/api/v1/admin/users/"+apiTestUser+"/revoke-sessions", bearer(adminKey), nil, "")
+	if got.Code >= 400 {
+		t.Fatalf("bodyless REST admin change status = %d, body = %s", got.Code, got.Body)
+	}
+}
+
+func TestMCPWhoamiIsOnTheTrail(t *testing.T) {
+	server, manager, _ := apiTestServer(t)
+	ctx := context.Background()
+	cookie := signedIn(t, manager, apiTestUser)
+	secret, _ := createPAT(t, server, cookie, `{"name":"agent"}`)
+	mcpCall(t, server, secret, `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"whoami","arguments":{}}}`)
+	var count int
+	_ = server.store.DB().QueryRowContext(ctx,
+		"SELECT COUNT(*) FROM user_activity_log WHERE owner = ? AND action = 'tool whoami'", apiTestUser).Scan(&count)
+	if count != 1 {
+		t.Fatalf("whoami trail rows = %d", count)
+	}
+}

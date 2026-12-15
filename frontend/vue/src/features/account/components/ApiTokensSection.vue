@@ -70,13 +70,13 @@ async function create(): Promise<void> {
     status.value = trimmed ? status.value : "請先為金鑰取個名字，例如使用的 AI 工具名稱。";
     return;
   }
-  // An empty or non-numeric box must not silently become a one-day key.
+  // An empty, non-numeric or too-large box must not silently become another lifetime.
   const requested = Number(days.value);
-  if (String(days.value).trim() === "" || !Number.isInteger(requested) || requested < 1) {
+  if (String(days.value).trim() === "" || !Number.isInteger(requested) || requested < 1 || requested > maxDays.value) {
     status.value = `有效天數請填 1 到 ${maxDays.value} 之間的整數。`;
     return;
   }
-  const lifetime = Math.min(requested, maxDays.value);
+  const lifetime = requested;
   const scopes: ApiScope[] = adminScope.value ? ["vidora.read", "vidora.admin"] : ["vidora.read"];
   if (adminScope.value) {
     const accepted = await confirmAction("這把金鑰擁有和你的管理員帳號一樣的權限，請只交給你信任的工具。", {

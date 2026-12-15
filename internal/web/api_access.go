@@ -160,16 +160,22 @@ func (s *Server) authenticateBearer(w http.ResponseWriter, r *http.Request, scop
 	// another caller's bad tokens from a shared address (NAT, VPN, proxy)
 	// never lock out a valid credential. Credentials are high-entropy, so the
 	// budget slows abuse rather than guarding against guessing.
-	reject := func() *apiPrincipal {
-		if retry := s.apiAccess.failures.Peek(failKey); retry > 0 {
+	rejectKey := func(key string) *apiPrincipal {
+		if retry := s.apiAccess.failures.Peek(key); retry > 0 {
 			w.Header().Set("Cache-Control", "no-store")
 			writeThrottled(w, messageAPIThrottled, retry)
 			return nil
 		}
-		s.apiAccess.failures.Allow(failKey)
+		s.apiAccess.failures.Allow(key)
 		writeBearerError(w, r, http.StatusUnauthorized, "invalid_token", messageAPITokenInvalid, "", mcp)
 		return nil
 	}
+	// Malformed and unknown tokens share the per-address budget.
+	reject := func() *apiPrincipal { return rejectKey(failKey) }
+	// A real credential that is expired, revoked or out of scope is budgeted
+	// on its own row: many users' tokens expiring behind one address must
+	// each still get the 401 that tells their tool to refresh.
+	rejectRow := func(id string) *apiPrincipal { return rejectKey("row:" + id) }
 	if len(headers) != 1 {
 		return reject()
 	}
@@ -190,15 +196,18 @@ func (s *Server) authenticateBearer(w http.ResponseWriter, r *http.Request, scop
 	if prefix == apitoken.PrefixAccess {
 		wantKind = store.APITokenKindAccess
 	}
-	if !found || !apitoken.HashesEqual(row.TokenHash, digest) || row.Kind != wantKind || row.RevokedAt != "" {
+	if !found || !apitoken.HashesEqual(row.TokenHash, digest) || row.Kind != wantKind {
 		return reject()
+	}
+	if row.RevokedAt != "" {
+		return rejectRow(row.ID)
 	}
 	expires, err := store.ParseTimestamp(row.ExpiresAt)
 	if err != nil || !now.Before(expires) {
-		return reject()
+		return rejectRow(row.ID)
 	}
 	if !apiResourceAllowed(r, row.Resource, mcp) {
-		return reject()
+		return rejectRow(row.ID)
 	}
 	active, err := s.sessions.AccountActive(r.Context(), row.Owner)
 	if err != nil {
@@ -207,14 +216,14 @@ func (s *Server) authenticateBearer(w http.ResponseWriter, r *http.Request, scop
 		return nil
 	}
 	if !active {
-		return reject()
+		return rejectRow(row.ID)
 	}
 	if revoked, err := s.credentialRevoked(r.Context(), row.Owner, row.CreatedAt); err != nil {
 		s.logger.Error("確認 API 權杖撤銷狀態失敗", "error", err)
 		s.writeError(w, http.StatusInternalServerError, MessageInternal)
 		return nil
 	} else if revoked {
-		return reject()
+		return rejectRow(row.ID)
 	}
 	// Charge the per-key budget before the guest and scope checks, so a valid
 	// key cannot hammer endpoints it may not use without being limited.

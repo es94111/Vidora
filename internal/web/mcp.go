@@ -228,6 +228,8 @@ func (s *Server) mcpCallTool(w http.ResponseWriter, r *http.Request, principal *
 		}
 	}
 	if tool == nil {
+		s.recordAPIActivity(r.Context(), r, principal, store.UserActivityMCP,
+			"tool (unknown)", "", "", http.StatusNotFound)
 		mcpError(w, message.ID, -32602, "找不到工具："+params.Name)
 		return
 	}
@@ -241,7 +243,13 @@ func (s *Server) mcpCallTool(w http.ResponseWriter, r *http.Request, principal *
 	if args == nil {
 		args = map[string]any{}
 	}
+	// Every call is on the trail, refused ones included, so the owner can see
+	// a key being probed.
+	record := func(status int) {
+		s.recordAPIActivity(r.Context(), r, principal, store.UserActivityMCP, "tool "+tool.Name, "", "", status)
+	}
 	if err := checkToolArguments(tool.InputSchema, args); err != "" {
+		record(http.StatusBadRequest)
 		mcpError(w, message.ID, -32602, err)
 		return
 	}
@@ -251,6 +259,7 @@ func (s *Server) mcpCallTool(w http.ResponseWriter, r *http.Request, principal *
 	switch tool.Name {
 	case "whoami":
 		encoded, _ := json.Marshal(s.mePayload(r, principal))
+		record(http.StatusOK)
 		mcpToolText(w, message.ID, string(encoded), false)
 		return
 	case "list_videos":
@@ -267,6 +276,7 @@ func (s *Server) mcpCallTool(w http.ResponseWriter, r *http.Request, principal *
 				if strings.Contains(text, ",") {
 					// The REST filter is comma separated: refuse rather than
 					// silently widen the search.
+					record(http.StatusBadRequest)
 					mcpError(w, message.ID, -32602, "標籤名稱不能包含逗號。")
 					return
 				}
@@ -288,6 +298,7 @@ func (s *Server) mcpCallTool(w http.ResponseWriter, r *http.Request, principal *
 		}
 		normalized, problem := normalizeV1Paging(query)
 		if problem != "" {
+			record(http.StatusBadRequest)
 			mcpToolText(w, message.ID, problem, true)
 			return
 		}
@@ -378,9 +389,15 @@ func (s *Server) mcpRelay(w http.ResponseWriter, id json.RawMessage, recorder *m
 func (s *Server) mcpAdminRequest(w http.ResponseWriter, r *http.Request, principal *apiPrincipal, id json.RawMessage, args map[string]any) {
 	method, _ := args["method"].(string)
 	path, _ := args["path"].(string)
+	record := func(status int, target string) {
+		s.recordAPIActivity(r.Context(), r, principal, store.UserActivityMCP,
+			"tool admin_api_request", method, target, status)
+	}
 	suffix, ok := strings.CutPrefix(path, "/api/admin/")
 	if !ok || !v1AdminPathPattern.MatchString(suffix) || strings.Contains(suffix, "..") ||
 		strings.Contains(suffix, "//") || !canonicalPath(path) {
+		// The rejected path is not stored: it is unvalidated caller text.
+		record(http.StatusNotFound, "")
 		mcpToolText(w, id, "path 必須是 /api/admin/ 底下的端點。", true)
 		return
 	}
@@ -389,6 +406,7 @@ func (s *Server) mcpAdminRequest(w http.ResponseWriter, r *http.Request, princip
 		for key, value := range raw {
 			text, isText := value.(string)
 			if !isText {
+				record(http.StatusBadRequest, "/api/admin/"+suffix)
 				mcpToolText(w, id, "query 的值必須是字串。", true)
 				return
 			}
@@ -396,6 +414,7 @@ func (s *Server) mcpAdminRequest(w http.ResponseWriter, r *http.Request, princip
 		}
 	}
 	if len(query.Encode()) > maxV1QueryLength {
+		record(http.StatusRequestURITooLong, "/api/admin/"+suffix)
 		mcpToolText(w, id, "查詢參數過長。", true)
 		return
 	}
