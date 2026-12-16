@@ -413,8 +413,19 @@ await check("classic playback uses repaired tracks until an edit or reload", () 
   const config = app.slice(app.indexOf("const captionEngine = VidoraCaptions.create("));
   const data = config.slice(config.indexOf("data: () =>") + 6, config.indexOf(",\n    onStyleInput:"));
   const video = {
-    segments: [{ start_ms: 1 }], translation_cues: [],
-    caption_timeline: { segments: [{ start_ms: 2500 }], translation_cues: [{ id: 7, start_ms: 2500, source_segment_ids: [1, 2], text: "這個 GPU 很快" }] },
+    segments: [{ start_ms: 1 }],
+    translation_cues: [
+      { id: 7, start_ms: 1, source_segment_ids: ["1"] },
+      { id: 8, start_ms: 2, source_segment_ids: ["2"] },
+      { id: 9, start_ms: 2, source_segment_ids: ["2"] },
+    ],
+    caption_timeline: {
+      segments: [{ start_ms: 2500 }],
+      translation_cues: [
+        { id: 7, start_ms: 2500, source_segment_ids: [1, 2], text: "這個 GPU 很快" },
+        { id: 9, start_ms: 5000, source_segment_ids: [2], text: "另一段" },
+      ],
+    },
   };
   const context = createContext({ state: { video: structuredClone(video) }, playerCaptionMode: () => "translated" });
   runInContext(helpers + "\nconst current = " + data, context);
@@ -423,6 +434,7 @@ await check("classic playback uses repaired tracks until an edit or reload", () 
   assert.equal(runInContext("activeSegments()[0].start_ms", context), 1);
   assert.equal(runInContext("playbackCueLookup(state.video)({id: 7, start_ms: 1}).start_ms", context), 2500);
   assert.equal(runInContext("playbackCueLookup(state.video)({id: 8, source_segment_ids: ['2'], start_ms: 2}).start_ms", context), 2500);
+  assert.equal(runInContext("playbackCueLookup(state.video)(activeTranslationCues()[2]).start_ms", context), 5000);
   runInContext("replaceSubtitleTracks(state.video, [{ start_ms: 300 }], [], 2)", context);
   assert.equal(runInContext("current().segments[0].start_ms", context), 300);
   assert.equal(runInContext("current().translation_cues.length", context), 0);

@@ -232,7 +232,8 @@ PR-11d 把管理 API 接上 `internal/web`。`internal/web/admin_test.go` 的 12
 
 | 範圍 | 對應測試 |
 | --- | --- |
-| 舊版字幕編輯器的原文與譯文跳轉、合併後來源定位、編輯失效及重載 | `tests/frontend/captions-harness.ts` 的 classic playback uses repaired tracks until an edit or reload、`tests/frontend/markup-contract.ts` |
+| Vue 字幕編輯器時間標示與跳轉、合併後來源定位及編輯失效 | `tests/vue/captions/subtitle-editor-mutations.test.ts` 的「依播放時間跳轉，編輯仍使用原始時間」 |
+| 舊版字幕編輯器的原文與譯文跳轉、合併後與同來源獨立譯文定位、編輯失效及重載 | `tests/frontend/captions-harness.ts` 的 classic playback uses repaired tracks until an edit or reload、`tests/frontend/markup-contract.ts` |
 | 播放副本轉檔後，暫存目錄清理前須完成鏡像寫入 | `internal/media/playback_mirror_lru_test.go` 的 TestDescribeInconclusiveProbeGraceThenEncodeFallback |
 | 舊 ASS 時間量化後重匯、相同起點的播放定位 | `internal/captions/timeline_test.go` 的 TestReimportedASSClock |
 | 舊稿播放、原始時間與 JSON 下載 | `internal/web/captions_download_test.go` 的 TestCaptionTimelineContract、`internal/captions/timeline_test.go` 的 TestReadableTimeline |
@@ -259,6 +260,7 @@ v1.124.0 驗收輸出節錄（執行方式見 [驗收清單](../../specs/010-chi
 --- PASS: TestMixedCollapsedTimes (0.00s)
 --- PASS: TestReimportedASSClock (0.00s)
 --- PASS: TestDescribeInconclusiveProbeGraceThenEncodeFallback (0.28s)
+✓ tests/vue/captions/subtitle-editor-mutations.test.ts > 依播放時間跳轉，編輯仍使用原始時間 6ms
 CAPTIONS_OK classic playback uses repaired tracks until an edit or reload
 CAPTIONS_HARNESS_OK 24
 ```

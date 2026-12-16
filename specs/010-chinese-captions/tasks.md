@@ -7,6 +7,8 @@
 
 ## 發版前複審
 
+- [x] 點擊 Vue 字幕編輯器的原文、譯文與來源按鈕，確認時間標示及編輯表單的原始時間。兩版皆驗證合併譯文與同來源獨立譯文各自的跳轉位置。
+
 - [x] 以 Go 驗證短尾段、混合毫秒時間與中英半句。舊版播放器以編譯後的播放回呼驗證資料載入、編輯失效與重新載入，Vue 以字幕狀態測試驗證。
 - [x] 核對舊 ASS 中因百分之一秒精度而共用起點的連續字幕，驗證單一與多個原文片段的譯文定位，並確認不同講者、非量化形態的重疊及中間有空檔的片段不會一起挪動。
 - [x] 驗證文字 ZIP 保留逐句時間，JSON v2 仍可回存。
@@ -22,6 +24,7 @@ npx --yes @redocly/cli@2.85.0 lint internal/openapi/openapi.yaml
 (cd frontend && npm run typecheck && npm run typecheck:vue && npm run test:unit -- --run && npm run build)
 node tests/frontend/run-all.ts
 # 查看逐項驗收輸出
+(cd frontend && npm run test:unit -- --run ../tests/vue/captions/subtitle-editor-mutations.test.ts --reporter=verbose)
 go test -tags 'sqlite_fts5 sqlite_json1' -count=1 -v ./internal/web ./internal/ai ./internal/segmentation ./internal/captions -run '^Test(CaptionTimelineContract|OpenAPICaptionTimeline|ChineseWholePhraseTranslation|SparseChineseWordTimes|TaiwanTermCoverage|TaiwanCorrectionAndReview|ShortChineseTail|BundleOriginalTimestamps|ReadableTimeline|MixedCollapsedTimes|LegacyChineseGroupKeepsBothSourceIDs|ShortAlignedBoundary|ReimportedASSClock)$'
 go test -count=10 -v ./internal/media -run '^TestDescribeInconclusiveProbeGraceThenEncodeFallback$'
 node -e 'console.log(JSON.stringify({schema:require("./tests/frontend/fixtures/captions-schema.json"),normalisationCases:require("./tests/frontend/fixtures/captions-normalisation.json")}))' | node tests/frontend/captions-harness.ts

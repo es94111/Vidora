@@ -200,6 +200,38 @@ export const useCaptionsStore = defineStore("captions", () => {
   const engineSegments = computed(() => (timeline.value?.segments ?? segments.value).map(engineSegment));
   const engineCues = computed(() => (timeline.value?.translationCues ?? translationCues.value).map(engineCue));
 
+  // Editor controls use the same clock as the player. Keep all mutations
+  // and draft fields on the original arrays, including after a projection expires.
+  const playbackIndex = computed(() => {
+    const track = timeline.value;
+    if (!track) return null;
+    const segmentStartById = new Map(track.segments.map((row) => [row.id, row.startMs]));
+    const playbackByOriginalId = new Map(track.translationCues.map((cue) => [cue.id, cue]));
+    // Both timeline joins preserve order and keep the first cue's id.
+    // Bind absorbed rows to that cue only until the next retained id,
+    // since independent cues can share the very same source.
+    let retained: TranslationCueInfo | undefined;
+    for (const original of translationCues.value) {
+      const exact = playbackByOriginalId.get(original.id);
+      if (exact) {
+        retained = exact;
+      } else if (original.sourceSegmentIds.length === 1 && retained?.sourceSegmentIds.includes(original.sourceSegmentIds[0])) {
+        playbackByOriginalId.set(original.id, retained);
+      } else {
+        retained = undefined;
+      }
+    }
+    return { segmentStartById, playbackByOriginalId };
+  });
+
+  function playbackStart(segment: SubtitleSegmentInfo): number {
+    return playbackIndex.value?.segmentStartById.get(segment.id) ?? segment.startMs;
+  }
+
+  function playbackCue(cue: TranslationCueInfo): TranslationCueInfo {
+    return playbackIndex.value?.playbackByOriginalId.get(cue.id) ?? cue;
+  }
+
   /* ── style schema (X19: server-owned) ──────────────────────────────── */
   const styleSchemaSource: Ref<CaptionsStyleSchemaSource | null> = ref(null);
   let schemaLoaded = false;
@@ -956,6 +988,8 @@ export const useCaptionsStore = defineStore("captions", () => {
     setNotifier,
     setSeekHandler,
     requestSeek,
+    playbackStart,
+    playbackCue,
     // scope
     videoId,
     // subtitle payload

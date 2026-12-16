@@ -1188,17 +1188,26 @@ function replaceSubtitleTracks(video: AppVideo, segments: AppSegment[], cues?: A
   if (typeof revision === "number") video.current_subtitle_revision = revision;
 }
 
-// A merged playback cue retains its first id. The remaining editor rows
-// can still seek to that same phrase through their original source ids.
+// The server combines adjacent rows and keeps the first id. Resolve
+// against the unfiltered original order before applying the editor search.
 function playbackCueLookup(video: AppVideo | null) {
-  const byId = new Map<string, AppTranslationCue>();
-  const bySource = new Map<string, AppTranslationCue>();
-  for (const cue of video?.caption_timeline?.translation_cues ?? []) {
-    byId.set(String(cue.id), cue);
-    for (const id of cue.source_segment_ids ?? []) bySource.set(String(id), cue);
+  const playback = video?.caption_timeline?.translation_cues;
+  if (!playback?.length) return (cue: AppTranslationCue) => cue;
+  const playbackByOriginalId = new Map(playback.map((cue) => [String(cue.id), cue]));
+  let retained: AppTranslationCue | undefined;
+  for (const original of video?.translation_cues ?? []) {
+    const id = String(original.id);
+    const exact = playbackByOriginalId.get(id);
+    if (exact) {
+      retained = exact;
+    } else if (original.source_segment_ids?.length === 1 &&
+        retained?.source_segment_ids?.some((source) => String(source) === String(original.source_segment_ids?.[0]))) {
+      playbackByOriginalId.set(id, retained);
+    } else {
+      retained = undefined;
+    }
   }
-  return (cue: AppTranslationCue) => byId.get(String(cue.id))
-    ?? bySource.get(String(cue.source_segment_ids?.[0])) ?? cue;
+  return (cue: AppTranslationCue) => playbackByOriginalId.get(String(cue.id)) ?? cue;
 }
 
 function setTranslationCues(cues: AppTranslationCue[] | null | undefined, revision: number | null | undefined = null, segments?: AppSegment[]) {
