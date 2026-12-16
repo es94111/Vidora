@@ -3,12 +3,10 @@ import { createAdminClient } from "@/api/clients/admin";
 import type { Transport, TransportRequest, TransportResult } from "@/api/transport";
 import { createHttpError, isApiError } from "@/api/errors";
 import { createAdminApi, USAGE_NO_VIDEO } from "@/features/admin/api";
-import { updateInstallBody } from "@/features/admin/panel";
 import { decodeActionResult, decodeBudgetsData, decodeUserRow } from "@/features/admin/types";
-import type { AdminUpdateStatus } from "@/features/admin/types";
 
-// 行為等價：舊 admin.ts / admin-operations.ts / admin-updates.ts 的端點、
-// 參數與 body 逐項對照（M02/M03/M04/M06/M08/M10/M11）。
+// 行為等價：舊 admin.ts / admin-operations.ts 的端點、
+// 參數與 body 逐項對照（M02/M03/M04/M06/M08/M10）。
 // X29：所有 mutate 都是單發（runOnce），失敗絕不自動重送。
 
 interface Call {
@@ -220,37 +218,6 @@ describe("backups (M10/X29)", () => {
       "/api/admin/backups/b%201",
     ]);
     expect(h.calls[0].request.headers?.["Content-Type"]).toBe("application/octet-stream");
-  });
-});
-
-describe("updates (M11/X29)", () => {
-  const status: AdminUpdateStatus = {
-    phase: "available", reachable: true, configured: true, canUpdate: true, message: "",
-    appVersion: "1.0.0", buildCommit: "abc", currentVersion: "v1", latestVersion: "v2",
-    currentImageId: "img1", latestImageId: "img2", checkedAt: null, finishedAt: null,
-  };
-
-  it("install binds the confirmation to the image the admin saw", () => {
-    expect(updateInstallBody(status)).toEqual({ confirm: "UPDATE", expected_image_id: "img2" });
-  });
-
-  it("check/install hit /api/admin/updates/* and answer with the status machine", async () => {
-    const h = harness(() => ({ status: 200, body: { ...status, phase: "checking" } }));
-    const next = await h.api.installUpdate(updateInstallBody(status));
-    expect(next.phase).toBe("checking"); // progress is the server's, not the request's (X29)
-    await h.api.checkUpdates();
-    expect(h.calls.map((call) => call.path)).toEqual([
-      "/api/admin/updates/install",
-      "/api/admin/updates/check",
-    ]);
-  });
-
-  it("a failed install stays single-shot", async () => {
-    const h = harness(() => {
-      throw createHttpError(503, {});
-    });
-    await expect(h.api.installUpdate(updateInstallBody(status))).rejects.toBeTruthy();
-    expect(h.calls).toHaveLength(1);
   });
 });
 

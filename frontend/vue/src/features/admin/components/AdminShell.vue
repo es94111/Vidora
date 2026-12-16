@@ -62,12 +62,10 @@ import BackupsPanel from "./panels/BackupsPanel.vue";
 import ResticPanel from "./panels/ResticPanel.vue";
 import GoogleDrivePanel from "./panels/GoogleDrivePanel.vue";
 import MegaS4Panel from "./panels/MegaS4Panel.vue";
-import TunnelPanel from "./panels/TunnelPanel.vue";
 import ErrorsPanel from "./panels/ErrorsPanel.vue";
 import FeedbackPanel from "./panels/FeedbackPanel.vue";
 import AuditPanel from "./panels/AuditPanel.vue";
 import HealthPanel from "./panels/HealthPanel.vue";
-import UpdatesPanel from "./panels/UpdatesPanel.vue";
 import LoginRateLimitPanel from "./panels/LoginRateLimitPanel.vue";
 import ApiRateLimitsPanel from "./panels/ApiRateLimitsPanel.vue";
 import RetentionPanel from "./panels/RetentionPanel.vue";
@@ -129,12 +127,10 @@ const PANELS: Record<AdminSectionId, Component> = {
   restic: ResticPanel,
   "google-drive": GoogleDrivePanel,
   "mega-s4": MegaS4Panel,
-  "cloudflare-tunnel": TunnelPanel,
   errors: ErrorsPanel,
   feedback: FeedbackPanel,
   audit: AuditPanel,
   health: HealthPanel,
-  updates: UpdatesPanel,
   "login-rate-limit": LoginRateLimitPanel,
   "api-rate-limits": ApiRateLimitsPanel,
   retention: RetentionPanel,
@@ -212,7 +208,6 @@ const blockState = computed(() => ({
   formBusy: store.guards.formBusy,
   hidden: typeof document !== "undefined" ? document.hidden : false,
   loadInFlight: store.loadStatus === "loading",
-  updatePolling: store.updatePolling,
   backupRunning: store.backupRunning && store.activeSection === "backups",
   inlineFormsDirty: store.guards.inlineFormsDirty,
   focusInFormControl: store.guards.focusInFormControl,

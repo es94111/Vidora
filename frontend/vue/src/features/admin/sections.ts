@@ -27,12 +27,10 @@ export type AdminSectionId =
   | "restic"
   | "google-drive"
   | "mega-s4"
-  | "cloudflare-tunnel"
   | "errors"
   | "feedback"
   | "audit"
   | "health"
-  | "updates"
   | "login-rate-limit"
   | "api-rate-limits"
   | "retention";
@@ -56,8 +54,7 @@ export const SECTIONS: Record<AdminSectionId, AdminSectionSpec> = {
   feedback: { title: "問題回報", description: "檢視使用者主動提交的問題描述與選擇附上的影片內容。" },
   audit: { title: "管理稽核紀錄", description: "檢視管理員操作的執行者、時間與變更摘要。稽核紀錄唯讀；檢視與匯出紀錄本身不另外記錄。", export: true },
   jobs: { title: "處理工作", description: "檢視所有使用者的背景工作與處理日誌，可取消進行中的工作或重試失敗的工作。" },
-  health: { title: "系統健康", description: "檢查本機設定、儲存空間與必要相依項目。此處不是外部 AI 服務的即時健康探測。" },
-  updates: { title: "系統更新", description: "由完整管理員檢查並更新 Vidora Docker 映像，保留資料卷與設定，並追蹤重啟結果。" },
+  health: { title: "系統健康", description: "檢查資料庫、本機儲存空間與必要相依項目。" },
   retention: { title: "資料保留政策", description: "設定紀錄保留期限，讓系統定期維護；必要時也可手動執行清理。" },
   "login-rate-limit": { title: "登入限流", description: "全站登入與 OAuth callback 保護；僅完整管理員可設定，不影響訪客分享的獨立限流。" },
   "api-rate-limits": { title: "API 限流", description: "限制 Ask AI、影片上傳、網址匯入與管理端點的請求頻率與並行數；超限回傳 429 與 Retry-After。" },
@@ -70,7 +67,6 @@ export const SECTIONS: Record<AdminSectionId, AdminSectionSpec> = {
   restic: { title: "Restic 備份", description: "將資料庫與媒體加密備份至 MEGA S4 私有貯體。" },
   "google-drive": { title: "Google Drive 備份", description: "連接 Google 帳號，每部影片各自備份到一個資料夾，內含影片原檔與字幕檔。" },
   "mega-s4": { title: "MEGA S4 儲存", description: "設定 MEGA S4 連線，讓影片原檔存放在 S4 bucket，並可把本機備份上傳到同一 bucket。" },
-  "cloudflare-tunnel": { title: "Cloudflare Tunnel", description: "讓 Vidora 自行管理 cloudflared：服務健康時 tunnel 在線，本機健康檢查失敗時自動中斷 tunnel，讓流量改走健康的 replica。" },
   costs: { title: "AI 成本報表", description: "依請求當下單價與供應商回報 Token 估算 USD。未知成本不當作零，預算只告警、不阻擋。" },
   quality: { title: "服務品質分析", description: "比較各服務／模型的成功率、平均與 P95 延遲。排除尚未完成及被配額阻擋的請求。" },
   pricing: { title: "模型單價", description: "手動單價優先；未匹配時使用自動同步的 models.dev 價格目錄。變更不會追溯重算歷史請求。", create: "新增模型單價" },
@@ -89,7 +85,6 @@ export const SECTION_CAPABILITIES: Record<string, string> = {
   "google-drive": "settings.read",
   restic: "backups.read",
   "mega-s4": "settings.read",
-  "cloudflare-tunnel": "settings.read",
   pricing: "pricing.read",
   budgets: "budgets.read",
   roles: "users.read",
@@ -223,7 +218,7 @@ export const NAV_GROUPS: readonly AdminNavGroup[] = [
     label: "錯誤與備份",
     topics: [
       { label: "錯誤與回報", sections: ["errors", "feedback", "alerts", "quality", "jobs"] },
-      { label: "系統狀態", sections: ["overview", "health", "updates", "cloudflare-tunnel"] },
+      { label: "系統狀態", sections: ["overview", "health"] },
       { label: "備份與復原", sections: ["backups", "restic", "google-drive", "mega-s4"] },
       { label: "管理紀錄與政策", sections: ["audit", "retention", "api-rate-limits"] },
     ],

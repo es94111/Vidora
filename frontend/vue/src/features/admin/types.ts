@@ -2,7 +2,7 @@
  * Admin wire DTOs and decoders (W12/W13, P8).
  *
  * Wire shapes follow the legacy admin payloads (frontend/src/admin.ts,
- * admin-operations.ts, admin-updates.ts) verbatim — field names keep the HTTP
+ * admin-operations.ts) verbatim — field names keep the HTTP
  * contract (1.4.4), only in-memory names are camelCased. Decoders narrow
  * `unknown` with the core/validate guard vocabulary and never assert with
  * `as T` (計畫 5.3). A structurally invalid payload decodes to `null`, which
@@ -1593,67 +1593,6 @@ export function decodeMegaS4Status(value: unknown): AdminMegaS4Status | null {
       : [],
     migrateBackendActive: bool(value.migrate_backend_active),
     migrateDestinationChanged: bool(value.migrate_destination_changed),
-  };
-}
-
-/* ── cloudflare-tunnel (Tunnel token 只回報 has_token；state 是 supervisor 即時狀態) ── */
-
-export interface AdminTunnelStatus {
-  enabled: boolean;
-  hasToken: boolean;
-  configured: boolean;
-  /** disabled | running | suspended-unhealthy | stopped | ineligible | error */
-  state: string;
-  lastError: string;
-  updatedAt: string;
-}
-
-export function decodeTunnelStatus(value: unknown): AdminTunnelStatus | null {
-  if (!isRecord(value)) return null;
-  return {
-    enabled: bool(value.enabled),
-    hasToken: bool(value.has_token),
-    configured: bool(value.configured),
-    state: str(value.state),
-    lastError: str(value.last_error),
-    updatedAt: str(value.updated_at),
-  };
-}
-
-/* ── updates (M11/X29: the server state machine is the verdict) ───────── */
-
-export interface AdminUpdateStatus {
-  phase: string;
-  reachable: boolean;
-  configured: boolean;
-  canUpdate: boolean;
-  message: string;
-  appVersion: string | null;
-  buildCommit: string | null;
-  currentVersion: string | null;
-  latestVersion: string | null;
-  currentImageId: string | null;
-  latestImageId: string | null;
-  checkedAt: string | null;
-  finishedAt: string | null;
-}
-
-export function decodeUpdateStatus(value: unknown): AdminUpdateStatus | null {
-  if (!isRecord(value)) return null;
-  return {
-    phase: str(value.phase),
-    reachable: bool(value.reachable),
-    configured: bool(value.configured),
-    canUpdate: bool(value.can_update),
-    message: str(value.message),
-    appVersion: optStr(value.app_version),
-    buildCommit: optStr(value.build_commit),
-    currentVersion: optStr(value.current_version),
-    latestVersion: optStr(value.latest_version),
-    currentImageId: optStr(value.current_image_id),
-    latestImageId: optStr(value.latest_image_id),
-    checkedAt: optStr(value.checked_at),
-    finishedAt: optStr(value.finished_at),
   };
 }
 

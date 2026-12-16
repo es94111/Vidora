@@ -162,7 +162,6 @@ export const useAdminStore = defineStore("admin", () => {
   /** Backup polling flag (skips the shared auto-refresh like the legacy). */
   const backupRunning = ref(false);
   /** An update poll loop is active (also skips the shared auto-refresh). */
-  const updatePolling = ref(false);
 
   let generation = 0;
   let controller: AbortController | null = null;
@@ -224,7 +223,6 @@ export const useAdminStore = defineStore("admin", () => {
     pageNotice.value = "";
     pendingKeys.value = [];
     backupRunning.value = false;
-    updatePolling.value = false;
   }
 
   /** admin.ts:1082-1099 setAuthGate — auth loss clears everything visible. */
@@ -395,7 +393,6 @@ export const useAdminStore = defineStore("admin", () => {
     pendingKeys,
     guards,
     backupRunning,
-    updatePolling,
     roleLabel,
     canWrite,
     visibleSections,

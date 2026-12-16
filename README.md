@@ -120,19 +120,16 @@ API 使用 `POST /api/videos/import-url` 建立預覽（`import_mode: "playlist"
 需求：Go 1.27 或更新版本，以及可用的 C 工具鏈（macOS 的 Xcode Command Line Tools 或 Linux 的 `build-essential`），因為 SQLCipher 以 CGO 靜態連結。自動轉錄需要 FFmpeg 與 ffprobe；FFmpeg 也用於 MP4 播放副本（需支援 `libx264` 與內建 `aac` 編碼器），以及在網址匯入時合併分開的視訊與音訊串流。只有在設定 S3 儲存時才需要 AWS 認證。網址影片匯入使用 `yt-dlp`，這是應用程式唯一的外部 Python 工具（`pipx install yt-dlp`），請確認它在 `PATH` 中。YouTube 匯入還需要在 `PATH` 中有 Deno 2.3 或更新版本；請依[官方說明](https://docs.deno.com/runtime/getting_started/installation/)安裝。Docker 映像檔已包含 yt-dlp、執行 EJS 的受限 QuickJS-NG 與 FFmpeg。
 
 ```sh
-# 產生一次並安全保存：兩個變數只放在環境或機密管理工具，不要提交
+# 從本機環境或機密管理工具載入 VIDORA_DATABASE_URL
 export VIDORA_DATA_DIR="$PWD/data"
-export VIDORA_DATABASE_KEY="$(openssl rand -hex 32)"
-vidora_build='-tags sqlite_fts5 sqlite_json1'
-go run $vidora_build ./cmd/vidora-ciphercheck selfcheck
-go run $vidora_build ./cmd/vidora
+go run -tags 'sqlite_fts5 sqlite_json1' ./cmd/vidora
 ```
 
 Go 伺服器只讀環境變數，不會載入 `.env`；`.env.example` 是給 Docker Compose 的 `env_file` 用的。前端執行檔 `static/*.js` 是編譯產物、**不入版控**：本機首次執行前（以及每次更新前端原始碼後）需另裝 Node 26，以 `cd frontend && npm ci && npm run build` 產生；缺少產物時伺服器仍會啟動，但頁面只會有靜態內容、沒有互動功能。開發前端時可改用 `npm run watch` 持續編譯。
 
-開啟 <http://127.0.0.1:8000> 瀏覽公開首頁，點選 **開始你的學習** 或 **進入工作區**（`/workspace`）管理影片與開始學習。首頁只有一個畫面：一句主張、進入工作區的按鈕，以及一幅「一堂課暫停的那一格」風景示意（雙語字幕、目前時間與四個章節的進度），亮色主題是清晨、暗色主題是暮色。有滑鼠時，左右移動會翻看這堂課的章節與字幕、太陽跟著移動，遠近景與柔光也隨游標位移，游標停下後畫面靜止；觸控、系統偏好「減少動態效果」或不執行 JavaScript 時顯示靜止的中間畫面，一樣可以進入工作區。示意畫面是固定文案，不會請求私人影片資料或載入媒體。應用程式預設繫結至 localhost，並將 SQLCipher 加密資料庫與媒體存放在 `./data` 下。**啟動前必須設定 `VIDORA_DATABASE_KEY`**，新安裝也不會自動產生金鑰；既有明碼資料請先依下方「明碼資料的停機轉換」處理。
+開啟 <http://127.0.0.1:8000> 瀏覽公開首頁，點選 **開始你的學習** 或 **進入工作區**（`/workspace`）管理影片與開始學習。首頁只有一個畫面：一句主張、進入工作區的按鈕，以及一幅「一堂課暫停的那一格」風景示意（雙語字幕、目前時間與四個章節的進度），亮色主題是清晨、暗色主題是暮色。有滑鼠時，左右移動會翻看這堂課的章節與字幕、太陽跟著移動，遠近景與柔光也隨游標位移，游標停下後畫面靜止；觸控、系統偏好「減少動態效果」或不執行 JavaScript 時顯示靜止的中間畫面，一樣可以進入工作區。示意畫面是固定文案，不會請求私人影片資料或載入媒體。應用程式預設繫結至 localhost，媒體預設存於 `./data`。請先設定 `VIDORA_DATABASE_URL` 指向可供 Vidora 使用的 PostgreSQL 資料庫。既有 SQLite 資料請依 [PostgreSQL 部署與遷移](docs/migration/postgresql.md) 搬移。
 
-### 資料庫整體加密
+### 舊版 SQLCipher 資料庫加密
 
 使用 SQLCipher 4（`github.com/mutecomm/go-sqlcipher/v4` 靜態連結的 libsqlcipher），而非只加密 API 金鑰欄位。完整資料庫頁面、rollback journal 與 WAL 的資料頁均加密；SHM 仍含鎖定／索引中繼資料，不含明碼列。SQLite 暫存資料強制放在記憶體（`temp_store=MEMORY`）；此功能不是整台主機的磁碟加密，請另行保護 swap、休眠、core dump、主機快照與程序記憶體。資料庫以 0600 建立，schema 升級前快照也維持 SQLCipher 加密。實體影片／字幕檔的日常儲存方式不變；檔案名稱、大小及一般應用程式紀錄不在資料庫加密保護範圍。
 
@@ -448,7 +445,6 @@ node tests/frontend/markup-contract.ts    # 只跑靜態頁面與文案契約
 | `internal/speech`、`internal/languages` | 語音片段探索與轉錄進度回呼；語言目錄、選擇規則與偵測回報 |
 | `internal/share` | 分享授權、觀看上限並行交易、密碼／Google 驗證、設定版本衝突、匿名累積池、429／403／410 |
 | `internal/archive` | 分幀加密與舊格式相容、manifest 契約、hostile ZIP、下載串流、離線還原與 legacy 轉換 |
-| `internal/updater` | Docker 更新／復原狀態機、容器規格 allowlist、指紋比對、HTTP 契約 |
 | `internal/admin` | 權限與能力閘門、加密金鑰、受管服務、告警、成本與品質統計、備份 |
 | `internal/legacy` | 明碼資料庫與 v1 ZIP 備份的離線轉換（來源不變、目的地不可覆寫、頁面等價匯出） |
 | `internal/web` | 路由分派、公開路由凍結、頁面占位符替換、靜態檔與 CSP |
@@ -499,7 +495,7 @@ Go、前端、PostgreSQL 整合測試、安全掃描與發版工作使用 GitHub
 
 Go 由 `actions/setup-go` 依 `go.mod` 選用該次要版本的最新修補版，Node 由 `actions/setup-node` 提供。測試時安裝 FFmpeg 以執行媒體整合案例。Semgrep 透過 `astral-sh/setup-uv` 安裝並以 `uvx` 執行，工具版本固定在 `.github/workflows/security.yml`。
 
-Compose 設定檢查只展開一般服務與更新 overlay，不會啟動容器或連線 Docker daemon。Docker 映像檔發佈的兩個平台工作各自使用一個 BuildKit builder，並將每個 builder 的工作平行度限制為 1。兩個平台的確切映像 digest 都通過 Trivy 後，才合併多架構 manifest。
+Compose 設定檢查只展開官方服務，不會啟動容器或連線 Docker daemon。Docker 映像檔發佈的兩個平台工作各自使用一個 BuildKit builder，並將每個 builder 的工作平行度限制為 1。兩個平台的確切映像 digest 都通過 Trivy 後，才合併多架構 manifest。
 `main` 建置負責更新 `main` 和 `latest` 映像標籤，版本建置發布對應的版本標籤。GitHub Release 在版本映像完成後建立。
 
 若已發布版本的 Docker 工作流程失敗，不要移動 Tag，也不要只重跑仍使用舊 YAML 的工作。將修正合併到 `main` 後，可用新版工作流程重建既有版本：
@@ -523,9 +519,9 @@ gh workflow run docker-publish.yml --ref main -f release_tag=v1.33.0
 
 ## 以 Docker 執行
 
-首次部署請從 `.env.example` 建立 `.env`，設定資料庫、HTTPS 代理與登入。預設執行 `docker compose up -d`、`./deploy.sh` 或 `./deploy.ps1` 都會啟動 Vidora 與更新器，並套用部署目錄下的 Compose 覆寫設定。官方範本會先準備部署目錄下的空 `./data`。若目錄已存放資料，會保留原目錄權限。部署後請從設定好的 HTTPS 網址存取。
+首次部署請從 `.env.example` 建立 `.env`，設定資料庫、HTTPS 代理與登入。預設執行 `docker compose up -d`、`./deploy.sh` 或 `./deploy.ps1` 都會啟動 Vidora，並套用部署目錄下的 Compose 覆寫設定。官方範本會先準備部署目錄下的空 `./data`。若目錄已存放資料，會保留原目錄權限。部署後請從設定好的 HTTPS 網址存取。
 
-使用官方範本的自訂主機資料路徑時，在 `.env` 設定 `VIDORA_HOST_DATA_DIR`。主站和 `prepare-data` 會共用這個路徑。若透過 Compose 覆寫掛載類型，例如改用具名磁碟區，請讓兩個服務掛載同一個資料來源到 `/data`。自訂容器名稱請透過 `VIDORA_CONTAINER_NAME` 設定，更新器會更新同一個 Compose 專案的 Vidora 主站。
+使用官方範本的自訂主機資料路徑時，在 `.env` 設定 `VIDORA_HOST_DATA_DIR`。主站和 `prepare-data` 會共用這個路徑。若透過 Compose 覆寫掛載類型，例如改用具名磁碟區，請讓兩個服務掛載同一個資料來源到 `/data`。自訂容器名稱請透過 `VIDORA_CONTAINER_NAME` 設定。
 
 ### 本機建置
 
@@ -553,7 +549,7 @@ Vidora 把伺服器日誌（含請求記錄、啟動與關閉訊息）寫到容�
 
 所有字串都經全域遮蔽（`store.Redact`）：憑證、Cookie 與簽署網址不會出現在日誌（含標準 log 的 panic／信號處理路徑）。外部工具的輸出結尾只進伺服器日誌，不進使用者可見的錯誤訊息或工作日誌。管理員專用的診斷細節（`錯誤詳細資料`、診斷事件）仍只在工作中心的下載報告，不寫入容器日誌。
 
-疑難排解：Container Manager 的「日誌」頁籤顯示的是容器 stdout；若頁籤空白，請確認（1）看的是 `vidora` 容器本體而非 `vidora-updater`；（2）容器正在執行且已過啟動期；（3）重新整理頁籤——它不會即時滾動；（4）Docker 的 logging driver 不是 `none`（`docker inspect --format '{{.HostConfig.LogConfig.Type}}' vidora` 應顯示 `json-file` 或 `local`；Compose 若設了 `logging: driver: none` 會吃掉所有容器輸出）。以 SSH 執行 `docker logs --tail 100 vidora` 可看到同一份輸出；`docker logs` 合併 stdout 與 stderr，是最終的確認方式。
+疑難排解：Container Manager 的「日誌」頁籤顯示的是容器 stdout；若頁籤空白，請確認（1）選取的是 `vidora` 容器；（2）容器正在執行且已過啟動期；（3）重新整理頁籤——它不會即時滾動；（4）Docker 的 logging driver 不是 `none`（`docker inspect --format '{{.HostConfig.LogConfig.Type}}' vidora` 應顯示 `json-file` 或 `local`；Compose 若設了 `logging: driver: none` 會吃掉所有容器輸出）。以 SSH 執行 `docker logs --tail 100 vidora` 可看到同一份輸出；`docker logs` 合併 stdout 與 stderr，是最終的確認方式。
 
 Dockerfile 固定 Node 26、Go 及 Debian Bookworm slim 的多架構索引 digest。Go 階段透過 CGO 靜態連結 SQLCipher。建置時用一次性測試金鑰檢查 FTS5、JSON1、WAL 與明碼拒絕，自檢工具透過建置掛載執行。容器以非 root 使用者 `vidora` 執行，持久資料存於 `/data`。
 
@@ -575,46 +571,28 @@ docker buildx build --platform linux/amd64,linux/arm64 -t YOUR_DOCKERHUB_USERNAM
 
 `container-security.yml` 使用 GitHub 代管的 AMD64 與 ARM64 runner，各自建置、執行容器測試並用 Trivy 掃描。發布流程在建立映像標籤之前，也會驗證兩種架構的發布 digest。
 
-### 從網頁更新 Docker Compose
+### 手動更新 Docker Compose
 
-官方 `compose.yaml` 內建網頁更新。從 **v1.105.0** 起，`docker compose up -d` 預設一起啟動主站和更新器，更新器會自行建立並保存通訊權杖。需要 Docker Engine 20.10 以上。
+在原部署目錄使用原 Compose 專案名稱與資料掛載。先備份資料並確認備份或還原工作已結束，在 `.env` 將 `VIDORA_DOCKER_IMAGE` 設為要部署的版本標籤或 digest，再執行：
 
-只需手動更新的官方 Compose 專案可使用 [`compose.manual-updates.yaml`](compose.manual-updates.yaml)。把設定放入部署目錄的 `compose.override.yaml`，已有覆寫檔時請合併設定。等進行中的網頁更新結束，再執行 `docker compose up -d`。Compose 會停止並移除更新器容器，保留具名狀態卷與資料。要恢復網頁更新時，移除這份覆寫的設定並重新執行同一指令。
+```sh
+docker compose pull
+docker compose up -d
+```
 
-- **新部署**沿用一般的 `.env`。範本使用固定發行映像啟動，管理後台預設檢查 `es94111/vidora:latest`。如需指定啟動映像，以 `VIDORA_DOCKER_IMAGE` 指定 v1.105.0 以上的固定標籤或 digest。自訂更新來源可用 `VIDORA_UPDATE_IMAGE` 指定同一儲存庫的可更新標籤。
-- **既有官方 Compose 專案**先備份資料，再於原部署目錄和原專案名稱套用新版 `compose.yaml` 並執行 `docker compose up -d`。保留原容器名稱、資料掛載、代理網路和 `.env` 裡的金鑰及登入設定。若 `.env` 有舊版映像的固定標籤，將其改為支援新版範本的固定發行映像。使用新版範本時，從 Compose 指令移除舊的 `-f compose.updates.yaml`。
-- **已有更新器的自訂 Compose 專案**可繼續使用原 Compose 檔、`compose.updates.yaml` 與既有權杖。保留原資料卷與更新器狀態卷。
+從舊版內建網頁更新器升級時，若 `updater` 還在運作，請等目前更新結束，在套用新版 Compose 檔前用舊設定執行 `docker compose stop updater` 和 `docker compose rm updater`。套用新版後，從 Compose 指令與覆寫設定移除舊的更新器服務和疊加檔。繼續沿用原本的 `.env` 資料庫設定、資料掛載與 HTTPS 入口。
 
-以 `VIDORA_ADMIN_EMAILS` 中的 Google 帳號登入 `/admin#updates`，按 **檢查最新版**。映像下載期間目前服務繼續運作。確認頁面顯示的版本、備份與短暫重連提示後，按 **更新至最新版**。若更新來源的版本較舊，頁面會提示檢查更新來源。重啟期間頁面只重讀狀態，完成後可按 **重新載入新版頁面**。安裝權限限完整管理員，並受已設定的 `VIDORA_DEPLOY_EXECUTORS` 名單約束。
-
-日常重啟可用 `docker compose restart`，沿用上次從網站安裝的容器。若要重建容器，先將 `.env` 的 `VIDORA_DOCKER_IMAGE` 設為已安裝的固定標籤或 digest，Compose 會依此重建。可用 `docker image inspect "$(docker container inspect --format '{{.Image}}' vidora)" --format '{{json .RepoDigests}}'` 查詢執行中映像的 digest，將 `vidora` 改為目前的容器名稱。
-
-部署安全與限制：
-
-- 更新服務啟動後才向 Docker daemon 查詢 `/version` 並協商 Engine API 版本（1.41–1.45），結果快取到容器重啟；低於 API 1.41（Docker 20.10）會在變更任何容器前停止並顯示版本需求。
-- `updater` 重用 Vidora 映像，以 `vidora-updater` 執行，只有它掛載 `/var/run/docker.sock`；主網頁不掛 socket。helper 僅加入 `internal` 網路，**不可 publish 8080、不可讓反向代理轉送其端點**。Docker socket 即使掛成唯讀仍可呼叫寫入 API，權限等同主機管理員；只能在信任的單一主機上啟用。不要在此網路加入不受信任的服務。共用權杖僅供伺服器間驗證，絕不傳給瀏覽器。
-- 更新器透過 Docker inspect 保留主站的環境、埠、資料掛載、重新啟動策略與網路。請保留 `vidora-updater-state` 狀態卷供中斷復原。官方範本的權杖存於 `vidora-updater-auth`，主站以唯讀方式存取。復原紀錄與權杖僅供主機管理員存取。既有資料卷沿用實際名稱，`VIDORA_VERSION` 與 `VIDORA_BUILD_COMMIT` 由新映像帶入。
-- 檢查與更新前，目標必須已啟動且 Docker healthcheck 為 `healthy`，並使用正規化絕對路徑的 `VIDORA_DATA_DIR`（例如 `/data`），由可寫入的 bind mount 或 volume 覆蓋。相對路徑、唯讀／tmpfs 資料目錄、缺少健康檢查或無法安全重建的設定，會在停機前拒絕。請先備份並透過原 Compose 修正部署，不要刪除既有資料。
-- 目前支援同一 Docker daemon 上指定的單一 Linux Vidora 容器；保留原映像的架構／variant，包括 ARM 主機上指定 amd64 的部署。多個自訂網路採先建立主連線、再逐一接回其他網路，避免舊版 Engine 不接受建立時同時指定多網路；停止容器也會沿用原本的停止寬限。不適用 Swarm／Kubernetes、多副本、`AutoRemove`、`VolumesFrom`、舊式 `Links`、`ContainerIDFile` 或 `container:` namespace 共用。這些部署須先改為獨立容器、明確持久掛載及一般網路／DNS 別名。helper 只更新指定主容器，自己的版本可在維護時以原 Compose 指令更新。`latest` 需為 Docker daemon 可匿名拉取的公開映像；私有 registry 認證不由網頁接收。helper 的健康檢查僅確認內部 API 可連線及權杖有效，不代表目標應用程式或 Docker daemon 已就緒。
-- 更新會停止／替換容器，進行中的上傳與工作可能中斷；**不會自動替你建立備份**。先確認沒有備份／還原工作正在執行。新版必須通過原 Docker healthcheck 才會刪除舊容器；健康檢查只代表程序存活，並不保證登入、AI 或資料庫完全可用。啟動失敗時會嘗試復原原容器，但**不還原新版已寫入的資料或 schema**，跨版本資料庫不相容時仍可能需要人工還原備份。
-- 不執行 volume 刪除或 image prune。新版已健康啟動後，舊備援容器清理失敗不會再停止新版；若留下已停止的備援容器，請由管理員核對後處理，切勿刪除資料卷。若頁面超過 15 分鐘仍不能確認狀態，先重新整理，不要重複更新。成功復原後必須重新「檢查最新版」，不能沿用上次確認直接重試。若 Docker daemon／主機故障或自動復原失敗，仍需主機管理員介入；保留資料卷、狀態卷及任何 `vidora` 備援容器，使用原 Compose 設定／原資料庫密鑰及已驗證備份恢復，**不要執行 `down -v`**。
-
-若頁面顯示「無法自動還原容器」，更新服務會鎖住後續操作；單純重啟不會解除，也沒有網頁重設端點。主機管理員應依序：
-
-1. 停止 updater，保留狀態卷中的 `/state/status.json`、備援容器及應用程式資料。私下檢查紀錄中的 `transaction`，確認原容器 ID／名稱、備援名稱、映像 ID、操作 UUID 與網路設定。
-2. 只有同時符合紀錄中的新映像 ID **及** `io.vidora.updater.operation` 標籤的容器，才能視為本次替換容器；不要刪除剛好占用相同名稱的其他容器。停止並移除已驗證的替換容器時，不要刪除資料卷。
-3. 還原原容器名稱、缺少的網路連接／別名／固定 IP，啟動後驗證原映像 ID 及 Docker `healthy`。若無法復原，先完成已知良好版本與資料備份的人工恢復。
-4. **確認服務已恢復後**，才將失敗的 `status.json` 安全封存，讓 updater 在沒有該狀態檔的情況下啟動，再重新檢查更新。不要提前清除鎖定或復原紀錄。
+如果 HTTPS 入口由 Vidora 內建的 Cloudflare Tunnel 提供，升級前要先備妥獨立的反向代理或 Tunnel 連接器，並確認它能連到 Vidora。新版映像不會啟動內建連接器。
 
 ### 更新期間的畫面與播放
 
 這是 Docker image 更新時的單容器替換與短暫重連。主工作區、分享頁、觀看紀錄與後台會檢查不含私人資料的 `/api/app-version`；偵測新版或暫時斷線時顯示提示，不自動導頁或刷新。使用者可按 **繼續使用目前畫面**，或在服務恢復後自行 **重新整理頁面**。一閃而過的探測失敗（休眠喚醒、切回分頁、瞬間網路抖動）恢復後維持安靜；只有中斷持續可見時才顯示「服務已重新連線」確認，且該確認會在數秒後自動收起，不長時間殘留要求重新整理。HTML／版本資訊不沿用舊快取，靜態資源重新驗證，避免手動刷新仍載入過時檔案。
 
 - 網路錯誤、逾時、`408`、`429` 及 `5xx` 視為暫時無法連線：保留畫面、播放位置與既有字幕，等待重連。若媒體連線中斷，同一來源會重新載入並恢復位置、速度及暫停狀態；一般授權失效、撤銷、到期或影片被移除仍立即停止，不以更新為由繞過驗權。
-- 從更新提示或後台的重新載入按鈕主動刷新時，播放器狀態以一次性 `sessionStorage` 最多暫存十分鐘；頁面與來源只保存 SHA-256 指紋，不保存分享 token、密碼、cookie 或原始媒體網址。重新載入後需同一頁面、同一來源版本且重新取得授權才恢復；原片與其 MP4 播放副本視為同一來源，換片或來源已更換時不套用舊位置。這不建立匿名帳號觀看紀錄，也不改變分享計次規則。
-- 瀏覽器禁止儲存或自動播放時，恢復可能受限，需要手動按播放；任意瀏覽器工具列刷新不保證同樣的狀態恢復。未提交的編輯、進行中的上傳／請求不保證保留，刷新前請先儲存；不自動重送可能已成功的寫入或更新命令。舊頁面與新版 API 若不相容，仍可能需要使用者自行刷新。
+- 從更新提示主動刷新時，播放器狀態以一次性 `sessionStorage` 最多暫存十分鐘；頁面與來源只保存 SHA-256 指紋，不保存分享 token、密碼、cookie 或原始媒體網址。重新載入後需同一頁面、同一來源版本且重新取得授權才恢復；原片與其 MP4 播放副本視為同一來源，換片或來源已更換時不套用舊位置。這不建立匿名帳號觀看紀錄，也不改變分享計次規則。
+- 瀏覽器禁止儲存或自動播放時，恢復可能受限，需要手動按播放；任意瀏覽器工具列刷新不保證同樣的狀態恢復。未提交的編輯、進行中的上傳／請求不保證保留，刷新前請先儲存；不自動重送可能已成功的寫入。舊頁面與新版 API 若不相容，仍可能需要使用者自行刷新。
 
-`deploy.sh` 與 `deploy.ps1` 供首次安裝。腳本會先檢查既有容器和 Compose 專案，再下載映像並啟動兩項服務。既有部署請依上節在原專案更新。符合下節條件的單容器部署也可使用 `upgrade.sh`。
+`deploy.sh` 與 `deploy.ps1` 供首次安裝。腳本會先檢查既有容器和 Compose 專案，再下載映像並啟動 Vidora。既有部署請依上節在原專案更新。符合下節條件的單容器部署也可使用 `upgrade.sh`。
 
 ### 低停機手動升級（upgrade.sh）
 
@@ -625,7 +603,7 @@ docker buildx build --platform linux/amd64,linux/arm64 -t YOUR_DOCKERHUB_USERNAM
 VIDORA_DOCKER_IMAGE=es94111/vidora:v1.72.0 ./upgrade.sh
 ```
 
-腳本僅支援標準部署形態：容器 `vidora`（可用 `VIDORA_CONTAINER_NAME` 覆寫）、僅發佈 `127.0.0.1:8000:8000`、`/data` 由單一可寫入的 bind mount 或 named volume 覆蓋、網路無固定 IP／自訂別名，且不得覆寫重建後會還原成映像預設值或引擎預設值的設定——命令、Entrypoint、使用者、工作目錄、Hostname、健康檢查、停止訊號、日誌驅動、資源限制（記憶體／CPU）、SecurityOpt、ulimit、DNS、GroupAdd、命名空間（IPC／PID／UTS／cgroup）等一律不接受自訂值。形態不符會在交接前完全拒絕並保留現況，請改用管理員後台的 Docker 更新。環境變數、資料掛載、重啟策略、停止寬限與標籤沿用執行中的容器（僅 `VIDORA_VERSION`／`VIDORA_BUILD_COMMIT` 由新映像帶入，`VIDORA_REVISION` 等部署端設定原樣保留），平台沿用原映像的架構。腳本不會建立資料備份：升級前請自行備份，並確認沒有備份／還原工作正在執行。確認新容器健康後自動移除備份容器；自動還原失敗時會保留備份容器與資料卷，請管理者登入伺服器恢復服務，**不要刪除資料卷**。注意：自動還原僅適用新版尚未寫入資料庫 schema 的情況——含 schema 遷移的版本無法以舊映像自動還原（舊程式遇到較新的資料庫會保守拒啟），跨版本回滾需保留前版映像與升級前資料備份。升級完成後請重新載入頁面使用新版介面。
+腳本僅支援標準部署形態：容器 `vidora`（可用 `VIDORA_CONTAINER_NAME` 覆寫）、僅發佈 `127.0.0.1:8000:8000`、`/data` 由單一可寫入的 bind mount 或 named volume 覆蓋、網路無固定 IP／自訂別名，且不得覆寫重建後會還原成映像預設值或引擎預設值的設定——命令、Entrypoint、使用者、工作目錄、Hostname、健康檢查、停止訊號、日誌驅動、資源限制（記憶體／CPU）、SecurityOpt、ulimit、DNS、GroupAdd、命名空間（IPC／PID／UTS／cgroup）等一律不接受自訂值。形態不符會在交接前完全拒絕並保留現況，請透過原本的部署工具手動更新。環境變數、資料掛載、重啟策略、停止寬限與標籤沿用執行中的容器（僅 `VIDORA_VERSION`／`VIDORA_BUILD_COMMIT` 由新映像帶入，`VIDORA_REVISION` 等部署端設定原樣保留），平台沿用原映像的架構。腳本不會建立資料備份：升級前請自行備份，並確認沒有備份／還原工作正在執行。確認新容器健康後自動移除備份容器；自動還原失敗時會保留備份容器與資料卷，請管理者登入伺服器恢復服務，**不要刪除資料卷**。注意：自動還原僅適用新版尚未寫入資料庫 schema 的情況——含 schema 遷移的版本無法以舊映像自動還原（舊程式遇到較新的資料庫會保守拒啟），跨版本回滾需保留前版映像與升級前資料備份。升級完成後請重新載入頁面使用新版介面。
 
 ### 使用 GitHub Actions 發佈到 Docker Hub
 

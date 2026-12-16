@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"sort"
 	"strings"
+
+	"github.com/es94111/vidora/internal/version"
 )
 
 // SecretsManifestFormat identifies the "環境設定與密鑰" checklist a full export
@@ -118,6 +120,13 @@ func manifestCapturedName(name string) bool {
 		}
 	}
 	return false
+}
+
+func (s *Service) appVersion() string {
+	if value := strings.TrimSpace(s.env("VIDORA_VERSION")); value != "" {
+		return value
+	}
+	return version.Version
 }
 
 // SecretsManifest assembles the checklist from the injected environment. It

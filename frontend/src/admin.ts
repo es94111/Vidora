@@ -121,8 +121,6 @@ interface AdminState {
   toastTimer: ReturnType<typeof setTimeout> | null;
   pending: Set<string>;
   dialogOpeners: Map<HTMLDialogElement, HTMLElement | null>;
-  updateTimer: ReturnType<typeof setTimeout> | null;
-  updateDeadline: number;
   backupTimer: ReturnType<typeof setTimeout> | null;
   backupRunning: boolean;
   gdriveTimer: ReturnType<typeof setTimeout> | null;
@@ -431,7 +429,7 @@ interface AdminModelOption {
 interface AdminHealthStorage {
   total_bytes: number;
   free_bytes: number;
-  database_bytes: number;
+  database_bytes: number | null;
 }
 interface AdminHealthCheck {
   name: string;
@@ -745,17 +743,6 @@ interface AdminApiPayload {
   omitted_completed_attempts: number;
   group_limit: number;
   oldest_retained_at: string | null;
-  phase: string;
-  reachable: boolean;
-  configured: boolean;
-  can_update: boolean;
-  app_version: string | null;
-  build_commit: string | null;
-  current_version: string | null;
-  latest_version: string | null;
-  current_image_id: string | null;
-  latest_image_id: string | null;
-  finished_at: string | null;
 }
 
 
@@ -770,8 +757,7 @@ const SECTIONS: Record<string, AdminSectionSpec> = {
   errors: { title: "服務錯誤紀錄", eyebrow: "ISSUES TO INVESTIGATE", description: "集中檢查 AI、背景工作與 HTTP 錯誤；確認排除後可標記為已處理。", export: true },
   audit: { title: "管理稽核紀錄", eyebrow: "AN ACCOUNTABLE WORKSPACE", description: "檢視管理員操作的執行者、時間與變更摘要。稽核紀錄唯讀；檢視與匯出紀錄本身不另外記錄。", export: true },
   jobs: { title: "處理工作", eyebrow: "CROSS-WORKSPACE OPERATIONS", description: "檢視所有使用者的背景工作與處理日誌，可取消進行中的工作或重試失敗的工作。" },
-  health: { title: "系統健康", eyebrow: "LOCAL SYSTEM READINESS", description: "檢查本機設定、儲存空間與必要相依項目。此處不是外部 AI 服務的即時健康探測。" },
-  updates: { title: "系統更新", eyebrow: "UPDATE WITHOUT A SERVER LOGIN", description: "由完整管理員檢查並更新 Vidora Docker 映像，保留資料卷與設定，並追蹤重啟結果。" },
+  health: { title: "系統健康", eyebrow: "LOCAL SYSTEM READINESS", description: "檢查資料庫、本機儲存空間與必要相依項目。" },
   retention: { title: "資料保留政策", eyebrow: "KEEP ONLY WHAT YOU NEED", description: "設定紀錄保留期限，讓系統定期維護；必要時也可手動執行清理。" },
   "login-rate-limit": { title: "登入限流", eyebrow: "LOGIN ADMISSION CONTROL", description: "全站登入與 OAuth callback 保護；僅完整管理員可設定，不影響訪客分享的獨立限流。" },
   "api-rate-limits": { title: "API 限流", eyebrow: "EXPENSIVE ENDPOINTS, BOUNDED", description: "限制 Ask AI、影片上傳、網址匯入與管理端點的請求頻率與並行數；超限回傳 429 與 Retry-After。" },
@@ -863,7 +849,7 @@ const adminState: AdminState = {
   pages: Object.fromEntries([...LIST_SECTIONS, "costs", "quality"].map((section) => [section, { filters: {}, limit: 25, offset: 0 }] as [string, AdminPageState])),
   editor: null, editorBusy: false, confirm: null, detailGeneration: 0,
   retentionDirty: false, retentionBusy: false, toastTimer: null, pending: new Set(), dialogOpeners: new Map(),
-  updateTimer: null, updateDeadline: 0, backupTimer: null, backupRunning: false,
+  backupTimer: null, backupRunning: false,
   gdriveTimer: null, gdriveStatus: null, gdriveProgressDialog: null,
   autoRefreshTimer: null, autoRefreshMs: storedAutoRefreshSeconds() * 1000,
 };
@@ -1121,10 +1107,8 @@ function setAuthGate(message: string, title = "需要管理員權限") {
   clearTimeout(adminState.gdriveTimer!);
   adminState.gdriveTimer = null;
   if (adminState.gdriveProgressDialog?.open) closeAdminDialog(adminState.gdriveProgressDialog);
-  clearTimeout(adminState.updateTimer!);
   clearTimeout(adminState.autoRefreshTimer!);
   adminState.autoRefreshTimer = null;
-  adminState.updateDeadline = 0;
   adminState.authorized = false;
   adminState.generation += 1;
   adminState.controller?.abort();
@@ -1320,8 +1304,8 @@ function autoRefreshBlocked() {
     || adminState.retentionDirty || adminState.retentionBusy || document.hidden) return true;
   // A load is already in flight; the next tick after it settles will refresh.
   if ($admin("#pageContent").getAttribute("aria-busy") === "true") return true;
-  // Busy updates and running backups already poll on their own and survive restarts.
-  if (adminState.updateTimer || adminState.active === "backups" && adminState.backupRunning) return true;
+  // Running backups already poll on their own and survive restarts.
+  if (adminState.active === "backups" && adminState.backupRunning) return true;
   if (inlineFormsDirty()) return true;
   const active = document.activeElement;
   return Boolean(active && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName) && $admin("#pageContent").contains(active));
@@ -1343,7 +1327,6 @@ async function loadSection() {
   if (!adminState.authorized) return;
   clearTimeout(adminState.backupTimer!);
   adminState.backupTimer = null;
-  clearTimeout(adminState.updateTimer!);
   const section = adminState.active;
   const generation = ++adminState.generation;
   adminState.controller?.abort();
@@ -1400,7 +1383,6 @@ async function loadSection() {
     else if (section === "overview") content = renderOverview(data);
     else if (section === "roles") content = renderRoles();
     else if (section === "health") content = renderHealth(data);
-    else if (section === "updates") content = renderUpdates(data);
     else if (section === "login-rate-limit") content = renderLoginRateLimit(data);
     else if (section === "api-rate-limits") content = renderApiRateLimits(data);
     else if (section === "web-search") content = renderWebSearch(data);
@@ -2981,11 +2963,16 @@ function renderHealth(data: AdminHealthData) {
   const summary = element("section", "panel health-summary");
   summary.append(element("span", `health-orb${data.status === "ok" ? "" : " warning"}`, data.status === "ok" ? "✓" : "!"));
   const copy = element("div");
-  copy.append(element("h2", "", data.status === "ok" ? "本機系統檢查正常" : "有設定或資源需要留意"), element("p", "", `檢查時間：${utcDate(data.checked_at)} ${timeLabel()} · 僅檢查本機狀態，不會執行外部推論。`));
+  copy.append(element("h2", "", data.status === "ok" ? "系統檢查正常" : "有設定或資源需要留意"), element("p", "", `檢查時間：${utcDate(data.checked_at)} ${timeLabel()}`));
   summary.append(copy);
   root.append(summary);
   const storage = element("div", "storage-grid");
-  [["儲存空間總計", data.storage.total_bytes, "部署所在磁碟"], ["可用空間", data.storage.free_bytes, "剩餘容量"], ["SQLite 資料庫", data.storage.database_bytes, "目前資料庫檔案大小"]].forEach(([title, value, description]) => {
+  const databaseSizeDetail = data.storage.database_bytes == null ? "目前無法取得大小" : "目前 PostgreSQL 資料庫大小";
+  [
+    ["儲存空間總計", data.storage.total_bytes, "部署所在磁碟"],
+    ["可用空間", data.storage.free_bytes, "剩餘容量"],
+    ["PostgreSQL 資料庫", data.storage.database_bytes, databaseSizeDetail],
+  ].forEach(([title, value, description]) => {
     const card = element("section", "panel storage-card");
     card.append(element("h3", "", title), element("strong", "", bytes(value)), element("p", "", description));
     storage.append(card);

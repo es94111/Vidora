@@ -8,6 +8,10 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/es94111/vidora/internal/db"
+	"github.com/es94111/vidora/internal/store"
+	"github.com/es94111/vidora/internal/testpg"
 )
 
 func TestOverviewCountsWindowAndTrend(t *testing.T) {
@@ -156,8 +160,48 @@ func TestHealthWarnsAndFailsSoftly(t *testing.T) {
 		}
 	}
 	storage := result["storage"].(map[string]any)
-	if storage["database_bytes"] != int64(0) {
+	if storage["database_bytes"] != nil {
 		t.Fatalf("missing database bytes = %v", storage)
+	}
+}
+
+func TestHealthReportsPostgresConnectionAndSize(t *testing.T) {
+	ctx := context.Background()
+	dsn, disconnect := testpg.URLWithDisconnect(t)
+	handle, err := db.OpenPostgres(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { handle.Close() })
+	if _, err := store.Apply(ctx, handle); err != nil {
+		t.Fatal(err)
+	}
+	service := NewService(store.New(handle), map[string]string{})
+
+	result, err := service.Health(ctx, HealthOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := result["checks"].([]map[string]any)[0]
+	if check["name"] != "PostgreSQL" || check["status"] != "ok" {
+		t.Fatalf("connected PostgreSQL health check = %v", check)
+	}
+	size, ok := result["storage"].(map[string]any)["database_bytes"].(int64)
+	if !ok || size <= 0 {
+		t.Fatalf("connected PostgreSQL size = %v", result["storage"])
+	}
+
+	disconnect()
+	result, err = service.Health(ctx, HealthOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check = result["checks"].([]map[string]any)[0]
+	if result["status"] != "error" || check["status"] != "error" {
+		t.Fatalf("disconnected PostgreSQL health: status = %v, check = %v", result["status"], check)
+	}
+	if result["storage"].(map[string]any)["database_bytes"] != nil {
+		t.Fatalf("disconnected PostgreSQL size = %v", result["storage"])
 	}
 }
 

@@ -232,24 +232,6 @@ export function backupStatusLabel(value: string): [string, string] {
   return BACKUP_STATUS_LABELS[value] || [value || "未知", "muted"];
 }
 
-export const UPDATE_BUSY_PHASES: ReadonlySet<string> = new Set([
-  "checking", "updating", "restarting",
-]);
-
-/** admin-updates.ts:26-43. */
-export const UPDATE_PHASE_LABELS: Record<string, [string, string]> = {
-  idle: ["尚未檢查", "muted"],
-  checking: ["正在下載並檢查", "teal"],
-  current: ["已是最新版", "ok"],
-  available: ["有可用更新", "warning"],
-  updating: ["正在更新", "teal"],
-  restarting: ["等待新版啟動", "teal"],
-  succeeded: ["更新完成", "ok"],
-  rolled_back: ["已切回舊容器", "warning"],
-  failed: ["更新失敗", "error"],
-  unavailable: ["更新服務未就緒", "warning"],
-};
-
 /** admin-operations.ts:325-327 — S3 backups exclude object storage. */
 export function backupStorageLines(mode: string | null): [string, string] {
   return mode === "s3"

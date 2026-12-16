@@ -1243,70 +1243,6 @@ paths:
           $ref: "#/components/responses/Error"
         default:
           $ref: "#/components/responses/Error"
-  /api/admin/updates:
-    get:
-      operationId: adminGetUpdates
-      summary: 更新狀態
-      description: 讀取系統更新狀態。等待 Docker 更新器初始化或無法連線時，回應會提供未就緒狀態及處理提示。
-      tags: [admin]
-      x-vidora-auth-level: admin
-      security: [{ sessionCookie: [] }]
-      responses:
-        "200":
-          description: 更新狀態
-          content:
-            application/json:
-              schema: { type: object, description: 更新狀態。 }
-        "4XX":
-          $ref: "#/components/responses/Error"
-        default:
-          $ref: "#/components/responses/Error"
-  /api/admin/updates/check:
-    post:
-      operationId: adminCheckUpdates
-      summary: 檢查更新
-      description: 檢查可用更新。
-      tags: [admin]
-      x-vidora-auth-level: admin
-      security: [{ sessionCookie: [] }]
-      requestBody:
-        required: false
-        content:
-          application/json:
-            schema: { type: object, description: 檢查選項。 }
-      responses:
-        "200":
-          description: 操作結果
-          content:
-            application/json:
-              schema: { type: object, description: 操作結果。 }
-        "4XX":
-          $ref: "#/components/responses/Error"
-        default:
-          $ref: "#/components/responses/Error"
-  /api/admin/updates/install:
-    post:
-      operationId: adminInstallUpdates
-      summary: 安裝更新
-      description: 安裝可用更新。
-      tags: [admin]
-      x-vidora-auth-level: admin
-      security: [{ sessionCookie: [] }]
-      requestBody:
-        required: false
-        content:
-          application/json:
-            schema: { type: object, description: 安裝選項。 }
-      responses:
-        "200":
-          description: 操作結果
-          content:
-            application/json:
-              schema: { type: object, description: 操作結果。 }
-        "4XX":
-          $ref: "#/components/responses/Error"
-        default:
-          $ref: "#/components/responses/Error"
   /api/admin/activity:
     get:
       operationId: adminGetActivity
@@ -1774,46 +1710,6 @@ paths:
       operationId: adminUpdateMegaS4
       summary: 更新 MEGA S4 設定
       description: 更新 MEGA S4 連線設定；`secret_key` 留空表示不變更已儲存的金鑰。儲存後端變更需重啟才生效。
-      tags: [admin]
-      x-vidora-auth-level: admin
-      security: [{ sessionCookie: [] }]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { type: object, description: 更新內容。 }
-      responses:
-        "200":
-          description: 操作結果
-          content:
-            application/json:
-              schema: { type: object, description: 操作結果。 }
-        "4XX":
-          $ref: "#/components/responses/Error"
-        default:
-          $ref: "#/components/responses/Error"
-  /api/admin/tunnel:
-    get:
-      operationId: adminGetTunnel
-      summary: Cloudflare Tunnel 設定
-      description: 讀取 Cloudflare Tunnel 整合設定與 supervisor 即時狀態（tunnel token 只回報 `has_token`，不回傳值）。`state` 為 `disabled`、`running`、`suspended-unhealthy`、`stopped` 或 `error`；`last_error` 為最近一次錯誤原因。
-      tags: [admin]
-      x-vidora-auth-level: admin
-      security: [{ sessionCookie: [] }]
-      responses:
-        "200":
-          description: 設定內容
-          content:
-            application/json:
-              schema: { type: object, description: 設定內容。 }
-        "4XX":
-          $ref: "#/components/responses/Error"
-        default:
-          $ref: "#/components/responses/Error"
-    put:
-      operationId: adminUpdateTunnel
-      summary: 更新 Cloudflare Tunnel 設定
-      description: 更新 Cloudflare Tunnel 整合設定；`token` 留空表示不變更已儲存的 token。設定儲存後立即生效、不需重啟：啟用會啟動 supervisor（本機 /readyz 健康檢查通過後拉起 cloudflared），停用會立刻停止 cloudflared。
       tags: [admin]
       x-vidora-auth-level: admin
       security: [{ sessionCookie: [] }]
@@ -2618,7 +2514,7 @@ paths:
     get:
       operationId: adminGetHealth
       summary: 系統健康
-      description: 讀取系統健康資訊。
+      description: 讀取資料庫、本機儲存空間與必要相依項目的健康資訊。
       tags: [admin]
       x-vidora-auth-level: admin
       security: [{ sessionCookie: [] }]
@@ -2627,8 +2523,8 @@ paths:
           description: 健康資訊
           content:
             application/json:
-              example: { status: "ok", uptime_seconds: 42 }
-              schema: { type: object, description: 健康資訊。 }
+              schema:
+                $ref: "#/components/schemas/AdminHealth"
         "4XX":
           $ref: "#/components/responses/Error"
         default:
@@ -9977,7 +9873,7 @@ paths:
     get:
       operationId: v1AdminGetHealth
       summary: 系統健康
-      description: '讀取系統健康資訊。
+      description: '讀取資料庫、本機儲存空間與必要相依項目的健康資訊。
 
 
         以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
@@ -9994,12 +9890,8 @@ paths:
           description: 健康資訊
           content:
             application/json:
-              example:
-                status: ok
-                uptime_seconds: 42
               schema:
-                type: object
-                description: 健康資訊。
+                $ref: '#/components/schemas/AdminHealth'
         4XX:
           $ref: '#/components/responses/Error'
         default:
@@ -11649,196 +11541,6 @@ paths:
           $ref: '#/components/responses/BearerForbidden'
         '429':
           $ref: '#/components/responses/Throttled'
-  /api/v1/admin/tunnel:
-    get:
-      operationId: v1AdminGetTunnel
-      summary: Cloudflare Tunnel 設定
-      description: '讀取 Cloudflare Tunnel 整合設定與 supervisor 即時狀態（tunnel token 只回報 `has_token`，不回傳值）。`state` 為 `disabled`、`running`、`suspended-unhealthy`、`stopped` 或 `error`；`last_error` 為最近一次錯誤原因。
-
-
-        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
-      tags:
-      - ai-api
-      - admin
-      x-vidora-auth-level: token-admin
-      security:
-      - vidoraApiKey: []
-      - vidoraOAuth:
-        - vidora.admin
-      responses:
-        '200':
-          description: 設定內容
-          content:
-            application/json:
-              schema:
-                type: object
-                description: 設定內容。
-        4XX:
-          $ref: '#/components/responses/Error'
-        default:
-          $ref: '#/components/responses/Error'
-        '401':
-          $ref: '#/components/responses/BearerUnauthorized'
-        '403':
-          $ref: '#/components/responses/BearerForbidden'
-        '429':
-          $ref: '#/components/responses/Throttled'
-    put:
-      operationId: v1AdminUpdateTunnel
-      summary: 更新 Cloudflare Tunnel 設定
-      description: '更新 Cloudflare Tunnel 整合設定；`token` 留空表示不變更已儲存的 token。設定儲存後立即生效、不需重啟：啟用會啟動 supervisor（本機 /readyz 健康檢查通過後拉起 cloudflared），停用會立刻停止 cloudflared。
-
-
-        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
-      tags:
-      - ai-api
-      - admin
-      x-vidora-auth-level: token-admin
-      security:
-      - vidoraApiKey: []
-      - vidoraOAuth:
-        - vidora.admin
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              description: 更新內容。
-      responses:
-        '200':
-          description: 操作結果
-          content:
-            application/json:
-              schema:
-                type: object
-                description: 操作結果。
-        4XX:
-          $ref: '#/components/responses/Error'
-        default:
-          $ref: '#/components/responses/Error'
-        '401':
-          $ref: '#/components/responses/BearerUnauthorized'
-        '403':
-          $ref: '#/components/responses/BearerForbidden'
-        '429':
-          $ref: '#/components/responses/Throttled'
-  /api/v1/admin/updates:
-    get:
-      operationId: v1AdminGetUpdates
-      summary: 更新狀態
-      description: '讀取系統更新狀態。等待 Docker 更新器初始化或無法連線時，回應會提供未就緒狀態及處理提示。
-
-
-        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
-      tags:
-      - ai-api
-      - admin
-      x-vidora-auth-level: token-admin
-      security:
-      - vidoraApiKey: []
-      - vidoraOAuth:
-        - vidora.admin
-      responses:
-        '200':
-          description: 更新狀態
-          content:
-            application/json:
-              schema:
-                type: object
-                description: 更新狀態。
-        4XX:
-          $ref: '#/components/responses/Error'
-        default:
-          $ref: '#/components/responses/Error'
-        '401':
-          $ref: '#/components/responses/BearerUnauthorized'
-        '403':
-          $ref: '#/components/responses/BearerForbidden'
-        '429':
-          $ref: '#/components/responses/Throttled'
-  /api/v1/admin/updates/check:
-    post:
-      operationId: v1AdminCheckUpdates
-      summary: 檢查更新
-      description: '檢查可用更新。
-
-
-        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
-      tags:
-      - ai-api
-      - admin
-      x-vidora-auth-level: token-admin
-      security:
-      - vidoraApiKey: []
-      - vidoraOAuth:
-        - vidora.admin
-      requestBody:
-        required: false
-        content:
-          application/json:
-            schema:
-              type: object
-              description: 檢查選項。
-      responses:
-        '200':
-          description: 操作結果
-          content:
-            application/json:
-              schema:
-                type: object
-                description: 操作結果。
-        4XX:
-          $ref: '#/components/responses/Error'
-        default:
-          $ref: '#/components/responses/Error'
-        '401':
-          $ref: '#/components/responses/BearerUnauthorized'
-        '403':
-          $ref: '#/components/responses/BearerForbidden'
-        '429':
-          $ref: '#/components/responses/Throttled'
-  /api/v1/admin/updates/install:
-    post:
-      operationId: v1AdminInstallUpdates
-      summary: 安裝更新
-      description: '安裝可用更新。
-
-
-        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
-      tags:
-      - ai-api
-      - admin
-      x-vidora-auth-level: token-admin
-      security:
-      - vidoraApiKey: []
-      - vidoraOAuth:
-        - vidora.admin
-      requestBody:
-        required: false
-        content:
-          application/json:
-            schema:
-              type: object
-              description: 安裝選項。
-      responses:
-        '200':
-          description: 操作結果
-          content:
-            application/json:
-              schema:
-                type: object
-                description: 操作結果。
-        4XX:
-          $ref: '#/components/responses/Error'
-        default:
-          $ref: '#/components/responses/Error'
-        '401':
-          $ref: '#/components/responses/BearerUnauthorized'
-        '403':
-          $ref: '#/components/responses/BearerForbidden'
-        '429':
-          $ref: '#/components/responses/Throttled'
   /api/v1/admin/usage:
     get:
       operationId: v1AdminGetUsage
@@ -12262,6 +11964,33 @@ components:
       description: 已驗證擁有者的音檔禁止快取。
       schema: { type: string, const: "private, no-store" }
   schemas:
+    AdminHealth:
+      type: object
+      required: [status, checks, storage, checked_at]
+      properties:
+        status:
+          type: string
+          enum: [ok, warning, error]
+        checks:
+          type: array
+          items:
+            type: object
+            required: [name, status, detail]
+            properties:
+              name: { type: string }
+              status: { type: string, enum: [ok, warning, error] }
+              detail: { type: string }
+        storage:
+          type: object
+          required: [total_bytes, free_bytes, database_bytes]
+          properties:
+            total_bytes: { type: integer, minimum: 0 }
+            free_bytes: { type: integer, minimum: 0 }
+            database_bytes:
+              type: [integer, "null"]
+              minimum: 0
+              description: 目前 PostgreSQL 資料庫大小。無法取得時為 null。
+        checked_at: { type: string, format: date-time }
     ApiScope:
       type: string
       enum: [vidora.read, vidora.admin]

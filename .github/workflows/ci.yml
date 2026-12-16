@@ -45,7 +45,7 @@ jobs:
       - name: Vet
         run: go vet -tags 'sqlite_fts5 sqlite_json1' ./...
 
-      - name: Check Docker updater Compose configuration
+      - name: Check Docker Compose configuration
         run: ./scripts/check-compose.sh
 
       - name: Build binaries
@@ -55,7 +55,6 @@ jobs:
           go build -tags 'sqlite_fts5 sqlite_json1' -o "$RUNNER_TEMP/vidora" ./cmd/vidora
           go build -tags 'sqlite_fts5 sqlite_json1' -o "$RUNNER_TEMP/vidora-ciphercheck" ./cmd/vidora-ciphercheck
           go build -tags 'sqlite_fts5 sqlite_json1' -o "$RUNNER_TEMP/vidora-archive" ./cmd/vidora-archive
-          go build -tags 'sqlite_fts5 sqlite_json1' -o "$RUNNER_TEMP/vidora-updater" ./cmd/vidora-updater
           go build -o "$RUNNER_TEMP/vidora-mcp" ./cmd/vidora-mcp
 
       - name: Install FFmpeg for media integration tests
@@ -106,7 +105,7 @@ jobs:
           VIDORA_TEST_LARGE_SQLITE: "1"
         run: >
           go test -tags 'sqlite_fts5 sqlite_json1' -count=1 -timeout 600s -p 4
-          ./cmd/vidora ./internal/{db,dbmigrate,store,share,account,usage,alerts,costs,admin,pricing,auth,activity,tunnel,web}
+          ./cmd/vidora ./internal/{db,dbmigrate,store,share,account,usage,alerts,costs,admin,pricing,auth,activity,web}
 
   frontend:
     name: Frontend

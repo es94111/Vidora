@@ -2,7 +2,7 @@
  * Typed admin API facade (W12/W13) over the shared AdminClient.
  *
  * Every URL, parameter name and body field matches the legacy calls
- * line-for-line (admin.ts / admin-operations.ts / admin-updates.ts call
+ * line-for-line (admin.ts / admin-operations.ts call
  * sites noted per method). Transport policy is inherited from the client:
  * - single-shot `runOnce` — admin operations are never blindly resent (X29),
  * - 401 is reported once to `onUnauthorized` and never starts a resend loop
@@ -31,7 +31,6 @@ import {
   decodeFeedbackRow,
   decodeGDriveStatus,
   decodeMegaS4Status,
-  decodeTunnelStatus,
   decodeHealthData,
   decodeJobLogRow,
   decodeJobRow,
@@ -49,7 +48,6 @@ import {
   decodeServiceRow,
   decodeShareList,
   decodeTranscriptionRetrySettings,
-  decodeUpdateStatus,
   decodeUsageGroup,
   decodeUsageRow,
   decodeUserRow,
@@ -70,7 +68,6 @@ import {
   type AdminGDriveStatus,
   type AdminHealthData,
   type AdminMegaS4Status,
-  type AdminTunnelStatus,
   type AdminJobLogRow,
   type AdminJobRow,
   type AdminKeyRow,
@@ -89,7 +86,6 @@ import {
   type AdminSessionInfo,
   type AdminShareRow,
   type AdminTranscriptionRetrySettings,
-  type AdminUpdateStatus,
   type AdminUsageGroup,
   type AdminUsageRow,
   type AdminUserRow,
@@ -164,11 +160,6 @@ export interface AdminModelsQuery {
   key_id: string;
   /** Temporary key: rides along with this read only (M03 — never stored). */
   secret?: string;
-}
-
-export interface AdminUpdateInstallBody {
-  confirm: "UPDATE";
-  expected_image_id: string;
 }
 
 export interface AdminApi {
@@ -261,16 +252,6 @@ export interface AdminApi {
   migrateMegaS4(): Promise<AdminActionResult>;
   saveResticSchedule(body: ResticSchedule): Promise<AdminActionResult>;
   runResticBackup(): Promise<AdminActionResult>;
-  /** GET /api/admin/tunnel — 只讀狀態（狀態輪詢用，不經 section 載入路徑）。 */
-  getTunnel(signal?: AbortSignal): Promise<AdminTunnelStatus>;
-  /** PUT /api/admin/tunnel — token 留空表示不變更；儲存立即生效、不需重啟。 */
-  saveTunnel(body: Record<string, unknown>): Promise<AdminActionResult>;
-
-  /** POST /api/admin/updates/check (admin-updates.ts:177). */
-  checkUpdates(): Promise<AdminUpdateStatus>;
-  /** POST /api/admin/updates/install (admin-updates.ts:170-177). */
-  installUpdate(body: AdminUpdateInstallBody, signal?: AbortSignal): Promise<AdminUpdateStatus>;
-
   /** POST/PUT/DELETE /api/admin/pricing[/{id}] (admin-operations.ts:939/398). */
   savePricing(price: AdminPricingRow | null, body: Record<string, unknown>): Promise<AdminActionResult>;
   deletePricing(priceId: string): Promise<AdminActionResult>;
@@ -312,7 +293,6 @@ export type AdminSectionResult =
   | { kind: "quality"; data: AdminQualityData }
   | { kind: "budgets"; data: AdminBudgetsData }
   | { kind: "health"; data: AdminHealthData }
-  | { kind: "updates"; data: AdminUpdateStatus }
   | { kind: "retention"; data: AdminRetentionData }
   | { kind: "login-rate-limit"; data: AdminLoginRateLimitData }
   | { kind: "api-rate-limits"; data: AdminApiRateLimitsData }
@@ -320,7 +300,6 @@ export type AdminSectionResult =
   | { kind: "reading-tts"; data: AdminReadingTTSData }
   | { kind: "google-drive"; data: AdminGDriveStatus }
   | { kind: "mega-s4"; data: AdminMegaS4Status }
-  | { kind: "cloudflare-tunnel"; data: AdminTunnelStatus }
   | { kind: "roles"; data: null }
   | { kind: "ask-prompts"; data: PromptOverview };
 
@@ -407,8 +386,6 @@ export function createAdminApi(options: AdminApiOptions): AdminApi {
         return { kind: "budgets", data: await read("/api/admin/budgets", decodeBudgetsData, signal) };
       case "health":
         return { kind: "health", data: await read("/api/admin/health", decodeHealthData, signal) };
-      case "updates":
-        return { kind: "updates", data: await read("/api/admin/updates", decodeUpdateStatus, signal) };
       case "retention":
         return { kind: "retention", data: await read("/api/admin/retention", decodeRetentionData, signal) };
       case "login-rate-limit":
@@ -424,8 +401,6 @@ export function createAdminApi(options: AdminApiOptions): AdminApi {
         return { kind: "google-drive", data: await read("/api/admin/gdrive", decodeGDriveStatus, signal) };
       case "mega-s4":
         return { kind: "mega-s4", data: await read("/api/admin/megas4", decodeMegaS4Status, signal) };
-      case "cloudflare-tunnel":
-        return { kind: "cloudflare-tunnel", data: await read("/api/admin/tunnel", decodeTunnelStatus, signal) };
     }
   }
 
@@ -559,12 +534,6 @@ export function createAdminApi(options: AdminApiOptions): AdminApi {
     backupMegaS4: () => mutate("/api/admin/megas4/backup", "POST", {}),
     migrateMegaS4: () => mutate("/api/admin/megas4/migrate", "POST", {}),
 
-    getTunnel: (signal) => read("/api/admin/tunnel", decodeTunnelStatus, signal),
-    saveTunnel: (body) => mutate("/api/admin/tunnel", "PUT", body),
-
-    checkUpdates: () => client.mutate("/api/admin/updates/check", { method: "POST", body: {} }, decodeUpdateStatus).then(requireUpdateStatus),
-    installUpdate: (body, signal) =>
-      client.mutate("/api/admin/updates/install", { method: "POST", body, signal }, decodeUpdateStatus).then(requireUpdateStatus),
     savePricing: (price, body) =>
       price
         ? mutate(`/api/admin/pricing/${encodeURIComponent(price.id)}`, "PUT", body)
@@ -581,12 +550,6 @@ export function createAdminApi(options: AdminApiOptions): AdminApi {
     saveWebSearch: (body) => mutate("/api/admin/web-search", "PUT", body),
     saveReadingTTS: (body) => mutate("/api/admin/reading-tts", "PUT", body),
   };
-}
-
-function requireUpdateStatus(value: unknown): AdminUpdateStatus {
-  const decoded = decodeUpdateStatus(value);
-  if (decoded === null) throw new Error("伺服器回傳的資料格式不正確，請重新整理後重試。");
-  return decoded;
 }
 
 /** GET /api/session for the admin gate (admin.ts:3434). */

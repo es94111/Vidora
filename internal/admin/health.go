@@ -2,14 +2,12 @@ package admin
 
 import (
 	"context"
-	"os"
 	"os/exec"
-	"path/filepath"
 	"syscall"
+	"time"
 
 	"github.com/es94111/vidora/internal/access"
 	"github.com/es94111/vidora/internal/ai"
-	"github.com/es94111/vidora/internal/db"
 	"github.com/es94111/vidora/internal/store"
 )
 
@@ -22,16 +20,6 @@ type HealthOptions struct {
 	DatabaseBytes func() (int64, error)
 }
 
-func (s *Service) dbPath() string {
-	if path := s.env("VIDORA_DATABASE_PATH"); path != "" {
-		return path
-	}
-	if directory := s.env("VIDORA_DATA_DIR"); directory != "" {
-		return filepath.Join(directory, "vidora.sqlite3")
-	}
-	return ""
-}
-
 func (s *Service) dataDir() string {
 	if directory := s.env("VIDORA_DATA_DIR"); directory != "" {
 		return directory
@@ -39,12 +27,8 @@ func (s *Service) dataDir() string {
 	return "."
 }
 
-// Health reports operator-facing readiness without touching the network.
+// Health checks the application database and local resources without calling AI services.
 func (s *Service) Health(ctx context.Context, options HealthOptions) (map[string]any, error) {
-	check := options.DatabaseCheck
-	if check == nil {
-		check = func(ctx context.Context) error { return db.Verify(ctx, s.Store.DB()) }
-	}
 	lookPath := options.LookPath
 	if lookPath == nil {
 		lookPath = exec.LookPath
@@ -54,11 +38,8 @@ func (s *Service) Health(ctx context.Context, options HealthOptions) (map[string
 		diskUsage = diskSpace
 	}
 	checks := []map[string]any{}
-	databaseOK := check(ctx) == nil
-	checks = append(checks, map[string]any{
-		"name": "SQLite", "status": status(databaseOK, "error"),
-		"detail": "SQLCipher 整體加密、快速完整性與頁面認證檢查",
-	})
+	databaseCheck, databaseBytes := s.databaseHealth(ctx, options)
+	checks = append(checks, databaseCheck)
 	total, free, diskErr := diskUsage(s.dataDir())
 	checks = append(checks, map[string]any{
 		"name": "儲存空間", "status": ternary(free > 1024*1024*1024, "ok", "warning"),
@@ -117,14 +98,6 @@ func (s *Service) Health(ctx context.Context, options HealthOptions) (map[string
 			overall = "warning"
 		}
 	}
-	databaseBytes := int64(0)
-	if options.DatabaseBytes != nil {
-		databaseBytes, _ = options.DatabaseBytes()
-	} else if path := s.dbPath(); path != "" {
-		if info, err := os.Stat(path); err == nil {
-			databaseBytes = info.Size()
-		}
-	}
 	if diskErr != nil {
 		total, free = 0, 0
 	}
@@ -135,6 +108,37 @@ func (s *Service) Health(ctx context.Context, options HealthOptions) (map[string
 		},
 		"checked_at": store.FormatTimestamp(s.Now()),
 	}, nil
+}
+
+func (s *Service) databaseHealth(ctx context.Context, options HealthOptions) (map[string]any, any) {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+
+	handle := s.Store.DB()
+	check := options.DatabaseCheck
+	if check == nil {
+		check = handle.PingContext
+	}
+	ok := check(ctx) == nil
+	detail := "目前 PostgreSQL 資料庫連線正常。"
+	if !ok {
+		detail = "無法連線至目前的 PostgreSQL 資料庫。"
+	}
+
+	var size any
+	if ok {
+		var bytes int64
+		var err error
+		if options.DatabaseBytes != nil {
+			bytes, err = options.DatabaseBytes()
+		} else {
+			err = handle.QueryRowContext(ctx, "SELECT pg_database_size(current_database())").Scan(&bytes)
+		}
+		if err == nil {
+			size = bytes
+		}
+	}
+	return map[string]any{"name": "PostgreSQL", "status": status(ok, "error"), "detail": detail}, size
 }
 
 func (s *Service) providerReady(ctx context.Context, kind string) bool {

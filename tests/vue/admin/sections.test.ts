@@ -19,7 +19,7 @@ import type { AdminSessionInfo } from "@/features/admin/types";
 const CAPS_ALL = [
   "users.read", "users.write", "services.read", "services.write", "keys.read", "keys.write",
   "usage.read", "activity.read", "errors.read", "errors.write", "audit.read", "jobs.read",
-  "jobs.write", "health.read", "updates.read", "updates.write", "settings.read", "settings.write",
+  "jobs.write", "health.read", "settings.read", "settings.write",
   "pricing.read", "pricing.write", "budgets.read", "budgets.write", "alerts.read", "alerts.ack",
   "backups.read", "backups.write", "exports.read", "overview.read", "roles.read", "costs.read", "quality.read",
   "feedback.read",

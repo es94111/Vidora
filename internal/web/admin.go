@@ -191,8 +191,6 @@ func (s *Server) adminAPI(w http.ResponseWriter, r *http.Request) {
 		status, result, err = s.adminGDrive(r, r.Method, suffix)
 	case suffix == "megas4" || strings.HasPrefix(suffix, "megas4/"):
 		status, result, err = s.adminMegaS4(r, r.Method, suffix)
-	case suffix == "tunnel" || strings.HasPrefix(suffix, "tunnel/"):
-		status, result, err = s.adminTunnel(r, r.Method, suffix)
 	case r.Method == http.MethodGet:
 		status, result, err = s.dispatchAdmin(r, r.Method, suffix, query, nil, actor)
 	case r.Method == http.MethodPost && suffix == "backups/upload":
@@ -415,8 +413,6 @@ func (s *Server) adminGet(r *http.Request, suffix string, query map[string]strin
 		return http.StatusOK, result, err
 	case "transcription-retries":
 		return adminResult(service.TranscriptionRetrySettings(ctx))
-	case "updates":
-		return http.StatusOK, service.UpdatesStatus(ctx), nil
 	case "activity":
 		if s.activity == nil {
 			return 0, nil, admin.New(http.StatusServiceUnavailable, adminNotReadyMessage)
@@ -611,13 +607,6 @@ func recordMap(value any) (map[string]any, error) {
 func (s *Server) adminWrite(ctx context.Context, method, suffix string,
 	payload map[string]any, actor string) (int, any, error) {
 	service := s.admin
-	if method == http.MethodPost && (suffix == "updates/check" || suffix == "updates/install") {
-		result, err := service.RequestUpdateOperation(ctx, actor, strings.TrimPrefix(suffix, "updates/"), payload)
-		if err != nil {
-			return 0, nil, err
-		}
-		return http.StatusAccepted, result, nil
-	}
 	switch {
 	case method == http.MethodPost && suffix == "users":
 		result, err := service.SaveUser(ctx, actor, payload, nil)

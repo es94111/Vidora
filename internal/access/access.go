@@ -37,7 +37,7 @@ var operatorOnly = []string{"users.write", "jobs.write", "errors.write", "alerts
 var adminOnly = []string{
 	"exports.read", "feedback.read", "services.write", "keys.read", "keys.write", "settings.read",
 	"settings.write", "backups.read", "backups.write", "pricing.read", "pricing.write",
-	"budgets.read", "budgets.write", "updates.read", "updates.write",
+	"budgets.read", "budgets.write",
 }
 
 var roleCapabilities = buildRoleCapabilities()
@@ -157,7 +157,7 @@ var readSuffixes = setOf([]string{
 var settingsSuffixes = setOf([]string{
 	"retention", "alerts/settings", "backups/settings", "login-rate-limit",
 	"api-rate-limits", "transcription-retries", "web-search", "reading-tts",
-	"gdrive", "gdrive/callback", "megas4", "tunnel",
+	"gdrive", "gdrive/callback", "megas4",
 })
 
 var askPromptRoundPattern = regexp.MustCompile(`^ask-prompts/rounds/([0-9a-f-]+)$`)
@@ -185,9 +185,6 @@ func EndpointCapability(method, suffix string) string {
 		}
 		if suffix == "ask-prompts" || askPromptRoundPattern.MatchString(suffix) {
 			return "settings.read"
-		}
-		if suffix == "updates" {
-			return "updates.read"
 		}
 		if readSuffixes[suffix] {
 			return suffix + ".read"
@@ -228,9 +225,6 @@ func EndpointCapability(method, suffix string) string {
 		}
 		if shareRevokePattern.MatchString(suffix) {
 			return "users.write"
-		}
-		if suffix == "updates/check" || suffix == "updates/install" {
-			return "updates.write"
 		}
 		switch suffix {
 		case "users", "services", "keys", "backups", "pricing":

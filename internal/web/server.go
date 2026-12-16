@@ -50,7 +50,6 @@ import (
 	"github.com/es94111/vidora/internal/share"
 	"github.com/es94111/vidora/internal/store"
 	"github.com/es94111/vidora/internal/transport"
-	"github.com/es94111/vidora/internal/tunnel"
 	"github.com/es94111/vidora/internal/usage"
 	"github.com/es94111/vidora/internal/version"
 )
@@ -140,11 +139,6 @@ type Options struct {
 	// MegaS4 backs the MEGA S4 storage settings and its admin routes. Nil
 	// disables them, which only a deployment without a database reaches.
 	MegaS4 *megas4.Service
-	// Tunnel backs the Cloudflare Tunnel settings and its admin routes.
-	// Nil disables them, which only a deployment without a database
-	// reaches. The supervisor itself is wired in main.go, not here: the
-	// web layer only reads and edits the settings the supervisor acts on.
-	Tunnel *tunnel.Service
 	// AIAvailable, VisionAvailable and TranscriptionAvailable describe the
 	// configured providers; /api/config publishes them.
 	AIAvailable            bool
@@ -208,7 +202,6 @@ type Server struct {
 	geoip                  *geoip.Locator
 	gdrive                 *gdrive.Service
 	megas4                 *megas4.Service
-	tunnel                 *tunnel.Service
 	usage                  *usage.Service
 	push                   *push.Notifier
 	pushPending            sync.WaitGroup
@@ -312,7 +305,6 @@ func New(options Options) (*Server, error) {
 		geoip:                  options.GeoIP,
 		gdrive:                 options.GDrive,
 		megas4:                 options.MegaS4,
-		tunnel:                 options.Tunnel,
 		usage:                  options.Usage,
 		push:                   options.Push,
 		uploads:                options.Uploads,

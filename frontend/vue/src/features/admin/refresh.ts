@@ -50,7 +50,6 @@ export interface AutoRefreshBlockState {
   /** A section load is already in flight. */
   loadInFlight: boolean;
   /** An update poll loop or running backup already reloads on its own. */
-  updatePolling: boolean;
   backupRunning: boolean;
   /** Inline form/filter fields whose current values differ from the last render. */
   inlineFormsDirty: boolean;
@@ -68,7 +67,7 @@ export function isAutoRefreshBlocked(state: AutoRefreshBlockState): boolean {
   // A load is already in flight; the next tick after it settles will refresh.
   if (state.loadInFlight) return true;
   // Busy updates and running backups already poll on their own and survive restarts.
-  if (state.updatePolling || state.backupRunning) return true;
+  if (state.backupRunning) return true;
   if (state.inlineFormsDirty) return true;
   return state.focusInFormControl;
 }
