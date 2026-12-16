@@ -471,6 +471,11 @@ func (s *Server) apiVideoItem(w http.ResponseWriter, r *http.Request, videoID st
 		payload[key] = value
 	}
 	payload["segments"] = segments
+	// Keep editor ids and revisions intact. Only damaged tracks need an
+	// alternate presentation, and it never becomes input to a write.
+	if rows, translations, changed := captions.ReadableTimeline(segments, cues); changed {
+		payload["caption_timeline"] = map[string]any{"segments": rows, "translation_cues": captions.WithGroupedSourceText(rows, translations)}
+	}
 	if len(cues) > 0 {
 		payload["translation_cues"] = captions.WithGroupedSourceText(segments, cues)
 	}

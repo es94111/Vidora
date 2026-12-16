@@ -299,6 +299,7 @@ const wholeCueContextRules = "before 和 after 只用來理解語境、語氣和
 	"用中文順暢的語序表達重點，省略英語冗長的開場句型。" +
 	"用台灣人說話時會用的短句和詞彙，如筆電、螢幕、軟體。原文沒指定的數量、單位或品項不得補寫。" +
 	"保留比較、程度、頻率和主觀語氣，即使整句因此較長也交給字幕排版處理。避免把前後的意思提前帶入或翻兩次。" +
+	"原文為中文時，完整保留原意，將簡體字轉為台灣繁體，按語意斷句，勿逐字拆開或自行換行。" +
 	"有 before 或 after 的項目只回傳完整 text。\n"
 
 // translatePromptContext is the glossary、context and payload tail both

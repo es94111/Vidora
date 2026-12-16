@@ -397,6 +397,30 @@ func roundHalfEven(value float64) float64 {
 	return math.RoundToEven(value)
 }
 
+// When a Chinese run has no punctuation or spaces, prefer a clause
+// introducer to an arbitrary character cut. Keep a Latin term intact.
+func chineseCut(layout *textLayout, start, limit, end, minWidth int) int {
+	if !strings.ContainsFunc(layout.slice(start, limit), func(r rune) bool { return unicode.Is(unicode.Han, r) }) {
+		return limit
+	}
+	for i := layout.index(limit); i > layout.index(start); i-- {
+		at := layout.bounds[i]
+		if layout.width(start, at) < minWidth {
+			break
+		}
+		rest := layout.slice(at, min(end, at+3))
+		for _, word := range []string{"我們", "我们", "因為", "因为", "所以", "如果", "但是", "然後", "然后", "可以", "就是", "這個", "这个", "如何", "長時間", "长时间", "或者", "接下來", "接下来"} {
+			if strings.HasPrefix(rest, word) {
+				return at
+			}
+		}
+	}
+	for limit > start+1 && layout.runes[limit] < 128 && layout.runes[limit-1] < 128 && wordChar(layout.runes[limit]) && wordChar(layout.runes[limit-1]) {
+		limit--
+	}
+	return limit
+}
+
 func splitSpan(layout *textLayout, span [2]int, limit int) [][2]int {
 	start, end := span[0], span[1]
 	if limit <= 0 || layout.width(start, end) <= limit {
@@ -430,6 +454,8 @@ func splitSpan(layout *textLayout, span [2]int, limit int) [][2]int {
 		cut := maxOffset
 		if bestOffset >= 0 {
 			cut = bestOffset
+		} else if preferred := chineseCut(layout, start, maxOffset, end, minWidth); layout.width(start, preferred) >= minWidth {
+			cut = preferred
 		}
 		if layout.width(cut, end) < minWidth && layout.width(start, end) <= int(float64(limit)*1.35) {
 			cut = end
@@ -485,7 +511,8 @@ func proportionalTimes(layout *textLayout, spans [][2]int, startMS, endMS int) [
 			boundary = endMS
 		} else {
 			boundary = startMS + int(roundHalfEven(float64(endMS-startMS)*float64(cumulative)/float64(total)))
-			boundary = maxInt(previous+1, minInt(boundary, endMS-(count-index-1)))
+			minimum := min(MinPieceMS, max(1, (endMS-startMS)/count))
+			boundary = maxInt(previous+minimum, minInt(boundary, endMS-minimum*(count-index-1)))
 		}
 		times = append(times, [2]int{previous, boundary})
 		previous = boundary
@@ -634,73 +661,30 @@ func pieceTimes(layout *textLayout, spans [][2]int, groups [][]wordTiming,
 	if count <= 1 {
 		return [][2]int{{startMS, endMS}}
 	}
-	fallback := proportionalTimes(layout, spans, startMS, endMS)
-	anyWords := false
-	for _, group := range groups {
-		if len(group) > 0 {
-			anyWords = true
-			break
-		}
-	}
-	if !anyWords {
-		return fallback
-	}
-	boundaries := make([]int, 1, count+1)
-	boundaries[0] = startMS
-	for index := 1; index < count; index++ {
-		found := false
-		candidate := 0
-		for later := index; later < count; later++ {
-			if len(groups[later]) == 0 {
-				continue
-			}
-			candidate = groups[later][0].StartMS
-			for _, word := range groups[later][1:] {
-				if word.StartMS < candidate {
-					candidate = word.StartMS
-				}
-			}
-			found = true
-			break
-		}
-		if !found {
-			for earlier := index - 1; earlier >= 0; earlier-- {
-				if len(groups[earlier]) == 0 {
-					continue
-				}
-				candidate = groups[earlier][0].EndMS
-				for _, word := range groups[earlier][1:] {
-					if word.EndMS > candidate {
-						candidate = word.EndMS
-					}
-				}
-				found = true
-				break
-			}
-		}
-		if !found {
-			return fallback
-		}
-		candidate = maxInt(candidate, boundaries[len(boundaries)-1]+1)
-		candidate = minInt(candidate, endMS-(count-index))
-		if candidate <= boundaries[len(boundaries)-1] {
-			return fallback
-		}
-		boundaries = append(boundaries, candidate)
-	}
-	boundaries = append(boundaries, endMS)
-	for index := 1; index < len(boundaries); index++ {
-		if boundaries[index] <= boundaries[index-1] {
-			return fallback
-		}
-	}
+	// Only a real boundary can anchor a cut. Reusing the next (or last)
+	// word for every unaligned sentence used to leave them just 1 ms each.
+	// Interpolate within each gap, preserving the surrounding timed speech.
 	times := make([][2]int, 0, count)
-	for index := 0; index+1 < len(boundaries); index++ {
-		times = append(times, [2]int{boundaries[index], boundaries[index+1]})
+	first, from := 0, startMS
+	for index := 1; index < count; index++ {
+		var at int
+		switch {
+		case len(groups[index]) > 0:
+			at = groups[index][0].StartMS
+		case len(groups[index-1]) > 0:
+			for _, word := range groups[index-1] {
+				at = max(at, word.EndMS)
+			}
+		default:
+			continue
+		}
+		if at-from < (index-first)*MinPieceMS || endMS-at < (count-index)*MinPieceMS {
+			continue
+		}
+		times = append(times, proportionalTimes(layout, spans[first:index], from, at)...)
+		first, from = index, at
 	}
-	times[0] = [2]int{startMS, times[0][1]}
-	times[len(times)-1] = [2]int{times[len(times)-1][0], endMS}
-	return times
+	return append(times, proportionalTimes(layout, spans[first:], from, endMS)...)
 }
 
 func segment(layout *textLayout, words []wordTiming, startMS, endMS int,
@@ -922,7 +906,15 @@ func SplitCue(cue map[string]any, maxSeconds float64, maxWidth int) ([]map[strin
 		piece["end_ms"] = sourceTimes[index][1]
 		piece["source_text"] = sourceTexts[index]
 		piece["translated_text"] = translationTexts[index]
-		piece["word_timings"] = wordsToAny(wordGroups[index])
+		// An ignored time anchor must not leak words outside the new cue.
+		words := wordGroups[index]
+		for _, word := range words {
+			if word.StartMS < sourceTimes[index][0] || word.EndMS > sourceTimes[index][1] {
+				words = nil
+				break
+			}
+		}
+		piece["word_timings"] = wordsToAny(words)
 		if index > 0 {
 			piece["id"] = nil
 		}

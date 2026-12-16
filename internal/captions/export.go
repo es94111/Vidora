@@ -48,6 +48,7 @@ func FormatTimestamp(ms int64, srt bool) string {
 // ExportTrack prepares stored captions for export using the video's caption budget.
 // In an original-only track, the source text alone determines the cue boundaries.
 func ExportTrack(segments []map[string]any, format, language string, translationCues []map[string]any, style map[string]any) string {
+	segments, translationCues, _ = ReadableTimeline(segments, translationCues)
 	if language == "original" {
 		source := make([]map[string]any, len(segments))
 		for i, segment := range segments {

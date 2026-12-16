@@ -184,8 +184,13 @@ export const useCaptionsStore = defineStore("captions", () => {
   const missingTranslationCount: ComputedRef<number> = computed(() => missingTranslations.value.length);
 
   /** Wire-shaped views for the classic engine (rebuilt only on replacement). */
-  const engineSegments: ComputedRef<CaptionsSegment[]> = computed(() => segments.value.map(engineSegment));
-  const engineCues: ComputedRef<CaptionsTranslationCue[]> = computed(() => translationCues.value.map(engineCue));
+  // A projection belongs only to the exact immutable arrays it came with.
+  // Any edit or track replacement immediately invalidates it.
+  const projection = shallowRef<Pick<VideoDetailInfo, "segments" | "translationCues" | "captionTimeline"> | null>(null);
+  const timeline = computed(() => projection.value?.segments === segments.value
+    && projection.value.translationCues === translationCues.value ? projection.value.captionTimeline : undefined);
+  const engineSegments = computed(() => (timeline.value?.segments ?? segments.value).map(engineSegment));
+  const engineCues = computed(() => (timeline.value?.translationCues ?? translationCues.value).map(engineCue));
 
   /* ── style schema (X19: server-owned) ──────────────────────────────── */
   const styleSchemaSource: Ref<CaptionsStyleSchemaSource | null> = ref(null);
@@ -679,7 +684,7 @@ export const useCaptionsStore = defineStore("captions", () => {
     const forVideoId = videoId.value;
     if (!forVideoId) return;
     const budget = splitBudget();
-    if (autoSplitPreference(localStore(), forVideoId, budget)) return;
+    if (timeline.value || autoSplitPreference(localStore(), forVideoId, budget)) return;
     if (!hasLongSubtitleCue(segments.value, budget)) return;
     const token = generation;
     try {
@@ -775,6 +780,9 @@ export const useCaptionsStore = defineStore("captions", () => {
     if (!isCurrent(token, forVideoId)) return;
     segments.value = detail.segments ?? [];
     translationCues.value = detail.translationCues ?? [];
+    projection.value = detail.captionTimeline ? {
+      segments: detail.segments, translationCues: detail.translationCues, captionTimeline: detail.captionTimeline,
+    } : null;
     settings.value = detail.settings ?? emptySettings();
     baseRevision.value = detail.currentSubtitleRevision ?? 0;
     language.value = detail.language ?? null;
@@ -914,6 +922,7 @@ export const useCaptionsStore = defineStore("captions", () => {
       videoId.value = "";
       segments.value = [];
       translationCues.value = [];
+      projection.value = null;
       settings.value = emptySettings();
       baseRevision.value = 0;
       durationMs.value = 0;
@@ -924,6 +933,9 @@ export const useCaptionsStore = defineStore("captions", () => {
     videoId.value = detail.id;
     segments.value = detail.segments ?? [];
     translationCues.value = detail.translationCues ?? [];
+    projection.value = detail.captionTimeline ? {
+      segments: detail.segments, translationCues: detail.translationCues, captionTimeline: detail.captionTimeline,
+    } : null;
     settings.value = detail.settings ?? emptySettings();
     baseRevision.value = detail.currentSubtitleRevision ?? 0;
     durationMs.value = detail.durationMs ?? 0;

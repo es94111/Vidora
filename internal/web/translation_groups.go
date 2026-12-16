@@ -67,6 +67,29 @@ func englishTranslationSource(language, text string) bool {
 	return latin
 }
 
+// Chinese STT often timestamps individual characters. Ask for a complete
+// translation, using the same bounded phrase and context path as English.
+func chineseTranslationSource(language, text string) bool {
+	if text == "" {
+		return false
+	}
+	switch language {
+	case "zh", "cmn", "yue", "chinese", "mandarin":
+		return true
+	case "":
+		han := false
+		for _, r := range text {
+			if unicode.Is(unicode.Han, r) {
+				han = true
+			} else if unicode.IsLetter(r) && !unicode.Is(unicode.Latin, r) {
+				return false
+			}
+		}
+		return han
+	}
+	return false
+}
+
 func subtitleTranslationUnits(segments []map[string]any, language string, missing map[int64]bool) []translationUnit {
 	units := make([]translationUnit, 0, len(segments))
 	for first := 0; first < len(segments); {
@@ -75,7 +98,8 @@ func subtitleTranslationUnits(segments []map[string]any, language string, missin
 		source := strings.TrimSpace(textValue(segment["source_text"]))
 		end := first + 1
 		input := segment
-		if englishTranslationSource(language, source) {
+		chinese := chineseTranslationSource(language, source)
+		if chinese || englishTranslationSource(language, source) {
 			parts := []string{source}
 			startMS := numberOf(segment["start_ms"])
 			last := segment
@@ -83,7 +107,8 @@ func subtitleTranslationUnits(segments []map[string]any, language string, missin
 				next := segments[end]
 				nextSource := strings.TrimSpace(textValue(next["source_text"]))
 				if target != (missing == nil || missing[numberOf(next["id"])]) ||
-					!englishTranslationSource(language, nextSource) ||
+					(chinese && (!chineseTranslationSource(language, nextSource) || strings.HasSuffix(parts[len(parts)-1], "，"))) ||
+					(!chinese && !englishTranslationSource(language, nextSource)) ||
 					!canJoinTranslationSource(last, next, startMS, parts[len(parts)-1]) {
 					break
 				}

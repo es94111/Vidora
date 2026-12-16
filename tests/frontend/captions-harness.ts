@@ -848,6 +848,11 @@ await check("the default budget pages one even line at a time", () => {
   view.engine.apply();
   // 16 Chinese characters per line, one line per page, evened out (10 + 9).
   assert.deepEqual(plain(view.engine.pages(chinese, view.translation)), ["這是一段需要留在實際", "影片畫面內的長字幕"]);
+  // The midpoint would split 使用 after 使. Keep the Chinese word intact.
+  const phrase = "老師今天解釋如何使用人工智慧改善教學";
+  const pages = plain(view.engine.pages(phrase, view.translation));
+  assert.equal(pages.join(""), phrase);
+  assert.ok(pages.some((page) => page.includes("使用")), pages.join("|"));
   // 42 English characters per line, broken between words.
   const sourcePages = plain(view.engine.pages(english, view.source));
   assert.equal(sourcePages.join(" "), english);

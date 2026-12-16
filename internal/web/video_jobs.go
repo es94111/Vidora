@@ -759,6 +759,7 @@ func (s *Server) apiVideoCaptions(w http.ResponseWriter, r *http.Request, videoI
 	var body []byte
 	var contentType string
 	if format == "json" {
+		segments, cues, _ = captions.ReadableTimeline(segments, cues)
 		segments, cues = captions.SentenceSplit(segments, cues, captions.BudgetFromSettings(settings))
 		body, err = json.MarshalIndent(map[string]any{
 			"schema_version": 2, "segments": segments, "translation_cues": cues,
@@ -835,6 +836,8 @@ func (s *Server) apiVideoBundle(w http.ResponseWriter, r *http.Request, videoID 
 	// including transcript.json, so a re-import cannot resurrect paragraph
 	// cues even for subtitles stored before segmentation existed.
 	settings := settingsOf(video)
+	readingSources := segments
+	segments, cues, _ = captions.ReadableTimeline(segments, cues)
 	splitSegments, splitCues := captions.SentenceSplit(segments, cues, captions.BudgetFromSettings(settings))
 	buffer := &bytes.Buffer{}
 	archive := zip.NewWriter(buffer)
@@ -886,7 +889,7 @@ func (s *Server) apiVideoBundle(w http.ResponseWriter, r *http.Request, videoID 
 			fail(err)
 			return
 		}
-		documents, err := s.readingDocuments(r, videoID, &owner, splitSegments)
+		documents, err := s.readingDocuments(r, videoID, &owner, readingSources)
 		if err != nil {
 			fail(err)
 			return

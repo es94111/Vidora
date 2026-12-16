@@ -264,3 +264,23 @@ func TestGroupedTranslationResumesAfterSourceCursor(t *testing.T) {
 		t.Fatalf("completed translation changed: %q", got)
 	}
 }
+
+func TestChineseWholePhraseTranslation(t *testing.T) {
+	rows := []map[string]any{
+		englishSource(1, 0, 2200, "這個任務需要長"),
+		englishSource(2, 2200, 4000, "時間執行。"),
+		englishSource(3, 4000, 5000, "下一句"),
+		englishSource(4, 5000, 5800, "另外一人"),
+	}
+	rows[0]["word_timings"] = []any{map[string]any{"text": "這"}}
+	rows[3]["speaker"] = "B"
+	for _, lang := range []string{"zh", "", "cmn"} {
+		units := subtitleTranslationUnits(rows, lang, nil)
+		if len(units) != 3 || units[0].input["source_text"] != "這個任務需要長時間執行。" || units[0].input["word_timings"] != nil || units[0].input[ai.TranslationContextKey] == nil {
+			t.Fatalf("%q: %+v", lang, units)
+		}
+		if partial := subtitleTranslationUnits(rows, lang, map[int64]bool{2: true}); len(partial) != 1 || len(partial[0].sources) != 1 {
+			t.Fatal("merged an already translated row")
+		}
+	}
+}

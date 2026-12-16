@@ -282,6 +282,8 @@ func (s *Server) readingDocumentsFor(ctx context.Context, videoID string, owner 
 	segments []map[string]any, types []readingType) ([]map[string]any, error) {
 	var assets map[string]any
 	var grouped []map[string]any
+	original := segments
+	segments, _, _ = captions.ReadableTimeline(original, nil)
 	documents := make([]map[string]any, 0, len(types))
 	for _, reading := range types {
 		if language, ok := strings.CutPrefix(reading.Kind, "transcript_"); ok {
@@ -292,10 +294,12 @@ func (s *Server) readingDocumentsFor(ctx context.Context, videoID string, owner 
 					if err != nil {
 						return nil, err
 					}
-					grouped = captions.GroupedTranscript(segments, cues)
+					rows, cues, _ := captions.ReadableTimeline(original, cues)
+					grouped = captions.GroupedTranscript(rows, cues)
 				}
 				rows = grouped
 			}
+			rows = captions.ReadingRows(rows, language == "original")
 			lines := make([]string, 0, len(rows))
 			for _, segment := range rows {
 				source := strings.TrimSpace(textOf(segment["source_text"]))
