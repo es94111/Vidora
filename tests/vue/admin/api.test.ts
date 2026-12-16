@@ -3,7 +3,7 @@ import { createAdminClient } from "@/api/clients/admin";
 import type { Transport, TransportRequest, TransportResult } from "@/api/transport";
 import { createHttpError, isApiError } from "@/api/errors";
 import { createAdminApi, USAGE_NO_VIDEO } from "@/features/admin/api";
-import { decodeActionResult, decodeBudgetsData, decodeUserRow } from "@/features/admin/types";
+import { decodeActionResult, decodeBudgetsData, decodeHealthData, decodeUserRow } from "@/features/admin/types";
 
 // 行為等價：舊 admin.ts / admin-operations.ts 的端點、
 // 參數與 body 逐項對照（M02/M03/M04/M06/M08/M10）。
@@ -44,6 +44,13 @@ describe("admin response decoders", () => {
       perOwnerUsd: {},
       warnPercent: "12.5",
     });
+  });
+
+  it("renders an unavailable database size separately from a measured zero", () => {
+    const response = { checks: [], storage: { database_bytes: 0 } };
+    expect(decodeHealthData(response)?.storage.databaseBytes).toBe(0);
+    const unavailable = { ...response, storage: { ...response.storage, database_size_available: false } };
+    expect(decodeHealthData(unavailable)?.storage.databaseBytes).toBeNull();
   });
 
   it("decodes both backup deletion flags and retention deletion counts", () => {

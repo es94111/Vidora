@@ -16,6 +16,10 @@
 > **凍結輸出**，請勿手改，以保存遷移基準；生成器與 `--check` 已在 PR-13 移除。段落外的
 > 說明文字由人工維護。路由變動的實際守門見 §6。
 
+> 現行契約差異（v1.123.0）：內建 Docker 更新與 Cloudflare Tunnel 已移除。
+> `/api/admin` 和 `/api/v1/admin` 下的 `updates`、`updates/check`、`updates/install`、
+> `tunnel` 已退役。下方生成內容保留為 Python 遷移時點的紀錄。
+
 ## 1. 為什麼需要這份文件
 
 Vidora 沒有路由表。每個 `do_*` 方法都是一條**依序求值**的 `if` 條件鏈，所以：

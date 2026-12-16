@@ -310,6 +310,21 @@ func TestAPIV1AdminParity(t *testing.T) {
 		t.Fatalf("admin request audit rows = %d", audited)
 	}
 
+	for _, route := range []struct{ method, suffix string }{
+		{http.MethodGet, "tunnel"},
+		{http.MethodPut, "tunnel"},
+		{http.MethodGet, "updates"},
+		{http.MethodPost, "updates/check"},
+		{http.MethodPost, "updates/install"},
+	} {
+		if got := adminRequest(t, server, route.method, "/api/admin/"+route.suffix, staff, "application/json", nil); got.Code != http.StatusNotFound {
+			t.Errorf("admin %s %s: status = %d, want 404", route.method, route.suffix, got.Code)
+		}
+		if got := apiCall(t, server, route.method, "/api/v1/admin/"+route.suffix, bearer(adminKey), nil, ""); got.Code != http.StatusNotFound {
+			t.Errorf("admin API v1 %s %s: status = %d, want 404", route.method, route.suffix, got.Code)
+		}
+	}
+
 	// A viewer key carries the viewer's console limits, not more.
 	viewer := signedIn(t, manager, adminTestViewer)
 	viewerKey, _ := createPAT(t, server, viewer, `{"name":"viewer","scopes":["vidora.admin"]}`)

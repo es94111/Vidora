@@ -315,10 +315,14 @@ Connection: close
 
 分派流程（`_admin_api`）：速率限制 → 401 → 角色 → capability → 處理器。
 
+自 v1.123.0 起，內建 Docker 更新與 Cloudflare Tunnel 的端點已移除。管理員工作階段的
+`admin_capabilities` 也移除 `updates.read` 與 `updates.write`。健康回應的
+`storage.database_bytes` 仍是整數。若 PostgreSQL 大小無法取得，該欄為 0，
+`storage.database_size_available` 為 `false`。
+
 | 方法 | 路徑樣式 | Capability | 回應／錯誤 |
 | --- | --- | --- | --- |
 | GET | `overview`、`users`、`services`、`usage`、`errors`、`audit`、`jobs`、`health`、`alerts`、`costs`、`quality`、`keys`、`backups`、`pricing`、`budgets` | `<資源>.read` | 200 資源內容 |
-| GET | `updates` | `updates.read` | 200 |
 | GET | `membership/settings` | `users.read` | 200 |
 | GET | `users/<id>/shares` | `users.read` | 200 |
 | GET | `jobs/<id>/logs` | `jobs.read` | 200 |

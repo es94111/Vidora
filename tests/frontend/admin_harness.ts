@@ -1202,9 +1202,19 @@ browserTest: try {
   assert.deepEqual(lastMutation("/api/admin/backups/secrets-manifest").body!, { confirm: "EXPORT" });
   await waitFor('document.querySelector("#wizardExportManifestStatus").textContent.includes("vidora-secrets.json")', "manifest download confirms");
   const downloadedManifest = join(downloads, "vidora-secrets.json");
-  for (let attempt = 0; attempt < 100 && !existsSync(downloadedManifest); attempt++) await sleep(50);
-  assert.ok(existsSync(downloadedManifest), "mock secrets manifest must stay in the temporary download directory");
-  const manifest = JSON.parse(readFileSync(downloadedManifest, "utf8")) as { format?: string };
+  let manifest: { format?: string } | undefined;
+  for (let attempt = 0; attempt < 100; attempt++) {
+    try {
+      manifest = JSON.parse(readFileSync(downloadedManifest, "utf8")) as { format?: string };
+      break;
+    } catch (error) {
+      // Chromium can create the destination before the JSON has been written.
+      const missing = (error as NodeJS.ErrnoException).code === "ENOENT";
+      if (!missing && !(error instanceof SyntaxError)) throw error;
+    }
+    await sleep(50);
+  }
+  assert.ok(manifest, "mock secrets manifest must finish in the temporary download directory");
   assert.equal(manifest.format, "vidora-secrets");
   await clickText("下載 .vdb 備份檔", "#exportWizardDialog");
   await waitFor('document.querySelector("#wizardExportDownloadStatus").textContent.includes("已開始下載 backup-uploaded")', "the selected backup is downloaded");

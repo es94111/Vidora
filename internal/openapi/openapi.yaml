@@ -11982,14 +11982,17 @@ components:
               detail: { type: string }
         storage:
           type: object
-          required: [total_bytes, free_bytes, database_bytes]
+          required: [total_bytes, free_bytes, database_bytes, database_size_available]
           properties:
             total_bytes: { type: integer, minimum: 0 }
             free_bytes: { type: integer, minimum: 0 }
             database_bytes:
-              type: [integer, "null"]
+              type: integer
               minimum: 0
-              description: 目前 PostgreSQL 資料庫大小。無法取得時為 null。
+              description: 目前 PostgreSQL 資料庫大小。無法取得時為 0。
+            database_size_available:
+              type: boolean
+              description: 是否成功取得 PostgreSQL 資料庫大小。
         checked_at: { type: string, format: date-time }
     ApiScope:
       type: string

@@ -139,7 +139,7 @@ Go 伺服器只讀環境變數，不會載入 `.env`；`.env.example` 是給 Doc
 
 ### 明碼資料的停機轉換
 
-這是升級的**必要人工步驟**，啟動程序不會自動轉換。先停止所有 Vidora 服務、背景工作、MCP 與外部寫入者，確認沒有其他程序使用資料庫。保留原始資料庫及相符的 `-wal`／`-shm`；不要在轉換前任意刪除 WAL。隔離所有舊明碼檔案與備份，設定並另存新的 `VIDORA_DATABASE_KEY`，再從載入該環境的終端機執行（目的檔必須不存在）：
+這是處理舊版明碼 SQLite 檔案的離線步驟。轉換完成後，依 [PostgreSQL 搬遷指引](docs/migration/postgresql.md#搬遷現有-sqlite) 搬移資料，或用支援 SQLite 的舊版在隔離環境驗證。新版 Vidora 伺服器使用 PostgreSQL。先停止所有 Vidora 服務、背景工作、MCP 與外部寫入者，確認沒有其他程序使用資料庫。保留原始資料庫及相符的 `-wal`／`-shm`；不要在轉換前任意刪除 WAL。隔離所有舊明碼檔案與備份，設定並另存新的 `VIDORA_DATABASE_KEY`，再從載入該環境的終端機執行（目的檔必須不存在）：
 
 ```sh
 # 實際資料檔名依部署而定；此命令只讀來源，輸出全新的加密檔
@@ -152,7 +152,7 @@ vidora-archive encrypt-storage archive /isolated/old-backup.zip /isolated/conver
 
 轉換會先檢查完整性，保留 schema 版本、FTS、索引、觸發器與已提交的 WAL 資料；輸出在同檔案系統的私有暫存目錄完成加密與驗證後，才以不可覆寫方式發佈。來源保持不變。ZIP 轉換會把封存內的資料庫成員解到 0700 的暫存目錄再以頁面等價方式匯出（不會產生明碼 TAR，也不會把整份備份展開到資料目錄）；資料庫成員上限 512 MiB。超過上限時請從原始資料庫以 `database` 命令轉換，然後建立新的備份。
 
-確認轉換成功後，在服務仍停止時，將舊資料庫及其 WAL／SHM **一起移至受限制的隔離目錄**，再將加密輸出放到原資料庫路徑，保持服務帳號擁有權與 0600 權限；絕不能把舊 WAL／SHM 與新加密資料庫配對。以相同金鑰啟動並驗證影片、搜尋、字幕、使用者與新 .vdb 備份的離線還原。舊的 schema migration SQLite 快照也要逐一使用 `database` 命令轉換。
+確認轉換成功後，在服務仍停止時，將舊資料庫及其 WAL／SHM **一起移至受限制的隔離目錄**，再將加密輸出放到原資料庫路徑，保持服務帳號擁有權與 0600 權限；絕不能把舊 WAL／SHM 與新加密資料庫配對。以相同金鑰在隔離環境驗證 SQLite 資料與 .vdb 備份的離線還原。舊的 schema migration SQLite 快照也要逐一使用 `database` 命令轉換。
 
 **來源資料庫、舊 WAL、原始 ZIP、舊快照仍是明碼**。轉換不會刪除它們以免資料遺失；完成並驗證切換及還原演練後，由操作員依保留政策移除／隔離，包含既有主機備份與同步副本。軟體無法保證安全抹除 SSD、檔案系統歷史區塊、快照或遠端備份；需要主機磁碟加密與相應的媒體處置政策。新加密輸出不會回溯保護歷史明碼。
 
@@ -525,18 +525,18 @@ gh workflow run docker-publish.yml --ref main -f release_tag=v1.33.0
 
 ### 本機建置
 
-要從原始碼在本機建置並執行 Vidora，可透過具名磁碟區保存資料庫與影片。
+要從原始碼在本機建置並執行 Vidora，請準備 PostgreSQL 資料庫，並用具名磁碟區保存影片等本機資料。
 
 ```sh
 docker build -t vidora:latest .
-# .env 必須設定原始資料庫金鑰、PUBLIC_ORIGIN 及精確的 TRUSTED_PROXIES（或 VIDORA_TRUST_CLOUDFLARE_IPS=1）
+# .env 必須設定 VIDORA_DATABASE_URL、VIDORA_PUBLIC_ORIGIN 及精確的 VIDORA_TRUSTED_PROXIES
 # HTTPS 代理需先設定完成；詳見登入驗證與 HTTPS 部署說明
 # 容器路徑需覆寫 .env.example 的本機預設值
 docker run --name vidora --env-file .env -e VIDORA_HOST=0.0.0.0 -e VIDORA_DATA_DIR=/data \
   -p 127.0.0.1:8000:8000 -v vidora-data:/data vidora:latest
 ```
 
-請透過 `VIDORA_PUBLIC_ORIGIN=https://你的主機` 的 HTTPS 代理網址存取，不要改成公開的 `-p 8000:8000`。容器內監聽 `0.0.0.0`，即使主機只發佈至回送位址，仍必須設定 `VIDORA_PUBLIC_ORIGIN` 與精確的 `VIDORA_TRUSTED_PROXIES`（應用程式實際看到的代理 peer IP／CIDR；若 peer 直接是 Cloudflare 邊緣，則改設 `VIDORA_TRUST_CLOUDFLARE_IPS=1`，見「選用：信任 Cloudflare 邊緣網段與 JA4」）；代理保留公開 Host 並覆寫 `X-Forwarded-Proto=https`，沒有不安全 LAN 例外。代理的讀取逾時（如 nginx 的 `proxy_read_timeout`）請設為至少 300 秒：Ask AI 與測試轉錄等單一請求最長等待 300 秒，被代理切斷會在介面顯示 HTTP 502／504。Google OAuth 不要求 Turnstile；未設定 Turnstile 時不啟用，若選擇啟用則需完整 site／secret key，也可用 `VIDORA_TURNSTILE_ENABLED=0` 在公開模式明確停用人機驗證。Docker healthcheck 直接請求容器內的 `http://127.0.0.1:8000/healthz`，不透過代理、也不代表登入／資料庫／AI 已就緒。`--env-file` 會傳入上述設定及資料庫金鑰；`.env` 不可放進資料磁碟區或備份。映像檔內含 FFmpeg、yt-dlp、QuickJS-NG 與靜態連結的 SQLCipher，支援兩種 Linux 架構。
+請透過 `VIDORA_PUBLIC_ORIGIN=https://你的主機` 的 HTTPS 代理網址存取，不要改成公開的 `-p 8000:8000`。容器內監聽 `0.0.0.0`，即使主機只發佈至回送位址，仍必須設定 `VIDORA_PUBLIC_ORIGIN` 與精確的 `VIDORA_TRUSTED_PROXIES`（應用程式實際看到的代理 peer IP／CIDR；若 peer 直接是 Cloudflare 邊緣，則改設 `VIDORA_TRUST_CLOUDFLARE_IPS=1`，見「選用：信任 Cloudflare 邊緣網段與 JA4」）；代理保留公開 Host 並覆寫 `X-Forwarded-Proto=https`，沒有不安全 LAN 例外。代理的讀取逾時（如 nginx 的 `proxy_read_timeout`）請設為至少 300 秒：Ask AI 與測試轉錄等單一請求最長等待 300 秒，被代理切斷會在介面顯示 HTTP 502／504。Google OAuth 不要求 Turnstile；未設定 Turnstile 時不啟用，若選擇啟用則需完整 site／secret key，也可用 `VIDORA_TURNSTILE_ENABLED=0` 在公開模式明確停用人機驗證。Docker healthcheck 直接請求容器內的 `http://127.0.0.1:8000/healthz`，不透過代理、也不代表登入／資料庫／AI 已就緒。`--env-file` 會提供上述設定與 PostgreSQL 連線網址；`.env` 不可放進資料磁碟區或備份。映像檔內含 FFmpeg、yt-dlp、QuickJS-NG 與靜態連結的 SQLCipher，支援兩種 Linux 架構。
 
 ### 容器日誌
 
@@ -573,16 +573,16 @@ docker buildx build --platform linux/amd64,linux/arm64 -t YOUR_DOCKERHUB_USERNAM
 
 ### 手動更新 Docker Compose
 
-在原部署目錄使用原 Compose 專案名稱與資料掛載。先備份資料並確認備份或還原工作已結束，在 `.env` 將 `VIDORA_DOCKER_IMAGE` 設為要部署的版本標籤或 digest，再執行：
+1. 備份資料，確認備份或還原工作已結束。沿用原部署目錄、Compose 專案名稱與資料掛載。既有 PostgreSQL 部署沿用 `.env` 的資料庫連線設定。若仍使用 SQLite／SQLCipher，先依 [PostgreSQL 搬遷指引](docs/migration/postgresql.md#搬遷現有-sqlite) 搬移並驗證資料，將 `.env` 更新為 `VIDORA_DATABASE_DRIVER=postgres` 及新的 `VIDORA_DATABASE_URL`，再升級映像。
+2. 若 HTTPS 入口依賴 Vidora 內建的 Cloudflare Tunnel，先將流量切換至獨立的反向代理或 Tunnel 連接器，驗證原公開網址可正常使用。新版映像不會啟動內建連接器。
+3. 若舊部署有網頁更新器，先等更新結束，再使用原本的 Compose 檔、專案名稱及疊加參數，執行 `docker compose stop updater` 與 `docker compose rm updater`。即使更新器已停止，也要移除該容器。
+4. 套用新版 `compose.yaml`，從 Compose 指令和覆寫設定移除舊 updater 服務及其疊加檔。沿用其他自訂服務及資料掛載，將 `.env` 的 `VIDORA_DOCKER_IMAGE` 設為要部署的版本標籤或 digest。
+5. 拉取映像並啟動，接著確認公開網址與資料庫就緒。
 
-```sh
-docker compose pull
-docker compose up -d
-```
-
-從舊版內建網頁更新器升級時，若 `updater` 還在運作，請等目前更新結束，在套用新版 Compose 檔前用舊設定執行 `docker compose stop updater` 和 `docker compose rm updater`。套用新版後，從 Compose 指令與覆寫設定移除舊的更新器服務和疊加檔。繼續沿用原本的 `.env` 資料庫設定、資料掛載與 HTTPS 入口。
-
-如果 HTTPS 入口由 Vidora 內建的 Cloudflare Tunnel 提供，升級前要先備妥獨立的反向代理或 Tunnel 連接器，並確認它能連到 Vidora。新版映像不會啟動內建連接器。
+   ```sh
+   docker compose pull
+   docker compose up -d
+   ```
 
 ### 更新期間的畫面與播放
 
@@ -596,14 +596,16 @@ docker compose up -d
 
 ### 低停機手動升級（upgrade.sh）
 
-手動重新部署（過去需「刪映像 → 重拉 → 重建容器」）請改用根目錄的 `upgrade.sh`，把無法連線的空窗縮短到約 1～3 秒（舊容器排水期間有進行中請求時，最長再等 ShutdownTimeout 10 秒；映像下載完全不計入停機）。流程：先下載新映像（舊容器全程持續服務；下載失敗即中止，即使本機已有同名映像也不採用，避免誤升級到過期版本）→ 以新映像「預建」暫名容器（Docker 於 start 才綁定已發佈連接埠，預建不衝突；主要網路隨 create 掛上、其餘網路預建後接上，拓樸與原容器一致）→ stop 舊 → rename 交換 → start 新 → 以 `/healthz` 確認就緒。交接前的任何失敗都不會影響既有服務；交接後未通過健康檢查會自動還原原容器。
+若舊版使用內建 Tunnel 或網頁更新器，先依[手動更新 Docker Compose](#手動更新-docker-compose)完成 HTTPS 入口切換及舊更新器清理。若原容器仍使用 SQLite／SQLCipher，請先完成 [PostgreSQL 資料搬遷](docs/migration/postgresql.md#搬遷現有-sqlite)，再用原部署工具以新的 PostgreSQL 環境變數重建容器。`upgrade.sh` 沿用原容器的環境變數。
+
+手動重新部署（過去需「刪映像 → 重拉 → 重建容器」）請改用根目錄的 `upgrade.sh`，把無法連線的空窗縮短到約 1～3 秒（舊容器排水期間有進行中請求時，最長再等 ShutdownTimeout 10 秒；映像下載完全不計入停機）。流程：先下載新映像（舊容器全程持續服務；下載失敗即中止，即使本機已有同名映像也不採用，避免誤升級到過期版本）→ 以新映像「預建」暫名容器（Docker 於 start 才綁定已發佈連接埠，預建不衝突；主要網路隨 create 掛上、其餘網路預建後接上，拓樸與原容器一致）→ stop 舊 → rename 交換 → start 新 → 以 `/healthz` 確認程序存活。交接前的失敗不會影響既有服務；交接失敗或存活檢查未通過時，腳本會嘗試還原原容器。腳本成功後再手動確認 `/readyz` 與公開網址。若這兩項檢查失敗，需由操作員處理。
 
 ```sh
 ./upgrade.sh                                          # 升級到 ${VIDORA_DOCKER_IMAGE:-es94111/vidora:latest}
 VIDORA_DOCKER_IMAGE=es94111/vidora:v1.72.0 ./upgrade.sh
 ```
 
-腳本僅支援標準部署形態：容器 `vidora`（可用 `VIDORA_CONTAINER_NAME` 覆寫）、僅發佈 `127.0.0.1:8000:8000`、`/data` 由單一可寫入的 bind mount 或 named volume 覆蓋、網路無固定 IP／自訂別名，且不得覆寫重建後會還原成映像預設值或引擎預設值的設定——命令、Entrypoint、使用者、工作目錄、Hostname、健康檢查、停止訊號、日誌驅動、資源限制（記憶體／CPU）、SecurityOpt、ulimit、DNS、GroupAdd、命名空間（IPC／PID／UTS／cgroup）等一律不接受自訂值。形態不符會在交接前完全拒絕並保留現況，請透過原本的部署工具手動更新。環境變數、資料掛載、重啟策略、停止寬限與標籤沿用執行中的容器（僅 `VIDORA_VERSION`／`VIDORA_BUILD_COMMIT` 由新映像帶入，`VIDORA_REVISION` 等部署端設定原樣保留），平台沿用原映像的架構。腳本不會建立資料備份：升級前請自行備份，並確認沒有備份／還原工作正在執行。確認新容器健康後自動移除備份容器；自動還原失敗時會保留備份容器與資料卷，請管理者登入伺服器恢復服務，**不要刪除資料卷**。注意：自動還原僅適用新版尚未寫入資料庫 schema 的情況——含 schema 遷移的版本無法以舊映像自動還原（舊程式遇到較新的資料庫會保守拒啟），跨版本回滾需保留前版映像與升級前資料備份。升級完成後請重新載入頁面使用新版介面。
+腳本僅支援標準部署形態：容器 `vidora`（可用 `VIDORA_CONTAINER_NAME` 覆寫）、僅發佈 `127.0.0.1:8000:8000`、`/data` 由單一可寫入的 bind mount 或 named volume 覆蓋、網路無固定 IP／自訂別名，且不得覆寫重建後會還原成映像預設值或引擎預設值的設定——命令、Entrypoint、使用者、工作目錄、Hostname、健康檢查、停止訊號、日誌驅動、資源限制（記憶體／CPU）、SecurityOpt、ulimit、DNS、GroupAdd、命名空間（IPC／PID／UTS／cgroup）等一律不接受自訂值。形態不符會在交接前完全拒絕並保留現況，請透過原本的部署工具手動更新。環境變數、資料掛載、重啟策略、停止寬限與標籤沿用執行中的容器（僅 `VIDORA_VERSION`／`VIDORA_BUILD_COMMIT` 由新映像帶入，`VIDORA_REVISION` 等部署端設定原樣保留），平台沿用原映像的架構。腳本不會建立資料備份：升級前請自行備份，並確認沒有備份／還原工作正在執行。新容器通過存活檢查後，腳本就會移除備份容器；自動還原失敗時會保留備份容器與資料卷，請管理者登入伺服器恢復服務，**不要刪除資料卷**。注意：自動還原僅適用新版尚未寫入資料庫 schema 的情況——含 schema 遷移的版本無法以舊映像自動還原（舊程式遇到較新的資料庫會保守拒啟），跨版本回滾需保留前版映像與升級前資料備份。升級完成後請重新載入頁面使用新版介面。
 
 ### 使用 GitHub Actions 發佈到 Docker Hub
 
@@ -823,9 +825,9 @@ Microsoft Foundry 的 MAI 轉錄可作為轉錄供應商，依模型名稱與 Mi
 - **AI 使用紀錄**：記錄使用者、服務、模型、操作、影片／工作識別碼、時間、耗時、狀態與供應商回報 token；不保存提示詞、回答或媒體內容。清單依影片 ID 分組（沒有影片的請求歸在「未指定影片」），展開影片才載入該影片的 AI 事件，事件可再逐筆展開查看完整欄位；可用影片 ID 精確篩選，或直接搜尋影片 ID。匯出仍維持每筆請求一列。
 - **服務錯誤／操作稽核**：彙整 AI、背景工作及伺服器錯誤，可標記已處理；設定修改、撤銷登入、工作操作、匯出與清理都有管理員與時間紀錄。後台錯誤訊息只含分類與狀態，不保存原始請求或供應商回應。既有工作詳細日誌可能含字幕診斷內容，只限授權的使用者／管理員查看。
 - **背景工作**：跨使用者查看狀態及日誌、取消等待／執行中工作、重試失敗或已取消工作。取消在安全檢查點停止，不保證能中止已送出的供應商請求；重試沿用原輸入與完成階段。列表／操作回應不提供原始 params、詞庫或 checkpoint。
-- **健康狀態**：SQLite 快速完整性檢查、資料磁碟容量、FFmpeg／FFprobe、登入／加密／AI 設定與媒體儲存類型。這些是本機／設定檢查，不代表遠端 S3 或 AI 可連線。
+- **系統健康**：檢查 PostgreSQL 連線與資料庫大小、本機磁碟容量、FFmpeg／FFprobe、登入、加密、AI 設定及媒體儲存。AI 和 S3 在此只檢查設定。
 - **告警中心**：持續保存的服務錯誤率、工作卡住、配額與預算警示，可個別確認；恢復後自動標記已解決。管理員可選擇啟用 HTTPS Webhook 推送到自建端點，不寄送電子郵件。
-- **備份與還原**：預設備份關閉，啟用後每天建立 SQLCipher 與本機媒體的加密 .vdb 快照；排程依選取時區輸入並轉為 UTC。可手動在背景建立、上傳、驗證、下載、刪除及安全線上還原，也保留停止服務後使用的離線 CLI。
+- **備份與還原**：用部署平台備份 PostgreSQL 與媒體資料卷。既有 SQLCipher 封存可用離線工具還原後再搬遷。參見 [備份與還原](docs/migration/postgresql.md#備份及還原)。
 - **AI 成本與預算**：管理員可為精確的服務／模型組合設定每百萬 token 的輸入與輸出美元價格，取得依實際 token 計算的每筆估算與 UTC 月彙總；可設定全域或每位使用者的月預算警示。這是估算，不是供應商帳單。
 - **服務品質**：以保留的請求紀錄呈現各服務／模型的成功失敗數、成功率與延遲 P95；超過取樣上限時只取最新紀錄並明確標示。
 - **匯出與保留**：使用紀錄、錯誤、稽核可依條件匯出 UTF-8 BOM CSV，每次最多最近 10,000 筆，並防護試算表公式注入。日期篩選包含起訖 UTC 日期。使用與錯誤預設保留 90 天、稽核 365 天；可調整為 7–3650 天（稽核至少 30 天），手動清理或由服務每天清理一次（每小時檢查）。保留政策不刪除影片、既有工作日誌、每月配額計數或成本帳本，請另行規劃資料庫／媒體備份與儲存政策。
@@ -877,7 +879,9 @@ Ask AI 即使只回傳字幕檢索結果，或關閉聊天保存，仍會記錄�
 
 Webhook 內容刻意最小化，只含告警識別碼、類型、嚴重度、發生時間與次數；不會包含使用者、影片、提示詞、供應商回應或金鑰。設定 `VIDORA_ALERT_WEBHOOK_SECRET` 後，每次請求附上 `X-Vidora-Timestamp`（UTC Unix 秒）與 `X-Vidora-Signature: sha256=<HMAC-SHA256(timestamp + "." + 原始 JSON bytes)>`，並帶 `Idempotency-Key`。傳送為 at-least-once，接收端必須依 Idempotency-Key 去重。Vidora 只連線解析後的公開 DNS／IP，固定實際連線位址以防 DNS 重綁，不快取、不跟隨重導、不經代理、不讀回應內容，單次逾時 5 秒，每個告警最多嘗試 5 次、每輪最多送出 10 則。Webhook 是額外通知管道；告警本身仍在後台可見。
 
-### 備份與還原
+### 舊版 SQLite 備份與還原
+
+目前部署請依 [PostgreSQL 備份與還原](docs/migration/postgresql.md#備份及還原) 分別保護資料庫與媒體。舊 `.vdb` 可在獨立環境用離線工具還原，再搬遷至 PostgreSQL。以下的網頁流程適用於仍支援 SQLite 的舊版。
 
 備份預設關閉，必須由管理員在後台啟用。啟用後每天在指定時間（`HH:MM`）建立一次快照；介面依選取時區顯示與輸入，伺服器仍按 UTC 排程。單檔上限可設為 1 MiB–100 GiB，預設 100 GiB；升級時只有原本為 2 GiB 的舊預設會自動提高，其他自訂值保持不變。開始前保守估算未壓縮大小及磁碟空間，不足時以中文說明且不開始封存。手動建立回應 HTTP `202` 後在背景執行，後台每 3 秒更新狀態與失敗原因；離開備份頁即停止輪詢。可保留 1–50 份已完成備份，失敗紀錄另留最近 20 筆，不會擠掉可復原的備份。每日建立有耐久 claim，同一 UTC 日期重啟或失敗後不會重複建立；程序崩潰留下的未完成檔案會在後續檢查中標為失敗並清理。封存期間再次建立、驗證、上傳或下載等衝突操作會立即回應 `409`，不會堆積請求。
 

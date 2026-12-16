@@ -429,7 +429,8 @@ interface AdminModelOption {
 interface AdminHealthStorage {
   total_bytes: number;
   free_bytes: number;
-  database_bytes: number | null;
+  database_bytes: number;
+  database_size_available?: boolean;
 }
 interface AdminHealthCheck {
   name: string;
@@ -2967,11 +2968,12 @@ function renderHealth(data: AdminHealthData) {
   summary.append(copy);
   root.append(summary);
   const storage = element("div", "storage-grid");
-  const databaseSizeDetail = data.storage.database_bytes == null ? "目前無法取得大小" : "目前 PostgreSQL 資料庫大小";
+  const databaseBytes = data.storage.database_size_available === false ? null : data.storage.database_bytes;
+  const databaseSizeDetail = databaseBytes === null ? "目前無法取得大小" : "目前 PostgreSQL 資料庫大小";
   [
     ["儲存空間總計", data.storage.total_bytes, "部署所在磁碟"],
     ["可用空間", data.storage.free_bytes, "剩餘容量"],
-    ["PostgreSQL 資料庫", data.storage.database_bytes, databaseSizeDetail],
+    ["PostgreSQL 資料庫", databaseBytes, databaseSizeDetail],
   ].forEach(([title, value, description]) => {
     const card = element("section", "panel storage-card");
     card.append(element("h3", "", title), element("strong", "", bytes(value)), element("p", "", description));

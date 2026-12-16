@@ -2,6 +2,7 @@ package admin
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"os/exec"
 	"strings"
@@ -104,14 +105,15 @@ func TestHealthReportsInjectedChecks(t *testing.T) {
 	service.Environment["VIDORA_AUTH_ALLOWED_EMAILS"] = ""
 	t.Setenv("VIDORA_ADMIN_EMAILS", adminStaff)
 	options := HealthOptions{
-		DatabaseCheck: func(context.Context) error { return nil },
+		DatabaseCheck: func(context.Context) store.DatabaseHealth {
+			return store.DatabaseHealth{Connected: true, SizeBytes: sql.NullInt64{Int64: 4096, Valid: true}}
+		},
 		LookPath: func(string) (string, error) {
 			return "/usr/bin/tool", nil
 		},
 		DiskUsage: func(string) (uint64, uint64, error) {
 			return 10 << 30, 5 << 30, nil
 		},
-		DatabaseBytes: func() (int64, error) { return 4096, nil },
 	}
 	result, err := service.Health(context.Background(), options)
 	if err != nil {
@@ -125,7 +127,7 @@ func TestHealthReportsInjectedChecks(t *testing.T) {
 		t.Fatalf("checks = %v", checks)
 	}
 	storage := result["storage"].(map[string]any)
-	if storage["total_bytes"] != uint64(10<<30) || storage["free_bytes"] != uint64(5<<30) || storage["database_bytes"] != int64(4096) {
+	if storage["total_bytes"] != uint64(10<<30) || storage["free_bytes"] != uint64(5<<30) || storage["database_bytes"] != int64(4096) || storage["database_size_available"] != true {
 		t.Fatalf("storage = %v", storage)
 	}
 	if !strings.HasPrefix(result["checked_at"].(string), "2026-05-04T12:00:00") {
@@ -137,7 +139,7 @@ func TestHealthWarnsAndFailsSoftly(t *testing.T) {
 	service := adminStore(t, map[string]string{"VIDORA_KEY_ENCRYPTION_KEY": ""})
 	service.Environment["VIDORA_DATA_DIR"] = t.TempDir()
 	options := HealthOptions{
-		DatabaseCheck: func(context.Context) error { return errors.New("broken") },
+		DatabaseCheck: func(context.Context) store.DatabaseHealth { return store.DatabaseHealth{} },
 		LookPath:      func(string) (string, error) { return "", exec.ErrNotFound },
 		DiskUsage:     func(string) (uint64, uint64, error) { return 1 << 30, 1 << 20, nil },
 	}
@@ -160,7 +162,7 @@ func TestHealthWarnsAndFailsSoftly(t *testing.T) {
 		}
 	}
 	storage := result["storage"].(map[string]any)
-	if storage["database_bytes"] != nil {
+	if storage["database_bytes"] != int64(0) || storage["database_size_available"] != false {
 		t.Fatalf("missing database bytes = %v", storage)
 	}
 }
@@ -186,8 +188,9 @@ func TestHealthReportsPostgresConnectionAndSize(t *testing.T) {
 	if check["name"] != "PostgreSQL" || check["status"] != "ok" {
 		t.Fatalf("connected PostgreSQL health check = %v", check)
 	}
-	size, ok := result["storage"].(map[string]any)["database_bytes"].(int64)
-	if !ok || size <= 0 {
+	storage := result["storage"].(map[string]any)
+	size, ok := storage["database_bytes"].(int64)
+	if !ok || size <= 0 || storage["database_size_available"] != true {
 		t.Fatalf("connected PostgreSQL size = %v", result["storage"])
 	}
 
@@ -200,7 +203,8 @@ func TestHealthReportsPostgresConnectionAndSize(t *testing.T) {
 	if result["status"] != "error" || check["status"] != "error" {
 		t.Fatalf("disconnected PostgreSQL health: status = %v, check = %v", result["status"], check)
 	}
-	if result["storage"].(map[string]any)["database_bytes"] != nil {
+	storage = result["storage"].(map[string]any)
+	if storage["database_bytes"] != int64(0) || storage["database_size_available"] != false {
 		t.Fatalf("disconnected PostgreSQL size = %v", result["storage"])
 	}
 }

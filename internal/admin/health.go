@@ -14,10 +14,9 @@ import (
 // Health mirrors admin.health. Checks that need deployment wiring can be
 // injected; the defaults read the same environment the server process sees.
 type HealthOptions struct {
-	DatabaseCheck func(context.Context) error
+	DatabaseCheck func(context.Context) store.DatabaseHealth
 	LookPath      func(string) (string, error)
 	DiskUsage     func(string) (total, free uint64, err error)
-	DatabaseBytes func() (int64, error)
 }
 
 func (s *Service) dataDir() string {
@@ -38,8 +37,14 @@ func (s *Service) Health(ctx context.Context, options HealthOptions) (map[string
 		diskUsage = diskSpace
 	}
 	checks := []map[string]any{}
-	databaseCheck, databaseBytes := s.databaseHealth(ctx, options)
-	checks = append(checks, databaseCheck)
+	database := s.checkDatabase(ctx, options)
+	detail := "目前 PostgreSQL 資料庫連線正常。"
+	if !database.Connected {
+		detail = "無法連線至目前的 PostgreSQL 資料庫。"
+	}
+	checks = append(checks, map[string]any{
+		"name": "PostgreSQL", "status": ternary(database.Connected, "ok", "error"), "detail": detail,
+	})
 	total, free, diskErr := diskUsage(s.dataDir())
 	checks = append(checks, map[string]any{
 		"name": "儲存空間", "status": ternary(free > 1024*1024*1024, "ok", "warning"),
@@ -104,41 +109,20 @@ func (s *Service) Health(ctx context.Context, options HealthOptions) (map[string
 	return map[string]any{
 		"status": overall, "checks": checks,
 		"storage": map[string]any{
-			"total_bytes": total, "free_bytes": free, "database_bytes": databaseBytes,
+			"total_bytes": total, "free_bytes": free, "database_bytes": database.SizeBytes.Int64,
+			"database_size_available": database.SizeBytes.Valid,
 		},
 		"checked_at": store.FormatTimestamp(s.Now()),
 	}, nil
 }
 
-func (s *Service) databaseHealth(ctx context.Context, options HealthOptions) (map[string]any, any) {
+func (s *Service) checkDatabase(ctx context.Context, options HealthOptions) store.DatabaseHealth {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-
-	handle := s.Store.DB()
-	check := options.DatabaseCheck
-	if check == nil {
-		check = handle.PingContext
+	if options.DatabaseCheck != nil {
+		return options.DatabaseCheck(ctx)
 	}
-	ok := check(ctx) == nil
-	detail := "目前 PostgreSQL 資料庫連線正常。"
-	if !ok {
-		detail = "無法連線至目前的 PostgreSQL 資料庫。"
-	}
-
-	var size any
-	if ok {
-		var bytes int64
-		var err error
-		if options.DatabaseBytes != nil {
-			bytes, err = options.DatabaseBytes()
-		} else {
-			err = handle.QueryRowContext(ctx, "SELECT pg_database_size(current_database())").Scan(&bytes)
-		}
-		if err == nil {
-			size = bytes
-		}
-	}
-	return map[string]any{"name": "PostgreSQL", "status": status(ok, "error"), "detail": detail}, size
+	return s.Store.CheckDatabase(ctx)
 }
 
 func (s *Service) providerReady(ctx context.Context, kind string) bool {
@@ -161,13 +145,6 @@ func (s *Service) providerReady(ctx context.Context, kind string) bool {
 		}
 	}
 	return false
-}
-
-func status(ok bool, failure string) string {
-	if ok {
-		return "ok"
-	}
-	return failure
 }
 
 func ternary(ok bool, yes, no string) string {

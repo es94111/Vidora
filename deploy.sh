@@ -7,7 +7,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$SCRIPT_DIR"
 
 if [ ! -f "$SCRIPT_DIR/.env" ]; then
-  echo "❌ 請先建立 .env，設定原始 VIDORA_DATABASE_KEY、VIDORA_PUBLIC_ORIGIN 與 VIDORA_TRUSTED_PROXIES。"
+  echo "❌ 請先建立 .env，設定 VIDORA_DATABASE_URL、VIDORA_PUBLIC_ORIGIN 與 VIDORA_TRUSTED_PROXIES。"
   exit 1
 fi
 if [ ! -f "$SCRIPT_DIR/compose.yaml" ]; then

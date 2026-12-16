@@ -25,6 +25,13 @@ Sync Impact Report
     持續性義務，非本文件佔位符 TODO。
 -->
 
+<!--
+Sync Impact Report
+- Version change: 1.0.0 → 1.0.1
+- 技術與架構限制：更新 Docker 交付的範例檔清單，以反映已移除的網頁更新器。
+- 三項核心原則不變，無須修改模板。
+-->
+
 # Vidora 專案憲法（Constitution）
 
 ## 核心原則（Core Principles）
@@ -87,8 +94,7 @@ MUST 以 OpenAPI Description（OAD）描述，且：
 - 資料庫 MUST 經 `internal/store` 存取，schema 以可重放遷移步驟升級
   （`schema_migrations` 逐版記錄；凍結基準
   `internal/store/testdata/schema_fingerprint.txt`）。
-- 部署 MUST 以 Docker 映像交付（`Dockerfile`、`compose.yaml`、
-  `compose.updates.yaml`）；升級 = 換新映像啟動並自動完成 schema 升級。
+- 部署 MUST 以 Docker 映像交付（`Dockerfile`、`compose.yaml`）；升級 = 換新映像啟動並自動完成 schema 升級。
 - JSON 請求／回應 MUST 為 UTF-8；請求主體上限 8 MiB；錯誤回應採統一封套
   （細節見 `docs/migration/contract.md` §1）。
 
@@ -112,4 +118,4 @@ MUST 以 OpenAPI Description（OAD）描述，且：
 - 合規審查：每次 PR／程式碼審查 MUST 逐項對照核心原則；文件語言與
   OAS v3.2.1 合規為必要關卡，違反即退回。
 
-**Version**: 1.0.0 | **Ratified**: 2026-11-15 | **Last Amended**: 2026-11-15
+**Version**: 1.0.1 | **Ratified**: 2026-11-15 | **Last Amended**: 2026-12-16

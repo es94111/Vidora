@@ -1237,7 +1237,7 @@ export function decodeHealthData(value: unknown): AdminHealthData | null {
     storage: {
       totalBytes: num(value.storage.total_bytes),
       freeBytes: num(value.storage.free_bytes),
-      databaseBytes: num(value.storage.database_bytes),
+      databaseBytes: value.storage.database_size_available === false ? null : num(value.storage.database_bytes),
     },
     checks,
   };

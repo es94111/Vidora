@@ -7,7 +7,7 @@
 # 2. 以新映像「預建」暫名容器（Docker 於 start 才綁定已發佈連接埠，
 #    預建容器與執行中的舊容器共用同一組 port 設定不會衝突）。
 # 3. 交接：stop 舊（優雅排水）→ rename 交換名稱 → start 新。
-# 4. 以 /healthz 確認就緒；失敗自動還原原容器。
+# 4. 以 /healthz 確認程序存活；失敗時嘗試還原原容器。
 #
 # 主要網路在建立容器時掛上，其餘網路於預建後接上。
 # 腳本不對已屬 NetworkMode 的網路再執行 connect，以免 Docker 丟棄該網路的端點設定。
@@ -301,7 +301,7 @@ while IFS= read -r network; do
   docker network connect "$network" "$NEW_ID"
 done <<<"$NETWORKS"
 
-# ---- 交接與就緒檢查；任一步失敗即以 ID 還原原容器 ----
+# ---- 交接與存活檢查；任一步失敗即嘗試以 ID 還原原容器 ----
 
 wait_healthy() {
   local container="$1" state health

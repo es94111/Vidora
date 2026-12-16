@@ -10,7 +10,7 @@ if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
 }
 $envFile = Join-Path $ScriptDir '.env'
 if (-not (Test-Path $envFile -PathType Leaf)) {
-    Write-Host '❌ 請先建立 .env，設定原始 VIDORA_DATABASE_KEY、VIDORA_PUBLIC_ORIGIN 與 VIDORA_TRUSTED_PROXIES。'
+    Write-Host '❌ 請先建立 .env，設定 VIDORA_DATABASE_URL、VIDORA_PUBLIC_ORIGIN 與 VIDORA_TRUSTED_PROXIES。'
     exit 1
 }
 if (-not (Test-Path (Join-Path $ScriptDir 'compose.yaml') -PathType Leaf)) {
