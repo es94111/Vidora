@@ -404,3 +404,57 @@ func TestEvictionNeverRunsOnLocalBackend(t *testing.T) {
 		t.Fatalf("local-backend copy was evicted: %v", err)
 	}
 }
+
+// Settled-absent copies must not occupy the bounded eviction probe
+// batch: with eight unmirrored copies older than an unconfirmed mirrored
+// one, the mirrored copy still gets probed and becomes evictable.
+func TestEvictionProbeBatchNotStarvedBySettledAbsent(t *testing.T) {
+	cache, bucket := newEvictionCache(t, 850)
+	now := time.Now()
+	for i := 0; i < mirrorProbeBatch; i++ {
+		sourceID := "absent-" + itoa(int64(i))
+		seedLocalCopy(t, cache, sourceID, 100, now.Add(-time.Duration(10-i)*time.Hour))
+		cache.mirrorProbed[sourceID] = mirrorProbe{absent: true, until: now.Add(time.Hour)}
+	}
+	mirrored := seedLocalCopy(t, cache, "mirrored", 100, now.Add(-time.Hour))
+	seedMirror(t, bucket, CopyObjectKey("mirrored"))
+
+	cache.evictLocalCopies("")
+	waitForPublished(t, cache, "mirrored")
+
+	cache.evictLocalCopies("")
+	if _, err := os.Stat(mirrored); !os.IsNotExist(err) {
+		t.Fatalf("confirmed mirrored copy survived eviction: %v", err)
+	}
+}
+
+// A maintenance status check (prepare=false) must not count as a
+// playback hit; only viewer-facing prepares refresh eviction order.
+func TestDescribeTouchOnlyOnPrepare(t *testing.T) {
+	cache, _ := newEvictionCache(t, PlaybackCacheBytes)
+	sourceID := cache.SourceID("video-1/clip.mkv", 1)
+	old := time.Now().Add(-4 * time.Hour)
+	path := seedLocalCopy(t, cache, sourceID, 100, old)
+
+	if status := cache.Describe("video-1/clip.mkv", 1, false); status.State != StateReady {
+		t.Fatalf("describe = %+v, want ready", status)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !info.ModTime().Equal(old) {
+		t.Fatalf("maintenance describe refreshed mtime to %v", info.ModTime())
+	}
+
+	if status := cache.Describe("video-1/clip.mkv", 1, true); status.State != StateReady {
+		t.Fatalf("describe = %+v, want ready", status)
+	}
+	info, err = os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if time.Since(info.ModTime()) > time.Minute {
+		t.Fatalf("viewer describe did not refresh mtime: %v", info.ModTime())
+	}
+}

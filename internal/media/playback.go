@@ -539,6 +539,14 @@ func (c *PlaybackCache) evictLocalCopies(keep string) {
 		if c.published[sourceID] {
 			return true, false
 		}
+		// Only genuinely unknown mirrors join the probe batch. A copy
+		// a probe already settled (absent, or inconclusive) must not
+		// occupy the bounded batch on every pass and starve newer
+		// copies whose mirrors exist but are unconfirmed; settled
+		// copies are re-probed by the playback paths instead.
+		if _, settled := c.mirrorProbed[sourceID]; settled {
+			return false, false
+		}
 		return false, !c.probing[sourceID]
 	}
 	unknown := pruneMirroredCopies(c.root, keep, c.cacheBytes, classify)
@@ -565,7 +573,12 @@ func (c *PlaybackCache) Describe(key string, revision int64, prepare bool) Deriv
 	c.state.expireFailuresLocked(now)
 	if _, err := os.Stat(c.path(sourceID)); err == nil {
 		c.state.mu.Unlock()
-		c.touch(sourceID)
+		// Only a viewer-facing prepare counts as a playback hit for
+		// eviction order; maintenance scans (prepare=false) must not
+		// refresh every copy they inspect.
+		if prepare {
+			c.touch(sourceID)
+		}
 		return DerivedStatus{SourceID: sourceID, MimeType: mimeType, State: StateReady}
 	}
 	if _, canMirror := c.publishTarget(); canMirror {
