@@ -83,3 +83,13 @@ func TestChineseClauseCut(t *testing.T) {
 		t.Fatalf("cut a phrase: %v %v", rows, err)
 	}
 }
+
+func TestShortAlignedBoundary(t *testing.T) {
+	rows, err := SplitCue(map[string]any{"start_ms": 0, "end_ms": 1000, "source_text": "好。來。", "word_timings": []any{
+		map[string]any{"text": "好", "start_ms": 0, "end_ms": 100},
+		map[string]any{"text": "來", "start_ms": 100, "end_ms": 1000},
+	}}, 7, 68)
+	if err != nil || len(rows) != 2 || rows[0]["end_ms"] != 100 || len(rows[1]["word_timings"].([]any)) != 1 {
+		t.Fatalf("lost short aligned word: %v %v", err, rows)
+	}
+}

@@ -759,7 +759,6 @@ func (s *Server) apiVideoCaptions(w http.ResponseWriter, r *http.Request, videoI
 	var body []byte
 	var contentType string
 	if format == "json" {
-		segments, cues, _ = captions.ReadableTimeline(segments, cues)
 		segments, cues = captions.SentenceSplit(segments, cues, captions.BudgetFromSettings(settings))
 		body, err = json.MarshalIndent(map[string]any{
 			"schema_version": 2, "segments": segments, "translation_cues": cues,
@@ -836,9 +835,8 @@ func (s *Server) apiVideoBundle(w http.ResponseWriter, r *http.Request, videoID 
 	// including transcript.json, so a re-import cannot resurrect paragraph
 	// cues even for subtitles stored before segmentation existed.
 	settings := settingsOf(video)
-	readingSources := segments
-	segments, cues, _ = captions.ReadableTimeline(segments, cues)
-	splitSegments, splitCues := captions.SentenceSplit(segments, cues, captions.BudgetFromSettings(settings))
+	budget := captions.BudgetFromSettings(settings)
+	splitSegments, splitCues := captions.PlaybackSplit(segments, cues, budget)
 	buffer := &bytes.Buffer{}
 	archive := zip.NewWriter(buffer)
 	fail := func(err error) {
@@ -871,8 +869,10 @@ func (s *Server) apiVideoBundle(w http.ResponseWriter, r *http.Request, videoID 
 			fail(err)
 			return
 		}
+		// JSON v2 is for re-import. Keep the editable timing and alignment.
+		originalRows, originalCues := captions.SentenceSplit(segments, cues, budget)
 		encoded, err := json.MarshalIndent(map[string]any{
-			"schema_version": 2, "segments": splitSegments, "translation_cues": splitCues,
+			"schema_version": 2, "segments": originalRows, "translation_cues": originalCues,
 		}, "", "  ")
 		if err != nil {
 			fail(err)
@@ -889,7 +889,7 @@ func (s *Server) apiVideoBundle(w http.ResponseWriter, r *http.Request, videoID 
 			fail(err)
 			return
 		}
-		documents, err := s.readingDocuments(r, videoID, &owner, readingSources)
+		documents, err := s.renderReadingDocuments(ctx, videoID, &owner, splitSegments, splitCues, readingTypes)
 		if err != nil {
 			fail(err)
 			return

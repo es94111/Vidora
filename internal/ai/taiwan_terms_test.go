@@ -27,7 +27,7 @@ func TestTaiwanTermCoverage(t *testing.T) {
 			want = row[1] + "（保留原文拼法）"
 			keep++
 		}
-		if got := taiwanHints([]string{row[1], row[0], "文具"}); !strings.Contains(got, want) {
+		if got := taiwanHints([]string{row[1], row[0], "文具"}, ""); !strings.Contains(got, want) {
 			t.Errorf("%s missing %q", got, want)
 		}
 	}
@@ -47,15 +47,15 @@ func TestTaiwanHintSelection(t *testing.T) {
 		{"class", "班級", "法典"}, {"CLASS", "類別", "法典"},
 		{"grade", "年級", "法典"}, {"Grade", "成績", "法典"},
 	} {
-		got := taiwanHints([]string{tc.input})
+		got := taiwanHints([]string{tc.input}, "")
 		if !strings.Contains(got, tc.yes) || strings.Contains(got, tc.no) {
 			t.Errorf("%q: %s", tc.input, got)
 		}
 	}
-	if got := taiwanHints([]string{"MySQL JavaScripted Java_Parser CSharp reclassify iPhone"}, nil); got != "" {
+	if got := taiwanHints([]string{"MySQL JavaScripted Java_Parser CSharp reclassify iPhone"}, "", nil); got != "" {
 		t.Fatal(got)
 	}
-	if got := taiwanHints([]string{"class CLASS Class"}, []GlossaryTerm{{"Class", "自訂"}}); got != "" {
+	if got := taiwanHints([]string{"class CLASS Class"}, "", []GlossaryTerm{{"Class", "自訂"}}); got != "" {
 		t.Fatal(got)
 	}
 }
@@ -142,11 +142,11 @@ func TestTaiwanVocabularyUsesContext(t *testing.T) {
 		{"sample on the microscope", "範例"},
 		{"Let us set a goal and try this", "盤"},
 	} {
-		if got := taiwanHints([]string{tc.input}); strings.Contains(got, tc.forbidden) {
+		if got := taiwanHints([]string{tc.input}, ""); strings.Contains(got, tc.forbidden) {
 			t.Errorf("%s: %s", tc.input, got)
 		}
 	}
-	if got := taiwanHints([]string{"tennis set and match"}); !strings.Contains(got, "Set → 盤") {
+	if got := taiwanHints([]string{"tennis set and match"}, ""); !strings.Contains(got, "Set → 盤") {
 		t.Fatal(got)
 	}
 }
@@ -183,14 +183,14 @@ func TestTaiwanCompactHintsAndCustomRule(t *testing.T) {
 	for _, r := range rows[1:] {
 		terms = append(terms, r[1])
 	}
-	if got := strings.Count(taiwanHints(terms), "\n["); got != maxTaiwanHints {
+	if got := strings.Count(taiwanHints(terms, ""), "\n["); got != maxTaiwanHints {
 		t.Fatalf("unexpected prompt size %d", got)
 	}
 	got := correctionPrompt(CorrectionRequest{Dictionary: []GlossaryTerm{{"软件", "特定名稱"}}}, []orderedObject{translationItem(1, "我的软件")})
 	if strings.Contains(got, "軟體") || !strings.Contains(got, "软件 → 特定名稱") {
 		t.Fatal("user correction must win")
 	}
-	if got := taiwanHints([]string{"請保留競爭對象", "The server will return the set"}); strings.Contains(got, "物件") || strings.Contains(got, "接發球") || strings.Contains(got, "遺囑") {
+	if got := taiwanHints([]string{"請保留競爭對象", "The server will return the set"}, ""); strings.Contains(got, "物件") || strings.Contains(got, "接發球") || strings.Contains(got, "遺囑") {
 		t.Fatal(got)
 	}
 }
@@ -203,5 +203,19 @@ func TestTaiwanOriginalLanguageGuard(t *testing.T) {
 	}
 	if !autoChinese("auto", []string{"使用 GPT 整理檔案"}) {
 		t.Fatal("Chinese automatic detection missed")
+	}
+}
+
+func TestTaiwanBatchContext(t *testing.T) {
+	item := translationItem(1, "Please fold the paper.")
+	context := "This is a stationery exercise with JavaScript."
+	for _, prompt := range []string{
+		translatePromptContext(nil, context, []orderedObject{item}),
+		translatePromptContext(nil, "", []orderedObject{append(item, orderedField{"before", context})}),
+		correctionPrompt(CorrectionRequest{PrecedingContext: context}, []orderedObject{item}),
+	} {
+		if !strings.Contains(prompt, "Paper → 紙") || strings.Contains(prompt, "JavaScript（保留原文拼法）") {
+			t.Error("use context to select meanings only")
+		}
 	}
 }

@@ -4,11 +4,21 @@ import (
 	"maps"
 	"slices"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/es94111/vidora/internal/segmentation"
+	"github.com/es94111/vidora/internal/textlayout"
 )
+
+// PlaybackSplit repairs the viewing copy before applying the normal display budget.
+func PlaybackSplit(rows, cues []map[string]any, budget SplitBudget) ([]map[string]any, []map[string]any) {
+	rows, cues, _ = ReadableTimeline(rows, cues)
+	return SentenceSplit(rows, cues, budget)
+}
+
+// Allow for quantization when a damaged track has been exported and
+// reimported. ASS timestamps have centisecond (10 ms) precision.
+const collapsedCueMS = 10
 
 // ReadableTimeline projects old, damaged STT results for playback only. The
 // caller must keep the original rows for editing, revisions and alignment.
@@ -17,35 +27,55 @@ func ReadableTimeline(rows, cues []map[string]any) ([]map[string]any, []map[stri
 	original := rows
 	for i := 0; i < len(rows); {
 		start, end := boundsOf(rows[i])
-		if end-start != 1 {
+		if end <= start || end-start > collapsedCueMS {
 			i++
 			continue
 		}
 		// The old splitter reused one word boundary, then parked all remaining
 		// time in the tail. Require both symptoms within a single speech clip.
-		stop, collapsed := i, 0
+		stop, collapsed, shortCueCount := i, 0, 0
 		last := start
+		continuous := func(row map[string]any, a, b int64) bool {
+			if b-start > 240000 || stringOf(row["speaker"]) != stringOf(rows[i]["speaker"]) {
+				return false
+			}
+			if a == last {
+				return true
+			}
+			// ASS rounds both ends to the same centisecond. The importer
+			// clamps that zero-length row to 1 ms. Only accept this overlap.
+			if stop == i || a%10 != 0 || last != a+1 {
+				return false
+			}
+			previous, _ := boundsOf(rows[stop-1])
+			return previous == a
+		}
 		for stop < len(rows) && stop-i < segmentation.MaxPiecesPerCue {
 			a, b := boundsOf(rows[stop])
-			if a != last || b <= a || b-start > 240000 || stringOf(rows[stop]["speaker"]) != stringOf(rows[i]["speaker"]) {
+			if b <= a || !continuous(rows[stop], a, b) {
 				break
 			}
-			if b-a == 1 {
+			if b-a <= collapsedCueMS {
 				collapsed++
+			}
+			if b-a < segmentation.MinPieceMS {
+				shortCueCount++
 			}
 			last = b
 			stop++
-			if b-a > 20000 {
+			// Short clips can exhibit the same collapse. Three adjacent
+			// collapsed rows plus enough remaining speech are strong evidence.
+			if b-a > 20000 || (collapsed >= 3 && b-a > collapsedCueMS && last-start >= int64(stop-i)*segmentation.MinPieceMS) {
 				// A subsequent width split can divide that same tail again.
-				for stop < len(rows) {
+				for b-a > 20000 && stop < len(rows) {
 					a, b = boundsOf(rows[stop])
-					if a != last || b-a <= 20000 || b-start > 240000 || stringOf(rows[stop]["speaker"]) != stringOf(rows[i]["speaker"]) {
+					if b-a <= 20000 || !continuous(rows[stop], a, b) {
 						break
 					}
 					last = b
 					stop++
 				}
-				if collapsed >= 3 && collapsed*2 >= stop-i && last-start >= int64(stop-i)*segmentation.MinPieceMS {
+				if collapsed >= 3 && shortCueCount*2 >= stop-i && last-start >= int64(stop-i)*segmentation.MinPieceMS && chineseRun(rows[i:stop]) {
 					if len(shifts) == 0 {
 						rows = slices.Clone(rows)
 					}
@@ -61,6 +91,7 @@ func ReadableTimeline(rows, cues []map[string]any) ([]map[string]any, []map[stri
 	if len(cues) == 0 {
 		return rows, cues, len(shifts) > 0
 	}
+	repaired := map[int]bool{}
 	index := segmentIndex(original)
 	keys := slices.Sorted(maps.Keys(shifts))
 	// Partially aligned translations may begin between source boundaries.
@@ -89,6 +120,7 @@ func ReadableTimeline(rows, cues []map[string]any) ([]map[string]any, []map[stri
 			group = cues[first:end]
 			if n, ok := index[id]; ok && len(group) > 1 {
 				if joined := joinCharacterCues(original[n], group); joined != nil {
+					repaired[n] = true
 					group = []map[string]any{joined}
 				}
 			}
@@ -96,7 +128,21 @@ func ReadableTimeline(rows, cues []map[string]any) ([]map[string]any, []map[stri
 		for _, cue := range group {
 			a, b := boundsOf(cue)
 			left, right := project(a), project(b)
+			// Equal ASS timestamps cannot distinguish multiple source rows.
+			// Use the outer edges of the mapped sources for whole-phrase cues.
+			firstSource, lastSource, mapped := sourceSpan(cue, index)
+			if mapped {
+				from, _ := boundsOf(original[firstSource])
+				_, to := boundsOf(original[lastSource])
+				if a == from && b == to {
+					left, _ = boundsOf(rows[firstSource])
+					_, right = boundsOf(rows[lastSource])
+				}
+			}
 			if left != a || right != b {
+				if mapped && firstSource == lastSource {
+					repaired[firstSource] = true
+				}
 				cue = cloneMap(cue)
 				cue["start_ms"], cue["end_ms"] = left, max(left+1, right)
 				cue["source_word_ranges"] = []any{}
@@ -106,7 +152,7 @@ func ReadableTimeline(rows, cues []map[string]any) ([]map[string]any, []map[stri
 		first = end
 	}
 	if len(shifts) > 0 || len(out) != len(cues) {
-		rows, out = joinBrokenPhrases(rows, out, index)
+		rows, out = joinBrokenPhrases(rows, out, index, repaired)
 		return rows, out, true
 	}
 	return rows, cues, false
@@ -126,13 +172,38 @@ func distributeRows(rows []map[string]any, start, end int64, shifts map[int64]in
 		used += weights[i]
 		to := start + int64(i+1)*segmentation.MinPieceMS + extra*used/total
 		a, b := boundsOf(row)
-		shifts[a], shifts[b] = from, to
+		// Keep the first occurrence of a shared start and skip artificial
+		// 1 ms end points clamped by the ASS importer.
+		if _, seen := shifts[a]; !seen {
+			shifts[a] = from
+		}
+		if i+1 == len(rows) {
+			shifts[b] = to
+		}
 		copy := cloneMap(row)
 		copy["start_ms"], copy["end_ms"] = from, to
 		copy["word_timings"] = []any{}
 		rows[i] = copy
 		from = to
 	}
+}
+
+// sourceSpan accepts only a complete run of consecutive source ids.
+func sourceSpan(cue map[string]any, index map[string]int) (int, int, bool) {
+	ids, _ := cue["source_segment_ids"].([]any)
+	if len(ids) == 0 {
+		return 0, 0, false
+	}
+	first, ok := index[stringOf(ids[0])]
+	if !ok {
+		return 0, 0, false
+	}
+	for offset, id := range ids[1:] {
+		if n, found := index[stringOf(id)]; !found || n != first+offset+1 {
+			return 0, 0, false
+		}
+	}
+	return first, first + len(ids) - 1, true
 }
 
 func singleSourceID(cue map[string]any) string {
@@ -167,7 +238,7 @@ func joinCharacterCues(row map[string]any, cues []map[string]any) map[string]any
 		parts = append(parts, text)
 		cursor = b
 	}
-	if cursor != to || (!stranded && short*2 < len(cues)) || to-from > 7000 || !hasHan(stringOf(row["source_text"])) || !hasHan(strings.Join(parts, "")) {
+	if cursor != to || (!stranded && short*2 < len(cues)) || to-from > 7000 || !textlayout.LooksChinese(stringOf(row["source_text"])) || !textlayout.LooksChinese(strings.Join(parts, "")) {
 		return nil
 	}
 	// A previous width split may have cleared every word range. Only
@@ -182,8 +253,18 @@ func joinCharacterCues(row map[string]any, cues []map[string]any) map[string]any
 	return joined
 }
 
-func hasHan(text string) bool {
-	return strings.ContainsFunc(text, func(r rune) bool { return unicode.Is(unicode.Han, r) })
+func chineseRun(rows []map[string]any) bool {
+	var text strings.Builder
+	for _, row := range rows {
+		text.WriteString(stringOf(row["source_text"]))
+	}
+	return textlayout.LooksChinese(text.String())
+}
+
+// chineseContinuation checks the boundaries shared by reading and playback.
+func chineseContinuation(first, next map[string]any, end, deadline int64) bool {
+	a, b := boundsOf(next)
+	return a >= end && a-end <= 500 && b > a && b <= deadline && stringOf(first["speaker"]) == stringOf(next["speaker"]) && textlayout.LooksChinese(stringOf(next["source_text"]))
 }
 
 // ReadingRows rejoins unfinished Chinese clauses for the text view only.
@@ -196,15 +277,14 @@ func ReadingRows(rows []map[string]any, original bool) []map[string]any {
 		translated := strings.TrimSpace(stringOf(row["translated_text"]))
 		start, end := boundsOf(row)
 		i++
-		if hasHan(source) && (original || translated != "") {
-			for i < len(rows) && !segmentation.HasSentenceBoundary(source) {
+		if textlayout.LooksChinese(source) && (original || translated != "") {
+			for i < len(rows) && !segmentation.EndsSentence(source) {
 				next := rows[i]
-				a, b := boundsOf(next)
+				_, b := boundsOf(next)
 				text := strings.TrimSpace(stringOf(next["source_text"]))
 				target := strings.TrimSpace(stringOf(next["translated_text"]))
-				if a < end || a-end > 500 || b <= a || b-start > 15000 || !hasHan(text) ||
-					stringOf(row["speaker"]) != stringOf(next["speaker"]) ||
-					(!original && (target == "" || segmentation.HasSentenceBoundary(translated))) {
+				if !chineseContinuation(row, next, end, start+15000) ||
+					(!original && (target == "" || segmentation.EndsSentence(translated))) {
 					break
 				}
 				if !original {
@@ -227,7 +307,7 @@ func ReadingRows(rows []map[string]any, original bool) []map[string]any {
 
 // On a damaged track, reuse the existing multi-source cue representation
 // for short continuations. Require a one-to-one, full-span pair on both sides.
-func joinBrokenPhrases(rows, cues []map[string]any, index map[string]int) ([]map[string]any, []map[string]any) {
+func joinBrokenPhrases(rows, cues []map[string]any, index map[string]int, repaired map[int]bool) ([]map[string]any, []map[string]any) {
 	rows = slices.Clone(rows)
 	out := make([]map[string]any, 0, len(cues))
 	for i := 0; i < len(cues); {
@@ -243,10 +323,10 @@ func joinBrokenPhrases(rows, cues []map[string]any, index map[string]int) ([]map
 		source := strings.TrimSpace(stringOf(rows[first]["source_text"]))
 		text := strings.TrimSpace(stringOf(cue["text"]))
 		ids := []any{rows[first]["id"]}
-		if start == a && end == b && hasHan(source) && text != "" {
-			for i < len(cues) && !segmentation.HasSentenceBoundary(source) && !strings.HasSuffix(source, "，") && !segmentation.HasSentenceBoundary(text) {
+		if start == a && end == b && textlayout.LooksChinese(source) && text != "" {
+			for i < len(cues) && !segmentation.EndsSentence(source) && !segmentation.EndsSentence(text) {
 				n, ok := index[singleSourceID(cues[i])]
-				if !ok || n != first+len(ids) {
+				if !ok || n != first+len(ids) || (!repaired[n-1] && !repaired[n]) {
 					break
 				}
 				next := rows[n]
@@ -254,8 +334,7 @@ func joinBrokenPhrases(rows, cues []map[string]any, index map[string]int) ([]map
 				left, right := boundsOf(cues[i])
 				nextSource := strings.TrimSpace(stringOf(next["source_text"]))
 				nextText := strings.TrimSpace(stringOf(cues[i]["text"]))
-				if from != left || to != right || from < end || from-end > 500 || to <= from || to-start > 7000 ||
-					stringOf(rows[first]["speaker"]) != stringOf(next["speaker"]) || !hasHan(nextSource) || nextText == "" {
+				if from != left || to != right || !chineseContinuation(rows[first], next, end, start+7000) || nextText == "" {
 					break
 				}
 				if segmentation.DisplayWidth(text+nextText) > 40 {

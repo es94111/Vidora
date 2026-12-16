@@ -143,7 +143,7 @@ func openAITranscribe(ctx context.Context, client Doer, provider Provider, baseU
 		fields = append(fields, [2]string{"language", language})
 		// Whisper treats this field as a writing sample. Avoid adding it
 		// to auto-detection or to unrelated compatible endpoints.
-		if correctionIsChinese(language) && provider.Model == DefaultTranscriptionModel {
+		if IsChineseLanguage(language) && provider.Model == DefaultTranscriptionModel {
 			fields = append(fields, [2]string{"prompt", "這段錄音使用台灣繁體中文，依語意斷句，保留英文專有名詞與縮寫。"})
 		}
 	}

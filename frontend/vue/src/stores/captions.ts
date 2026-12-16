@@ -187,6 +187,14 @@ export const useCaptionsStore = defineStore("captions", () => {
   // A projection belongs only to the exact immutable arrays it came with.
   // Any edit or track replacement immediately invalidates it.
   const projection = shallowRef<Pick<VideoDetailInfo, "segments" | "translationCues" | "captionTimeline"> | null>(null);
+  function loadCaptionTracks(detail: VideoDetailInfo): void {
+    segments.value = detail.segments ?? [];
+    translationCues.value = detail.translationCues ?? [];
+    projection.value = detail.captionTimeline ? {
+      segments: detail.segments, translationCues: detail.translationCues, captionTimeline: detail.captionTimeline,
+    } : null;
+  }
+
   const timeline = computed(() => projection.value?.segments === segments.value
     && projection.value.translationCues === translationCues.value ? projection.value.captionTimeline : undefined);
   const engineSegments = computed(() => (timeline.value?.segments ?? segments.value).map(engineSegment));
@@ -778,11 +786,7 @@ export const useCaptionsStore = defineStore("captions", () => {
     const token = generation;
     const detail = await api().getVideo(forVideoId);
     if (!isCurrent(token, forVideoId)) return;
-    segments.value = detail.segments ?? [];
-    translationCues.value = detail.translationCues ?? [];
-    projection.value = detail.captionTimeline ? {
-      segments: detail.segments, translationCues: detail.translationCues, captionTimeline: detail.captionTimeline,
-    } : null;
+    loadCaptionTracks(detail);
     settings.value = detail.settings ?? emptySettings();
     baseRevision.value = detail.currentSubtitleRevision ?? 0;
     language.value = detail.language ?? null;
@@ -931,11 +935,7 @@ export const useCaptionsStore = defineStore("captions", () => {
       return;
     }
     videoId.value = detail.id;
-    segments.value = detail.segments ?? [];
-    translationCues.value = detail.translationCues ?? [];
-    projection.value = detail.captionTimeline ? {
-      segments: detail.segments, translationCues: detail.translationCues, captionTimeline: detail.captionTimeline,
-    } : null;
+    loadCaptionTracks(detail);
     settings.value = detail.settings ?? emptySettings();
     baseRevision.value = detail.currentSubtitleRevision ?? 0;
     durationMs.value = detail.durationMs ?? 0;

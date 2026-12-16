@@ -1601,8 +1601,7 @@ func (s *Server) jobStepEmbed(ctx context.Context, job *jobs.Context) error {
 	// The copy carries the same one-sentence-per-cue subtitles (一句一段) as
 	// every download, so the burned-in track never stacks sentences on screen.
 	cues, settings := translationCuesOf(video), settingsOf(video)
-	segments, cues, _ = captions.ReadableTimeline(segments, cues)
-	splitSegments, splitCues := captions.SentenceSplit(segments, cues, captions.BudgetFromSettings(settings))
+	splitSegments, splitCues := captions.PlaybackSplit(segments, cues, captions.BudgetFromSettings(settings))
 	owner := textOf(job.Job["owner"])
 	if _, err := s.pinnedJobLayout(ctx, job.VideoID, owner, job.Params); err != nil {
 		return err

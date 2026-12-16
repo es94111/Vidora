@@ -305,9 +305,18 @@ const wholeCueContextRules = "before 和 after 只用來理解語境、語氣和
 // translatePromptContext is the glossary、context and payload tail both
 // translation prompts share.
 func translatePromptContext(glossary []GlossaryTerm, precedingContext string, items []orderedObject) string {
+	precedingContext = tailRunes(precedingContext, 1200)
+	nearby := []string{precedingContext}
+	for _, item := range items {
+		for _, field := range item {
+			if field.key == "before" || field.key == "after" {
+				nearby = append(nearby, textOf(field.value))
+			}
+		}
+	}
 	return "術語表：\n" + glossaryDictionary(glossary) + "\n" +
-		taiwanHints(promptTexts(items), glossary) +
-		"前文（用於語境）：\n" + tailRunes(precedingContext, 1200) + "\n" +
+		taiwanHints(promptTexts(items), strings.Join(nearby, " "), glossary) +
+		"前文（用於語境）：\n" + precedingContext + "\n" +
 		"待翻譯片段：\n" + pyJSONValue(items)
 }
 
@@ -542,7 +551,7 @@ func TranslateTitle(complete CompleteFunc, title any, glossary []GlossaryTerm) (
 	if dictionary := glossaryDictionary(glossary); dictionary != "（未提供）" {
 		prompt += "術語表：\n" + dictionary + "\n"
 	}
-	prompt += taiwanHints([]string{source}, glossary) + "標題：" + source
+	prompt += "標題：" + source
 	raw, err := complete([]Message{
 		{Role: "system", Content: "你是熟悉台灣用語的專業影片標題譯者。"},
 		{Role: "user", Content: prompt},

@@ -7,6 +7,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/es94111/vidora/internal/textlayout"
 )
 
 // The CSV is compiled into the server. Aliases are lookup keys only; an
@@ -148,9 +150,14 @@ func domainApplies(term taiwanTerm, context string) bool {
 
 const maxTaiwanHints = 32
 
+func (index taiwanIndex) ambiguous(source string) bool {
+	return len(index.terms[termKey(source)]) > 1
+}
+
 // Keep ambiguous senses together. Per-video spellings, corrections and
 // translations take precedence over every built-in candidate.
-func taiwanHints(texts []string, custom ...[]GlossaryTerm) string {
+// Nearby speech can identify the subject, but contributes no glossary entries.
+func taiwanHints(texts []string, nearby string, custom ...[]GlossaryTerm) string {
 	protected := map[string]bool{}
 	for _, terms := range custom {
 		for _, term := range terms {
@@ -159,7 +166,7 @@ func taiwanHints(texts []string, custom ...[]GlossaryTerm) string {
 			}
 		}
 	}
-	context := termKey(strings.Join(texts, " "))
+	context := termKey(nearby + " " + strings.Join(texts, " "))
 	seen := map[taiwanTerm]bool{}
 	lines := []string{}
 	for _, text := range texts {
@@ -217,16 +224,5 @@ func autoChinese(language string, texts []string) bool {
 	if lang != "" && lang != "auto" && !strings.HasPrefix(lang, "未指定") {
 		return false
 	}
-	han := false
-	for _, text := range texts {
-		for _, r := range text {
-			if unicode.In(r, unicode.Hiragana, unicode.Katakana, unicode.Hangul) {
-				return false
-			}
-			if unicode.Is(unicode.Han, r) {
-				han = true
-			}
-		}
-	}
-	return han
+	return textlayout.LooksChinese(strings.Join(texts, " "))
 }

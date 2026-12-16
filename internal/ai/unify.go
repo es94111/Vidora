@@ -201,7 +201,7 @@ type unifyRendering struct {
 func collectUnifyRenderings(complete CompleteFunc, items []UnifyItem, glossary []GlossaryTerm) ([]unifyRendering, error) {
 	rows := unifyItemRows(items)
 	prompt := unifyInventoryPrefix +
-		taiwanHints(promptTexts(rows), glossary) +
+		taiwanHints(promptTexts(rows), "", glossary) +
 		"術語表：\n" + glossaryDictionary(glossary) + "\n" +
 		"待檢查片段：\n" + pyJSONValue(rows)
 	raw, err := complete([]Message{
@@ -239,7 +239,7 @@ func analyseUnifyTerms(complete CompleteFunc, inventory []unifyInventoryEntry, g
 		rows = append(rows, orderedObject{{"source", entry.source}, {"renderings", entry.renderings}})
 	}
 	prompt := unifyMinePrefix +
-		taiwanHints(promptTexts(rows), glossary) +
+		taiwanHints(promptTexts(rows), "", glossary) +
 		"術語表：\n" + glossaryDictionary(glossary) + "\n" +
 		"譯法清單：\n" + pyJSONValue(rows)
 	raw, err := complete([]Message{
@@ -276,7 +276,7 @@ func analyseUnifyTerms(complete CompleteFunc, inventory []unifyInventoryEntry, g
 		}
 		key := strings.ToLower(source)
 		// A single global replacement cannot express multiple valid senses.
-		if seen[key] || protected[key] || len(taiwanUsage.terms[termKey(source)]) > 1 {
+		if seen[key] || protected[key] || taiwanUsage.ambiguous(source) {
 			continue
 		}
 		seen[key] = true
@@ -293,7 +293,7 @@ func fixUnifyChunk(complete CompleteFunc, items []UnifyItem, terms []UnifyTerm, 
 	}
 	rows := unifyItemRows(items)
 	prompt := unifyFixPrefix +
-		taiwanHints(promptTexts(rows), glossary, termGlossary) +
+		taiwanHints(promptTexts(rows), "", glossary, termGlossary) +
 		"術語表：\n" + glossaryDictionary(glossary) + "\n" +
 		"統一譯法表：\n" + glossaryDictionary(termGlossary) + "\n" +
 		"待修正片段：\n" + pyJSONValue(rows)

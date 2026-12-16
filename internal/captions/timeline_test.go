@@ -1,6 +1,7 @@
 package captions
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -90,8 +91,124 @@ func TestLegacyChineseGroupKeepsBothSourceIDs(t *testing.T) {
 	if rows[1]["translated_text"] == "" {
 		t.Fatal("mutated original row")
 	}
+	rows[0]["source_text"], rows[0]["translated_text"], cues[1]["text"] = "或是，", "或是，", "是，"
+	if _, merged, _ := ReadableTimeline(rows, cues); len(merged) != 1 || merged[0]["text"] != "或是，用來控制馬的韁繩" {
+		t.Fatalf("comma broke phrase: %+v", merged)
+	}
 	rows[1]["speaker"] = "B"
 	if _, separate, _ := ReadableTimeline(rows, cues); len(separate) != 2 {
 		t.Fatal("joined different speakers")
+	}
+}
+
+func TestReadableTimelineLeavesOtherScriptsAlone(t *testing.T) {
+	for _, text := range []string{"Hello", "日本語です", "한국어 漢字"} {
+		var rows []map[string]any
+		for i, end := range []int{1, 2, 3, 21004} {
+			rows = append(rows, map[string]any{"start_ms": i, "end_ms": end, "source_text": text})
+		}
+		if _, _, changed := ReadableTimeline(rows, nil); changed || len(ReadingRows(rows, true)) != 4 {
+			t.Errorf("changed %q", text)
+		}
+	}
+}
+
+func TestShortChineseTail(t *testing.T) {
+	var rows []map[string]any
+	for i, end := range []int{1, 2, 3, 10000} {
+		rows = append(rows, map[string]any{"start_ms": i, "end_ms": end, "source_text": "中文"})
+	}
+	fixed, _, changed := ReadableTimeline(rows, nil)
+	if !changed || fixed[0]["end_ms"] != int64(2500) {
+		t.Fatalf("short tail: %+v", fixed)
+	}
+}
+
+func TestMixedCollapsedTimes(t *testing.T) {
+	for _, durations := range [][]int{{1, 1, 1, 2, 2, 2, 9991}, {2, 1, 2, 1, 9994}, {10, 10, 10, 9970}} {
+		var rows []map[string]any
+		start := 0
+		for _, duration := range durations {
+			rows = append(rows, map[string]any{"start_ms": start, "end_ms": start + duration, "source_text": "測試"})
+			start += duration
+		}
+		fixed, _, changed := ReadableTimeline(rows, nil)
+		if !changed {
+			t.Fatalf("missed mixed millisecond fragments %v", durations)
+		}
+		for _, row := range fixed {
+			a, b := boundsOf(row)
+			if b-a < 200 {
+				t.Fatal(row)
+			}
+		}
+	}
+}
+
+func TestReimportedASSClock(t *testing.T) {
+	var ass strings.Builder
+	ass.WriteString("[Events]\n")
+	var start int64
+	for _, duration := range []int64{2, 1, 2, 1, 9994} {
+		fmt.Fprintf(&ass, "Dialogue: 0,%s,%s,Default,,0,0,0,,測試\n", assTime(start), assTime(start+duration))
+		start += duration
+	}
+	rows, err := ParseTranscript(ass.String(), "old.ass", 10000)
+	if err != nil || len(rows) != 5 {
+		t.Fatalf("ASS parse: %v %v", err, rows)
+	}
+	var cues []map[string]any
+	for i, row := range rows {
+		row["id"] = i + 1
+		cues = append(cues, map[string]any{"source_segment_ids": []any{i + 1}, "start_ms": row["start_ms"], "end_ms": row["end_ms"], "text": "譯文。"})
+	}
+	for _, track := range [][]map[string]any{nil, cues} {
+		fixed, translations, changed := ReadableTimeline(rows, track)
+		if !changed || len(translations) != len(track) {
+			t.Fatalf("re-imported ASS unchanged: %v", rows)
+		}
+		for _, items := range [][]map[string]any{fixed, translations} {
+			for i, item := range items {
+				a, b := boundsOf(item)
+				if a != int64(i*2000) || b != a+2000 {
+					t.Fatalf("bad projected interval %d-%d", a, b)
+				}
+			}
+		}
+	}
+	if a, b := boundsOf(rows[1]); a != 0 || b != 1 {
+		t.Fatal("mutated the editor track")
+	}
+	// Each of the first two pairs has a different translated cue even if
+	// their stored start times coincide.
+	grouped := []map[string]any{
+		{"source_segment_ids": []any{1, 2}, "start_ms": rows[0]["start_ms"], "end_ms": rows[1]["end_ms"], "text": "第一組"},
+		{"source_segment_ids": []any{3, 4}, "start_ms": rows[2]["start_ms"], "end_ms": rows[3]["end_ms"], "text": "第二組"},
+		cues[4],
+	}
+	_, translated, _ := ReadableTimeline(rows, grouped)
+	if len(translated) != 3 {
+		t.Fatal(translated)
+	}
+	for i, want := range [][2]int64{{0, 4000}, {4000, 8000}, {8000, 10000}} {
+		a, b := boundsOf(translated[i])
+		if a != want[0] || b != want[1] {
+			t.Fatalf("group %d got %d-%d want %v", i, a, b, want)
+		}
+	}
+	// Same speaker, but the overlap cannot result from a 1 ms import clamp.
+	rows[2]["end_ms"] = int64(15)
+	if _, _, changed := ReadableTimeline(rows, nil); changed {
+		t.Fatal("changed non-quantized overlap")
+	}
+	rows[2]["end_ms"] = int64(10)
+	rows[4]["start_ms"] = int64(20)
+	if _, _, changed := ReadableTimeline(rows, nil); changed {
+		t.Fatal("crossed a gap")
+	}
+	rows[4]["start_ms"] = int64(10)
+	rows[2]["speaker"] = "B"
+	if _, _, changed := ReadableTimeline(rows, nil); changed {
+		t.Fatal("changed overlapping rows across speakers")
 	}
 }

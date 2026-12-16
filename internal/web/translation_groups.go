@@ -73,24 +73,25 @@ func chineseTranslationSource(language, text string) bool {
 	if text == "" {
 		return false
 	}
-	switch language {
-	case "zh", "cmn", "yue", "chinese", "mandarin":
-		return true
-	case "":
-		han := false
-		for _, r := range text {
-			if unicode.Is(unicode.Han, r) {
-				han = true
-			} else if unicode.IsLetter(r) && !unicode.Is(unicode.Latin, r) {
-				return false
-			}
-		}
-		return han
+	if language != "" {
+		return ai.IsChineseLanguage(language)
 	}
-	return false
+
+	han := false
+	for _, r := range text {
+		if unicode.Is(unicode.Han, r) {
+			han = true
+		} else if unicode.IsLetter(r) && !unicode.Is(unicode.Latin, r) {
+			return false
+		}
+	}
+	return han
 }
 
 func subtitleTranslationUnits(segments []map[string]any, language string, missing map[int64]bool) []translationUnit {
+	if language == "auto" {
+		language = ""
+	}
 	units := make([]translationUnit, 0, len(segments))
 	for first := 0; first < len(segments); {
 		segment := segments[first]
@@ -106,12 +107,13 @@ func subtitleTranslationUnits(segments []map[string]any, language string, missin
 			for end < len(segments) && end-first < transcriptBatchSize {
 				next := segments[end]
 				nextSource := strings.TrimSpace(textValue(next["source_text"]))
+				nextChinese := chineseTranslationSource(language, nextSource)
 				if target != (missing == nil || missing[numberOf(next["id"])]) ||
-					(chinese && (!chineseTranslationSource(language, nextSource) || strings.HasSuffix(parts[len(parts)-1], "，"))) ||
-					(!chinese && !englishTranslationSource(language, nextSource)) ||
-					!canJoinTranslationSource(last, next, startMS, parts[len(parts)-1]) {
+					(!nextChinese && !englishTranslationSource(language, nextSource)) ||
+					!canJoinTranslationSource(last, next, startMS, parts[len(parts)-1], chinese || nextChinese) {
 					break
 				}
+				chinese = chinese || nextChinese
 				parts = append(parts, nextSource)
 				last = next
 				end++
@@ -146,14 +148,18 @@ func subtitleTranslationUnits(segments []map[string]any, language string, missin
 	return requested
 }
 
-func canJoinTranslationSource(last, next map[string]any, firstStart int64, lastText string) bool {
+func canJoinTranslationSource(last, next map[string]any, firstStart int64, lastText string, chinese bool) bool {
+	boundary := segmentation.HasSentenceBoundary
+	if chinese {
+		boundary = segmentation.EndsSentence
+	}
 	lastStart, lastEnd := numberOf(last["start_ms"]), numberOf(last["end_ms"])
 	nextStart, nextEnd := numberOf(next["start_ms"]), numberOf(next["end_ms"])
 	return lastStart >= 0 && lastEnd > lastStart && nextEnd > nextStart &&
 		nextStart >= lastEnd && nextStart-lastEnd <= translationGroupGapMS &&
 		nextEnd-firstStart <= int64(segmentation.DefaultMaxSeconds*1000) &&
 		strings.TrimSpace(textValue(last["speaker"])) == strings.TrimSpace(textValue(next["speaker"])) &&
-		!segmentation.HasSentenceBoundary(lastText)
+		!boundary(lastText)
 }
 
 func translationInputs(units []translationUnit, segments []map[string]any) ([]map[string]any, string) {

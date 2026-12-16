@@ -111,7 +111,8 @@ func correctionReplyError(expected []int, raw, name, message string) error {
 	}
 }
 
-func correctionIsChinese(language string) bool {
+// IsChineseLanguage recognizes locale codes and the language labels supplied by providers.
+func IsChineseLanguage(language string) bool {
 	for _, value := range strings.FieldsFunc(language, func(r rune) bool { return r == ',' || r == ';' }) {
 		value = strings.ToLower(strings.TrimSpace(value))
 		if strings.HasPrefix(value, "zh") || strings.HasPrefix(value, "cmn") || strings.Contains(value, "chinese") || strings.Contains(value, "mandarin") || strings.Contains(value, "cantonese") || strings.HasPrefix(value, "yue") || strings.Contains(value, "中文") || strings.Contains(value, "粵語") {
@@ -154,7 +155,7 @@ func correctionPrompt(request CorrectionRequest, items []orderedObject) string {
 		steps = append(steps, "逐字稿語言："+request.Language+"。")
 	}
 	texts := promptTexts(items)
-	if correctionIsChinese(request.Language) || autoChinese(request.Language, texts) {
+	if IsChineseLanguage(request.Language) || autoChinese(request.Language, texts) {
 		steps = append(steps, "若逐字稿語言為中文，使用台灣繁體中文與全形中文標點，按講者的原意修正簡體字、同音誤辨與不自然的用詞。先連讀前後片段再斷句。詞組、姓名或術語跨段時，不在中間加標點，不重複、補寫或移動其他 id 的字。中英夾雜時保留講者說的英文與原有語氣。覆核時保留正確的繁體字和台灣用詞。")
 	}
 	if request.Theme != "" {
@@ -164,7 +165,7 @@ func correctionPrompt(request CorrectionRequest, items []orderedObject) string {
 	if termsBlock != "" {
 		steps = append(steps, "專有名詞參考（校正時採用這些拼寫）：\n"+termsBlock)
 	}
-	if hints := taiwanHints(append(texts, request.Theme), request.Dictionary, request.Terms); hints != "" {
+	if hints := taiwanHints(texts, request.Theme+" "+tailRunes(request.PrecedingContext, CorrectionContextChars), request.Dictionary, request.Terms); hints != "" {
 		steps = append(steps, "以下中英對照只供辨認術語和校正拼寫。不要翻譯原文，不把英文換成中文，也不補上英文全名。", strings.TrimSpace(hints))
 	}
 	if request.PrecedingContext != "" {

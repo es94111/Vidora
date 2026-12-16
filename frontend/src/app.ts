@@ -140,6 +140,7 @@ interface AppVideo {
   tags: string[];
   segments: AppSegment[];
   translation_cues: AppTranslationCue[];
+  caption_timeline?: { segments: AppSegment[]; translation_cues: AppTranslationCue[] };
   settings: AppVideoSettings;
   current_subtitle_revision: number | null;
   segment_count: number;
@@ -1178,14 +1179,31 @@ function activeTranslationCues() {
   return Array.isArray(state.video?.translation_cues) ? state.video.translation_cues : [];
 }
 
+// Editor writes replace the tracks and invalidate their previous playback copy.
+function replaceSubtitleTracks(video: AppVideo, segments: AppSegment[], cues?: AppTranslationCue[], revision?: number | null) {
+  delete video.caption_timeline;
+  video.segments = segments;
+  video.segment_count = segments.length;
+  if (Array.isArray(cues)) video.translation_cues = cues;
+  if (typeof revision === "number") video.current_subtitle_revision = revision;
+}
+
+// A merged playback cue retains its first id. The remaining editor rows
+// can still seek to that same phrase through their original source ids.
+function playbackCueLookup(video: AppVideo | null) {
+  const byId = new Map<string, AppTranslationCue>();
+  const bySource = new Map<string, AppTranslationCue>();
+  for (const cue of video?.caption_timeline?.translation_cues ?? []) {
+    byId.set(String(cue.id), cue);
+    for (const id of cue.source_segment_ids ?? []) bySource.set(String(id), cue);
+  }
+  return (cue: AppTranslationCue) => byId.get(String(cue.id))
+    ?? bySource.get(String(cue.source_segment_ids?.[0])) ?? cue;
+}
+
 function setTranslationCues(cues: AppTranslationCue[] | null | undefined, revision: number | null | undefined = null, segments?: AppSegment[]) {
   if (!state.video || !Array.isArray(cues)) return;
-  state.video = {
-    ...state.video,
-    segments: segments ?? state.video.segments,
-    translation_cues: cues,
-    ...(typeof revision === "number" ? { current_subtitle_revision: revision } : {}),
-  };
+  replaceSubtitleTracks(state.video, segments ?? state.video.segments, cues, revision);
   renderTranscript();
   renderCurrentCaption();
 }
@@ -2660,7 +2678,7 @@ async function reloadSubtitles() {
   try {
     const payload = await request<AppVideoResponse>(`/api/videos/${videoId}`);
     if (state.video?.id !== videoId) return;
-    state.video = { ...state.video, ...payload.video };
+    state.video = { ...state.video, ...payload.video, caption_timeline: payload.video.caption_timeline, translation_cues: payload.video.translation_cues ?? [] };
     renderTranscript();
     renderGlossary();
     applySettings();
@@ -3473,7 +3491,8 @@ function renderTranslationCues(query = "") {
   const section = $("#translationCuesSection");
   const list = $<HTMLDivElement>("#translationCueList");
   const cues = activeTranslationCues();
-  const segments = activeSegments();
+  const playbackCue = playbackCueLookup(state.video);
+  const segments = state.video?.caption_timeline?.segments ?? activeSegments();
   const sourceById = new Map<string, AppSegment>(segments.map((segment: AppSegment) => [String(segment.id), segment] as [string, AppSegment]));
   const needle = query.toLocaleLowerCase();
   const matches = cues.filter((cue: AppTranslationCue) => {
@@ -3490,9 +3509,10 @@ function renderTranslationCues(query = "") {
     const seek = document.createElement("button");
     seek.type = "button";
     seek.className = "translation-cue-time";
-    seek.textContent = `${formatTime(cue.start_ms)}–${formatTime(cue.end_ms)}`;
-    seek.title = "跳到譯文字幕起始時間";
-    seek.addEventListener("click", () => seekTo(cue.start_ms));
+    const playing = playbackCue(cue);
+    seek.textContent = `${formatTime(playing.start_ms)}–${formatTime(playing.end_ms)}`;
+    seek.title = playing.text === cue.text ? "跳到譯文字幕起始時間" : `播放整句：${playing.text}`;
+    seek.addEventListener("click", () => seekTo(playing.start_ms));
     const copy = document.createElement("div");
     copy.className = "translation-cue-copy";
     appendHighlighted(copy, cue.text, query);
@@ -3506,7 +3526,7 @@ function renderTranslationCues(query = "") {
       link.className = "translation-cue-source";
       const excerpt = source?.source_text || `原文片段 ${sourceId}`;
       const range = (cue.source_word_ranges || []).find((item: AppWordRange) => String(item.segment_id) === String(sourceId));
-      link.textContent = `${formatTime(source?.start_ms ?? cue.start_ms)} · ${excerpt.slice(0, 26)}${excerpt.length > 26 ? "…" : ""}${range ? `（詞 ${range.word_start + 1}–${range.word_end + 1}）` : ""}`;
+      link.textContent = `${formatTime(source?.start_ms ?? playing.start_ms)} · ${excerpt.slice(0, 26)}${excerpt.length > 26 ? "…" : ""}${range ? `（詞 ${range.word_start + 1}–${range.word_end + 1}）` : ""}`;
       link.title = source?.source_text || "來源字幕已不存在";
       link.disabled = !source;
       if (source) link.addEventListener("click", () => seekTo(source.start_ms));
@@ -3687,6 +3707,8 @@ function debounced(fn: () => void, ms: number): () => void {
 function renderTranscript() {
   const segments = activeSegments();
   const translationCues = activeTranslationCues();
+  // Seek with the playback clock, but keep edits tied to the original ids and text.
+  const playbackStarts = new Map(state.video?.caption_timeline?.segments.map((row) => [row.id, row.start_ms]));
   const query = $<HTMLInputElement>("#transcriptSearch").value.trim();
   const lowerQuery = query.toLocaleLowerCase();
   const filtered = query
@@ -3703,8 +3725,9 @@ function renderTranscript() {
     const seek = document.createElement("button");
     seek.className = "transcript-time";
     seek.type = "button";
-    seek.textContent = formatTime(segment.start_ms);
-    seek.addEventListener("click", () => seekTo(segment.start_ms));
+    const seekMS = playbackStarts.get(segment.id) ?? segment.start_ms;
+    seek.textContent = formatTime(seekMS);
+    seek.addEventListener("click", () => seekTo(seekMS));
     const copy = document.createElement("div");
     copy.className = "transcript-copy";
     const original = document.createElement("p");
@@ -3798,14 +3821,8 @@ function renderTranscript() {
             body: JSON.stringify(body),
           });
           if (state.video?.id !== videoId) return;
-          if (Array.isArray(result.segments)) {
-            state.video.segments = result.segments;
-          } else {
-            const position = state.video.segments.findIndex((item) => item.id === segment.id);
-            if (position >= 0) state.video.segments[position] = result.segment;
-          }
-          if (Array.isArray(result.translation_cues)) state.video.translation_cues = result.translation_cues;
-          if (typeof result.revision === "number") state.video.current_subtitle_revision = result.revision;
+          const updated = result.segments ?? state.video.segments.map((item) => item.id === segment.id ? result.segment : item);
+          replaceSubtitleTracks(state.video, updated, result.translation_cues, result.revision);
           state.editingSegmentId = null;
           renderTranscript();
           renderCurrentCaption();
@@ -3885,7 +3902,9 @@ const captionEngine = VidoraCaptions.create({
   data: () => state.video ? {
     id: state.video.id, revision: state.video.current_subtitle_revision || 0,
     duration_ms: state.video.duration_ms, settings: state.video.settings as unknown as CaptionsSettings, mode: playerCaptionMode(),
-    segments: activeSegments(), translation_cues: activeTranslationCues(), layout: state.activeSubtitleLayout,
+    segments: state.video.caption_timeline?.segments ?? activeSegments(),
+    translation_cues: state.video.caption_timeline?.translation_cues ?? activeTranslationCues(),
+    layout: state.activeSubtitleLayout,
   } : null,
   onStyleInput: () => saveSettings(),
   onPresentationChange: (presentation: CaptionsPresentation) => {
@@ -5384,26 +5403,21 @@ async function previewBatchEdit() {
 async function applyBatchEdit() {
   if (!state.video) return;
   if (!batchRequired()) return;
+  const videoId = state.video.id;
   try {
-    const result = await request<AppSubtitleBatchResult>(`/api/videos/${state.video!.id}/subtitles`, {
+    const result = await request<AppSubtitleBatchResult>(`/api/videos/${videoId}/subtitles`, {
       method: "PUT", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         operations: batchOperations(),
         base_revision: state.video.current_subtitle_revision ?? 0,
       }),
     });
+    if (state.video?.id !== videoId) return;
     if (!result.applied) {
       batchStatus("沒有需要變更的內容。");
       return;
     }
-    state.video = {
-      ...state.video,
-      segments: result.segments,
-      translation_cues: Array.isArray(result.translation_cues)
-        ? result.translation_cues : state.video.translation_cues,
-      segment_count: result.segments.length,
-      current_subtitle_revision: result.revision,
-    };
+    replaceSubtitleTracks(state.video, result.segments, result.translation_cues, result.revision);
     renderTranscript();
     renderCurrentCaption();
     renderBatchPreview(result, `已套用：${result.summary}`);
@@ -5432,14 +5446,7 @@ async function applyCueOperations(operations: AppCueOperation[], description: st
     }
     // A slow response must not overwrite the video the user opened meanwhile.
     if (state.video?.id !== videoId) return result;
-    state.video = {
-      ...state.video,
-      segments: result.segments,
-      translation_cues: Array.isArray(result.translation_cues)
-        ? result.translation_cues : state.video.translation_cues,
-      segment_count: result.segments.length,
-      current_subtitle_revision: result.revision,
-    };
+    replaceSubtitleTracks(state.video, result.segments, result.translation_cues, result.revision);
     // The edited cue can be gone after a merge or a delete.
     state.editingSegmentId = null;
     renderTranscript();
@@ -5551,7 +5558,7 @@ async function splitLongCues() {
  */
 async function autoSplitExistingSubtitles(videoId: string) {
   if (!videoId || autoSplitHandled(videoId) || autoSplitInFlight.has(videoId)) return;
-  if (state.video?.id !== videoId || !hasLongSubtitleCue(state.video.segments)) return;
+  if (state.video?.id !== videoId || state.video.caption_timeline || !hasLongSubtitleCue(state.video.segments)) return;
   if (subtitleJobActive()) return;
   autoSplitInFlight.add(videoId);
   const operations = [{ type: "split_long" }];

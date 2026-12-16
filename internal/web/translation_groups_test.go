@@ -266,6 +266,24 @@ func TestGroupedTranslationResumesAfterSourceCursor(t *testing.T) {
 }
 
 func TestChineseWholePhraseTranslation(t *testing.T) {
+	english := []map[string]any{englishSource(1, 0, 2000, "It ended. Then we"), englishSource(2, 2000, 3000, "went home.")}
+	for _, lang := range []string{"en", ""} {
+		if len(subtitleTranslationUnits(english, lang, nil)) != 2 {
+			t.Fatalf("changed %q English alignment", lang)
+		}
+	}
+	for _, text := range []string{"如果下雨，", "先做完。接下來我們"} {
+		parts := []map[string]any{englishSource(1, 0, 900, text), englishSource(2, 900, 1700, "就改期。")}
+		if len(subtitleTranslationUnits(parts, "zh", nil)) != 1 {
+			t.Errorf("split unfinished clause %s", text)
+		}
+	}
+	mixed := []map[string]any{englishSource(1, 0, 500, "這個"), englishSource(2, 500, 900, "GPU"), englishSource(3, 900, 1800, "很快。")}
+	for _, lang := range []string{"", "auto", "zh-TW", "yue"} {
+		if groups := subtitleTranslationUnits(mixed, lang, nil); len(groups) != 1 || groups[0].input["source_text"] != "這個 GPU 很快。" {
+			t.Errorf("mixed %q: %+v", lang, groups)
+		}
+	}
 	rows := []map[string]any{
 		englishSource(1, 0, 2200, "這個任務需要長"),
 		englishSource(2, 2200, 4000, "時間執行。"),
