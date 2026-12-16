@@ -176,14 +176,18 @@ func prune(root, extension, keep string, maxBytes int64, maxAge time.Duration) {
 // those whose object-store mirror is confirmed, so eviction never
 // destroys the only playable form of a video. Copies classify reports
 // as unknown are returned oldest first (at most mirrorProbeBatch) so the
-// caller can probe their mirrors and a later pass can evict them; every
+// caller can probe their mirrors and a later pass can evict them.
+// Copies classify reports as retry — a settled probe whose result has
+// expired — fill only the batch slots the genuinely unknown copies did
+// not use, so retrying old probes never starves the rest of the cache.
+// Every
 // other copy counts toward the budget but is never removed, so the
 // cache may legitimately stay over budget. keep names one copy this
 // pass must not remove. Work directories and lock files never match the
 // glob. A copy touched (played) between the scan and its removal is
 // re-checked and kept, so a playback that just started is not evicted
 // from under its viewer.
-func pruneMirroredCopies(root, keep string, maxBytes int64, classify func(sourceID string) (evictable, unknown bool)) []string {
+func pruneMirroredCopies(root, keep string, maxBytes int64, classify func(sourceID string) (evictable, unknown, retry bool)) []string {
 	matches, err := filepath.Glob(filepath.Join(root, "*"+PlaybackExtension))
 	if err != nil {
 		return nil
@@ -221,7 +225,7 @@ func pruneMirroredCopies(root, keep string, maxBytes int64, classify func(source
 		}
 		return entries[i].path < entries[j].path
 	})
-	var unknown []string
+	var unknown, retries []string
 	for _, item := range entries {
 		if total <= maxBytes {
 			break
@@ -229,10 +233,16 @@ func pruneMirroredCopies(root, keep string, maxBytes int64, classify func(source
 		if item.sourceID == keep {
 			continue
 		}
-		evictable, isUnknown := classify(item.sourceID)
+		evictable, isUnknown, isRetry := classify(item.sourceID)
 		if isUnknown {
 			if len(unknown) < mirrorProbeBatch {
 				unknown = append(unknown, item.sourceID)
+			}
+			continue
+		}
+		if isRetry {
+			if len(retries) < mirrorProbeBatch {
+				retries = append(retries, item.sourceID)
 			}
 			continue
 		}
@@ -246,6 +256,9 @@ func pruneMirroredCopies(root, keep string, maxBytes int64, classify func(source
 		if err := os.Remove(item.path); err == nil {
 			total -= item.size
 		}
+	}
+	if len(unknown) < mirrorProbeBatch {
+		unknown = append(unknown, retries[:min(len(retries), mirrorProbeBatch-len(unknown))]...)
 	}
 	return unknown
 }

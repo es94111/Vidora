@@ -530,24 +530,30 @@ func (c *PlaybackCache) evictLocalCopies(keep string) {
 		return
 	}
 	defer c.evictMu.Unlock()
-	classify := func(sourceID string) (evictable, unknown bool) {
+	now := c.now()
+	classify := func(sourceID string) (evictable, unknown, retry bool) {
 		c.state.mu.Lock()
 		defer c.state.mu.Unlock()
 		if c.state.pending[sourceID] || c.publishing[sourceID] {
-			return false, false
+			return false, false, false
 		}
 		if c.published[sourceID] {
-			return true, false
+			return true, false, false
 		}
-		// Only genuinely unknown mirrors join the probe batch. A copy
-		// a probe already settled (absent, or inconclusive) must not
-		// occupy the bounded batch on every pass and starve newer
-		// copies whose mirrors exist but are unconfirmed; settled
-		// copies are re-probed by the playback paths instead.
-		if _, settled := c.mirrorProbed[sourceID]; settled {
-			return false, false
+		if c.probing[sourceID] {
+			return false, false, false
 		}
-		return false, !c.probing[sourceID]
+		// A copy a probe already settled must not occupy the bounded
+		// batch ahead of genuinely unknown copies and starve newer
+		// mirrors that exist but are unconfirmed. Once its result
+		// expires it may retry, but only in batch slots the unknown
+		// copies did not use — a transient bucket outage must not
+		// leave an already-mirrored cache over budget forever, and
+		// retrying it must not monopolize the batch either.
+		if probed, settled := c.mirrorProbed[sourceID]; settled {
+			return false, false, !now.Before(probed.until)
+		}
+		return false, true, false
 	}
 	unknown := pruneMirroredCopies(c.root, keep, c.cacheBytes, classify)
 	for _, sourceID := range unknown {

@@ -458,3 +458,39 @@ func TestDescribeTouchOnlyOnPrepare(t *testing.T) {
 		t.Fatalf("viewer describe did not refresh mtime: %v", info.ModTime())
 	}
 }
+
+// An inconclusive eviction probe is retried after its grace deadline, so
+// a transient bucket outage does not leave a mirrored cache over budget
+// until playback or a restart.
+func TestEvictionRetriesExpiredInconclusiveProbe(t *testing.T) {
+	cache, bucket := newEvictionCache(t, 50)
+	path := seedLocalCopy(t, cache, "copy1", 100, time.Now().Add(-time.Hour))
+	seedMirror(t, bucket, CopyObjectKey("copy1"))
+	cache.mirrorProbed["copy1"] = mirrorProbe{failures: 1, until: time.Now().Add(-time.Minute)}
+
+	cache.evictLocalCopies("")
+	waitForPublished(t, cache, "copy1")
+
+	cache.evictLocalCopies("")
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("mirrored copy survived eviction after probe retry: %v", err)
+	}
+}
+
+// Expired settled probes retry only in batch slots genuinely unknown
+// copies did not use: eight expired inconclusive copies older than an
+// unknown mirrored one do not starve it.
+func TestEvictionRetryDoesNotStarveUnknown(t *testing.T) {
+	cache, bucket := newEvictionCache(t, 850)
+	now := time.Now()
+	for i := 0; i < mirrorProbeBatch; i++ {
+		sourceID := "stale-" + itoa(int64(i))
+		seedLocalCopy(t, cache, sourceID, 100, now.Add(-time.Duration(10-i)*time.Hour))
+		cache.mirrorProbed[sourceID] = mirrorProbe{failures: 1, until: now.Add(-time.Minute)}
+	}
+	seedLocalCopy(t, cache, "mirrored", 100, now.Add(-time.Hour))
+	seedMirror(t, bucket, CopyObjectKey("mirrored"))
+
+	cache.evictLocalCopies("")
+	waitForPublished(t, cache, "mirrored")
+}
