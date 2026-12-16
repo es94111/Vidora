@@ -157,6 +157,8 @@ type mirrorProbe struct {
 	absent   bool
 	failures int
 	until    time.Time
+	// at is when the probe finished; eviction retries rotate by it.
+	at time.Time
 }
 
 // backgroundIntent is a declined StartBackground waiting on a mirror probe.
@@ -395,7 +397,7 @@ func (c *PlaybackCache) runMirrorProbe(sourceID, mimeType string, uploadIfAbsent
 		c.evictLocalCopies(sourceID)
 	case mirrorAbsent(err):
 		c.state.mu.Lock()
-		c.mirrorProbed[sourceID] = mirrorProbe{absent: true, until: now.Add(mirrorAbsentTTL)}
+		c.mirrorProbed[sourceID] = mirrorProbe{absent: true, until: now.Add(mirrorAbsentTTL), at: now}
 		c.state.mu.Unlock()
 		if localExists {
 			if uploadIfAbsent {
@@ -410,6 +412,7 @@ func (c *PlaybackCache) runMirrorProbe(sourceID, mimeType string, uploadIfAbsent
 		probed.absent = false
 		probed.failures++
 		probed.until = now.Add(mirrorProbeGrace)
+		probed.at = now
 		c.mirrorProbed[sourceID] = probed
 		c.state.mu.Unlock()
 		// With a local copy to serve, keep the old behavior of trying
@@ -531,17 +534,17 @@ func (c *PlaybackCache) evictLocalCopies(keep string) {
 	}
 	defer c.evictMu.Unlock()
 	now := c.now()
-	classify := func(sourceID string) (evictable, unknown, retry bool) {
+	classify := func(sourceID string) (evictable, unknown bool, retryAt time.Time) {
 		c.state.mu.Lock()
 		defer c.state.mu.Unlock()
 		if c.state.pending[sourceID] || c.publishing[sourceID] {
-			return false, false, false
+			return false, false, time.Time{}
 		}
 		if c.published[sourceID] {
-			return true, false, false
+			return true, false, time.Time{}
 		}
 		if c.probing[sourceID] {
-			return false, false, false
+			return false, false, time.Time{}
 		}
 		// A copy a probe already settled must not occupy the bounded
 		// batch ahead of genuinely unknown copies and starve newer
@@ -551,9 +554,16 @@ func (c *PlaybackCache) evictLocalCopies(keep string) {
 		// leave an already-mirrored cache over budget forever, and
 		// retrying it must not monopolize the batch either.
 		if probed, settled := c.mirrorProbed[sourceID]; settled {
-			return false, false, !now.Before(probed.until)
+			if now.Before(probed.until) {
+				return false, false, time.Time{}
+			}
+			at := probed.at
+			if at.IsZero() {
+				at = probed.until
+			}
+			return false, false, at
 		}
-		return false, true, false
+		return false, true, time.Time{}
 	}
 	unknown := pruneMirroredCopies(c.root, keep, c.cacheBytes, classify)
 	for _, sourceID := range unknown {

@@ -494,3 +494,30 @@ func TestEvictionRetryDoesNotStarveUnknown(t *testing.T) {
 	cache.evictLocalCopies("")
 	waitForPublished(t, cache, "mirrored")
 }
+
+// Expired retries rotate by last probe time: eight absent copies probed
+// more recently than a mirrored copy whose probe failed transiently do
+// not keep it out of the retry batch.
+func TestEvictionRetryRotatesByProbeTime(t *testing.T) {
+	cache, bucket := newEvictionCache(t, 850)
+	now := time.Now()
+	for i := 0; i < mirrorProbeBatch; i++ {
+		sourceID := "absent-" + itoa(int64(i))
+		seedLocalCopy(t, cache, sourceID, 100, now.Add(-time.Duration(10-i)*time.Hour))
+		cache.mirrorProbed[sourceID] = mirrorProbe{
+			absent: true,
+			until:  now.Add(-time.Minute),
+			at:     now.Add(-time.Hour),
+		}
+	}
+	seedLocalCopy(t, cache, "mirrored", 100, now.Add(-time.Hour))
+	seedMirror(t, bucket, CopyObjectKey("mirrored"))
+	cache.mirrorProbed["mirrored"] = mirrorProbe{
+		failures: 1,
+		until:    now.Add(-time.Minute),
+		at:       now.Add(-2 * time.Hour),
+	}
+
+	cache.evictLocalCopies("")
+	waitForPublished(t, cache, "mirrored")
+}
