@@ -44,13 +44,13 @@ var unifyInventoryPrefix = "列出本批片段中值得注意的術語（專有�
 	"只回 JSON：{\"renderings\":[{\"source\":\"原文詞\",\"rendering\":\"譯法\"}]}。最多 " +
 	strconv.Itoa(unifyMineChunk) + " 筆；沒有就回 {\"renderings\":[]}。\n"
 
-const unifyMinePrefix = "下面是整部影片各個術語實際使用的譯法清單（同一個 source 有多種譯法代表全片用詞不一致）。" +
+const unifyMinePrefix = "下面是整部影片各個術語實際使用的譯法清單（同一個 source 有多種譯法時，先辨別是否同義）。" +
 	"依術語表判斷：術語表已規定的譯名視為標準譯法；原文與譯名相同的術語保留原文拼法。" +
-	"回報需要統一的詞：unified 是統一後應採用的譯法——優先採用術語表規定的譯名，否則選清單中較自然的台灣用語（多數出現者優先）。" +
+	"回報需要統一的詞：unified 是統一後應採用的譯法——優先採用術語表規定的譯名，否則依語境選用台灣慣用譯名。同形異義詞不可統一，語意不明時略過，不以出現次數決定。" +
 	JSONReplyRules +
 	"只回 JSON：{\"terms\":[{\"source\":\"原文詞\",\"variants\":[\"譯法甲\",\"譯法乙\"],\"unified\":\"譯法甲\"}]}。沒有不一致就回 {\"terms\":[]}。\n"
 
-const unifyFixPrefix = "依「統一譯法表」與「術語表」修正譯文，讓同一個原文詞彙全片使用同一個譯法。" +
+const unifyFixPrefix = "依「統一譯法表」與「術語表」修正譯文，同一詞義全片採用一致譯法。若詞義或領域不同，保留各自譯法。" +
 	"只替換譯法不一致或違反術語表的詞：其他文字、語氣、句型、標點與空格一律原樣保留；不需要修正的項目不要回傳。" +
 	"換上的詞語本身不要附帶標點，也不使用引號「」『』或刪節號……。" +
 	"術語表中原文與譯名相同的術語保留原文拼法。" +
@@ -199,9 +199,11 @@ type unifyRendering struct {
 
 // collectUnifyRenderings extracts one chunk's term renderings.
 func collectUnifyRenderings(complete CompleteFunc, items []UnifyItem, glossary []GlossaryTerm) ([]unifyRendering, error) {
+	rows := unifyItemRows(items)
 	prompt := unifyInventoryPrefix +
+		taiwanHints(promptTexts(rows), "", glossary) +
 		"術語表：\n" + glossaryDictionary(glossary) + "\n" +
-		"待檢查片段：\n" + pyJSONValue(unifyItemRows(items))
+		"待檢查片段：\n" + pyJSONValue(rows)
 	raw, err := complete([]Message{
 		{Role: "system", Content: translateSystemPrompt},
 		{Role: "user", Content: prompt},
@@ -237,6 +239,7 @@ func analyseUnifyTerms(complete CompleteFunc, inventory []unifyInventoryEntry, g
 		rows = append(rows, orderedObject{{"source", entry.source}, {"renderings", entry.renderings}})
 	}
 	prompt := unifyMinePrefix +
+		taiwanHints(promptTexts(rows), "", glossary) +
 		"術語表：\n" + glossaryDictionary(glossary) + "\n" +
 		"譯法清單：\n" + pyJSONValue(rows)
 	raw, err := complete([]Message{
@@ -272,7 +275,8 @@ func analyseUnifyTerms(complete CompleteFunc, inventory []unifyInventoryEntry, g
 			continue
 		}
 		key := strings.ToLower(source)
-		if seen[key] || protected[key] {
+		// A single global replacement cannot express multiple valid senses.
+		if seen[key] || protected[key] || taiwanUsage.ambiguous(source) {
 			continue
 		}
 		seen[key] = true
@@ -287,10 +291,12 @@ func fixUnifyChunk(complete CompleteFunc, items []UnifyItem, terms []UnifyTerm, 
 	for _, term := range terms {
 		termGlossary = append(termGlossary, GlossaryTerm{Source: term.Source, Target: term.Unified})
 	}
+	rows := unifyItemRows(items)
 	prompt := unifyFixPrefix +
+		taiwanHints(promptTexts(rows), "", glossary, termGlossary) +
 		"術語表：\n" + glossaryDictionary(glossary) + "\n" +
 		"統一譯法表：\n" + glossaryDictionary(termGlossary) + "\n" +
-		"待修正片段：\n" + pyJSONValue(unifyItemRows(items))
+		"待修正片段：\n" + pyJSONValue(rows)
 	raw, err := complete([]Message{
 		{Role: "system", Content: translateSystemPrompt},
 		{Role: "user", Content: prompt},

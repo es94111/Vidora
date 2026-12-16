@@ -141,6 +141,11 @@ func openAITranscribe(ctx context.Context, client Doer, provider Provider, baseU
 	}
 	if language != "" {
 		fields = append(fields, [2]string{"language", language})
+		// Whisper treats this field as a writing sample. Avoid adding it
+		// to auto-detection or to unrelated compatible endpoints.
+		if IsChineseLanguage(language) && provider.Model == DefaultTranscriptionModel {
+			fields = append(fields, [2]string{"prompt", "這段錄音使用台灣繁體中文，依語意斷句，保留英文專有名詞與縮寫。"})
+		}
 	}
 	for _, field := range fields {
 		if err := writer.WriteField(field[0], field[1]); err != nil {
@@ -195,7 +200,7 @@ func geminiTranscribe(ctx context.Context, client Doer, provider Provider, audio
 		// text, so the clip becomes a single subtitle.
 		parts = append([]any{map[string]any{
 			"type": "text",
-			"text": "逐字轉錄這段音訊，只回傳逐字稿文字。",
+			"text": "逐字轉錄這段音訊，只回傳逐字稿文字。保留原語言，不翻譯、不摘要、不臆測。中文使用台灣繁體中文，依語意加標點，保留英文專有名詞與縮寫，不要在詞組中間換行。",
 		}}, content)
 	}
 	payload := map[string]any{

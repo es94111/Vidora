@@ -160,8 +160,14 @@ function translationText(segment: SubtitleSegmentInfo): string {
   return segment.translatedText || (segment.sourceText ? "（尚未翻譯）" : "");
 }
 
-function seek(milliseconds: number): void {
-  captions.requestSeek(milliseconds);
+function playbackRange(cue: TranslationCueInfo): string {
+  const playing = captions.playbackCue(cue);
+  return `${formatTime(playing.startMs)}–${formatTime(playing.endMs)}`;
+}
+
+function seekSource(sourceId: string): void {
+  const source = captions.segmentById.get(sourceId);
+  if (source) captions.requestSeek(captions.playbackStart(source));
 }
 
 /* ── segment edit (app.ts:3160-3255) ──────────────────────────────────── */
@@ -366,20 +372,15 @@ async function applyCueMutation(action: () => Promise<void>, message: string): P
 }
 
 function cueSourceLabel(cue: TranslationCueInfo, sourceId: string): { text: string; title: string; disabled: boolean } {
-  const source = sourceTextById.value.has(sourceId) ? segments.value.find((item) => item.id === sourceId) ?? null : null;
+  const source = captions.segmentById.get(sourceId);
+  const startMs = source ? captions.playbackStart(source) : captions.playbackCue(cue).startMs;
   const excerpt = source?.sourceText || `原文片段 ${sourceId}`;
   const range = cue.sourceWordRanges.find((item) => item.segmentId === sourceId);
   return {
-    text: `${formatTime(source?.startMs ?? cue.startMs)} · ${excerpt.slice(0, 26)}${excerpt.length > 26 ? "…" : ""}${range ? `（詞 ${range.wordStart + 1}–${range.wordEnd + 1}）` : ""}`,
+    text: `${formatTime(startMs)} · ${excerpt.slice(0, 26)}${excerpt.length > 26 ? "…" : ""}${range ? `（詞 ${range.wordStart + 1}–${range.wordEnd + 1}）` : ""}`,
     title: source?.sourceText || "來源字幕已不存在",
     disabled: !source,
   };
-}
-
-function seekCueSource(cue: TranslationCueInfo, sourceId: string): void {
-  const source = segments.value.find((item) => item.id === sourceId);
-  if (source) seek(source.startMs);
-  void cue;
 }
 
 /* ── toolbar actions ──────────────────────────────────────────────────── */
@@ -664,7 +665,7 @@ defineExpose({
 
     <div class="transcript-list" data-testid="transcript-list">
       <article v-for="segment in filteredSegments" :key="segment.id" class="transcript-row" :data-segment-id="segment.id">
-        <button class="transcript-time" type="button" @click="seek(segment.startMs)">{{ formatTime(segment.startMs) }}</button>
+        <button class="transcript-time" type="button" @click="seekSource(segment.id)">{{ formatTime(captions.playbackStart(segment)) }}</button>
         <div class="transcript-copy">
           <p>{{ segment.sourceText }}</p>
           <p
@@ -719,8 +720,8 @@ defineExpose({
       </div>
       <div class="translation-cue-list">
         <article v-for="(cue, index) in filteredCues" :key="cue.id" class="translation-cue-row" :data-cue-id="cue.id">
-          <button class="translation-cue-time" type="button" title="跳到譯文字幕起始時間" @click="seek(cue.startMs)">
-            {{ formatTime(cue.startMs) }}–{{ formatTime(cue.endMs) }}
+          <button class="translation-cue-time" type="button" title="跳到譯文字幕起始時間" @click="captions.requestSeek(captions.playbackCue(cue).startMs)">
+            {{ playbackRange(cue) }}
           </button>
           <div class="translation-cue-copy">
             <div>{{ cue.text }}</div>
@@ -733,7 +734,7 @@ defineExpose({
                   type="button"
                   :title="cueSourceLabel(cue, sourceId).title"
                   :disabled="cueSourceLabel(cue, sourceId).disabled"
-                  @click="seekCueSource(cue, sourceId)"
+                  @click="seekSource(sourceId)"
                 >{{ cueSourceLabel(cue, sourceId).text }}</button>
               </template>
               <span v-else>無來源映射</span>

@@ -407,6 +407,41 @@ const captionData = (): CaptionsHarnessCaptionData => ({
 });
 const descendants = (node: CaptionsHarnessElement): CaptionsHarnessElement[] => [node, ...node.children.flatMap((child) => child.children ? descendants(child as CaptionsHarnessElement) : [])];
 
+await check("classic playback uses repaired tracks until an edit or reload", () => {
+  const app = readFileSync(new URL("../../static/app.js", import.meta.url), "utf8");
+  const helpers = app.slice(app.indexOf("function activeSegments("), app.indexOf("function setTranslationCues("));
+  const config = app.slice(app.indexOf("const captionEngine = VidoraCaptions.create("));
+  const data = config.slice(config.indexOf("data: () =>") + 6, config.indexOf(",\n    onStyleInput:"));
+  const video = {
+    segments: [{ start_ms: 1 }],
+    translation_cues: [
+      { id: 7, start_ms: 1, source_segment_ids: ["1"] },
+      { id: 8, start_ms: 2, source_segment_ids: ["2"] },
+      { id: 9, start_ms: 2, source_segment_ids: ["2"] },
+    ],
+    caption_timeline: {
+      segments: [{ start_ms: 2500 }],
+      translation_cues: [
+        { id: 7, start_ms: 2500, source_segment_ids: [1, 2], text: "這個 GPU 很快" },
+        { id: 9, start_ms: 5000, source_segment_ids: [2], text: "另一段" },
+      ],
+    },
+  };
+  const context = createContext({ state: { video: structuredClone(video) }, playerCaptionMode: () => "translated" });
+  runInContext(helpers + "\nconst current = " + data, context);
+  assert.equal(runInContext("current().segments[0].start_ms", context), 2500);
+  assert.equal(runInContext("current().translation_cues[0].text", context), "這個 GPU 很快");
+  assert.equal(runInContext("activeSegments()[0].start_ms", context), 1);
+  assert.equal(runInContext("playbackCueLookup(state.video)({id: 7, start_ms: 1}).start_ms", context), 2500);
+  assert.equal(runInContext("playbackCueLookup(state.video)({id: 8, source_segment_ids: ['2'], start_ms: 2}).start_ms", context), 2500);
+  assert.equal(runInContext("playbackCueLookup(state.video)(activeTranslationCues()[2]).start_ms", context), 5000);
+  runInContext("replaceSubtitleTracks(state.video, [{ start_ms: 300 }], [], 2)", context);
+  assert.equal(runInContext("current().segments[0].start_ms", context), 300);
+  assert.equal(runInContext("current().translation_cues.length", context), 0);
+  context.state.video = video;
+  assert.equal(runInContext("current().segments[0].start_ms", context), 2500);
+});
+
 await check("server schema and normalisation parity", () => {
   const { api } = environment();
   assert.equal(schema.fields.length, 52);
@@ -848,6 +883,11 @@ await check("the default budget pages one even line at a time", () => {
   view.engine.apply();
   // 16 Chinese characters per line, one line per page, evened out (10 + 9).
   assert.deepEqual(plain(view.engine.pages(chinese, view.translation)), ["這是一段需要留在實際", "影片畫面內的長字幕"]);
+  // The midpoint would split 使用 after 使. Keep the Chinese word intact.
+  const phrase = "老師今天解釋如何使用人工智慧改善教學";
+  const pages = plain(view.engine.pages(phrase, view.translation));
+  assert.equal(pages.join(""), phrase);
+  assert.ok(pages.some((page) => page.includes("使用")), pages.join("|"));
   // 42 English characters per line, broken between words.
   const sourcePages = plain(view.engine.pages(english, view.source));
   assert.equal(sourcePages.join(" "), english);

@@ -1,4 +1,13 @@
 {
+  "caption_timeline_case": {
+    "segments": [
+      {"start_ms": 0, "end_ms": 1, "source_text": "這是"},
+      {"start_ms": 1, "end_ms": 2, "source_text": "中文"},
+      {"start_ms": 2, "end_ms": 3, "source_text": "測試"},
+      {"start_ms": 3, "end_ms": 24000, "source_text": "內容"}
+    ],
+    "first_playback_end_ms": 6000
+  },
   "folder": {
     "name": "遷移測試資料夾",
     "video_count": 1

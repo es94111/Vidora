@@ -280,22 +280,32 @@ func (s *Server) readingDocuments(r *http.Request, videoID string, owner *string
 
 func (s *Server) readingDocumentsFor(ctx context.Context, videoID string, owner *string,
 	segments []map[string]any, types []readingType) ([]map[string]any, error) {
+	var cues []map[string]any
+	for _, reading := range types {
+		if language, ok := strings.CutPrefix(reading.Kind, "transcript_"); ok && language != "original" {
+			var err error
+			cues, err = s.store.ListTranslationCues(ctx, videoID, owner)
+			if err != nil {
+				return nil, err
+			}
+			break
+		}
+	}
+	rows, projected, _ := captions.ReadableTimeline(segments, cues)
+	return s.renderReadingDocuments(ctx, videoID, owner, rows, projected, types)
+}
+
+func (s *Server) renderReadingDocuments(ctx context.Context, videoID string, owner *string, segments, cues []map[string]any, types []readingType) ([]map[string]any, error) {
 	var assets map[string]any
-	var grouped []map[string]any
+	grouped := captions.GroupedTranscript(segments, cues)
 	documents := make([]map[string]any, 0, len(types))
 	for _, reading := range types {
 		if language, ok := strings.CutPrefix(reading.Kind, "transcript_"); ok {
 			rows := segments
 			if language != "original" {
-				if grouped == nil {
-					cues, err := s.store.ListTranslationCues(ctx, videoID, owner)
-					if err != nil {
-						return nil, err
-					}
-					grouped = captions.GroupedTranscript(segments, cues)
-				}
 				rows = grouped
 			}
+			rows = captions.ReadingRows(rows, language == "original")
 			lines := make([]string, 0, len(rows))
 			for _, segment := range rows {
 				source := strings.TrimSpace(textOf(segment["source_text"]))

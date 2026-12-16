@@ -302,3 +302,24 @@ describe("效能：cue 大陣列 shallowRef／不可變替換（C15, X25）", ()
     expect(store.captionData()?.segments?.length).toBe(5000);
   });
 });
+
+it("uses repaired timing for playback without replacing the editable subtitles", () => {
+  const store = useCaptionsStore(pinia);
+  store.setClient(fakeClient().client);
+  const row = { id: 1, source_text: "長時間", start_ms: 0, end_ms: 1 };
+  const cue = { id: 2, text: "長", start_ms: 0, end_ms: 1 };
+  store.attach(detailFor("old", {
+    segments: [row], translation_cues: [cue],
+    caption_timeline: {
+      segments: [{ ...row, end_ms: 2200 }],
+      translation_cues: [{ ...cue, text: "長時間", end_ms: 2200 }],
+    },
+  }));
+  expect(store.segments[0].endMs).toBe(1);
+  expect(store.translationCues[0].text).toBe("長");
+  expect(store.captionData()?.segments?.[0].end_ms).toBe(2200);
+  expect(store.captionData()?.translation_cues?.[0].text).toBe("長時間");
+  store.setTranslationCues([], 8);
+  expect(store.captionData()?.segments?.[0].end_ms).toBe(1);
+  expect(store.captionData()?.translation_cues).toEqual([]);
+});

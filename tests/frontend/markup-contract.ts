@@ -493,6 +493,8 @@ test("the workspace player keeps its caption and history contracts", () => {
   const title = blockOf("function videoTitleText(");
   assert.ok(title.indexOf("translated_title") < title.indexOf("video?.title"),
     "the translated title must win when it exists");
+  assert.ok(script.includes("caption_timeline?.segments ?? activeSegments()"));
+  assert.ok(script.includes("caption_timeline?.translation_cues ?? activeTranslationCues()"));
   assert.ok(STATIC("index.html").includes('id="videoOriginalTitle"'));
   assert.ok(STATIC("app.css").includes(".video-original-title"));
   for (const token of ["renderReadingInto", "appendInlineMarkdown", "function copyChatMessage",

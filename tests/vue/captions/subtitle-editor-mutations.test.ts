@@ -94,3 +94,65 @@ describe("cue-merge failure routing (E06/S02 regression)", () => {
     expect(requests.some((entry) => entry.path.endsWith("/subtitles"))).toBe(false);
   });
 });
+
+it("依播放時間跳轉，編輯仍使用原始時間", async () => {
+  const store = useCaptionsStore(pinia);
+  store.setClient(fakeClient().client);
+  const detail = detailFor();
+  const segments = [0, 1, 2, 3].map((startMs) => ({
+    ...detail.segments[0], id: String(startMs), startMs, endMs: startMs === 3 ? 12000 : startMs + 1,
+  }));
+  const cues = segments.map(({ id, startMs, endMs }) => ({
+    id: "cue-" + id, startMs, endMs, text: "譯文", sourceSegmentIds: [id], sourceWordRanges: [],
+  }));
+  cues.push({ ...cues[3], id: "cue-3b", startMs: 8000 });
+  cues[3].endMs = 8000;
+  const sharedSourceCue = { ...cues[2], id: "cue-2b" };
+  const playback = segments.map((row, i) => ({ ...row, startMs: i * 3000, endMs: (i + 1) * 3000 }));
+  store.attach({
+    ...detail, segments, translationCues: [...cues.slice(0, 3), sharedSourceCue, ...cues.slice(3)],
+    captionTimeline: {
+      segments: playback,
+      translationCues: [
+        { ...cues[0], endMs: 3000 },
+        { ...cues[1], startMs: 3000, endMs: 9000, sourceSegmentIds: ["1", "2"] },
+        { ...sharedSourceCue, startMs: 6000, endMs: 9000 },
+        { ...cues[3], startMs: 9000, endMs: 10000 },
+        { ...cues[4], startMs: 10000 },
+      ],
+    },
+  });
+  const seeks: number[] = [];
+  store.setSeekHandler((ms) => seeks.push(ms));
+  const wrapper = mount(SubtitleEditor, {
+    attachTo: document.body,
+    global: { plugins: [pinia], stubs: { teleport: true } },
+  });
+  await flushPromises();
+  const source = wrapper.findAll(".transcript-time")[2];
+  const absorbedCueRow = wrapper.get('[data-cue-id="cue-2"]');
+  const time = absorbedCueRow.get(".translation-cue-time");
+  const link = absorbedCueRow.get(".translation-cue-source");
+  await source.trigger("click");
+  await time.trigger("click");
+  await link.trigger("click");
+  await wrapper.get('[data-cue-id="cue-2b"] .translation-cue-time').trigger("click");
+  await wrapper.get('[data-cue-id="cue-3"] .translation-cue-time').trigger("click");
+  await wrapper.get('[data-cue-id="cue-3b"] .translation-cue-time').trigger("click");
+  expect(seeks).toEqual([6000, 3000, 6000, 6000, 9000, 10000]);
+  expect(store.playbackCue({ ...cues[3], id: "unmapped" }).startMs).toBe(3);
+  expect(source.text()).toBe("00:00:06");
+  expect(time.text()).toBe("00:00:03–00:00:09");
+  expect(link.text()).toContain("00:00:06");
+  await absorbedCueRow.get(".translation-cue-actions button").trigger("click");
+  const inputs = absorbedCueRow.findAll<HTMLInputElement>('input[type="number"]');
+  expect(inputs.map((input) => input.element.value)).toEqual(["0.002", "0.003"]);
+
+  store.setTranslationCues([...cues], 8);
+  await flushPromises();
+  await source.trigger("click");
+  await time.trigger("click");
+  await link.trigger("click");
+  expect(seeks.slice(-3)).toEqual([2, 2, 2]);
+  wrapper.unmount();
+});

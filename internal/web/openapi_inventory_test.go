@@ -310,3 +310,29 @@ func TestOpenAPIV1AdminMirrorComplete(t *testing.T) {
 		}
 	}
 }
+
+func TestOpenAPICaptionTimeline(t *testing.T) {
+	var node any = oadDocument(t)
+	for _, key := range strings.Fields("paths /api/videos/{videoId} get responses 200 content application/json schema properties video properties caption_timeline") {
+		m, _ := node.(map[string]any)
+		node = m[key]
+		if node == nil {
+			t.Fatalf("missing %q in video response", key)
+		}
+	}
+	schema := node.(map[string]any)
+	props := schema["properties"].(map[string]any)
+	if schema["readOnly"] != true {
+		t.Fatal("playback timeline must be read-only")
+	}
+	for name, field := range map[string]string{"segments": "source_text", "translation_cues": "text"} {
+		arr := props[name].(map[string]any)
+		item := arr["items"].(map[string]any)
+		fields := item["properties"].(map[string]any)
+		for _, key := range []string{"start_ms", "end_ms", field} {
+			if fields[key] == nil {
+				t.Fatalf("%s missing %s", name, key)
+			}
+		}
+	}
+}

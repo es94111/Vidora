@@ -777,6 +777,7 @@ interface CaptionsGlobalApi {
   }
 
   const CJK = /[\u2e80-\u9fff\u3000-\u303f\uff00-\uffef\uac00-\ud7af]/;
+  const chineseWords = typeof Intl.Segmenter === "function" ? new Intl.Segmenter("zh-Hant", { granularity: "word" }) : null;
   const graphemes = typeof Intl.Segmenter === "function" ? new Intl.Segmenter(undefined, { granularity: "grapheme" }) : null;
 
   function captionCharWidth(character: string): number {
@@ -803,7 +804,13 @@ interface CaptionsGlobalApi {
         tokens.push(token);
         continue;
       }
-      const parts = token.match(/[\u2e80-\u9fff\u3000-\u303f\uff00-\uffef\uac00-\ud7af]\p{M}*|[^\u2e80-\u9fff\u3000-\u303f\uff00-\uffef\uac00-\ud7af]+/gu) || [token];
+      // Segment only Han runs. Keep the existing handling for mixed-in
+      // model names (e.g. GPT-4), punctuation, and older browsers.
+      const runs = chineseWords ? token.match(/(?:\p{Script=Han}\p{M}*)+|[^\p{Script=Han}]+/gu) : null;
+      const parts = (runs ?? [token]).flatMap((run) =>
+        chineseWords && /^\p{Script=Han}/u.test(run)
+          ? Array.from(chineseWords.segment(run), (part) => part.segment)
+          : run.match(/[\u2e80-\u9fff\u3000-\u303f\uff00-\uffef\uac00-\ud7af]\p{M}*|[^\u2e80-\u9fff\u3000-\u303f\uff00-\uffef\uac00-\ud7af]+/gu) ?? [run]);
       for (const part of parts) {
         if (tokens.length && /^[，。、；：！？）〕］｝〉》」』】….,!?;:)\]}%]$/.test(part)) tokens[tokens.length - 1] += part;
         else tokens.push(part);

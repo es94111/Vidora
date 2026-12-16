@@ -179,6 +179,10 @@ func TestDescribeInconclusiveProbeGraceThenEncodeFallback(t *testing.T) {
 	if calls := encoderCalls(t, logPath); len(calls) != 1 {
 		t.Fatalf("encoder ran %d times, want one fallback encode", len(calls))
 	}
+	// StateReady only guarantees the local copy. Don't let TempDir cleanup
+	// race the asynchronous write to the test bucket.
+	waitForPublished(t, cache, sourceID)
+	waitForMirrorSettled(t, cache, sourceID)
 }
 
 // StartBackground on a standby must not re-encode a copy the bucket

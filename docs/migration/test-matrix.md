@@ -228,6 +228,43 @@ PR-11d 把管理 API 接上 `internal/web`。`internal/web/admin_test.go` 的 12
 `tests/test_go_server.py` 的 16 個案例包含 `/api/app-version` 與 `internal/web` 實跑的
 管理 API 401 契約。細節見 `docs/migration/admin.md`。
 
+### 中文轉錄及字幕修復
+
+| 範圍 | 對應測試 |
+| --- | --- |
+| Vue 字幕編輯器時間標示與跳轉、合併後來源定位及編輯失效 | `tests/vue/captions/subtitle-editor-mutations.test.ts` 的「依播放時間跳轉，編輯仍使用原始時間」 |
+| 舊版字幕編輯器的原文與譯文跳轉、合併後與同來源獨立譯文定位、編輯失效及重載 | `tests/frontend/captions-harness.ts` 的 classic playback uses repaired tracks until an edit or reload、`tests/frontend/markup-contract.ts` |
+| 播放副本轉檔後，暫存目錄清理前須完成鏡像寫入 | `internal/media/playback_mirror_lru_test.go` 的 TestDescribeInconclusiveProbeGraceThenEncodeFallback |
+| 舊 ASS 時間量化後重匯、相同起點的播放定位 | `internal/captions/timeline_test.go` 的 TestReimportedASSClock |
+| 舊稿播放、原始時間與 JSON 下載 | `internal/web/captions_download_test.go` 的 TestCaptionTimelineContract、`internal/captions/timeline_test.go` 的 TestReadableTimeline |
+| 影片詳情的選填播放資料 | `internal/web/openapi_inventory_test.go` 的 TestOpenAPICaptionTimeline |
+| 跨語言分句及稀疏字詞時間 | `internal/web/translation_groups_test.go` 的 TestChineseWholePhraseTranslation、`internal/segmentation/findword_test.go` 的 TestSparseChineseWordTimes |
+| 台灣繁體用詞及自訂詞庫 | `internal/ai/taiwan_terms_test.go` 的 TestTaiwanTermCoverage、TestTaiwanCorrectionAndReview |
+
+舊版播放器由 `tests/frontend/markup-contract.ts` 核對資料來源。短尾段、英文匯出與逗號後的半句分別由 TestShortChineseTail、TestBundleOriginalTimestamps、TestChineseWholePhraseTranslation 驗證。
+
+v1.124.0 驗收輸出節錄（執行方式見 [驗收清單](../../specs/010-chinese-captions/tasks.md)）
+
+```text
+--- PASS: TestCaptionTimelineContract (0.20s)
+--- PASS: TestBundleOriginalTimestamps (0.20s)
+--- PASS: TestOpenAPICaptionTimeline (0.02s)
+--- PASS: TestChineseWholePhraseTranslation (0.00s)
+--- PASS: TestTaiwanTermCoverage (0.00s)
+--- PASS: TestTaiwanCorrectionAndReview (0.00s)
+--- PASS: TestSparseChineseWordTimes (0.00s)
+--- PASS: TestShortAlignedBoundary (0.00s)
+--- PASS: TestReadableTimeline (0.00s)
+--- PASS: TestLegacyChineseGroupKeepsBothSourceIDs (0.00s)
+--- PASS: TestShortChineseTail (0.00s)
+--- PASS: TestMixedCollapsedTimes (0.00s)
+--- PASS: TestReimportedASSClock (0.00s)
+--- PASS: TestDescribeInconclusiveProbeGraceThenEncodeFallback (0.28s)
+✓ tests/vue/captions/subtitle-editor-mutations.test.ts > 依播放時間跳轉，編輯仍使用原始時間 6ms
+CAPTIONS_OK classic playback uses repaired tracks until an edit or reload
+CAPTIONS_HARNESS_OK 24
+```
+
 ## 5. 維護規則
 
 1. 新增功能 → 先在此表新增一列（含預期測試檔名），再寫測試。

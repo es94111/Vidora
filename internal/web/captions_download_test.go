@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"os"
 	"sort"
 	"strings"
 	"testing"
@@ -229,5 +230,79 @@ func TestVideoCaptionsDownloadFollowsCaptionBudget(t *testing.T) {
 	}
 	if got := cues(); got != 1 {
 		t.Errorf("two 30-character lines cues = %d, want 1", got)
+	}
+}
+
+func TestCaptionTimelineContract(t *testing.T) {
+	raw, err := os.ReadFile("../../tests/fixtures/dataset.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixture struct {
+		Case struct {
+			Rows []map[string]any `json:"segments"`
+			End  int              `json:"first_playback_end_ms"`
+		} `json:"caption_timeline_case"`
+	}
+	if err = json.Unmarshal(raw, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	server, manager := videoTestServer(t)
+	videoID, _ := seedVideo(t, server)
+	owner := adminTestStaff
+	if _, err = server.store.ReplaceSegments(context.Background(), videoID, fixture.Case.Rows, &owner, nil); err != nil {
+		t.Fatal(err)
+	}
+	cookie := signedIn(t, manager, owner)
+	get := func(path string) []byte {
+		resp := adminRequest(t, server, http.MethodGet, "/api/videos/"+videoID+path, cookie, "", nil)
+		if resp.Code != 200 {
+			t.Fatalf("%s: %d %s", path, resp.Code, resp.Body)
+		}
+		return resp.Body.Bytes()
+	}
+	type track struct {
+		Segments []struct {
+			End int `json:"end_ms"`
+		} `json:"segments"`
+		Cues []any `json:"translation_cues"`
+	}
+	var detail struct {
+		Video struct {
+			track
+			Display track `json:"caption_timeline"`
+		} `json:"video"`
+	}
+	if err = json.Unmarshal(get(""), &detail); err != nil {
+		t.Fatal(err)
+	}
+	display := detail.Video.Display
+	if len(display.Segments) != 4 || display.Segments[0].End != fixture.Case.End || display.Cues == nil || len(detail.Video.Segments) != 4 || detail.Video.Segments[0].End != 1 {
+		t.Fatalf("detail=%+v", detail)
+	}
+	files := zipEntries(t, get("/bundle?kind=captions"))
+	for _, data := range [][]byte{get("/captions?format=json"), []byte(files["captions/transcript.json"])} {
+		var original track
+		if err = json.Unmarshal(data, &original); err != nil || len(original.Segments) != 4 || original.Segments[0].End != 1 {
+			t.Fatalf("JSON changed original timeline %v: %s", err, data)
+		}
+	}
+}
+
+func TestBundleOriginalTimestamps(t *testing.T) {
+	server, manager := videoTestServer(t)
+	videoID, _ := seedVideo(t, server)
+	owner := adminTestStaff
+	rows := []map[string]any{{"start_ms": 0, "end_ms": 5000, "source_text": "First sentence. Second sentence."}}
+	if _, err := server.store.ReplaceSegments(context.Background(), videoID, rows, &owner, nil); err != nil {
+		t.Fatal(err)
+	}
+	resp := adminRequest(t, server, http.MethodGet, "/api/videos/"+videoID+"/bundle?kind=text", signedIn(t, manager, owner), "", nil)
+	if resp.Code != 200 {
+		t.Fatalf("bundle: %d %s", resp.Code, resp.Body)
+	}
+	body := zipEntries(t, resp.Body.Bytes())["reading/transcript_original.txt"]
+	if strings.Count(body, "[00:") != 2 {
+		t.Fatalf("expected two timestamps, got %s", body)
 	}
 }

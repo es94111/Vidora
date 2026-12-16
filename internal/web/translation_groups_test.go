@@ -264,3 +264,41 @@ func TestGroupedTranslationResumesAfterSourceCursor(t *testing.T) {
 		t.Fatalf("completed translation changed: %q", got)
 	}
 }
+
+func TestChineseWholePhraseTranslation(t *testing.T) {
+	english := []map[string]any{englishSource(1, 0, 2000, "It ended. Then we"), englishSource(2, 2000, 3000, "went home.")}
+	for _, lang := range []string{"en", ""} {
+		if len(subtitleTranslationUnits(english, lang, nil)) != 2 {
+			t.Fatalf("changed %q English alignment", lang)
+		}
+	}
+	for _, text := range []string{"如果下雨，", "先做完。接下來我們"} {
+		parts := []map[string]any{englishSource(1, 0, 900, text), englishSource(2, 900, 1700, "就改期。")}
+		if len(subtitleTranslationUnits(parts, "zh", nil)) != 1 {
+			t.Errorf("split unfinished clause %s", text)
+		}
+	}
+	mixed := []map[string]any{englishSource(1, 0, 500, "這個"), englishSource(2, 500, 900, "GPU"), englishSource(3, 900, 1800, "很快。")}
+	for _, lang := range []string{"", "auto", "zh-TW", "yue"} {
+		if groups := subtitleTranslationUnits(mixed, lang, nil); len(groups) != 1 || groups[0].input["source_text"] != "這個 GPU 很快。" {
+			t.Errorf("mixed %q: %+v", lang, groups)
+		}
+	}
+	rows := []map[string]any{
+		englishSource(1, 0, 2200, "這個任務需要長"),
+		englishSource(2, 2200, 4000, "時間執行。"),
+		englishSource(3, 4000, 5000, "下一句"),
+		englishSource(4, 5000, 5800, "另外一人"),
+	}
+	rows[0]["word_timings"] = []any{map[string]any{"text": "這"}}
+	rows[3]["speaker"] = "B"
+	for _, lang := range []string{"zh", "", "cmn"} {
+		units := subtitleTranslationUnits(rows, lang, nil)
+		if len(units) != 3 || units[0].input["source_text"] != "這個任務需要長時間執行。" || units[0].input["word_timings"] != nil || units[0].input[ai.TranslationContextKey] == nil {
+			t.Fatalf("%q: %+v", lang, units)
+		}
+		if partial := subtitleTranslationUnits(rows, lang, map[int64]bool{2: true}); len(partial) != 1 || len(partial[0].sources) != 1 {
+			t.Fatal("merged an already translated row")
+		}
+	}
+}

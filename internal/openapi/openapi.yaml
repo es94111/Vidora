@@ -6045,7 +6045,45 @@ paths:
                 type: object
                 required: [video]
                 properties:
-                  video: { $ref: "#/components/schemas/LibraryMediaItem" }
+                  video:
+                    type: object
+                    allOf:
+                      - $ref: "#/components/schemas/LibraryMediaItem"
+                    properties:
+                      caption_timeline:
+                        type: object
+                        readOnly: true
+                        description: 僅在舊字幕需修復時提供。播放使用此時間軸，編輯仍使用影片原始字幕。
+                        required: [segments, translation_cues]
+                        properties:
+                          segments:
+                            type: array
+                            description: 播放用的原文片段。
+                            items:
+                              type: object
+                              required: [start_ms, end_ms, source_text]
+                              properties:
+                                id: { type: integer }
+                                start_ms: { type: integer }
+                                end_ms: { type: integer }
+                                source_text: { type: string }
+                                translated_text: { type: string }
+                                speaker: { type: string }
+                                word_timings: { type: array, items: { type: object } }
+                          translation_cues:
+                            type: array
+                            description: 播放用的譯文片段。
+                            items:
+                              type: object
+                              required: [start_ms, end_ms, text]
+                              properties:
+                                id: { type: integer }
+                                start_ms: { type: integer }
+                                end_ms: { type: integer }
+                                text: { type: string }
+                                source_text: { type: string }
+                                source_segment_ids: { type: array, items: { type: [integer, string] } }
+                                source_word_ranges: { type: array, items: { type: object } }
         "404": { $ref: "#/components/responses/Error" }
         "4XX":
           $ref: "#/components/responses/Error"

@@ -58,3 +58,38 @@ func TestPartitionWordsKeepsMixedScriptTiming(t *testing.T) {
 		t.Errorf("piece 0 end = %v, want 2500", got)
 	}
 }
+
+func TestSparseChineseWordTimes(t *testing.T) {
+	rows, err := SplitCue(map[string]any{
+		"start_ms": 0, "end_ms": 15000, "source_text": "這是第一句。這是第二句。這是第三句。這是第四句。這是第五句。",
+		"word_timings": []any{map[string]any{"text": "第一句", "start_ms": 800, "end_ms": 3000}, map[string]any{"text": "第二句", "start_ms": 3600, "end_ms": 6000}},
+	}, 7, 68)
+	if err != nil || len(rows) != 5 {
+		t.Fatalf("split: %v %v", rows, err)
+	}
+	if rows[0]["end_ms"] != 3600 {
+		t.Fatalf("lost actual boundary: %v", rows)
+	}
+	for _, row := range rows {
+		if row["end_ms"].(int)-row["start_ms"].(int) < 1000 {
+			t.Fatalf("collapsed timeline: %v", rows)
+		}
+	}
+}
+
+func TestChineseClauseCut(t *testing.T) {
+	rows, err := SplitCue(map[string]any{"source_text": "這個任務需要長時間執行才能順利完成。", "start_ms": 0, "end_ms": 6000}, 7, 16)
+	if err != nil || len(rows) < 2 || rows[0]["source_text"] != "這個任務需要" {
+		t.Fatalf("cut a phrase: %v %v", rows, err)
+	}
+}
+
+func TestShortAlignedBoundary(t *testing.T) {
+	rows, err := SplitCue(map[string]any{"start_ms": 0, "end_ms": 1000, "source_text": "好。來。", "word_timings": []any{
+		map[string]any{"text": "好", "start_ms": 0, "end_ms": 100},
+		map[string]any{"text": "來", "start_ms": 100, "end_ms": 1000},
+	}}, 7, 68)
+	if err != nil || len(rows) != 2 || rows[0]["end_ms"] != 100 || len(rows[1]["word_timings"].([]any)) != 1 {
+		t.Fatalf("lost short aligned word: %v %v", err, rows)
+	}
+}

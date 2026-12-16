@@ -1,0 +1,672 @@
+domain,source,target,tgt_lng,aliases
+法律,Constitution,憲法,zh-TW,宪法
+法律,Regulation,法規,zh-TW,法规
+法律,Statute,法令,zh-TW,
+法律,Ordinance,條例,zh-TW,条例
+法律,Code,法典,zh-TW,
+法律,Amendment,修正案,zh-TW,
+法律,Clause,條款,zh-TW,条款
+法律,Subsection,小節,zh-TW,小节
+法律,Proviso,但書,zh-TW,但书
+法律,Schedule,附表,zh-TW,
+法律,Jurisdiction,管轄權,zh-TW,管辖权
+法律,Supreme Court,最高法院,zh-TW,
+法律,High Court,高等法院,zh-TW,
+法律,District Court,地方法院,zh-TW,
+法律,Magistrate Court,治安法院,zh-TW,
+法律,Appeal Court,上訴法院,zh-TW,上诉法院
+法律,Circuit Court,巡迴法院,zh-TW,巡回法院
+法律,Tribunal,法庭,zh-TW,
+法律,Justice,大法官,zh-TW,
+法律,Magistrate,治安法官,zh-TW,
+法律,Prosecutor,檢察官,zh-TW,检察官
+法律,Attorney,律師,zh-TW,律师
+法律,Counsel,法律顧問,zh-TW,法律顾问
+法律,Solicitor,事務律師,zh-TW,事务律师
+法律,Barrister,大律師,zh-TW,大律师
+法律,Plaintiff,原告,zh-TW,
+法律,Defendant,被告,zh-TW,
+法律,Appellant,上訴人,zh-TW,上诉人
+法律,Respondent,被上訴人,zh-TW,被上诉人
+法律,Expert witness,證人,zh-TW,证人
+法律,Jury,陪審團,zh-TW,陪审团
+法律,Juror,陪審員,zh-TW,陪审员
+法律,Bailiff,法警,zh-TW,
+法律,Clerk,書記官,zh-TW,书记官
+法律,Court reporter,法庭記錄員,zh-TW,法庭记录员
+法律,Civil case,民事案件,zh-TW,
+法律,Criminal case,刑事案件,zh-TW,
+法律,Administrative case,行政案件,zh-TW,
+法律,Appeal,上訴,zh-TW,上诉
+法律,Hearing,聽證,zh-TW,听证
+法律,Trial,審判,zh-TW,审判
+法律,Verdict,判決,zh-TW,判决
+法律,Judgment,判決,zh-TW,判决
+法律,Order,命令,zh-TW,
+法律,Decree,法令,zh-TW,
+法律,Ruling,裁定,zh-TW,
+法律,Dissenting opinion,異議意見,zh-TW,异议意见
+法律,Concurring opinion,附議意見,zh-TW,附议意见
+法律,Majority opinion,多數意見,zh-TW,多数意见
+法律,Minority opinion,少數意見,zh-TW,少数意见
+法律,Precedent,先例,zh-TW,
+法律,Binding precedent,有拘束力的先例,zh-TW,
+法律,Persuasive precedent,有說服力的先例,zh-TW,有说服力的先例
+法律,Stare decisis,遵循先例,zh-TW,
+法律,Common law,普通法,zh-TW,
+法律,Statute law,成文法,zh-TW,
+法律,Equity,衡平法,zh-TW,
+法律,Customary law,習慣法,zh-TW,习惯法
+法律,International law,國際法,zh-TW,国际法
+法律,Domestic law,國內法,zh-TW,国内法
+法律,Public law,公法,zh-TW,
+法律,Private law,私法,zh-TW,
+法律,Criminal law,刑法,zh-TW,
+法律,Civil law,民法,zh-TW,
+法律,Administrative law,行政法,zh-TW,
+法律,Constitutional law,憲法,zh-TW,宪法
+法律,Contract law,契約法,zh-TW,契约法
+法律,Property law,財產法,zh-TW,财产法
+法律,Family law,家事法,zh-TW,
+法律,Labor law,勞動法,zh-TW,劳动法
+法律,Commercial law,商法,zh-TW,
+法律,Bankruptcy law,破產法,zh-TW,破产法
+法律,Tax law,稅法,zh-TW,税法
+法律,Environmental law,環境法,zh-TW,环境法
+法律,Intellectual property law,智慧財產權法,zh-TW,智慧财产权法|知识产权法|知識產權法
+法律,Deed,契據,zh-TW,契据
+法律,Will,遺囑,zh-TW,遗嘱
+法律,Trust,信託,zh-TW,信托
+法律,Lease,租約,zh-TW,租约
+法律,License,許可證,zh-TW,许可证
+法律,Patent,專利,zh-TW,专利
+法律,Copyright,著作權,zh-TW,著作权|版权|版權
+法律,Trademark,商標,zh-TW,商标
+法律,Infringement,侵權,zh-TW,侵权
+法律,Breach,違約,zh-TW,违约
+法律,Liability,責任,zh-TW,责任
+法律,Negligence,過失,zh-TW,过失
+法律,Fraud,詐欺,zh-TW,诈欺
+法律,Theft,竊盜,zh-TW,窃盗
+法律,Assault,攻擊,zh-TW,攻击
+法律,Battery,傷害,zh-TW,伤害
+法律,Murder,謀殺,zh-TW,谋杀
+法律,Manslaughter,過失致死,zh-TW,过失致死
+法律,Robbery,強盜,zh-TW,强盗
+法律,Burglary,侵入住宅竊盜,zh-TW,侵入住宅窃盗
+法律,Arson,縱火,zh-TW,纵火
+法律,Forgery,偽造,zh-TW,伪造
+法律,Perjury,偽證,zh-TW,伪证
+法律,Contempt of court,藐視法庭,zh-TW,藐视法庭
+科技,GPT,,auto,
+科技,Claude,,auto,
+科技,Gemini,,auto,
+科技,LLaMA,,auto,
+科技,Mistral,,auto,
+科技,OpenAI,,auto,
+科技,Anthropic,,auto,
+科技,Google,,auto,
+科技,DeepMind,,auto,
+科技,Meta,,auto,
+科技,Microsoft,,auto,
+科技,Amazon,,auto,
+科技,Apple,,auto,
+科技,NVIDIA,,auto,
+科技,Intel,,auto,
+科技,AMD,,auto,
+科技,IBM,,auto,
+科技,Oracle,,auto,
+科技,Salesforce,,auto,
+科技,Adobe,,auto,
+科技,Autodesk,,auto,
+科技,Algorithm,演算法,zh-TW,算法
+科技,Avatar,頭像,zh-TW,头像
+科技,IP Address,IP 位址,zh-TW,
+科技,Cloud Computing,雲端運算,zh-TW,云端运算|云计算|雲計算
+科技,Big Data,大數據,zh-TW,大数据
+科技,Machine Learning,機器學習,zh-TW,机器学习
+科技,Deep Learning,深度學習,zh-TW,深度学习
+科技,Neural Network,神經網路,zh-TW,神经网路|神经网络|神經網絡
+科技,Operating System,作業系統,zh-TW,作业系统|操作系统|操作系統
+科技,Virtual Machine,虛擬機器,zh-TW,虚拟机器
+科技,Domain Name,網域名稱,zh-TW,网域名称|域名
+科技,Cloud Storage,雲端儲存,zh-TW,云端储存|云存储|雲存儲
+科技,Hard Drive,硬碟,zh-TW,硬盘|硬盤
+科技,Solid State Drive,固態硬碟,zh-TW,固态硬碟
+科技,User Interface,使用者介面,zh-TW,用户界面|用戶界面
+科技,User Experience,使用者體驗,zh-TW,使用者体验|用户体验|用戶體驗
+科技,Firmware,韌體,zh-TW,韧体|固件
+科技,Ethernet,乙太網路,zh-TW,乙太网路
+科技、程式設計,Database,資料庫,zh-TW,资料库|数据库|數據庫
+科技,Malware,惡意軟體,zh-TW,恶意软体
+科技,Firewall,防火牆,zh-TW,防火墙
+科技,Pixel,像素,zh-TW,
+科技,Resolution,解析度,zh-TW,分辨率
+音樂,Melody,旋律,zh-TW,
+音樂,Harmony,和聲,zh-TW,和声
+音樂,Chord,和弦,zh-TW,
+音樂,Scale,音階,zh-TW,音阶
+音樂,Sharp,升號,zh-TW,升号
+音樂,Flat,降號,zh-TW,降号
+音樂,Natural,還原號,zh-TW,还原号
+音樂,Time signature,拍號,zh-TW,拍号
+音樂,Staff,五線譜,zh-TW,五线谱
+音樂,Clef,譜號,zh-TW,谱号
+音樂,Treble clef,高音譜號,zh-TW,高音谱号
+音樂,Bass clef,低音譜號,zh-TW,低音谱号
+音樂,Piano,鋼琴,zh-TW,钢琴
+音樂,Guitar,吉他,zh-TW,
+音樂,Bass,貝斯,zh-TW,贝斯
+音樂,Drums,鼓,zh-TW,
+音樂,Violin,小提琴,zh-TW,
+音樂,Cello,大提琴,zh-TW,
+音樂,Flute,長笛,zh-TW,长笛
+音樂,Saxophone,薩克斯風,zh-TW,萨克斯风
+音樂,Trumpet,小號,zh-TW,小号
+音樂,Trombone,長號,zh-TW,长号
+音樂,Clarinet,單簧管,zh-TW,单簧管
+音樂,Oboe,雙簧管,zh-TW,双簧管
+音樂,Harp,豎琴,zh-TW,竖琴
+音樂,Accordion,手風琴,zh-TW,手风琴
+音樂,Harmonica,口琴,zh-TW,
+音樂,Ukulele,烏克麗麗,zh-TW,乌克丽丽
+音樂,Banjo,班卓琴,zh-TW,
+音樂,Mandolin,曼陀林,zh-TW,
+音樂,Sitar,西塔琴,zh-TW,
+音樂,Erhu,二胡,zh-TW,
+音樂,Guzheng,古箏,zh-TW,古筝
+音樂,Pipa,琵琶,zh-TW,
+音樂,Dizi,笛子,zh-TW,
+音樂,Suona,嗩吶,zh-TW,唢呐
+音樂,Percussion,打擊樂,zh-TW,打击乐
+音樂,Strings,弦樂,zh-TW,弦乐
+音樂,Woodwind,木管,zh-TW,
+音樂,Brass,銅管,zh-TW,铜管
+音樂,Bow,琴弓,zh-TW,
+音樂,Reed,簧片,zh-TW,
+音樂,Valve,活塞,zh-TW,
+音樂,Drumstick,鼓棒,zh-TW,
+音樂,Cymbal,鈸,zh-TW,钹
+音樂,Snare,小鼓,zh-TW,
+音樂,Bass drum,大鼓,zh-TW,
+音樂,Tom-tom,通通鼓,zh-TW,
+音樂,Hi-hat,踩鈸,zh-TW,踩钹
+音樂,Composer,作曲家,zh-TW,
+音樂,Arranger,編曲者,zh-TW,编曲者
+音樂,Conductor,指揮,zh-TW,指挥
+音樂,Performer,演奏者,zh-TW,
+音樂,Vocalist,主唱,zh-TW,
+音樂,Backup singer,和聲,zh-TW,和声
+音樂,Session musician,錄音室樂手,zh-TW,录音室乐手
+音樂,Concert hall,音樂廳,zh-TW,音乐厅
+音樂,Orchestra,管弦樂團,zh-TW,管弦乐团
+音樂,Ensemble,合奏團,zh-TW,合奏团
+音樂,Choir,合唱團,zh-TW,合唱团
+音樂,Classical,古典音樂,zh-TW,古典音乐
+音樂,Jazz,爵士樂,zh-TW,爵士乐
+音樂,Rock,搖滾樂,zh-TW,摇滚乐
+音樂,Blues,藍調,zh-TW,蓝调
+音樂,Country,鄉村音樂,zh-TW,乡村音乐
+音樂,Folk,民謠,zh-TW,民谣
+音樂,Hip hop,嘻哈音樂,zh-TW,嘻哈音乐
+音樂,R&B,節奏藍調,zh-TW,节奏蓝调
+音樂,Reggae,雷鬼,zh-TW,
+音樂,Latin,拉丁音樂,zh-TW,拉丁音乐
+音樂,World music,世界音樂,zh-TW,世界音乐
+音樂,Experimental,實驗音樂,zh-TW,实验音乐
+音樂,Avant-garde,前衛音樂,zh-TW,前卫音乐
+旅遊,Tour guide,導遊,zh-TW,导游
+旅遊,Tour operator,旅行社,zh-TW,
+旅遊,Travel agency,旅行社,zh-TW,
+旅遊,Tour package,旅遊套餐,zh-TW,旅游套餐
+旅遊,Itinerary,行程,zh-TW,
+旅遊,Destination,目的地,zh-TW,
+旅遊,Attraction,景點,zh-TW,景点
+旅遊,Scenic spot,景點,zh-TW,景点
+旅遊,Landmark,地標,zh-TW,地标
+旅遊,Monument,紀念碑,zh-TW,纪念碑
+旅遊,Museum,博物館,zh-TW,博物馆
+旅遊,Gallery,美術館,zh-TW,美术馆
+旅遊,Temple,寺廟,zh-TW,寺庙
+旅遊,Church,教堂,zh-TW,
+旅遊,Mosque,清真寺,zh-TW,
+旅遊,Palace,宮殿,zh-TW,宫殿
+旅遊,Castle,城堡,zh-TW,
+旅遊,Fortress,要塞,zh-TW,
+旅遊,Beach,海灘,zh-TW,海滩
+旅遊,Glacier,冰川,zh-TW,
+旅遊,Volcano,火山,zh-TW,
+旅遊,Accommodation,住宿,zh-TW,
+旅遊,Resort,度假村,zh-TW,
+旅遊,Hostel,青年旅舍,zh-TW,
+旅遊,Guesthouse,民宿,zh-TW,
+旅遊,Single room,單人房,zh-TW,单人房
+旅遊,Double room,雙人房,zh-TW,双人房
+旅遊,Twin room,雙床房,zh-TW,双床房
+旅遊,Triple room,三人房,zh-TW,
+旅遊,Family room,家庭房,zh-TW,
+旅遊,Deluxe room,豪華房,zh-TW,豪华房
+旅遊,Standard room,標準房,zh-TW,标准房
+旅遊,Economy room,經濟房,zh-TW,经济房
+旅遊,Airline,航空公司,zh-TW,
+旅遊,Flight,航班,zh-TW,
+旅遊,Metro,捷運,zh-TW,捷运
+旅遊,Subway,地鐵,zh-TW,地铁
+旅遊,Car rental,租車,zh-TW,租车
+旅遊,Ferry,渡輪,zh-TW,渡轮
+旅遊,Cruise,郵輪,zh-TW,邮轮
+旅遊,Customs,海關,zh-TW,海关
+旅遊,Immigration,入境,zh-TW,
+旅遊,Exchange rate,匯率,zh-TW,汇率
+旅遊,Travel insurance,旅遊保險,zh-TW,旅游保险
+旅遊,Guidebook,旅遊指南,zh-TW,旅游指南
+旅遊,Brochure,宣傳冊,zh-TW,宣传册
+旅遊,Souvenir,紀念品,zh-TW,纪念品
+旅遊,Gift shop,禮品店,zh-TW,礼品店
+旅遊,Local food,當地美食,zh-TW,当地美食
+旅遊,Cuisine,菜系,zh-TW,
+旅遊,Dish,菜餚,zh-TW,菜肴
+旅遊,Passport photo,護照照片,zh-TW,护照照片
+旅遊,Travel adapter,旅行轉接器,zh-TW,旅行转接器
+旅遊,First aid kit,急救包,zh-TW,
+旅遊,Sunscreen,防曬乳,zh-TW,防晒乳
+旅遊,Insect repellent,防蚊液,zh-TW,
+教育,Education,教育,zh-TW,
+教育,Teaching,教學,zh-TW,教学
+教育,Learning,學習,zh-TW,学习
+教育,Study,學習,zh-TW,学习
+教育,Research,研究,zh-TW,
+教育,Academic,學術的,zh-TW,学术的
+教育,Scholarly,學術的,zh-TW,学术的
+教育,Pedagogical,教學的,zh-TW,教学的
+教育,Curriculum,課程,zh-TW,课程
+教育,Syllabus,教學大綱,zh-TW,教学大纲
+教育,Program,課程,zh-TW,课程
+教育,Major,主修,zh-TW,
+教育,Minor,輔修,zh-TW,辅修
+教育,Degree,學位,zh-TW,学位
+教育,Bachelor's degree,學士學位,zh-TW,学士学位
+教育,Master's degree,碩士學位,zh-TW,硕士学位
+教育,Doctorate,博士學位,zh-TW,博士学位
+教育,PhD,哲學博士,zh-TW,哲学博士
+教育,Diploma,文憑,zh-TW,文凭
+教育,Certificate,證書,zh-TW,证书
+教育,School,學校,zh-TW,学校
+教育,University,大學,zh-TW,大学
+教育,College,學院,zh-TW,学院
+教育,Institute,研究所,zh-TW,
+教育,Academy,學院,zh-TW,学院
+教育,Kindergarten,幼稚園,zh-TW,幼稚园
+教育,Primary school,小學,zh-TW,小学
+教育,Middle school,中學,zh-TW,中学
+教育,High school,高中,zh-TW,
+教育,Vocational school,職業學校,zh-TW,职业学校
+教育,Technical school,技術學校,zh-TW,技术学校
+教育,Art school,藝術學校,zh-TW,艺术学校
+教育,Music school,音樂學校,zh-TW,音乐学校
+教育,Language school,語言學校,zh-TW,语言学校
+教育,Online school,線上學校,zh-TW,线上学校
+教育,Distance learning,遠距教育,zh-TW,远距教育
+教育,E-learning,線上學習,zh-TW,线上学习
+教育,Blended learning,混合式學習,zh-TW,混合式学习
+教育,Teacher,教師,zh-TW,教师
+教育,Professor,教授,zh-TW,
+教育,Lecturer,講師,zh-TW,讲师
+教育,Instructor,講師,zh-TW,讲师
+教育,Tutor,導師,zh-TW,导师
+教育,Student,學生,zh-TW,学生
+教育,Pupil,小學生,zh-TW,小学生
+教育,Graduate student,研究生,zh-TW,
+教育,Undergraduate,大學生,zh-TW,大学生
+教育,Freshman,大一學生,zh-TW,大一学生
+教育,Sophomore,大二學生,zh-TW,大二学生
+教育,Junior,大三學生,zh-TW,大三学生
+教育,Senior,大四學生,zh-TW,大四学生
+教育,Class,班級,zh-TW,班级
+教育,Grade,年級,zh-TW,年级
+教育,Classroom,教室,zh-TW,
+教育,Lecture hall,講堂,zh-TW,讲堂
+教育,Laboratory,實驗室,zh-TW,实验室
+教育,Library,圖書館,zh-TW,图书馆
+教育,Campus,校園,zh-TW,校园
+教育,Dormitory,宿舍,zh-TW,
+教育,Cafeteria,餐廳,zh-TW,餐厅
+教育,Gymnasium,體育館,zh-TW,体育馆
+教育,Auditorium,禮堂,zh-TW,礼堂
+教育,Subject,學科,zh-TW,学科
+教育,Course,課程,zh-TW,课程
+教育,Lecture,講座,zh-TW,讲座
+教育,Seminar,研討會,zh-TW,研讨会
+教育,Workshop,工作坊,zh-TW,
+教育,Tutorial,輔導課,zh-TW,辅导课
+教育,Assignment,作業,zh-TW,作业
+教育,Homework,家庭作業,zh-TW,家庭作业
+教育,Project,專案,zh-TW,专案
+教育,Thesis,論文,zh-TW,论文
+教育,Dissertation,學位論文,zh-TW,学位论文
+教育,Research paper,研究論文,zh-TW,研究论文
+教育,Presentation,簡報,zh-TW,简报|演示文稿
+教育,Exam,考試,zh-TW,考试
+教育,Test,測驗,zh-TW,测验
+教育,Quiz,小考,zh-TW,
+教育,Midterm,期中考,zh-TW,
+教育,Final,期末考,zh-TW,
+教育,Grade,成績,zh-TW,成绩
+教育,Score,分數,zh-TW,分数
+教育,Mark,分數,zh-TW,分数
+教育,Pass,及格,zh-TW,
+教育,Fail,不及格,zh-TW,
+教育,Credit,學分,zh-TW,学分
+教育,GPA,平均成績,zh-TW,平均成绩
+教育,Transcript,成績單,zh-TW,成绩单
+教育,Scholarship,獎學金,zh-TW,奖学金
+教育,Grant,助學金,zh-TW,助学金
+教育,Fellowship,研究金,zh-TW,
+教育,Tuition,學費,zh-TW,学费
+教育,Fee,費用,zh-TW,费用
+教育,Textbook,教科書,zh-TW,教科书
+教育,Workbook,習作簿,zh-TW,习作簿
+教育,Notebook,筆記本,zh-TW,笔记本
+教育,Stationery,文具,zh-TW,
+教育,Pen,鋼筆,zh-TW,钢笔
+教育,Pencil,鉛筆,zh-TW,铅笔
+教育,Paper,紙,zh-TW,纸
+教育,Desk,課桌椅,zh-TW,课桌椅
+教育,Chair,椅子,zh-TW,
+教育,Blackboard,黑板,zh-TW,
+教育,Whiteboard,白板,zh-TW,
+教育,Projector,投影機,zh-TW,投影机
+教育,Computer,電腦,zh-TW,电脑
+教育,Tablet,平板電腦,zh-TW,平板电脑
+教育,Smartphone,智慧型手機,zh-TW,智慧型手机|智能手机|智能手機
+教育,Internet,網際網路,zh-TW,网际网路|互联网|互聯網
+教育,Wi-Fi,無線網路,zh-TW,无线网路
+教育,Email,電子郵件,zh-TW,电子邮件
+教育,Website,網站,zh-TW,网站
+教育,Platform,平台,zh-TW,
+教育,Software,軟體,zh-TW,软体|软件|軟件
+教育,Application,應用程式,zh-TW,应用程式|应用程序|應用程序
+程式設計,Python,,auto,
+程式設計,JavaScript,,auto,
+程式設計,TypeScript,,auto,
+程式設計,Java,,auto,
+程式設計,Rust,,auto,
+程式設計,Swift,,auto,
+程式設計,Kotlin,,auto,
+程式設計,Ruby,,auto,
+程式設計,PHP,,auto,
+程式設計,MATLAB,,auto,
+程式設計,SQL,,auto,
+程式設計,HTML,,auto,
+程式設計,CSS,,auto,
+程式設計,Shell,,auto,
+程式設計,stub,,auto,
+程式設計,Cache,快取,zh-TW,缓存|緩存
+程式設計,Debug,除錯,zh-TW,除错|调试|調試
+程式設計,Framework,框架,zh-TW,
+程式設計,Repository,程式碼儲存庫,zh-TW,程式码储存库|代码仓库|代碼倉庫
+程式設計,Middleware,中介軟體,zh-TW,中介软体
+程式設計,Protocol,通訊協定,zh-TW,通讯协定|通信协议|通信協議
+程式設計,Query,查詢,zh-TW,查询
+程式設計,Response,回應,zh-TW,回应
+程式設計,Request,請求,zh-TW,请求
+程式設計,Session,工作階段,zh-TW,工作阶段
+程式設計,Variable,變數,zh-TW,变数|变量|變量
+程式設計,Class,類別,zh-TW,类别
+程式設計,Object,物件,zh-TW,
+程式設計,Method,方法,zh-TW,
+程式設計,Property,屬性,zh-TW,属性
+程式設計,Parameter,參數,zh-TW,参数
+程式設計,Exception,例外,zh-TW,
+程式設計,Console,控制台,zh-TW,
+程式設計,Terminal,終端機,zh-TW,终端机
+程式設計,Script,腳本,zh-TW,脚本
+程式設計,Module,模組,zh-TW,模组|模块|模塊
+程式設計,Package,套件,zh-TW,
+程式設計,Dependency,相依性,zh-TW,依赖项|依賴項
+程式設計,Release,釋出,zh-TW,释出
+程式設計,Build,建置,zh-TW,
+程式設計,Deploy,部署,zh-TW,
+程式設計,Config,設定,zh-TW,设定
+程式設計,Setting,設定,zh-TW,设定
+程式設計,Plugin,外掛,zh-TW,外挂|插件
+程式設計,Extension,擴充功能,zh-TW,扩充功能
+程式設計,Layout,版面配置,zh-TW,
+程式設計,Component,元件,zh-TW,
+程式設計,Widget,小工具,zh-TW,
+程式設計,Template,範本,zh-TW,范本
+程式設計,Encode,編碼,zh-TW,编码
+程式設計,Decode,解碼,zh-TW,解码
+程式設計,Parse,解析,zh-TW,
+程式設計,Render,渲染,zh-TW,
+程式設計,Compile,編譯,zh-TW,编译
+程式設計,Encryption,加密,zh-TW,
+程式設計,Decryption,解密,zh-TW,
+程式設計,Authentication,驗證,zh-TW,验证
+程式設計,Authorization,授權,zh-TW,授权
+程式設計,Permission,權限,zh-TW,权限
+程式設計競賽,programming competition,程式設計競賽,zh-TW,程式设计竞赛
+程式設計競賽,Regional Contest,區域賽,zh-TW,区域赛
+程式設計競賽,National Invitational Programming Contest,全國邀請賽,zh-TW,全国邀请赛
+程式設計競賽,Provincial Programming Contest,省賽,zh-TW,省赛
+程式設計競賽,World Finals,全球總決賽,zh-TW,全球总决赛
+程式設計競賽,rated contest,計分賽,zh-TW,计分赛
+程式設計競賽,unrated contest,不計分賽,zh-TW,不计分赛
+程式設計競賽,practice,練習模式,zh-TW,练习模式
+程式設計競賽,virtual participation,虛擬參賽,zh-TW,虚拟参赛
+程式設計競賽,Official,正式隊伍,zh-TW,正式队伍
+程式設計競賽,Unofficial,打星選手,zh-TW,打星选手
+程式設計競賽,Unofficially,打星參與,zh-TW,打星参与
+程式設計競賽,workstation,比賽用電腦,zh-TW,比赛用电脑
+程式設計競賽,Advocates,支持者,zh-TW,
+程式設計競賽,Problem setter,出題人,zh-TW,出题人
+程式設計競賽,the jury,出題方,zh-TW,出题方
+程式設計競賽,jury's answer,標準答案,zh-TW,标准答案
+程式設計競賽,jury's solution,標準程式,zh-TW,标准程式
+程式設計競賽,Task,題目,zh-TW,题目
+程式設計競賽,problem statement,題面,zh-TW,题面
+程式設計競賽,Constraints,資料範圍,zh-TW,资料范围
+程式設計競賽,sample,範例,zh-TW,范例
+程式設計競賽,test case,測試案例,zh-TW,测试案例
+程式設計競賽,query,詢問,zh-TW,询问
+程式設計競賽,distinct,互不相同的,zh-TW,
+程式設計競賽,inclusive,包含端點,zh-TW,包含端点
+程式設計競賽,modulo,取模,zh-TW,
+程式設計競賽,proper prefix,真前綴,zh-TW,真前缀
+程式設計競賽,proper subset,真子集,zh-TW,
+程式設計競賽,proper divisor,真因數,zh-TW,真因数
+程式設計競賽,floor,向下取整,zh-TW,
+程式設計競賽,ceil,向上取整,zh-TW,
+程式設計競賽,Solve,解出,zh-TW,
+程式設計競賽,upsolve,賽後補題,zh-TW,赛后补题
+程式設計競賽,Editorial,題解,zh-TW,题解
+程式設計競賽,implementation,實作,zh-TW,实作
+程式設計競賽,greedy,貪心,zh-TW,贪心
+程式設計競賽,brute force,暴力,zh-TW,
+程式設計競賽,Online judge,線上評測系統,zh-TW,线上评测系统
+程式設計競賽,submission,提交記錄,zh-TW,提交记录
+程式設計競賽,Accepted,通過,zh-TW,通过
+程式設計競賽,Accepte,通過,zh-TW,通过
+程式設計競賽,rejected,未通過,zh-TW,未通过
+程式設計競賽,reject,未通過,zh-TW,未通过
+程式設計競賽,accepted run,通過的提交,zh-TW,通过的提交
+程式設計競賽,rejected run,未通過的提交,zh-TW,未通过的提交
+程式設計競賽,verdict,判定結果,zh-TW,判定结果
+程式設計競賽,Judging Status,評測狀態,zh-TW,评测状态
+程式設計競賽,pretests,預測試,zh-TW,预测试
+程式設計競賽,system testing,系統測試,zh-TW,系统测试
+程式設計競賽,rejudge,重新評測,zh-TW,重新评测
+程式設計競賽,checker,特殊評測器,zh-TW,特殊评测器
+程式設計競賽,interactor,互動器,zh-TW,互动器
+程式設計競賽,interactive,互動題,zh-TW,互动题
+程式設計競賽,judge's response,互動器的回應,zh-TW,互动器的回应
+程式設計競賽,hack,Hack,zh-TW,
+程式設計競賽,stress testing,對拍,zh-TW,对拍
+程式設計競賽,generator,資料產生器,zh-TW,资料产生器
+程式設計競賽,clarification,題意澄清,zh-TW,题意澄清
+程式設計競賽,Compilation Error,編譯錯誤,zh-TW,编译错误
+程式設計競賽,Wrong Answer,答案錯誤,zh-TW,答案错误
+程式設計競賽,Time Limit Exceeded,超出時間限制,zh-TW,超出时间限制
+程式設計競賽,Memory Limit Exceeded,超出記憶體限制,zh-TW,超出记忆体限制
+程式設計競賽,Runtime Error,執行階段錯誤,zh-TW,执行阶段错误
+程式設計競賽,Output Limit Exceeded,超出輸出限制,zh-TW,超出输出限制
+程式設計競賽,Presentation Error,輸出格式錯誤,zh-TW,输出格式错误
+程式設計競賽,scoreboard,榜單,zh-TW,榜单
+程式設計競賽,standings,榜單,zh-TW,榜单
+程式設計競賽,Live standings,即時榜,zh-TW,即时榜
+程式設計競賽,Frozen standings,封榜,zh-TW,
+程式設計競賽,standings freeze,封榜,zh-TW,
+程式設計競賽,Virtual Standings,虛擬榜單,zh-TW,虚拟榜单
+程式設計競賽,Alternative standings,歪榜,zh-TW,
+程式設計競賽,Unofficial standings,打星榜單,zh-TW,打星榜单
+程式設計競賽,Follow the standings,跟榜,zh-TW,
+程式設計競賽,Resolver,滾榜,zh-TW,滚榜
+程式設計競賽,Rating,等級分,zh-TW,等级分
+程式設計競賽,Rated Range,計分範圍,zh-TW,计分范围
+程式設計競賽,Penalty,罰時,zh-TW,罚时
+程式設計競賽,penalty time,罰時,zh-TW,罚时
+程式設計競賽,Dirt,已解題目的平均提交數,zh-TW,已解题目的平均提交数
+程式設計競賽,problems solved,解題數,zh-TW,解题数
+程式設計競賽,First to solve,一血,zh-TW,
+程式設計競賽,Standard Edition,平均難度,zh-TW,平均难度
+程式設計競賽,Last Solution,最後通過題目的罰時,zh-TW,最后通过题目的罚时
+程式設計競賽,Citation,獎項,zh-TW,奖项
+新聞媒體,Lead,導語,zh-TW,导语
+新聞媒體,Press conference,記者會,zh-TW,记者会
+新聞媒體,Press release,新聞稿,zh-TW,新闻稿
+新聞媒體,Breaking news,突發新聞,zh-TW,突发新闻
+新聞媒體,Exclusive,獨家,zh-TW,独家
+新聞媒體,Scoop,獨家新聞,zh-TW,独家新闻
+新聞媒體,Journalist,記者,zh-TW,记者
+新聞媒體,Reporter,記者,zh-TW,记者
+新聞媒體,Correspondent,通訊員,zh-TW,通讯员
+新聞媒體,Columnist,專欄作家,zh-TW,专栏作家
+新聞媒體,Commentator,評論員,zh-TW,评论员
+新聞媒體,Anchor,主播,zh-TW,
+新聞媒體,Fact check,事實查核,zh-TW,事实查核
+新聞媒體,Verification,查證,zh-TW,查证
+新聞媒體,Censorship,審查,zh-TW,审查
+新聞媒體,Freedom of press,新聞自由,zh-TW,新闻自由
+網球,Court,球場,zh-TW,球场
+網球,Baseline,底線,zh-TW,底线
+網球,Service box,發球區,zh-TW,发球区
+網球,Net,球網,zh-TW,球网
+網球,Singles,單打,zh-TW,单打
+網球,Doubles,雙打,zh-TW,双打
+網球,Serve,發球,zh-TW,发球
+網球,First serve,一發,zh-TW,一发
+網球,Second serve,二發,zh-TW,二发
+網球,1st serve,一發,zh-TW,一发
+網球,2nd serve,二發,zh-TW,二发
+網球,Ace,Ace球,zh-TW,
+網球,Aces,Ace球數,zh-TW,Ace球数
+網球,Service Winner,發球致勝分,zh-TW,发球致胜分
+網球,Double fault,雙誤,zh-TW,双误
+網球,Let,擦網,zh-TW,擦网
+網球,Deuce,平分,zh-TW,
+網球,Advantage,佔先,zh-TW,占先
+網球,Break point,破發點,zh-TW,破发点
+網球,Break of serve,破發,zh-TW,破发
+網球,Hold serve,保發,zh-TW,保发
+網球,Tiebreak,搶七,zh-TW,抢七
+網球,Set,盤,zh-TW,盘
+網球,Game point,局點,zh-TW,局点
+網球,Set point,盤點,zh-TW,盘点
+網球,Match point,賽點,zh-TW,赛点
+網球,Game Set and Match,勝負已分,zh-TW,胜负已分
+網球,Forehand,正手,zh-TW,
+網球,Backhand,反手,zh-TW,
+網球,Volley,截擊,zh-TW,截击
+網球,Overhead,高遠球,zh-TW,高远球
+網球,Smash,高壓球,zh-TW,高压球
+網球,Slice,切削球,zh-TW,
+網球,Topspin,上旋球,zh-TW,
+網球,Underspin,下旋,zh-TW,
+網球,Drop shot,放短球,zh-TW,
+網球,Lob,挑高球,zh-TW,
+網球,Rally,多拍回合,zh-TW,
+網球,Footwork,腳步技術,zh-TW,脚步技术
+網球,Grip,握拍方式,zh-TW,
+網球,Overhead smash,高遠球擊球,zh-TW,高远球击球
+網球,Passing shot,過人球,zh-TW,过人球
+網球,Let cord,平球網線,zh-TW,平球网线
+網球,Foot fault,腳錯,zh-TW,脚错
+網球,Unforced error,非受迫性失誤,zh-TW,非受迫性失误
+網球,Winner,致勝分,zh-TW,致胜分
+網球,Love,零分,zh-TW,
+網球,Grand Slam,大滿貫,zh-TW,大满贯
+網球,H2H,交手紀錄,zh-TW,交手纪录
+網球,Head to head,交手紀錄,zh-TW,交手纪录
+網球,Player,選手,zh-TW,选手
+網球,Ranking,排名,zh-TW,
+網球,Pressure,關鍵球,zh-TW,关键球
+網球,Return,接發球,zh-TW,接发球
+網球,Challenger,挑戰賽,zh-TW,挑战赛
+攝影,Body,機身,zh-TW,机身
+攝影,Sensor,感光元件,zh-TW,传感器|傳感器
+攝影,Viewfinder,觀景窗,zh-TW,观景窗
+攝影,LCD,液晶螢幕,zh-TW,液晶荧幕|液晶屏幕
+攝影,Metering,測光,zh-TW,测光
+攝影,Focus,對焦,zh-TW,对焦
+攝影,Autofocus,自動對焦,zh-TW,自动对焦
+攝影,Manual focus,手動對焦,zh-TW,手动对焦
+攝影,SD card,SD卡,zh-TW,
+攝影,CF card,CF卡,zh-TW,
+攝影,RAW,原始檔,zh-TW,原始档
+攝影,JPEG,JPEG格式,zh-TW,
+攝影,Megapixel,百萬畫素,zh-TW,百万画素
+攝影,Full frame,全片幅,zh-TW,全画幅|全畫幅
+攝影,APS-C,APS-C片幅,zh-TW,
+攝影,Micro Four Thirds,微單,zh-TW,微单
+攝影,Focal length,焦距,zh-TW,
+攝影,Zoom,變焦,zh-TW,变焦
+攝影,Prime,定焦,zh-TW,
+攝影,Wide angle,廣角,zh-TW,广角
+攝影,Telephoto,長焦,zh-TW,长焦
+攝影,Macro,微距,zh-TW,
+攝影,Street,街拍,zh-TW,
+攝影,Wildlife,野生動物,zh-TW,野生动物
+攝影,Natural light,自然光,zh-TW,
+攝影,Artificial light,人造光,zh-TW,
+攝影,Flash light,閃光,zh-TW,闪光
+攝影,Continuous light,持續光,zh-TW,持续光
+攝影,Soft light,柔光,zh-TW,
+攝影,Hard light,硬光,zh-TW,
+攝影,Backlight,逆光,zh-TW,
+攝影,Side light,側光,zh-TW,侧光
+攝影,Front light,順光,zh-TW,顺光
+攝影,Composition,構圖,zh-TW,构图
+攝影,Rule of thirds,三分法,zh-TW,
+攝影,Leading lines,引導線,zh-TW,引导线
+攝影,Framing,框架,zh-TW,
+攝影,Symmetry,對稱,zh-TW,对称
+攝影,Balance,平衡,zh-TW,
+攝影,Depth,深度,zh-TW,
+攝影,Perspective,透視,zh-TW,透视
+攝影,Angle,角度,zh-TW,
+攝影,Viewpoint,視點,zh-TW,视点
+攝影,Enlargement,放大,zh-TW,
+體育,Sports,運動,zh-TW,运动
+體育,Athlete,運動員,zh-TW,运动员
+體育,Coach,教練,zh-TW,教练
+體育,Referee,裁判,zh-TW,
+體育,Umpire,裁判員,zh-TW,裁判员
+體育,Championship,冠軍賽,zh-TW,冠军赛
+體育,League,聯賽,zh-TW,联赛
+體育,Goal,進球,zh-TW,进球
+體育,Touchdown,達陣,zh-TW,达阵
+體育,Try,達陣,zh-TW,达阵
+體育,Conversion,轉換得分,zh-TW,转换得分
+體育,Offside,越位,zh-TW,
+體育,Out of bounds,界外,zh-TW,
+體育,Track,跑道,zh-TW,
+體育,Rink,冰場,zh-TW,冰场
+體育,Cleats,釘鞋,zh-TW,钉鞋
+體育,Helmet,頭盔,zh-TW,头盔
+體育,Bat,球棒,zh-TW,
+體育,Racket,球拍,zh-TW,
+體育,Stick,球桿,zh-TW,球杆
+體育,Goal post,球門,zh-TW,球门
+體育,Basket,籃框,zh-TW,篮框
+體育,Base,壘,zh-TW,垒
+體育,Formation,陣型,zh-TW,阵型

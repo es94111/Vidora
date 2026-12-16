@@ -184,8 +184,53 @@ export const useCaptionsStore = defineStore("captions", () => {
   const missingTranslationCount: ComputedRef<number> = computed(() => missingTranslations.value.length);
 
   /** Wire-shaped views for the classic engine (rebuilt only on replacement). */
-  const engineSegments: ComputedRef<CaptionsSegment[]> = computed(() => segments.value.map(engineSegment));
-  const engineCues: ComputedRef<CaptionsTranslationCue[]> = computed(() => translationCues.value.map(engineCue));
+  // A projection belongs only to the exact immutable arrays it came with.
+  // Any edit or track replacement immediately invalidates it.
+  const projection = shallowRef<Pick<VideoDetailInfo, "segments" | "translationCues" | "captionTimeline"> | null>(null);
+  function loadCaptionTracks(detail: VideoDetailInfo): void {
+    segments.value = detail.segments ?? [];
+    translationCues.value = detail.translationCues ?? [];
+    projection.value = detail.captionTimeline ? {
+      segments: detail.segments, translationCues: detail.translationCues, captionTimeline: detail.captionTimeline,
+    } : null;
+  }
+
+  const timeline = computed(() => projection.value?.segments === segments.value
+    && projection.value.translationCues === translationCues.value ? projection.value.captionTimeline : undefined);
+  const engineSegments = computed(() => (timeline.value?.segments ?? segments.value).map(engineSegment));
+  const engineCues = computed(() => (timeline.value?.translationCues ?? translationCues.value).map(engineCue));
+
+  // Editor controls use the same clock as the player. Keep all mutations
+  // and draft fields on the original arrays, including after a projection expires.
+  const playbackIndex = computed(() => {
+    const track = timeline.value;
+    if (!track) return null;
+    const segmentStartById = new Map(track.segments.map((row) => [row.id, row.startMs]));
+    const playbackByOriginalId = new Map(track.translationCues.map((cue) => [cue.id, cue]));
+    // Both timeline joins preserve order and keep the first cue's id.
+    // Bind absorbed rows to that cue only until the next retained id,
+    // since independent cues can share the very same source.
+    let retained: TranslationCueInfo | undefined;
+    for (const original of translationCues.value) {
+      const exact = playbackByOriginalId.get(original.id);
+      if (exact) {
+        retained = exact;
+      } else if (original.sourceSegmentIds.length === 1 && retained?.sourceSegmentIds.includes(original.sourceSegmentIds[0])) {
+        playbackByOriginalId.set(original.id, retained);
+      } else {
+        retained = undefined;
+      }
+    }
+    return { segmentStartById, playbackByOriginalId };
+  });
+
+  function playbackStart(segment: SubtitleSegmentInfo): number {
+    return playbackIndex.value?.segmentStartById.get(segment.id) ?? segment.startMs;
+  }
+
+  function playbackCue(cue: TranslationCueInfo): TranslationCueInfo {
+    return playbackIndex.value?.playbackByOriginalId.get(cue.id) ?? cue;
+  }
 
   /* ── style schema (X19: server-owned) ──────────────────────────────── */
   const styleSchemaSource: Ref<CaptionsStyleSchemaSource | null> = ref(null);
@@ -679,7 +724,7 @@ export const useCaptionsStore = defineStore("captions", () => {
     const forVideoId = videoId.value;
     if (!forVideoId) return;
     const budget = splitBudget();
-    if (autoSplitPreference(localStore(), forVideoId, budget)) return;
+    if (timeline.value || autoSplitPreference(localStore(), forVideoId, budget)) return;
     if (!hasLongSubtitleCue(segments.value, budget)) return;
     const token = generation;
     try {
@@ -773,8 +818,7 @@ export const useCaptionsStore = defineStore("captions", () => {
     const token = generation;
     const detail = await api().getVideo(forVideoId);
     if (!isCurrent(token, forVideoId)) return;
-    segments.value = detail.segments ?? [];
-    translationCues.value = detail.translationCues ?? [];
+    loadCaptionTracks(detail);
     settings.value = detail.settings ?? emptySettings();
     baseRevision.value = detail.currentSubtitleRevision ?? 0;
     language.value = detail.language ?? null;
@@ -914,6 +958,7 @@ export const useCaptionsStore = defineStore("captions", () => {
       videoId.value = "";
       segments.value = [];
       translationCues.value = [];
+      projection.value = null;
       settings.value = emptySettings();
       baseRevision.value = 0;
       durationMs.value = 0;
@@ -922,8 +967,7 @@ export const useCaptionsStore = defineStore("captions", () => {
       return;
     }
     videoId.value = detail.id;
-    segments.value = detail.segments ?? [];
-    translationCues.value = detail.translationCues ?? [];
+    loadCaptionTracks(detail);
     settings.value = detail.settings ?? emptySettings();
     baseRevision.value = detail.currentSubtitleRevision ?? 0;
     durationMs.value = detail.durationMs ?? 0;
@@ -944,6 +988,8 @@ export const useCaptionsStore = defineStore("captions", () => {
     setNotifier,
     setSeekHandler,
     requestSeek,
+    playbackStart,
+    playbackCue,
     // scope
     videoId,
     // subtitle payload

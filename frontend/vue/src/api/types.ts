@@ -62,6 +62,7 @@ export interface VideoDetailInfo extends VideoListItem {
   playerMedia: PlayerMedia | null;
   segments: SubtitleSegmentInfo[];
   translationCues: TranslationCueInfo[];
+  captionTimeline?: { segments: SubtitleSegmentInfo[]; translationCues: TranslationCueInfo[] };
   settings: VideoSettingsInfo;
   language: LanguageSelectionInfo;
 }
@@ -108,6 +109,13 @@ export function decodeVideoDetail(value: unknown): VideoDetailInfo | null {
   if (!base) return null;
   return {
     ...base,
+    ...(isRecord(value) && isRecord(value.caption_timeline) && Array.isArray(value.caption_timeline.segments)
+      && Array.isArray(value.caption_timeline.translation_cues) ? {
+        captionTimeline: {
+          segments: decodeSubtitleSegments(value.caption_timeline.segments),
+          translationCues: decodeTranslationCues(value.caption_timeline.translation_cues),
+        },
+      } : {}),
     folderArchived: isRecord(value) ? readBoolean(value.folder_archived) : false,
     playerMedia: decodePlayerMedia(value),
     segments: decodeSubtitleSegments(isRecord(value) ? value.segments : null),
