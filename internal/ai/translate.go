@@ -256,7 +256,7 @@ const translationJSONRules = JSONReplyRules +
 const backgroundCueRule = "每個非空白原文都必須回傳非空白的 text。若整段只有語助詞或停頓，保留最短的自然譯法（例如 uh → 呃）。\n"
 
 const compactCuePrompt = "把每個 id 的 text 翻成自然的台灣繁體中文字幕。每個 id 回傳一次，保留原 id。" +
-	"before、after 與前文僅供參考。只回傳 JSON：{\"translations\":[{\"id\":1,\"text\":\"譯文\"}]}。" +
+	"before、after 與前文僅供參考。中文原文轉為台灣繁體，保留完整原意與專有名詞，不逐字拆開或自行換行。只回傳 JSON：{\"translations\":[{\"id\":1,\"text\":\"譯文\"}]}。" +
 	backgroundCueRule
 
 type cueRequestMode uint8
@@ -299,15 +299,16 @@ const wholeCueContextRules = "before 和 after 只用來理解語境、語氣和
 	"用中文順暢的語序表達重點，省略英語冗長的開場句型。" +
 	"用台灣人說話時會用的短句和詞彙，如筆電、螢幕、軟體。原文沒指定的數量、單位或品項不得補寫。" +
 	"保留比較、程度、頻率和主觀語氣，即使整句因此較長也交給字幕排版處理。避免把前後的意思提前帶入或翻兩次。" +
-	"原文為中文時，完整保留原意，將簡體字轉為台灣繁體，按語意斷句，勿逐字拆開或自行換行。" +
+	"原文為中文時，將簡體字轉為台灣繁體，保留人名、數字、否定、條件和語氣。只調整有必要的用字與語序，不把完整句子縮成關鍵字。中文詞組不插入空白，不逐字拆開或自行換行。" +
 	"有 before 或 after 的項目只回傳完整 text。\n"
 
 // translatePromptContext is the glossary、context and payload tail both
 // translation prompts share.
-func translatePromptContext(dictionary, precedingContext, payload string) string {
-	return "術語表：\n" + dictionary + "\n" +
+func translatePromptContext(glossary []GlossaryTerm, precedingContext string, items []orderedObject) string {
+	return "術語表：\n" + glossaryDictionary(glossary) + "\n" +
+		taiwanHints(promptTexts(items), glossary) +
 		"前文（用於語境）：\n" + tailRunes(precedingContext, 1200) + "\n" +
-		"待翻譯片段：\n" + payload
+		"待翻譯片段：\n" + pyJSONValue(items)
 }
 
 type translationPair struct {
@@ -374,12 +375,12 @@ func translateReply(raw string, items []orderedObject) ([]translationPair, error
 	return returned, nil
 }
 
-func requestTranslations(complete CompleteFunc, items []orderedObject, dictionary, precedingContext string) (string, []translationPair, error) {
+func requestTranslations(complete CompleteFunc, items []orderedObject, glossary []GlossaryTerm, precedingContext string) (string, []translationPair, error) {
 	prefix := translatePromptPrefix
 	if countWholeCueItems(items) > 0 {
 		prefix += wholeCueContextRules
 	}
-	prompt := prefix + translatePromptContext(dictionary, precedingContext, pyJSONValue(items))
+	prompt := prefix + translatePromptContext(glossary, precedingContext, items)
 	raw, err := complete([]Message{
 		{Role: "system", Content: translateSystemPrompt},
 		{Role: "user", Content: prompt},
@@ -396,12 +397,11 @@ func requestTranslations(complete CompleteFunc, items []orderedObject, dictionar
 
 // TranslateBatch translates whole cues and returns the new text per segment.
 func TranslateBatch(complete CompleteFunc, segments []map[string]any, glossary []GlossaryTerm, precedingContext string) ([]string, error) {
-	dictionary := glossaryDictionary(glossary)
 	items := make([]orderedObject, 0, len(segments))
 	for index, segment := range segments {
 		items = append(items, translationItem(index, textOf(segment["source_text"])))
 	}
-	raw, returned, err := requestTranslations(complete, items, dictionary, precedingContext)
+	raw, returned, err := requestTranslations(complete, items, glossary, precedingContext)
 	if err != nil {
 		return nil, err
 	}
@@ -448,7 +448,7 @@ func TranslateBatch(complete CompleteFunc, segments []map[string]any, glossary [
 		}
 		recovered := map[int]string{}
 		if len(missing) > 0 && len(unexpected) == 0 && len(byID) == len(returned) {
-			recovered, err = recoverShortReply(complete, items, returned, missing, dictionary, precedingContext)
+			recovered, err = recoverShortReply(complete, items, returned, missing, glossary, precedingContext)
 			if err != nil {
 				return nil, err
 			}
@@ -477,7 +477,7 @@ func TranslateBatch(complete CompleteFunc, segments []map[string]any, glossary [
 
 // recoverShortReply re-requests the subtitles a short reply left out; it
 // returns whatever was recovered.
-func recoverShortReply(complete CompleteFunc, items []orderedObject, returned []translationPair, missing []int, dictionary, precedingContext string) (map[int]string, error) {
+func recoverShortReply(complete CompleteFunc, items []orderedObject, returned []translationPair, missing []int, glossary []GlossaryTerm, precedingContext string) (map[int]string, error) {
 	needed := map[int]bool{}
 	wanted := map[int]bool{}
 	for _, id := range missing {
@@ -492,7 +492,7 @@ func recoverShortReply(complete CompleteFunc, items []orderedObject, returned []
 	recovered := map[int]string{}
 	for attempt := 0; attempt < TranslationRetryLimit; attempt++ {
 		pending := itemsWhere(items, wanted)
-		_, extra, err := requestTranslations(complete, pending, dictionary, precedingContext)
+		_, extra, err := requestTranslations(complete, pending, glossary, precedingContext)
 		if err != nil {
 			if _, ok := err.(*TranslationFormatError); ok {
 				break
@@ -542,7 +542,7 @@ func TranslateTitle(complete CompleteFunc, title any, glossary []GlossaryTerm) (
 	if dictionary := glossaryDictionary(glossary); dictionary != "（未提供）" {
 		prompt += "術語表：\n" + dictionary + "\n"
 	}
-	prompt += "標題：" + source
+	prompt += taiwanHints([]string{source}, glossary) + "標題：" + source
 	raw, err := complete([]Message{
 		{Role: "system", Content: "你是熟悉台灣用語的專業影片標題譯者。"},
 		{Role: "user", Content: prompt},
@@ -566,7 +566,7 @@ type cueReply struct {
 
 // requestCueTranslations asks the model for cue translations and returns its
 // raw reply with the entries keyed by id.
-func requestCueTranslations(complete CompleteFunc, items []orderedObject, dictionary, precedingContext string, mode cueRequestMode) (string, cueReply, error) {
+func requestCueTranslations(complete CompleteFunc, items []orderedObject, glossary []GlossaryTerm, precedingContext string, mode cueRequestMode) (string, cueReply, error) {
 	reply := cueReply{byID: map[int]map[string]any{}}
 	prefix := cuePromptPrefix
 	if whole := countWholeCueItems(items); whole > 0 {
@@ -582,7 +582,7 @@ func requestCueTranslations(complete CompleteFunc, items []orderedObject, dictio
 		prefix = compactCuePrompt
 		precedingContext = tailRunes(precedingContext, 300)
 	}
-	prompt := prefix + translatePromptContext(dictionary, precedingContext, pyJSONValue(items))
+	prompt := prefix + translatePromptContext(glossary, precedingContext, items)
 	raw, err := complete([]Message{
 		{Role: "system", Content: translateSystemPrompt},
 		{Role: "user", Content: prompt},
@@ -804,7 +804,7 @@ func minInt(left, right int) int {
 // an empty translation. A reply that skipped an id may also have cut off its
 // last cue, which is asked for again in the first round. Cues still unusable
 // after those retries get one simpler text-only request.
-func recoverCueReply(complete CompleteFunc, sourceByID map[int]map[string]any, reply cueReply, items []orderedObject, dictionary, precedingContext, raw string) (cueReply, string, error) {
+func recoverCueReply(complete CompleteFunc, sourceByID map[int]map[string]any, reply cueReply, items []orderedObject, glossary []GlossaryTerm, precedingContext, raw string) (cueReply, string, error) {
 	needed := map[int]bool{}
 	for _, item := range items {
 		id := intOf(item[0].value)
@@ -828,7 +828,7 @@ func recoverCueReply(complete CompleteFunc, sourceByID map[int]map[string]any, r
 		if len(needed) == 0 {
 			break
 		}
-		retriedRaw, extra, err := requestCueTranslations(complete, itemsWhere(items, wanted), dictionary, precedingContext, strictCues)
+		retriedRaw, extra, err := requestCueTranslations(complete, itemsWhere(items, wanted), glossary, precedingContext, strictCues)
 		if err != nil {
 			if _, ok := err.(*TranslationFormatError); ok {
 				break
@@ -870,7 +870,7 @@ func recoverCueReply(complete CompleteFunc, sourceByID map[int]map[string]any, r
 			}
 		}
 	}
-	fallbackRaw, fallback, err := requestTranslations(complete, fallbackItems, dictionary, precedingContext)
+	fallbackRaw, fallback, err := requestTranslations(complete, fallbackItems, glossary, precedingContext)
 	if err != nil {
 		if _, ok := err.(*TranslationFormatError); ok {
 			return reply, raw, nil
@@ -894,17 +894,16 @@ func recoverCueReply(complete CompleteFunc, sourceByID map[int]map[string]any, r
 // TranslateCueBatch translates source cues into target-language cues with
 // validated source-time mappings.
 func TranslateCueBatch(complete CompleteFunc, segments []map[string]any, glossary []GlossaryTerm, precedingContext string) ([]map[string]any, error) {
-	dictionary := glossaryDictionary(glossary)
 	batch := buildCueBatch(segments, strictCues)
 	raw := ""
 	reply := cueReply{}
 	var err error
 	if len(batch.items) > 0 {
-		raw, reply, err = requestCueTranslations(complete, batch.items, dictionary, precedingContext, strictCues)
+		raw, reply, err = requestCueTranslations(complete, batch.items, glossary, precedingContext, strictCues)
 		if err != nil {
 			return nil, err
 		}
-		reply, raw, err = recoverCueReply(complete, batch.sources, reply, batch.items, dictionary, precedingContext, raw)
+		reply, raw, err = recoverCueReply(complete, batch.sources, reply, batch.items, glossary, precedingContext, raw)
 		if err != nil {
 			return nil, err
 		}
@@ -928,7 +927,7 @@ func TranslateCueBatchOnce(complete CompleteFunc, segments []map[string]any, glo
 	if len(batch.items) == 0 {
 		return batch.results(cueReply{}, "")
 	}
-	raw, reply, err := requestCueTranslations(complete, batch.items, glossaryDictionary(glossary), precedingContext, mode)
+	raw, reply, err := requestCueTranslations(complete, batch.items, glossary, precedingContext, mode)
 	if err != nil {
 		return nil, err
 	}
