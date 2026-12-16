@@ -129,7 +129,7 @@ Connection: close
 | `PUT /api/folders/<id>/order` | 排序清單 | 200 | 400 | 登入 |
 | `GET /api/videos` | 查詢參數（搜尋／排序／資料夾） | `{videos, total}` | — | 登入 |
 | `POST /api/videos` | `{title, folder_id?}` | 201 `{video}`（含 `translated_title` 嘗試） | 400 | 登入 |
-| `GET /api/videos/<id>` | `?segments=` | `{video}`（含 `segments`、`translation_cues`、`exports`，異常舊稿另附唯讀 `caption_timeline`，內含播放專用的 `segments`、`translation_cues`） | 404 | 登入 |
+| `GET /api/videos/<id>` | `?segments=` | `{video}`（含 `segments`、`translation_cues`、`exports`，需修復時間的舊稿或跨段譯文需分頁時另附唯讀 `caption_timeline`，內含播放專用的 `segments`、`translation_cues`、是否修復時間的 `repaired`，同時修復及分頁時另附整句跳轉用的 `seek_cues`） | 404 | 登入 |
 | `PUT /api/videos/<id>` | `{settings?, title?, favorite?, tags?, folder_id?, ...}` | 200 `{video}` | 400、404 | 登入 |
 | `DELETE /api/videos/<id>` | — | 200 | 404 | 登入 |
 | `POST /api/videos/move` | `{video_ids, folder_id}` | 200 `{videos, undo, ...}`（`include_undo=True`） | 404、409 | 登入 |
@@ -166,8 +166,8 @@ Connection: close
 
 | 方法與路徑 | 請求 | 回應 | 錯誤 | 授權 |
 | --- | --- | --- | --- | --- |
-| `PUT /api/videos/<id>/subtitles` | `{base_revision, operation?, operations?}` | 200 `{applied, revision, previous_revision, summary, changes, segments, translation_cues}` | 400、404、409（帶 `current_revision`） | 登入 |
-| `POST /api/videos/<id>/subtitles/preview` | 同上 | 200 同上（`applied=false`） | 400、404 | 登入 |
+| `PUT /api/videos/<id>/subtitles` | `{base_revision, operation?, operations?}` | 200 `{applied, revision, previous_revision?, summary, changes?, segments, translation_cues}`，套用變更後需要修復時間或分頁時另附唯讀 `caption_timeline` | 400、404、409（進行中工作或修訂衝突，後者帶 `current_revision`） | 登入 |
+| `POST /api/videos/<id>/subtitles/preview` | 同上 | 200 `{preview: true, segments, changes, summary, previous_revision, revision, conflict}` | 400、404、409（進行中工作） | 登入 |
 | `PUT /api/videos/<id>/transcript/<ordinal>` | 片段欄位 | 200 `{segment, translation_cues, revision}` | 400、404 | 登入 |
 | `POST /api/videos/<id>/transcript` | `{segments}` 或 `{text, format}` | 200 `{segments, translation_cues, count}` | 400、404 | 登入 |
 | `GET /api/videos/<id>/subtitle-revisions` | — | `{revisions: [...]}` | 404 | 登入 |
@@ -211,7 +211,7 @@ Connection: close
 | 方法與路徑 | 請求 | 回應 | 錯誤 | 授權 |
 | --- | --- | --- | --- | --- |
 | `GET /api/videos/<id>/exports/<kind>` | — | 200 檔案（`Content-Disposition`） | 404 | 登入 |
-| `GET /api/videos/<id>/bundle` | — | 200 zip 串流 | 404 | 登入 |
+| `GET /api/videos/<id>/bundle` | 選填 kind（all、text、captions）與 layout（active） | 200 ZIP，含字幕時提供三種語言模式的 VTT、SRT、ASS 與 JSON v2 | 400、404、409 | 登入 |
 | `GET /api/videos/<id>/captions` | — | 200 VTT | 404 | 登入 |
 | `POST /api/videos/<id>/embed-captions` | 查詢參數 | 200／202 工作 | 400、404 | 登入 |
 | `GET /api/videos/<id>/storyboards`、`/media/<id>/storyboards/<hash>.jpg` | — | 200 圖片 | 404 | 登入 |
@@ -274,7 +274,7 @@ Connection: close
 | `POST /s/<token>/google` | — | 302／200 | 403 | token |
 | `POST /s/<token>/open` | `{password?, email?}` | 200 設定 cookie | 403、429 | token |
 | `GET /s/<token>/status` | — | `{status, ...}` | 404 | token |
-| `GET /s/<token>/view` | — | HTML | 404 | token + cookie |
+| `GET /s/<token>/view`、`GET /s/<token>/videos/<id>` | — | `{view}`，`view.captions.translation_cues` 供播放分頁，可含暫時負數編號，不含來源對應 | 403、404、410 | token + cookie |
 | `GET /s/<token>/videos` | — | `{videos: [...], ...}` | 404 | token + cookie |
 | `GET /s/<token>/videos/<id>/media`、`/playback`、`/storyboards`、`/captions/*.vtt` | `Range` | 200／206 | 404 | token + cookie |
 | `POST /s/<token>/videos/<id>/progress` | `{position_ms}` | 200 | 404 | token + cookie |

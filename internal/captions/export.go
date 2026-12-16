@@ -65,9 +65,22 @@ func ExportTrack(segments []map[string]any, format, language string, translation
 // how grouped translations are paged and supplies the ASS styles.
 func Export(segments []map[string]any, format, language string, translationCues []map[string]any, style map[string]any) string {
 	if language != "original" {
-		budget := BudgetFromSettings(style)
-		segments, translationCues = mergeTranslationGroups(segments, translationCues, &budget)
+		return PrepareTranslatedExport(segments, translationCues, style)(format, language)
 	}
+	return renderExport(segments, format, language, translationCues, style)
+}
+
+// PrepareTranslatedExport pages an already split track once for all translated
+// and bilingual files in a download. Original-only files use ExportTrack.
+func PrepareTranslatedExport(segments, translationCues []map[string]any, style map[string]any) func(format, language string) string {
+	budget := BudgetFromSettings(style)
+	segments, translationCues = mergeTranslationGroups(segments, translationCues, &budget)
+	return func(format, language string) string {
+		return renderExport(segments, format, language, translationCues, style)
+	}
+}
+
+func renderExport(segments []map[string]any, format, language string, translationCues []map[string]any, style map[string]any) string {
 	if strings.ToLower(format) == "ass" {
 		return exportAss(segments, language, style, translationCues)
 	}

@@ -23,7 +23,7 @@ import {
   DEFAULT_SPLIT_BUDGET,
 } from "@/features/captions/subtitleEditor";
 import { useCaptionsStore } from "@/stores/captions";
-import { decodeVideoDetail, type VideoDetailInfo } from "@/api/types";
+import { decodeSubtitleBatchResult, decodeVideoDetail, type VideoDetailInfo } from "@/api/types";
 import fixtures from "./fixtures/subtitle-fixtures.json";
 import { fakeClient, httpFailure } from "./helpers";
 
@@ -213,6 +213,47 @@ describe("自動分割偏好 `vidora:auto-split:<videoId>`（5.6）", () => {
     await flushPromises();
     await flushPromises();
     expect(requests.filter((entry) => entry.path.endsWith("/subtitles/preview")).length).toBe(before);
+  });
+
+  it.each([false, true])("分頁保留整句跳轉，只有修復時間才停用自動切句（repaired=%s）", async (repaired) => {
+    const { client, requests } = fakeClient();
+    const store = useCaptionsStore(pinia);
+    store.setClient(client);
+    const cue = { id: 1, text: "這是原來的整句", start_ms: 100, end_ms: 6000 };
+    store.attach(detailFor("pages", {
+      translation_cues: [cue],
+      caption_timeline: {
+        repaired,
+        segments: fixtures.segments,
+        translation_cues: [{ ...cue, text: "這是", end_ms: 2000 }, { ...cue, id: -1, text: "原來的整句", start_ms: 2000 }],
+        ...(repaired ? { seek_cues: [{ ...cue, start_ms: 250 }] } : {}),
+      },
+    }));
+    await flushPromises();
+    expect(requests.some((entry) => entry.path.endsWith("/subtitles/preview"))).toBe(!repaired);
+    expect(store.playbackCue(store.translationCues[0])).toMatchObject({
+      text: cue.text, startMs: repaired ? 250 : 100, endMs: 6000,
+    });
+    expect(store.captionData()?.translation_cues).toHaveLength(2);
+  });
+
+  it("套用切句後立即使用新分頁，編輯器保留完整譯文", () => {
+    const store = useCaptionsStore(pinia);
+    store.setClient(fakeClient().client);
+    store.attach(detailFor("split", { segments: [] }));
+    const cue = { id: 11, text: "保留整句", start_ms: 0, end_ms: 4000 };
+    const result = decodeSubtitleBatchResult({
+      applied: true, revision: 8, segments: fixtures.segments, translation_cues: [cue],
+      caption_timeline: {
+        repaired: false,
+        segments: fixtures.segments,
+        translation_cues: [{ ...cue, text: "保留", end_ms: 2000 }, { ...cue, id: -1, text: "整句", start_ms: 2000 }],
+      },
+    });
+    if (!result) throw new Error("missing result");
+    store.applyBatchResult(result);
+    expect(store.playbackCue(store.translationCues[0]).endMs).toBe(4000);
+    expect(store.captionData()?.translation_cues?.map((page) => page.text)).toEqual(["保留", "整句"]);
   });
 
   it("hasLongSubtitleCue keeps the legacy width/sentence heuristics", () => {

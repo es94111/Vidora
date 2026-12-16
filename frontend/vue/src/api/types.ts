@@ -62,7 +62,12 @@ export interface VideoDetailInfo extends VideoListItem {
   playerMedia: PlayerMedia | null;
   segments: SubtitleSegmentInfo[];
   translationCues: TranslationCueInfo[];
-  captionTimeline?: { segments: SubtitleSegmentInfo[]; translationCues: TranslationCueInfo[] };
+  captionTimeline?: {
+    segments: SubtitleSegmentInfo[];
+    translationCues: TranslationCueInfo[];
+    repaired?: boolean;
+    seekCues?: TranslationCueInfo[];
+  };
   settings: VideoSettingsInfo;
   language: LanguageSelectionInfo;
 }
@@ -104,18 +109,25 @@ export interface FolderUpdateValues {
   archived?: boolean;
 }
 
+function decodeCaptionTimeline(value: unknown): Pick<VideoDetailInfo, "captionTimeline"> {
+  if (!isRecord(value) || !Array.isArray(value.segments) || !Array.isArray(value.translation_cues)) return {};
+  return {
+    captionTimeline: {
+      // Older servers only sent a timeline for repaired subtitles.
+      repaired: value.repaired !== false,
+      ...(Array.isArray(value.seek_cues) ? { seekCues: decodeTranslationCues(value.seek_cues) } : {}),
+      segments: decodeSubtitleSegments(value.segments),
+      translationCues: decodeTranslationCues(value.translation_cues),
+    },
+  };
+}
+
 export function decodeVideoDetail(value: unknown): VideoDetailInfo | null {
   const base = decodeVideoListItem(value);
   if (!base) return null;
   return {
     ...base,
-    ...(isRecord(value) && isRecord(value.caption_timeline) && Array.isArray(value.caption_timeline.segments)
-      && Array.isArray(value.caption_timeline.translation_cues) ? {
-        captionTimeline: {
-          segments: decodeSubtitleSegments(value.caption_timeline.segments),
-          translationCues: decodeTranslationCues(value.caption_timeline.translation_cues),
-        },
-      } : {}),
+    ...decodeCaptionTimeline(isRecord(value) ? value.caption_timeline : null),
     folderArchived: isRecord(value) ? readBoolean(value.folder_archived) : false,
     playerMedia: decodePlayerMedia(value),
     segments: decodeSubtitleSegments(isRecord(value) ? value.segments : null),
@@ -538,6 +550,7 @@ export interface SubtitleBatchPreviewInfo {
 
 /** AppSubtitleBatchResult (app.ts:292-298). */
 export interface SubtitleBatchResultInfo {
+  captionTimeline?: VideoDetailInfo["captionTimeline"];
   applied: boolean;
   segments: SubtitleSegmentInfo[];
   translationCues: TranslationCueInfo[] | null;
@@ -1062,6 +1075,7 @@ export function decodeSubtitleBatchResult(value: unknown): SubtitleBatchResultIn
   if (revision === null) return null;
   return {
     applied: readBoolean(value.applied),
+    ...decodeCaptionTimeline(value.caption_timeline),
     segments: decodeSubtitleSegments(value.segments),
     translationCues: Array.isArray(value.translation_cues) ? decodeTranslationCues(value.translation_cues) : null,
     summary: readString(value.summary),

@@ -109,12 +109,26 @@ func mergeTranslationGroups(segments, cues []map[string]any, budget *SplitBudget
 			outCues = append(outCues, cue)
 		}
 	}
+	work := newPaginationWork()
 	for index := 0; index < len(segments); {
 		group, found := byFirst[index]
 		if !found {
 			outSegments = append(outSegments, segments[index])
 			index++
 			continue
+		}
+		if budget != nil {
+			members := segments[group.SourceStart:group.SourceEnd]
+			if pages, translations := work.phrasePages(members, cues[group.CueIndex], *budget); len(pages) > 0 {
+				// Each exported page uses its own merged source row.
+				for i, page := range translations {
+					page["source_segment_ids"] = []any{pages[i]["id"]}
+				}
+				outSegments = append(outSegments, pages...)
+				outCues = append(outCues, translations...)
+				index = group.SourceEnd
+				continue
+			}
 		}
 		source := cloneMap(segments[index])
 		cue := cloneMap(cues[group.CueIndex])

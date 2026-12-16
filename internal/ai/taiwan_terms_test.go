@@ -84,7 +84,7 @@ func TestTaiwanTranslationRequests(t *testing.T) {
 		complete := func(messages []Message, _ bool) (string, error) {
 			calls++
 			p := messages[1].Content.(string)
-			for _, want := range []string{"OpenAI（保留原文拼法）", "演算法", "Machine Learning → 機器學習", "Cloud Storage → 私有雲"} {
+			for _, want := range []string{"OpenAI（保留原文拼法）", "演算法", "Machine Learning → 機器學習", "Cloud Storage → 私有雲", "全形逗號", "勿提前翻譯下一段"} {
 				if !strings.Contains(p, want) {
 					t.Errorf("mode %d missing %s", mode, want)
 				}
@@ -121,7 +121,8 @@ func TestTaiwanSpeechPrompt(t *testing.T) {
 			if err := r.ParseMultipartForm(1024); err != nil {
 				t.Fatal(err)
 			}
-			if got := r.FormValue("prompt"); strings.Contains(got, "繁體中文") != (lang == "zh") {
+			if got := r.FormValue("prompt"); strings.Contains(got, "繁體中文") != (lang == "zh") ||
+				strings.Contains(got, "acronyms") != (lang == "en") || (lang == "" && got != "") {
 				t.Errorf("unexpected hint %q for %q", got, lang)
 			}
 			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"text":"ok"}`)), Header: http.Header{}}, nil
@@ -216,6 +217,35 @@ func TestTaiwanBatchContext(t *testing.T) {
 	} {
 		if !strings.Contains(prompt, "Paper → 紙") || strings.Contains(prompt, "JavaScript（保留原文拼法）") {
 			t.Error("use context to select meanings only")
+		}
+	}
+}
+
+func TestSpeechTimingAndEnglishReview(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "clip.wav")
+	if err := os.WriteFile(path, []byte("audio"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for base, want := range map[string]string{DefaultBaseURL: "segment,word", "https://example.invalid": "segment"} {
+		mock := captureSTT(func(r *http.Request) (*http.Response, error) {
+			if err := r.ParseMultipartForm(1024); err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Join(r.MultipartForm.Value["timestamp_granularities[]"], ","); got != want {
+				t.Fatalf("timings %q, want %q", got, want)
+			}
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"text":"ok"}`)), Header: http.Header{}}, nil
+		})
+		if _, err := openAITranscribe(context.Background(), mock, Provider{Model: DefaultTranscriptionModel}, base, path, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, originals := range []map[int]string{nil, {1: "not five"}} {
+		got := correctionPrompt(CorrectionRequest{Language: "en", Originals: originals}, []orderedObject{translationItem(1, "not five")})
+		for _, want := range []string{"時間切點不代表句尾", "保留否定詞", "不把相鄰 id 的內容搬過來"} {
+			if !strings.Contains(got, want) {
+				t.Error(want)
+			}
 		}
 	}
 }

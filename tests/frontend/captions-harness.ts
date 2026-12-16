@@ -435,9 +435,15 @@ await check("classic playback uses repaired tracks until an edit or reload", () 
   assert.equal(runInContext("playbackCueLookup(state.video)({id: 7, start_ms: 1}).start_ms", context), 2500);
   assert.equal(runInContext("playbackCueLookup(state.video)({id: 8, source_segment_ids: ['2'], start_ms: 2}).start_ms", context), 2500);
   assert.equal(runInContext("playbackCueLookup(state.video)(activeTranslationCues()[2]).start_ms", context), 5000);
+  runInContext("state.video.caption_timeline.repaired = false", context);
+  assert.equal(runInContext("playbackCueLookup(state.video)(activeTranslationCues()[0]).start_ms", context), 1);
+  runInContext("state.video.caption_timeline.repaired = true; state.video.caption_timeline.seek_cues = [{ id: 7, end_ms: 9000 }]", context);
+  assert.equal(runInContext("playbackCueLookup(state.video)(activeTranslationCues()[0]).end_ms", context), 9000);
   runInContext("replaceSubtitleTracks(state.video, [{ start_ms: 300 }], [], 2)", context);
   assert.equal(runInContext("current().segments[0].start_ms", context), 300);
   assert.equal(runInContext("current().translation_cues.length", context), 0);
+  runInContext("replaceSubtitleTracks(state.video, [], [], 3, { repaired: false, segments: [], translation_cues: [{ text: '新分頁' }] })", context);
+  assert.equal(runInContext("current().translation_cues[0].text", context), "新分頁");
   context.state.video = video;
   assert.equal(runInContext("current().segments[0].start_ms", context), 2500);
 });
@@ -888,6 +894,11 @@ await check("the default budget pages one even line at a time", () => {
   const pages = plain(view.engine.pages(phrase, view.translation));
   assert.equal(pages.join(""), phrase);
   assert.ok(pages.some((page) => page.includes("使用")), pages.join("|"));
+  const clauses = "這個方法很簡單，但是仍需要時間才能完成";
+  assert.deepEqual(plain(view.engine.pages(clauses, view.translation)), ["這個方法很簡單，", "但是仍需要時間才能完成"]);
+  assert.deepEqual(plain(view.engine.pages("請注意；接下來我們會逐一檢查每個詳細步驟", view.translation)), ["請注意；", "接下來我們會逐一檢查每個詳細步驟"]);
+  assert.deepEqual(plain(view.engine.pages("先了解今天的目標，接著討論每個步驟的注意事項，最後一起檢查所有的結果", view.translation)),
+    ["先了解今天的目標，", "接著討論每個步驟的注意事項，", "最後一起檢查所有的結果"]);
   // 42 English characters per line, broken between words.
   const sourcePages = plain(view.engine.pages(english, view.source));
   assert.equal(sourcePages.join(" "), english);

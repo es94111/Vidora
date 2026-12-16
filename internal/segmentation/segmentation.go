@@ -172,6 +172,8 @@ func isAlphaWord(value string) bool {
 	return true
 }
 
+const sentenceBoundaryRank = 0
+
 // boundaryRanks maps a code point offset to 0 (sentence), 1 (clause) or 2
 // (whitespace).
 func boundaryRanks(runes []rune) map[int]int {
@@ -181,36 +183,24 @@ func boundaryRanks(runes []rune) map[int]int {
 	for index < length {
 		char := runes[index]
 		if char == '\n' {
-			ranks[index+1] = 0
+			ranks[index+1] = sentenceBoundaryRank
 			index++
 			continue
 		}
-		if sentenceMarks[char] {
+		// An ASCII ellipsis after an initial is not an abbreviation.
+		ellipsis := char == '.' && index+2 < length && runes[index+1] == '.' && runes[index+2] == '.'
+		if sentenceMarks[char] || ellipsis || (char == '.' && isPeriodBoundary(runes, index)) {
 			end := index + 1
-			for end < length && sentenceMarks[runes[end]] {
+			for end < length && (sentenceMarks[runes[end]] || runes[end] == '.') {
 				end++
 			}
-			for end < length && closers[runes[end]] {
+			// A mark or variation selector belongs to the punctuation or
+			// closing quote. Never put the sentence boundary before it.
+			for end < length && (closers[runes[end]] || textlayout.IsLayoutExtend(runes[end])) {
 				end++
 			}
-			ranks[end] = 0
+			ranks[end] = sentenceBoundaryRank
 			index = end
-			continue
-		}
-		if char == '.' {
-			if isPeriodBoundary(runes, index) {
-				end := index + 1
-				for end < length && runes[end] == '.' {
-					end++
-				}
-				for end < length && closers[runes[end]] {
-					end++
-				}
-				ranks[end] = 0
-				index = end
-				continue
-			}
-			index++
 			continue
 		}
 		if clauseMarks[char] {
@@ -243,17 +233,33 @@ func boundaryRanks(runes []rune) map[int]int {
 	return ranks
 }
 
+// InternalSentenceBreaks returns byte offsets after complete sentences
+// followed by more text. Keep closing quotes attached to their sentence.
+func InternalSentenceBreaks(text string) map[int]bool {
+	text = strings.TrimRightFunc(text, unicode.IsSpace)
+	ranks := boundaryRanks([]rune(text))
+	breaks := make(map[int]bool)
+	index := 0
+	for offset := range text {
+		if rank, ok := ranks[index]; ok && rank == sentenceBoundaryRank {
+			breaks[offset] = true
+		}
+		index++
+	}
+	return breaks
+}
+
 // EndsSentence distinguishes final punctuation from an earlier complete sentence.
 func EndsSentence(text string) bool {
 	runes := []rune(strings.TrimSpace(text))
 	rank, ok := boundaryRanks(runes)[len(runes)]
-	return ok && rank == 0
+	return ok && rank == sentenceBoundaryRank
 }
 
 // HasSentenceBoundary uses the same sentence marks and abbreviations as SplitCue.
 func HasSentenceBoundary(text string) bool {
 	for _, rank := range boundaryRanks([]rune(strings.TrimSpace(text))) {
-		if rank == 0 {
+		if rank == sentenceBoundaryRank {
 			return true
 		}
 	}
@@ -350,7 +356,7 @@ func (item *textLayout) strip(start, end int) string {
 func sentenceSpans(layout *textLayout) [][2]int {
 	cuts := make([]int, 0, len(layout.ranks))
 	for offset, rank := range layout.ranks {
-		if rank == 0 && offset > 0 && offset < len(layout.runes) {
+		if rank == sentenceBoundaryRank && offset > 0 && offset < len(layout.runes) {
 			cuts = append(cuts, offset)
 		}
 	}

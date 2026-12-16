@@ -42,19 +42,24 @@ function downloadCaptions(): void {
 
 <template>
   <div v-if="videoId" class="video-download-options">
-    <form class="video-download-row" aria-label="匯出字幕" @submit.prevent="downloadCaptions">
-      <label>輸出語言
-        <select v-model="language" data-testid="export-language-select">
-          <option v-for="option in CAPTION_EXPORT_LANGUAGE_OPTIONS" :key="option.value" :value="option.value">{{ option.label }}</option>
-        </select>
-      </label>
-      <label>字幕格式
-        <select v-model="format" data-testid="export-format-select">
-          <option v-for="option in formats" :key="option.value" :value="option.value">{{ option.label }}</option>
-        </select>
-      </label>
-      <button class="outline-button" type="submit">下載字幕</button>
-    </form>
+    <a class="outline-button" :href="videoBundlePath(videoId, 'captions')" data-testid="download-caption-zip">下載全部字幕（ZIP）</a>
+    <span class="caption-zip-description">原文、中文、雙語各含 SRT、VTT、ASS，另附可回匯的 JSON。</span>
+    <details>
+      <summary>另存單一字幕檔</summary>
+      <form class="video-download-row" aria-label="匯出字幕" @submit.prevent="downloadCaptions">
+        <label>輸出語言
+          <select v-model="language" data-testid="export-language-select">
+            <option v-for="option in CAPTION_EXPORT_LANGUAGE_OPTIONS" :key="option.value" :value="option.value">{{ option.label }}</option>
+          </select>
+        </label>
+        <label>字幕格式
+          <select v-model="format" data-testid="export-format-select">
+            <option v-for="option in formats" :key="option.value" :value="option.value">{{ option.label }}</option>
+          </select>
+        </label>
+        <button class="outline-button" type="submit">下載單檔</button>
+      </form>
+    </details>
     <div class="video-download-row">
       <label>資料包內容
         <select v-model="bundleKind" data-testid="bundle-kind-select">
@@ -78,6 +83,16 @@ function downloadCaptions(): void {
   background: var(--sunken);
 }
 
+.caption-zip-description, .video-download-options summary {
+  font-size: var(--fs-13);
+  color: var(--text-2);
+}
+
+.video-download-options summary {
+  cursor: pointer;
+  margin-bottom: var(--sp-2);
+}
+
 .video-download-row {
   display: flex;
   flex-wrap: wrap;
@@ -99,7 +114,7 @@ function downloadCaptions(): void {
   min-width: 0;
 }
 
-.video-download-row .outline-button {
+.video-download-options .outline-button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -108,8 +123,9 @@ function downloadCaptions(): void {
 }
 
 @media (pointer: coarse), (max-width: 720px) {
+  .video-download-options summary,
   .video-download-row select,
-  .video-download-row .outline-button {
+  .video-download-options .outline-button {
     min-height: 44px;
   }
 }

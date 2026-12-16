@@ -57,9 +57,14 @@ func operationErrorf(format string, args ...any) *OperationError {
 	return &OperationError{Message: fmt.Sprintf(format, args...)}
 }
 
-// GroupedTranslationAnchor marks text that belongs to several source rows.
+// GroupedTranslationMember marks a source row covered by a shared translation.
 // It is supplied by the store and removed from the operation result.
-const GroupedTranslationAnchor = "grouped_translation_anchor"
+const GroupedTranslationMember = "grouped_translation_member"
+
+// OperationKind normalizes the operation consistently during preparation and execution.
+func OperationKind(operation map[string]any) string {
+	return strings.ToLower(strings.TrimSpace(textOf(operation["type"])))
+}
 
 // ApplyOperations returns the rewritten cues and one change record per applied
 // operation. Operations that change nothing are recorded as no change.
@@ -77,7 +82,7 @@ func ApplyOperations(segments []map[string]any, operationsList []any) ([]map[str
 		if !ok {
 			return nil, nil, operationErrorf("操作必須是物件。")
 		}
-		kind := strings.ToLower(strings.TrimSpace(textOf(operation["type"])))
+		kind := OperationKind(operation)
 		var err error
 		switch kind {
 		case "set_text":
@@ -101,7 +106,7 @@ func ApplyOperations(segments []map[string]any, operationsList []any) ([]map[str
 	}
 	for ordinal, cue := range cues {
 		cue["ordinal"] = ordinal
-		delete(cue, GroupedTranslationAnchor)
+		delete(cue, GroupedTranslationMember)
 	}
 	return cues, changes, nil
 }
@@ -473,18 +478,19 @@ func applySplitLong(cues, changes []map[string]any, operation map[string]any) ([
 	splitCues, added := 0, 0
 	pieces := make([]map[string]any, 0, before)
 	for _, cue := range cues {
-		candidate := cue
-		if grouped, _ := cue[GroupedTranslationAnchor].(bool); grouped {
-			candidate = copyMap(cue)
-			candidate["translated_text"] = ""
+		// A split inside this group would invalidate the stored source IDs.
+		// Page it for playback instead and preserve its editable translation.
+		if grouped, _ := cue[GroupedTranslationMember].(bool); grouped {
+			pieces = append(pieces, cue)
+			continue
 		}
 		width := maxWidth
 		if translationWidth > 0 {
-			source, _ := candidate["source_text"].(string)
-			translated, _ := candidate["translated_text"].(string)
+			source, _ := cue["source_text"].(string)
+			translated, _ := cue["translated_text"].(string)
 			width = segmentation.PairedWidth(maxWidth, translationWidth, source, translated)
 		}
-		split, err := segmentation.SplitCue(candidate, maxSeconds, width)
+		split, err := segmentation.SplitCue(cue, maxSeconds, width)
 		if err != nil {
 			return nil, nil, operationErrorf("%s", err.Error())
 		}

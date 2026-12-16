@@ -255,7 +255,9 @@ const translationJSONRules = JSONReplyRules +
 
 const backgroundCueRule = "每個非空白原文都必須回傳非空白的 text。若整段只有語助詞或停頓，保留最短的自然譯法（例如 uh → 呃）。\n"
 
-const compactCuePrompt = "把每個 id 的 text 翻成自然的台灣繁體中文字幕。每個 id 回傳一次，保留原 id。" +
+const subtitlePhrasing = "先讀懂整句再用台灣口語表達，轉折、因果或兩個完整意群之間用全形逗號。保留否定、數量與單位，勿拆開專有名詞，勿提前翻譯下一段或重複上一段的資訊。"
+
+const compactCuePrompt = subtitlePhrasing + "把每個 id 的 text 翻成自然的台灣繁體中文字幕。每個 id 回傳一次，保留原 id。" +
 	"before、after 與前文僅供參考。中文原文轉為台灣繁體，保留完整原意與專有名詞，不逐字拆開或自行換行。只回傳 JSON：{\"translations\":[{\"id\":1,\"text\":\"譯文\"}]}。" +
 	backgroundCueRule
 
@@ -294,9 +296,9 @@ const cuePromptPrefix = "將影片字幕翻譯成台灣繁體中文。保留當�
 // Its before and after values are the adjacent source sentences.
 const TranslationContextKey = "translation_context"
 
-const wholeCueContextRules = "before 和 after 只用來理解語境、語氣和指涉。每個 id 只翻譯自己的 text，" +
+const wholeCueContextRules = subtitlePhrasing + "before 和 after 只用來理解語境、語氣和指涉。每個 id 只翻譯自己的 text，" +
 	"保留品牌和型號的原文拼法。習慣用語按整體意思翻譯，例如 a game for the ages 是「一場經典比賽」。" +
-	"用中文順暢的語序表達重點，省略英語冗長的開場句型。" +
+	"省略英語冗長的開場句型。用簡潔的主動句，保留原文的比喻及對比。術語依領域判斷，若詞庫未指定，自主規劃並執行任務的 AI agent 可譯為「AI 代理人」，與軟體代理程式、經紀人區分。" +
 	"用台灣人說話時會用的短句和詞彙，如筆電、螢幕、軟體。原文沒指定的數量、單位或品項不得補寫。" +
 	"保留比較、程度、頻率和主觀語氣，即使整句因此較長也交給字幕排版處理。避免把前後的意思提前帶入或翻兩次。" +
 	"原文為中文時，將簡體字轉為台灣繁體，保留人名、數字、否定、條件和語氣。只調整有必要的用字與語序，不把完整句子縮成關鍵字。中文詞組不插入空白，不逐字拆開或自行換行。" +

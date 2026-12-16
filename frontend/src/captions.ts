@@ -893,6 +893,26 @@ interface CaptionsGlobalApi {
     // A word wider than a whole line is cut by character; evening such lines
     // out would only cut more words.
     if (greedy.length < 2 || !words.length || words.some((token) => token.width > maxWidth || token.units > maxUnits)) return greedy;
+    // Keep whole Chinese clauses when they fit the same number of lines.
+    // Do not re-tokenise live ASS style overrides.
+    if (!(protectInline && paragraph.includes("{")) && /\p{Script=Han}/u.test(paragraph)) {
+      const clauses = paragraph.split(/(?<=[，：；。！？])(?![，：；。！？、」』】）》])/u);
+      if (clauses.length >= greedy.length) {
+        const lines: string[] = [];
+        let line = "";
+        for (const clause of clauses) {
+          const next = (line + clause).trim();
+          if (line && (captionMeasure(next) > maxWidth || captionUnits(next) > maxUnits)) {
+            lines.push(line.trim());
+            line = "";
+          }
+          line += clause;
+        }
+        if (line.trim()) lines.push(line.trim());
+        if (lines.length === greedy.length && lines.every((part) =>
+          captionMeasure(part) <= maxWidth && captionUnits(part) <= maxUnits)) return lines;
+      }
+    }
     let low = Math.max(...words.map((token) => Math.max(token.width / maxWidth, token.units / maxUnits)));
     let high = 1;
     let best = greedy;

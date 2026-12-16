@@ -3708,11 +3708,13 @@ paths:
     get:
       operationId: downloadVideoBundle
       summary: 下載匯出包
-      description: 下載影片的匯出包（zip；含字幕與章節等產出）。
+      description: 下載 ZIP。字幕含原文、中文、雙語的 SRT、WebVTT、ASS 及可回匯的 JSON v2。
       tags: [exports]
       x-vidora-auth-level: session
       parameters:
         - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+        - { name: kind, in: query, schema: { type: string, default: all }, description: 去除首尾空白並轉小寫後接受 all（全部）、text（僅文字）或 captions（僅字幕），空值等同 all。 }
+        - { name: layout, in: query, schema: { type: string }, description: 去除首尾空白並轉小寫後接受 active（檢查目前版面）或空值（不指定）。 }
       responses:
         "200":
           description: 匯出包內容
@@ -4755,18 +4757,41 @@ paths:
             schema: { type: object, description: 批次修改內容。 }
       responses:
         "200":
-          description: 儲存結果
+          description: 儲存結果。套用變更後需要修復時間或分頁時提供 caption_timeline。
           content:
             application/json:
-              example: { segments: [{ id: 1, text: "字幕文字" }], revision: 3, count: 1 }
+              example:
+                applied: true
+                revision: 3
+                previous_revision: 2
+                summary: "切成短句：1 段→2 段"
+                changes: [{ type: split_long, cues: 1, pieces: 1, before: 1, after: 2 }]
+                segments:
+                  - { id: 1, ordinal: 0, start_ms: 0, end_ms: 1800, source_text: "歡迎大家。", translated_text: "", word_timings: [], speaker: "" }
+                  - { id: 2, ordinal: 1, start_ms: 1800, end_ms: 3600, source_text: "現在開始。", translated_text: "", word_timings: [], speaker: "" }
+                translation_cues: []
               schema:
                 type: object
-                required: [segments, revision, count]
+                required: [applied, segments, translation_cues, revision, summary]
                 properties:
+                  applied: { type: boolean }
+                  previous_revision: { type: integer }
+                  summary: { type: string }
+                  changes: { type: array, items: { type: object } }
                   segments: { type: array, items: { type: object }, description: 儲存後段落。 }
-                  translation_cues: { type: array, items: { type: object }, description: 翻譯提示。 }
-                  revision: { description: 新修訂編號。 }
-                  count: { type: integer, description: 變更筆數。 }
+                  translation_cues: { type: [array, "null"], items: { type: object }, description: 翻譯提示。 }
+                  revision: { type: integer, description: 新修訂編號。 }
+                  caption_timeline: { $ref: "#/components/schemas/CaptionTimeline" }
+        "409":
+          description: 背景工作進行中，或字幕修訂衝突。僅修訂衝突時提供目前修訂編號。
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error: { type: string }
+                  current_revision: { type: integer }
         "4XX":
           $ref: "#/components/responses/Error"
         default:
@@ -4800,7 +4825,8 @@ paths:
                   summary: { type: string, description: 變更摘要。 }
                   previous_revision: { description: 原修訂編號。 }
                   revision: { description: 試算修訂編號。 }
-                  conflict: { description: 衝突資訊（如有）。 }
+                  conflict: { type: boolean, description: 修訂是否衝突。 }
+        "409": { $ref: "#/components/responses/Error" }
         "4XX":
           $ref: "#/components/responses/Error"
         default:
@@ -6050,40 +6076,7 @@ paths:
                     allOf:
                       - $ref: "#/components/schemas/LibraryMediaItem"
                     properties:
-                      caption_timeline:
-                        type: object
-                        readOnly: true
-                        description: 僅在舊字幕需修復時提供。播放使用此時間軸，編輯仍使用影片原始字幕。
-                        required: [segments, translation_cues]
-                        properties:
-                          segments:
-                            type: array
-                            description: 播放用的原文片段。
-                            items:
-                              type: object
-                              required: [start_ms, end_ms, source_text]
-                              properties:
-                                id: { type: integer }
-                                start_ms: { type: integer }
-                                end_ms: { type: integer }
-                                source_text: { type: string }
-                                translated_text: { type: string }
-                                speaker: { type: string }
-                                word_timings: { type: array, items: { type: object } }
-                          translation_cues:
-                            type: array
-                            description: 播放用的譯文片段。
-                            items:
-                              type: object
-                              required: [start_ms, end_ms, text]
-                              properties:
-                                id: { type: integer }
-                                start_ms: { type: integer }
-                                end_ms: { type: integer }
-                                text: { type: string }
-                                source_text: { type: string }
-                                source_segment_ids: { type: array, items: { type: [integer, string] } }
-                                source_word_ranges: { type: array, items: { type: object } }
+                      caption_timeline: { $ref: "#/components/schemas/CaptionTimeline" }
         "404": { $ref: "#/components/responses/Error" }
         "4XX":
           $ref: "#/components/responses/Error"
@@ -11107,11 +11100,67 @@ components:
           oneOf:
             - $ref: "#/components/schemas/PlaybackMediaStatus"
             - type: "null"
+    CaptionTimeline:
+      type: object
+      readOnly: true
+      description: 字幕需修復時間或跨段譯文需分頁時提供。播放用的後續分頁使用暫時的負數編號，編輯仍使用影片原始字幕。
+      required: [segments, translation_cues]
+      properties:
+        repaired: { type: boolean, description: 只有顯示分頁時為 false。舊版未提供此欄位時視為已修復時間。 }
+        seek_cues:
+          type: array
+          description: 同時修復時間及分頁時，供編輯器跳轉的完整譯文與修復後時間。
+          items: { $ref: "#/components/schemas/PlaybackTranslationCue" }
+        segments:
+          type: array
+          description: 播放用的原文片段。
+          items:
+            type: object
+            required: [start_ms, end_ms, source_text]
+            properties:
+              id: { type: integer }
+              start_ms: { type: integer }
+              end_ms: { type: integer }
+              source_text: { type: string }
+              translated_text: { type: string }
+              speaker: { type: string }
+              word_timings: { type: array, items: { type: object } }
+        translation_cues:
+          type: array
+          description: 播放用的譯文片段。
+          items: { $ref: "#/components/schemas/PlaybackTranslationCue" }
+    PlaybackTranslationCue:
+      type: object
+      required: [id, start_ms, end_ms, text]
+      properties:
+        id: { type: integer }
+        start_ms: { type: integer }
+        end_ms: { type: integer }
+        text: { type: string }
+        source_text: { type: string }
+        source_segment_ids: { type: array, items: { type: [integer, string] } }
+        source_word_ranges: { type: array, items: { type: object } }
     ShareMediaView:
       type: object
       additionalProperties: true
       properties:
         playback: { $ref: "#/components/schemas/PlaybackMediaStatus" }
+        captions:
+          type: object
+          description: 訪客播放用字幕，不含原文對應編號或字詞範圍。
+          properties:
+            translation_cues:
+              type: array
+              description: 依播放順序排列，跨段譯文可分頁，後續頁可使用暫時的負數編號。
+              items:
+                type: object
+                properties:
+                  id: { type: [integer, string, "null"] }
+                  ordinal: { type: [integer, "null"] }
+                  start_ms: { type: integer }
+                  end_ms: { type: integer }
+                  text: { type: string }
+                  source_text: { type: string }
     AudioBackground:
       type: object
       required: [id, category, name, image_url, thumbnail_url]

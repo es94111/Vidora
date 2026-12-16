@@ -132,9 +132,9 @@ func isPrepend(value rune) bool {
 	return inRanges(value, prependRanges)
 }
 
-// isLayoutExtend is the subtitle_layout.py extension test: any mark category
+// IsLayoutExtend is the subtitle_layout.py extension test: any mark category
 // plus the emoji/variation machinery and the keycap combiner.
-func isLayoutExtend(value rune) bool {
+func IsLayoutExtend(value rune) bool {
 	return unicode.In(value, unicode.Mn, unicode.Mc, unicode.Me) ||
 		isVariationSelector(value) ||
 		isEmojiModifier(value) ||
@@ -242,7 +242,7 @@ func GraphemeClusters(text string, protectFormatTags bool) []string {
 			join = true
 		case char == zwj || previous == zwj:
 			join = true
-		case isLayoutExtend(char) || isPrepend(char) || isPrepend(previous):
+		case IsLayoutExtend(char) || isPrepend(char) || isPrepend(previous):
 			join = true
 		case hangulCanJoin(previous, char):
 			join = true
@@ -312,7 +312,7 @@ func baseRune(cluster string, first bool) rune {
 	}
 	kept := make([]rune, 0, len(runes))
 	for _, value := range runes {
-		if isLayoutExtend(value) || value == zwj {
+		if IsLayoutExtend(value) || value == zwj {
 			continue
 		}
 		kept = append(kept, value)

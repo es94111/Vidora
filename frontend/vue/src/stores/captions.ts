@@ -186,8 +186,13 @@ export const useCaptionsStore = defineStore("captions", () => {
   /** Wire-shaped views for the classic engine (rebuilt only on replacement). */
   // A projection belongs only to the exact immutable arrays it came with.
   // Any edit or track replacement immediately invalidates it.
-  const projection = shallowRef<Pick<VideoDetailInfo, "segments" | "translationCues" | "captionTimeline"> | null>(null);
-  function loadCaptionTracks(detail: VideoDetailInfo): void {
+  type CaptionTracks = {
+    segments: readonly SubtitleSegmentInfo[];
+    translationCues: readonly TranslationCueInfo[];
+    captionTimeline?: VideoDetailInfo["captionTimeline"];
+  };
+  const projection = shallowRef<CaptionTracks | null>(null);
+  function loadCaptionTracks(detail: CaptionTracks): void {
     segments.value = detail.segments ?? [];
     translationCues.value = detail.translationCues ?? [];
     projection.value = detail.captionTimeline ? {
@@ -202,11 +207,12 @@ export const useCaptionsStore = defineStore("captions", () => {
 
   // Editor controls use the same clock as the player. Keep all mutations
   // and draft fields on the original arrays, including after a projection expires.
+  const repairedTimeline = computed(() => timeline.value?.repaired === false ? undefined : timeline.value);
   const playbackIndex = computed(() => {
-    const track = timeline.value;
+    const track = repairedTimeline.value;
     if (!track) return null;
     const segmentStartById = new Map(track.segments.map((row) => [row.id, row.startMs]));
-    const playbackByOriginalId = new Map(track.translationCues.map((cue) => [cue.id, cue]));
+    const playbackByOriginalId = new Map((track.seekCues ?? track.translationCues).map((cue) => [cue.id, cue]));
     // Both timeline joins preserve order and keep the first cue's id.
     // Bind absorbed rows to that cue only until the next retained id,
     // since independent cues can share the very same source.
@@ -541,8 +547,11 @@ export const useCaptionsStore = defineStore("captions", () => {
 
   /** app.ts:4612-4628 — batch/cue result write-back (revision becomes the base). */
   function applyBatchResult(result: SubtitleBatchResultInfo): void {
-    segments.value = result.segments;
-    if (Array.isArray(result.translationCues)) translationCues.value = result.translationCues;
+    loadCaptionTracks({
+      segments: result.segments,
+      translationCues: result.translationCues ?? translationCues.value,
+      captionTimeline: result.captionTimeline,
+    });
     baseRevision.value = result.revision;
     clearLayoutPreview();
   }
@@ -724,7 +733,7 @@ export const useCaptionsStore = defineStore("captions", () => {
     const forVideoId = videoId.value;
     if (!forVideoId) return;
     const budget = splitBudget();
-    if (timeline.value || autoSplitPreference(localStore(), forVideoId, budget)) return;
+    if (repairedTimeline.value || autoSplitPreference(localStore(), forVideoId, budget)) return;
     if (!hasLongSubtitleCue(segments.value, budget)) return;
     const token = generation;
     try {

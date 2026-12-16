@@ -699,7 +699,8 @@ func (s *Server) shareCaptionPayload(ctx context.Context, current *share.Share) 
 		})
 	}
 	translations := make([]any, 0, len(cues))
-	for _, cue := range captions.WithGroupedSourceText(segments, cues) {
+	playback, _ := captions.PlaybackTranslations(segments, cues, captions.BudgetFromSettings(settings))
+	for _, cue := range playback {
 		translation := map[string]any{
 			"id":       cue["id"],
 			"ordinal":  cue["ordinal"],

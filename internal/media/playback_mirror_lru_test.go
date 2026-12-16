@@ -315,6 +315,14 @@ func TestEvictionKeepsUnmirroredCopiesOverBudget(t *testing.T) {
 	}
 }
 
+// A successful probe publishes the key before its own eviction pass
+// finishes. The next pass uses TryLock and would otherwise skip the test.
+func waitForProbeEviction(t *testing.T, cache *PlaybackCache) {
+	waitForCondition(t, "mirror probe finished its eviction pass", func() bool {
+		return len(cache.probeSlots) == 0
+	})
+}
+
 // A copy whose mirror state is unknown (after a restart, say) is probed
 // by an eviction pass instead of removed; once the mirror is confirmed,
 // the next pass may evict it.
@@ -328,6 +336,7 @@ func TestEvictionProbesUnknownMirrorBeforeEvicting(t *testing.T) {
 		t.Fatalf("copy evicted before its mirror was confirmed: %v", err)
 	}
 	waitForPublished(t, cache, "copy1")
+	waitForProbeEviction(t, cache)
 
 	cache.evictLocalCopies("")
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
@@ -474,6 +483,7 @@ func TestEvictionRetriesExpiredInconclusiveProbe(t *testing.T) {
 
 	cache.evictLocalCopies("")
 	waitForPublished(t, cache, "copy1")
+	waitForProbeEviction(t, cache)
 
 	cache.evictLocalCopies("")
 	if _, err := os.Stat(path); !os.IsNotExist(err) {

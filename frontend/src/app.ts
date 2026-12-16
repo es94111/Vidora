@@ -140,7 +140,12 @@ interface AppVideo {
   tags: string[];
   segments: AppSegment[];
   translation_cues: AppTranslationCue[];
-  caption_timeline?: { segments: AppSegment[]; translation_cues: AppTranslationCue[] };
+  caption_timeline?: {
+    segments: AppSegment[];
+    translation_cues: AppTranslationCue[];
+    repaired?: boolean;
+    seek_cues?: AppTranslationCue[];
+  };
   settings: AppVideoSettings;
   current_subtitle_revision: number | null;
   segment_count: number;
@@ -305,6 +310,7 @@ interface AppSubtitleBatchPreview {
 }
 
 interface AppSubtitleBatchResult {
+  caption_timeline?: AppVideo["caption_timeline"];
   applied: boolean;
   segments: AppSegment[];
   translation_cues?: AppTranslationCue[];
@@ -1180,18 +1186,26 @@ function activeTranslationCues() {
 }
 
 // Editor writes replace the tracks and invalidate their previous playback copy.
-function replaceSubtitleTracks(video: AppVideo, segments: AppSegment[], cues?: AppTranslationCue[], revision?: number | null) {
-  delete video.caption_timeline;
+function replaceSubtitleTracks(video: AppVideo, segments: AppSegment[], cues?: AppTranslationCue[], revision?: number | null, timeline?: AppVideo["caption_timeline"]) {
+  if (timeline) video.caption_timeline = timeline;
+  else delete video.caption_timeline;
   video.segments = segments;
   video.segment_count = segments.length;
   if (Array.isArray(cues)) video.translation_cues = cues;
   if (typeof revision === "number") video.current_subtitle_revision = revision;
 }
 
+// Before v1.125, a timeline was only sent for repaired timestamps.
+function repairedCaptionTimeline(video: AppVideo | null) {
+  const timeline = video?.caption_timeline;
+  return timeline?.repaired === false ? undefined : timeline;
+}
+
 // The server combines adjacent rows and keeps the first id. Resolve
 // against the unfiltered original order before applying the editor search.
 function playbackCueLookup(video: AppVideo | null) {
-  const playback = video?.caption_timeline?.translation_cues;
+  const timeline = repairedCaptionTimeline(video);
+  const playback = timeline?.seek_cues ?? timeline?.translation_cues;
   if (!playback?.length) return (cue: AppTranslationCue) => cue;
   const playbackByOriginalId = new Map(playback.map((cue) => [String(cue.id), cue]));
   let retained: AppTranslationCue | undefined;
@@ -5426,7 +5440,7 @@ async function applyBatchEdit() {
       batchStatus("沒有需要變更的內容。");
       return;
     }
-    replaceSubtitleTracks(state.video, result.segments, result.translation_cues, result.revision);
+    replaceSubtitleTracks(state.video, result.segments, result.translation_cues, result.revision, result.caption_timeline);
     renderTranscript();
     renderCurrentCaption();
     renderBatchPreview(result, `已套用：${result.summary}`);
@@ -5455,7 +5469,7 @@ async function applyCueOperations(operations: AppCueOperation[], description: st
     }
     // A slow response must not overwrite the video the user opened meanwhile.
     if (state.video?.id !== videoId) return result;
-    replaceSubtitleTracks(state.video, result.segments, result.translation_cues, result.revision);
+    replaceSubtitleTracks(state.video, result.segments, result.translation_cues, result.revision, result.caption_timeline);
     // The edited cue can be gone after a merge or a delete.
     state.editingSegmentId = null;
     renderTranscript();
@@ -5567,7 +5581,8 @@ async function splitLongCues() {
  */
 async function autoSplitExistingSubtitles(videoId: string) {
   if (!videoId || autoSplitHandled(videoId) || autoSplitInFlight.has(videoId)) return;
-  if (state.video?.id !== videoId || state.video.caption_timeline || !hasLongSubtitleCue(state.video.segments)) return;
+  if (state.video?.id !== videoId || !hasLongSubtitleCue(state.video.segments)) return;
+  if (repairedCaptionTimeline(state.video)) return;
   if (subtitleJobActive()) return;
   autoSplitInFlight.add(videoId);
   const operations = [{ type: "split_long" }];

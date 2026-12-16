@@ -312,24 +312,35 @@ func TestOpenAPIV1AdminMirrorComplete(t *testing.T) {
 }
 
 func TestOpenAPICaptionTimeline(t *testing.T) {
-	var node any = oadDocument(t)
-	for _, key := range strings.Fields("paths /api/videos/{videoId} get responses 200 content application/json schema properties video properties caption_timeline") {
-		m, _ := node.(map[string]any)
-		node = m[key]
-		if node == nil {
-			t.Fatalf("missing %q in video response", key)
+	doc := oadDocument(t)
+	shared := doc["components"].(map[string]any)["schemas"].(map[string]any)
+	for _, path := range []string{
+		"paths /api/videos/{videoId} get responses 200 content application/json schema properties video properties caption_timeline",
+		"paths /api/videos/{videoId}/subtitles put responses 200 content application/json schema properties caption_timeline",
+	} {
+		var node any = doc
+		for _, key := range strings.Fields(path) {
+			m, _ := node.(map[string]any)
+			node = m[key]
+			if node == nil {
+				t.Fatalf("missing %q in video response", key)
+			}
 		}
+		verifyCaptionTimeline(t, resolveRefs(shared, node).(map[string]any))
 	}
-	schema := node.(map[string]any)
+}
+
+func verifyCaptionTimeline(t *testing.T, schema map[string]any) {
+	t.Helper()
 	props := schema["properties"].(map[string]any)
-	if schema["readOnly"] != true {
+	if props["repaired"] == nil || schema["readOnly"] != true {
 		t.Fatal("playback timeline must be read-only")
 	}
-	for name, field := range map[string]string{"segments": "source_text", "translation_cues": "text"} {
+	for name, field := range map[string]string{"segments": "source_text", "translation_cues": "text", "seek_cues": "text"} {
 		arr := props[name].(map[string]any)
 		item := arr["items"].(map[string]any)
 		fields := item["properties"].(map[string]any)
-		for _, key := range []string{"start_ms", "end_ms", field} {
+		for _, key := range []string{"id", "start_ms", "end_ms", field} {
 			if fields[key] == nil {
 				t.Fatalf("%s missing %s", name, key)
 			}

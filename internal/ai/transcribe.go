@@ -139,12 +139,23 @@ func openAITranscribe(ctx context.Context, client Doer, provider Provider, baseU
 		{"response_format", "verbose_json"},
 		{"timestamp_granularities[]", "segment"},
 	}
+	// NormalizeClip already consumes per-word timestamps. Keep other
+	// compatible gateways on their existing segment-only request.
+	if provider.Model == DefaultTranscriptionModel && baseURL == DefaultBaseURL {
+		fields = append(fields, [2]string{"timestamp_granularities[]", "word"})
+	}
 	if language != "" {
 		fields = append(fields, [2]string{"language", language})
 		// Whisper treats this field as a writing sample. Avoid adding it
 		// to auto-detection or to unrelated compatible endpoints.
-		if IsChineseLanguage(language) && provider.Model == DefaultTranscriptionModel {
-			fields = append(fields, [2]string{"prompt", "這段錄音使用台灣繁體中文，依語意斷句，保留英文專有名詞與縮寫。"})
+		if provider.Model == DefaultTranscriptionModel {
+			code, _, _ := strings.Cut(strings.ReplaceAll(strings.ToLower(language), "_", "-"), "-")
+			switch {
+			case IsChineseLanguage(language):
+				fields = append(fields, [2]string{"prompt", "這段錄音使用台灣繁體中文，依語意斷句，保留英文專有名詞與縮寫。短暫停頓後，說話的人接著把同一句話說完。"})
+			case code == "en" || code == "english":
+				fields = append(fields, [2]string{"prompt", "The speaker pauses, then continues the same sentence. Names, acronyms, numbers and units stay together. A pause alone does not end a thought."})
+			}
 		}
 	}
 	for _, field := range fields {
@@ -200,7 +211,7 @@ func geminiTranscribe(ctx context.Context, client Doer, provider Provider, audio
 		// text, so the clip becomes a single subtitle.
 		parts = append([]any{map[string]any{
 			"type": "text",
-			"text": "逐字轉錄這段音訊，只回傳逐字稿文字。保留原語言，不翻譯、不摘要、不臆測。中文使用台灣繁體中文，依語意加標點，保留英文專有名詞與縮寫，不要在詞組中間換行。",
+			"text": "逐字轉錄這段音訊，只回傳逐字稿文字。保留原語言、否定詞、數字與單位，不翻譯、不摘要、不臆測。先聽完整個子句再加標點，猶豫或換氣不代表句子結束，別拆開姓名、術語或片語。中文使用台灣繁體中文，依語意加標點，保留英文專有名詞與縮寫，不要在詞組中間換行。",
 		}}, content)
 	}
 	payload := map[string]any{
