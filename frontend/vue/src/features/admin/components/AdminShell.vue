@@ -58,16 +58,11 @@ import UsagePanel from "./panels/UsagePanel.vue";
 import PricingPanel from "./panels/PricingPanel.vue";
 import ReportsPanel from "./panels/ReportsPanel.vue";
 import AlertsPanel from "./panels/AlertsPanel.vue";
-import BackupsPanel from "./panels/BackupsPanel.vue";
-import ResticPanel from "./panels/ResticPanel.vue";
-import GoogleDrivePanel from "./panels/GoogleDrivePanel.vue";
 import MegaS4Panel from "./panels/MegaS4Panel.vue";
-import TunnelPanel from "./panels/TunnelPanel.vue";
 import ErrorsPanel from "./panels/ErrorsPanel.vue";
 import FeedbackPanel from "./panels/FeedbackPanel.vue";
 import AuditPanel from "./panels/AuditPanel.vue";
 import HealthPanel from "./panels/HealthPanel.vue";
-import UpdatesPanel from "./panels/UpdatesPanel.vue";
 import LoginRateLimitPanel from "./panels/LoginRateLimitPanel.vue";
 import ApiRateLimitsPanel from "./panels/ApiRateLimitsPanel.vue";
 import RetentionPanel from "./panels/RetentionPanel.vue";
@@ -125,16 +120,11 @@ const PANELS: Record<AdminSectionId, Component> = {
   quality: ReportsPanel,
   budgets: ReportsPanel,
   alerts: AlertsPanel,
-  backups: BackupsPanel,
-  restic: ResticPanel,
-  "google-drive": GoogleDrivePanel,
   "mega-s4": MegaS4Panel,
-  "cloudflare-tunnel": TunnelPanel,
   errors: ErrorsPanel,
   feedback: FeedbackPanel,
   audit: AuditPanel,
   health: HealthPanel,
-  updates: UpdatesPanel,
   "login-rate-limit": LoginRateLimitPanel,
   "api-rate-limits": ApiRateLimitsPanel,
   retention: RetentionPanel,
@@ -201,7 +191,6 @@ async function loadAppVersion(): Promise<void> {
 
 const autoRefreshSeconds = ref(readAutoRefreshSeconds());
 
-const coolifyBackups = computed(() => store.sectionResult?.kind === "backups" && store.sectionResult.data.managedBy === "coolify");
 
 const blockState = computed(() => ({
   editorOpen: store.guards.editorOpen,
@@ -212,8 +201,6 @@ const blockState = computed(() => ({
   formBusy: store.guards.formBusy,
   hidden: typeof document !== "undefined" ? document.hidden : false,
   loadInFlight: store.loadStatus === "loading",
-  updatePolling: store.updatePolling,
-  backupRunning: store.backupRunning && store.activeSection === "backups",
   inlineFormsDirty: store.guards.inlineFormsDirty,
   focusInFormControl: store.guards.focusInFormControl,
 }));
@@ -328,13 +315,6 @@ async function bootAdmin(): Promise<void> {
   rememberHistoryPosition();
   void loadAppVersion();
   await store.loadSection();
-  if (appShellDisposed || !store.authorized || store.activeSection !== "google-drive") return;
-  const connectParams = new URLSearchParams(window.location.search);
-  if (connectParams.get("gdrive") === "connected") {
-    store.showNotice("Google Drive 已連接，可開始備份影片與字幕。");
-  }
-  const connectError = connectParams.get("gdrive_error");
-  if (connectError) store.showNotice(connectError, true);
 }
 
 onMounted(() => {
@@ -449,10 +429,9 @@ const updatedAtText: ComputedRef<string> = computed(() =>
               </select>
             </label>
             <button
-              v-if="activeSpec.create && !coolifyBackups && can(store.session, `${store.activeSection}.write`)"
+              v-if="activeSpec.create && can(store.session, `${store.activeSection}.write`)"
               type="button"
               class="button primary"
-              :disabled="store.activeSection === 'backups' && store.backupRunning"
               @click="onCreate"
             >{{ activeSpec.create }}</button>
           </div>

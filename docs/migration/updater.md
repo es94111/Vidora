@@ -1,5 +1,7 @@
 # PR-11c：Docker Updater 與管理端更新橋接
 
+> 歷史遷移紀錄。Vidora 已移除內建網頁更新器，現行 Docker 升級方式請見 [手動更新 Docker Compose](../../README.md#手動更新-docker-compose)。
+
 本文件記錄 `vidora/docker_updater.py`（1,089 行）與 `vidora/updates.py`（管理端橋接）
 移植到 Go 的決策與驗證。Updater 是唯一掛載 Docker socket 的行程；Web 行程永遠不接觸
 Docker，只透過私有網路與共用權杖呼叫它。

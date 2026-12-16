@@ -26,7 +26,7 @@ function jsonResponse(status: number, body: unknown): ResponseLike {
 beforeEach(() => {
   fetchCalls = [];
   role = "admin";
-  capabilities = [...readCapabilities, "settings.read", "backups.read", "keys.read", "feedback.read", "exports.read"];
+  capabilities = [...readCapabilities, "settings.read", "keys.read", "feedback.read", "exports.read"];
   budgets = {};
   window.localStorage.clear();
   window.history.replaceState(null, "", "/admin");
@@ -44,7 +44,7 @@ beforeEach(() => {
     if (url.pathname === "/api/admin/overview") {
       return Promise.resolve(jsonResponse(200, { stats: {}, trend: [], services: [], period_days: 30 }));
     }
-    if (["/api/admin/users", "/api/admin/errors", "/api/admin/backups", "/api/admin/audit"].includes(url.pathname)) {
+    if (["/api/admin/users", "/api/admin/errors", "/api/admin/audit"].includes(url.pathname)) {
       return Promise.resolve(jsonResponse(200, { items: [], total: 0, limit: 25, offset: 0 }));
     }
     if (url.pathname === "/api/admin/retention") {
@@ -54,10 +54,7 @@ beforeEach(() => {
     if (url.pathname === "/api/admin/membership/settings") {
       return Promise.resolve(jsonResponse(200, { registration_open: true }));
     }
-    if (url.pathname === "/api/admin/gdrive") return Promise.resolve(jsonResponse(200, { connected: true }));
-    if (url.pathname === "/api/admin/restic") {
-      return Promise.resolve(jsonResponse(200, { availability: "unconfigured", timezone: "Asia/Taipei", snapshots: [] }));
-    }
+    if (url.pathname === "/api/admin/megas4") return Promise.resolve(jsonResponse(200, { enabled: false }));
     if (url.pathname === "/api/app-version") {
       return Promise.resolve(jsonResponse(200, { revision: "a".repeat(64), version: "2.4.1" }));
     }
@@ -69,7 +66,7 @@ describe("admin grouped navigation", () => {
   it("opens users by default and only loads the view selected within a group", async () => {
     wrapper = shallowMount(AdminShell, { global: { plugins: [createPinia()] } });
     await flushPromises();
-    expect(wrapper.findAll(".admin-main-nav a").map((link) => link.text())).toEqual(["使用者", "AI 設定", "錯誤與備份"]);
+    expect(wrapper.findAll(".admin-main-nav a").map((link) => link.text())).toEqual(["使用者", "AI 設定", "系統管理"]);
     expect(wrapper.get("h1").text()).toBe("使用者管理");
     expect(fetchCalls.filter((call) => call.startsWith("GET /api/admin/"))).toEqual([
       "GET /api/admin/users", "GET /api/admin/membership/settings",
@@ -78,37 +75,28 @@ describe("admin grouped navigation", () => {
     await wrapper.get('.admin-main-nav a[href="#errors"]').trigger("click");
     await flushPromises();
     expect(wrapper.get("h1").text()).toBe("服務錯誤紀錄");
-    expect(wrapper.get('.admin-topic-nav a[href="#backups"]').text()).toBe("備份與復原");
-    expect(fetchCalls).not.toContain("GET /api/admin/backups");
+    expect(wrapper.find('a[href="#backups"]').exists()).toBe(false);
+    expect(wrapper.get('.admin-topic-nav a[href="#mega-s4"]').text()).toBe("影片儲存");
 
-    await wrapper.get('.admin-topic-nav a[href="#backups"]').trigger("click");
+    await wrapper.get('.admin-topic-nav a[href="#mega-s4"]').trigger("click");
     await flushPromises();
-    expect(wrapper.findAll(".admin-view-nav a").map((link) => link.attributes("href"))).toEqual(["#backups", "#restic", "#google-drive", "#mega-s4"]);
-    expect(fetchCalls).toContain("GET /api/admin/backups");
-    expect(fetchCalls).not.toContain("GET /api/admin/gdrive");
+    expect(fetchCalls).toContain("GET /api/admin/megas4");
+    expect(fetchCalls).not.toContain("GET /api/admin/backups");
 
     window.history.back();
     await vi.waitFor(() => expect(wrapper?.get("h1").text()).toBe("服務錯誤紀錄"));
     window.history.forward();
-    await vi.waitFor(() => expect(wrapper?.get("h1").text()).toBe("網站備份與復原"));
+    await vi.waitFor(() => expect(wrapper?.get("h1").text()).toBe("MEGA S4 儲存"));
   });
 
-  it("opens the Restic management page before a worker has been configured", async () => {
-    window.history.replaceState(null, "", "/admin#restic");
-    wrapper = mount(AdminShell, { global: { plugins: [createPinia()] } });
-    await flushPromises();
-    expect(wrapper.get("h1").text()).toBe("Restic 備份");
-    expect(wrapper.text()).toContain("請先在 Coolify 部署獨立的 Restic 備份服務");
-    expect(fetchCalls).toContain("GET /api/admin/restic");
-  });
-
-  it("loads the Google Drive view directly after authorization returns", async () => {
-    window.history.replaceState(null, "", "/admin?gdrive=connected#google-drive");
+  it.each(["backups", "restic", "google-drive"])("falls back from a retired bookmark %s", async (section) => {
+    window.history.replaceState(null, "", `/admin#${section}`);
     wrapper = shallowMount(AdminShell, { global: { plugins: [createPinia()] } });
     await flushPromises();
-    expect(wrapper.get("h1").text()).toBe("Google Drive 備份");
-    expect(wrapper.get(".page-notice").text()).toContain("Google Drive 已連接");
-    expect(fetchCalls.filter((call) => call.startsWith("GET /api/admin/"))).toEqual(["GET /api/admin/gdrive"]);
+    expect(wrapper.get("h1").text()).toBe("使用者管理");
+    expect(fetchCalls.filter((call) => call.startsWith("GET /api/admin/"))).toEqual([
+      "GET /api/admin/users", "GET /api/admin/membership/settings",
+    ]);
   });
 
   it("keeps the form draft when browser Forward supersedes a Back confirmation", async () => {
@@ -155,7 +143,7 @@ describe("admin grouped navigation", () => {
   it.each(["operator", "viewer"])("uses the first permitted view for a %s with a restricted bookmark", async (adminRole) => {
     role = adminRole;
     capabilities = readCapabilities;
-    window.history.replaceState(null, "", "/admin#google-drive");
+    window.history.replaceState(null, "", "/admin#mega-s4");
     wrapper = shallowMount(AdminShell, { global: { plugins: [createPinia()] } });
     await flushPromises();
     expect(wrapper.get("h1").text()).toBe("使用者管理");

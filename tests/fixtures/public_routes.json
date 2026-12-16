@@ -13,18 +13,6 @@
   ],
   [
     "GET",
-    "/api/admin/restic"
-  ],
-  [
-    "PUT",
-    "/api/admin/restic/schedule"
-  ],
-  [
-    "POST",
-    "/api/admin/restic/run"
-  ],
-  [
-    "GET",
     "/api/app-version"
   ],
   [

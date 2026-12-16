@@ -15,16 +15,12 @@ import {
   activitySource,
   activityType,
   alertKindLabel,
-  backupStatusLabel,
-  backupStorageLines,
-  bytes,
   detailText,
   duration,
   kindLabel,
   loginMismatchReasons,
   number,
   opsRate,
-  opsUnixDate,
   opsUsd,
   protocolLabel,
   serviceCallLimits,
@@ -34,13 +30,12 @@ import {
   watchReporting,
   type AdminClock,
 } from "./format";
-import { actionGroup, badge, cellLines, type AdminActionModel, type AdminBadgeModel, type AdminCellModel, type AdminLinesCellModel, type AdminRowModel } from "./rowModel";
+import { actionGroup, badge, cellLines, type AdminBadgeModel, type AdminCellModel, type AdminLinesCellModel, type AdminRowModel } from "./rowModel";
 import { canManageUser, canView } from "./sections";
 import type {
   AdminActivityRow,
   AdminAlertRow,
   AdminAuditRow,
-  AdminBackupRow,
   AdminErrorRow,
   AdminJobRow,
   AdminKeyRow,
@@ -402,61 +397,6 @@ export function alertRow(alert: AdminAlertRow, ctx: { clock: AdminClock; capabil
 }
 
 export const ALERT_HEADERS = ["嚴重度 / 類型", "通知內容", "條件狀態", "更新時間", "Webhook", "操作"];
-
-/* ── backups (admin-operations.ts:346-386) ────────────────────────────── */
-
-export interface BackupRowHandlers {
-  validate(backup: AdminBackupRow): void;
-  restore(backup: AdminBackupRow): void;
-  remove(backup: AdminBackupRow): void;
-}
-
-export function backupRow(
-  backup: AdminBackupRow,
-  ctx: { clock: AdminClock; capabilities: readonly string[]; backupRunning: boolean },
-  handlers: BackupRowHandlers,
-): AdminRowModel {
-  const [statusText, statusTone] = backupStatusLabel(backup.status);
-  const [storageMain, storageNote] = backupStorageLines(backup.storageMode);
-  const canWrite = ctx.capabilities.includes("backups.write");
-  const canRead = ctx.capabilities.includes("backups.read");
-  const actions: Array<AdminActionModel | null> = [
-    canWrite && ["complete", "invalid"].includes(backup.status)
-      ? { label: "驗證", run: () => handlers.validate(backup) }
-      : null,
-    canRead && backup.status === "complete"
-      ? {
-        label: "下載",
-        href: `/api/admin/backups/${encodeURIComponent(backup.id)}/download`,
-        download: true,
-        ariaLabel: `下載備份 ${backup.id}`,
-      }
-      : null,
-    canWrite && backup.status === "complete"
-      ? { label: "還原", tone: "subtle-danger", run: () => handlers.restore(backup) }
-      : null,
-    canWrite && backup.status !== "running"
-      ? { label: "刪除", tone: "subtle-danger", run: () => handlers.remove(backup) }
-      : null,
-  ];
-  // While a backup runs every action is disabled (admin-operations.ts:377-384).
-  const cell = actionGroup(...actions);
-  if (ctx.backupRunning && cell.kind === "actions") {
-    for (const action of cell.actions) action.disabled = true;
-  }
-  return {
-    key: backup.id,
-    cells: [
-      { kind: "lines", primary: `${opsUnixDate(backup.createdAt, ctx.clock)} ${ctx.clock.label()}`, badges: [badge(statusText, toneOf(statusTone))] },
-      { kind: "lines", primary: bytes(backup.sizeBytes), secondary: backup.error ? `${backup.sha256 || "尚未產生雜湊"}\n${backup.error}` : (backup.sha256 || "尚未產生雜湊"), monoSecondary: true },
-      cellLines(storageMain, storageNote),
-      { kind: "text", text: opsUnixDate(backup.finishedAt, ctx.clock) },
-      cell,
-    ],
-  };
-}
-
-export const BACKUP_HEADERS = ["建立時間 / 狀態", "大小 / SHA-256", "儲存方式", "完成時間（UTC）", "操作"];
 
 /* ── pricing (admin-operations.ts:388-410) ────────────────────────────── */
 

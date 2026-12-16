@@ -1,14 +1,14 @@
 # MEGA S4 影片儲存
 
-Vidora 可以把影片原檔存放在 [MEGA S4](https://mega.io/objectstorage) 的 bucket，
-並把本機備份上傳到同一個 bucket。MEGA S4 是 S3 相容服務，Vidora 直接重用既有的
+Vidora 可以把影片原檔存放在 [MEGA S4](https://mega.io/objectstorage) 的 bucket。
+MEGA S4 是 S3 相容服務，Vidora 直接重用既有的
 S3 儲存實作（SigV4 簽名、path-style），不需要額外的用戶端程式。
 
 ## 設定方式
 
 連線設定**不寫在環境變數**，而是在管理介面設定、加密存放在資料庫：
 
-1. 登入管理介面，進入「錯誤與備份 → 備份與復原 → MEGA S4 儲存」。
+1. 登入管理介面，進入「系統管理 → 影片儲存 → MEGA S4 儲存」。
 2. 填寫：
    - **Endpoint**：MEGA S4 的 S3 端點，形式為 `https://<endpoint-id>.megas4.com`
      （例如 `https://ap-tokyo-1.megas4.com`），必須是 https。
@@ -39,24 +39,6 @@ S3 儲存實作（SigV4 簽名、path-style），不需要額外的用戶端程�
 - 停用（取消勾選並儲存）後同樣要重啟，才會回到原本的後端。
 
 優先順序：MEGA S4（啟用且完整）＞ 環境變數 `VIDORA_S3_BUCKET` 的 S3 ＞ 本機磁碟。
-
-## 備份上傳
-
-> **PostgreSQL 部署不適用**：PostgreSQL 是唯一的執行期後端，而 in-app
-> `.vdb` 備份在 PostgreSQL 模式下刻意停用——備份由 Coolify 管理
-> （pg_dump 與資料卷備份，見 `docs/migration/postgresql.md`）。因此
-> PostgreSQL 部署中「上傳最新備份」會停用，`GET /api/admin/megas4`
-> 回應的 `backup_available` 為 `false`，直接呼叫上傳 API 會得到 409。
-> 以下說明僅適用於仍有 `.vdb` 本機備份來源的舊版（SQLite）環境。
-
-管理介面的「上傳最新備份」會把「備份與復原」中**最新一份已完成的本機備份**
-（`.vdb` 檔）串流上傳到 bucket 的 `backups/<檔名>`：
-
-- 上傳走串流，不會把整個備份載入記憶體；本機備份檔保留、不刪除。
-- 結果（時間、物件 key、失敗原因）會記錄在設定上，顯示於設定頁的
-  「上次備份上傳」。
-- 備份上傳使用目前已儲存的設定，不受「啟用」勾選影響，但設定必須完整
-  （endpoint、bucket 與金鑰齊全）。
 
 ## 搬移既有影片
 
@@ -121,5 +103,4 @@ S3 儲存實作（SigV4 簽名、path-style），不需要額外的用戶端程�
   區域；面板中的「簽名 Region」是另一回事（MEGA S4 簽名固定用
   us-east-1），不要混淆。
 - 資料庫：設定存放在 `megas4_settings` 資料表（schema v60 起），隨既有
-  資料庫備份一起保存；secret key 以部署金鑰加密（與 Google Drive 權杖
-  相同的 seal 機制），遺失部署金鑰將無法解密，需重新輸入。
+  資料庫備份一起保存；secret key 以部署金鑰加密，遺失部署金鑰將無法解密，需重新輸入。

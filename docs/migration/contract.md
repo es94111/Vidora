@@ -315,24 +315,28 @@ Connection: close
 
 分派流程（`_admin_api`）：速率限制 → 401 → 角色 → capability → 處理器。
 
+自 v1.123.0 起，內建 Docker 更新與 Cloudflare Tunnel 的端點已移除。管理員工作階段的
+`admin_capabilities` 也移除 `updates.read`、`updates.write`、`backups.read` 與 `backups.write`。
+管理 API 的 `backups`、`restic`、`gdrive` 及備份專用的 `megas4/backup` 路徑皆已退役。健康回應的
+`storage.database_bytes` 仍是整數。若 PostgreSQL 大小無法取得，該欄為 0，
+`storage.database_size_available` 為 `false`。
+
 | 方法 | 路徑樣式 | Capability | 回應／錯誤 |
 | --- | --- | --- | --- |
-| GET | `overview`、`users`、`services`、`usage`、`errors`、`audit`、`jobs`、`health`、`alerts`、`costs`、`quality`、`keys`、`backups`、`pricing`、`budgets` | `<資源>.read` | 200 資源內容 |
-| GET | `updates` | `updates.read` | 200 |
+| GET | `overview`、`users`、`services`、`usage`、`errors`、`audit`、`jobs`、`health`、`alerts`、`costs`、`quality`、`keys`、`pricing`、`budgets` | `<資源>.read` | 200 資源內容 |
 | GET | `membership/settings` | `users.read` | 200 |
 | GET | `users/<id>/shares` | `users.read` | 200 |
 | GET | `jobs/<id>/logs` | `jobs.read` | 200 |
-| GET | `backups/<id>/download` | `backups.read` | 200 串流 |
 | GET | `export/(usage\|errors\|audit)` | `exports.read` | 200 |
 | GET | `activity`、`activity/watch/<id>/events`、`export/activity` | `exports.read` **+ full admin** | 200 |
-| GET／PUT | `retention`、`alerts/settings`、`backups/settings`、`login-rate-limit`、`api-rate-limits`、`transcription-retries`、`web-search` | `settings.read`／`settings.write` | 200 |
+| GET／PUT | `retention`、`alerts/settings`、`login-rate-limit`、`api-rate-limits`、`transcription-retries`、`web-search` | `settings.read`／`settings.write` | 200 |
 | PUT | `budgets` | `budgets.write` | 200 |
 | PUT | `alerts/<id>` | `alerts.ack` | 200 |
 | PUT | `(users\|services\|keys\|errors)/<id>` | `<資源>.write` | 200 |
-| POST | `users`、`services`、`keys`、`backups`、`pricing` | `<資源>.write` | 201 |
-| POST | `backups/upload`、`pricing/sync`、`retention/cleanup`、`services/models` | `<資源>.write` | 200／201 |
-| POST | `users/<id>/revoke-sessions`、`services/<id>/test`、`services/<id>/test-transcription`、`jobs/<id>/(retry\|cancel)`、`backups/<id>/restore`、`users/<id>/shares/<sid>/revoke` | `<資源>.write` | 200／202 |
-| DELETE | `services/<id>`、`keys/<id>`、`backups/<id>`、`pricing/<id>` | `<資源>.write` | 200 |
+| POST | `users`、`services`、`keys`、`pricing` | `<資源>.write` | 201 |
+| POST | `pricing/sync`、`retention/cleanup`、`services/models` | `<資源>.write` | 200／201 |
+| POST | `users/<id>/revoke-sessions`、`services/<id>/test`、`services/<id>/test-transcription`、`jobs/<id>/(retry\|cancel)`、`users/<id>/shares/<sid>/revoke` | `<資源>.write` | 200／202 |
+| DELETE | `services/<id>`、`keys/<id>`、`pricing/<id>` | `<資源>.write` | 200 |
 | DELETE | `users/<id>`、`errors/<id>` | — | 404（未實作，落到結尾 404） |
 
 - `_admin_write` 另外要求同源（非 GET 一律 `_require_same_origin`）。

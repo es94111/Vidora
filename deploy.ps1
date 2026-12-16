@@ -10,7 +10,7 @@ if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
 }
 $envFile = Join-Path $ScriptDir '.env'
 if (-not (Test-Path $envFile -PathType Leaf)) {
-    Write-Host '❌ 請先建立 .env，設定原始 VIDORA_DATABASE_KEY、VIDORA_PUBLIC_ORIGIN 與 VIDORA_TRUSTED_PROXIES。'
+    Write-Host '❌ 請先建立 .env，設定 VIDORA_DATABASE_URL、VIDORA_PUBLIC_ORIGIN 與 VIDORA_TRUSTED_PROXIES。'
     exit 1
 }
 if (-not (Test-Path (Join-Path $ScriptDir 'compose.yaml') -PathType Leaf)) {
@@ -48,10 +48,10 @@ if ($existing -or $standalone) {
 Write-Host '📥 下載 Vidora 映像檔...'
 docker compose @composeOptions pull
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-Write-Host '🚀 啟動 Vidora 與更新器...'
+Write-Host '🚀 啟動 Vidora...'
 docker compose @composeOptions up -d
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 docker compose @composeOptions ps
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-Write-Host '請透過 VIDORA_PUBLIC_ORIGIN 設定的 HTTPS 網址存取。完整管理員可到「系統更新」檢查新版。'
+Write-Host '請透過 VIDORA_PUBLIC_ORIGIN 設定的 HTTPS 網址存取。'

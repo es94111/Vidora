@@ -32,11 +32,9 @@ import (
 	"github.com/es94111/vidora/internal/activity"
 	"github.com/es94111/vidora/internal/admin"
 	"github.com/es94111/vidora/internal/alerts"
-	"github.com/es94111/vidora/internal/archive"
 	"github.com/es94111/vidora/internal/auth"
 	"github.com/es94111/vidora/internal/costs"
 	"github.com/es94111/vidora/internal/downloader"
-	"github.com/es94111/vidora/internal/gdrive"
 	"github.com/es94111/vidora/internal/geoip"
 	"github.com/es94111/vidora/internal/jobs"
 	"github.com/es94111/vidora/internal/media"
@@ -45,12 +43,10 @@ import (
 	"github.com/es94111/vidora/internal/push"
 	"github.com/es94111/vidora/internal/quality"
 	"github.com/es94111/vidora/internal/readingvoice"
-	"github.com/es94111/vidora/internal/resticcontrol"
 	"github.com/es94111/vidora/internal/search"
 	"github.com/es94111/vidora/internal/share"
 	"github.com/es94111/vidora/internal/store"
 	"github.com/es94111/vidora/internal/transport"
-	"github.com/es94111/vidora/internal/tunnel"
 	"github.com/es94111/vidora/internal/usage"
 	"github.com/es94111/vidora/internal/version"
 )
@@ -106,10 +102,8 @@ type Options struct {
 	Quality *quality.Service
 	Alerts  *alerts.Service
 	Pricing *pricing.Service
-	// Backups, Shares, Search and Activity back the PR-11d admin routes. A nil
+	// Shares, Search and Activity back the PR-11d admin routes. A nil
 	// service answers 503 like an unwired database.
-	Backups  *archive.Service
-	Restic   *resticcontrol.Client
 	Shares   *share.Service
 	Search   *search.Service
 	Activity *activity.Service
@@ -134,17 +128,9 @@ type Options struct {
 	// views.
 	LoginActivity *account.ActivityStore
 	GeoIP         *geoip.Locator
-	// GDrive backs the Google Drive backup and its admin routes. Nil disables
-	// them, which only a deployment without a database reaches.
-	GDrive *gdrive.Service
 	// MegaS4 backs the MEGA S4 storage settings and its admin routes. Nil
 	// disables them, which only a deployment without a database reaches.
 	MegaS4 *megas4.Service
-	// Tunnel backs the Cloudflare Tunnel settings and its admin routes.
-	// Nil disables them, which only a deployment without a database
-	// reaches. The supervisor itself is wired in main.go, not here: the
-	// web layer only reads and edits the settings the supervisor acts on.
-	Tunnel *tunnel.Service
 	// AIAvailable, VisionAvailable and TranscriptionAvailable describe the
 	// configured providers; /api/config publishes them.
 	AIAvailable            bool
@@ -191,8 +177,6 @@ type Server struct {
 	quality                *quality.Service
 	alerts                 *alerts.Service
 	pricing                *pricing.Service
-	backups                *archive.Service
-	restic                 *resticcontrol.Client
 	shares                 *share.Service
 	search                 *search.Service
 	activity               *activity.Service
@@ -206,9 +190,7 @@ type Server struct {
 	turnstile              *auth.Verifier
 	loginActivity          *account.ActivityStore
 	geoip                  *geoip.Locator
-	gdrive                 *gdrive.Service
 	megas4                 *megas4.Service
-	tunnel                 *tunnel.Service
 	usage                  *usage.Service
 	push                   *push.Notifier
 	pushPending            sync.WaitGroup
@@ -295,8 +277,6 @@ func New(options Options) (*Server, error) {
 		quality:                options.Quality,
 		alerts:                 options.Alerts,
 		pricing:                options.Pricing,
-		backups:                options.Backups,
-		restic:                 options.Restic,
 		shares:                 options.Shares,
 		search:                 options.Search,
 		activity:               options.Activity,
@@ -310,9 +290,7 @@ func New(options Options) (*Server, error) {
 		turnstile:              options.Turnstile,
 		loginActivity:          options.LoginActivity,
 		geoip:                  options.GeoIP,
-		gdrive:                 options.GDrive,
 		megas4:                 options.MegaS4,
-		tunnel:                 options.Tunnel,
 		usage:                  options.Usage,
 		push:                   options.Push,
 		uploads:                options.Uploads,

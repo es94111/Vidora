@@ -2,34 +2,21 @@ package admin
 
 import (
 	"context"
-	"os"
 	"os/exec"
-	"path/filepath"
 	"syscall"
+	"time"
 
 	"github.com/es94111/vidora/internal/access"
 	"github.com/es94111/vidora/internal/ai"
-	"github.com/es94111/vidora/internal/db"
 	"github.com/es94111/vidora/internal/store"
 )
 
 // Health mirrors admin.health. Checks that need deployment wiring can be
 // injected; the defaults read the same environment the server process sees.
 type HealthOptions struct {
-	DatabaseCheck func(context.Context) error
+	DatabaseCheck func(context.Context) store.DatabaseHealth
 	LookPath      func(string) (string, error)
 	DiskUsage     func(string) (total, free uint64, err error)
-	DatabaseBytes func() (int64, error)
-}
-
-func (s *Service) dbPath() string {
-	if path := s.env("VIDORA_DATABASE_PATH"); path != "" {
-		return path
-	}
-	if directory := s.env("VIDORA_DATA_DIR"); directory != "" {
-		return filepath.Join(directory, "vidora.sqlite3")
-	}
-	return ""
 }
 
 func (s *Service) dataDir() string {
@@ -39,12 +26,8 @@ func (s *Service) dataDir() string {
 	return "."
 }
 
-// Health reports operator-facing readiness without touching the network.
+// Health checks the application database and local resources without calling AI services.
 func (s *Service) Health(ctx context.Context, options HealthOptions) (map[string]any, error) {
-	check := options.DatabaseCheck
-	if check == nil {
-		check = func(ctx context.Context) error { return db.Verify(ctx, s.Store.DB()) }
-	}
 	lookPath := options.LookPath
 	if lookPath == nil {
 		lookPath = exec.LookPath
@@ -54,10 +37,13 @@ func (s *Service) Health(ctx context.Context, options HealthOptions) (map[string
 		diskUsage = diskSpace
 	}
 	checks := []map[string]any{}
-	databaseOK := check(ctx) == nil
+	database := s.checkDatabase(ctx, options)
+	detail := "目前 PostgreSQL 資料庫連線正常。"
+	if !database.Connected {
+		detail = "無法連線至目前的 PostgreSQL 資料庫。"
+	}
 	checks = append(checks, map[string]any{
-		"name": "SQLite", "status": status(databaseOK, "error"),
-		"detail": "SQLCipher 整體加密、快速完整性與頁面認證檢查",
+		"name": "PostgreSQL", "status": ternary(database.Connected, "ok", "error"), "detail": detail,
 	})
 	total, free, diskErr := diskUsage(s.dataDir())
 	checks = append(checks, map[string]any{
@@ -117,24 +103,26 @@ func (s *Service) Health(ctx context.Context, options HealthOptions) (map[string
 			overall = "warning"
 		}
 	}
-	databaseBytes := int64(0)
-	if options.DatabaseBytes != nil {
-		databaseBytes, _ = options.DatabaseBytes()
-	} else if path := s.dbPath(); path != "" {
-		if info, err := os.Stat(path); err == nil {
-			databaseBytes = info.Size()
-		}
-	}
 	if diskErr != nil {
 		total, free = 0, 0
 	}
 	return map[string]any{
 		"status": overall, "checks": checks,
 		"storage": map[string]any{
-			"total_bytes": total, "free_bytes": free, "database_bytes": databaseBytes,
+			"total_bytes": total, "free_bytes": free, "database_bytes": database.SizeBytes.Int64,
+			"database_size_available": database.SizeBytes.Valid,
 		},
 		"checked_at": store.FormatTimestamp(s.Now()),
 	}, nil
+}
+
+func (s *Service) checkDatabase(ctx context.Context, options HealthOptions) store.DatabaseHealth {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	if options.DatabaseCheck != nil {
+		return options.DatabaseCheck(ctx)
+	}
+	return s.Store.CheckDatabase(ctx)
 }
 
 func (s *Service) providerReady(ctx context.Context, kind string) bool {
@@ -157,13 +145,6 @@ func (s *Service) providerReady(ctx context.Context, kind string) bool {
 		}
 	}
 	return false
-}
-
-func status(ok bool, failure string) string {
-	if ok {
-		return "ok"
-	}
-	return failure
 }
 
 func ternary(ok bool, yes, no string) string {

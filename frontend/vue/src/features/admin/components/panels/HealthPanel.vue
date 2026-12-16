@@ -1,8 +1,4 @@
 <script setup lang="ts">
-/**
- * HealthPanel — 系統健康 (admin.ts:2950-2975 renderHealth): local readiness
- * only ("此處不是外部 AI 服務的即時健康探測").
- */
 import { computed, type ComputedRef } from "vue";
 import AdminTable from "../AdminTable.vue";
 import { usePanelContext, payloadOf } from "../../panel";
@@ -35,8 +31,8 @@ const checksTable: ComputedRef<AdminTableModel> = computed(() => ({
     <section class="panel health-summary">
       <span class="health-orb" :class="{ warning: data.status !== 'ok' }" aria-hidden="true">{{ data.status === 'ok' ? '✓' : '!' }}</span>
       <div>
-        <h2>{{ data.status === 'ok' ? '本機系統檢查正常' : '有設定或資源需要留意' }}</h2>
-        <p>檢查時間：{{ clock.format(data.checkedAt) }} {{ clock.label() }} · 僅檢查本機狀態，不會執行外部推論。</p>
+        <h2>{{ data.status === 'ok' ? '系統檢查正常' : '有設定或資源需要留意' }}</h2>
+        <p>檢查時間：{{ clock.format(data.checkedAt) }} {{ clock.label() }}</p>
       </div>
     </section>
 
@@ -52,9 +48,10 @@ const checksTable: ComputedRef<AdminTableModel> = computed(() => ({
         <p>剩餘容量</p>
       </section>
       <section class="panel storage-card">
-        <h3>SQLite 資料庫</h3>
+        <h3>PostgreSQL 資料庫</h3>
         <strong>{{ bytes(data.storage.databaseBytes) }}</strong>
-        <p>目前資料庫檔案大小</p>
+        <p v-if="data.storage.databaseBytes === null">目前無法取得大小</p>
+        <p v-else>目前 PostgreSQL 資料庫大小</p>
       </section>
     </div>
 

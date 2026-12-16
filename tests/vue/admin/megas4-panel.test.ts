@@ -31,7 +31,6 @@ function statusWire(overrides: Record<string, unknown> = {}): Record<string, unk
   return {
     enabled: true, endpoint: "https://ap-tokyo-1.megas4.com", bucket: "vidora-media",
     region: "us-east-1", access_key_id: "AKIA-TEST", has_secret: true, configured: true,
-    backup_available: true,
     updated_at: "", last_backup_at: "", last_backup_key: "", last_backup_error: "",
     migrate_status: "", migrate_total: 0, migrate_done: 0, migrate_skipped: 0,
     migrate_missing: 0, migrate_failed: 0, migrate_bytes: 0,
@@ -116,22 +115,18 @@ describe("MegaS4Panel", () => {
     expect((wrapper.get("#megas4-secret-key").element as HTMLInputElement).value).toBe("");
   });
 
-  it("tests the connection and uploads a backup through their routes", async () => {
+  it("tests the connection without offering the retired backup action", async () => {
     routes["/api/admin/megas4"] = jsonResponse(200, statusWire());
     const { wrapper } = mountPanel(statusWire());
     const buttons = wrapper.findAll("button");
     const testButton = buttons.find((button) => button.text() === "測試連線");
-    const backupButton = buttons.find((button) => button.text() === "上傳最新備份");
     expect(testButton).toBeTruthy();
-    expect(backupButton).toBeTruthy();
+    expect(buttons.some((button) => button.text() === "上傳最新備份")).toBe(false);
 
     await testButton?.trigger("click");
     await flushPromises();
     expect(fetchCalls.some((call) => call.method === "POST" && call.url.includes("/api/admin/megas4/test"))).toBe(true);
 
-    await backupButton?.trigger("click");
-    await flushPromises();
-    expect(fetchCalls.some((call) => call.method === "POST" && call.url.includes("/api/admin/megas4/backup"))).toBe(true);
   });
 
   it("shows the server's reason when the connection test fails, not an unknown error", async () => {
@@ -170,15 +165,6 @@ describe("MegaS4Panel", () => {
     const puts = fetchCalls.filter((call) => call.method === "PUT");
     expect(JSON.parse(puts[puts.length - 1]?.body ?? "{}").secret_key).toBe("just-verified-secret");
     expect((secret.element as HTMLInputElement).value).toBe("");
-  });
-
-  it("disables the backup upload and explains why when no in-app backup source exists", () => {
-    const { wrapper } = mountPanel(statusWire({ backup_available: false }));
-    const backupButton = wrapper.findAll("button").find((button) => button.text() === "上傳最新備份");
-    expect(backupButton).toBeTruthy();
-    expect(backupButton?.attributes("disabled")).toBeDefined();
-    expect(wrapper.text()).toContain("PostgreSQL 部署的備份由 Coolify 管理");
-    expect(wrapper.text()).not.toContain("串流上傳到 bucket 的 backups/ 資料夾");
   });
 
   it("starts a migration through its route", async () => {
@@ -263,13 +249,5 @@ describe("MegaS4Panel", () => {
     expect(wrapper.text()).toContain("搬移失敗：1 支");
     expect(wrapper.text()).toContain("v-x/original.mp4");
     expect(wrapper.text()).toContain("本機檔案不存在而略過：1 支");
-  });
-
-  it("shows the last backup outcome from the status", () => {
-    const { wrapper } = mountPanel(statusWire({
-      last_backup_at: "2026-01-01T00:00:00Z", last_backup_key: "backups/a.vdb", last_backup_error: "S3 PUT 失敗：403",
-    }));
-    expect(wrapper.text()).toContain("backups/a.vdb");
-    expect(wrapper.text()).toContain("上次備份上傳失敗");
   });
 });

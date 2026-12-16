@@ -9,7 +9,7 @@
  * Protection: `isAutoRefreshBlocked` reproduces admin.ts:1226-1247
  * `autoRefreshBlocked` verbatim — an open editor, a confirmation dialog,
  * an in-flight operation, an unsaved form/filter input, a background tab,
- * a running backup or a busy update already polling all make one tick skip
+ * an in-flight load makes one tick skip
  * instead of overwriting what the admin is typing. Manual 重新整理 keeps its
  * legacy retention-discard prompt (shell-side).
  */
@@ -49,9 +49,6 @@ export interface AutoRefreshBlockState {
   hidden: boolean;
   /** A section load is already in flight. */
   loadInFlight: boolean;
-  /** An update poll loop or running backup already reloads on its own. */
-  updatePolling: boolean;
-  backupRunning: boolean;
   /** Inline form/filter fields whose current values differ from the last render. */
   inlineFormsDirty: boolean;
   /** Focus sits inside a form control in the page content. */
@@ -67,8 +64,6 @@ export function isAutoRefreshBlocked(state: AutoRefreshBlockState): boolean {
     || state.formDirty || state.formBusy || state.hidden) return true;
   // A load is already in flight; the next tick after it settles will refresh.
   if (state.loadInFlight) return true;
-  // Busy updates and running backups already poll on their own and survive restarts.
-  if (state.updatePolling || state.backupRunning) return true;
   if (state.inlineFormsDirty) return true;
   return state.focusInFormControl;
 }

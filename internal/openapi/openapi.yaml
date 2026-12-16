@@ -780,286 +780,6 @@ paths:
           $ref: "#/components/responses/Error"
         default:
           $ref: "#/components/responses/Error"
-  /api/admin/restic:
-    get:
-      operationId: adminGetRestic
-      summary: 查看 Restic 備份
-      description: 需要 backups.read。查看獨立備份服務狀態、每日排程、最近執行結果與已驗證快照。
-      tags: [admin]
-      x-vidora-auth-level: admin
-      security: [{ sessionCookie: [] }]
-      responses:
-        "200":
-          description: Restic 備份狀態
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/ResticStatus" }
-        "4XX": { $ref: "#/components/responses/Error" }
-        default: { $ref: "#/components/responses/Error" }
-  /api/admin/restic/schedule:
-    put:
-      operationId: adminSaveResticSchedule
-      summary: 儲存 Restic 備份排程
-      description: 需要 backups.write。啟停每日備份或調整臺北時間。
-      tags: [admin]
-      x-vidora-auth-level: admin
-      security: [{ sessionCookie: [] }]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/ResticSchedule" }
-      responses:
-        "200":
-          description: 儲存後的備份狀態
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/ResticStatus" }
-        "4XX": { $ref: "#/components/responses/Error" }
-        "503": { $ref: "#/components/responses/Error" }
-        default: { $ref: "#/components/responses/Error" }
-  /api/admin/restic/run:
-    post:
-      operationId: adminRunResticBackup
-      summary: 立即執行 Restic 備份
-      description: 需要 backups.write。工作在獨立容器背景執行，接受請求後可查詢備份狀態。
-      tags: [admin]
-      x-vidora-auth-level: admin
-      security: [{ sessionCookie: [] }]
-      requestBody:
-        content:
-          application/json:
-            schema: { type: object, additionalProperties: false }
-      responses:
-        "202":
-          description: 已接受備份請求
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/ResticRun" }
-        "409": { $ref: "#/components/responses/Error" }
-        "4XX": { $ref: "#/components/responses/Error" }
-        "503": { $ref: "#/components/responses/Error" }
-        default: { $ref: "#/components/responses/Error" }
-  /api/admin/backups:
-    get:
-      operationId: adminListBackups
-      summary: 備份清單
-      description: 列出備份。PostgreSQL 回應帶有 managed_by 為 coolify，備份及還原操作由 Coolify 管理。
-      tags: [admin]
-      x-vidora-auth-level: admin
-      security: [{ sessionCookie: [] }]
-      responses:
-        "200":
-          description: 備份清單
-          content:
-            application/json:
-              schema: { type: object, description: 清單資料（items）。 }
-        "4XX":
-          $ref: "#/components/responses/Error"
-        default:
-          $ref: "#/components/responses/Error"
-    post:
-      operationId: adminCreateBackup
-      summary: 建立備份
-      description: 建立新備份。
-      tags: [admin]
-      x-vidora-auth-level: admin
-      security: [{ sessionCookie: [] }]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { type: object, description: 備份選項。 }
-      responses:
-        "200":
-          description: 操作結果
-          content:
-            application/json:
-              schema: { type: object, description: 操作結果。 }
-        "4XX":
-          $ref: "#/components/responses/Error"
-        default:
-          $ref: "#/components/responses/Error"
-  /api/admin/backups/upload:
-    post:
-      operationId: adminUploadBackup
-      summary: 上傳備份
-      description: 以原始二進位請求體上傳備份檔。
-      tags: [admin]
-      x-vidora-auth-level: admin
-      security: [{ sessionCookie: [] }]
-      requestBody:
-        required: true
-        content:
-          application/octet-stream: {}
-          application/x-tar: {}
-          application/vnd.vidora.backup: {}
-      responses:
-        "200":
-          description: 操作結果
-          content:
-            application/json:
-              schema: { type: object, description: 操作結果。 }
-        "415": { $ref: "#/components/responses/Error" }
-        "4XX":
-          $ref: "#/components/responses/Error"
-        default:
-          $ref: "#/components/responses/Error"
-  /api/admin/backups/secrets-manifest:
-    post:
-      operationId: adminExportSecretsManifest
-      summary: 匯出環境設定與密鑰清單
-      description: 匯出「環境設定與密鑰」清單（vidora-secrets.json，含明文密鑰），需輸入 EXPORT 確認。伺服器只在下載請求當下即時組裝並串流回應，不會保存；稽核只記錄發生過匯出。回應為 JSON 附件下載。
-      tags: [admin]
-      x-vidora-auth-level: admin
-      security: [{ sessionCookie: [] }]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [confirm]
-              properties:
-                confirm: { type: string, const: EXPORT, description: 確認詞，必須是 EXPORT。 }
-      responses:
-        "200":
-          description: 環境設定與密鑰清單（JSON 附件）
-          content:
-            application/json:
-              schema: { type: object, description: 密鑰清單內容（vidora-secrets.json）。 }
-        "4XX":
-          $ref: "#/components/responses/Error"
-        default:
-          $ref: "#/components/responses/Error"
-  /api/admin/backups/secrets-manifest/check:
-    post:
-      operationId: adminCheckSecretsManifest
-      summary: 比對環境設定與密鑰清單
-      description: 在記憶體中比對上傳的密鑰清單與目前部署環境：逐鍵只回報「已設定／未設定／清單未含」（set／missing／not_in_manifest），不比對也不回顯任何密鑰值；金鑰相符性只以 kek_check（match／mismatch／missing／absent）驗證 VIDORA_KEY_ENCRYPTION_KEY。回應只有名稱與狀態；上傳內容不會保存。
-      tags: [admin]
-      x-vidora-auth-level: admin
-      security: [{ sessionCookie: [] }]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { type: object, description: 匯出的 vidora-secrets.json 內容。 }
-      responses:
-        "200":
-          description: 比對結果
-          content:
-            application/json:
-              schema: { type: object, description: 比對結果（ok、kek_check、keys、required、extra_keys、warning）。 }
-        "4XX":
-          $ref: "#/components/responses/Error"
-        default:
-          $ref: "#/components/responses/Error"
-  /api/admin/backups/{backupId}/download:
-    get:
-      operationId: adminDownloadBackup
-      summary: 下載備份
-      description: 下載備份檔（二進位內容）。
-      tags: [admin]
-      x-vidora-auth-level: admin
-      security: [{ sessionCookie: [] }]
-      parameters:
-        - { name: backupId, in: path, required: true, schema: { type: string }, description: 備份 ID。 }
-      responses:
-        "200":
-          description: 備份內容
-          content:
-            application/octet-stream: {}
-        "4XX":
-          $ref: "#/components/responses/Error"
-        default:
-          $ref: "#/components/responses/Error"
-  /api/admin/backups/{backupId}/{action}:
-    post:
-      operationId: adminActOnBackup
-      summary: 備份操作
-      description: 驗證（`validate`）或還原（`restore`）備份。
-      tags: [admin]
-      x-vidora-auth-level: admin
-      security: [{ sessionCookie: [] }]
-      parameters:
-        - { name: backupId, in: path, required: true, schema: { type: string }, description: 備份 ID。 }
-        - { name: action, in: path, required: true, schema: { type: string, enum: [validate, restore] }, description: 操作類型。 }
-      requestBody:
-        required: false
-        content:
-          application/json:
-            schema: { type: object, description: 操作選項。 }
-      responses:
-        "200":
-          description: 操作結果
-          content:
-            application/json:
-              schema: { type: object, description: 操作結果。 }
-        "4XX":
-          $ref: "#/components/responses/Error"
-        default:
-          $ref: "#/components/responses/Error"
-  /api/admin/backups/{backupId}:
-    delete:
-      operationId: adminDeleteBackup
-      summary: 刪除備份
-      description: 刪除備份。
-      tags: [admin]
-      x-vidora-auth-level: admin
-      security: [{ sessionCookie: [] }]
-      parameters:
-        - { name: backupId, in: path, required: true, schema: { type: string }, description: 備份 ID。 }
-      responses:
-        "200":
-          description: 操作結果
-          content:
-            application/json:
-              schema: { type: object, description: 操作結果。 }
-        "4XX":
-          $ref: "#/components/responses/Error"
-        default:
-          $ref: "#/components/responses/Error"
-  /api/admin/backups/settings:
-    get:
-      operationId: adminGetBackupSettings
-      summary: 備份設定
-      description: 讀取備份設定。
-      tags: [admin]
-      x-vidora-auth-level: admin
-      security: [{ sessionCookie: [] }]
-      responses:
-        "200":
-          description: 設定內容
-          content:
-            application/json:
-              schema: { type: object, description: 設定內容。 }
-        "4XX":
-          $ref: "#/components/responses/Error"
-        default:
-          $ref: "#/components/responses/Error"
-    put:
-      operationId: adminUpdateBackupSettings
-      summary: 更新備份設定
-      description: 更新備份設定。
-      tags: [admin]
-      x-vidora-auth-level: admin
-      security: [{ sessionCookie: [] }]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { type: object, description: 更新內容。 }
-      responses:
-        "200":
-          description: 操作結果
-          content:
-            application/json:
-              schema: { type: object, description: 操作結果。 }
-        "4XX":
-          $ref: "#/components/responses/Error"
-        default:
-          $ref: "#/components/responses/Error"
   /api/admin/pricing:
     get:
       operationId: adminListPricing
@@ -1239,70 +959,6 @@ paths:
           content:
             application/json:
               schema: { type: object, description: 清單資料（items）。 }
-        "4XX":
-          $ref: "#/components/responses/Error"
-        default:
-          $ref: "#/components/responses/Error"
-  /api/admin/updates:
-    get:
-      operationId: adminGetUpdates
-      summary: 更新狀態
-      description: 讀取系統更新狀態。等待 Docker 更新器初始化或無法連線時，回應會提供未就緒狀態及處理提示。
-      tags: [admin]
-      x-vidora-auth-level: admin
-      security: [{ sessionCookie: [] }]
-      responses:
-        "200":
-          description: 更新狀態
-          content:
-            application/json:
-              schema: { type: object, description: 更新狀態。 }
-        "4XX":
-          $ref: "#/components/responses/Error"
-        default:
-          $ref: "#/components/responses/Error"
-  /api/admin/updates/check:
-    post:
-      operationId: adminCheckUpdates
-      summary: 檢查更新
-      description: 檢查可用更新。
-      tags: [admin]
-      x-vidora-auth-level: admin
-      security: [{ sessionCookie: [] }]
-      requestBody:
-        required: false
-        content:
-          application/json:
-            schema: { type: object, description: 檢查選項。 }
-      responses:
-        "200":
-          description: 操作結果
-          content:
-            application/json:
-              schema: { type: object, description: 操作結果。 }
-        "4XX":
-          $ref: "#/components/responses/Error"
-        default:
-          $ref: "#/components/responses/Error"
-  /api/admin/updates/install:
-    post:
-      operationId: adminInstallUpdates
-      summary: 安裝更新
-      description: 安裝可用更新。
-      tags: [admin]
-      x-vidora-auth-level: admin
-      security: [{ sessionCookie: [] }]
-      requestBody:
-        required: false
-        content:
-          application/json:
-            schema: { type: object, description: 安裝選項。 }
-      responses:
-        "200":
-          description: 操作結果
-          content:
-            application/json:
-              schema: { type: object, description: 操作結果。 }
         "4XX":
           $ref: "#/components/responses/Error"
         default:
@@ -1692,66 +1348,6 @@ paths:
           $ref: "#/components/responses/Error"
         default:
           $ref: "#/components/responses/Error"
-  /api/admin/gdrive:
-    get:
-      operationId: adminGetGDrive
-      summary: Google Drive 設定
-      description: 讀取 Google Drive 備援設定與狀態（含 `reauth_required`：授權被拒、需重新授權時為真）。
-      tags: [admin]
-      x-vidora-auth-level: admin
-      security: [{ sessionCookie: [] }]
-      responses:
-        "200":
-          description: 設定內容
-          content:
-            application/json:
-              schema: { type: object, description: 設定內容。 }
-        "4XX":
-          $ref: "#/components/responses/Error"
-        default:
-          $ref: "#/components/responses/Error"
-  /api/admin/gdrive/callback:
-    get:
-      operationId: adminGDriveCallback
-      summary: Google Drive 授權回呼
-      description: Google Drive OAuth 回呼（302 回設定頁）。
-      tags: [admin]
-      x-vidora-auth-level: admin
-      security: [{ sessionCookie: [] }]
-      responses:
-        "302":
-          description: 導回設定頁
-          headers:
-            Location: { schema: { type: string } }
-        "4XX":
-          $ref: "#/components/responses/Error"
-        default:
-          $ref: "#/components/responses/Error"
-  /api/admin/gdrive/{action}:
-    post:
-      operationId: adminGDriveAction
-      summary: Google Drive 操作
-      description: 連線或重新授權（`connect`）、中斷（`disconnect`）或同步（`sync`）Google Drive；授權失效時 `sync` 以 409 要求先重新授權，備份進行中 `connect` 與 `sync` 以 409 拒絕。
-      tags: [admin]
-      x-vidora-auth-level: admin
-      security: [{ sessionCookie: [] }]
-      parameters:
-        - { name: action, in: path, required: true, schema: { type: string, enum: [connect, disconnect, sync] }, description: 操作類型。 }
-      requestBody:
-        required: false
-        content:
-          application/json:
-            schema: { type: object, description: 操作選項。 }
-      responses:
-        "200":
-          description: 操作結果
-          content:
-            application/json:
-              schema: { type: object, description: 操作結果。 }
-        "4XX":
-          $ref: "#/components/responses/Error"
-        default:
-          $ref: "#/components/responses/Error"
   /api/admin/megas4:
     get:
       operationId: adminGetMegaS4
@@ -1765,7 +1361,7 @@ paths:
           description: 設定內容
           content:
             application/json:
-              schema: { type: object, description: 設定內容。 }
+              schema: { $ref: "#/components/schemas/MegaS4Status" }
         "4XX":
           $ref: "#/components/responses/Error"
         default:
@@ -1792,56 +1388,16 @@ paths:
           $ref: "#/components/responses/Error"
         default:
           $ref: "#/components/responses/Error"
-  /api/admin/tunnel:
-    get:
-      operationId: adminGetTunnel
-      summary: Cloudflare Tunnel 設定
-      description: 讀取 Cloudflare Tunnel 整合設定與 supervisor 即時狀態（tunnel token 只回報 `has_token`，不回傳值）。`state` 為 `disabled`、`running`、`suspended-unhealthy`、`stopped` 或 `error`；`last_error` 為最近一次錯誤原因。
-      tags: [admin]
-      x-vidora-auth-level: admin
-      security: [{ sessionCookie: [] }]
-      responses:
-        "200":
-          description: 設定內容
-          content:
-            application/json:
-              schema: { type: object, description: 設定內容。 }
-        "4XX":
-          $ref: "#/components/responses/Error"
-        default:
-          $ref: "#/components/responses/Error"
-    put:
-      operationId: adminUpdateTunnel
-      summary: 更新 Cloudflare Tunnel 設定
-      description: 更新 Cloudflare Tunnel 整合設定；`token` 留空表示不變更已儲存的 token。設定儲存後立即生效、不需重啟：啟用會啟動 supervisor（本機 /readyz 健康檢查通過後拉起 cloudflared），停用會立刻停止 cloudflared。
-      tags: [admin]
-      x-vidora-auth-level: admin
-      security: [{ sessionCookie: [] }]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { type: object, description: 更新內容。 }
-      responses:
-        "200":
-          description: 操作結果
-          content:
-            application/json:
-              schema: { type: object, description: 操作結果。 }
-        "4XX":
-          $ref: "#/components/responses/Error"
-        default:
-          $ref: "#/components/responses/Error"
   /api/admin/megas4/{action}:
     post:
       operationId: adminMegaS4Action
       summary: MEGA S4 操作
-      description: 測試連線（`test`，可用請求內容帶入候選設定）、把最新一份本機備份上傳到 bucket（`backup`），或啟動既有本機影片搬移到 bucket 的背景作業（`migrate`，回 202 與搬移狀態，進度經 `GET /api/admin/megas4` 的 `migrate_*` 欄位輪詢；已有作業進行中回 409）。
+      description: 測試連線（`test`，可用請求內容帶入候選設定），或啟動既有本機影片搬移到 bucket 的背景作業（`migrate`，回 202 與搬移狀態，進度經 `GET /api/admin/megas4` 的 `migrate_*` 欄位輪詢；已有作業進行中回 409）。
       tags: [admin]
       x-vidora-auth-level: admin
       security: [{ sessionCookie: [] }]
       parameters:
-        - { name: action, in: path, required: true, schema: { type: string, enum: [test, backup, migrate] }, description: 操作類型。 }
+        - { name: action, in: path, required: true, schema: { type: string, enum: [test, migrate] }, description: 操作類型。 }
       requestBody:
         required: false
         content:
@@ -2618,7 +2174,7 @@ paths:
     get:
       operationId: adminGetHealth
       summary: 系統健康
-      description: 讀取系統健康資訊。
+      description: 讀取資料庫、本機儲存空間與必要相依項目的健康資訊。
       tags: [admin]
       x-vidora-auth-level: admin
       security: [{ sessionCookie: [] }]
@@ -2627,8 +2183,8 @@ paths:
           description: 健康資訊
           content:
             application/json:
-              example: { status: "ok", uptime_seconds: 42 }
-              schema: { type: object, description: 健康資訊。 }
+              schema:
+                $ref: "#/components/schemas/AdminHealth"
         "4XX":
           $ref: "#/components/responses/Error"
         default:
@@ -9139,420 +8695,6 @@ paths:
           $ref: '#/components/responses/BearerForbidden'
         '429':
           $ref: '#/components/responses/Throttled'
-  /api/v1/admin/backups:
-    get:
-      operationId: v1AdminListBackups
-      summary: 備份清單
-      description: '列出備份。PostgreSQL 回應帶有 managed_by 為 coolify，備份及還原操作由 Coolify 管理。
-
-
-        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
-      tags:
-      - ai-api
-      - admin
-      x-vidora-auth-level: token-admin
-      security:
-      - vidoraApiKey: []
-      - vidoraOAuth:
-        - vidora.admin
-      responses:
-        '200':
-          description: 備份清單
-          content:
-            application/json:
-              schema:
-                type: object
-                description: 清單資料（items）。
-        4XX:
-          $ref: '#/components/responses/Error'
-        default:
-          $ref: '#/components/responses/Error'
-        '401':
-          $ref: '#/components/responses/BearerUnauthorized'
-        '403':
-          $ref: '#/components/responses/BearerForbidden'
-        '429':
-          $ref: '#/components/responses/Throttled'
-    post:
-      operationId: v1AdminCreateBackup
-      summary: 建立備份
-      description: '建立新備份。
-
-
-        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
-      tags:
-      - ai-api
-      - admin
-      x-vidora-auth-level: token-admin
-      security:
-      - vidoraApiKey: []
-      - vidoraOAuth:
-        - vidora.admin
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              description: 備份選項。
-      responses:
-        '200':
-          description: 操作結果
-          content:
-            application/json:
-              schema:
-                type: object
-                description: 操作結果。
-        4XX:
-          $ref: '#/components/responses/Error'
-        default:
-          $ref: '#/components/responses/Error'
-        '401':
-          $ref: '#/components/responses/BearerUnauthorized'
-        '403':
-          $ref: '#/components/responses/BearerForbidden'
-        '429':
-          $ref: '#/components/responses/Throttled'
-  /api/v1/admin/backups/secrets-manifest:
-    post:
-      operationId: v1AdminExportSecretsManifest
-      summary: 匯出環境設定與密鑰清單
-      description: '匯出「環境設定與密鑰」清單（vidora-secrets.json，含明文密鑰），需輸入 EXPORT 確認。伺服器只在下載請求當下即時組裝並串流回應，不會保存；稽核只記錄發生過匯出。回應為 JSON 附件下載。
-
-
-        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
-      tags:
-      - ai-api
-      - admin
-      x-vidora-auth-level: token-admin
-      security:
-      - vidoraApiKey: []
-      - vidoraOAuth:
-        - vidora.admin
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required:
-              - confirm
-              properties:
-                confirm:
-                  type: string
-                  const: EXPORT
-                  description: 確認詞，必須是 EXPORT。
-      responses:
-        '200':
-          description: 環境設定與密鑰清單（JSON 附件）
-          content:
-            application/json:
-              schema:
-                type: object
-                description: 密鑰清單內容（vidora-secrets.json）。
-        4XX:
-          $ref: '#/components/responses/Error'
-        default:
-          $ref: '#/components/responses/Error'
-        '401':
-          $ref: '#/components/responses/BearerUnauthorized'
-        '403':
-          $ref: '#/components/responses/BearerForbidden'
-        '429':
-          $ref: '#/components/responses/Throttled'
-  /api/v1/admin/backups/secrets-manifest/check:
-    post:
-      operationId: v1AdminCheckSecretsManifest
-      summary: 比對環境設定與密鑰清單
-      description: '在記憶體中比對上傳的密鑰清單與目前部署環境：逐鍵只回報「已設定／未設定／清單未含」（set／missing／not_in_manifest），不比對也不回顯任何密鑰值；金鑰相符性只以 kek_check（match／mismatch／missing／absent）驗證 VIDORA_KEY_ENCRYPTION_KEY。回應只有名稱與狀態；上傳內容不會保存。
-
-
-        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
-      tags:
-      - ai-api
-      - admin
-      x-vidora-auth-level: token-admin
-      security:
-      - vidoraApiKey: []
-      - vidoraOAuth:
-        - vidora.admin
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              description: 匯出的 vidora-secrets.json 內容。
-      responses:
-        '200':
-          description: 比對結果
-          content:
-            application/json:
-              schema:
-                type: object
-                description: 比對結果（ok、kek_check、keys、required、extra_keys、warning）。
-        4XX:
-          $ref: '#/components/responses/Error'
-        default:
-          $ref: '#/components/responses/Error'
-        '401':
-          $ref: '#/components/responses/BearerUnauthorized'
-        '403':
-          $ref: '#/components/responses/BearerForbidden'
-        '429':
-          $ref: '#/components/responses/Throttled'
-  /api/v1/admin/backups/settings:
-    get:
-      operationId: v1AdminGetBackupSettings
-      summary: 備份設定
-      description: '讀取備份設定。
-
-
-        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
-      tags:
-      - ai-api
-      - admin
-      x-vidora-auth-level: token-admin
-      security:
-      - vidoraApiKey: []
-      - vidoraOAuth:
-        - vidora.admin
-      responses:
-        '200':
-          description: 設定內容
-          content:
-            application/json:
-              schema:
-                type: object
-                description: 設定內容。
-        4XX:
-          $ref: '#/components/responses/Error'
-        default:
-          $ref: '#/components/responses/Error'
-        '401':
-          $ref: '#/components/responses/BearerUnauthorized'
-        '403':
-          $ref: '#/components/responses/BearerForbidden'
-        '429':
-          $ref: '#/components/responses/Throttled'
-    put:
-      operationId: v1AdminUpdateBackupSettings
-      summary: 更新備份設定
-      description: '更新備份設定。
-
-
-        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
-      tags:
-      - ai-api
-      - admin
-      x-vidora-auth-level: token-admin
-      security:
-      - vidoraApiKey: []
-      - vidoraOAuth:
-        - vidora.admin
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              description: 更新內容。
-      responses:
-        '200':
-          description: 操作結果
-          content:
-            application/json:
-              schema:
-                type: object
-                description: 操作結果。
-        4XX:
-          $ref: '#/components/responses/Error'
-        default:
-          $ref: '#/components/responses/Error'
-        '401':
-          $ref: '#/components/responses/BearerUnauthorized'
-        '403':
-          $ref: '#/components/responses/BearerForbidden'
-        '429':
-          $ref: '#/components/responses/Throttled'
-  /api/v1/admin/backups/upload:
-    post:
-      operationId: v1AdminUploadBackup
-      summary: 上傳備份
-      description: '以原始二進位請求體上傳備份檔。
-
-
-        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
-      tags:
-      - ai-api
-      - admin
-      x-vidora-auth-level: token-admin
-      security:
-      - vidoraApiKey: []
-      - vidoraOAuth:
-        - vidora.admin
-      requestBody:
-        required: true
-        content:
-          application/octet-stream: {}
-          application/x-tar: {}
-          application/vnd.vidora.backup: {}
-      responses:
-        '200':
-          description: 操作結果
-          content:
-            application/json:
-              schema:
-                type: object
-                description: 操作結果。
-        '415':
-          $ref: '#/components/responses/Error'
-        4XX:
-          $ref: '#/components/responses/Error'
-        default:
-          $ref: '#/components/responses/Error'
-        '401':
-          $ref: '#/components/responses/BearerUnauthorized'
-        '403':
-          $ref: '#/components/responses/BearerForbidden'
-        '429':
-          $ref: '#/components/responses/Throttled'
-  /api/v1/admin/backups/{backupId}:
-    delete:
-      operationId: v1AdminDeleteBackup
-      summary: 刪除備份
-      description: '刪除備份。
-
-
-        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
-      tags:
-      - ai-api
-      - admin
-      x-vidora-auth-level: token-admin
-      security:
-      - vidoraApiKey: []
-      - vidoraOAuth:
-        - vidora.admin
-      parameters:
-      - name: backupId
-        in: path
-        required: true
-        schema:
-          type: string
-        description: 備份 ID。
-      responses:
-        '200':
-          description: 操作結果
-          content:
-            application/json:
-              schema:
-                type: object
-                description: 操作結果。
-        4XX:
-          $ref: '#/components/responses/Error'
-        default:
-          $ref: '#/components/responses/Error'
-        '401':
-          $ref: '#/components/responses/BearerUnauthorized'
-        '403':
-          $ref: '#/components/responses/BearerForbidden'
-        '429':
-          $ref: '#/components/responses/Throttled'
-  /api/v1/admin/backups/{backupId}/download:
-    get:
-      operationId: v1AdminDownloadBackup
-      summary: 下載備份
-      description: '下載備份檔（二進位內容）。
-
-
-        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
-      tags:
-      - ai-api
-      - admin
-      x-vidora-auth-level: token-admin
-      security:
-      - vidoraApiKey: []
-      - vidoraOAuth:
-        - vidora.admin
-      parameters:
-      - name: backupId
-        in: path
-        required: true
-        schema:
-          type: string
-        description: 備份 ID。
-      responses:
-        '200':
-          description: 備份內容
-          content:
-            application/octet-stream: {}
-        4XX:
-          $ref: '#/components/responses/Error'
-        default:
-          $ref: '#/components/responses/Error'
-        '401':
-          $ref: '#/components/responses/BearerUnauthorized'
-        '403':
-          $ref: '#/components/responses/BearerForbidden'
-        '429':
-          $ref: '#/components/responses/Throttled'
-  /api/v1/admin/backups/{backupId}/{action}:
-    post:
-      operationId: v1AdminActOnBackup
-      summary: 備份操作
-      description: '驗證（`validate`）或還原（`restore`）備份。
-
-
-        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
-      tags:
-      - ai-api
-      - admin
-      x-vidora-auth-level: token-admin
-      security:
-      - vidoraApiKey: []
-      - vidoraOAuth:
-        - vidora.admin
-      parameters:
-      - name: backupId
-        in: path
-        required: true
-        schema:
-          type: string
-        description: 備份 ID。
-      - name: action
-        in: path
-        required: true
-        schema:
-          type: string
-          enum:
-          - validate
-          - restore
-        description: 操作類型。
-      requestBody:
-        required: false
-        content:
-          application/json:
-            schema:
-              type: object
-              description: 操作選項。
-      responses:
-        '200':
-          description: 操作結果
-          content:
-            application/json:
-              schema:
-                type: object
-                description: 操作結果。
-        4XX:
-          $ref: '#/components/responses/Error'
-        default:
-          $ref: '#/components/responses/Error'
-        '401':
-          $ref: '#/components/responses/BearerUnauthorized'
-        '403':
-          $ref: '#/components/responses/BearerForbidden'
-        '429':
-          $ref: '#/components/responses/Throttled'
   /api/v1/admin/budgets:
     get:
       operationId: v1AdminGetBudgets
@@ -9854,130 +8996,11 @@ paths:
           $ref: '#/components/responses/BearerForbidden'
         '429':
           $ref: '#/components/responses/Throttled'
-  /api/v1/admin/gdrive:
-    get:
-      operationId: v1AdminGetGDrive
-      summary: Google Drive 設定
-      description: '讀取 Google Drive 備援設定與狀態（含 `reauth_required`：授權被拒、需重新授權時為真）。
-
-
-        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
-      tags:
-      - ai-api
-      - admin
-      x-vidora-auth-level: token-admin
-      security:
-      - vidoraApiKey: []
-      - vidoraOAuth:
-        - vidora.admin
-      responses:
-        '200':
-          description: 設定內容
-          content:
-            application/json:
-              schema:
-                type: object
-                description: 設定內容。
-        4XX:
-          $ref: '#/components/responses/Error'
-        default:
-          $ref: '#/components/responses/Error'
-        '401':
-          $ref: '#/components/responses/BearerUnauthorized'
-        '403':
-          $ref: '#/components/responses/BearerForbidden'
-        '429':
-          $ref: '#/components/responses/Throttled'
-  /api/v1/admin/gdrive/callback:
-    get:
-      operationId: v1AdminGDriveCallback
-      summary: Google Drive 授權回呼
-      description: 'Google Drive OAuth 回呼（302 回設定頁）。
-
-
-        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
-      tags:
-      - ai-api
-      - admin
-      x-vidora-auth-level: token-admin
-      security:
-      - vidoraApiKey: []
-      - vidoraOAuth:
-        - vidora.admin
-      responses:
-        '302':
-          description: 導回設定頁
-          headers:
-            Location:
-              schema:
-                type: string
-        4XX:
-          $ref: '#/components/responses/Error'
-        default:
-          $ref: '#/components/responses/Error'
-        '401':
-          $ref: '#/components/responses/BearerUnauthorized'
-        '403':
-          $ref: '#/components/responses/BearerForbidden'
-        '429':
-          $ref: '#/components/responses/Throttled'
-  /api/v1/admin/gdrive/{action}:
-    post:
-      operationId: v1AdminGDriveAction
-      summary: Google Drive 操作
-      description: '連線或重新授權（`connect`）、中斷（`disconnect`）或同步（`sync`）Google Drive；授權失效時 `sync` 以 409 要求先重新授權，備份進行中 `connect` 與 `sync` 以 409 拒絕。
-
-
-        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
-      tags:
-      - ai-api
-      - admin
-      x-vidora-auth-level: token-admin
-      security:
-      - vidoraApiKey: []
-      - vidoraOAuth:
-        - vidora.admin
-      parameters:
-      - name: action
-        in: path
-        required: true
-        schema:
-          type: string
-          enum:
-          - connect
-          - disconnect
-          - sync
-        description: 操作類型。
-      requestBody:
-        required: false
-        content:
-          application/json:
-            schema:
-              type: object
-              description: 操作選項。
-      responses:
-        '200':
-          description: 操作結果
-          content:
-            application/json:
-              schema:
-                type: object
-                description: 操作結果。
-        4XX:
-          $ref: '#/components/responses/Error'
-        default:
-          $ref: '#/components/responses/Error'
-        '401':
-          $ref: '#/components/responses/BearerUnauthorized'
-        '403':
-          $ref: '#/components/responses/BearerForbidden'
-        '429':
-          $ref: '#/components/responses/Throttled'
   /api/v1/admin/health:
     get:
       operationId: v1AdminGetHealth
       summary: 系統健康
-      description: '讀取系統健康資訊。
+      description: '讀取資料庫、本機儲存空間與必要相依項目的健康資訊。
 
 
         以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
@@ -9994,12 +9017,8 @@ paths:
           description: 健康資訊
           content:
             application/json:
-              example:
-                status: ok
-                uptime_seconds: 42
               schema:
-                type: object
-                description: 健康資訊。
+                $ref: '#/components/schemas/AdminHealth'
         4XX:
           $ref: '#/components/responses/Error'
         default:
@@ -10400,8 +9419,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                description: 設定內容。
+                $ref: '#/components/schemas/MegaS4Status'
         4XX:
           $ref: '#/components/responses/Error'
         default:
@@ -10456,7 +9474,7 @@ paths:
     post:
       operationId: v1AdminMegaS4Action
       summary: MEGA S4 操作
-      description: '測試連線（`test`，可用請求內容帶入候選設定）、把最新一份本機備份上傳到 bucket（`backup`），或啟動既有本機影片搬移到 bucket 的背景作業（`migrate`，回 202 與搬移狀態，進度經 `GET /api/admin/megas4` 的 `migrate_*` 欄位輪詢；已有作業進行中回 409）。
+      description: '測試連線（`test`，可用請求內容帶入候選設定），或啟動既有本機影片搬移到 bucket 的背景作業（`migrate`，回 202 與搬移狀態，進度經 `GET /api/admin/megas4` 的 `migrate_*` 欄位輪詢；已有作業進行中回 409）。
 
 
         以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
@@ -10476,7 +9494,6 @@ paths:
           type: string
           enum:
           - test
-          - backup
           - migrate
         description: 操作類型。
       requestBody:
@@ -11045,123 +10062,6 @@ paths:
           $ref: '#/components/responses/BearerForbidden'
         '429':
           $ref: '#/components/responses/Throttled'
-  /api/v1/admin/restic:
-    get:
-      operationId: v1AdminGetRestic
-      summary: 查看 Restic 備份
-      description: '需要 backups.read。查看獨立備份服務狀態、每日排程、最近執行結果與已驗證快照。
-
-
-        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
-      tags:
-      - ai-api
-      - admin
-      x-vidora-auth-level: token-admin
-      security:
-      - vidoraApiKey: []
-      - vidoraOAuth:
-        - vidora.admin
-      responses:
-        '200':
-          description: Restic 備份狀態
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ResticStatus'
-        4XX:
-          $ref: '#/components/responses/Error'
-        default:
-          $ref: '#/components/responses/Error'
-        '401':
-          $ref: '#/components/responses/BearerUnauthorized'
-        '403':
-          $ref: '#/components/responses/BearerForbidden'
-        '429':
-          $ref: '#/components/responses/Throttled'
-  /api/v1/admin/restic/run:
-    post:
-      operationId: v1AdminRunResticBackup
-      summary: 立即執行 Restic 備份
-      description: '需要 backups.write。工作在獨立容器背景執行，接受請求後可查詢備份狀態。
-
-
-        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
-      tags:
-      - ai-api
-      - admin
-      x-vidora-auth-level: token-admin
-      security:
-      - vidoraApiKey: []
-      - vidoraOAuth:
-        - vidora.admin
-      requestBody:
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: false
-      responses:
-        '202':
-          description: 已接受備份請求
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ResticRun'
-        '409':
-          $ref: '#/components/responses/Error'
-        4XX:
-          $ref: '#/components/responses/Error'
-        '503':
-          $ref: '#/components/responses/Error'
-        default:
-          $ref: '#/components/responses/Error'
-        '401':
-          $ref: '#/components/responses/BearerUnauthorized'
-        '403':
-          $ref: '#/components/responses/BearerForbidden'
-        '429':
-          $ref: '#/components/responses/Throttled'
-  /api/v1/admin/restic/schedule:
-    put:
-      operationId: v1AdminSaveResticSchedule
-      summary: 儲存 Restic 備份排程
-      description: '需要 backups.write。啟停每日備份或調整臺北時間。
-
-
-        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
-      tags:
-      - ai-api
-      - admin
-      x-vidora-auth-level: token-admin
-      security:
-      - vidoraApiKey: []
-      - vidoraOAuth:
-        - vidora.admin
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/ResticSchedule'
-      responses:
-        '200':
-          description: 儲存後的備份狀態
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ResticStatus'
-        4XX:
-          $ref: '#/components/responses/Error'
-        '503':
-          $ref: '#/components/responses/Error'
-        default:
-          $ref: '#/components/responses/Error'
-        '401':
-          $ref: '#/components/responses/BearerUnauthorized'
-        '403':
-          $ref: '#/components/responses/BearerForbidden'
-        '429':
-          $ref: '#/components/responses/Throttled'
   /api/v1/admin/retention:
     get:
       operationId: v1AdminGetRetention
@@ -11649,196 +10549,6 @@ paths:
           $ref: '#/components/responses/BearerForbidden'
         '429':
           $ref: '#/components/responses/Throttled'
-  /api/v1/admin/tunnel:
-    get:
-      operationId: v1AdminGetTunnel
-      summary: Cloudflare Tunnel 設定
-      description: '讀取 Cloudflare Tunnel 整合設定與 supervisor 即時狀態（tunnel token 只回報 `has_token`，不回傳值）。`state` 為 `disabled`、`running`、`suspended-unhealthy`、`stopped` 或 `error`；`last_error` 為最近一次錯誤原因。
-
-
-        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
-      tags:
-      - ai-api
-      - admin
-      x-vidora-auth-level: token-admin
-      security:
-      - vidoraApiKey: []
-      - vidoraOAuth:
-        - vidora.admin
-      responses:
-        '200':
-          description: 設定內容
-          content:
-            application/json:
-              schema:
-                type: object
-                description: 設定內容。
-        4XX:
-          $ref: '#/components/responses/Error'
-        default:
-          $ref: '#/components/responses/Error'
-        '401':
-          $ref: '#/components/responses/BearerUnauthorized'
-        '403':
-          $ref: '#/components/responses/BearerForbidden'
-        '429':
-          $ref: '#/components/responses/Throttled'
-    put:
-      operationId: v1AdminUpdateTunnel
-      summary: 更新 Cloudflare Tunnel 設定
-      description: '更新 Cloudflare Tunnel 整合設定；`token` 留空表示不變更已儲存的 token。設定儲存後立即生效、不需重啟：啟用會啟動 supervisor（本機 /readyz 健康檢查通過後拉起 cloudflared），停用會立刻停止 cloudflared。
-
-
-        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
-      tags:
-      - ai-api
-      - admin
-      x-vidora-auth-level: token-admin
-      security:
-      - vidoraApiKey: []
-      - vidoraOAuth:
-        - vidora.admin
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              description: 更新內容。
-      responses:
-        '200':
-          description: 操作結果
-          content:
-            application/json:
-              schema:
-                type: object
-                description: 操作結果。
-        4XX:
-          $ref: '#/components/responses/Error'
-        default:
-          $ref: '#/components/responses/Error'
-        '401':
-          $ref: '#/components/responses/BearerUnauthorized'
-        '403':
-          $ref: '#/components/responses/BearerForbidden'
-        '429':
-          $ref: '#/components/responses/Throttled'
-  /api/v1/admin/updates:
-    get:
-      operationId: v1AdminGetUpdates
-      summary: 更新狀態
-      description: '讀取系統更新狀態。等待 Docker 更新器初始化或無法連線時，回應會提供未就緒狀態及處理提示。
-
-
-        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
-      tags:
-      - ai-api
-      - admin
-      x-vidora-auth-level: token-admin
-      security:
-      - vidoraApiKey: []
-      - vidoraOAuth:
-        - vidora.admin
-      responses:
-        '200':
-          description: 更新狀態
-          content:
-            application/json:
-              schema:
-                type: object
-                description: 更新狀態。
-        4XX:
-          $ref: '#/components/responses/Error'
-        default:
-          $ref: '#/components/responses/Error'
-        '401':
-          $ref: '#/components/responses/BearerUnauthorized'
-        '403':
-          $ref: '#/components/responses/BearerForbidden'
-        '429':
-          $ref: '#/components/responses/Throttled'
-  /api/v1/admin/updates/check:
-    post:
-      operationId: v1AdminCheckUpdates
-      summary: 檢查更新
-      description: '檢查可用更新。
-
-
-        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
-      tags:
-      - ai-api
-      - admin
-      x-vidora-auth-level: token-admin
-      security:
-      - vidoraApiKey: []
-      - vidoraOAuth:
-        - vidora.admin
-      requestBody:
-        required: false
-        content:
-          application/json:
-            schema:
-              type: object
-              description: 檢查選項。
-      responses:
-        '200':
-          description: 操作結果
-          content:
-            application/json:
-              schema:
-                type: object
-                description: 操作結果。
-        4XX:
-          $ref: '#/components/responses/Error'
-        default:
-          $ref: '#/components/responses/Error'
-        '401':
-          $ref: '#/components/responses/BearerUnauthorized'
-        '403':
-          $ref: '#/components/responses/BearerForbidden'
-        '429':
-          $ref: '#/components/responses/Throttled'
-  /api/v1/admin/updates/install:
-    post:
-      operationId: v1AdminInstallUpdates
-      summary: 安裝更新
-      description: '安裝可用更新。
-
-
-        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
-      tags:
-      - ai-api
-      - admin
-      x-vidora-auth-level: token-admin
-      security:
-      - vidoraApiKey: []
-      - vidoraOAuth:
-        - vidora.admin
-      requestBody:
-        required: false
-        content:
-          application/json:
-            schema:
-              type: object
-              description: 安裝選項。
-      responses:
-        '200':
-          description: 操作結果
-          content:
-            application/json:
-              schema:
-                type: object
-                description: 操作結果。
-        4XX:
-          $ref: '#/components/responses/Error'
-        default:
-          $ref: '#/components/responses/Error'
-        '401':
-          $ref: '#/components/responses/BearerUnauthorized'
-        '403':
-          $ref: '#/components/responses/BearerForbidden'
-        '429':
-          $ref: '#/components/responses/Throttled'
   /api/v1/admin/usage:
     get:
       operationId: v1AdminGetUsage
@@ -12262,6 +10972,36 @@ components:
       description: 已驗證擁有者的音檔禁止快取。
       schema: { type: string, const: "private, no-store" }
   schemas:
+    AdminHealth:
+      type: object
+      required: [status, checks, storage, checked_at]
+      properties:
+        status:
+          type: string
+          enum: [ok, warning, error]
+        checks:
+          type: array
+          items:
+            type: object
+            required: [name, status, detail]
+            properties:
+              name: { type: string }
+              status: { type: string, enum: [ok, warning, error] }
+              detail: { type: string }
+        storage:
+          type: object
+          required: [total_bytes, free_bytes, database_bytes, database_size_available]
+          properties:
+            total_bytes: { type: integer, minimum: 0 }
+            free_bytes: { type: integer, minimum: 0 }
+            database_bytes:
+              type: integer
+              minimum: 0
+              description: 目前 PostgreSQL 資料庫大小。無法取得時為 0。
+            database_size_available:
+              type: boolean
+              description: 是否成功取得 PostgreSQL 資料庫大小。
+        checked_at: { type: string, format: date-time }
     ApiScope:
       type: string
       enum: [vidora.read, vidora.admin]
@@ -12295,43 +11035,15 @@ components:
         error_description: { type: string, description: 說明（繁體中文）。 }
       examples:
         - { error: invalid_grant, error_description: "授權碼無效、已使用或已過期。" }
-    ResticSchedule:
+    MegaS4Status:
       type: object
-      required: [enabled, time]
-      additionalProperties: false
+      description: MEGA S4 連線設定、儲存狀態與媒體搬移進度。
+      required: [backup_available]
       properties:
-        enabled: { type: boolean }
-        time: { type: string, pattern: "^(0[0-9]|1[0-9]|2[0-3]):[0-5][0-9]$", description: 臺北時間。 }
-    ResticRun:
-      type: object
-      required: [id, trigger, status, started_at]
-      properties:
-        id: { type: string }
-        trigger: { type: string, enum: [manual, scheduled] }
-        status: { type: string, enum: [running, succeeded, failed] }
-        started_at: { type: string, format: date-time }
-        finished_at: { type: string, format: date-time }
-        snapshot_id: { type: string, pattern: "^[a-f0-9]{64}$" }
-        message: { type: string, description: 可顯示的失敗摘要。 }
-    ResticStatus:
-      type: object
-      required: [availability, timezone, snapshots]
-      properties:
-        availability: { type: string, enum: [unconfigured, worker_unavailable, checking, repository_unavailable, ready] }
-        timezone: { type: string, const: Asia/Taipei }
-        schedule: { $ref: "#/components/schemas/ResticSchedule" }
-        next_run_at: { type: string, format: date-time }
-        last_run: { $ref: "#/components/schemas/ResticRun" }
-        snapshots:
-          type: array
-          maxItems: 20
-          description: 最近已驗證的完整快照。
-          items:
-            type: object
-            required: [id, time]
-            properties:
-              id: { type: string, pattern: "^[a-f0-9]{64}$" }
-              time: { type: string, format: date-time }
+        backup_available:
+          type: boolean
+          const: false
+          description: 保留供舊客戶端辨識，網站備份上傳功能已移除。
     PlaybackMediaStatus:
       type: object
       additionalProperties: true

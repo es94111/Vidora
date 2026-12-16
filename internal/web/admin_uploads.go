@@ -17,33 +17,6 @@ const (
 	uploadChunkBytes      int64 = 256 * 1024
 )
 
-// adminFile is a backup archive streamed after the dispatch result has been
-// validated. release closes the download window opened by the archive service.
-type adminFile struct {
-	file     *os.File
-	filename string
-	size     int64
-	release  func()
-}
-
-// writeAttachmentHeaders sets the standard attachment response headers and
-// writes the status line; callers then stream the body.
-func writeAttachmentHeaders(w http.ResponseWriter, filename, contentType string, size int64) {
-	w.Header().Set("Content-Type", contentType)
-	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filename))
-	w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.WriteHeader(http.StatusOK)
-}
-
-func writeAdminFile(w http.ResponseWriter, file adminFile) {
-	defer file.file.Close()
-	defer file.release()
-	writeAttachmentHeaders(w, file.filename, "application/octet-stream", file.size)
-	_, _ = io.Copy(w, file.file)
-}
-
 // maxUploadBytes reads VIDORA_MAX_UPLOAD_BYTES like the Python loader: an
 // unset or blank value keeps the 2 GiB default and underscores are ignored.
 func maxUploadBytes() (int64, error) {
@@ -80,59 +53,6 @@ func sizeLabel(size int64) string {
 		}
 	}
 	return fmt.Sprintf("%d bytes", size)
-}
-
-func (s *Server) adminUploadBackup(r *http.Request, actor string) (int, any, error) {
-	if s.backups == nil {
-		return 0, nil, admin.New(http.StatusServiceUnavailable, adminNotReadyMessage)
-	}
-	length := r.ContentLength
-	if length < 0 {
-		length = 0
-	}
-	if length <= 0 {
-		return 0, nil, admin.New(http.StatusBadRequest, "上傳備份檔案不可為空。")
-	}
-	limit, err := maxUploadBytes()
-	if err != nil {
-		return 0, nil, err
-	}
-	if length > limit {
-		return 0, nil, admin.New(http.StatusRequestEntityTooLarge,
-			fmt.Sprintf("檔案超過上傳上限（%s）。", sizeLabel(limit)))
-	}
-	backup, err := s.backups.Upload(r.Context(), actor, r.Body, length)
-	if err != nil {
-		return 0, nil, err
-	}
-	return http.StatusCreated, map[string]any{"backup": backup}, nil
-}
-
-func (s *Server) adminDownloadBackup(r *http.Request, actor, id string) (any, error) {
-	if s.backups == nil {
-		return nil, admin.New(http.StatusServiceUnavailable, adminNotReadyMessage)
-	}
-	path, filename, release, err := s.backups.OpenDownload(r.Context(), id)
-	if err != nil {
-		return nil, err
-	}
-	handle, err := os.Open(path)
-	if err != nil {
-		release()
-		return nil, err
-	}
-	info, err := handle.Stat()
-	if err != nil {
-		handle.Close()
-		release()
-		return nil, err
-	}
-	if err := admin.Audit(r.Context(), s.admin.Store.DB(), actor, "backup.download", id, ""); err != nil {
-		handle.Close()
-		release()
-		return nil, err
-	}
-	return adminFile{file: handle, filename: filename, size: info.Size(), release: release}, nil
 }
 
 func (s *Server) adminTestTranscription(r *http.Request, actor, serviceID string) (int, any, error) {

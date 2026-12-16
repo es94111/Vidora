@@ -310,6 +310,41 @@ func TestAPIV1AdminParity(t *testing.T) {
 		t.Fatalf("admin request audit rows = %d", audited)
 	}
 
+	for _, route := range []struct{ method, suffix string }{
+		{http.MethodGet, "tunnel"},
+		{http.MethodPut, "tunnel"},
+		{http.MethodGet, "updates"},
+		{http.MethodPost, "updates/check"},
+		{http.MethodPost, "updates/install"},
+		{http.MethodGet, "backups"},
+		{http.MethodPost, "backups"},
+		{http.MethodGet, "backups/settings"},
+		{http.MethodPut, "backups/settings"},
+		{http.MethodGet, "backups/old/download"},
+		{http.MethodPost, "backups/old/restore"},
+		{http.MethodPost, "backups/old/validate"},
+		{http.MethodDelete, "backups/old"},
+		{http.MethodPost, "backups/upload"},
+		{http.MethodPost, "backups/secrets-manifest"},
+		{http.MethodPost, "backups/secrets-manifest/check"},
+		{http.MethodGet, "restic"},
+		{http.MethodPut, "restic/schedule"},
+		{http.MethodPost, "restic/run"},
+		{http.MethodGet, "gdrive"},
+		{http.MethodGet, "gdrive/callback"},
+		{http.MethodPost, "gdrive/connect"},
+		{http.MethodPost, "gdrive/disconnect"},
+		{http.MethodPost, "gdrive/sync"},
+		{http.MethodPost, "megas4/backup"},
+	} {
+		if got := adminRequest(t, server, route.method, "/api/admin/"+route.suffix, staff, "application/json", nil); got.Code != http.StatusNotFound {
+			t.Errorf("admin %s %s: status = %d, want 404", route.method, route.suffix, got.Code)
+		}
+		if got := apiCall(t, server, route.method, "/api/v1/admin/"+route.suffix, bearer(adminKey), nil, ""); got.Code != http.StatusNotFound {
+			t.Errorf("admin API v1 %s %s: status = %d, want 404", route.method, route.suffix, got.Code)
+		}
+	}
+
 	// A viewer key carries the viewer's console limits, not more.
 	viewer := signedIn(t, manager, adminTestViewer)
 	viewerKey, _ := createPAT(t, server, viewer, `{"name":"viewer","scopes":["vidora.admin"]}`)

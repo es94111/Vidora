@@ -7,20 +7,15 @@
 # 2. 以新映像「預建」暫名容器（Docker 於 start 才綁定已發佈連接埠，
 #    預建容器與執行中的舊容器共用同一組 port 設定不會衝突）。
 # 3. 交接：stop 舊（優雅排水）→ rename 交換名稱 → start 新。
-# 4. 以 /healthz 確認就緒；失敗自動還原原容器。
+# 4. 以 /healthz 確認程序存活；失敗時嘗試還原原容器。
 #
-# 交接順序與管理員更新（internal/updater 的 performUpdate）一致：預建 →
-# 停舊 → rename 交換 → start。網路端點亦比照：主要網路隨 create 掛上（引擎
-# 在 create 只記錄端點設定、start 才配置位址），其餘網路於預建後接上；絕不
-# 對已屬 NetworkMode 的網路執行 connect——connect 到帶 pending endpoint 的
-# 網路會靜默丟棄端點設定（實測）。本腳本的形態驗證已拒絕固定 IP／自訂
-# 別名，故連線時機不影響位址；updater 保留原端點設定，並在舊容器解除連線
-# 後才掛上其餘網路，同一位址絕不重複佔用。
+# 主要網路在建立容器時掛上，其餘網路於預建後接上。
+# 腳本不對已屬 NetworkMode 的網路再執行 connect，以免 Docker 丟棄該網路的端點設定。
 #
 # 僅支援標準部署形態（見 README「以 Docker 執行」）：容器 VIDORA_CONTAINER_NAME
 # （預設 vidora）、僅發佈 127.0.0.1:8000:8000、/data 由單一可寫入的 bind mount
 # 或 named volume 覆蓋、網路無固定 IP／自訂別名。形態不符時腳本會拒絕並完全
-# 不變更既有服務，請改用管理員後台的 Docker 更新。
+# 不變更既有服務，請透過原本的部署工具手動更新。
 #
 # 使用方式：
 #   ./upgrade.sh                                          # 升級到 ${VIDORA_DOCKER_IMAGE:-es94111/vidora:latest}
@@ -48,7 +43,7 @@ fail() {
 
 # 拒絕非標準形態並指向替代方案（固定結尾統一維護，不逐處重複）。
 reject_unsupported() {
-  fail "$1；請改用管理員後台的 Docker 更新。"
+  fail "$1；請透過原本的部署工具手動更新。"
 }
 
 # ref 的 repository 部分（去掉 tag 與 @sha256:… digest；支援 registry:port/repo 形式）。
@@ -169,7 +164,7 @@ esac
 
 # 檢查一組設定皆為引擎／映像預設值（以 JSON 編碼形態辨識；字串必帶引號，
 # 不會與數字混淆）。欄位在新版引擎被移除時 inspect 查無此鍵（＝無法被
-# 覆寫），同樣視為預設值。與 internal/updater 保留的欄位集合對齊。
+# 覆寫），同樣視為預設值。
 check_defaults() {
   local base="$1" field value
   shift
@@ -229,8 +224,8 @@ fi
 # ---- 預建暫名容器：此步驟失敗時舊容器完全未受影響 ----
 
 # 主要網路隨 create 掛上（絕不另行 connect：connect 到帶 pending endpoint
-# 的網路會靜默丟棄端點設定）。解析與 internal/updater 的 PrimaryNetwork
-# 同構：NetworkMode 可能是網路名稱或網路 ID（default 對應 bridge）；
+# 的網路會靜默丟棄端點設定）。NetworkMode 可能
+# 是網路名稱或網路 ID（default 對應 bridge）。
 # 查無對應且接上多個網路時拒絕，不猜測。
 PRIMARY="$NETWORK_MODE"
 if [ "$PRIMARY" = "default" ] && printf '%s\n' "$NETWORKS" | grep -qxF "bridge"; then
@@ -306,7 +301,7 @@ while IFS= read -r network; do
   docker network connect "$network" "$NEW_ID"
 done <<<"$NETWORKS"
 
-# ---- 交接與就緒檢查；任一步失敗即以 ID 還原原容器 ----
+# ---- 交接與存活檢查；任一步失敗即嘗試以 ID 還原原容器 ----
 
 wait_healthy() {
   local container="$1" state health

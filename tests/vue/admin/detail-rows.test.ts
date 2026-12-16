@@ -1,16 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { activityFields, alertFields, auditFields, errorFields, jobFields, updateFields, usageFields } from "@/features/admin/detail";
-import { activityRow, alertRow, backupRow, jobRow, keyRow, userRow } from "@/features/admin/rows";
+import { activityFields, alertFields, auditFields, errorFields, jobFields, usageFields } from "@/features/admin/detail";
+import { activityRow, alertRow, jobRow, keyRow, userRow } from "@/features/admin/rows";
 import type { AdminClock } from "@/features/admin/format";
 import type {
   AdminActivityRow,
   AdminAlertRow,
   AdminAuditRow,
-  AdminBackupRow,
   AdminErrorRow,
   AdminJobRow,
   AdminKeyRow,
-  AdminUpdateStatus,
   AdminUsageRow,
   AdminUserRow,
 } from "@/features/admin/types";
@@ -183,37 +181,9 @@ describe("row action visibility (M01/M02/M03/M08)", () => {
     expect(JSON.stringify(acked)).not.toContain("acknowledge");
   });
 
-  it("backup rows disable every action while a backup runs (M10)", () => {
-    const backup: AdminBackupRow = { id: "b1", createdAt: 1700000000, status: "complete", sizeBytes: 1024, sha256: "abc", error: null, finishedAt: 1700000010, storageMode: null };
-    const running = backupRow(backup, { clock, capabilities: ["backups.write", "backups.read"], backupRunning: true }, { validate: noop, restore: noop, remove: noop });
-    const actions = running.cells.find((cell) => cell.kind === "actions");
-    expect(actions?.kind).toBe("actions");
-    if (actions?.kind === "actions") {
-      expect(actions.actions.length).toBeGreaterThan(0);
-      expect(actions.actions.every((action) => action.disabled)).toBe(true);
-    }
-    const idle = backupRow(backup, { clock, capabilities: ["backups.write", "backups.read"], backupRunning: false }, { validate: noop, restore: noop, remove: noop });
-    expect(JSON.stringify(idle)).toContain("還原");
-    expect(JSON.stringify(idle)).toContain("/api/admin/backups/b1/download");
-  });
-
   it("activity rows offer 使用者紀錄 only for account viewers and 撤銷 warnings stay copy-only", () => {
     const row = activityRow({ ...activityBase, type: "ai", question: "x".repeat(130) }, clock, Date.now(), { show: noop, showOwnerActivity: noop });
     expect(JSON.stringify(row)).toContain("使用者紀錄");
     expect(JSON.stringify(row)).toContain("…");
-  });
-});
-
-describe("update detail (M11)", () => {
-  it("shows standard Docker image update details", () => {
-    const status: AdminUpdateStatus = {
-      phase: "succeeded", reachable: true, configured: true, canUpdate: false, message: "",
-      appVersion: "1.74.0", buildCommit: "f16dd13", currentVersion: "v2", latestVersion: "v2",
-      currentImageId: "img2", latestImageId: "img2", checkedAt: null, finishedAt: "2026-01-01T00:00:00Z",
-    };
-    const fields = fieldMap(updateFields(status, clock));
-    expect(fields["目前網頁版本"]).toBe("1.74.0");
-    expect(fields["執行中映像版本"]).toBe("v2");
-    expect(fields["最後檢查（UTC）"]).toBe("—");
   });
 });

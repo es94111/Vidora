@@ -6,20 +6,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/es94111/vidora/internal/gdrive"
 	"github.com/es94111/vidora/internal/store"
 )
 
-// Object deletion after a video or folder delete is owed work, not a
-// best-effort side effect. The store records every media key and Drive
-// backup file id in the pending-deletion outbox inside the delete
-// transaction (write-ahead); the handlers attempt the deletions right
-// away, and this sweep retries whatever is left — a failed object-store
-// delete, a Drive outage, a process that died between commit and cleanup
-// — until the bytes are actually gone. The API response never fails
-// because an object could not be deleted yet; the outbox row, its attempt
-// count and its last error are the observable record.
-
+// Media deletions are recorded in the same transaction as the video
+// deletion, then retried by the sweep if the immediate attempt fails.
 const (
 	// pendingDeletionBatch bounds one sweep pass so a huge backlog cannot
 	// monopolize the single database connection.
@@ -28,9 +19,6 @@ const (
 	// deletions. Deletion is not latency-sensitive; a minute keeps a
 	// failing backend from being hammered.
 	pendingDeletionInterval = time.Minute
-	// pendingDeletionAttemptTimeout bounds one Drive delete so a hung
-	// Google endpoint cannot stall the sweep.
-	pendingDeletionAttemptTimeout = 30 * time.Second
 )
 
 // discardMedia deletes stored objects now, counting the ones that
@@ -51,25 +39,6 @@ func (s *Server) discardMedia(ctx context.Context, keys any) int {
 	return removed
 }
 
-// discardDriveFiles propagates an explicit video/folder deletion to the
-// Google Drive backup copies, counting the ones removed now. Failures
-// stay in the outbox; the backup sync itself remains append-only.
-func (s *Server) discardDriveFiles(ctx context.Context, fileIDs any) int {
-	removed := 0
-	for _, fileID := range stringList(fileIDs) {
-		if fileID == "" {
-			continue
-		}
-		if err := s.deletePendingObject(ctx, store.PendingDeletionGDrive, fileID); err != nil {
-			s.logger.Warn("Google Drive 備份副本刪除失敗，已排入待清佇列",
-				"drive_file_id", fileID, "error", err)
-			continue
-		}
-		removed++
-	}
-	return removed
-}
-
 // errStorageNotConfigured marks a sweep pass on a deployment without a
 // media backend: owed storage deletions wait instead of failing.
 var errStorageNotConfigured = errors.New("媒體儲存未設定")
@@ -77,7 +46,7 @@ var errStorageNotConfigured = errors.New("媒體儲存未設定")
 // deletePendingObject attempts one owed deletion and settles its outbox
 // row: success removes the row, failure records the attempt.
 func (s *Server) deletePendingObject(ctx context.Context, kind, key string) error {
-	err := s.attemptPendingDeletion(ctx, kind, key)
+	err := s.attemptPendingDeletion(kind, key)
 	s.settlePendingDeletion(ctx, kind, key, err)
 	return err
 }
@@ -111,7 +80,7 @@ func (s *Server) settlePendingDeletion(ctx context.Context, kind, key string, er
 }
 
 // attemptPendingDeletion performs the actual delete for one outbox row.
-func (s *Server) attemptPendingDeletion(ctx context.Context, kind, key string) error {
+func (s *Server) attemptPendingDeletion(kind, key string) error {
 	switch kind {
 	case store.PendingDeletionStorage:
 		storage := s.mediaStorage()
@@ -119,35 +88,19 @@ func (s *Server) attemptPendingDeletion(ctx context.Context, kind, key string) e
 			return errStorageNotConfigured
 		}
 		return storage.Delete(key)
-	case store.PendingDeletionGDrive:
-		if s.gdrive == nil {
-			return gdrive.ErrNotConnected
-		}
-		attempt, cancel := context.WithTimeout(ctx, pendingDeletionAttemptTimeout)
-		defer cancel()
-		return s.gdrive.DeleteFile(attempt, key)
 	default:
 		return errors.New("未知的待刪物件種類：" + kind)
 	}
 }
 
-// SweepPendingDeletions retries owed object deletions once. A Drive
-// account that is disconnected or needs re-authorization cannot delete
-// anything until an administrator reconnects it, so those rows are left
-// untouched instead of burning an attempt every minute; they resume on
-// their own once the grant is back.
 func (s *Server) SweepPendingDeletions(ctx context.Context) {
 	if s.store == nil {
 		return
 	}
-	// Rows orphaned by writes that raced a video deletion (a Drive sync
-	// uploading a just-deleted video's copy, a share-history save) are
-	// reconciled into the outbox first, so this same pass can delete the
-	// bytes they reference.
-	if _, err := s.store.ReconcileDeletedVideoOrphans(ctx); err != nil {
+	if err := s.store.ReconcileDeletedVideoOrphans(ctx); err != nil {
 		s.logger.Warn("清理刪除影片孤兒列失敗", "error", err)
 	}
-	pending, err := s.store.ListPendingDeletions(ctx, pendingDeletionBatch)
+	pending, err := s.store.ListPendingStorageDeletions(ctx, pendingDeletionBatch)
 	if err != nil {
 		s.logger.Warn("讀取待刪物件佇列失敗", "error", err)
 		return
@@ -156,11 +109,9 @@ func (s *Server) SweepPendingDeletions(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		err := s.attemptPendingDeletion(ctx, item.Kind, item.ObjectKey)
-		if errors.Is(err, gdrive.ErrNotConnected) || errors.Is(err, gdrive.ErrReauthRequired) ||
-			errors.Is(err, errStorageNotConfigured) {
-			// Nothing can succeed until an administrator reconnects the
-			// account (or a backend is configured). The attempt count is
+		err := s.attemptPendingDeletion(item.Kind, item.ObjectKey)
+		if errors.Is(err, errStorageNotConfigured) {
+			// Nothing can succeed until a backend is configured. The attempt count is
 			// left untouched, but updated_at is stamped so the row
 			// rotates behind deletions that can make progress instead of
 			// starving them behind the batch limit.

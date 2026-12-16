@@ -15,7 +15,7 @@ import { useAdminStore } from "../../stores/admin";
 import { isApiError } from "../../api/errors";
 import { useTimezone } from "../../composables/useTimezone";
 import { useToast } from "../../composables/useToast";
-import type { AdminActionResult, AdminUpdateStatus } from "./types";
+import type { AdminActionResult } from "./types";
 import type { AdminSectionResult } from "./api";
 import type { AdminClock } from "./format";
 import type { AdminSectionId } from "./sections";
@@ -123,11 +123,4 @@ export interface AdminPanelExpose {
   create?: () => void;
   /** Unsaved-input guard consulted before manual refresh / navigation (M09). */
   discardGuard?: () => Promise<boolean>;
-}
-
-/** Bind the install confirmation to the Docker image the admin reviewed. */
-export function updateInstallBody(
-  status: AdminUpdateStatus,
-): { confirm: "UPDATE"; expected_image_id: string } {
-  return { confirm: "UPDATE", expected_image_id: status.latestImageId || "" };
 }

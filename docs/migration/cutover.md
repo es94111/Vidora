@@ -4,6 +4,8 @@
 SQLCipher 存取、備份封存、Docker Updater 與前端全部移植到 Go／TypeScript；PR-13 只做
 **流程切換**與**移除已無用途的 Python 程式**，不改任何行為。
 
+> 本頁是 v1.46.0 的歷史手冊。升級目前的 Vidora 版本請依 [PostgreSQL 部署與遷移](postgresql.md)。
+
 ## 結論
 
 - **映像檔只剩一個**：`Dockerfile` 直接建置 Go 伺服器與 TypeScript 前端，`go.Dockerfile`
@@ -104,7 +106,7 @@ docker compose up -d vidora
 docker compose logs --tail=50 vidora
 ```
 
-`compose.yaml` 的 `image:` 指向 `es94111/vidora:v1.46.0` 或 `:latest`。啟動時
+這個歷史步驟的 `compose.yaml` 需指定 `es94111/vidora:v1.46.0`。啟動時
 `config.FromEnvironment` 需要 `VIDORA_DATA_DIR` 與 `VIDORA_DATABASE_KEY` 同時存在；只給其中
 一個會直接失敗，這是刻意的（見 `internal/config`）。
 

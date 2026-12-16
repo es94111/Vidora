@@ -5,7 +5,6 @@
  * - activityFields (watch/login/ai branches, signal display): admin.ts:1771-1828
  * - job detail: admin.ts:2182; audit detail: admin.ts:1952
  * - alert detail: admin-operations.ts:271-297
- * - update detail: admin-updates.ts:86-98
  *
  * Values arrive already formatted (format.ts) with null rendered as "—"
  * (fieldDetails, admin.ts:2100-2105); M07 masking (anonymous/unknown
@@ -32,7 +31,6 @@ import type {
   AdminAuditRow,
   AdminErrorRow,
   AdminJobRow,
-  AdminUpdateStatus,
   AdminUsageRow,
 } from "./types";
 
@@ -281,19 +279,5 @@ export function alertFields(alert: AdminAlertRow, metadataText: string, clock: A
       value: metadataText,
       wide: true,
     },
-  ];
-}
-
-/** admin-updates.ts:86-98 — Docker image update status fields. */
-export function updateFields(status: AdminUpdateStatus, clock: AdminClock): AdminDetailField[] {
-  return [
-    { label: "目前網頁版本", value: status.appVersion },
-    { label: "目前程式提交", value: status.buildCommit },
-    { label: "執行中映像版本", value: status.currentVersion },
-    { label: "可用映像版本", value: status.latestVersion },
-    { label: "執行中映像 ID", value: status.currentImageId, wide: true },
-    { label: "可用映像 ID", value: status.latestImageId, wide: true },
-    { label: "最後檢查（UTC）", value: clock.format(status.checkedAt) },
-    { label: "操作完成（UTC）", value: clock.format(status.finishedAt) },
   ];
 }

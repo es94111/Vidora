@@ -40,7 +40,6 @@ interface AdminSyncResult {
 interface AdminActionResult {
   accepted?: boolean;
   total?: number;
-  backup?: { status?: string | null } | null;
   deleted?: { usage?: number | null; errors?: number | null; audit?: number | null } | null;
   sync?: AdminSyncResult | null;
 }
@@ -121,13 +120,6 @@ interface AdminState {
   toastTimer: ReturnType<typeof setTimeout> | null;
   pending: Set<string>;
   dialogOpeners: Map<HTMLDialogElement, HTMLElement | null>;
-  updateTimer: ReturnType<typeof setTimeout> | null;
-  updateDeadline: number;
-  backupTimer: ReturnType<typeof setTimeout> | null;
-  backupRunning: boolean;
-  gdriveTimer: ReturnType<typeof setTimeout> | null;
-  gdriveStatus: AdminGDriveStatus | null;
-  gdriveProgressDialog: HTMLDialogElement | null;
   autoRefreshTimer: ReturnType<typeof setTimeout> | null;
   autoRefreshMs: number;
 }
@@ -153,29 +145,6 @@ interface AdminLoginSignals {
   tls_terminated_here?: boolean;
   ja4?: string;
   mismatch?: string[];
-}
-interface AdminGDriveProgress {
-  total: number;
-  completed: number;
-  uploaded: number;
-  skipped: number;
-  failed: number;
-  current_file: string;
-  current_bytes: number;
-  current_file_bytes: number;
-}
-interface AdminGDriveStatus {
-  connected: boolean;
-  // Google 已拒絕這份授權：重新授權前只顯示一個明確錯誤。
-  reauth_required: boolean;
-  email: string;
-  folder_id: string;
-  folder_name: string;
-  last_sync_at: string;
-  last_sync: string;
-  syncing: boolean;
-  progress: AdminGDriveProgress;
-  file_count: number;
 }
 interface AdminUserRow {
   id: string;
@@ -432,6 +401,7 @@ interface AdminHealthStorage {
   total_bytes: number;
   free_bytes: number;
   database_bytes: number;
+  database_size_available?: boolean;
 }
 interface AdminHealthCheck {
   name: string;
@@ -688,7 +658,6 @@ interface AdminApiPayload {
   consistency: string | null;
   media_notice: string | null;
   restore_guidance: string | null;
-  backup: { status: string | null } | null;
   deleted: { usage: number | null; errors: number | null; audit: number | null } | null;
   sync: AdminSyncResult | null;
   ok: boolean;
@@ -745,17 +714,6 @@ interface AdminApiPayload {
   omitted_completed_attempts: number;
   group_limit: number;
   oldest_retained_at: string | null;
-  phase: string;
-  reachable: boolean;
-  configured: boolean;
-  can_update: boolean;
-  app_version: string | null;
-  build_commit: string | null;
-  current_version: string | null;
-  latest_version: string | null;
-  current_image_id: string | null;
-  latest_image_id: string | null;
-  finished_at: string | null;
 }
 
 
@@ -770,8 +728,7 @@ const SECTIONS: Record<string, AdminSectionSpec> = {
   errors: { title: "服務錯誤紀錄", eyebrow: "ISSUES TO INVESTIGATE", description: "集中檢查 AI、背景工作與 HTTP 錯誤；確認排除後可標記為已處理。", export: true },
   audit: { title: "管理稽核紀錄", eyebrow: "AN ACCOUNTABLE WORKSPACE", description: "檢視管理員操作的執行者、時間與變更摘要。稽核紀錄唯讀；檢視與匯出紀錄本身不另外記錄。", export: true },
   jobs: { title: "處理工作", eyebrow: "CROSS-WORKSPACE OPERATIONS", description: "檢視所有使用者的背景工作與處理日誌，可取消進行中的工作或重試失敗的工作。" },
-  health: { title: "系統健康", eyebrow: "LOCAL SYSTEM READINESS", description: "檢查本機設定、儲存空間與必要相依項目。此處不是外部 AI 服務的即時健康探測。" },
-  updates: { title: "系統更新", eyebrow: "UPDATE WITHOUT A SERVER LOGIN", description: "由完整管理員檢查並更新 Vidora Docker 映像，保留資料卷與設定，並追蹤重啟結果。" },
+  health: { title: "系統健康", eyebrow: "LOCAL SYSTEM READINESS", description: "檢查資料庫、本機儲存空間與必要相依項目。" },
   retention: { title: "資料保留政策", eyebrow: "KEEP ONLY WHAT YOU NEED", description: "設定紀錄保留期限，讓系統定期維護；必要時也可手動執行清理。" },
   "login-rate-limit": { title: "登入限流", eyebrow: "LOGIN ADMISSION CONTROL", description: "全站登入與 OAuth callback 保護；僅完整管理員可設定，不影響訪客分享的獨立限流。" },
   "api-rate-limits": { title: "API 限流", eyebrow: "EXPENSIVE ENDPOINTS, BOUNDED", description: "限制 Ask AI、影片上傳、網址匯入與管理端點的請求頻率與並行數；超限回傳 429 與 Retry-After。" },
@@ -779,14 +736,12 @@ const SECTIONS: Record<string, AdminSectionSpec> = {
   "reading-tts": { title: "朗讀語音（TTS）", eyebrow: "", description: "設定閱讀摘要與逐字稿使用的 OpenAI 和 ElevenLabs 金鑰。" },
   roles: { title: "管理角色", eyebrow: "LEAST PRIVILEGE BY DESIGN", description: "管理角色僅能由部署環境授予。每次 API 都重新驗證權限，無法在網頁自行升級。" },
   alerts: { title: "異常通知", eyebrow: "KNOW BEFORE IT ESCALATES", description: "集中追蹤失敗率、卡住工作、請求配額及預算警示；可啟用自訂 HTTPS Webhook。" },
-  backups: { title: "備份與復原", eyebrow: "RECOVERY WITH CONFIDENCE", description: "排程資料庫與本機媒體備份，支援備份檔上傳、驗證、下載與安全還原。", create: "立即備份" },
-  "google-drive": { title: "Google Drive 備份", eyebrow: "VIDEOS, OFF-SITE", description: "連接 Google 帳號，每部影片各自備份到一個資料夾，內含影片原檔與字幕檔。" },
   costs: { title: "AI 成本報表", eyebrow: "ESTIMATES, NOT INVOICES", description: "依請求當下單價與供應商回報 Token 估算 USD。未知成本不當作零，預算只告警、不阻擋。" },
   quality: { title: "服務品質分析", eyebrow: "MEASURE WHAT MATTERS", description: "比較各服務／模型的成功率、平均與 P95 延遲。排除尚未完成及被配額阻擋的請求。" },
   pricing: { title: "模型單價", eyebrow: "TRANSPARENT TOKEN PRICING", description: "手動單價優先；未匹配時使用自動同步的 models.dev 價格目錄。變更不會追溯重算歷史請求。", create: "新增模型單價" },
   budgets: { title: "月預算", eyebrow: "WARN, NEVER BLOCK", description: "設定全站與每使用者的 UTC 月預算及警示比例；僅供估算警示，不取代原有請求次數配額。" },
 };
-const SECTION_CAPABILITIES: Record<string, string> = { "login-rate-limit": "settings.read", "api-rate-limits": "settings.read", "web-search": "settings.read", "reading-tts": "settings.read", retention: "settings.read", "google-drive": "settings.read", pricing: "pricing.read", budgets: "budgets.read", roles: "users.read" };
+const SECTION_CAPABILITIES: Record<string, string> = { "login-rate-limit": "settings.read", "api-rate-limits": "settings.read", "web-search": "settings.read", "reading-tts": "settings.read", retention: "settings.read", pricing: "pricing.read", budgets: "budgets.read", roles: "users.read" };
 const ROLE_LABELS: Record<string, string> = { admin: "完整管理員", operator: "營運管理", viewer: "唯讀檢視" };
 function can(capability: string) { return adminState.session?.admin_capabilities?.includes(capability) === true; }
 function canView(section: string) {
@@ -794,14 +749,14 @@ function canView(section: string) {
   return can(SECTION_CAPABILITIES[section] || `${section}.read`);
 }
 function canManageUser(user: AdminUserRow) { return can("users.write") && (adminState.session?.admin_role === "admin" || !user.admin_role && !user.is_admin); }
-const LIST_SECTIONS = new Set(["users", "services", "keys", "usage", "activity", "errors", "audit", "jobs", "alerts", "backups", "pricing"]);
+const LIST_SECTIONS = new Set(["users", "services", "keys", "usage", "activity", "errors", "audit", "jobs", "alerts", "pricing"]);
 const FILTERS: Record<string, AdminFilterSpec[]> = {
   users: [
     { key: "q", label: "搜尋使用者", placeholder: "電子郵件或顯示名稱", type: "search" },
     { key: "membership_role", label: "會員身分", choices: [["", "所有會員身分"], ["admin", "管理員"], ["user", "使用者"], ["guest", "訪客"]] },
     { key: "enabled", label: "帳號狀態", choices: [["", "所有狀態"], ["1", "已啟用"], ["0", "已停用"]] },
   ],
-  services: [], keys: [], backups: [], pricing: [],
+  services: [], keys: [], pricing: [],
   activity: [
     { key: "type", label: "活動類型", choices: [["", "全部活動"], ["watch", "觀看紀錄"], ["login", "登入紀錄"], ["ai", "AI 使用紀錄"], ["web", "網頁操作"], ["api", "AI 工具操作"]] },
     { key: "owner", label: "使用者", placeholder: "電子郵件、anonymous 或 unknown", type: "text" },
@@ -863,8 +818,6 @@ const adminState: AdminState = {
   pages: Object.fromEntries([...LIST_SECTIONS, "costs", "quality"].map((section) => [section, { filters: {}, limit: 25, offset: 0 }] as [string, AdminPageState])),
   editor: null, editorBusy: false, confirm: null, detailGeneration: 0,
   retentionDirty: false, retentionBusy: false, toastTimer: null, pending: new Set(), dialogOpeners: new Map(),
-  updateTimer: null, updateDeadline: 0, backupTimer: null, backupRunning: false,
-  gdriveTimer: null, gdriveStatus: null, gdriveProgressDialog: null,
   autoRefreshTimer: null, autoRefreshMs: storedAutoRefreshSeconds() * 1000,
 };
 
@@ -1116,15 +1069,8 @@ function closeDetail() {
 }
 
 function setAuthGate(message: string, title = "需要管理員權限") {
-  clearTimeout(adminState.backupTimer!);
-  adminState.backupTimer = null;
-  clearTimeout(adminState.gdriveTimer!);
-  adminState.gdriveTimer = null;
-  if (adminState.gdriveProgressDialog?.open) closeAdminDialog(adminState.gdriveProgressDialog);
-  clearTimeout(adminState.updateTimer!);
   clearTimeout(adminState.autoRefreshTimer!);
   adminState.autoRefreshTimer = null;
-  adminState.updateDeadline = 0;
   adminState.authorized = false;
   adminState.generation += 1;
   adminState.controller?.abort();
@@ -1227,7 +1173,6 @@ function updateHeading() {
   $admin("#pageDescription").textContent = section.description;
   $admin<HTMLButtonElement>("#createButton").hidden = !section.create || !can(`${adminState.active}.write`);
   $admin<HTMLButtonElement>("#createButton").textContent = section.create || "新增";
-  $admin<HTMLButtonElement>("#createButton").disabled = adminState.active === "backups" && adminState.backupRunning;
   document.querySelectorAll<HTMLElement>("[data-section]").forEach((link) => {
     if (link.dataset.section === adminState.active) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
@@ -1277,18 +1222,6 @@ function listPayload(payload: AdminApiPayload) {
   return payload;
 }
 
-function scheduleBackupPoll() {
-  clearTimeout(adminState.backupTimer!);
-  adminState.backupTimer = null;
-  if (!adminState.authorized || adminState.active !== "backups" || !adminState.backupRunning) return;
-  adminState.backupTimer = setTimeout(() => {
-    adminState.backupTimer = null;
-    if (!adminState.authorized || adminState.active !== "backups") return;
-    if (adminState.editor || adminState.pending.size || adminState.confirm || document.hidden) scheduleBackupPoll();
-    else loadSection();
-  }, 3000);
-}
-
 // 自動重新整理：每 N 秒重載目前區塊。手動「↻ 重新整理」按鈕不受影響，任何時候都可立即重載。
 // 編輯視窗、確認對話框、進行中的操作、未送出的表單／篩選輸入與背景分頁都會讓本輪跳過，
 // 不會以重新載入覆寫使用者正在輸入的內容。
@@ -1320,8 +1253,6 @@ function autoRefreshBlocked() {
     || adminState.retentionDirty || adminState.retentionBusy || document.hidden) return true;
   // A load is already in flight; the next tick after it settles will refresh.
   if ($admin("#pageContent").getAttribute("aria-busy") === "true") return true;
-  // Busy updates and running backups already poll on their own and survive restarts.
-  if (adminState.updateTimer || adminState.active === "backups" && adminState.backupRunning) return true;
   if (inlineFormsDirty()) return true;
   const active = document.activeElement;
   return Boolean(active && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName) && $admin("#pageContent").contains(active));
@@ -1341,9 +1272,6 @@ function scheduleAutoRefresh() {
 
 async function loadSection() {
   if (!adminState.authorized) return;
-  clearTimeout(adminState.backupTimer!);
-  adminState.backupTimer = null;
-  clearTimeout(adminState.updateTimer!);
   const section = adminState.active;
   const generation = ++adminState.generation;
   adminState.controller?.abort();
@@ -1374,38 +1302,26 @@ async function loadSection() {
           .catch(() => null),
       ]);
       limitsCatalog = limitsData;
-    } else if (section === "google-drive") {
-      // 區塊識別碼是 google-drive，後台路由卻是 gdrive；直接把識別碼當路徑
-      // 會打到不存在的 /api/admin/google-drive（後台 404「找不到後台路徑。」）。
-      data = await api("/api/admin/gdrive", { signal: controller.signal });
     } else data = await api(`/api/admin/${section}${query}`, { signal: controller.signal });
     if (!adminState.authorized || generation !== adminState.generation || section !== adminState.active) return;
     let content: HTMLElement;
-    if (section === "backups") {
-      adminState.backupRunning = data.running === true || data.items?.some((item) => item.status === "running");
-      const create = $admin<HTMLButtonElement>("#createButton");
-      create.disabled = adminState.backupRunning;
-      if (data.managed_by === "coolify") create.hidden = true;
-    }
     if (LIST_SECTIONS.has(section)) {
       listPayload(data);
       if (data.total > 0 && data.offset >= data.total) {
         adminState.pages[section].offset = Math.floor((data.total - 1) / data.limit) * data.limit;
         return loadSection();
       }
-      content = ["alerts", "backups", "pricing"].includes(section) ? renderOperationList(section, data) : renderList(section, data);
+      content = ["alerts", "pricing"].includes(section) ? renderOperationList(section, data) : renderList(section, data);
       if (section === "users" && membershipSettings) content.prepend(renderMembershipSettings(membershipSettings));
       if (section === "services" && limitsData) content.prepend(renderModelLimitsCatalog(limitsData));
     } else if (["costs", "quality", "budgets"].includes(section)) content = renderOperationReport(section, data);
     else if (section === "overview") content = renderOverview(data);
     else if (section === "roles") content = renderRoles();
     else if (section === "health") content = renderHealth(data);
-    else if (section === "updates") content = renderUpdates(data);
     else if (section === "login-rate-limit") content = renderLoginRateLimit(data);
     else if (section === "api-rate-limits") content = renderApiRateLimits(data);
     else if (section === "web-search") content = renderWebSearch(data);
     else if (section === "reading-tts") content = renderReadingTTS(data);
-    else if (section === "google-drive") content = renderGoogleDrive(data as unknown as AdminGDriveStatus);
     else content = renderRetention(data);
     $admin("#pageContent").replaceChildren(content);
     snapshotInlineForms();
@@ -1419,7 +1335,6 @@ async function loadSection() {
     if (generation === adminState.generation) {
       $admin("#pageContent").setAttribute("aria-busy", "false");
       $admin<HTMLButtonElement>("#refreshButton").disabled = false;
-      scheduleBackupPoll();
       scheduleAutoRefresh();
     }
   }
@@ -2176,7 +2091,7 @@ async function runAction(trigger: HTMLButtonElement, options: AdminActionOptions
     }
   } finally {
     adminState.pending.delete(key);
-    trigger.disabled = trigger === $admin<HTMLButtonElement>("#createButton") && adminState.active === "backups" && adminState.backupRunning;
+    trigger.disabled = false;
   }
 }
 
@@ -2981,11 +2896,17 @@ function renderHealth(data: AdminHealthData) {
   const summary = element("section", "panel health-summary");
   summary.append(element("span", `health-orb${data.status === "ok" ? "" : " warning"}`, data.status === "ok" ? "✓" : "!"));
   const copy = element("div");
-  copy.append(element("h2", "", data.status === "ok" ? "本機系統檢查正常" : "有設定或資源需要留意"), element("p", "", `檢查時間：${utcDate(data.checked_at)} ${timeLabel()} · 僅檢查本機狀態，不會執行外部推論。`));
+  copy.append(element("h2", "", data.status === "ok" ? "系統檢查正常" : "有設定或資源需要留意"), element("p", "", `檢查時間：${utcDate(data.checked_at)} ${timeLabel()}`));
   summary.append(copy);
   root.append(summary);
   const storage = element("div", "storage-grid");
-  [["儲存空間總計", data.storage.total_bytes, "部署所在磁碟"], ["可用空間", data.storage.free_bytes, "剩餘容量"], ["SQLite 資料庫", data.storage.database_bytes, "目前資料庫檔案大小"]].forEach(([title, value, description]) => {
+  const databaseBytes = data.storage.database_size_available === false ? null : data.storage.database_bytes;
+  const databaseSizeDetail = databaseBytes === null ? "目前無法取得大小" : "目前 PostgreSQL 資料庫大小";
+  [
+    ["儲存空間總計", data.storage.total_bytes, "部署所在磁碟"],
+    ["可用空間", data.storage.free_bytes, "剩餘容量"],
+    ["PostgreSQL 資料庫", databaseBytes, databaseSizeDetail],
+  ].forEach(([title, value, description]) => {
     const card = element("section", "panel storage-card");
     card.append(element("h3", "", title), element("strong", "", bytes(value)), element("p", "", description));
     storage.append(card);
@@ -3038,216 +2959,6 @@ function renderLoginRateLimit(data: AdminLoginRateLimitData) {
   actions.append(save);
   form.append(fields, actions);
   panel.append(form);
-  return panel;
-}
-
-const GDRIVE_POLL_INTERVAL_MS = 2000;
-
-function gdriveProgress(status: AdminGDriveStatus): AdminGDriveProgress {
-  return status.progress || { total: 0, completed: 0, uploaded: 0, skipped: 0, failed: 0, current_file: "", current_bytes: 0, current_file_bytes: 0 };
-}
-
-function gdriveByteLabel(value: number) {
-  const bytes = Math.max(0, Number(value) || 0);
-  if (bytes < 1024) return `${bytes} B`;
-  const units = ["KB", "MB", "GB", "TB"];
-  let size = bytes / 1024;
-  let unit = 0;
-  while (size >= 1024 && unit < units.length - 1) { size /= 1024; unit += 1; }
-  return `${size.toFixed(1)} ${units[unit]}`;
-}
-
-function createGDriveProgressView(withReopen: boolean) {
-  const view = element("div", "gdrive-progress-view");
-  view.append(element("p", "gdrive-progress-summary"));
-  const progress = element("progress", "gdrive-progress-bar");
-  progress.max = 100;
-  progress.setAttribute("aria-label", "Google Drive 備份進度");
-  view.append(progress, element("p", "gdrive-progress-file"), element("p", "gdrive-progress-counts"));
-  if (withReopen) view.append(button("查看備份進度", openGDriveProgress, "button secondary"));
-  return view;
-}
-
-function updateGDriveProgressView(view: HTMLElement, status: AdminGDriveStatus) {
-  const progress = gdriveProgress(status);
-  const total = Math.max(0, Number(progress.total) || 0);
-  const completed = Math.min(total, Math.max(0, Number(progress.completed) || 0));
-  const fileSize = Math.max(0, Number(progress.current_file_bytes) || 0);
-  const fileBytes = Math.min(fileSize, Math.max(0, Number(progress.current_bytes) || 0));
-  const fraction = fileSize > 0 ? fileBytes / fileSize : 0;
-  const percent = total > 0 ? Math.min(100, Math.round(((completed + fraction) / total) * 100)) : 0;
-  const bar = view.querySelector<HTMLProgressElement>("progress");
-  if (bar) {
-    if (status.syncing && total === 0) bar.removeAttribute("value");
-    else bar.value = percent;
-  }
-  const summary = view.querySelector<HTMLElement>(".gdrive-progress-summary");
-  if (summary) summary.textContent = status.syncing
-    ? total > 0 ? `已處理 ${completed} / ${total} 個檔案 · ${percent}%` : "正在準備備份清單…"
-    : `備份已完成：共 ${number(progress.total)} 個檔案`;
-  const current = view.querySelector<HTMLElement>(".gdrive-progress-file");
-  if (current) current.textContent = progress.current_file
-    ? `目前檔案：${progress.current_file}${fileSize > 0 ? `（${gdriveByteLabel(fileBytes)} / ${gdriveByteLabel(fileSize)}）` : ""}`
-    : status.syncing ? "正在整理檔案…" : status.last_sync || "備份已結束。";
-  const counts = view.querySelector<HTMLElement>(".gdrive-progress-counts");
-  if (counts) counts.textContent = `新增 ${number(progress.uploaded)} · 略過 ${number(progress.skipped)} · 失敗 ${number(progress.failed)}`;
-}
-
-function updateGDriveProgressUI(status: AdminGDriveStatus) {
-  adminState.gdriveStatus = status;
-  const inline = document.getElementById("gdriveProgressInline");
-  if (inline) {
-    inline.hidden = !status.syncing;
-    const view = inline.querySelector<HTMLElement>(".gdrive-progress-view");
-    if (view) updateGDriveProgressView(view, status);
-  }
-  const dialogView = adminState.gdriveProgressDialog?.querySelector<HTMLElement>(".gdrive-progress-view");
-  if (dialogView) updateGDriveProgressView(dialogView, status);
-  const sync = document.getElementById("gdriveSync") as HTMLButtonElement | null;
-  if (sync) {
-    sync.textContent = status.syncing ? "備份進行中…" : "立即備份影片與字幕";
-    sync.disabled = !can("settings.write") || status.syncing;
-  }
-  const disconnect = document.getElementById("gdriveDisconnect") as HTMLButtonElement | null;
-  if (disconnect) disconnect.disabled = !can("settings.write") || status.syncing;
-}
-
-function ensureGDriveProgressDialog() {
-  if (adminState.gdriveProgressDialog) return adminState.gdriveProgressDialog;
-  const dialog = element("dialog", "gdrive-progress-dialog");
-  dialog.id = "gdriveProgressDialog";
-  dialog.setAttribute("aria-labelledby", "gdriveProgressTitle");
-  const heading = element("div", "dialog-heading");
-  const title = element("h2", "", "Google Drive 備份進度");
-  title.id = "gdriveProgressTitle";
-  const close = button("×", () => closeAdminDialog(dialog), "icon-button");
-  close.setAttribute("aria-label", "關閉備份進度視窗");
-  heading.append(title, close);
-  const body = element("div", "dialog-body");
-  body.append(element("p", "dialog-description", "備份會在背景持續執行；關閉此視窗不會中斷備份。"), createGDriveProgressView(false));
-  const footer = element("div", "dialog-footer");
-  footer.append(button("關閉視窗", () => closeAdminDialog(dialog), "button secondary"));
-  dialog.append(heading, body, footer);
-  dialog.addEventListener("close", () => adminState.dialogOpeners.delete(dialog));
-  document.body.append(dialog);
-  adminState.gdriveProgressDialog = dialog;
-  return dialog;
-}
-
-function openGDriveProgress() {
-  const status = adminState.gdriveStatus;
-  if (!status) return;
-  const dialog = ensureGDriveProgressDialog();
-  updateGDriveProgressView(dialog.querySelector<HTMLElement>(".gdrive-progress-view")!, status);
-  showDialog(dialog);
-}
-
-function scheduleGDrivePoll() {
-  clearTimeout(adminState.gdriveTimer!);
-  adminState.gdriveTimer = null;
-  if (!adminState.authorized || adminState.gdriveStatus?.syncing !== true) return;
-  adminState.gdriveTimer = setTimeout(async () => {
-    adminState.gdriveTimer = null;
-    if (!adminState.authorized) return;
-    const status = await api("/api/admin/gdrive").catch(() => null) as AdminGDriveStatus | null;
-    if (!adminState.authorized) return;
-    if (!status) { scheduleGDrivePoll(); return; }
-    updateGDriveProgressUI(status);
-    if (status.syncing) scheduleGDrivePoll();
-    else if (adminState.active === "google-drive") void loadSection();
-  }, GDRIVE_POLL_INTERVAL_MS);
-}
-
-function gdriveConnectButton(label: string, data: AdminGDriveStatus): HTMLButtonElement {
-  const connect = element("button", "button primary", label);
-  connect.type = "button";
-  connect.disabled = !can("settings.write") || data.syncing;
-  connect.addEventListener("click", async () => {
-    if (connect.disabled) return;
-    connect.disabled = true;
-    try {
-      const result = await api("/api/admin/gdrive/connect", { method: "POST", body: {} }) as { authorize_url?: string };
-      const target = String(result.authorize_url || "");
-      if (target) window.location.assign(target);
-      else notifyAdmin("Google 未回傳授權網址。", true);
-    } catch (error) { notifyAdmin((error as Error).message, true); }
-    finally { connect.disabled = !can("settings.write") || data.syncing; }
-  });
-  return connect;
-}
-
-function gdriveDisconnectButton(data: AdminGDriveStatus): HTMLButtonElement {
-  const disconnect = element("button", "button secondary", "中斷連接");
-  disconnect.id = "gdriveDisconnect";
-  disconnect.type = "button";
-  disconnect.disabled = !can("settings.write") || data.syncing;
-  disconnect.addEventListener("click", () => runAction(disconnect, {
-    title: "中斷 Google 帳號連接？", message: "會移除授權權杖；已備份到雲端硬碟的檔案不受影響，重新連接後可續傳。",
-    path: "/api/admin/gdrive/disconnect", method: "POST", success: "已中斷 Google 帳號連接。",
-  }));
-  return disconnect;
-}
-
-function renderGoogleDrive(data: AdminGDriveStatus) {
-  updateGDriveProgressUI(data);
-  scheduleGDrivePoll();
-  const panel = element("section", "panel");
-  panel.append(panelHeading(
-    data.reauth_required ? "Google 授權已失效" : data.connected ? `已連接：${data.email || "Google 帳號"}` : "尚未連接 Google 帳號",
-    `備份目的地：${data.folder_name}（雲端硬碟資料夾）`));
-  panel.append(element("p", "panel-copy",
-    "「立即備份影片與字幕」會在 Vidora 備份資料夾下為每部影片建立專屬資料夾，內含影片原檔與字幕檔；字幕沿用影片設定的格式與語言。" +
-    "已備份且內容未變的檔案會略過；本機來源移除後，雲端副本保留。新增影片時，直接貼 Google Drive 的「知道連結的人」分享連結即可匯入。"));
-  if (data.reauth_required) {
-    panel.append(element("p", "panel-copy", "Google 授權已過期或被撤銷；已備份到雲端硬碟的檔案不受影響，重新授權後可續傳。"));
-  }
-  const fields = element("div", "form-fields");
-  const line = (label: string, value: string) => {
-    const node = element("p", "panel-copy", `${label}：${value || "—"}`);
-    node.style.margin = "0";
-    return node;
-  };
-  fields.append(line("已備份檔案", data.file_count ? `${data.file_count} 個` : "尚無"));
-  fields.append(line("上次備份", data.last_sync_at ? `${utcDate(data.last_sync_at)}　${data.last_sync || ""}` : "尚未執行"));
-  panel.append(fields);
-  const inlineProgress = element("section", "gdrive-progress-inline");
-  inlineProgress.id = "gdriveProgressInline";
-  const inlineView = createGDriveProgressView(true);
-  inlineProgress.append(inlineView);
-  inlineProgress.hidden = !data.syncing;
-  updateGDriveProgressView(inlineView, data);
-  panel.append(inlineProgress);
-  const actions = element("div", "form-actions");
-  if (data.reauth_required) {
-    actions.append(gdriveConnectButton("重新授權 Google 帳號", data), gdriveDisconnectButton(data));
-  } else if (data.connected) {
-    const sync = element("button", "button primary", data.syncing ? "備份進行中…" : "立即備份影片與字幕");
-    sync.id = "gdriveSync";
-    sync.type = "button";
-    sync.disabled = !can("settings.write") || data.syncing;
-    sync.addEventListener("click", () => runAction(sync, {
-      title: "備份影片與字幕到 Google Drive？", message: "會在 Vidora 備份資料夾下為每部影片建立專屬資料夾，並複製影片原檔與字幕檔。",
-      path: "/api/admin/gdrive/sync", method: "POST", success: "備份已開始，完成後此頁會更新結果。",
-      after: (result) => {
-        const current = adminState.gdriveStatus || data;
-        const progress: AdminGDriveProgress = {
-          total: Math.max(0, Number(result.total) || 0), completed: 0, uploaded: 0, skipped: 0, failed: 0,
-          current_file: "", current_bytes: 0, current_file_bytes: 0,
-        };
-        updateGDriveProgressUI({ ...current, syncing: true, progress });
-        openGDriveProgress();
-        scheduleGDrivePoll();
-      },
-    }));
-    actions.append(sync, gdriveDisconnectButton(data));
-  } else {
-    actions.append(gdriveConnectButton("連接 Google 帳號", data));
-  }
-  panel.append(actions);
-  panel.append(element("p", "inline-note",
-    "首次連接請在 Google Cloud 主控台的 OAuth 用戶端加入重新導向 URI：" +
-    `${window.location.origin}/api/admin/gdrive/callback。授權範圍只有 drive.file（本程式建立的檔案）與電子郵件；` +
-    "私有檔案請使用「知道連結的人」分享連結匯入。影片存放在 S3 的部署請用「備份與復原」保存內容。"));
   return panel;
 }
 
@@ -3584,10 +3295,6 @@ async function bootstrap() {
     closeNavigation();
     updateHeading();
     await loadSection();
-    const connectParams = new URLSearchParams(window.location.search);
-    if (connectParams.get("gdrive") === "connected") notifyAdmin("Google Drive 已連接，可開始備份影片與字幕。");
-    const connectError = connectParams.get("gdrive_error");
-    if (connectError) notifyAdmin(connectError, true);
   } catch (error) {
     if ((error as AdminRequestError).status !== 401 && (error as AdminRequestError).status !== 403) setAuthGate((error as AdminRequestError).message, "無法驗證管理員權限");
   } finally { $admin<HTMLButtonElement>("#retryAuthButton").disabled = false; }
@@ -3614,7 +3321,6 @@ $admin<HTMLButtonElement>("#createButton").addEventListener("click", () => {
   else if (adminState.active === "keys") openKeyEditor();
   else if (adminState.active === "services") openServiceEditor();
   else if (adminState.active === "pricing" && can("pricing.write")) openPricingEditor();
-  else if (adminState.active === "backups" && can("backups.write")) createBackup();
 });
 $admin<HTMLButtonElement>("#retryAuthButton").addEventListener("click", bootstrap);
 $admin("#openNavButton").addEventListener("click", () => {

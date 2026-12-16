@@ -21,7 +21,6 @@ type MaintenanceSteps struct {
 	UserSessions  func(context.Context) error
 	LoginActivity func(context.Context) error
 	GeoIP         func(context.Context) error
-	Backups       func(context.Context) error
 	Uploads       func(context.Context) error
 	Pricing       func(context.Context) error
 	AuthEphemeral func(context.Context) error
@@ -52,7 +51,6 @@ func (s *Service) maintenanceSteps(steps MaintenanceSteps) []struct {
 		{"user_sessions", steps.UserSessions},
 		{"login_activity", steps.LoginActivity},
 		{"geoip", steps.GeoIP},
-		{"backups", steps.Backups},
 		{"auth_ephemeral", steps.AuthEphemeral},
 	}
 }

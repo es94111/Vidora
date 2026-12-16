@@ -67,6 +67,24 @@ func (s *Store) Timestamp() string { return s.timestamp() }
 // spans several domains. The typed methods remain the preferred entry point.
 func (s *Store) DB() *sql.DB { return s.db }
 
+// DatabaseHealth distinguishes connectivity from optional database size measurement.
+type DatabaseHealth struct {
+	Connected bool
+	SizeBytes sql.NullInt64
+}
+
+// CheckDatabase checks the configured PostgreSQL connection and its current size.
+func (s *Store) CheckDatabase(ctx context.Context) DatabaseHealth {
+	if err := s.db.PingContext(ctx); err != nil {
+		return DatabaseHealth{}
+	}
+	health := DatabaseHealth{Connected: true}
+	if err := s.db.QueryRowContext(ctx, "SELECT pg_database_size(current_database())").Scan(&health.SizeBytes); err != nil {
+		health.SizeBytes = sql.NullInt64{}
+	}
+	return health
+}
+
 // SetLocator installs the IP-location resolver used by the device list. It is
 // opt-in so tests and offline runs never reach out to a geolocation provider:
 // without one, devices report an empty location, which is the same payload

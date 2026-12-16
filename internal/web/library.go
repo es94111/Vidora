@@ -414,9 +414,7 @@ func (s *Server) apiDeleteFolder(w http.ResponseWriter, r *http.Request, folderI
 		return
 	}
 	removed := s.discardMedia(r.Context(), summary["media_keys"])
-	s.discardDriveFiles(r.Context(), summary["drive_file_ids"])
 	delete(summary, "media_keys")
-	delete(summary, "drive_file_ids")
 	payload := map[string]any{"deleted": true, "media_removed": removed}
 	for key, value := range summary {
 		payload[key] = value
@@ -516,7 +514,7 @@ func (s *Server) apiDeleteVideo(w http.ResponseWriter, r *http.Request, videoID 
 		s.writeError(w, http.StatusConflict, "影片正在背景處理，完成前不能刪除。")
 		return
 	}
-	mediaKeys, driveFileIDs, err := s.store.DeleteVideo(r.Context(), videoID, &owner)
+	mediaKeys, err := s.store.DeleteVideo(r.Context(), videoID, &owner)
 	if err != nil {
 		s.storeFailure(w, err)
 		return
@@ -525,7 +523,6 @@ func (s *Server) apiDeleteVideo(w http.ResponseWriter, r *http.Request, videoID 
 	// in the pending-deletion outbox for the background sweep, so the
 	// response reports the video deleted either way.
 	removed := s.discardMedia(r.Context(), mediaKeys)
-	s.discardDriveFiles(r.Context(), driveFileIDs)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"deleted":       true,
 		"media_removed": removed,

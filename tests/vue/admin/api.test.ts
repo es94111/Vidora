@@ -3,12 +3,10 @@ import { createAdminClient } from "@/api/clients/admin";
 import type { Transport, TransportRequest, TransportResult } from "@/api/transport";
 import { createHttpError, isApiError } from "@/api/errors";
 import { createAdminApi, USAGE_NO_VIDEO } from "@/features/admin/api";
-import { updateInstallBody } from "@/features/admin/panel";
-import { decodeActionResult, decodeBudgetsData, decodeUserRow } from "@/features/admin/types";
-import type { AdminUpdateStatus } from "@/features/admin/types";
+import { decodeActionResult, decodeBudgetsData, decodeHealthData, decodeUserRow } from "@/features/admin/types";
 
-// 行為等價：舊 admin.ts / admin-operations.ts / admin-updates.ts 的端點、
-// 參數與 body 逐項對照（M02/M03/M04/M06/M08/M10/M11）。
+// 行為等價：舊 admin.ts / admin-operations.ts 的端點、
+// 參數與 body 逐項對照（M02/M03/M04/M06/M08/M10）。
 // X29：所有 mutate 都是單發（runOnce），失敗絕不自動重送。
 
 interface Call {
@@ -46,6 +44,13 @@ describe("admin response decoders", () => {
       perOwnerUsd: {},
       warnPercent: "12.5",
     });
+  });
+
+  it("renders an unavailable database size separately from a measured zero", () => {
+    const response = { checks: [], storage: { database_bytes: 0 } };
+    expect(decodeHealthData(response)?.storage.databaseBytes).toBe(0);
+    const unavailable = { ...response, storage: { ...response.storage, database_size_available: false } };
+    expect(decodeHealthData(unavailable)?.storage.databaseBytes).toBeNull();
   });
 
   it("decodes both backup deletion flags and retention deletion counts", () => {
@@ -190,70 +195,6 @@ describe("jobs / errors / alerts (M08)", () => {
   });
 });
 
-describe("backups (M10/X29)", () => {
-  it("restore sends the RESTORE confirmation exactly once and is never resent", async () => {
-    let attempts = 0;
-    const h = harness(() => {
-      attempts += 1;
-      if (attempts === 1) throw createHttpError(502, {});
-      return ok({});
-    });
-    await expect(h.api.restoreBackup("b1")).rejects.toBeTruthy();
-    expect(h.calls).toHaveLength(1); // failure does NOT trigger an automatic resend
-    expect(JSON.parse(String(h.calls[0].request.body))).toEqual({
-      confirm: "RESTORE",
-      acknowledge_separate_secrets: true,
-    });
-  });
-
-  it("upload posts raw .vdb bytes; create/validate/delete use the legacy paths", async () => {
-    const h = harness(() => ok({ backup: { status: "running" } }));
-    const file = new Blob(["vdb"]);
-    await h.api.uploadBackup(file);
-    await h.api.createBackup();
-    await h.api.validateBackup("b 1");
-    await h.api.deleteBackup("b 1");
-    expect(h.calls.map((call) => call.path)).toEqual([
-      "/api/admin/backups/upload",
-      "/api/admin/backups",
-      "/api/admin/backups/b%201/validate",
-      "/api/admin/backups/b%201",
-    ]);
-    expect(h.calls[0].request.headers?.["Content-Type"]).toBe("application/octet-stream");
-  });
-});
-
-describe("updates (M11/X29)", () => {
-  const status: AdminUpdateStatus = {
-    phase: "available", reachable: true, configured: true, canUpdate: true, message: "",
-    appVersion: "1.0.0", buildCommit: "abc", currentVersion: "v1", latestVersion: "v2",
-    currentImageId: "img1", latestImageId: "img2", checkedAt: null, finishedAt: null,
-  };
-
-  it("install binds the confirmation to the image the admin saw", () => {
-    expect(updateInstallBody(status)).toEqual({ confirm: "UPDATE", expected_image_id: "img2" });
-  });
-
-  it("check/install hit /api/admin/updates/* and answer with the status machine", async () => {
-    const h = harness(() => ({ status: 200, body: { ...status, phase: "checking" } }));
-    const next = await h.api.installUpdate(updateInstallBody(status));
-    expect(next.phase).toBe("checking"); // progress is the server's, not the request's (X29)
-    await h.api.checkUpdates();
-    expect(h.calls.map((call) => call.path)).toEqual([
-      "/api/admin/updates/install",
-      "/api/admin/updates/check",
-    ]);
-  });
-
-  it("a failed install stays single-shot", async () => {
-    const h = harness(() => {
-      throw createHttpError(503, {});
-    });
-    await expect(h.api.installUpdate(updateInstallBody(status))).rejects.toBeTruthy();
-    expect(h.calls).toHaveLength(1);
-  });
-});
-
 describe("pricing (M05/X28)", () => {
   it("prices are decimal strings, delete is single-shot, sync reports counts", async () => {
     const h = harness(() => ok({ sync: { status: "updated", backfilled: 2, row_count: 10, added: 1, updated: 2, removed: 3 } }));
@@ -290,7 +231,7 @@ describe("401 handling (A07)", () => {
       throw createHttpError(409, { error: "版本衝突" });
     });
     try {
-      await h.api.restoreBackup("b1");
+      await h.api.retryJob("job1");
       expect.unreachable();
     } catch (cause) {
       expect(isApiError(cause)).toBe(true);

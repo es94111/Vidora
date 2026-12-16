@@ -7,7 +7,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$SCRIPT_DIR"
 
 if [ ! -f "$SCRIPT_DIR/.env" ]; then
-  echo "❌ 請先建立 .env，設定原始 VIDORA_DATABASE_KEY、VIDORA_PUBLIC_ORIGIN 與 VIDORA_TRUSTED_PROXIES。"
+  echo "❌ 請先建立 .env，設定 VIDORA_DATABASE_URL、VIDORA_PUBLIC_ORIGIN 與 VIDORA_TRUSTED_PROXIES。"
   exit 1
 fi
 if [ ! -f "$SCRIPT_DIR/compose.yaml" ]; then
@@ -41,8 +41,8 @@ fi
 
 echo "📥 下載 Vidora 映像檔..."
 "${compose[@]}" pull
-echo "🚀 啟動 Vidora 與更新器..."
+echo "🚀 啟動 Vidora..."
 "${compose[@]}" up -d
 "${compose[@]}" ps
 
-echo "請透過 VIDORA_PUBLIC_ORIGIN 設定的 HTTPS 網址存取。完整管理員可到「系統更新」檢查新版。"
+echo "請透過 VIDORA_PUBLIC_ORIGIN 設定的 HTTPS 網址存取。"

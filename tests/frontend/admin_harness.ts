@@ -1,7 +1,7 @@
 /** Exercises the real administrator page in an installed Chromium browser, without npm dependencies. */
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -92,17 +92,6 @@ type AdminHarnessWatchEvent = {
   duration: number;
   watch_seconds: number;
 };
-type AdminHarnessBackup = {
-  id: string;
-  status: string;
-  created_at: number;
-  finished_at: number | null;
-  size_bytes: number;
-  sha256: string;
-  storage_mode: string;
-  error: string;
-  claim_until: number | null;
-};
 type AdminHarnessPriceRow = {
   id: string;
   service_id: string;
@@ -182,7 +171,7 @@ const stamp = "2026-06-15T12:30:00Z";
 const malicious = '<img src=x onerror="window.__injected=true">';
 const activityQuestion = `${malicious}\n請完整說明以下程式：\n${"多行的原始提問不可截短或當成 HTML。\n".repeat(15)}`;
 const READ_CAPABILITIES = ["overview.read", "users.read", "services.read", "usage.read", "errors.read", "audit.read", "jobs.read", "health.read", "alerts.read", "costs.read", "quality.read"];
-const adminCapabilities = [...READ_CAPABILITIES, "users.write", "jobs.write", "errors.write", "alerts.ack", "logs.read", "exports.read", "services.write", "keys.read", "keys.write", "settings.read", "settings.write", "backups.read", "backups.write", "pricing.read", "pricing.write", "budgets.read", "budgets.write", "updates.read", "updates.write"];
+const adminCapabilities = [...READ_CAPABILITIES, "users.write", "jobs.write", "errors.write", "alerts.ack", "logs.read", "exports.read", "services.write", "keys.read", "keys.write", "settings.read", "settings.write", "pricing.read", "pricing.write", "budgets.read", "budgets.write"];
 const admin = { authenticated: true, admin_role: "admin", admin_capabilities: adminCapabilities, email: "admin@example.test" };
 const operator = { authenticated: true, admin_role: "operator", admin_capabilities: [...READ_CAPABILITIES, "users.write", "jobs.write", "errors.write", "alerts.ack", "logs.read"], email: "operator@example.test" };
 const viewer = { authenticated: true, admin_role: "viewer", admin_capabilities: [...READ_CAPABILITIES], email: "viewer@example.test" };
@@ -240,7 +229,7 @@ let webSearchSettings = {
       stored: false, environment_configured: false, error: "", env: "EXA_API_KEY" },
   ],
 };
-const health = { status: "ok", checked_at: stamp, checks: [{ name: "SQLite", status: "ok", detail: "本機設定正常" }], storage: { total_bytes: 1024 ** 3, free_bytes: 1024 ** 2, database_bytes: 2048 } };
+const health = { status: "ok", checked_at: stamp, checks: [{ name: "PostgreSQL", status: "ok", detail: "資料庫連線正常" }], storage: { total_bytes: 1024 ** 3, free_bytes: 1024 ** 2, database_bytes: 2048 } };
 let alertSettings = {
   enabled: true, failure_enabled: true, failure_lookback_minutes: 60, failure_threshold_percent: 20, failure_min_samples: 10,
   stuck_enabled: true, stuck_minutes: 30, quota_enabled: true, quota_percent: 80, rate_limit_enabled: true, rate_limit_min_samples: 10,
@@ -292,15 +281,6 @@ const alerts = [{
   occurrences: 1, created_at: stamp, updated_at: stamp, acknowledged_at: null, acknowledged_by: "",
   webhook_state: "disabled", attempts: 0, next_attempt_at: null, delivered_at: null, delivery_error: "", metadata: { job_id: "job-1" },
 }];
-let backupSettings = {
-  enabled: false, daily_utc: "03:00", retain_count: 7, max_archive_bytes: 100 * 1024 ** 3, storage_mode: "local",
-  consistency: "快照一致性取決於所有寫入活動整合。", media_notice: "包含 DATA_DIR/media；S3 物件需另行備份。",
-  restore_guidance: "停止伺服器後使用離線還原 CLI。",
-};
-const backups: AdminHarnessBackup[] = [{
-  id: "backup-1", status: "complete", created_at: 1781526600, finished_at: 1781526660, size_bytes: 2048,
-  sha256: "a".repeat(64), storage_mode: "local", error: "", claim_until: null,
-}];
 const pricing: AdminHarnessPriceRow[] = [{ id: "price-1", service_id: "service-1", model: "test-model", input_usd_per_million: "0.150000", output_usd_per_million: "0.600000", updated_at: stamp }];
 const pricingCatalog = {
   source_url: "https://models.dev/api.json?type=all",
@@ -325,10 +305,7 @@ const quality = {
   group_limit: 500, omitted_completed_attempts: 0, excluded: { running: 1, blocked: 1, other_status: 0, invalid_duration: 1 },
   oldest_retained_at: "2026-03-01T00:00:00Z", coverage: "只涵蓋保留中的紀錄。", p95_method: "nearest_rank", success_rate_unit: "fraction",
 };
-const updateBase = { configured: true, reachable: true, phase: "idle", message: "尚未檢查更新", can_update: false, app_version: "1.0.0", build_commit: "1234567", current_version: "1.0.0", latest_version: "1.1.0", current_image_id: `sha256:${"a".repeat(64)}`, latest_image_id: `sha256:${"b".repeat(64)}`, checked_at: stamp };
-let updateStatus = { ...updateBase };
 // Google 顯示名稱與同步摘要都是外部字串；摘要刻意用惡意樣本，驗證只當純文字繪製。
-let gdrive = { connected: true, reauth_required: false, email: "admin@example.test", folder_id: "folder-1", folder_name: "Vidora 影片備份", last_sync_at: stamp, last_sync: malicious, syncing: false, progress: { total: 0, completed: 0, uploaded: 0, skipped: 0, failed: 0, current_file: "", current_bytes: 0, current_file_bytes: 0 }, file_count: 3 };
 const requests: AdminHarnessRequestRecord[] = [];
 let session: AdminHarnessSession = { ...admin };
 let fault: AdminHarnessFault | null = null;
@@ -375,9 +352,6 @@ function fixture(path: string, url: URL, method: string | undefined, body: Admin
     return { ...listed(events, url), history_complete: complete };
   }
   if (path === "/api/admin/overview") return { period_days: 30, stats: { users: users.length, enabled_users: 2, requests: 28, errors: 1, success_rate: 96.43, input_tokens: null, output_tokens: 140, active_jobs: 1 }, trend: [{ day: "2026-06-14", requests: 12, errors: 1 }, { day: "2026-06-15", requests: 16, errors: 0 }], services };
-  if (path === "/api/admin/updates") return updateStatus;
-  if (path === "/api/admin/updates/check") return (updateStatus = { ...updateBase, phase: "checking", message: "正在檢查更新" });
-  if (path === "/api/admin/updates/install") return (updateStatus = { ...updateBase, phase: "updating", message: "正在更新容器" });
   if (path === "/api/admin/health") return health;
   if (path === "/api/admin/login-rate-limit") {
     if (method === "PUT") loginRateLimit = { ...body } as typeof loginRateLimit;
@@ -413,11 +387,6 @@ function fixture(path: string, url: URL, method: string | undefined, body: Admin
     }
     return webSearchSettings;
   }
-  if (path === "/api/admin/gdrive") return gdrive;
-  if (path === "/api/admin/gdrive/sync" && method === "POST") {
-    gdrive = { ...gdrive, syncing: true, progress: { total: 3, completed: 0, uploaded: 0, skipped: 0, failed: 0, current_file: "", current_bytes: 0, current_file_bytes: 0 } };
-    return { accepted: true, total: 3 };
-  }
   if (path === "/api/admin/retention") {
     if (method === "PUT") retention = { ...retention, ...body } as typeof retention;
     return retention;
@@ -435,10 +404,6 @@ function fixture(path: string, url: URL, method: string | undefined, body: Admin
     }
     return alertSettings;
   }
-  if (path === "/api/admin/backups/settings") {
-    if (method === "PUT") Object.assign(backupSettings, body);
-    return backupSettings;
-  }
   if (path === "/api/admin/budgets") {
     if (method === "PUT") budgets = { ...body } as typeof budgets;
     return budgets;
@@ -455,31 +420,6 @@ function fixture(path: string, url: URL, method: string | undefined, body: Admin
     const alert = alerts.find((row) => row.id === decodeURIComponent(path.split("/").at(-1)!));
     if (alert && body?.acknowledged) Object.assign(alert, { acknowledged_at: stamp, acknowledged_by: session.email });
     return { alert };
-  }
-  if (/^\/api\/admin\/backups\/[^/]+\/restore$/.test(path) && method === "POST") {
-    const backup = backups.find((row) => row.id === decodeURIComponent(path.split("/")[4]));
-    return { ok: true, restored: true, backup_id: backup ? backup.id : "backup-1" };
-  }
-  if (path === "/api/admin/backups") {
-    if (method === "POST") {
-      const backup = { ...backups[0], id: "backup-created", status: "running", created_at: 1781527000, finished_at: null };
-      backups.unshift(backup);
-      return { backup };
-    }
-    return { ...listed(backups, url), running: backups.some((row) => row.status === "running") };
-  }
-  if (/^\/api\/admin\/backups\/[^/]+\/validate$/.test(path) && method === "POST") {
-    const backup = backups.find((row) => row.id === decodeURIComponent(path.split("/")[4]));
-    if (backup) backup.status = "complete";
-    return { backup };
-  }
-  if (/^\/api\/admin\/backups\/[^/]+\/download$/.test(path)) {
-    return { download: true };
-  }
-  if (/^\/api\/admin\/backups\/[^/]+$/.test(path) && method === "DELETE") {
-    const index = backups.findIndex((row) => row.id === decodeURIComponent(path.split("/").at(-1)!));
-    if (index >= 0) backups.splice(index, 1);
-    return { deleted: true };
   }
   if (path === "/api/admin/pricing") {
     if (method === "POST") {
@@ -561,7 +501,7 @@ const server = createServer(async (req: IncomingMessage, res: ServerResponse) =>
   try {
     const url = new URL(req.url!, "http://127.0.0.1");
     const path = url.pathname;
-    const assets: Record<string, [string, string]> = { "/admin": ["admin.html", "text/html; charset=utf-8"], "/static/admin.js": ["admin.js", "text/javascript; charset=utf-8"], "/static/admin-operations.js": ["admin-operations.js", "text/javascript; charset=utf-8"], "/static/admin-updates.js": ["admin-updates.js", "text/javascript; charset=utf-8"], "/static/admin.css": ["admin.css", "text/css; charset=utf-8"], "/static/favicon.svg": ["favicon.svg", "image/svg+xml"] };
+    const assets: Record<string, [string, string]> = { "/admin": ["admin.html", "text/html; charset=utf-8"], "/static/admin.js": ["admin.js", "text/javascript; charset=utf-8"], "/static/admin-operations.js": ["admin-operations.js", "text/javascript; charset=utf-8"], "/static/admin.css": ["admin.css", "text/css; charset=utf-8"], "/static/favicon.svg": ["favicon.svg", "image/svg+xml"] };
     if (["/static/timezone.js", "/static/timezone.css", "/static/theme.js", "/static/theme.css"].includes(path)) assets[path] = [path.split("/").at(-1)!, path.endsWith(".js") ? "text/javascript; charset=utf-8" : "text/css; charset=utf-8"];
     if (assets[path]) {
       res.writeHead(200, { "Content-Type": assets[path][1] });
@@ -575,54 +515,22 @@ const server = createServer(async (req: IncomingMessage, res: ServerResponse) =>
     const contentType = (req.headers["content-type"] || "").split(";")[0].trim().toLowerCase();
     const isJSON = contentType === "application/json";
     // Binary uploads are intentionally not JSON; everything else must be.
-    const isUpload = path === "/api/admin/backups/upload" && method === "POST" && contentType === "application/octet-stream";
     const isTranscriptionUpload = /^\/api\/admin\/services\/[^/]+\/test-transcription$/.test(path) && method === "POST" && contentType === "application/octet-stream";
-    const body: AdminHarnessRequestBody = !raw.length || isUpload || isTranscriptionUpload ? (raw.length ? raw : undefined) : isJSON ? JSON.parse(raw.toString("utf8")) : undefined;
+    const body: AdminHarnessRequestBody = !raw.length || isTranscriptionUpload ? (raw.length ? raw : undefined) : isJSON ? JSON.parse(raw.toString("utf8")) : undefined;
     requests.push({ path, url, method, body, raw, headers: req.headers });
     const injected = fault && fault.path === path && (!fault.method || fault.method === method) ? fault : null;
     if (injected) fault = null;
     const delay = delays.get(path);
     if (delay) { delays.delete(path); await sleep(delay); }
     if (injected) return response(res, injected.payload ?? { error: "測試操作失敗" }, injected.status || 200, injected.type || "application/json");
-    if (method !== "GET" && !isJSON && !isUpload && !isTranscriptionUpload) return response(res, { error: "JSON or supported binary upload required" }, 415);
+    if (method !== "GET" && !isJSON && !isTranscriptionUpload) return response(res, { error: "JSON or supported binary upload required" }, 415);
     if (!path.startsWith("/api/")) return response(res, "not found", 404, "text/plain");
-    if (isUpload) {
-      const text = raw.toString("utf8");
-      if (!raw.length) return response(res, { error: "上傳備份檔案不可為空。" }, 400);
-      if (!text.startsWith("VDBA")) return response(res, { error: "無效或已損毀的備份檔案: 檔案標頭不正確" }, 400);
-      const backup = { ...backups[0], id: "backup-uploaded", status: "complete", created_at: 1781527100, finished_at: 1781527160, size_bytes: raw.length };
-      backups.unshift(backup);
-      return response(res, { backup }, 201);
-    }
-    if (path === "/api/admin/backups/secrets-manifest" && method === "POST") {
-      if (!body || body.confirm !== "EXPORT") return response(res, { error: "請輸入 EXPORT 以確認匯出環境設定與密鑰清單。" }, 400);
-      return response(res, {
-        format: "vidora-secrets", format_version: 1, created_at: "2026-06-15T12:00:00Z", app_version: "1.2.3",
-        kek_check: "sealed-verification-token",
-        required_keys: ["VIDORA_DATABASE_KEY", "VIDORA_KEY_ENCRYPTION_KEY"],
-        recommended_keys: ["VIDORA_SESSION_SECRET"],
-        env: { VIDORA_DATABASE_KEY: "db-key-secret-value", VIDORA_KEY_ENCRYPTION_KEY: "kek-secret-value", VIDORA_SESSION_SECRET: "session-secret-value" },
-        restore_steps: ["步驟一：設定環境變數"],
-      });
-    }
-    if (path === "/api/admin/backups/secrets-manifest/check" && method === "POST") {
-      const manifestEnv = ((body && body.env) || {}) as Record<string, AdminHarnessJsonValue>;
-      const keys = Object.keys(manifestEnv).sort().map((name) => ({ name, status: name === "VIDORA_SESSION_SECRET" ? "missing" : "set" }));
-      return response(res, {
-        ok: false, kek_check: "mismatch", keys,
-        required: [{ name: "VIDORA_DATABASE_KEY", status: "set" }, { name: "VIDORA_KEY_ENCRYPTION_KEY", status: "missing" }],
-        extra_keys: ["AWS_REGION"],
-        warning: "本回應只回報名稱與是否已設定，不比對、不回顯任何密鑰值。",
-      });
-    }
     response(res, fixture(path, url, method, body));
   } catch (error) { response(res, { error: (error as Error).message }, 500); }
 });
 await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 const profile = mkdtempSync(join(tmpdir(), "vidora-admin-browser-"));
-const downloads = join(profile, "downloads");
-mkdirSync(downloads);
 let processHandle!: ReturnType<typeof spawn>;
 let browserExited!: Promise<true>;
 let cdp!: CDP;
@@ -833,7 +741,6 @@ browserTest: try {
   const targets = await (await fetch(`${debuggerBase}/json/list`)).json() as AdminHarnessCdpTarget[];
   const page = targets.find((target) => target.type === "page")!;
   browserCDP = await connectCDP(endpoint);
-  await browserCDP.send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: downloads });
   cdp = await connectCDP(page.webSocketDebuggerUrl);
   await cdp.send("Runtime.enable");
   await cdp.send("Page.enable");
@@ -869,7 +776,7 @@ browserTest: try {
   // re-enables it explicitly. The stored choice also covers later reloads.
   await cdp.evaluate('localStorage.setItem("vidora.admin-auto-refresh", "0"); adminState.autoRefreshMs = 0; scheduleAutoRefresh()');
 
-  for (const section of ["users", "roles", "jobs", "activity", "services", "keys", "usage", "costs", "quality", "pricing", "budgets", "alerts", "backups", "errors", "audit", "health", "updates", "retention", "login-rate-limit", "api-rate-limits", "web-search", "google-drive"]) {
+  for (const section of ["users", "roles", "jobs", "activity", "services", "keys", "usage", "costs", "quality", "pricing", "budgets", "alerts", "errors", "audit", "health", "retention", "login-rate-limit", "api-rate-limits", "web-search"]) {
     await cdp.evaluate(`navigate(${JSON.stringify(section)})`);
     assert.equal(await cdp.evaluate('document.querySelector("#pageContent").getAttribute("aria-busy")'), "false");
     assert.equal(await cdp.evaluate('document.querySelector(".failure-state") !== null'), false, `${section} renders`);
@@ -878,52 +785,13 @@ browserTest: try {
     assert.equal(await cdp.evaluate('document.querySelector("#pageContent img") !== null'), false, "untrusted API strings remain text");
   }
 
+  assert.equal(await cdp.evaluate('document.querySelector("[data-section=backups], [data-section=google-drive]") === null'), true);
   await cdp.evaluate("navigate('web-search')");
   assert.match(await text("#pageContent"), /SerpKite.*Exa/s);
   assert.match(await text("#pageContent"), /0123456789abcdef/);
   assert.equal(await cdp.evaluate('document.querySelectorAll("#pageContent input[type=password]").length'), 2);
 
-  // 區塊識別碼 google-drive 對應的後台路由是 gdrive：載入與操作都必須打
-  // gdrive 路徑。把識別碼當路徑打會 404「找不到後台路徑。」，而 stub 對未登記
-  // 的路徑回 {}，所以要明確斷言實際請求路徑才能擋住這個回歸。
-  const driveStart = requests.length;
-  await cdp.evaluate("navigate('google-drive')");
-  assert.match(await text("#pageContent"), /已連接：admin@example\.test/);
-  assert.match(await text("#pageContent"), /已備份檔案：3 個/);
-  assert.equal(requests.slice(driveStart).some((row) => row.path === "/api/admin/gdrive"), true, "google-drive section loads through the gdrive route");
-  assert.equal(requests.slice(driveStart).some((row) => row.path === "/api/admin/google-drive"), false, "google-drive is never sent as an API path");
-  await clickText("立即備份影片與字幕");
-  await confirm();
-  await waitFor("adminState.pending.size === 0");
-  assert.ok(lastMutation("/api/admin/gdrive/sync"), "the sync button posts the gdrive/sync route");
-  assert.equal(await cdp.evaluate('document.querySelector("#gdriveProgressDialog")?.open'), true, "starting a backup opens the progress dialog");
-  assert.match(await text("#gdriveProgressDialog"), /備份會在背景持續執行/);
-  await clickText("關閉視窗", "#gdriveProgressDialog");
-  assert.equal(await cdp.evaluate('document.querySelector("#gdriveProgressDialog")?.open'), false, "the progress dialog can be dismissed");
-  const continued = await cdp.evaluate<{ syncing: boolean }>("api('/api/admin/gdrive')");
-  assert.equal(continued.syncing, true, "dismissing the dialog does not cancel the server-side backup");
-  const gdriveRequestsBeforeNavigation = requests.length;
   await cdp.evaluate("navigate('activity')");
-  await waitRequest((row, index) => index >= gdriveRequestsBeforeNavigation && row.path === "/api/admin/gdrive" && row.method === "GET");
-  assert.equal(await cdp.evaluate('adminState.active'), "activity", "progress polling continues after leaving the Google Drive section");
-  gdrive = { ...gdrive, syncing: false };
-  await sleep(2100);
-
-  // Google 授權失效：只給一個「重新授權」動作，不再顯示備份按鈕誤導
-  // （授權失效後舊版會對每個檔案各噴一次「Google 授權失敗」）。
-  gdrive = { ...gdrive, reauth_required: true, syncing: false };
-  const reauthStart = requests.length;
-  await cdp.evaluate("navigate('google-drive')");
-  assert.match(await text("#pageContent"), /Google 授權已失效/);
-  assert.match(await text("#pageContent"), /Google 授權已過期或被撤銷/);
-  assert.equal(await cdp.evaluate('document.querySelector("#gdriveSync") !== null'), false, "the backup button is gone while reauthorization is needed");
-  await clickText("重新授權 Google 帳號");
-  await waitRequest((row, index) => index >= reauthStart && row.path === "/api/admin/gdrive/connect" && row.method === "POST");
-  assert.ok(lastMutation("/api/admin/gdrive/connect"), "the re-auth button starts the consent flow again");
-  gdrive = { ...gdrive, reauth_required: false };
-  await cdp.evaluate("navigate('activity')");
-
-
   assert.match(await text("#pageContent"), /最近 90 天.*自動清理/s);
   assert.match(await text("#pageContent"), /觀看 0:30 · 位置 0:45 \/ 2:00/);
   assert.match(await text("#pageContent"), /匿名訪客/);
@@ -1008,19 +876,6 @@ browserTest: try {
   await clickText("重設");
   await waitFor('document.querySelectorAll("tbody tr").length === 25');
 
-  await cdp.evaluate("navigate('backups')");
-  assert.match(await text("#pageContent"), /2026\/06\/15 20:30:00 台灣時間/);
-  await cdp.evaluate('document.querySelector("[data-timezone-toggle] select").value="UTC"; document.querySelector("[data-timezone-toggle] select").dispatchEvent(new Event("change", {bubbles:true}))');
-  await waitFor('document.querySelector("#pageContent").getAttribute("aria-busy") === "false"');
-  assert.match(await text("#pageContent"), /完成時間（UTC）/);
-  assert.match(await text("#pageContent"), /2026\/06\/15 12:30:00 UTC/);
-  assert.doesNotMatch(await text("#pageContent"), /20:30:00/);
-  await reload("backups");
-  assert.equal(await cdp.evaluate('document.querySelector("[data-timezone-toggle] select").value'), "UTC", "Display timezone persists across reloads");
-  await cdp.evaluate('window.VidoraTime.set("Asia/Taipei")');
-  await waitFor('document.querySelector("#pageContent").getAttribute("aria-busy") === "false"');
-  assert.match(await text("#pageContent"), /完成時間（台灣時間）/);
-
   // --- 自動重新整理 reloads on its own and never replaces the manual button ---
   await cdp.evaluate("navigate('users')");
   await waitFor('document.querySelector("#pageContent").getAttribute("aria-busy") === "false"');
@@ -1067,59 +922,10 @@ browserTest: try {
   await cdp.evaluate('document.querySelector("#refreshButton").click()');
   await waitRequest((row, index) => index >= manualStart && row.path === "/api/admin/users");
 
-  updateStatus = { ...updateBase, configured: false, reachable: false, phase: "unavailable", message: "尚未啟用網頁更新" };
-  await cdp.evaluate("navigate('updates')");
-  await waitFor('document.querySelector("#pageContent").textContent.includes("查看新版 Compose 部署方式")');
-  const checkUpdateButton = '[...document.querySelectorAll("#pageContent button")].find(node => node.textContent.trim() === "檢查最新版")';
-  assert.equal(await cdp.evaluate(`${checkUpdateButton}.disabled`), true);
-  updateStatus = { ...updateBase, reachable: false, phase: "unavailable", message: "正在等待更新器建立通訊權杖" };
-  await clickText("重新讀取狀態");
-  await waitFor('document.querySelector("#pageContent").textContent.includes("正在重新讀取更新器狀態")');
-  updateStatus = { ...updateBase };
-  await waitFor(`!${checkUpdateButton}.disabled`, "startup status polling enables the check button");
-  await clickText("檢查最新版");
-  await waitRequest((row) => row.path === "/api/admin/updates/check");
-  await waitFor('document.querySelector(".update-status").textContent.includes("正在檢查更新")');
-  assert.deepEqual(lastMutation("/api/admin/updates/check").body!, {});
-  assert.equal(await cdp.evaluate('[...document.querySelectorAll("#pageContent button")].every(node => node.disabled)'), true);
-  updateStatus = { ...updateBase, phase: "available", can_update: true, message: "已有新版本" };
-  await waitFor('document.querySelector(".update-status").textContent.includes("已有新版本")');
-  const installsBefore = requests.filter((row) => row.path === "/api/admin/updates/install").length;
-  await clickText("更新至最新版");
-  await confirm(false);
-  await waitFor("adminState.pending.size === 0");
-  assert.equal(requests.filter((row) => row.path === "/api/admin/updates/install").length, installsBefore, "cancelling never updates Docker");
-  await clickText("更新至最新版");
-  await waitFor('document.querySelector("#confirmDialog").open');
-  assert.match(await text("#confirmDialog"), /切回舊容器不會還原資料庫/);
-  await confirm();
-  await waitFor('document.querySelector(".update-status").textContent.includes("正在更新容器")');
-  assert.deepEqual(lastMutation("/api/admin/updates/install").body!, { confirm: "UPDATE", expected_image_id: updateBase.latest_image_id });
-  fault = { path: "/api/admin/updates", status: 503 };
-  await waitFor('document.querySelector(".update-status").textContent.includes("正在等待重新啟動")');
-  assert.equal(await cdp.evaluate('document.querySelector("#authGate").hidden'), true, "a restarting container does not sign out the admin");
-  updateStatus = { ...updateBase, phase: "succeeded", message: "新版啟動成功" };
-  await waitFor('document.querySelector(".update-status").textContent.includes("新版啟動成功")');
-  assert.match(await text("#pageContent"), /重新載入新版頁面/);
-  assert.equal(requests.filter((row) => row.path === "/api/admin/updates/install").length, installsBefore + 1, "reconnecting never retries the update POST");
-  updateStatus = { ...updateBase, phase: "rolled_back", message: "已復原舊容器", can_update: false };
-  await cdp.evaluate("loadSection()");
-  assert.match(await text("#pageContent"), /已復原舊容器/);
-  assert.equal(await cdp.evaluate('[...document.querySelectorAll("#pageContent button")].find(node => node.textContent === "更新至最新版").disabled'), true, "rollback requires a fresh update check");
-  updateStatus = { ...updateBase, phase: "updating", message: "更新尚未完成" };
-  await cdp.evaluate("loadSection()");
-  const updateReads = requests.filter((row) => row.path === "/api/admin/updates").length;
   await cdp.evaluate("navigate('health')");
-  await sleep(2100);
-  assert.equal(requests.filter((row) => row.path === "/api/admin/updates").length, updateReads, "leaving the section stops update polling");
-  assert.match(await text("#pageContent"), /本機系統檢查正常/);
-  await cdp.evaluate("navigate('updates')");
-  await cdp.evaluate("adminState.updateDeadline = Date.now() - 1; loadSection()");
-  assert.match(await text("#pageContent"), /尚未確認完成/);
-  updateStatus = { ...updateBase };
-  await cdp.evaluate("loadSection()");
-
-
+  assert.match(await text("#pageContent .storage-grid"), /PostgreSQL 資料庫/);
+  assert.match(await text("#pageContent .storage-grid"), /2\.0 KB/);
+  assert.equal(await cdp.evaluate('document.querySelector("[data-section=updates]") === null'), true);
   await cdp.evaluate("navigate('alerts')");
   assert.match(await text("#pageContent"), /AI 失敗率超過門檻/);
   assert.match(await text("#pageContent"), /發生 3 次/);
@@ -1152,171 +958,6 @@ browserTest: try {
   assert.match(await text("#editorError"), /請先設定公開 HTTPS URL/);
   assert.equal(requests.length, beforeInvalidWebhook);
   await cdp.evaluate("closeEditor()");
-
-  await cdp.evaluate("navigate('backups')");
-  assert.match(await text("#pageContent"), /2026\/06\/15/);
-  assert.doesNotMatch(await text("#pageContent"), /Invalid Date|1970-01-01|NaN/);
-  assert.match(await text("#pageContent"), /SQLCipher＋本機媒體/);
-  assert.match(await text("#pageContent"), /加密 \.vdb/);
-  assert.match(await text("#pageContent"), /VIDORA_DATABASE_KEY/);
-  assert.match(await text("#pageContent"), /拒絕舊明碼 ZIP/);
-  assert.equal(await cdp.evaluate('document.querySelector(\'a[download][href*="/download"]\').getAttribute("href")'), "/api/admin/backups/backup-1/download");
-  fault = {
-    path: "/api/admin/backups", method: "POST", status: 500,
-    payload: { error: 'Database references missing local media (1 missing): "media/missing.mp4"', error_id: "backup-error-123" },
-  };
-  await cdp.evaluate('document.querySelector("#createButton").click()');
-  await confirm();
-  await waitFor("adminState.pending.size === 0");
-  assert.match(await text("#pageNotice"), /Database references missing local media.*media\/missing\.mp4/);
-  assert.match(await text("#pageNotice"), /錯誤代碼：backup-error-123/);
-  await cdp.evaluate('document.querySelector("#createButton").click()');
-  await confirm();
-  await waitFor("adminState.pending.size === 0");
-  assert.deepEqual(lastMutation("/api/admin/backups").body!, {});
-  assert.equal(await cdp.evaluate('document.querySelector("#createButton").disabled'), true);
-  assert.match(await text("#pageContent"), /進行中/);
-  assert.equal(await cdp.evaluate('document.querySelectorAll(\'a[download][href*="/download"]\').length'), 0);
-  await cdp.evaluate("navigate('users')");
-  assert.equal(await cdp.evaluate('document.querySelector("#createButton").disabled'), false, "Leaving backups restores other sections' create controls");
-  assert.equal(await cdp.evaluate("adminState.backupTimer"), null, "Leaving backups cancels polling");
-  const readsAfterLeaving = requests.filter((row) => row.path === "/api/admin/backups").length;
-  await sleep(3200);
-  assert.equal(requests.filter((row) => row.path === "/api/admin/backups").length, readsAfterLeaving);
-  await cdp.evaluate("navigate('backups')");
-  backups.find((row) => row.id === "backup-created")!.status = "complete";
-  await waitFor('!document.querySelector("#createButton").disabled', "Backup completion is picked up without refreshing", 8000);
-  assert.equal(await cdp.evaluate("adminState.backupTimer"), null);
-  await clickText("驗證");
-  await waitFor("adminState.pending.size === 0");
-  assert.equal(lastMutation("/api/admin/backups/backup-created/validate").method, "POST");
-  await clickText("刪除");
-  await confirm();
-  await waitFor("adminState.pending.size === 0");
-  assert.equal(lastMutation("/api/admin/backups/backup-created").method, "DELETE");
-  await cdp.evaluate('document.querySelector("#createButton").click()');
-  await confirm();
-  await waitFor("adminState.pending.size === 0");
-  Object.assign(backups.find((row) => row.id === "backup-created")!, { status: "failed", error: "預估備份大小超過設定上限。" });
-  await waitFor('!document.querySelector("#createButton").disabled', "Failure stops polling and allows retry", 8000);
-  assert.match(await text("#pageContent"), /預估備份大小超過設定上限/);
-  assert.equal(await cdp.evaluate("adminState.backupTimer"), null);
-  await clickText("備份設定");
-  await waitFor('document.querySelector("#editorDialog").open');
-  assert.equal(await cdp.evaluate('document.querySelector("#editor-max_archive_gib").value'), "100");
-  assert.equal(await cdp.evaluate('document.querySelector("#editor-daily_utc").value'), "11:00");
-  await cdp.evaluate('window.VidoraTime.set("UTC")');
-  assert.equal(await cdp.evaluate('window.VidoraTime.zone()'), "Asia/Taipei", "An open editor blocks timezone changes");
-  await submitEditor({ enabled: true, daily_utc: "04:05", retain_count: "5", max_archive_gib: "1" });
-  await editorClosed();
-  assert.deepEqual(lastMutation("/api/admin/backups/settings").body!, {
-    enabled: true, daily_utc: "20:05", retain_count: 5, max_archive_bytes: 1024 ** 3,
-  });
-
-  await clickText("上傳備份");
-  const backupRows = await cdp.evaluate<number>('[...document.querySelectorAll("tbody tr")].length');
-  await waitFor('document.querySelector("#editorDialog").open');
-  assert.equal(await text("#editorTitle"), "上傳備份檔案");
-  await submitFile("backup_file", "backup.zip", "VDBA-not-a-real-archive");
-  await waitFor('!document.querySelector("#editorError").hidden', "non-.vdb upload is refused in the browser");
-  assert.match(await text("#editorError"), /僅支援 \.vdb/);
-  await submitFile("backup_file", "backup.vdb", "not-a-backup");
-  await waitFor('document.querySelector("#editorError").textContent.includes("已損毀")', "server rejection is rendered");
-  assert.equal(lastMutation("/api/admin/backups/upload").headers["content-type"], "application/octet-stream");
-  await submitFile("backup_file", "backup.vdb", "VDBA-online-restore-payload");
-  await editorClosed();
-  const upload = lastMutation("/api/admin/backups/upload");
-  assert.equal(upload.headers["content-type"], "application/octet-stream");
-  assert.equal(upload.raw.toString(), "VDBA-online-restore-payload");
-  assert.equal(await cdp.evaluate('[...document.querySelectorAll("tbody tr")].length'), backupRows + 1, "the uploaded backup is listed");
-
-  await cdp.evaluate('[...document.querySelectorAll("tbody tr")].find(row => row.querySelector(\'a[href*="backup-1/download"]\')).querySelectorAll("button").forEach(button => { if (button.textContent.trim() === "還原") button.click(); })');
-  await waitFor('document.querySelector("#editorDialog").open');
-  assert.equal(await text("#editorTitle"), "線上還原備份");
-  await submitEditor({ confirm: "RESTORE", acknowledge_separate_secrets: true });
-  await confirm();
-  await editorClosed();
-  assert.deepEqual(lastMutation("/api/admin/backups/backup-1/restore").body!, {
-    confirm: "RESTORE", acknowledge_separate_secrets: true,
-  });
-
-  // —— 完整匯出／完整匯入精靈 ——
-  await clickText("完整匯出");
-  await waitFor('document.querySelector("#exportWizardDialog")?.open === true', "export wizard opens");
-  const exportText = await text("#exportWizardDialog");
-  for (const step of ["步驟 1：建立或選擇備份", "步驟 2：下載 .vdb 備份檔", "步驟 3：下載環境設定與密鑰清單", "步驟 4：完成清單"]) {
-    assert.match(exportText, new RegExp(step), `${step} is listed`);
-  }
-  const manifestBefore = requests.filter((row) => row.path === "/api/admin/backups/secrets-manifest").length;
-  await cdp.evaluate('(() => { const dialog = document.querySelector("#exportWizardDialog"); dialog.querySelector("#editor-wizard_export_confirm").value = "export"; [...dialog.querySelectorAll("button")].find((node) => node.textContent.trim() === "下載環境設定與密鑰清單").click(); })()');
-  await waitFor('document.querySelector("#wizardExportManifestStatus").textContent.includes("請輸入大寫 EXPORT")', "manifest refuses a lowercase confirmation");
-  assert.equal(requests.filter((row) => row.path === "/api/admin/backups/secrets-manifest").length, manifestBefore, "no manifest request without the typed confirmation");
-  await cdp.evaluate('(() => { const dialog = document.querySelector("#exportWizardDialog"); dialog.querySelector("#editor-wizard_export_confirm").value = "EXPORT"; [...dialog.querySelectorAll("button")].find((node) => node.textContent.trim() === "下載環境設定與密鑰清單").click(); })()');
-  await waitRequest((row) => row.path === "/api/admin/backups/secrets-manifest" && row.method === "POST");
-  assert.deepEqual(lastMutation("/api/admin/backups/secrets-manifest").body!, { confirm: "EXPORT" });
-  await waitFor('document.querySelector("#wizardExportManifestStatus").textContent.includes("vidora-secrets.json")', "manifest download confirms");
-  const downloadedManifest = join(downloads, "vidora-secrets.json");
-  for (let attempt = 0; attempt < 100 && !existsSync(downloadedManifest); attempt++) await sleep(50);
-  assert.ok(existsSync(downloadedManifest), "mock secrets manifest must stay in the temporary download directory");
-  const manifest = JSON.parse(readFileSync(downloadedManifest, "utf8")) as { format?: string };
-  assert.equal(manifest.format, "vidora-secrets");
-  await clickText("下載 .vdb 備份檔", "#exportWizardDialog");
-  await waitFor('document.querySelector("#wizardExportDownloadStatus").textContent.includes("已開始下載 backup-uploaded")', "the selected backup is downloaded");
-  await cdp.evaluate('document.querySelector(\'#exportWizardDialog button[aria-label="關閉視窗"]\').click()');
-  await waitFor('!document.querySelector("#exportWizardDialog")', "export wizard closes");
-
-  await clickText("完整匯入");
-  await waitFor('document.querySelector("#importWizardDialog")?.open === true', "import wizard opens");
-  const importText = await text("#importWizardDialog");
-  for (const step of ["步驟 1：上傳 .vdb 備份檔", "步驟 2：（選用）比對環境設定與密鑰清單", "步驟 3：驗證備份完整性", "步驟 4：完整覆蓋還原"]) {
-    assert.match(importText, new RegExp(step), `${step} is listed`);
-  }
-  const uploadsBefore = requests.filter((row) => row.path === "/api/admin/backups/upload").length;
-  await cdp.evaluate(`(() => {
-    const input = document.querySelector("#wizardImportArchive");
-    const transfer = new DataTransfer();
-    transfer.items.add(new File(["zip"], "backup.zip", { type: "application/octet-stream" }));
-    input.files = transfer.files;
-    [...document.querySelectorAll("#importWizardDialog button")].find((node) => node.textContent.trim() === "上傳並登錄").click();
-  })()`);
-  await waitFor('document.querySelector("#wizardImportUploadStatus").textContent.includes("僅支援 .vdb")', "non-.vdb import is refused in the browser");
-  assert.equal(requests.filter((row) => row.path === "/api/admin/backups/upload").length, uploadsBefore);
-  await cdp.evaluate(`(() => {
-    const input = document.querySelector("#wizardImportArchive");
-    const transfer = new DataTransfer();
-    transfer.items.add(new File(["VDBA-wizard-restore-payload"], "wizard.vdb", { type: "application/octet-stream" }));
-    input.files = transfer.files;
-    [...document.querySelectorAll("#importWizardDialog button")].find((node) => node.textContent.trim() === "上傳並登錄").click();
-  })()`);
-  await waitFor('document.querySelector("#wizardImportUploadStatus").textContent.includes("已上傳並通過驗證")', "archive uploads");
-  assert.equal(lastMutation("/api/admin/backups/upload").raw.toString(), "VDBA-wizard-restore-payload");
-  await cdp.evaluate(`(() => {
-    const input = document.querySelector("#wizardImportManifest");
-    const transfer = new DataTransfer();
-    transfer.items.add(new File([JSON.stringify({ format: "vidora-secrets", format_version: 1, kek_check: "token", env: { VIDORA_DATABASE_KEY: "db-key-secret-value", VIDORA_SESSION_SECRET: "session-secret-value" } })], "vidora-secrets.json", { type: "application/json" }));
-    input.files = transfer.files;
-    [...document.querySelectorAll("#importWizardDialog button")].find((node) => node.textContent.trim() === "比對目前環境").click();
-  })()`);
-  await waitFor('document.querySelector("#wizardImportCheckStatus").textContent.includes("比對完成")', "manifest comparison finishes");
-  assert.equal(lastMutation("/api/admin/backups/secrets-manifest/check").body!.format, "vidora-secrets");
-  const checkText = await text("#importWizardDialog");
-  assert.match(checkText, /金鑰不符/, "a key mismatch is flagged");
-  assert.match(checkText, /未設定/, "a missing key is flagged");
-  assert.match(checkText, /AWS_REGION/, "extra environment keys are listed by name");
-  assert.doesNotMatch(checkText, /db-key-secret-value/, "the comparison never renders secret values");
-  await clickText("驗證備份完整性", "#importWizardDialog");
-  await waitFor('document.querySelector("#wizardImportValidateStatus").textContent.includes("備份驗證通過")', "archive validation runs");
-  await cdp.evaluate('(() => { document.querySelector("#editor-wizard_restore_confirm").value = "restore"; document.querySelector("input[name=wizard_restore_ack]").checked = true; [...document.querySelectorAll("#importWizardDialog button")].find((node) => node.textContent.trim() === "執行完整還原").click(); })()');
-  await waitFor('document.querySelector("#wizardImportRestoreStatus").textContent.includes("請輸入大寫 RESTORE")', "restore refuses a lowercase confirmation");
-  await cdp.evaluate('(() => { document.querySelector("#editor-wizard_restore_confirm").value = "RESTORE"; document.querySelector("input[name=wizard_restore_ack]").checked = true; [...document.querySelectorAll("#importWizardDialog button")].find((node) => node.textContent.trim() === "執行完整還原").click(); })()');
-  await confirm();
-  await waitRequest((row) => row.path === "/api/admin/backups/backup-uploaded/restore" && row.method === "POST");
-  assert.deepEqual(lastMutation("/api/admin/backups/backup-uploaded/restore").body!, {
-    confirm: "RESTORE", acknowledge_separate_secrets: true,
-  });
-  await waitFor('document.querySelector("#wizardImportRestoreStatus").textContent.includes("系統已完整還原")', "restore completes");
-  await cdp.evaluate('document.querySelector(\'#importWizardDialog button[aria-label="關閉視窗"]\').click()');
-  await waitFor('!document.querySelector("#importWizardDialog")', "import wizard closes");
 
   await cdp.evaluate("navigate('pricing')");
   assert.match(await text("#pageContent"), /US\$ 0\.150000/);
@@ -1377,7 +1018,7 @@ browserTest: try {
   session = operator;
   await reload();
   const operatorNav = await cdp.evaluate<Record<string, boolean>>("Object.fromEntries([...document.querySelectorAll('[data-section]')].map(link => [link.dataset.section, link.hidden]))");
-  for (const hidden of ["activity", "backups", "pricing", "budgets", "keys", "retention", "login-rate-limit", "updates"]) assert.equal(operatorNav[hidden], true, `operator cannot open ${hidden}`);
+  for (const hidden of ["activity", "pricing", "budgets", "keys", "retention", "login-rate-limit"]) assert.equal(operatorNav[hidden], true, `operator cannot open ${hidden}`);
   for (const visible of ["overview", "users", "roles", "alerts", "costs", "quality"]) assert.equal(operatorNav[visible], false, `operator can open ${visible}`);
   await cdp.evaluate("navigate('alerts')");
   assert.equal(await cdp.evaluate('[...document.querySelectorAll("tbody button")].some(node => node.textContent.trim() === "確認")'), true, "operators may acknowledge alerts");
@@ -1753,7 +1394,7 @@ browserTest: try {
   await waitRequest((row, index) => index >= usageStart && row.path === "/api/admin/usage");
   await cdp.evaluate("navigate('health')");
   await sleep(450);
-  assert.match(await text("#pageContent"), /本機系統檢查正常/);
+  assert.equal(await text("#pageContent .health-summary h2"), "系統檢查正常");
   assert.equal(await cdp.evaluate("adminState.active"), "health", "stale list responses do not repaint a new section");
 
   fault = { path: "/api/admin/health", status: 503, payload: { error: malicious } };
@@ -1777,7 +1418,7 @@ browserTest: try {
   await cdp.send("Emulation.clearDeviceMetricsOverride");
 
   // Design audit: the console stays readable and operable on a desktop, a tablet and a touch phone.
-  const AUDITED_SECTIONS = ["overview", "users", "roles", "jobs", "activity", "services", "keys", "usage", "costs", "quality", "pricing", "budgets", "alerts", "backups", "errors", "audit", "health", "updates", "login-rate-limit", "retention"];
+  const AUDITED_SECTIONS = ["overview", "users", "roles", "jobs", "activity", "services", "keys", "usage", "costs", "quality", "pricing", "budgets", "alerts", "errors", "audit", "health", "login-rate-limit", "retention"];
   const audit = `(${layoutAudit.toString()})()`;
   const settled = (selector: string) => waitFor(`${selector}.getAnimations().length === 0`, `${selector} stops animating`);
   for (const [width, height, touch] of [[1440, 900, false], [1024, 768, false], [390, 844, true]]) {
@@ -1842,7 +1483,7 @@ browserTest: try {
   assert.equal(await text("#authTitle"), "需要管理員權限");
 
   for (const request of requests.filter((row) => row.method !== "GET")) {
-    const expected = request.path === "/api/admin/backups/upload" || request.path.endsWith("/test-transcription") ? "application/octet-stream" : "application/json";
+    const expected = request.path.endsWith("/test-transcription") ? "application/octet-stream" : "application/json";
     assert.equal(request.headers["content-type"], expected, `${request.method} ${request.path} sends ${expected} content type`);
   }
   assert.deepEqual(runtimeErrors, [], "no browser runtime exceptions");
