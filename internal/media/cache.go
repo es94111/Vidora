@@ -170,6 +170,113 @@ func prune(root, extension, keep string, maxBytes int64, maxAge time.Duration) {
 	}
 }
 
+// pruneMirroredCopies enforces a byte budget over the finished playback
+// copies in root, removing least recently played (oldest mtime) first,
+// but only copies classify reports as evictable — for playback copies,
+// those whose object-store mirror is confirmed, so eviction never
+// destroys the only playable form of a video. Copies classify reports
+// as unknown are returned oldest first (at most mirrorProbeBatch) so the
+// caller can probe their mirrors and a later pass can evict them.
+// Copies classify reports as retry — a settled probe whose result has
+// expired, stamped with when it was last probed — fill only the batch
+// slots the genuinely unknown copies did not use, least recently probed
+// first, so retrying old probes rotates through the cache instead of
+// always choosing the same oldest files and starving the rest.
+// Every
+// other copy counts toward the budget but is never removed, so the
+// cache may legitimately stay over budget. keep names one copy this
+// pass must not remove. Work directories and lock files never match the
+// glob. A copy touched (played) between the scan and its removal is
+// re-checked and kept, so a playback that just started is not evicted
+// from under its viewer.
+func pruneMirroredCopies(root, keep string, maxBytes int64, classify func(sourceID string) (evictable, unknown bool, retryAt time.Time)) []string {
+	matches, err := filepath.Glob(filepath.Join(root, "*"+PlaybackExtension))
+	if err != nil {
+		return nil
+	}
+	type entry struct {
+		sourceID string
+		modified time.Time
+		size     int64
+		path     string
+	}
+	entries := make([]entry, 0, len(matches))
+	var total int64
+	for _, path := range matches {
+		info, err := os.Stat(path)
+		if err != nil || info.IsDir() {
+			continue
+		}
+		entries = append(entries, entry{
+			sourceID: strings.TrimSuffix(filepath.Base(path), PlaybackExtension),
+			modified: info.ModTime(),
+			size:     info.Size(),
+			path:     path,
+		})
+		total += info.Size()
+	}
+	if total <= maxBytes {
+		return nil
+	}
+	sort.Slice(entries, func(i, j int) bool {
+		if !entries[i].modified.Equal(entries[j].modified) {
+			return entries[i].modified.Before(entries[j].modified)
+		}
+		if entries[i].size != entries[j].size {
+			return entries[i].size < entries[j].size
+		}
+		return entries[i].path < entries[j].path
+	})
+	var unknown []string
+	type retryEntry struct {
+		sourceID string
+		at       time.Time
+	}
+	var retries []retryEntry
+	for _, item := range entries {
+		if total <= maxBytes {
+			break
+		}
+		if item.sourceID == keep {
+			continue
+		}
+		evictable, isUnknown, retryAt := classify(item.sourceID)
+		if isUnknown {
+			if len(unknown) < mirrorProbeBatch {
+				unknown = append(unknown, item.sourceID)
+			}
+			continue
+		}
+		if !retryAt.IsZero() {
+			retries = append(retries, retryEntry{sourceID: item.sourceID, at: retryAt})
+			continue
+		}
+		if !evictable {
+			continue
+		}
+		info, err := os.Stat(item.path)
+		if err != nil || info.IsDir() || !info.ModTime().Equal(item.modified) {
+			continue
+		}
+		if err := os.Remove(item.path); err == nil {
+			total -= item.size
+		}
+	}
+	sort.Slice(retries, func(i, j int) bool {
+		if !retries[i].at.Equal(retries[j].at) {
+			return retries[i].at.Before(retries[j].at)
+		}
+		return retries[i].sourceID < retries[j].sourceID
+	})
+	for _, retry := range retries {
+		if len(unknown) >= mirrorProbeBatch {
+			break
+		}
+		unknown = append(unknown, retry.sourceID)
+	}
+	return unknown
+}
+
 // pruneWorkDirs removes work directories a previous process left behind (the
 // artifact prune globs neither ".*.work" nor "*.work.lock"). Lock files are
 // deliberately NEVER unlinked: the fixed per-source name bounds them at one

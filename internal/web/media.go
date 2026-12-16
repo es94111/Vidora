@@ -326,6 +326,18 @@ func (s *Server) serveMedia(w http.ResponseWriter, r *http.Request, videoID stri
 	})
 }
 
+// playbackCopyTarget names where a ready copy's bytes are proxied from
+// when the presigned redirect does not answer (HEAD, ?proxy=1, or a
+// minting failure): the local file when it exists, otherwise the
+// object-store mirror — a ready copy may live only as its mirror after
+// local eviction, or on an instance that never encoded it.
+func (s *Server) playbackCopyTarget(sourceID string) (media.Storage, string) {
+	if s.playback.LocalCopyExists(sourceID) {
+		return &media.LocalStorage{Root: s.playback.Root()}, sourceID + media.PlaybackExtension
+	}
+	return s.mediaStorage(), media.CopyObjectKey(sourceID)
+}
+
 // servePlaybackCopy streams the derived MP4, refusing a URL for a superseded
 // source.
 func (s *Server) servePlaybackCopy(w http.ResponseWriter, r *http.Request, videoID, sourceID string) {
@@ -357,16 +369,17 @@ func (s *Server) servePlaybackCopy(w http.ResponseWriter, r *http.Request, video
 		return
 	}
 	// A copy mirrored to an object-storage backend streams straight from
-	// there, exactly like a directly playable original; the local file
-	// stays as the fallback while the mirror is missing or its presigned
-	// URL cannot be minted.
+	// there, exactly like a directly playable original. When the
+	// redirect does not answer, the proxy serves the local file, or the
+	// mirror object itself when the local copy was evicted.
 	if key, ok := s.playback.PublishedKey(sourceID, status.MimeType); ok {
 		if s.redirectToPresigned(w, r, s.mediaStorage(), key) {
 			return
 		}
 	}
-	media.ServeObject(w, r, &media.LocalStorage{Root: s.playback.Root()}, media.ServeOptions{
-		Key:          sourceID + media.PlaybackExtension,
+	target, targetKey := s.playbackCopyTarget(sourceID)
+	media.ServeObject(w, r, target, media.ServeOptions{
+		Key:          targetKey,
 		MimeType:     status.MimeType,
 		CacheControl: "private, max-age=0, must-revalidate",
 		Allowed:      s.mediaStillCurrent(video),

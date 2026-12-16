@@ -163,3 +163,45 @@ func TestPlaybackCopyFallsBackToLocalWhenPresignFails(t *testing.T) {
 		t.Fatalf("copy with a failing presign = %d %q, want the local bytes", response.Code, response.Body.String())
 	}
 }
+
+// A ready copy that lives only as its mirror (local copy evicted, or a
+// standby that never encoded it) still plays: GET redirects to the
+// presigned mirror, and the proxy paths (HEAD, ?proxy=1) stream the
+// mirror object instead of a missing local file.
+func TestPlaybackCopyServesMirrorWhenLocalCopyEvicted(t *testing.T) {
+	fixture, videoID, storage, sourceID := seedDirectCopyFixture(t, nil)
+	if err := storage.Upload(context.Background(), media.CopyObjectKey(sourceID),
+		strings.NewReader(copyHeader), int64(len(copyHeader)), "video/mp4"); err != nil {
+		t.Fatalf("seed mirror: %v", err)
+	}
+	if err := os.Remove(filepath.Join(fixture.server.playback.Root(), sourceID+media.PlaybackExtension)); err != nil {
+		t.Fatalf("evict local copy: %v", err)
+	}
+	cookies := fixture.cookie()
+	copyURL := "/media/" + videoID + "/playback/" + sourceID + ".mp4"
+
+	// The first requests report preparing while the mirror is probed;
+	// once confirmed, the proxy serves the mirror bytes.
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		forced := fixture.do(http.MethodGet, copyURL+"?proxy=1", "", cookies)
+		if forced.Code == http.StatusOK {
+			if forced.Body.String() != copyHeader {
+				t.Fatalf("?proxy=1 mirror copy = %q, want the mirror bytes", forced.Body.String())
+			}
+			break
+		}
+		if forced.Code != http.StatusAccepted || time.Now().After(deadline) {
+			t.Fatalf("?proxy=1 mirror copy = %d, want 202 while probing then 200", forced.Code)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	head := fixture.do(http.MethodHead, copyURL, "", cookies)
+	if head.Code != http.StatusOK {
+		t.Fatalf("HEAD mirror copy = %d, want the proxied 200", head.Code)
+	}
+	direct := fixture.do(http.MethodGet, copyURL, "", cookies)
+	if direct.Code != http.StatusTemporaryRedirect {
+		t.Fatalf("GET mirror copy = %d, want the 307 to the presigned mirror", direct.Code)
+	}
+}

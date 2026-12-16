@@ -87,6 +87,12 @@ func (b *PlaybackBackfill) Tick(ctx context.Context) error {
 					"記錄待刪播放副本鏡像失敗（%d 個）：%v", len(failed), err)
 			}
 		}
+		// Reclaim local copies over the byte budget whose mirrors are
+		// confirmed, and probe a batch of unknown mirrors so the next
+		// sweep can reclaim those too. This is what brings the cache
+		// back under budget after a restart, when no mirror is known
+		// yet and no encode or upload has triggered eviction.
+		b.Cache.evictLocalCopies("")
 		b.lastSweep = now
 	}
 	if b.Cache.Busy() || !b.roomForCopy() {
