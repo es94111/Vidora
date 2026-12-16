@@ -1,7 +1,6 @@
 package web
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +10,7 @@ import (
 
 	"github.com/es94111/vidora/internal/captions"
 	"github.com/es94111/vidora/internal/store"
+	"github.com/es94111/vidora/internal/subtitles"
 )
 
 // Writes below /api/videos/{id}/: the edited language, transcript and cues.
@@ -227,10 +227,11 @@ func (s *Server) apiUpdateLanguage(w http.ResponseWriter, r *http.Request, video
 
 // apiSubtitleBatch is PUT /api/videos/{id}/subtitles and its preview form.
 func (s *Server) apiSubtitleBatch(w http.ResponseWriter, r *http.Request, videoID string, preview bool) {
-	owner, ok := s.videoOwner(w, r, videoID)
+	video, ok := s.requireOwnedVideo(w, r, videoID)
 	if !ok {
 		return
 	}
+	owner := textOf(video["owner"])
 	job, err := s.store.LatestJob(r.Context(), videoID, &owner)
 	if err != nil {
 		s.storeFailure(w, err)
@@ -262,11 +263,8 @@ func (s *Server) apiSubtitleBatch(w http.ResponseWriter, r *http.Request, videoI
 		s.writeError(w, http.StatusBadRequest, messageRevisionNotAnInteger)
 		return
 	}
-	operations, err = s.fillSplitBudget(r.Context(), videoID, owner, operations)
-	if err != nil {
-		s.storeFailure(w, err)
-		return
-	}
+	budget := captions.BudgetFromSettings(settingsOf(video))
+	operations = fillSplitBudget(operations, budget)
 	result, err := s.store.UpdateSubtitles(r.Context(), videoID, operations, baseRevision, &owner, preview)
 	if err != nil {
 		s.storeFailure(w, err)
@@ -319,11 +317,13 @@ func (s *Server) apiSubtitleBatch(w http.ResponseWriter, r *http.Request, videoI
 	if !ok {
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	payload := map[string]any{
 		"applied": true, "revision": result.Revision,
 		"previous_revision": result.PreviousRevision, "summary": result.Summary,
 		"changes": changesOf(), "segments": segments, "translation_cues": cues,
-	})
+	}
+	attachCaptionTimeline(payload, segments, cues, budget)
+	writeJSON(w, http.StatusOK, payload)
 }
 
 // subtitleState reloads the segments and cues a batch response reports.
@@ -483,28 +483,15 @@ func (s *Server) apiSaveTranscript(w http.ResponseWriter, r *http.Request, video
 // video's own caption budget, so stored cues are cut to how much text one
 // caption page of its style shows. An operation that names a width keeps its
 // own widths untouched.
-func (s *Server) fillSplitBudget(ctx context.Context, videoID, owner string, operations []any) ([]any, error) {
-	var budget *captions.SplitBudget
+func fillSplitBudget(operations []any, budget captions.SplitBudget) []any {
 	var filled []any
 	for index, raw := range operations {
 		operation, ok := raw.(map[string]any)
-		if !ok || strings.ToLower(strings.TrimSpace(textOf(operation["type"]))) != "split_long" {
+		if !ok || subtitles.OperationKind(operation) != "split_long" {
 			continue
 		}
 		if operation["max_width"] != nil || operation["translation_width"] != nil {
 			continue
-		}
-		if budget == nil {
-			video, err := s.store.GetVideo(ctx, videoID, &owner)
-			if errors.Is(err, store.ErrNotFound) {
-				// The batch itself reports the missing video.
-				return operations, nil
-			}
-			if err != nil {
-				return nil, err
-			}
-			value := captions.BudgetFromSettings(settingsOf(video))
-			budget = &value
 		}
 		if filled == nil {
 			filled = append([]any(nil), operations...)
@@ -518,9 +505,9 @@ func (s *Server) fillSplitBudget(ctx context.Context, videoID, owner string, ope
 		filled[index] = withBudget
 	}
 	if filled == nil {
-		return operations, nil
+		return operations
 	}
-	return filled, nil
+	return filled
 }
 
 // apiUpdateTranscriptSegment is PUT /api/videos/{id}/transcript/{id}.

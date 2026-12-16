@@ -123,7 +123,7 @@ func subtitleTranslationUnits(segments []map[string]any, language string, missin
 				if target == (missing == nil || missing[numberOf(next["id"])]) &&
 					englishTranslationSource(language, strings.TrimSpace(textValue(next["source_text"]))) &&
 					canJoinTranslationSource(last, next, numberOf(last["start_ms"]), parts[len(parts)-1], false) {
-					end = first + englishClauseEnd(segments[first:end], numberOf(next["end_ms"]))
+					end = first + englishClauseRowsToKeep(segments[first:end], numberOf(next["end_ms"]))
 					parts, last = parts[:end-first], segments[end-1]
 				}
 			}
@@ -159,7 +159,7 @@ func subtitleTranslationUnits(segments []map[string]any, language string, missin
 
 // If the time limit would cut an English clause, save it for the next
 // translation unit. Only backtrack when the clause and next row fit together.
-func englishClauseEnd(rows []map[string]any, nextEnd int64) int {
+func englishClauseRowsToKeep(rows []map[string]any, nextEnd int64) int {
 	start := numberOf(rows[0]["start_ms"])
 	for n := len(rows) - 1; n > 0; n-- {
 		text := strings.TrimSpace(textValue(rows[n-1]["source_text"]))

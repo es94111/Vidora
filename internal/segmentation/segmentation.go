@@ -187,9 +187,11 @@ func boundaryRanks(runes []rune) map[int]int {
 			index++
 			continue
 		}
-		if sentenceMarks[char] {
+		// An ASCII ellipsis after an initial is not an abbreviation.
+		ellipsis := char == '.' && index+2 < length && runes[index+1] == '.' && runes[index+2] == '.'
+		if sentenceMarks[char] || ellipsis || (char == '.' && isPeriodBoundary(runes, index)) {
 			end := index + 1
-			for end < length && sentenceMarks[runes[end]] {
+			for end < length && (sentenceMarks[runes[end]] || runes[end] == '.') {
 				end++
 			}
 			for end < length && closers[runes[end]] {
@@ -197,22 +199,6 @@ func boundaryRanks(runes []rune) map[int]int {
 			}
 			ranks[end] = sentenceBoundaryRank
 			index = end
-			continue
-		}
-		if char == '.' {
-			if isPeriodBoundary(runes, index) {
-				end := index + 1
-				for end < length && runes[end] == '.' {
-					end++
-				}
-				for end < length && closers[runes[end]] {
-					end++
-				}
-				ranks[end] = sentenceBoundaryRank
-				index = end
-				continue
-			}
-			index++
 			continue
 		}
 		if clauseMarks[char] {
@@ -249,9 +235,7 @@ func boundaryRanks(runes []rune) map[int]int {
 // followed by more text. Keep closing quotes attached to their sentence.
 func InternalSentenceBreaks(text string) map[int]bool {
 	text = strings.TrimRightFunc(text, unicode.IsSpace)
-	// An ASCII ellipsis after an initial is not an abbreviation. Keep the
-	// same rune count for ranking and take byte offsets from the original.
-	ranks := boundaryRanks([]rune(strings.ReplaceAll(text, "...", "………")))
+	ranks := boundaryRanks([]rune(text))
 	breaks := make(map[int]bool)
 	index := 0
 	for offset := range text {

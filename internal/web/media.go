@@ -471,12 +471,7 @@ func (s *Server) apiVideoItem(w http.ResponseWriter, r *http.Request, videoID st
 		payload[key] = value
 	}
 	payload["segments"] = segments
-	// Keep playback-only times and page IDs out of all edit operations.
-	rows, translations, repaired := captions.ReadableTimeline(segments, cues)
-	playback, paged := captions.PlaybackTranslations(rows, translations, captions.BudgetFromSettings(settingsOf(video)))
-	if repaired || paged {
-		payload["caption_timeline"] = map[string]any{"segments": rows, "translation_cues": playback}
-	}
+	attachCaptionTimeline(payload, segments, cues, captions.BudgetFromSettings(settingsOf(video)))
 	if len(cues) > 0 {
 		payload["translation_cues"] = captions.WithGroupedSourceText(segments, cues)
 	}
@@ -487,6 +482,20 @@ func (s *Server) apiVideoItem(w http.ResponseWriter, r *http.Request, videoID st
 		payload["playback"] = nil
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"video": payload})
+}
+
+func attachCaptionTimeline(payload map[string]any, segments, cues []map[string]any, budget captions.SplitBudget) {
+	// Keep playback-only times and page IDs out of all edit operations.
+	rows, translations, repaired := captions.ReadableTimeline(segments, cues)
+	playback, paged := captions.PlaybackTranslations(rows, translations, budget)
+	if repaired || paged {
+		timeline := map[string]any{"segments": rows, "translation_cues": playback, "repaired": repaired}
+		if repaired && paged {
+			// The editor seeks whole cues on the repaired clock, not their first page.
+			timeline["seek_cues"] = translations
+		}
+		payload["caption_timeline"] = timeline
+	}
 }
 
 // safeFilename is _safe_filename: a unicode-safe, length-capped download name.

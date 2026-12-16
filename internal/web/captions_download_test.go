@@ -264,6 +264,7 @@ func TestCaptionTimelineContract(t *testing.T) {
 		return resp.Body.Bytes()
 	}
 	type track struct {
+		Repaired bool `json:"repaired"`
 		Segments []struct {
 			End int `json:"end_ms"`
 		} `json:"segments"`
@@ -279,7 +280,7 @@ func TestCaptionTimelineContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	display := detail.Video.Display
-	if len(display.Segments) != 4 || display.Segments[0].End != fixture.Case.End || display.Cues == nil || len(detail.Video.Segments) != 4 || detail.Video.Segments[0].End != 1 {
+	if !display.Repaired || len(display.Segments) != 4 || display.Segments[0].End != fixture.Case.End || display.Cues == nil || len(detail.Video.Segments) != 4 || detail.Video.Segments[0].End != 1 {
 		t.Fatalf("detail=%+v", detail)
 	}
 	files := zipEntries(t, get("/bundle?kind=captions"))
@@ -346,6 +347,9 @@ func TestPhrasePlaybackAndDownload(t *testing.T) {
 	video := decodeJSON(t, resp)["video"].(map[string]any)
 	original := mapsOf(video["translation_cues"].([]any))
 	playback := video["caption_timeline"].(map[string]any)
+	if playback["repaired"] != false || playback["seek_cues"] != nil {
+		t.Fatal("pagination alone must keep the original editor clock")
+	}
 	guest, err := server.shareCaptionPayload(context.Background(), &share.Share{VideoID: &videoID, Owner: owner})
 	if err != nil {
 		t.Fatal(err)
@@ -367,5 +371,67 @@ func TestPhrasePlaybackAndDownload(t *testing.T) {
 	vtt := adminRequest(t, server, http.MethodGet, path+"/captions?format=vtt&language=translated", cookie, "", nil)
 	if !strings.Contains(vtt.Body.String(), "00:00:03.600 --> 00:00:06.200\n因為現有工具還不夠好") {
 		t.Fatal(vtt.Body)
+	}
+
+	// A second part with damaged timestamps needs a repaired clock, but the
+	// first cue must still cover both of its pages in the editor.
+	for i, word := range []string{"這是", "中文", "測試", "內容"} {
+		end := 8001 + i
+		if i == 3 {
+			end = 32000
+		}
+		rows = append(rows, map[string]any{"id": 4 + i, "source_text": word, "start_ms": 8000 + i, "end_ms": end})
+	}
+	if _, err = server.store.ReplaceSegments(context.Background(), videoID, rows, &owner, track); err != nil {
+		t.Fatal(err)
+	}
+	resp = adminRequest(t, server, http.MethodGet, path, cookie, "", nil)
+	video = decodeJSON(t, resp)["video"].(map[string]any)
+	playback = video["caption_timeline"].(map[string]any)
+	whole := mapsOf(playback["seek_cues"].([]any))
+	if playback["repaired"] != true || len(whole) == 0 || whole[0]["text"] != translation || numberOf(whole[0]["end_ms"]) != 6200 {
+		t.Fatalf("expected complete cue on repaired clock: %v", playback)
+	}
+}
+
+func TestSplitPreservesPagedTranslation(t *testing.T) {
+	server, manager := videoTestServer(t)
+	videoID, _ := seedVideo(t, server)
+	owner := adminTestStaff
+	const translation = "大家對這項研究感興趣的原因很明顯，因為現有工具還不夠好"
+	rows := []map[string]any{
+		englishSource(1, 200, 3600, "People are interested in this research for an obvious reason,"),
+		englishSource(2, 3600, 6200, "because current tools are inadequate."),
+		englishSource(3, 6500, 12000, "First sentence. Another sentence."),
+	}
+	rows[0]["translated_text"] = translation
+	track := translationCueInputs([]map[string]any{{"start_ms": 200, "end_ms": 6200, "source_segment_ids": []any{"1", "2"}, "text": translation}})
+	if _, err := server.store.ReplaceSegments(context.Background(), videoID, rows, &owner, track); err != nil {
+		t.Fatal(err)
+	}
+	resp := adminRequest(t, server, http.MethodPut, "/api/videos/"+videoID+"/subtitles", signedIn(t, manager, owner), "application/json", map[string]any{
+		"operations": []any{map[string]any{"type": " SPLIT_LONG "}},
+	})
+	data := decodeJSON(t, resp)
+	if data["applied"] != true || len(mapsOf(data["segments"].([]any))) != 4 {
+		t.Fatalf("only the unrelated row should split: %v", data)
+	}
+	cues := mapsOf(data["translation_cues"].([]any))
+	if len(cues) != 1 || cues[0]["text"] != translation || numberOf(cues[0]["end_ms"]) != 6200 || len(cues[0]["source_segment_ids"].([]any)) != 2 {
+		t.Fatalf("lost original mapping: %v", cues)
+	}
+	timeline, ok := data["caption_timeline"].(map[string]any)
+	if !ok || len(mapsOf(timeline["translation_cues"].([]any))) != 2 {
+		t.Fatalf("lost playback pages: %v", timeline)
+	}
+	// Updating a different sentence should also return the current pages.
+	last := mapsOf(data["segments"].([]any))[3]
+	resp = adminRequest(t, server, http.MethodPut, "/api/videos/"+videoID+"/subtitles", signedIn(t, manager, owner), "application/json", map[string]any{
+		"operations": []any{map[string]any{"type": "set_text", "id": last["id"], "source_text": "One more sentence."}},
+	})
+	updated := decodeJSON(t, resp)
+	timeline, ok = updated["caption_timeline"].(map[string]any)
+	if updated["applied"] != true || !ok || len(mapsOf(timeline["translation_cues"].([]any))) != 2 {
+		t.Fatalf("lost pages after unrelated batch edit: %v", updated)
 	}
 }

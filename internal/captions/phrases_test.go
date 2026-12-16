@@ -3,6 +3,8 @@ package captions
 import (
 	"strings"
 	"testing"
+
+	"github.com/es94111/vidora/internal/segmentation"
 )
 
 func TestGroupedChinesePhrases(t *testing.T) {
@@ -39,6 +41,20 @@ func TestGroupedChinesePhrases(t *testing.T) {
 	}
 }
 
+func TestCaptionEllipsis(t *testing.T) {
+	for _, end := range []string{"Press A...", "Press A…", "「先按 A...」"} {
+		if !segmentation.EndsSentence(end) || !segmentation.HasSentenceBoundary(end) ||
+			!segmentation.InternalSentenceBreaks(end + " Then retry")[len(end)] {
+			t.Errorf("inconsistent ellipsis handling for %q", end)
+		}
+	}
+	for _, text := range []string{"A.", "Dr.", "3.14"} {
+		if segmentation.HasSentenceBoundary(text) {
+			t.Errorf("unexpected boundary in %q", text)
+		}
+	}
+}
+
 func TestPhrasePagesRetryAtLaterTimestamp(t *testing.T) {
 	rows := []map[string]any{
 		{"start_ms": 0, "end_ms": 2000, "source_text": "abcdefgh"},
@@ -59,12 +75,36 @@ func TestPhrasePagesAbandonUnusableCuts(t *testing.T) {
 	// Many clause and time combinations but no way to fit the last word.
 	// A bounded search must discard all partial results before fallback.
 	var rows []map[string]any
+	var ids []any
 	for i := 0; i < 12; i++ {
-		rows = append(rows, map[string]any{"start_ms": i * 1000, "end_ms": (i + 1) * 1000, "source_text": "part"})
+		ids = append(ids, i+1)
+		rows = append(rows, map[string]any{"id": i + 1, "start_ms": i * 1000, "end_ms": (i + 1) * 1000, "source_text": "part"})
 	}
 	cue := map[string]any{"start_ms": 0, "end_ms": 12000, "text": strings.Repeat("還有一點，", 10) + strings.Repeat("長", 60)}
+	target := stringOf(cue["text"])
+	rows[0]["translated_text"], cue["source_segment_ids"] = target, ids
+	cues := []map[string]any{cue}
+	if len(TranslationGroups(rows, cues)) != 1 {
+		t.Fatal("fixture must exercise grouped subtitles")
+	}
 	if parts, translations := phrasePages(rows, cue, BudgetFromSettings(nil)); len(parts) != 0 || len(translations) != 0 {
 		t.Fatal("partial pages escaped fallback", parts, translations)
+	}
+	playback, paged := PlaybackTranslations(rows, cues, BudgetFromSettings(nil))
+	if paged || len(playback) != 1 || playback[0]["text"] != target {
+		t.Fatal("playback lost the original cue", playback)
+	}
+	srt := ExportTrack(rows, "srt", "translated", cues, nil)
+	var text strings.Builder
+	for _, block := range strings.Split(strings.TrimSpace(srt), "\n\n") {
+		lines := strings.Split(block, "\n")
+		if len(lines) < 3 {
+			t.Fatal("invalid SRT", block)
+		}
+		text.WriteString(strings.Join(lines[2:], ""))
+	}
+	if text.String() != target {
+		t.Fatal("export lost text", srt)
 	}
 }
 

@@ -279,6 +279,29 @@ CAPTIONS_HARNESS_OK 24
 | 範圍 | 對應測試 |
 | --- | --- |
 | 逐字時間與中英文轉錄、校正、覆核及翻譯提示 | TestTaiwanSpeechPrompt、TestSpeechTimingAndEnglishReview、TestTaiwanTranslationRequests |
+| 省略號與舊稿分頁回退 | internal/captions/phrases_test.go 的 TestCaptionEllipsis、TestPhrasePagesRetryAtLaterTimestamp、TestPhrasePagesAbandonUnusableCuts |
 | 英文長句與中文子句時間、ASS 換行 | TestLongEnglishClauseKeepsQuantity、TestGroupedChinesePhrases、TestChineseLineCut、TestPhrasePlaybackAndDownload |
+| 分頁不影響整句跳轉與自動切句 | TestOpenAPICaptionTimeline、TestSplitPreservesPagedTranslation、TestPhrasePlaybackAndDownload、tests/vue/captions/captions-store.test.ts、tests/frontend/captions-harness.ts、tests/frontend/harness.ts |
 | ZIP 與單檔內容、播放器換行、工作區下載 | TestCaptionTimelineContract、tests/frontend/captions-harness.ts、tests/vue/jobs/export-language.test.ts |
 | 背景檢查完成後的快取清理 | TestEvictionRetriesExpiredInconclusiveProbe、TestEvictionProbesUnknownMirrorBeforeEvicting |
+
+v1.125.0 驗收輸出節錄
+
+```text
+--- PASS: TestTaiwanTranslationRequests (0.00s)
+--- PASS: TestTaiwanSpeechPrompt (0.00s)
+--- PASS: TestSpeechTimingAndEnglishReview (0.00s)
+--- PASS: TestCaptionTimelineContract (0.24s)
+--- PASS: TestPhrasePlaybackAndDownload (0.21s)
+--- PASS: TestSplitPreservesPagedTranslation (0.25s)
+--- PASS: TestOpenAPICaptionTimeline (0.01s)
+--- PASS: TestLongEnglishClauseKeepsQuantity (0.00s)
+--- PASS: TestGroupedChinesePhrases (0.00s)
+--- PASS: TestCaptionEllipsis (0.00s)
+--- PASS: TestPhrasePagesRetryAtLaterTimestamp (0.00s)
+--- PASS: TestPhrasePagesAbandonUnusableCuts (0.00s)
+--- PASS: TestChineseLineCut (0.00s)
+--- PASS: TestEvictionProbesUnknownMirrorBeforeEvicting (0.02s)
+--- PASS: TestEvictionRetriesExpiredInconclusiveProbe (0.02s)
+--- PASS: TestMatchesVersionFile (0.00s)
+```

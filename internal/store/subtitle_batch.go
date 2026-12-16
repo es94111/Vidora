@@ -66,7 +66,9 @@ func (s *Store) UpdateSubtitles(ctx context.Context, videoID string, operations 
 				return err
 			}
 			for _, group := range captions.TranslationGroups(currentCues, translations) {
-				currentCues[group.SourceStart][subtitles.GroupedTranslationAnchor] = true
+				for _, member := range currentCues[group.SourceStart:group.SourceEnd] {
+					member[subtitles.GroupedTranslationMember] = true
+				}
 			}
 		}
 		cues, changes, err := subtitles.ApplyOperations(currentCues, operations)
@@ -240,7 +242,7 @@ func hasSplitLong(operations []any) bool {
 		if !ok {
 			continue
 		}
-		if textOf(operation["type"]) == "split_long" {
+		if subtitles.OperationKind(operation) == "split_long" {
 			return true
 		}
 	}

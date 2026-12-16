@@ -92,7 +92,7 @@ Vue 工作區提供以下操作；舊版介面維持相容，不會自動新增�
 - **播放器與分享頁**：一則字幕超過上限時，依時間比例自動翻頁，並平均分配每頁字數（例如 19 個字分成 10＋9，而不是 16＋3）。人工核准的排版不會重新換行，但行數超過上限時，會按設定的行數分頁顯示；原生全螢幕使用的 WebVTT 備援字幕也套用相同規則。
 - **ASS 下載與內嵌字幕**：換行同時遵守畫面寬度與每行字數；超過最多行數時，同一則字幕會拆成多個依時間比例切換的 `Dialogue`。若每頁分不到 100 毫秒，則保留為單一事件完整輸出，不會刪掉任何文字。
 - **字幕切段**：轉錄、匯入、下載、字幕 ZIP、分享頁字幕軌與內嵌字幕都依同一個上限切段，跨段翻譯的 SRT／VTT 會優先保留意群，能同時顯示較長原文與中文的播放器可自行折行。
-- **既有字幕**：影片第一次開啟時（或改了每次顯示字數後再開啟時），會依新的長度自動重切一次並保留可回復的修訂版本；若影片正在執行背景工作則先略過。「切成短句」按鈕也使用目前的上限。
+- **既有字幕**：影片第一次開啟時（或改了每次顯示字數後再開啟時），會依新的長度自動重切一次並保留可回復的修訂版本；若影片正在執行背景工作則先略過。「切成短句」按鈕也使用目前的上限。多段原文共用一則完整譯文時，切句會保留這些原文與譯文的對應，改由播放與匯出時分頁。
 
 這些設定和其他字幕樣式一樣存在影片設定中，升級時不需要資料庫遷移。
 
@@ -962,7 +962,7 @@ captions.apply();
 分享頁在既有單片 `open` 或已授權資料夾影片回應的 `view.captions` 接收最小契約，不呼叫私人 owner API：
 
 - 開放字幕：`{enabled, id, revision, preference_scope: {share_id, video_id}, schema, duration_ms, settings, segments, translation_cues, layout}`。`schema` 來自 `captions.style_schema()`；`settings` 僅含 25 個樣式欄位、`caption_format`、`caption_mode`、`caption_language_override`。
-- `segments` 僅含 `id`／`ordinal`／`start_ms`／`end_ms`／`source_text`／`translated_text`；獨立 `translation_cues` 僅含 `id`／`ordinal`／`start_ms`／`end_ms`／`text`。
+- `segments` 僅含 `id`／`ordinal`／`start_ms`／`end_ms`／`source_text`／`translated_text`；獨立 `translation_cues` 含 `id`／`ordinal`／`start_ms`／`end_ms`／`text`，可另含該頁的 `source_text`。跨段譯文的後續分頁可使用暫時的負數編號，不提供來源對應清單。
 - `layout` 為 `null` 或 `{language_mode?, layouts: [{cue_id, ordinal, source?: {raw_lines}, translated?: {raw_lines}}]}`，僅傳目前字幕修訂的有效核准排版。無關的影片設定、詞庫、聊天室、編輯備註、說話者／逐字時間與來源對應、帳號及排版歷史／保護中繼資料不會公開。
 - 未開放字幕：僅 `{enabled: false}`，既有 `caption_tracks` 為空，字幕端點回應 `403`。既有獲准 VTT 路徑仍可用；首次資料夾清單不含字幕內容，選取且獲准的單片才取得上述契約。所有讀取沿用 owner／選取／來源版本及即時 grant 檢查，回應文字前再次驗權。
 

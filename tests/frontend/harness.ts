@@ -4008,13 +4008,17 @@ autoSplitVideo.segments = [
     source_text: "第三句。", translated_text: "Third." },
 ];
 autoSplitVideo.segment_count = autoSplitVideo.segments.length;
+Object.assign(autoSplitVideo, { caption_timeline: {
+  repaired: false, segments: autoSplitVideo.segments, translation_cues: [],
+} });
 requests.length = 0;
 await context.openVideo(autoSplitVideo.id);
 await flush();
 assert.ok(
   requests.some((url) => url.endsWith("/subtitles/preview")),
-  "opening a video with long cues must check the split preview",
+  "display pagination must not disable the split preview for other long cues",
 );
+Reflect.deleteProperty(autoSplitVideo, "caption_timeline");
 assert.ok(
   requests.some((url) => url.endsWith("/subtitles")),
   `the automatic split must be persisted: ${JSON.stringify(requests)}`,
