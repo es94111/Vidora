@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/es94111/vidora/internal/share"
 )
 
 // TestVideoCaptionsDownloadFormats pins what the subtitle download serves end
@@ -281,6 +283,22 @@ func TestCaptionTimelineContract(t *testing.T) {
 		t.Fatalf("detail=%+v", detail)
 	}
 	files := zipEntries(t, get("/bundle?kind=captions"))
+	if len(files) != 10 {
+		t.Fatalf("expected nine tracks and JSON, got %v", keysOf(files))
+	}
+	all := zipEntries(t, get("/bundle?kind=all"))
+	for _, format := range []string{"vtt", "srt", "ass"} {
+		for language, suffix := range map[string]string{"original": "-original", "translated": "-zh", "bilingual": ""} {
+			if language == "bilingual" && format == "vtt" {
+				suffix = "-bilingual"
+			}
+			name := "captions/transcript" + suffix + "." + format
+			want := string(get("/captions?format=" + format + "&language=" + language))
+			if want == "" || files[name] != want || all[name] != want {
+				t.Errorf("bundle entry differs from standalone export: %s", name)
+			}
+		}
+	}
 	for _, data := range [][]byte{get("/captions?format=json"), []byte(files["captions/transcript.json"])} {
 		var original track
 		if err = json.Unmarshal(data, &original); err != nil || len(original.Segments) != 4 || original.Segments[0].End != 1 {
@@ -304,5 +322,50 @@ func TestBundleOriginalTimestamps(t *testing.T) {
 	body := zipEntries(t, resp.Body.Bytes())["reading/transcript_original.txt"]
 	if strings.Count(body, "[00:") != 2 {
 		t.Fatalf("expected two timestamps, got %s", body)
+	}
+}
+
+func TestPhrasePlaybackAndDownload(t *testing.T) {
+	server, manager := videoTestServer(t)
+	videoID, _ := seedVideo(t, server)
+	owner := adminTestStaff
+	const translation = "大家對這項研究感興趣的原因很明顯，因為現有工具還不夠好"
+	rows := []map[string]any{
+		englishSource(1, 200, 1800, "People are interested in this research"),
+		englishSource(2, 1800, 3600, "for an obvious reason,"),
+		englishSource(3, 3600, 6200, "because current tools are inadequate."),
+	}
+	rows[0]["translated_text"] = translation
+	track := translationCueInputs([]map[string]any{{"start_ms": 200, "end_ms": 6200, "source_segment_ids": []any{"1", "2", "3"}, "text": translation}})
+	if _, err := server.store.ReplaceSegments(context.Background(), videoID, rows, &owner, track); err != nil {
+		t.Fatal(err)
+	}
+	cookie := signedIn(t, manager, owner)
+	path := "/api/videos/" + videoID
+	resp := adminRequest(t, server, http.MethodGet, path, cookie, "", nil)
+	video := decodeJSON(t, resp)["video"].(map[string]any)
+	original := mapsOf(video["translation_cues"].([]any))
+	playback := video["caption_timeline"].(map[string]any)
+	guest, err := server.shareCaptionPayload(context.Background(), &share.Share{VideoID: &videoID, Owner: owner})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(original) != 1 || original[0]["text"] != translation || numberOf(original[0]["end_ms"]) != 6200 {
+		t.Fatalf("original changed: %+v", original)
+	}
+	for _, view := range []map[string]any{playback, guest} {
+		pages := mapsOf(view["translation_cues"].([]any))
+		if len(pages) != 2 || numberOf(pages[0]["end_ms"]) != 3600 || numberOf(pages[1]["start_ms"]) != 3600 ||
+			numberOf(pages[0]["id"]) != numberOf(original[0]["id"]) || numberOf(pages[1]["id"]) >= 0 ||
+			textValue(pages[0]["text"])+textValue(pages[1]["text"]) != translation {
+			t.Fatalf("playback: %+v", pages)
+		}
+	}
+	if mapsOf(guest["translation_cues"].([]any))[0]["source_segment_ids"] != nil {
+		t.Fatal("guest received private mapping")
+	}
+	vtt := adminRequest(t, server, http.MethodGet, path+"/captions?format=vtt&language=translated", cookie, "", nil)
+	if !strings.Contains(vtt.Body.String(), "00:00:03.600 --> 00:00:06.200\n因為現有工具還不夠好") {
+		t.Fatal(vtt.Body)
 	}
 }

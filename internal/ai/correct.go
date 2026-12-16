@@ -157,6 +157,8 @@ func correctionPrompt(request CorrectionRequest, items []orderedObject) string {
 	texts := promptTexts(items)
 	if IsChineseLanguage(request.Language) || autoChinese(request.Language, texts) {
 		steps = append(steps, "若逐字稿語言為中文，使用台灣繁體中文與全形中文標點，按講者的原意修正簡體字、同音誤辨與不自然的用詞。先連讀前後片段再斷句。詞組、姓名或術語跨段時，不在中間加標點，不重複、補寫或移動其他 id 的字。中英夾雜時保留講者說的英文與原有語氣。覆核時保留正確的繁體字和台灣用詞。")
+	} else {
+		steps = append(steps, "先連讀相鄰 id，再依整句語法判斷標點。換氣或時間切點不代表句尾，跨段的姓名、專名、數量與單位不可插入標點。保留否定詞、轉折、條件及數值，不把相鄰 id 的內容搬過來。人名或縮寫沒有足夠證據時沿用原拼法。")
 	}
 	if request.Theme != "" {
 		steps = append(steps, "影片主題（供判斷專有名詞）："+request.Theme+"。")

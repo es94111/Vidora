@@ -845,29 +845,26 @@ func (s *Server) apiVideoBundle(w http.ResponseWriter, r *http.Request, videoID 
 		s.writeError(w, http.StatusInternalServerError, messageBundleReadFailure)
 	}
 	if kind == "all" || kind == "captions" {
-		if err := writeZipEntry(archive, "captions/transcript-original.vtt",
-			captions.ExportTrack(segments, "vtt", "original", cues, settings)); err != nil {
-			fail(err)
-			return
-		}
-		for _, variant := range []struct{ name, language string }{
-			{"zh", "translated"}, {"bilingual", "bilingual"},
-		} {
-			if err := writeZipEntry(archive, "captions/transcript-"+variant.name+".vtt",
-				captions.Export(splitSegments, "vtt", variant.language, splitCues, settings)); err != nil {
-				fail(err)
-				return
+		// Keep legacy bilingual paths for existing bundle consumers.
+		for _, format := range []string{"vtt", "srt", "ass"} {
+			for _, variant := range []struct{ suffix, language string }{
+				{"-original", "original"}, {"-zh", "translated"}, {"-bilingual", "bilingual"},
+			} {
+				suffix := variant.suffix
+				if format != "vtt" && variant.language == "bilingual" {
+					suffix = ""
+				}
+				var body string
+				if variant.language == "original" {
+					body = captions.ExportTrack(segments, format, "original", cues, settings)
+				} else {
+					body = captions.Export(splitSegments, format, variant.language, splitCues, settings)
+				}
+				if err := writeZipEntry(archive, "captions/transcript"+suffix+"."+format, body); err != nil {
+					fail(err)
+					return
+				}
 			}
-		}
-		if err := writeZipEntry(archive, "captions/transcript.srt",
-			captions.Export(splitSegments, "srt", "bilingual", splitCues, settings)); err != nil {
-			fail(err)
-			return
-		}
-		if err := writeZipEntry(archive, "captions/transcript.ass",
-			captions.Export(splitSegments, "ass", "bilingual", splitCues, settings)); err != nil {
-			fail(err)
-			return
 		}
 		// JSON v2 is for re-import. Keep the editable timing and alignment.
 		originalRows, originalCues := captions.SentenceSplit(segments, cues, budget)

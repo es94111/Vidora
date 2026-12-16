@@ -3708,11 +3708,13 @@ paths:
     get:
       operationId: downloadVideoBundle
       summary: 下載匯出包
-      description: 下載影片的匯出包（zip；含字幕與章節等產出）。
+      description: 下載 ZIP。字幕含原文、中文、雙語的 SRT、WebVTT、ASS 及可回匯的 JSON v2。
       tags: [exports]
       x-vidora-auth-level: session
       parameters:
         - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+        - { name: kind, in: query, schema: { type: string, default: all }, description: 去除首尾空白並轉小寫後接受 all（全部）、text（僅文字）或 captions（僅字幕），空值等同 all。 }
+        - { name: layout, in: query, schema: { type: string }, description: 去除首尾空白並轉小寫後接受 active（檢查目前版面）或空值（不指定）。 }
       responses:
         "200":
           description: 匯出包內容
@@ -6053,7 +6055,7 @@ paths:
                       caption_timeline:
                         type: object
                         readOnly: true
-                        description: 僅在舊字幕需修復時提供。播放使用此時間軸，編輯仍使用影片原始字幕。
+                        description: 字幕需修復時間或跨段譯文需分頁時提供。播放用的後續分頁使用暫時的負數編號，編輯仍使用影片原始字幕。
                         required: [segments, translation_cues]
                         properties:
                           segments:

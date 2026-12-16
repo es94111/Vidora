@@ -101,7 +101,11 @@ describe("features/jobs/download — downloadExport 版面語言選單", () => {
       await select.setValue(kind);
       expect(wrapper.get("[data-testid='download-bundle']").attributes("href")).toBe(`/api/videos/${ID_A}/bundle?kind=${kind}`);
     }
-    expect(wrapper.findAll("#exportMenu a")).toHaveLength(1);
+    const captions = wrapper.get("[data-testid='download-caption-zip']");
+    expect(captions.attributes("href")).toBe(`/api/videos/${ID_A}/bundle?kind=captions`);
+    await select.setValue("text");
+    expect(captions.attributes("href")).toBe(`/api/videos/${ID_A}/bundle?kind=captions`);
+    expect(wrapper.findAll("#exportMenu a")).toHaveLength(2);
   });
 
   it("an unknown pick falls back to the exportLanguageDefault semantics", () => {

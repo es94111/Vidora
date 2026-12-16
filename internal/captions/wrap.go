@@ -274,6 +274,60 @@ func wrapJoinTokens(tokens []wrapToken) string {
 	return builder.String()
 }
 
+// Prefer a punctuation break or a complete phrase near the midpoint.
+// Only move a two-line cut if both lines still fit the measured style.
+func chineseLineCut(tokens []wrapToken, mid int, maxWidth float64, maxUnits int) int {
+	best, bestScore := mid, -1
+	for i := 1; i < len(tokens); i++ {
+		punctuation := strings.ContainsAny(tokens[i-1].last, "，：；。！？")
+		distance := max(i-mid, mid-i)
+		if !punctuation && distance > 5 {
+			continue
+		}
+		if !wrapBreakAllowed(tokens[i-1], tokens[i]) || !wrapFits(tokens[:i], maxWidth, maxUnits) || !wrapFits(tokens[i:], maxWidth, maxUnits) {
+			continue
+		}
+		if punctuation {
+			score := 20 + len(tokens) - distance
+			if score > bestScore {
+				best, bestScore = i, score
+			}
+			continue
+		}
+		left, right := wrapJoinTokens(tokens[:i]), wrapJoinTokens(tokens[i:])
+		score := 10 - distance
+		if clauseStart(right) || tokens[i-1].space != "" {
+			score += 3
+		}
+		if strings.HasPrefix(right, "的") || strings.HasSuffix(left, "很") {
+			score -= 5
+		}
+		if splitChineseTerm(left, right) {
+			score -= 12
+		}
+		if score > bestScore {
+			best, bestScore = i, score
+		}
+	}
+	return best
+}
+
+func splitChineseTerm(left, right string) bool {
+	for _, terms := range [][]string{textlayout.DefaultCJKPhrases, {
+		"代理人", "代理程式", "人工智慧", "語言模型", "強化學習", "機器學習", "深度學習", "神經網路",
+		"海馬迴", "演算法", "資料庫", "作業系統", "程式設計", "解決方案", "感興趣", "所有", "工具", "明顯", "暫時",
+	}} {
+		for _, term := range terms {
+			for offset := range term {
+				if offset > 0 && strings.HasSuffix(left, term[:offset]) && strings.HasPrefix(right, term[offset:]) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 // wrapParagraph wraps one author line, or returns it untouched when it fits.
 func wrapParagraph(paragraph string, maxWidth, fontPx, spacingPx float64, maxUnits int, protectTags bool) []string {
 	tokens := tokenizeWrap(textlayout.TrimSpace(paragraph), fontPx, spacingPx, maxWidth, maxUnits, protectTags)
@@ -282,6 +336,12 @@ func wrapParagraph(paragraph string, maxWidth, fontPx, spacingPx float64, maxUni
 	}
 	bounds := append([]int{0}, wrapBalancedCuts(tokens, maxWidth, maxUnits)...)
 	bounds = append(bounds, len(tokens))
+	if textlayout.LooksChinese(paragraph) && !strings.Contains(paragraph, "{") {
+		for i := 1; i+1 < len(bounds); i++ {
+			start, end := bounds[i-1], bounds[i+1]
+			bounds[i] = start + chineseLineCut(tokens[start:end], bounds[i]-start, maxWidth, maxUnits)
+		}
+	}
 	lines := make([]string, 0, len(bounds)-1)
 	for index := 0; index+1 < len(bounds); index++ {
 		lines = append(lines, wrapJoinTokens(tokens[bounds[index]:bounds[index+1]]))

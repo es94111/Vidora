@@ -129,7 +129,7 @@ Connection: close
 | `PUT /api/folders/<id>/order` | 排序清單 | 200 | 400 | 登入 |
 | `GET /api/videos` | 查詢參數（搜尋／排序／資料夾） | `{videos, total}` | — | 登入 |
 | `POST /api/videos` | `{title, folder_id?}` | 201 `{video}`（含 `translated_title` 嘗試） | 400 | 登入 |
-| `GET /api/videos/<id>` | `?segments=` | `{video}`（含 `segments`、`translation_cues`、`exports`，異常舊稿另附唯讀 `caption_timeline`，內含播放專用的 `segments`、`translation_cues`） | 404 | 登入 |
+| `GET /api/videos/<id>` | `?segments=` | `{video}`（含 `segments`、`translation_cues`、`exports`，需修復時間的舊稿或跨段譯文需分頁時另附唯讀 `caption_timeline`，內含播放專用的 `segments`、`translation_cues`） | 404 | 登入 |
 | `PUT /api/videos/<id>` | `{settings?, title?, favorite?, tags?, folder_id?, ...}` | 200 `{video}` | 400、404 | 登入 |
 | `DELETE /api/videos/<id>` | — | 200 | 404 | 登入 |
 | `POST /api/videos/move` | `{video_ids, folder_id}` | 200 `{videos, undo, ...}`（`include_undo=True`） | 404、409 | 登入 |
@@ -211,7 +211,7 @@ Connection: close
 | 方法與路徑 | 請求 | 回應 | 錯誤 | 授權 |
 | --- | --- | --- | --- | --- |
 | `GET /api/videos/<id>/exports/<kind>` | — | 200 檔案（`Content-Disposition`） | 404 | 登入 |
-| `GET /api/videos/<id>/bundle` | — | 200 zip 串流 | 404 | 登入 |
+| `GET /api/videos/<id>/bundle` | 選填 kind（all、text、captions）與 layout（active） | 200 ZIP，含字幕時提供三種語言模式的 VTT、SRT、ASS 與 JSON v2 | 400、404、409 | 登入 |
 | `GET /api/videos/<id>/captions` | — | 200 VTT | 404 | 登入 |
 | `POST /api/videos/<id>/embed-captions` | 查詢參數 | 200／202 工作 | 400、404 | 登入 |
 | `GET /api/videos/<id>/storyboards`、`/media/<id>/storyboards/<hash>.jpg` | — | 200 圖片 | 404 | 登入 |

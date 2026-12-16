@@ -302,3 +302,19 @@ func TestChineseWholePhraseTranslation(t *testing.T) {
 		}
 	}
 }
+
+func TestLongEnglishClauseKeepsQuantity(t *testing.T) {
+	rows := []map[string]any{
+		englishSource(1, 0, 3000, "We saw a change,"),
+		englishSource(2, 3000, 5900, "but the project still took five"),
+		englishSource(3, 5900, 8200, "years to complete."),
+	}
+	units := subtitleTranslationUnits(rows, "en", nil)
+	if len(units) != 2 || len(units[0].sources) != 1 || units[1].input["source_text"] != "but the project still took five years to complete." {
+		t.Fatalf("quantity split across translation units: %+v", units)
+	}
+	rows[2]["speaker"] = "other"
+	if units = subtitleTranslationUnits(rows, "en", nil); len(units) != 2 || len(units[0].sources) != 2 {
+		t.Fatal("unexpected shift across speaker")
+	}
+}

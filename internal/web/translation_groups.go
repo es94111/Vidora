@@ -118,6 +118,15 @@ func subtitleTranslationUnits(segments []map[string]any, language string, missin
 				last = next
 				end++
 			}
+			if !chinese && end < len(segments) && len(parts) > 1 {
+				next := segments[end]
+				if target == (missing == nil || missing[numberOf(next["id"])]) &&
+					englishTranslationSource(language, strings.TrimSpace(textValue(next["source_text"]))) &&
+					canJoinTranslationSource(last, next, numberOf(last["start_ms"]), parts[len(parts)-1], false) {
+					end = first + englishClauseEnd(segments[first:end], numberOf(next["end_ms"]))
+					parts, last = parts[:end-first], segments[end-1]
+				}
+			}
 			input = map[string]any{
 				"id":                     segment["id"],
 				"source_text":            captions.JoinSourceWords(parts),
@@ -146,6 +155,21 @@ func subtitleTranslationUnits(segments []map[string]any, language string, missin
 		requested = append(requested, unit)
 	}
 	return requested
+}
+
+// If the time limit would cut an English clause, save it for the next
+// translation unit. Only backtrack when the clause and next row fit together.
+func englishClauseEnd(rows []map[string]any, nextEnd int64) int {
+	start := numberOf(rows[0]["start_ms"])
+	for n := len(rows) - 1; n > 0; n-- {
+		text := strings.TrimSpace(textValue(rows[n-1]["source_text"]))
+		if (strings.HasSuffix(text, ",") || strings.HasSuffix(text, ":")) &&
+			numberOf(rows[n-1]["end_ms"])-start >= 1500 &&
+			nextEnd-numberOf(rows[n]["start_ms"]) <= segmentation.DefaultMaxSeconds*1000 {
+			return n
+		}
+	}
+	return len(rows)
 }
 
 func canJoinTranslationSource(last, next map[string]any, firstStart int64, lastText string, chinese bool) bool {

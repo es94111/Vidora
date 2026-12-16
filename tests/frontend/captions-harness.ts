@@ -888,6 +888,11 @@ await check("the default budget pages one even line at a time", () => {
   const pages = plain(view.engine.pages(phrase, view.translation));
   assert.equal(pages.join(""), phrase);
   assert.ok(pages.some((page) => page.includes("使用")), pages.join("|"));
+  const clauses = "這個方法很簡單，但是仍需要時間才能完成";
+  assert.deepEqual(plain(view.engine.pages(clauses, view.translation)), ["這個方法很簡單，", "但是仍需要時間才能完成"]);
+  assert.deepEqual(plain(view.engine.pages("請注意；接下來我們會逐一檢查每個詳細步驟", view.translation)), ["請注意；", "接下來我們會逐一檢查每個詳細步驟"]);
+  assert.deepEqual(plain(view.engine.pages("先了解今天的目標，接著討論每個步驟的注意事項，最後一起檢查所有的結果", view.translation)),
+    ["先了解今天的目標，", "接著討論每個步驟的注意事項，", "最後一起檢查所有的結果"]);
   // 42 English characters per line, broken between words.
   const sourcePages = plain(view.engine.pages(english, view.source));
   assert.equal(sourcePages.join(" "), english);

@@ -271,3 +271,14 @@ CAPTIONS_HARNESS_OK 24
 2. 刪除或改名測試 → 同一 PR 內更新本表；不得留下指向不存在檔案的列。
 3. 契約變更（`contract.md`）→ 同步更新本表與受影響測試（附錄 D.2 第 5 條）。
 4. 「缺口」列只能由對應 PR 關閉，關閉時把實際測試名稱寫進「Go 對應測試」欄。
+
+## 雙語字幕與一次下載
+
+[驗收步驟](../../specs/011-caption-zip/tasks.md)涵蓋下列測試。
+
+| 範圍 | 對應測試 |
+| --- | --- |
+| 逐字時間與中英文轉錄、校正、覆核及翻譯提示 | TestTaiwanSpeechPrompt、TestSpeechTimingAndEnglishReview、TestTaiwanTranslationRequests |
+| 英文長句與中文子句時間、ASS 換行 | TestLongEnglishClauseKeepsQuantity、TestGroupedChinesePhrases、TestChineseLineCut、TestPhrasePlaybackAndDownload |
+| ZIP 與單檔內容、播放器換行、工作區下載 | TestCaptionTimelineContract、tests/frontend/captions-harness.ts、tests/vue/jobs/export-language.test.ts |
+| 背景檢查完成後的快取清理 | TestEvictionRetriesExpiredInconclusiveProbe、TestEvictionProbesUnknownMirrorBeforeEvicting |
