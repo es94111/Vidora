@@ -108,11 +108,10 @@ func TestSweepPendingDeletionsRetriesUntilGone(t *testing.T) {
 	if !owed || stuck.Attempts != 1 || stuck.LastError == "" {
 		t.Fatalf("b.mp4 row = %#v owed=%v, want one recorded failed attempt", stuck, owed)
 	}
-	// No Drive account is connected on this server: the row waits without
-	// burning attempts.
+	// Retired Drive jobs remain untouched while storage jobs continue.
 	drive, owed := byKey["gdrive/drive-file-1"]
 	if !owed || drive.Attempts != 0 {
-		t.Fatalf("drive row = %#v owed=%v, want untouched while disconnected", drive, owed)
+		t.Fatalf("drive row = %#v owed=%v, want untouched after removing Drive backups", drive, owed)
 	}
 
 	// The bucket recovers: the next sweep finishes the job.
@@ -146,11 +145,10 @@ func TestDiscardMediaFailureLandsInOutbox(t *testing.T) {
 	}
 }
 
-// TestSweepPendingDeletionsDoesNotStarveBehindUnavailableBackend seeds a
-// full batch of Drive deletions that cannot run (no account connected)
-// ahead of one storage deletion: the stuck rows must rotate behind it
-// instead of blocking it forever.
-func TestSweepPendingDeletionsDoesNotStarveBehindUnavailableBackend(t *testing.T) {
+// TestSweepPendingDeletionsIgnoresRetiredDriveBacklog seeds a
+// full batch of retired Drive deletions ahead of one storage deletion.
+// The storage deletion proceeds on the first sweep.
+func TestSweepPendingDeletionsIgnoresRetiredDriveBacklog(t *testing.T) {
 	ctx := context.Background()
 	server, records, storage := pendingDeletionServer(t)
 	for i := 0; i < pendingDeletionBatch; i++ {
@@ -168,7 +166,6 @@ func TestSweepPendingDeletionsDoesNotStarveBehindUnavailableBackend(t *testing.T
 	}
 
 	server.SweepPendingDeletions(ctx)
-	server.SweepPendingDeletions(ctx)
 	if storage.objects["a.mp4"] {
 		t.Fatal("storage deletion starved behind unavailable Drive rows")
 	}
@@ -182,7 +179,7 @@ func TestSweepPendingDeletionsDoesNotStarveBehindUnavailableBackend(t *testing.T
 	}
 	for _, item := range pending {
 		if item.Attempts != 0 {
-			t.Fatalf("stuck row %s burned %d attempts while disconnected",
+			t.Fatalf("historical row %s recorded %d attempts",
 				item.ObjectKey, item.Attempts)
 		}
 	}

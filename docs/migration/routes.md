@@ -18,7 +18,8 @@
 
 > 現行契約差異（v1.123.0）：內建 Docker 更新與 Cloudflare Tunnel 已移除。
 > `/api/admin` 和 `/api/v1/admin` 下的 `updates`、`updates/check`、`updates/install`、
-> `tunnel` 已退役。下方生成內容保留為 Python 遷移時點的紀錄。
+> `tunnel`、`backups`、`restic`、`gdrive` 及各自的子路徑已退役。MEGA S4 保留儲存操作，
+> 退役的 `megas4/backup` 只用於上傳網站備份。下方生成內容保留為 Python 遷移時點的紀錄。
 
 ## 1. 為什麼需要這份文件
 

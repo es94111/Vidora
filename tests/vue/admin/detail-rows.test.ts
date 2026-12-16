@@ -1,12 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { activityFields, alertFields, auditFields, errorFields, jobFields, usageFields } from "@/features/admin/detail";
-import { activityRow, alertRow, backupRow, jobRow, keyRow, userRow } from "@/features/admin/rows";
+import { activityRow, alertRow, jobRow, keyRow, userRow } from "@/features/admin/rows";
 import type { AdminClock } from "@/features/admin/format";
 import type {
   AdminActivityRow,
   AdminAlertRow,
   AdminAuditRow,
-  AdminBackupRow,
   AdminErrorRow,
   AdminJobRow,
   AdminKeyRow,
@@ -180,20 +179,6 @@ describe("row action visibility (M01/M02/M03/M08)", () => {
     expect(JSON.stringify(alertRow(alert, { clock, capabilities: ["alerts.read"] }, { show: noop, acknowledge: noop }))).not.toContain(">確認<");
     const acked = alertRow({ ...alert, acknowledgedAt: "2026-01-01T00:00:00Z" }, { clock, capabilities: ["alerts.ack"] }, { show: noop, acknowledge: noop });
     expect(JSON.stringify(acked)).not.toContain("acknowledge");
-  });
-
-  it("backup rows disable every action while a backup runs (M10)", () => {
-    const backup: AdminBackupRow = { id: "b1", createdAt: 1700000000, status: "complete", sizeBytes: 1024, sha256: "abc", error: null, finishedAt: 1700000010, storageMode: null };
-    const running = backupRow(backup, { clock, capabilities: ["backups.write", "backups.read"], backupRunning: true }, { validate: noop, restore: noop, remove: noop });
-    const actions = running.cells.find((cell) => cell.kind === "actions");
-    expect(actions?.kind).toBe("actions");
-    if (actions?.kind === "actions") {
-      expect(actions.actions.length).toBeGreaterThan(0);
-      expect(actions.actions.every((action) => action.disabled)).toBe(true);
-    }
-    const idle = backupRow(backup, { clock, capabilities: ["backups.write", "backups.read"], backupRunning: false }, { validate: noop, restore: noop, remove: noop });
-    expect(JSON.stringify(idle)).toContain("還原");
-    expect(JSON.stringify(idle)).toContain("/api/admin/backups/b1/download");
   });
 
   it("activity rows offer 使用者紀錄 only for account viewers and 撤銷 warnings stay copy-only", () => {

@@ -26,7 +26,6 @@ func TestStartupGatesPerDeployRole(t *testing.T) {
 	for _, testCase := range cases {
 		gates := gatesFor(testCase.role)
 		for name, got := range map[string]bool{
-			"recoverPending": gates.recoverPending,
 			"migrateSchema":  gates.migrateSchema,
 			"syncUsers":      gates.syncUsers,
 			"cleanupOrphans": gates.cleanupOrphans,
@@ -46,7 +45,7 @@ func TestPostgresStartupMigrationsUseActiveRole(t *testing.T) {
 		DataDir: t.TempDir(), DatabaseDriver: config.DatabasePostgres,
 		DatabaseURL: testpg.URL(t), DeployRole: config.DeployCandidate,
 	}
-	if handle, _, _, err := openDatabase(ctx, conf, newLogger()); err == nil {
+	if handle, _, err := openDatabase(ctx, conf, newLogger()); err == nil {
 		handle.Close()
 		t.Fatal("candidate initialized an empty PostgreSQL database")
 	}
@@ -60,7 +59,7 @@ func TestPostgresStartupMigrationsUseActiveRole(t *testing.T) {
 		t.Fatalf("candidate left schema v%d: %v", current, err)
 	}
 	conf.DeployRole = config.DeployActive
-	handle, _, _, err := openDatabase(ctx, conf, newLogger())
+	handle, _, err := openDatabase(ctx, conf, newLogger())
 	if err != nil {
 		t.Fatal(err)
 	}

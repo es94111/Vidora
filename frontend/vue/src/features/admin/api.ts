@@ -23,13 +23,10 @@ import {
   decodeAlertSettings,
   decodeApiRateLimitsData,
   decodeAuditRow,
-  decodeBackupRow,
-  decodeBackupSettings,
   decodeBudgetsData,
   decodeCostsData,
   decodeErrorRow,
   decodeFeedbackRow,
-  decodeGDriveStatus,
   decodeMegaS4Status,
   decodeHealthData,
   decodeJobLogRow,
@@ -59,13 +56,10 @@ import {
   type AdminAlertSettings,
   type AdminApiRateLimitsData,
   type AdminAuditRow,
-  type AdminBackupRow,
-  type AdminBackupSettings,
   type AdminBudgetsData,
   type AdminCostsData,
   type AdminErrorRow,
   type AdminFeedbackRow,
-  type AdminGDriveStatus,
   type AdminHealthData,
   type AdminMegaS4Status,
   type AdminJobLogRow,
@@ -92,7 +86,6 @@ import {
   type AdminWebSearchData,
 } from "./types";
 import type { AdminSectionId } from "./sections";
-import { decodeResticStatus, type ResticSchedule, type ResticStatus } from "./restic";
 
 /** Legacy usage-event sentinel for "no video" groups (admin.ts:2028). */
 export const USAGE_NO_VIDEO = "__none__";
@@ -219,39 +212,14 @@ export interface AdminApi {
   getAlertSettings(signal?: AbortSignal): Promise<AdminAlertSettings>;
   saveAlertSettings(body: Record<string, unknown>): Promise<AdminActionResult>;
 
-  /** GET/PUT /api/admin/backups/settings (admin-operations.ts:785/804). */
-  getBackupSettings(signal?: AbortSignal): Promise<AdminBackupSettings>;
-  saveBackupSettings(body: { enabled: boolean; daily_utc: string; retain_count: number; max_archive_bytes: number }): Promise<AdminActionResult>;
-  /** POST /api/admin/backups (admin-operations.ts:983). */
-  createBackup(): Promise<AdminActionResult>;
-  /** POST /api/admin/backups/upload (admin-operations.ts:838-845). */
-  uploadBackup(file: Blob, signal?: AbortSignal): Promise<AdminActionResult>;
-  /** POST /api/admin/backups/{id}/validate (admin-operations.ts:355). */
-  validateBackup(backupId: string): Promise<AdminActionResult>;
-  /** POST /api/admin/backups/{id}/restore (admin-operations.ts:897-901, X29: never resent). */
-  restoreBackup(backupId: string): Promise<AdminActionResult>;
-  /** DELETE /api/admin/backups/{id} (admin-operations.ts:370). */
-  deleteBackup(backupId: string): Promise<AdminActionResult>;
-
-  /** POST /api/admin/gdrive/connect (admin.ts:3166). */
-  connectGDrive(): Promise<AdminActionResult>;
-  /** POST /api/admin/gdrive/sync (admin.ts:3137). */
-  syncGDrive(): Promise<AdminActionResult>;
-  /** POST /api/admin/gdrive/disconnect (admin.ts:3155). */
-  disconnectGDrive(): Promise<AdminActionResult>;
-
   /** GET /api/admin/megas4 — 只讀狀態（搬移進度輪詢用，不經 section 載入路徑）。 */
   getMegaS4(signal?: AbortSignal): Promise<AdminMegaS4Status>;
   /** PUT /api/admin/megas4 — secret_key 留空表示不變更。 */
   saveMegaS4(body: Record<string, unknown>): Promise<AdminActionResult>;
   /** POST /api/admin/megas4/test — 以表單候選值測試連線。 */
   testMegaS4(body: Record<string, unknown>): Promise<AdminActionResult>;
-  /** POST /api/admin/megas4/backup — 上傳最新一份本機備份。 */
-  backupMegaS4(): Promise<AdminActionResult>;
   /** POST /api/admin/megas4/migrate — 啟動既有本機影片搬移到 bucket 的背景作業。 */
   migrateMegaS4(): Promise<AdminActionResult>;
-  saveResticSchedule(body: ResticSchedule): Promise<AdminActionResult>;
-  runResticBackup(): Promise<AdminActionResult>;
   /** POST/PUT/DELETE /api/admin/pricing[/{id}] (admin-operations.ts:939/398). */
   savePricing(price: AdminPricingRow | null, body: Record<string, unknown>): Promise<AdminActionResult>;
   deletePricing(priceId: string): Promise<AdminActionResult>;
@@ -286,8 +254,6 @@ export type AdminSectionResult =
   | { kind: "audit"; data: AdminListPayload<AdminAuditRow> }
   | { kind: "jobs"; data: AdminListPayload<AdminJobRow> }
   | { kind: "alerts"; data: AdminListPayload<AdminAlertRow> }
-  | { kind: "backups"; data: AdminListPayload<AdminBackupRow> }
-  | { kind: "restic"; data: ResticStatus }
   | { kind: "pricing"; data: AdminListPayload<AdminPricingRow> }
   | { kind: "costs"; data: AdminCostsData }
   | { kind: "quality"; data: AdminQualityData }
@@ -298,7 +264,6 @@ export type AdminSectionResult =
   | { kind: "api-rate-limits"; data: AdminApiRateLimitsData }
   | { kind: "web-search"; data: AdminWebSearchData }
   | { kind: "reading-tts"; data: AdminReadingTTSData }
-  | { kind: "google-drive"; data: AdminGDriveStatus }
   | { kind: "mega-s4"; data: AdminMegaS4Status }
   | { kind: "roles"; data: null }
   | { kind: "ask-prompts"; data: PromptOverview };
@@ -372,10 +337,6 @@ export function createAdminApi(options: AdminApiOptions): AdminApi {
         return { kind: "jobs", data: await readList("/api/admin/jobs" + listQueryString(query), decodeJobRow, signal) };
       case "alerts":
         return { kind: "alerts", data: await readList("/api/admin/alerts" + listQueryString(query), decodeAlertRow, signal) };
-      case "backups":
-        return { kind: "backups", data: await readList("/api/admin/backups" + listQueryString(query), decodeBackupRow, signal) };
-      case "restic":
-        return { kind: "restic", data: await read("/api/admin/restic", decodeResticStatus, signal) };
       case "pricing":
         return { kind: "pricing", data: await readList("/api/admin/pricing" + listQueryString(query), decodePricingRow, signal) };
       case "costs":
@@ -396,9 +357,6 @@ export function createAdminApi(options: AdminApiOptions): AdminApi {
         return { kind: "web-search", data: await read("/api/admin/web-search", decodeWebSearchData, signal) };
       case "reading-tts":
         return { kind: "reading-tts", data: await read("/api/admin/reading-tts", decodeReadingTTSData, signal) };
-      case "google-drive":
-        // Section id is google-drive but the backend route is gdrive (admin.ts:1331-1335).
-        return { kind: "google-drive", data: await read("/api/admin/gdrive", decodeGDriveStatus, signal) };
       case "mega-s4":
         return { kind: "mega-s4", data: await read("/api/admin/megas4", decodeMegaS4Status, signal) };
     }
@@ -504,34 +462,9 @@ export function createAdminApi(options: AdminApiOptions): AdminApi {
     getAlertSettings: (signal) => read("/api/admin/alerts/settings", decodeAlertSettings, signal),
     saveAlertSettings: (body) => mutate("/api/admin/alerts/settings", "PUT", body),
 
-    getBackupSettings: (signal) => read("/api/admin/backups/settings", decodeBackupSettings, signal),
-    saveBackupSettings: (body) => mutate("/api/admin/backups/settings", "PUT", body),
-    createBackup: () => mutate("/api/admin/backups", "POST", {}),
-    uploadBackup: (file, signal) =>
-      client.mutate("/api/admin/backups/upload", {
-        method: "POST",
-        rawBody: file,
-        contentType: "application/octet-stream",
-        signal,
-      }, action),
-    validateBackup: (backupId) => mutate(`/api/admin/backups/${encodeURIComponent(backupId)}/validate`, "POST"),
-    restoreBackup: (backupId) =>
-      mutate(`/api/admin/backups/${encodeURIComponent(backupId)}/restore`, "POST", {
-        confirm: "RESTORE",
-        acknowledge_separate_secrets: true,
-      }),
-    deleteBackup: (backupId) => mutate(`/api/admin/backups/${encodeURIComponent(backupId)}`, "DELETE"),
-    saveResticSchedule: (body) => mutate("/api/admin/restic/schedule", "PUT", body),
-    runResticBackup: () => mutate("/api/admin/restic/run", "POST", {}),
-
-    connectGDrive: () => mutate("/api/admin/gdrive/connect", "POST", {}),
-    syncGDrive: () => mutate("/api/admin/gdrive/sync", "POST"),
-    disconnectGDrive: () => mutate("/api/admin/gdrive/disconnect", "POST"),
-
     getMegaS4: (signal) => read("/api/admin/megas4", decodeMegaS4Status, signal),
     saveMegaS4: (body) => mutate("/api/admin/megas4", "PUT", body),
     testMegaS4: (body) => mutate("/api/admin/megas4/test", "POST", body),
-    backupMegaS4: () => mutate("/api/admin/megas4/backup", "POST", {}),
     migrateMegaS4: () => mutate("/api/admin/megas4/migrate", "POST", {}),
 
     savePricing: (price, body) =>

@@ -34,7 +34,7 @@ vidora-db-migrate verify --source /staging/vidora.sqlite3
 
 ## 備份及還原
 
-使用 Supabase 與 MEGA S4 私有媒體貯體的部署，可依 [Restic 與 MEGA S4 備份手冊](restic.md) 建立獨立備份工作，在 Vidora 提供播放的同時備份資料庫和媒體。
+使用託管 PostgreSQL 或 S3 相容媒體貯體的部署，請透過代管平台分別備份 PostgreSQL 與媒體，並以同一批次的資料驗證還原。
 
 在 Coolify 的 PostgreSQL 資源 **Backups** 選取 Vidora 資料庫，設定每日 `pg_dump` 和保留份數。需要完整備份時，先停止 Vidora 及背景工作寫入。到 Coolify 的 PostgreSQL 資源 **Backups** 選擇 **Back up now**，同時到 Vidora 應用資源 **Backups → Storage backups** 選取 `/data` 並執行備份。在兩筆執行都回報成功後再恢復寫入，並記錄執行 ID、檔案 SHA-256、Vidora 映像和必要機密的儲存位置。配對還原時，使用相符版本的 `pg_restore --exit-on-error --single-transaction` 還原至隔離的空資料庫，並將資料卷壓縮檔解到獨立目錄。以同組備份的檔案 SHA-256、影片清單及資料庫路徑核對還原結果，再裝載資料卷。舊 `.vdb` 以原金鑰還原至隔離的 SQLite，再用匯入工具搬遷。
 

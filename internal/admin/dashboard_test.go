@@ -222,13 +222,12 @@ func TestMaintenanceTickIsolatesFailures(t *testing.T) {
 		Retention:  named("retention", nil),
 		Activity:   named("activity", errors.New("nope")),
 		Alerts:     named("alerts", nil),
-		Backups:    named("backups", errors.New("nope")),
 		RateLimits: named("rate_limits", nil),
 	})
-	if strings.Join(order, ",") != "retention,activity,alerts,rate_limits,backups" {
+	if strings.Join(order, ",") != "retention,activity,alerts,rate_limits" {
 		t.Fatalf("order = %v", order)
 	}
-	if strings.Join(failed, ",") != "activity,backups" {
+	if strings.Join(failed, ",") != "activity" {
 		t.Fatalf("failed = %v", failed)
 	}
 }

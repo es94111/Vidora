@@ -19,7 +19,6 @@ import (
 	"github.com/es94111/vidora/internal/alerts"
 	"github.com/es94111/vidora/internal/auth"
 	"github.com/es94111/vidora/internal/costs"
-	"github.com/es94111/vidora/internal/db"
 
 	"github.com/es94111/vidora/internal/share"
 	"github.com/es94111/vidora/internal/store"
@@ -35,12 +34,10 @@ const (
 	adminBodyMessage    = "後台要求格式不正確。"
 	adminJSONMessage    = "後台修改操作只接受 application/json。"
 
-	adminActivityMessage      = "只有完整管理員可以檢視使用者活動紀錄。"
-	adminUploadMessage        = "上傳備份檔必須是二進位檔案 (application/octet-stream)。"
-	adminCoolifyBackupMessage = "PostgreSQL 請在 Coolify 專案的 Backups 管理資料庫與影片資料卷備份。舊 .vdb 可還原到獨立的 SQLite 環境。"
-	adminAudioMessage         = "音訊樣本必須以 application/octet-stream 上傳。"
-	adminNotReadyMessage      = "管理資料庫尚未就緒。"
-	adminReadingTTSSuffix     = "reading-tts"
+	adminActivityMessage  = "只有完整管理員可以檢視使用者活動紀錄。"
+	adminAudioMessage     = "音訊樣本必須以 application/octet-stream 上傳。"
+	adminNotReadyMessage  = "管理資料庫尚未就緒。"
+	adminReadingTTSSuffix = "reading-tts"
 
 	// activityPageSize is the page ceiling for the record views; the CSV
 	// exports raise it to 10000 themselves.
@@ -48,26 +45,21 @@ const (
 )
 
 var (
-	adminUserPattern           = regexp.MustCompile(`^users/([^/]+)$`)
-	adminUserSessionsPattern   = regexp.MustCompile(`^users/([^/]+)/revoke-sessions$`)
-	adminServicePattern        = regexp.MustCompile(`^services/([^/]+)$`)
-	adminServiceTestPattern    = regexp.MustCompile(`^services/([^/]+)/test$`)
-	adminKeyPattern            = regexp.MustCompile(`^keys/([^/]+)$`)
-	adminErrorPattern          = regexp.MustCompile(`^errors/([^/]+)$`)
-	adminJobLogsPattern        = regexp.MustCompile(`^jobs/([^/]+)/logs$`)
-	adminExportPattern         = regexp.MustCompile(`^export/(usage|errors|audit|activity)$`)
-	adminWatchEventsPattern    = regexp.MustCompile(`^activity/watch/([^/]+)/events$`)
-	adminUserSharesPattern     = regexp.MustCompile(`^users/([^/]+)/shares$`)
-	adminShareRevokePattern    = regexp.MustCompile(`^users/([^/]+)/shares/([^/]+)/revoke$`)
-	adminTranscriptionUpload   = regexp.MustCompile(`^services/[^/]+/test-transcription$`)
-	adminBackupItemPattern     = regexp.MustCompile(`^backups/([^/]+)$`)
-	adminBackupActionPattern   = regexp.MustCompile(`^backups/([^/]+)/(restore|validate)$`)
-	adminBackupDownloadPattern = regexp.MustCompile(`^backups/([^/]+)/download$`)
-	adminBackupSecretsPattern  = regexp.MustCompile(`^backups/secrets-manifest$`)
-	adminBackupCheckPattern    = regexp.MustCompile(`^backups/secrets-manifest/check$`)
-	adminJobActionPattern      = regexp.MustCompile(`^jobs/([^/]+)/(retry|cancel)$`)
-	adminAlertPattern          = regexp.MustCompile(`^alerts/([^/]+)$`)
-	adminPricePattern          = regexp.MustCompile(`^pricing/([^/]+)$`)
+	adminUserPattern         = regexp.MustCompile(`^users/([^/]+)$`)
+	adminUserSessionsPattern = regexp.MustCompile(`^users/([^/]+)/revoke-sessions$`)
+	adminServicePattern      = regexp.MustCompile(`^services/([^/]+)$`)
+	adminServiceTestPattern  = regexp.MustCompile(`^services/([^/]+)/test$`)
+	adminKeyPattern          = regexp.MustCompile(`^keys/([^/]+)$`)
+	adminErrorPattern        = regexp.MustCompile(`^errors/([^/]+)$`)
+	adminJobLogsPattern      = regexp.MustCompile(`^jobs/([^/]+)/logs$`)
+	adminExportPattern       = regexp.MustCompile(`^export/(usage|errors|audit|activity)$`)
+	adminWatchEventsPattern  = regexp.MustCompile(`^activity/watch/([^/]+)/events$`)
+	adminUserSharesPattern   = regexp.MustCompile(`^users/([^/]+)/shares$`)
+	adminShareRevokePattern  = regexp.MustCompile(`^users/([^/]+)/shares/([^/]+)/revoke$`)
+	adminTranscriptionUpload = regexp.MustCompile(`^services/[^/]+/test-transcription$`)
+	adminJobActionPattern    = regexp.MustCompile(`^jobs/([^/]+)/(retry|cancel)$`)
+	adminAlertPattern        = regexp.MustCompile(`^alerts/([^/]+)$`)
+	adminPricePattern        = regexp.MustCompile(`^pricing/([^/]+)$`)
 )
 
 // adminAPI is the adapter between net/http and the admin service. Every route
@@ -131,6 +123,10 @@ func (s *Server) adminAPI(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, http.StatusForbidden, adminDeniedMessage)
 		return
 	}
+	if capability == "" {
+		s.writeError(w, http.StatusNotFound, adminPathMessage)
+		return
+	}
 	if r.Method != http.MethodGet {
 		if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" && site != "none" {
 			s.writeError(w, http.StatusForbidden, MessageCrossOrigin)
@@ -138,12 +134,6 @@ func (s *Server) adminAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		contentType := strings.ToLower(strings.TrimSpace(strings.SplitN(r.Header.Get("Content-Type"), ";", 2)[0]))
 		switch {
-		case suffix == "backups/upload":
-			if contentType != "application/octet-stream" && contentType != "application/x-tar" &&
-				contentType != "application/vnd.vidora.backup" {
-				s.writeError(w, http.StatusUnsupportedMediaType, adminUploadMessage)
-				return
-			}
 		case adminTranscriptionUpload.MatchString(suffix):
 			if contentType != "application/octet-stream" {
 				s.writeError(w, http.StatusUnsupportedMediaType, adminAudioMessage)
@@ -154,20 +144,6 @@ func (s *Server) adminAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if capability == "" {
-		s.writeError(w, http.StatusNotFound, adminPathMessage)
-		return
-	}
-
-	if s.db != nil && db.IsPostgres(s.db) {
-		backup := suffix == "backups" || strings.HasPrefix(suffix, "backups/")
-		drive := suffix == "gdrive" || strings.HasPrefix(suffix, "gdrive/")
-		if (backup || drive) && !(r.Method == http.MethodGet && suffix == "backups") {
-			s.writeError(w, http.StatusConflict, adminCoolifyBackupMessage)
-			return
-		}
-	}
-
 	query := map[string]string{}
 	for name, values := range r.URL.Query() {
 		if len(values) > 0 {
@@ -179,22 +155,10 @@ func (s *Server) adminAPI(w http.ResponseWriter, r *http.Request) {
 	var result any
 	var err error
 	switch {
-	case r.Method == http.MethodGet && suffix == "restic",
-		r.Method == http.MethodPut && suffix == "restic/schedule",
-		r.Method == http.MethodPost && suffix == "restic/run":
-		w.Header().Set("Cache-Control", "no-store")
-		status, result, err = s.adminRestic(w, r, actor)
-	case suffix == "gdrive/callback" && r.Method == http.MethodGet:
-		s.adminGDriveCallback(w, r)
-		return
-	case suffix == "gdrive" || strings.HasPrefix(suffix, "gdrive/"):
-		status, result, err = s.adminGDrive(r, r.Method, suffix)
 	case suffix == "megas4" || strings.HasPrefix(suffix, "megas4/"):
 		status, result, err = s.adminMegaS4(r, r.Method, suffix)
 	case r.Method == http.MethodGet:
 		status, result, err = s.dispatchAdmin(r, r.Method, suffix, query, nil, actor)
-	case r.Method == http.MethodPost && suffix == "backups/upload":
-		status, result, err = s.adminUploadBackup(r, actor)
 	case r.Method == http.MethodPost && adminTranscriptionUpload.MatchString(suffix):
 		service, _ := strings.CutPrefix(suffix, "services/")
 		service = strings.TrimSuffix(service, "/test-transcription")
@@ -240,14 +204,6 @@ func (s *Server) adminAPI(w http.ResponseWriter, r *http.Request) {
 		writeAdminCSV(w, export)
 		return
 	}
-	if file, ok := result.(adminFile); ok {
-		writeAdminFile(w, file)
-		return
-	}
-	if manifest, ok := result.(adminManifest); ok {
-		writeAdminManifest(w, manifest)
-		return
-	}
 	writeJSON(w, status, result)
 }
 
@@ -263,11 +219,6 @@ type adminCSV struct {
 // 64 KiB every other mutation uses.
 func adminPayloadLimit(suffix string) int {
 	if suffix == "model-limits" {
-		return adminLimitsDocLimit
-	}
-	// A secrets-manifest check uploads a whole manifest document; the same
-	// roomy ceiling as the limits document applies.
-	if adminBackupCheckPattern.MatchString(suffix) {
 		return adminLimitsDocLimit
 	}
 	return adminJSONLimit
@@ -428,29 +379,6 @@ func (s *Server) adminGet(r *http.Request, suffix string, query map[string]strin
 	case adminReadingTTSSuffix:
 		result, err := s.readingSpeech.Settings(ctx)
 		return http.StatusOK, result, err
-	case "backups/settings":
-		if s.backups == nil {
-			return 0, nil, admin.New(http.StatusServiceUnavailable, adminNotReadyMessage)
-		}
-		result, err := s.backups.Settings(ctx)
-		return http.StatusOK, result, err
-	case "backups":
-		if s.backups == nil {
-			return 0, nil, admin.New(http.StatusServiceUnavailable, adminNotReadyMessage)
-		}
-		result, err := s.backups.ListBackups(ctx, anyQuery(query))
-		if err != nil {
-			return 0, nil, err
-		}
-		record, err := recordMap(result)
-		if err != nil {
-			return 0, nil, err
-		}
-		if s.db != nil && db.IsPostgres(s.db) {
-			record["managed_by"] = "coolify"
-			record["running"] = false
-		}
-		return http.StatusOK, access.RedactRecords(record, suffix, actor), nil
 	case "users":
 		result, err := service.ListUsers(ctx, query)
 		if err != nil {
@@ -494,10 +422,6 @@ func (s *Server) adminGet(r *http.Request, suffix string, query map[string]strin
 			return 0, nil, err
 		}
 		return http.StatusOK, map[string]any{"shares": result}, nil
-	}
-	if match := adminBackupDownloadPattern.FindStringSubmatch(suffix); match != nil {
-		result, err := s.adminDownloadBackup(r, actor, match[1])
-		return http.StatusOK, result, err
 	}
 	if match := adminJobLogsPattern.FindStringSubmatch(suffix); match != nil {
 		result, err := service.JobLogs(ctx, match[1], query)
@@ -682,25 +606,6 @@ func (s *Server) adminWrite(ctx context.Context, method, suffix string,
 	case method == http.MethodPut && suffix == adminReadingTTSSuffix:
 		result, err := s.readingSpeech.SaveSettings(ctx, actor, payload)
 		return http.StatusOK, result, err
-	case method == http.MethodPut && suffix == "backups/settings":
-		if s.backups == nil {
-			return 0, nil, admin.New(http.StatusServiceUnavailable, adminNotReadyMessage)
-		}
-		result, err := s.backups.SaveSettings(ctx, actor, payload)
-		return http.StatusOK, result, err
-	case method == http.MethodPost && suffix == "backups":
-		if s.backups == nil {
-			return 0, nil, admin.New(http.StatusServiceUnavailable, adminNotReadyMessage)
-		}
-		result, err := s.backups.StartBackup(ctx, actor)
-		if err != nil {
-			return 0, nil, err
-		}
-		return http.StatusAccepted, map[string]any{"backup": result}, nil
-	case method == http.MethodPost && adminBackupSecretsPattern.MatchString(suffix):
-		return s.adminExportSecretsManifest(ctx, actor, payload)
-	case method == http.MethodPost && adminBackupCheckPattern.MatchString(suffix):
-		return s.adminCheckSecretsManifest(ctx, actor, payload)
 	case method == http.MethodPost && suffix == "pricing/sync":
 		if s.pricing == nil {
 			return 0, nil, admin.New(http.StatusServiceUnavailable, "價格目錄尚未就緒。")
@@ -721,29 +626,6 @@ func (s *Server) adminWrite(ctx context.Context, method, suffix string,
 		}
 		result, err := s.shares.AdminRevoke(ctx, actor, match[1], match[2])
 		return http.StatusOK, result, err
-	}
-	if match := adminBackupActionPattern.FindStringSubmatch(suffix); match != nil && method == http.MethodPost {
-		if s.backups == nil {
-			return 0, nil, admin.New(http.StatusServiceUnavailable, adminNotReadyMessage)
-		}
-		if match[2] == "restore" {
-			result, err := s.backups.RestoreBackup(ctx, actor, match[1], payload)
-			return http.StatusOK, result, err
-		}
-		result, err := s.backups.Validate(ctx, actor, match[1])
-		if err != nil {
-			return 0, nil, err
-		}
-		return http.StatusOK, map[string]any{"backup": result}, nil
-	}
-	if match := adminBackupItemPattern.FindStringSubmatch(suffix); match != nil && method == http.MethodDelete {
-		if s.backups == nil {
-			return 0, nil, admin.New(http.StatusServiceUnavailable, adminNotReadyMessage)
-		}
-		if err := s.backups.Delete(ctx, actor, match[1]); err != nil {
-			return 0, nil, err
-		}
-		return http.StatusOK, map[string]any{"deleted": true}, nil
 	}
 	if match := adminJobActionPattern.FindStringSubmatch(suffix); match != nil && method == http.MethodPost {
 		return s.adminJobAction(ctx, match[1], match[2], actor)

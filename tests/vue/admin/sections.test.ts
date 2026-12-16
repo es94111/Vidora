@@ -21,7 +21,7 @@ const CAPS_ALL = [
   "usage.read", "activity.read", "errors.read", "errors.write", "audit.read", "jobs.read",
   "jobs.write", "health.read", "settings.read", "settings.write",
   "pricing.read", "pricing.write", "budgets.read", "budgets.write", "alerts.read", "alerts.ack",
-  "backups.read", "backups.write", "exports.read", "overview.read", "roles.read", "costs.read", "quality.read",
+  "exports.read", "overview.read", "roles.read", "costs.read", "quality.read",
   "feedback.read",
 ];
 
@@ -125,7 +125,7 @@ describe("section queries (M06/M07)", () => {
 
   it("hash resolution keeps existing destinations and falls back to the first permitted view", () => {
     expect(resolveSectionId("#keys", admin)).toBe("keys");
-    expect(resolveSectionId("#google-drive", admin)).toBe("google-drive");
+    expect(resolveSectionId("#google-drive", admin)).toBe("users");
     expect(resolveSectionId("#overview", admin)).toBe("overview");
     expect(resolveSectionId("#keys", operator)).toBe("users");
     expect(resolveSectionId("#nope", admin)).toBe("users");
@@ -134,7 +134,7 @@ describe("section queries (M06/M07)", () => {
   });
 
   it("each section belongs to exactly one topic under the three main tabs", () => {
-    expect(NAV_GROUPS.map((group) => group.label)).toEqual(["使用者", "AI 設定", "錯誤與備份"]);
+    expect(NAV_GROUPS.map((group) => group.label)).toEqual(["使用者", "AI 設定", "系統管理"]);
     expect([...navSections].sort()).toEqual(Object.keys(SECTIONS).sort());
   });
 });

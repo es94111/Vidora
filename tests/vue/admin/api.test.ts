@@ -195,39 +195,6 @@ describe("jobs / errors / alerts (M08)", () => {
   });
 });
 
-describe("backups (M10/X29)", () => {
-  it("restore sends the RESTORE confirmation exactly once and is never resent", async () => {
-    let attempts = 0;
-    const h = harness(() => {
-      attempts += 1;
-      if (attempts === 1) throw createHttpError(502, {});
-      return ok({});
-    });
-    await expect(h.api.restoreBackup("b1")).rejects.toBeTruthy();
-    expect(h.calls).toHaveLength(1); // failure does NOT trigger an automatic resend
-    expect(JSON.parse(String(h.calls[0].request.body))).toEqual({
-      confirm: "RESTORE",
-      acknowledge_separate_secrets: true,
-    });
-  });
-
-  it("upload posts raw .vdb bytes; create/validate/delete use the legacy paths", async () => {
-    const h = harness(() => ok({ backup: { status: "running" } }));
-    const file = new Blob(["vdb"]);
-    await h.api.uploadBackup(file);
-    await h.api.createBackup();
-    await h.api.validateBackup("b 1");
-    await h.api.deleteBackup("b 1");
-    expect(h.calls.map((call) => call.path)).toEqual([
-      "/api/admin/backups/upload",
-      "/api/admin/backups",
-      "/api/admin/backups/b%201/validate",
-      "/api/admin/backups/b%201",
-    ]);
-    expect(h.calls[0].request.headers?.["Content-Type"]).toBe("application/octet-stream");
-  });
-});
-
 describe("pricing (M05/X28)", () => {
   it("prices are decimal strings, delete is single-shot, sync reports counts", async () => {
     const h = harness(() => ok({ sync: { status: "updated", backfilled: 2, row_count: 10, added: 1, updated: 2, removed: 3 } }));
@@ -264,7 +231,7 @@ describe("401 handling (A07)", () => {
       throw createHttpError(409, { error: "版本衝突" });
     });
     try {
-      await h.api.restoreBackup("b1");
+      await h.api.retryJob("job1");
       expect.unreachable();
     } catch (cause) {
       expect(isApiError(cause)).toBe(true);

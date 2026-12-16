@@ -2,7 +2,7 @@
 // that can take over as the video storage backend and additionally
 // receives copies of the local backup archives.
 //
-// The shape mirrors the Google Drive integration (internal/gdrive):
+// Settings follow the same pattern as other admin integrations:
 //   - Connection settings live in one settings row (megas4_settings,
 //     id = 1, JSON payload) written only through updateSettings under a
 //     mutex, so a backup result can never clobber a settings edit.
@@ -20,8 +20,6 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -36,8 +34,6 @@ const (
 	// MEGA S4 endpoints sign in us-east-1 regardless of the bucket's
 	// physical region.
 	DefaultRegion = "us-east-1"
-	// backupPrefix is the bucket folder backup archives land in.
-	backupPrefix = "backups/"
 	// testTimeout bounds one connection probe.
 	testTimeout = 20 * time.Second
 )
@@ -188,7 +184,7 @@ type Service struct {
 	// from.
 	bootDestination string
 
-	// settingsMu 保證每一輪 read-modify-write 都是臨界區（比照 gdrive）：
+	// settingsMu 保證每一輪 read-modify-write 都是臨界區：
 	// 所有寫入者都要經 updateSettings，避免以過期的整列快照回寫。
 	settingsMu sync.Mutex
 
@@ -541,54 +537,4 @@ func (s *Service) test(ctx context.Context, override *Update) error {
 		return invalid("連線測試失敗：%s", err)
 	}
 	return nil
-}
-
-// BackupResult reports one uploaded backup archive.
-type BackupResult struct {
-	Key        string `json:"key"`
-	SizeBytes  int64  `json:"size_bytes"`
-	UploadedAt string `json:"uploaded_at"`
-}
-
-// UploadBackup streams one local backup archive to backups/<檔名> in the
-// bucket and records the outcome (time, key, error) on the settings row.
-// The local file is never modified or removed.
-func (s *Service) UploadBackup(ctx context.Context, sourcePath string) (BackupResult, error) {
-	stored, err := s.readSettings(ctx)
-	if err != nil {
-		return BackupResult{}, err
-	}
-	storage, err := s.storageFrom(stored)
-	if err != nil {
-		return BackupResult{}, err
-	}
-	info, err := os.Stat(sourcePath)
-	if err != nil {
-		return BackupResult{}, err
-	}
-	key := backupPrefix + filepath.Base(sourcePath)
-	file, err := os.Open(sourcePath)
-	if err != nil {
-		return BackupResult{}, err
-	}
-	defer file.Close()
-	uploadErr := storage.Upload(ctx, key, file, info.Size(), "application/octet-stream")
-	result := BackupResult{Key: key, SizeBytes: info.Size(), UploadedAt: s.now().Format(time.RFC3339)}
-	recordErr := s.updateSettings(ctx, func(st *settings) error {
-		if uploadErr == nil {
-			st.LastBackupAt = result.UploadedAt
-			st.LastBackupKey = key
-			st.LastBackupError = ""
-		} else {
-			st.LastBackupError = uploadErr.Error()
-		}
-		return nil
-	})
-	if recordErr != nil {
-		return BackupResult{}, recordErr
-	}
-	if uploadErr != nil {
-		return BackupResult{}, uploadErr
-	}
-	return result, nil
 }

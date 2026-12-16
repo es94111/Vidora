@@ -66,19 +66,16 @@ func TestDeleteVideoPurgesOrphansAndWritesOutbox(t *testing.T) {
 	}
 	seedOrphanRows(t, data, videoID)
 
-	keys, driveIDs, err := data.DeleteVideo(ctx, videoID, &owner)
+	keys, err := data.DeleteVideo(ctx, videoID, &owner)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Contains(keys, "original.mp4") || !slices.Contains(keys, "retired.mp4") {
 		t.Fatalf("media keys = %v", keys)
 	}
-	if !slices.Contains(driveIDs, "drive-original") || !slices.Contains(driveIDs, "drive-caption") {
-		t.Fatalf("drive ids = %v", driveIDs)
-	}
 	for table, want := range map[string]int{
 		"shared_video_history": 0,
-		"gdrive_media":         0,
+		"gdrive_media":         2,
 		// The general report (video_id = '') is not the video's to delete.
 		"problem_reports": 1,
 	} {
@@ -98,7 +95,6 @@ func TestDeleteVideoPurgesOrphansAndWritesOutbox(t *testing.T) {
 	}
 	for _, want := range []string{
 		"storage/original.mp4", "storage/retired.mp4",
-		"gdrive/drive-original", "gdrive/drive-caption",
 	} {
 		if !owed[want] {
 			t.Fatalf("outbox missing %s (has %v)", want, owed)
@@ -135,10 +131,10 @@ func TestDeleteFolderPurgesOrphansAndWritesOutbox(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ids, _ := summary["drive_file_ids"].([]any); len(ids) != 2 {
-		t.Fatalf("drive_file_ids = %v", summary["drive_file_ids"])
+	if summary["folder_id"] != folderID {
+		t.Fatalf("delete summary = %v", summary)
 	}
-	for _, table := range []string{"shared_video_history", "gdrive_media"} {
+	for _, table := range []string{"shared_video_history"} {
 		if got := countRows(t, data, "SELECT COUNT(*) FROM "+table); got != 0 {
 			t.Fatalf("%s rows = %d, want 0", table, got)
 		}
@@ -155,7 +151,7 @@ func TestDeleteFolderPurgesOrphansAndWritesOutbox(t *testing.T) {
 		owed[item.Kind+"/"+item.ObjectKey] = true
 	}
 	for _, want := range []string{
-		"storage/folder-original.mp4", "gdrive/drive-original", "gdrive/drive-caption",
+		"storage/folder-original.mp4",
 	} {
 		if !owed[want] {
 			t.Fatalf("outbox missing %s (has %v)", want, owed)
@@ -245,37 +241,6 @@ func TestPendingDeletionOutboxLifecycle(t *testing.T) {
 	}
 }
 
-func TestDeleteVideoIncludesSupersededDriveCopies(t *testing.T) {
-	ctx := context.Background()
-	handle := buildAtVersion(t, 70)
-	data := New(handle)
-	owner := "owner@example.com"
-	video, err := data.CreateVideo(ctx, "字幕改版影片", nil, nil, owner, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	videoID, _ := video["id"].(string)
-	seedOrphanRows(t, data, videoID)
-	if _, err := handle.ExecContext(ctx,
-		"INSERT INTO gdrive_superseded_files (drive_file_id, media_key, video_id, created_at) "+
-			"VALUES ('drive-caption-old', 'caption:' || ?, ?, 'now')", videoID, videoID); err != nil {
-		t.Fatal(err)
-	}
-
-	_, driveIDs, err := data.DeleteVideo(ctx, videoID, &owner)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, want := range []string{"drive-original", "drive-caption", "drive-caption-old"} {
-		if !slices.Contains(driveIDs, want) {
-			t.Fatalf("drive ids = %v, missing superseded %s", driveIDs, want)
-		}
-	}
-	if got := countRows(t, data, "SELECT COUNT(*) FROM gdrive_superseded_files"); got != 0 {
-		t.Fatalf("gdrive_superseded_files rows = %d, want 0", got)
-	}
-}
-
 func TestReconcileDeletedVideoOrphans(t *testing.T) {
 	ctx := context.Background()
 	handle := buildAtVersion(t, 70)
@@ -305,20 +270,14 @@ func TestReconcileDeletedVideoOrphans(t *testing.T) {
 		}
 	}
 
-	driveIDs, err := data.ReconcileDeletedVideoOrphans(ctx)
-	if err != nil {
+	if err := data.ReconcileDeletedVideoOrphans(ctx); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"drive-raced", "drive-raced-old"} {
-		if !slices.Contains(driveIDs, want) {
-			t.Fatalf("reconciled drive ids = %v, missing %s", driveIDs, want)
-		}
+	if got := countRows(t, data, "SELECT COUNT(*) FROM gdrive_media"); got != 3 {
+		t.Fatalf("gdrive_media rows = %d, want 3 historical records", got)
 	}
-	if got := countRows(t, data, "SELECT COUNT(*) FROM gdrive_media"); got != 2 {
-		t.Fatalf("gdrive_media rows = %d, want the live video's 2", got)
-	}
-	if got := countRows(t, data, "SELECT COUNT(*) FROM gdrive_superseded_files"); got != 0 {
-		t.Fatalf("gdrive_superseded_files rows = %d, want 0", got)
+	if got := countRows(t, data, "SELECT COUNT(*) FROM gdrive_superseded_files"); got != 1 {
+		t.Fatalf("gdrive_superseded_files rows = %d, want the historical record", got)
 	}
 	if got := countRows(t, data, "SELECT COUNT(*) FROM shared_video_history"); got != 1 {
 		t.Fatalf("shared_video_history rows = %d, want 1", got)
@@ -327,7 +286,7 @@ func TestReconcileDeletedVideoOrphans(t *testing.T) {
 		t.Fatalf("problem_reports rows = %d, want 2", got)
 	}
 	pending, err := data.ListPendingDeletions(ctx, 100)
-	if err != nil || len(pending) != 2 {
-		t.Fatalf("pending = %#v (%v), want both raced Drive files owed", pending, err)
+	if err != nil || len(pending) != 0 {
+		t.Fatalf("pending = %#v (%v), want no new Drive deletions", pending, err)
 	}
 }

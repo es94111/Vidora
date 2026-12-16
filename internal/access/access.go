@@ -36,7 +36,7 @@ var operatorOnly = []string{"users.write", "jobs.write", "errors.write", "alerts
 // adminOnly are granted on top of the operator set.
 var adminOnly = []string{
 	"exports.read", "feedback.read", "services.write", "keys.read", "keys.write", "settings.read",
-	"settings.write", "backups.read", "backups.write", "pricing.read", "pricing.write",
+	"settings.write", "pricing.read", "pricing.write",
 	"budgets.read", "budgets.write",
 }
 
@@ -136,28 +136,24 @@ var (
 	userSharesPattern     = regexp.MustCompile(`^users/[^/]+/shares$`)
 	jobLogsPattern        = regexp.MustCompile(`^jobs/[^/]+/logs$`)
 	exportPattern         = regexp.MustCompile(`^export/(usage|errors|audit)$`)
-	backupDownloadPattern = regexp.MustCompile(`^backups/[^/]+/download$`)
-	backupSecretsPattern  = regexp.MustCompile(`^backups/secrets-manifest$`)
-	backupCheckPattern    = regexp.MustCompile(`^backups/secrets-manifest/check$`)
 	shareRevokePattern    = regexp.MustCompile(`^users/[^/]+/shares/[^/]+/revoke$`)
 	revokeSessionsPattern = regexp.MustCompile(`^users/[^/]+/revoke-sessions$`)
 	serviceTestPattern    = regexp.MustCompile(`^services/[^/]+/(test|test-transcription)$`)
 	jobActionPattern      = regexp.MustCompile(`^jobs/[^/]+/(retry|cancel)$`)
-	backupActionPattern   = regexp.MustCompile(`^backups/[^/]+/(validate|restore)$`)
 	alertAckPattern       = regexp.MustCompile(`^alerts/[^/]+$`)
 	resourceItemPattern   = regexp.MustCompile(`^(users|services|keys|errors|pricing)/[^/]+$`)
-	deleteItemPattern     = regexp.MustCompile(`^(services|keys|backups|pricing)/[^/]+$`)
+	deleteItemPattern     = regexp.MustCompile(`^(services|keys|pricing)/[^/]+$`)
 )
 
 var readSuffixes = setOf([]string{
 	"overview", "users", "services", "usage", "errors", "audit", "jobs", "health",
-	"alerts", "costs", "quality", "keys", "backups", "pricing", "budgets", "feedback",
+	"alerts", "costs", "quality", "keys", "pricing", "budgets", "feedback",
 })
 
 var settingsSuffixes = setOf([]string{
-	"retention", "alerts/settings", "backups/settings", "login-rate-limit",
+	"retention", "alerts/settings", "login-rate-limit",
 	"api-rate-limits", "transcription-retries", "web-search", "reading-tts",
-	"gdrive", "gdrive/callback", "megas4",
+	"megas4",
 })
 
 var askPromptRoundPattern = regexp.MustCompile(`^ask-prompts/rounds/([0-9a-f-]+)$`)
@@ -180,9 +176,6 @@ func ReadingSpeechClearAccount(suffix string) (string, bool) {
 func EndpointCapability(method, suffix string) string {
 	switch method {
 	case "GET":
-		if suffix == "restic" {
-			return "backups.read"
-		}
 		if suffix == "ask-prompts" || askPromptRoundPattern.MatchString(suffix) {
 			return "settings.read"
 		}
@@ -210,13 +203,7 @@ func EndpointCapability(method, suffix string) string {
 		if exportPattern.MatchString(suffix) {
 			return "exports.read"
 		}
-		if backupDownloadPattern.MatchString(suffix) {
-			return "backups.read"
-		}
 	case "POST":
-		if suffix == "restic/run" {
-			return "backups.write"
-		}
 		if suffix == "ask-prompts/rounds" || askPromptRunPattern.MatchString(suffix) {
 			return "settings.write"
 		}
@@ -227,14 +214,8 @@ func EndpointCapability(method, suffix string) string {
 			return "users.write"
 		}
 		switch suffix {
-		case "users", "services", "keys", "backups", "pricing":
+		case "users", "services", "keys", "pricing":
 			return suffix + ".write"
-		}
-		if suffix == "backups/upload" {
-			return "backups.write"
-		}
-		if backupSecretsPattern.MatchString(suffix) || backupCheckPattern.MatchString(suffix) {
-			return "backups.write"
 		}
 		if suffix == "pricing/sync" {
 			return "pricing.write"
@@ -242,10 +223,7 @@ func EndpointCapability(method, suffix string) string {
 		if suffix == "retention/cleanup" {
 			return "settings.write"
 		}
-		if suffix == "gdrive/connect" || suffix == "gdrive/disconnect" || suffix == "gdrive/sync" {
-			return "settings.write"
-		}
-		if suffix == "megas4/test" || suffix == "megas4/backup" || suffix == "megas4/migrate" {
+		if suffix == "megas4/test" || suffix == "megas4/migrate" {
 			return "settings.write"
 		}
 		if suffix == "services/models" {
@@ -258,16 +236,12 @@ func EndpointCapability(method, suffix string) string {
 			{"users", revokeSessionsPattern},
 			{"services", serviceTestPattern},
 			{"jobs", jobActionPattern},
-			{"backups", backupActionPattern},
 		} {
 			if rule.pattern.MatchString(suffix) {
 				return rule.resource + ".write"
 			}
 		}
 	case "PUT":
-		if suffix == "restic/schedule" {
-			return "backups.write"
-		}
 		if suffix == "ask-prompts/active" || askPromptReviewPattern.MatchString(suffix) {
 			return "settings.write"
 		}

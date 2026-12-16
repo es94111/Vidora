@@ -221,11 +221,7 @@ func deriveRoutes(t *testing.T) []derivedRoute {
 				methods = []string{"GET", "PUT"}
 			}
 			for _, tok := range quotedTokRe.FindAllStringSubmatch(m[2], -1) {
-				m2 := methods
-				if tok[1] == "gdrive" || tok[1] == "gdrive/callback" {
-					m2 = []string{"GET"} // gdrive 未路由 PUT（僅 GET／connect 系 POST）
-				}
-				add(m2, "/api/admin/"+tok[1])
+				add(methods, "/api/admin/"+tok[1])
 			}
 		}
 		for fname, body := range funcBlocks(text) {
@@ -834,7 +830,7 @@ func TestLinkageGateDetectsFictionalEndpoints(t *testing.T) {
 		{method: "GET", path: "/api/admin/jobs/{jobId}/retry", raw: map[string]any{"parameters": []any{}}},
 		{method: "DELETE", path: "/s/{token}/videos/{videoId}/watch", raw: map[string]any{"parameters": []any{}}},
 		// 第 5 輪反例：
-		{method: "GET", path: "/api/admin/backups/upload", raw: map[string]any{"parameters": []any{}}},
+		{method: "GET", path: "/api/admin/megas4/migrate", raw: map[string]any{"parameters": []any{}}},
 		// 第 16 輪反例（cancel 中間槽／sessions 槽）：
 		{method: "POST", path: "/api/chat/generations/teleport/cancel", raw: map[string]any{"parameters": []any{}}},
 		{method: "DELETE", path: "/api/user/sessions/teleport", raw: map[string]any{"parameters": []any{}}},
@@ -856,7 +852,7 @@ func TestLinkageGateDetectsFictionalEndpoints(t *testing.T) {
 		{method: "POST", path: "/api/videos/{videoId}/translation-previews/{previewId}", raw: map[string]any{"parameters": []any{}}},
 		{method: "POST", path: "/api/videos/{videoId}/uploads/{uploadId}", raw: map[string]any{"parameters": []any{}}},
 		// 第 10 輪反例（文件化幻影）：
-		{method: "PUT", path: "/api/admin/gdrive", raw: map[string]any{"parameters": []any{}}},
+		{method: "PUT", path: "/api/admin/megas4/migrate", raw: map[string]any{"parameters": []any{}}},
 		// 第 9 輪反例：
 		{method: "POST", path: "/api/chat/generations/{generationId}", raw: map[string]any{"parameters": []any{}}},
 		{method: "GET", path: "/api/chat/generations/{generationId}/cancel", raw: map[string]any{"parameters": []any{}}},
@@ -873,7 +869,7 @@ func TestLinkageGateDetectsFictionalEndpoints(t *testing.T) {
 		}},
 		// 第 6 輪反例：
 		{method: "GET", path: "/s/{token}/playback/{sourceId}", raw: map[string]any{"parameters": []any{}}},
-		{method: "PUT", path: "/api/admin/backups/upload", raw: map[string]any{"parameters": []any{}}},
+		{method: "PUT", path: "/api/admin/megas4/migrate", raw: map[string]any{"parameters": []any{}}},
 	}
 	// dotted 參數的 enum 語意（第 5 輪 Standards 反例）。
 	enums := map[string][]string{"mode": {"original", "translated", "bilingual"}}

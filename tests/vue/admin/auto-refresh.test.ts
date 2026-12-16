@@ -16,7 +16,6 @@ function state(overrides: Partial<AutoRefreshBlockState> = {}): AutoRefreshBlock
     formBusy: false,
     hidden: false,
     loadInFlight: false,
-    backupRunning: false,
     inlineFormsDirty: false,
     focusInFormControl: false,
     ...overrides,

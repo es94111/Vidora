@@ -25,7 +25,6 @@ function state(overrides: Partial<AutoRefreshBlockState> = {}): AutoRefreshBlock
     formBusy: false,
     hidden: false,
     loadInFlight: false,
-    backupRunning: false,
     inlineFormsDirty: false,
     focusInFormControl: false,
     ...overrides,
@@ -46,7 +45,6 @@ describe("auto-refresh skip rules (M09/X23)", () => {
     expect(isAutoRefreshBlocked(state({ formBusy: true }))).toBe(true);
     expect(isAutoRefreshBlocked(state({ hidden: true }))).toBe(true); // 背景分頁略過
     expect(isAutoRefreshBlocked(state({ loadInFlight: true }))).toBe(true);
-    expect(isAutoRefreshBlocked(state({ backupRunning: true }))).toBe(true);
     expect(isAutoRefreshBlocked(state({ inlineFormsDirty: true }))).toBe(true);
     expect(isAutoRefreshBlocked(state({ focusInFormControl: true }))).toBe(true);
   });

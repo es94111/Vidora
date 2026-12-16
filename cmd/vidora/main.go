@@ -29,13 +29,11 @@ import (
 	"github.com/es94111/vidora/internal/admin"
 	"github.com/es94111/vidora/internal/ai"
 	"github.com/es94111/vidora/internal/alerts"
-	"github.com/es94111/vidora/internal/archive"
 	"github.com/es94111/vidora/internal/auth"
 	"github.com/es94111/vidora/internal/config"
 	"github.com/es94111/vidora/internal/costs"
 	"github.com/es94111/vidora/internal/db"
 
-	"github.com/es94111/vidora/internal/gdrive"
 	"github.com/es94111/vidora/internal/geoip"
 	"github.com/es94111/vidora/internal/jobs"
 	"github.com/es94111/vidora/internal/limits"
@@ -46,7 +44,6 @@ import (
 	"github.com/es94111/vidora/internal/pricing"
 	"github.com/es94111/vidora/internal/push"
 	"github.com/es94111/vidora/internal/quality"
-	"github.com/es94111/vidora/internal/resticcontrol"
 	"github.com/es94111/vidora/internal/search"
 	"github.com/es94111/vidora/internal/share"
 	"github.com/es94111/vidora/internal/store"
@@ -145,24 +142,7 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	// An interrupted online restore leaves a journal behind; roll it back before
-	// the database is opened, like restore.recover_pending in server.py. Only the
-	// active role may touch the shared data directory this way; candidate and
-	// draining leave recovery to the current active instance.
-	if conf.DatabaseEnabled() && gates.recoverPending && conf.DatabaseDriver != config.DatabasePostgres {
-		key, err := db.KeyBytes(conf.DatabaseKey)
-		if err != nil {
-			return err
-		}
-		recovered, err := archive.New(conf, key).RecoverPending(ctx, "server-startup")
-		if err != nil {
-			logger.Error("無法復原中斷的還原", "error", err)
-		} else if recovered.Recovered {
-			logger.Info("已復原中斷的還原", "restored", strings.Join(recovered.Restored, ", "))
-		}
-	}
-
-	handle, storeHandle, key, err := openDatabase(ctx, conf, logger)
+	handle, storeHandle, err := openDatabase(ctx, conf, logger)
 	if err != nil {
 		return err
 	}
@@ -215,13 +195,6 @@ func run() error {
 		}
 		options.Sessions = auth.NewManager(storeHandle)
 		options.Admin = adminService
-		if origin := os.Getenv(resticcontrol.URLEnv); origin != "" {
-			client, err := resticcontrol.NewClient(origin, os.Getenv(resticcontrol.TokenEnv))
-			if err != nil {
-				logger.Warn("無法啟用 Restic 管理介面", "error", err)
-			}
-			options.Restic = client
-		}
 		options.LoginLimits = auth.NewLoginLimits(storeHandle, time.Now)
 		options.RateLimits = auth.NewRateLimits(storeHandle, time.Now)
 		options.Pricing = pricingService
@@ -235,21 +208,6 @@ func run() error {
 		options.Quality = &quality.Service{DB: handle}
 		options.Alerts = alerts.New(handle)
 
-		archiveService := archive.New(conf, key)
-		archiveService.Handle = handle
-		archiveService.Store = storeHandle
-		if gates.migrateSchema && conf.DatabaseDriver != config.DatabasePostgres {
-			if err := archiveService.InstallSchema(ctx); err != nil {
-				return fmt.Errorf("無法建立備份資料表：%w", err)
-			}
-		}
-		archiveService.ErrorID = func(kind, detail, owner, operation string) (string, error) {
-			return admin.RecordError(context.Background(), handle, kind, detail,
-				admin.ServiceError{Owner: owner, Operation: operation})
-		}
-		archiveService.SyncUsers = adminService.SyncUsers
-		archiveService.Redact = adminService.CredentialRedactor(ctx)
-
 		activityService := activity.New(adminService)
 		locator := geoip.New(geoip.Options{DB: handle, Provider: os.Getenv("VIDORA_GEOIP_PROVIDER")})
 		// The device fingerprint HMAC key derives from the session secret: no
@@ -257,21 +215,7 @@ func run() error {
 		loginActivity := account.NewActivity(storeHandle, locator, time.Now,
 			store.DevicePepper(auth.Load().SessionSecret))
 
-		// Google Drive backup reuses the deployment's Google sign-in OAuth
-		// project; the token bundle is sealed with the AI key encryption key
-		// and never leaves the server in a response.
-
-		if conf.DatabaseDriver != config.DatabasePostgres {
-			googleAuth := auth.Load()
-			options.GDrive = gdrive.New(handle, googleAuth.ClientID, googleAuth.ClientSecret,
-				func(plain string) (string, error) { return adminService.SealSecret(plain, gdrive.TokenLabel) },
-				func(ciphertext string) (string, error) { return adminService.OpenSecret(ciphertext, gdrive.TokenLabel) })
-		}
-
-		// MEGA S4: the connection settings live in the settings database
-		// (secret key sealed with the same deployment key as the Drive
-		// tokens). When enabled it takes over as the video storage backend
-		// at startup; settings edits apply on the next start.
+		// MEGA S4 settings configure the optional video storage backend.
 		megas4Service := megas4.New(handle,
 			func(plain string) (string, error) { return adminService.SealSecret(plain, megas4.SecretLabel) },
 			func(ciphertext string) (string, error) {
@@ -282,7 +226,6 @@ func run() error {
 		megas4Service.MediaRoot = filepath.Join(conf.DataDir, "media")
 		options.MegaS4 = megas4Service
 
-		options.Backups = archiveService
 		options.Shares = share.New(storeHandle)
 		options.Search = search.New(adminService)
 		options.Activity = activityService
@@ -488,13 +431,6 @@ func run() error {
 				_, err := locator.Prune(ctx, 2)
 				return err
 			},
-			Backups: func(ctx context.Context) error {
-				if conf.DatabaseDriver == config.DatabasePostgres {
-					return nil // Coolify manages the PostgreSQL backup schedule.
-				}
-				_, err := archiveService.Tick(ctx)
-				return err
-			},
 			AuthEphemeral: func(ctx context.Context) error {
 				return states.Prune(ctx)
 			},
@@ -645,18 +581,16 @@ func run() error {
 // active mutates shared data or takes work at startup; candidate and draining
 // start read-only with a drained worker pool (see gatesFor).
 type startupGates struct {
-	recoverPending bool // archive.RecoverPending: rolls interrupted restores back
-	migrateSchema  bool // store.Apply + archive.InstallSchema: schema writes
+	migrateSchema  bool // store.Apply: schema writes
 	syncUsers      bool // admin.SyncUsers: account rows
 	cleanupOrphans bool // media.ReclaimOrphans: deletes unowned/expired upload temp files
-	maintenance    bool // admin.StartMaintenance: prune/backup/alerts ticks
+	maintenance    bool // admin.StartMaintenance: prune and alerts ticks
 	claimJobs      bool // jobs adoption and claims
 }
 
 func gatesFor(role config.DeployRole) startupGates {
 	active := role == config.DeployActive
 	return startupGates{
-		recoverPending: active,
 		migrateSchema:  active,
 		syncUsers:      active,
 		cleanupOrphans: active,
@@ -667,41 +601,38 @@ func gatesFor(role config.DeployRole) startupGates {
 
 // openDatabase returns nil when no data directory is configured, which keeps a
 // development server from touching production data by accident.
-func openDatabase(ctx context.Context, conf config.Config, logger *slog.Logger) (*sql.DB, *store.Store, []byte, error) {
+func openDatabase(ctx context.Context, conf config.Config, logger *slog.Logger) (*sql.DB, *store.Store, error) {
 	if !conf.DatabaseEnabled() {
 		logger.Warn("未設定資料目錄，這次啟動不會開啟資料庫（骨架模式）")
-		return nil, nil, nil, nil
+		return nil, nil, nil
 	}
-	// PostgreSQL is the only runtime backend; config.Load has already
-	// rejected every other driver. The returned key stays nil: it only ever
-	// unlocked the legacy SQLCipher file, and the archive service uses it
-	// solely for .vdb file handling, which PostgreSQL deployments skip.
+	// PostgreSQL is the only runtime backend accepted by config.Load.
 	dbName := "PostgreSQL"
 	handle, err := db.OpenPostgres(ctx, conf.DatabaseURL)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("無法開啟資料庫 %s：%w", dbName, err)
+		return nil, nil, fmt.Errorf("無法開啟資料庫 %s：%w", dbName, err)
 	}
 
 	populated, err := store.Populated(ctx, handle)
 	if err != nil {
 		handle.Close()
-		return nil, nil, nil, fmt.Errorf("無法檢查資料庫 %s：%w", dbName, err)
+		return nil, nil, fmt.Errorf("無法檢查資料庫 %s：%w", dbName, err)
 	}
 	manifest, err := store.LoadManifest()
 	if err != nil {
 		handle.Close()
-		return nil, nil, nil, err
+		return nil, nil, err
 	}
 	gates := gatesFor(conf.DeployRole)
 	if populated {
 		version, err := store.CurrentVersion(ctx, handle)
 		if err != nil {
 			handle.Close()
-			return nil, nil, nil, fmt.Errorf("無法讀取資料庫版本 %s：%w", dbName, err)
+			return nil, nil, fmt.Errorf("無法讀取資料庫版本 %s：%w", dbName, err)
 		}
 		if version > manifest.LatestVersion {
 			handle.Close()
-			return nil, nil, nil, fmt.Errorf(
+			return nil, nil, fmt.Errorf(
 				"資料庫版本 v%d 比程式支援的 v%d 新，請先升級 Vidora", version, manifest.LatestVersion)
 		}
 		if !gates.migrateSchema && version < manifest.LatestVersion {
@@ -709,13 +640,13 @@ func openDatabase(ctx context.Context, conf config.Config, logger *slog.Logger) 
 			// upgraded the schema before cutover would strand the active instance
 			// on rollback, so refuse to start instead.
 			handle.Close()
-			return nil, nil, nil, fmt.Errorf(
+			return nil, nil, fmt.Errorf(
 				"部署角色 %s 不執行資料庫遷移（v%d → v%d），請由 active 角色或維護流程完成升級",
 				conf.DeployRole, version, manifest.LatestVersion)
 		}
 	} else if !gates.migrateSchema {
 		handle.Close()
-		return nil, nil, nil, fmt.Errorf(
+		return nil, nil, fmt.Errorf(
 			"部署角色 %s 不建立新資料庫：資料目錄 %s 沒有既有資料，請確認資料掛載與現役狀態",
 			conf.DeployRole, dbName)
 	}
@@ -724,11 +655,11 @@ func openDatabase(ctx context.Context, conf config.Config, logger *slog.Logger) 
 	if gates.migrateSchema {
 		if _, err := store.Apply(ctx, handle); err != nil {
 			handle.Close()
-			return nil, nil, nil, fmt.Errorf("資料庫遷移失敗 %s：%w", dbName, err)
+			return nil, nil, fmt.Errorf("資料庫遷移失敗 %s：%w", dbName, err)
 		}
 	}
 	logger.Info("已開啟資料庫", "database", dbName)
-	return handle, store.New(handle), nil, nil
+	return handle, store.New(handle), nil
 }
 
 // environment reads the process environment into the map the provider

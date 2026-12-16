@@ -7,7 +7,7 @@
  * 成功後與面板卸載時清除；測試連線不清除——它不寫入任何設定，清掉會
  * 讓接著按儲存時遺失剛測好的金鑰（初次設定誤報缺 secret、輪替時默默
  * 沿用舊金鑰）。儲存後端（影片存放位置）的切換在伺服器啟動時決定，
- * 因此儲存只更新設定，重啟後才生效；測試連線與備份上傳則立即使用表單
+ * 因此儲存只更新設定，重啟後才生效；測試連線則立即使用表單
  * 或已儲存的值。
  */
 import { computed, onBeforeUnmount, reactive, ref, watch, type ComputedRef } from "vue";
@@ -203,20 +203,6 @@ async function startMigrate(): Promise<void> {
   }
 }
 
-async function uploadBackup(): Promise<void> {
-  if (busy.value || !canWrite.value || !data.value) return;
-  busy.value = true;
-  try {
-    await ui.api.backupMegaS4();
-    store.showNotice("最新一份本機備份已上傳到 MEGA S4。");
-    await store.loadSection();
-  } catch (cause) {
-    notifyFailure(cause);
-  } finally {
-    busy.value = false;
-  }
-}
-
 onBeforeUnmount(() => {
   clearSecret();
   if (migratePoll !== undefined) {
@@ -235,7 +221,7 @@ onBeforeUnmount(() => {
           <p>{{ data.enabled ? (data.configured ? '已啟用，設定完整' : '已啟用，但設定尚不完整') : '尚未啟用' }}；secret key 只顯示是否已設定，不回讀。</p>
         </div>
       </div>
-      <p class="panel-copy">啟用後，Vidora 會把影片原檔存放在 MEGA S4 的 bucket（S3 相容介面）。儲存後端的切換在啟動時決定：儲存這裡的設定後，需重啟 Vidora 才會生效；「測試連線」與「上傳備份」則立即使用目前表單／已儲存的值。</p>
+      <p class="panel-copy">啟用後，Vidora 會把影片原檔存放在 MEGA S4 的 bucket（S3 相容介面）。儲存後端的切換在啟動時決定：儲存這裡的設定後，需重啟 Vidora 才會生效；「測試連線」可使用目前表單的值試連。</p>
       <form class="retention-form" @submit.prevent="save">
         <div class="form-fields">
           <label class="check-field">
@@ -304,16 +290,11 @@ onBeforeUnmount(() => {
         <div class="form-actions">
           <button type="submit" class="button primary" :disabled="!canWrite || busy">儲存設定</button>
           <button type="button" class="button secondary" :disabled="!canWrite || busy" @click="testConnection">測試連線</button>
-          <button type="button" class="button secondary" :disabled="!canWrite || busy || !data.backupAvailable" @click="uploadBackup">上傳最新備份</button>
         </div>
-        <p v-if="!data.backupAvailable" class="field-help">PostgreSQL 部署的備份由 Coolify 管理（pg_dump 與資料卷備份），此上傳僅支援舊版 .vdb 本機備份來源，因此目前無法使用。</p>
       </form>
       <div class="form-fields">
-        <p class="panel-copy">上次備份上傳：{{ data.lastBackupAt ? `${clock.format(data.lastBackupAt)}｜${data.lastBackupKey}` : '尚未執行' }}</p>
-        <p v-if="data.lastBackupError" class="form-error">上次備份上傳失敗：{{ data.lastBackupError }}</p>
         <p v-if="data.updatedAt" class="panel-copy">設定最後更新：{{ clock.format(data.updatedAt) }}</p>
       </div>
-      <p v-if="data.backupAvailable" class="inline-note">備份上傳會把「備份與復原」中最新一份已完成的本機備份，串流上傳到 bucket 的 backups/ 資料夾，本機檔案保留不刪。</p>
     </section>
     <section class="panel">
       <div class="panel-heading">

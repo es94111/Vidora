@@ -82,8 +82,6 @@ export interface AdminListPayload<T> {
   total: number;
   limit: number;
   offset: number;
-  running?: boolean;
-  managedBy?: string | null;
   groupedBy?: string | null;
   events?: number;
   /** Pricing list only: the auto price-catalog status (admin-operations.ts:412). */
@@ -113,8 +111,6 @@ export function decodeListPayload<T>(
     total,
     limit,
     offset,
-    running: bool(value.running),
-    ...(value.managed_by === "coolify" ? { managedBy: "coolify" } : {}),
     groupedBy: optStr(value.grouped_by),
     events: int(value.events) ?? 0,
     catalog: "catalog" in value ? decodeOpCatalog(value.catalog) : null,
@@ -731,32 +727,6 @@ export function decodeAlertRow(value: unknown): AdminAlertRow | null {
   };
   if ("metadata" in value) row.metadata = jsonValue(value.metadata);
   return row;
-}
-
-export interface AdminBackupRow {
-  id: string;
-  /** Unix seconds from the server (opsUnixDate); null = 未提供. */
-  createdAt: number | null;
-  status: string;
-  sizeBytes: number | null;
-  sha256: string | null;
-  error: string | null;
-  finishedAt: number | null;
-  storageMode: string | null;
-}
-
-export function decodeBackupRow(value: unknown): AdminBackupRow | null {
-  if (!isRecord(value)) return null;
-  return {
-    id: str(value.id),
-    createdAt: num(value.created_at),
-    status: str(value.status),
-    sizeBytes: num(value.size_bytes),
-    sha256: optStr(value.sha256),
-    error: optStr(value.error),
-    finishedAt: num(value.finished_at),
-    storageMode: optStr(value.storage_mode),
-  };
 }
 
 export interface AdminPricingRow {
@@ -1449,84 +1419,6 @@ export function decodeAlertSettings(value: unknown): AdminAlertSettings | null {
   };
 }
 
-export interface AdminBackupSettings {
-  enabled: boolean;
-  dailyUtc: string;
-  retainCount: number | null;
-  maxArchiveBytes: number | null;
-  consistency: string | null;
-  mediaNotice: string | null;
-  restoreGuidance: string | null;
-}
-
-export function decodeBackupSettings(value: unknown): AdminBackupSettings | null {
-  if (!isRecord(value)) return null;
-  return {
-    enabled: bool(value.enabled),
-    dailyUtc: str(value.daily_utc),
-    retainCount: int(value.retain_count),
-    maxArchiveBytes: num(value.max_archive_bytes),
-    consistency: optStr(value.consistency),
-    mediaNotice: optStr(value.media_notice),
-    restoreGuidance: optStr(value.restore_guidance),
-  };
-}
-
-export interface AdminGDriveProgress {
-  total: number | null;
-  completed: number | null;
-  uploaded: number | null;
-  skipped: number | null;
-  failed: number | null;
-  currentFile: string;
-  currentBytes: number | null;
-  currentFileBytes: number | null;
-}
-
-export interface AdminGDriveStatus {
-  connected: boolean;
-  /** Google rejected the grant; only a 重新授權 restores the backup. */
-  reauthRequired: boolean;
-  email: string;
-  folderId: string;
-  folderName: string;
-  lastSyncAt: string;
-  lastSync: string;
-  syncing: boolean;
-  progress: AdminGDriveProgress;
-  fileCount: number | null;
-}
-
-function decodeGDriveProgress(value: unknown): AdminGDriveProgress {
-  const raw = isRecord(value) ? value : {};
-  return {
-    total: int(raw.total),
-    completed: int(raw.completed),
-    uploaded: int(raw.uploaded),
-    skipped: int(raw.skipped),
-    failed: int(raw.failed),
-    currentFile: str(raw.current_file),
-    currentBytes: num(raw.current_bytes),
-    currentFileBytes: num(raw.current_file_bytes),
-  };
-}
-
-export function decodeGDriveStatus(value: unknown): AdminGDriveStatus | null {
-  if (!isRecord(value)) return null;
-  return {
-    connected: bool(value.connected),
-    reauthRequired: bool(value.reauth_required),
-    email: str(value.email),
-    folderId: str(value.folder_id),
-    folderName: str(value.folder_name),
-    lastSyncAt: str(value.last_sync_at),
-    lastSync: str(value.last_sync),
-    syncing: bool(value.syncing),
-    progress: decodeGDriveProgress(value.progress),
-    fileCount: int(value.file_count),
-  };
-}
-
 /* ── mega-s4 (MEGA S4 儲存設定；secret key 只回報 has_secret) ─────────── */
 
 export interface AdminMegaS4Status {
@@ -1539,11 +1431,7 @@ export interface AdminMegaS4Status {
   accessKeyId: string;
   hasSecret: boolean;
   configured: boolean;
-  backupAvailable: boolean;
   updatedAt: string;
-  lastBackupAt: string;
-  lastBackupKey: string;
-  lastBackupError: string;
   /** "" | idle | running | completed | partial | failed | interrupted */
   migrateStatus: string;
   migrateTotal: number;
@@ -1573,11 +1461,7 @@ export function decodeMegaS4Status(value: unknown): AdminMegaS4Status | null {
     accessKeyId: str(value.access_key_id),
     hasSecret: bool(value.has_secret),
     configured: bool(value.configured),
-    backupAvailable: bool(value.backup_available),
     updatedAt: str(value.updated_at),
-    lastBackupAt: str(value.last_backup_at),
-    lastBackupKey: str(value.last_backup_key),
-    lastBackupError: str(value.last_backup_error),
     migrateStatus: str(value.migrate_status),
     migrateTotal: int(value.migrate_total) ?? 0,
     migrateDone: int(value.migrate_done) ?? 0,
@@ -1624,7 +1508,6 @@ export interface AdminActionResult {
   id?: string;
   accepted?: boolean;
   total?: number | null;
-  backup?: { status: string | null } | null;
   deleted?: boolean | { usage: number | null; errors: number | null; audit: number | null } | null;
   sync?: AdminSyncResult | null;
   /** Test results (services/{id}/test, test-transcription). */
@@ -1634,8 +1517,6 @@ export interface AdminActionResult {
   latencyMs?: number | null;
   characterCount?: number | null;
   segmentCount?: number | null;
-  /** gdrive/connect. */
-  authorizeUrl?: string | null;
 }
 
 export function decodeActionResult(value: unknown): AdminActionResult {
@@ -1643,9 +1524,6 @@ export function decodeActionResult(value: unknown): AdminActionResult {
   const result: AdminActionResult = {};
   if ("accepted" in value) result.accepted = bool(value.accepted);
   if ("total" in value) result.total = int(value.total);
-  if ("backup" in value) {
-    result.backup = isRecord(value.backup) ? { status: optStr(value.backup.status) } : null;
-  }
   if ("deleted" in value) {
     result.deleted = typeof value.deleted === "boolean"
       ? value.deleted
@@ -1660,7 +1538,6 @@ export function decodeActionResult(value: unknown): AdminActionResult {
   if ("latency_ms" in value) result.latencyMs = num(value.latency_ms);
   if ("character_count" in value) result.characterCount = int(value.character_count);
   if ("segment_count" in value) result.segmentCount = int(value.segment_count);
-  if ("authorize_url" in value) result.authorizeUrl = optStr(value.authorize_url);
   return result;
 }
 

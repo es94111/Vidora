@@ -11,7 +11,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -398,56 +397,6 @@ func TestConnectionProbeFailureIsInvalidWithS3Cause(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), "test-secret-key") {
 		t.Fatalf("test error leaks the secret: %v", err)
-	}
-}
-
-func TestUploadBackupRecordsOutcome(t *testing.T) {
-	service := testService(t)
-	fake := newFakeS4(t)
-	seedSettings(t, service, fake)
-	ctx := context.Background()
-
-	source := filepath.Join(t.TempDir(), "backup-2026.vdb")
-	content := []byte("fake archive bytes")
-	if err := os.WriteFile(source, content, 0o600); err != nil {
-		t.Fatalf("write backup: %v", err)
-	}
-	result, err := service.UploadBackup(ctx, source)
-	if err != nil {
-		t.Fatalf("upload backup: %v", err)
-	}
-	if result.Key != "backups/backup-2026.vdb" || result.SizeBytes != int64(len(content)) {
-		t.Fatalf("result = %+v", result)
-	}
-	got, ok := fake.object("backups/backup-2026.vdb")
-	if !ok || string(got) != string(content) {
-		t.Fatalf("bucket object = %q, %v", got, ok)
-	}
-	// The local archive is untouched.
-	after, err := os.ReadFile(source)
-	if err != nil || string(after) != string(content) {
-		t.Fatalf("local backup changed: %v %q", err, after)
-	}
-	status, err := service.Get(ctx)
-	if err != nil {
-		t.Fatalf("get: %v", err)
-	}
-	if status.LastBackupKey != result.Key || status.LastBackupAt == "" || status.LastBackupError != "" {
-		t.Fatalf("status after upload = %+v", status)
-	}
-	// A failed upload records the error instead of the success fields.
-	fake.mu.Lock()
-	fake.failWith = http.StatusInternalServerError
-	fake.mu.Unlock()
-	if _, err := service.UploadBackup(ctx, source); err == nil {
-		t.Fatal("upload against a failing bucket succeeded")
-	}
-	status, err = service.Get(ctx)
-	if err != nil {
-		t.Fatalf("get after failure: %v", err)
-	}
-	if status.LastBackupError == "" {
-		t.Fatalf("status after failed upload = %+v", status)
 	}
 }
 

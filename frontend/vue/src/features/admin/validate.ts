@@ -151,13 +151,3 @@ export function opsOwnerBudgets(raw: string): Record<string, string | null> {
   });
   return result;
 }
-
-/** admin.ts:2832-2838 (retention body) / admin-operations.ts:817-825 (backup size). */
-export function parseBackupMaxBytes(gibRaw: string): number {
-  const gib = Number(gibRaw);
-  const maxBytes = Math.round(gib * 1024 ** 3);
-  if (!Number.isFinite(gib) || !Number.isSafeInteger(maxBytes) || maxBytes < 1024 ** 2 || maxBytes > 100 * 1024 ** 3) {
-    throw new Error("備份大小上限須介於 1 MiB 與 100 GiB 之間。");
-  }
-  return maxBytes;
-}

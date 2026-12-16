@@ -1708,12 +1708,11 @@ func (s *Server) discardVideo(ctx context.Context, videoID, owner string) {
 	if owner != "" {
 		scope = &owner
 	}
-	keys, driveFileIDs, err := s.store.DeleteVideo(ctx, videoID, scope)
+	keys, err := s.store.DeleteVideo(ctx, videoID, scope)
 	if err != nil {
 		return
 	}
 	s.discardMedia(ctx, keys)
-	s.discardDriveFiles(ctx, driveFileIDs)
 }
 
 // jobStepAutomaticChapters is _job_step_automatic_chapters.
