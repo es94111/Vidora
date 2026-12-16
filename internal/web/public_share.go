@@ -870,15 +870,18 @@ func (s *Server) streamSharePlaybackCopy(w http.ResponseWriter, r *http.Request,
 	}
 	// The share grant was verified above, so a copy mirrored to an
 	// object-storage backend takes the same presigned direct path as the
-	// owner's playback route; the local file stays as the fallback.
+	// owner's playback route; when the redirect does not answer, the
+	// proxy serves the local file, or the mirror object itself when the
+	// local copy was evicted.
 	if key, ok := s.playback.PublishedKey(sourceID, status.MimeType); ok {
 		if s.redirectToPresigned(w, r, s.mediaStorage(), key) {
 			return nil
 		}
 	}
 	source := s.mediaStillCurrent(video)
-	media.ServeObject(w, r, &media.LocalStorage{Root: s.playback.Root()}, media.ServeOptions{
-		Key:          sourceID + media.PlaybackExtension,
+	target, targetKey := s.playbackCopyTarget(sourceID)
+	media.ServeObject(w, r, target, media.ServeOptions{
+		Key:          targetKey,
 		MimeType:     status.MimeType,
 		CacheControl: "no-store",
 		Allowed:      func() bool { return source() && allowed() },

@@ -216,3 +216,33 @@ func TestBackfillSweepEnqueuesFailedMirrorDeletes(t *testing.T) {
 		t.Fatalf("pending = %#v, want the failed mirror owed in the outbox", pending)
 	}
 }
+
+// TestBackfillSweepEvictsMirroredCopiesOverBudget proves the hourly sweep
+// wiring: a mirrored local copy over the byte budget is reclaimed, while
+// the mirror itself stays for direct playback.
+func TestBackfillSweepEvictsMirroredCopiesOverBudget(t *testing.T) {
+	bucket, err := NewLocalStorage(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	storage := objectStorage{bucket}
+	records := openSwitchStore(t)
+	cache := NewPlaybackCache(storage, t.TempDir())
+	t.Cleanup(cache.Close)
+	cache.cacheBytes = 50
+	local := seedLocalCopy(t, cache, "copy1", 100, time.Now().Add(-30*time.Minute))
+	mirror := seedMirror(t, bucket, CopyObjectKey("copy1"))
+	cache.published["copy1"] = true
+	backfill := NewPlaybackBackfill(cache, records)
+	backfill.FreeBytes = func(string) (int64, error) { return 100 << 30, nil }
+
+	if err := backfill.Tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(local); !os.IsNotExist(err) {
+		t.Fatalf("over-budget mirrored copy survived the sweep: %v", err)
+	}
+	if _, err := os.Stat(mirror); err != nil {
+		t.Fatalf("sweep removed the mirror itself: %v", err)
+	}
+}

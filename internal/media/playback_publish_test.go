@@ -140,9 +140,10 @@ func TestPlaybackBackgroundCopyIsMirroredToo(t *testing.T) {
 	stubProbe(cache, SourceInfo{VideoCodec: "vp9", PixFmt: "yuv420p", AudioCodec: "opus", Duration: 1}, nil)
 	seedObject(t, storage, "video-1/clip.mkv")
 
-	if !cache.StartBackground("video-1/clip.mkv", 1) {
-		t.Fatalf("background encode did not start")
-	}
+	// The mirror state is unknown, so StartBackground declines and
+	// probes first; the encode starts once the probe confirms the
+	// mirror is absent, and its copy is mirrored like any other.
+	cache.StartBackground("video-1/clip.mkv", 1)
 	sourceID := cache.SourceID("video-1/clip.mkv", 1)
 	waitForPublished(t, cache, sourceID)
 }

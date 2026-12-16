@@ -9,12 +9,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/es94111/vidora/internal/logging"
@@ -30,9 +32,16 @@ const (
 	PlaybackMimeType  = `video/mp4; codecs="avc1.640028, mp4a.40.2"`
 	PlaybackExtension = ".mp4"
 	// PlaybackCacheAge bounds how long an encode waits for a free slot and how
-	// old an abandoned work directory must be before it is swept. Finished
-	// copies do not expire: they live as long as their source is current.
+	// old an abandoned work directory must be before it is swept.
 	PlaybackCacheAge = 7 * 24 * time.Hour
+	// PlaybackCacheBytes is the local byte budget for finished copies,
+	// mirroring StoryboardCacheBytes. Over budget, the oldest copies whose
+	// object-store mirror is confirmed are evicted (least recently played
+	// first); a copy without a confirmed mirror is never evicted, so on a
+	// local-only backend — where nothing is ever mirrored — the budget
+	// never removes anything and copies live as long as their source is
+	// current, exactly as before.
+	PlaybackCacheBytes = int64(2) << 30
 	// PlaybackMaxPending bounds concurrent encodes.
 	PlaybackMaxPending = 2
 	// PlaybackMaxResolution caps the shorter side of a re-encoded copy (1080p);
@@ -55,6 +64,34 @@ const (
 	// legacyPlaybackExtension names the WebM copies earlier releases produced.
 	legacyPlaybackExtension = ".webm"
 	playbackProbeTimeout    = time.Minute
+
+	// mirrorAbsentTTL is how long a probe that confirmed the mirror does
+	// not exist is trusted before the mirror is probed again. Within the
+	// window a missing local copy may be encoded at once; after it, the
+	// mirror may have appeared (another instance published it), so the
+	// state is unknown again.
+	mirrorAbsentTTL = 5 * time.Minute
+	// mirrorProbeGrace is how long an inconclusive probe (the bucket
+	// errored without saying the mirror is absent) holds off an encode
+	// before the mirror is probed again. After mirrorProbeFailures
+	// inconclusive probes in a row the encode proceeds anyway: a bucket
+	// that cannot answer cannot serve the mirror either, and a local
+	// copy is the only way the video plays.
+	mirrorProbeGrace    = 15 * time.Second
+	mirrorProbeFailures = 2
+	// mirrorProbeConcurrency bounds simultaneous mirror existence probes,
+	// so a backfill pass over a library whose mirrors are all unknown
+	// (the first pass after a restart, say) cannot fan out into one
+	// bucket request per video at once.
+	mirrorProbeConcurrency = 4
+	// playbackTouchInterval throttles the mtime touch that marks a copy
+	// as recently played: range requests arrive many times per playback,
+	// and minute granularity is plenty for eviction order.
+	playbackTouchInterval = time.Minute
+	// mirrorProbeBatch bounds how many unknown mirrors one eviction pass
+	// probes, oldest first, so confirming mirrors after a restart
+	// converges over a few passes instead of probing the whole cache.
+	mirrorProbeBatch = 8
 )
 
 // CopyObjectKey names the object-store mirror of one finished copy.
@@ -81,11 +118,24 @@ type PlaybackCache struct {
 
 	// published and publishing track, by source id, the copies already
 	// mirrored to the object store and the mirrors currently uploading;
-	// probing tracks the background existence probes PublishedKey starts.
-	// state.mu guards all three.
-	published  map[string]bool
-	publishing map[string]bool
-	probing    map[string]bool
+	// probing tracks the background existence probes in flight, and
+	// mirrorProbed remembers what the last finished probe learned, so a
+	// missing local copy is encoded only once the mirror is known to be
+	// absent (or the bucket has failed to answer repeatedly).
+	// backgroundIntent remembers a StartBackground that declined while
+	// its mirror state was unknown, so the probe's completion can start
+	// the encode it was asked for. state.mu guards all of them.
+	published        map[string]bool
+	publishing       map[string]bool
+	probing          map[string]bool
+	mirrorProbed     map[string]mirrorProbe
+	backgroundIntent map[string]backgroundIntent
+	probeSlots       chan struct{}
+
+	// cacheBytes is the local byte budget eviction enforces; tests shrink
+	// it. evictMu serializes eviction passes.
+	cacheBytes int64
+	evictMu    sync.Mutex
 
 	// OnDirectSource records that the original stored under key already plays
 	// as it is (an H.264/AAC MP4 that was never probed, from before 1.88.0).
@@ -99,19 +149,39 @@ type PlaybackCache struct {
 	Logf logging.Sink
 }
 
+// mirrorProbe is what the last finished mirror existence probe learned:
+// absent is a confirmed "no mirror" trusted until the deadline, while a
+// non-absent entry counts consecutive inconclusive probes and holds off
+// encoding until its grace deadline.
+type mirrorProbe struct {
+	absent   bool
+	failures int
+	until    time.Time
+}
+
+// backgroundIntent is a declined StartBackground waiting on a mirror probe.
+type backgroundIntent struct {
+	key      string
+	revision int64
+}
+
 func NewPlaybackCache(originals Storage, root string) *PlaybackCache {
 	return &PlaybackCache{
-		state:      newCacheState(),
-		originals:  originals,
-		root:       root,
-		ffmpeg:     func() (string, error) { return exec.LookPath("ffmpeg") },
-		probe:      ProbeSource,
-		slots:      make(chan struct{}, PlaybackMaxPending),
-		now:        time.Now,
-		progress:   map[string]int{},
-		published:  map[string]bool{},
-		publishing: map[string]bool{},
-		probing:    map[string]bool{},
+		state:            newCacheState(),
+		originals:        originals,
+		root:             root,
+		ffmpeg:           func() (string, error) { return exec.LookPath("ffmpeg") },
+		probe:            ProbeSource,
+		slots:            make(chan struct{}, PlaybackMaxPending),
+		now:              time.Now,
+		progress:         map[string]int{},
+		published:        map[string]bool{},
+		publishing:       map[string]bool{},
+		probing:          map[string]bool{},
+		mirrorProbed:     map[string]mirrorProbe{},
+		backgroundIntent: map[string]backgroundIntent{},
+		probeSlots:       make(chan struct{}, mirrorProbeConcurrency),
+		cacheBytes:       PlaybackCacheBytes,
 	}
 }
 
@@ -132,6 +202,15 @@ func (c *PlaybackCache) SetProbe(probe func(ctx context.Context, path string) (S
 }
 
 func (c *PlaybackCache) Root() string { return c.root }
+
+// LocalCopyExists reports whether the finished copy is on local disk. A
+// ready copy may exist only as its object-store mirror (evicted locally,
+// or made by another instance), in which case the routes proxy the
+// mirror object when they cannot redirect to it.
+func (c *PlaybackCache) LocalCopyExists(sourceID string) bool {
+	info, err := os.Stat(c.path(sourceID))
+	return err == nil && !info.IsDir()
+}
 
 func (c *PlaybackCache) path(sourceID string) string {
 	return filepath.Join(c.root, sourceID+PlaybackExtension)
@@ -163,11 +242,13 @@ func (c *PlaybackCache) publishTarget() (Uploader, bool) {
 // caller serves the local copy meanwhile. Serving a ready local copy
 // therefore never depends on object-store responsiveness — an
 // unavailable bucket costs the direct path for a while, never playback.
-// Backends that cannot presign report false at once.
+// Backends that cannot presign report false at once. A call is a playback
+// hit, so it also marks the local copy as recently played for eviction.
 func (c *PlaybackCache) PublishedKey(sourceID, mimeType string) (string, bool) {
 	if _, ok := c.publishTarget(); !ok {
 		return "", false
 	}
+	c.touch(sourceID)
 	c.state.mu.Lock()
 	done := c.published[sourceID]
 	c.state.mu.Unlock()
@@ -178,32 +259,193 @@ func (c *PlaybackCache) PublishedKey(sourceID, mimeType string) (string, bool) {
 	return "", false
 }
 
+// touch marks a local copy as recently played by refreshing its mtime,
+// throttled so the many range requests of one playback do not churn the
+// filesystem. File times come from the real clock, so the comparison
+// does as well. A missing copy (evicted, or served from the mirror
+// alone) is silently skipped, and a failed touch never affects playback.
+func (c *PlaybackCache) touch(sourceID string) {
+	path := c.path(sourceID)
+	info, err := os.Stat(path)
+	if err != nil || info.IsDir() {
+		return
+	}
+	now := time.Now()
+	if now.Sub(info.ModTime()) < playbackTouchInterval {
+		return
+	}
+	_ = os.Chtimes(path, now, now)
+}
+
+// mirrorDecisionLocked reports what is known about a copy's mirror: ready
+// when the mirror is confirmed to exist, mayEncode when an encode may
+// start despite the missing local copy, and neither while the state is
+// unknown or an inconclusive probe is still in its grace window. The
+// caller holds state.mu and has already checked a publish target exists.
+func (c *PlaybackCache) mirrorDecisionLocked(sourceID string, now time.Time) (ready, mayEncode bool) {
+	if c.published[sourceID] {
+		return true, false
+	}
+	if c.probing[sourceID] || c.publishing[sourceID] {
+		return false, false
+	}
+	probed, ok := c.mirrorProbed[sourceID]
+	if !ok {
+		return false, false
+	}
+	if probed.absent {
+		// Trusted until the deadline; afterwards the mirror may have
+		// appeared, so the state is unknown again.
+		return false, now.Before(probed.until)
+	}
+	// Inconclusive probes hold the encode off through their grace
+	// window; once the bucket has failed to answer repeatedly and the
+	// last grace has passed, encoding is the fallback.
+	return false, probed.failures >= mirrorProbeFailures && !now.Before(probed.until)
+}
+
 // probePublish resolves a copy's unknown mirror state in the background:
-// a mirror that already exists (written before a restart, say) is
-// recorded as published, and a missing one starts its upload. Concurrent
-// probes for the same copy collapse into one.
+// a mirror that already exists (written by another instance, or before a
+// restart) is recorded as published, and a missing one starts its upload
+// when a local copy is there to upload. Concurrent probes for the same
+// copy collapse into one, and a state a recent probe already settled is
+// not probed again.
 func (c *PlaybackCache) probePublish(sourceID, mimeType string) {
+	c.probeMirror(sourceID, mimeType, true)
+}
+
+// probeMirror is probePublish with the upload optional: eviction probes
+// unknown mirrors only to learn whether they exist, and must not upload
+// a copy whose content type it does not know.
+func (c *PlaybackCache) probeMirror(sourceID, mimeType string, uploadIfAbsent bool) {
+	if _, ok := c.publishTarget(); !ok {
+		return
+	}
+	now := c.now()
 	c.state.mu.Lock()
 	if c.published[sourceID] || c.probing[sourceID] || c.publishing[sourceID] || c.state.closed {
 		c.state.mu.Unlock()
 		return
 	}
+	if len(c.probing) >= mirrorProbeConcurrency*4 {
+		// The probe queue is full (a backfill pass over an unknown
+		// library); leave this copy unknown for a later call instead
+		// of queueing unbounded goroutines behind the slots.
+		c.state.mu.Unlock()
+		return
+	}
+	if probed, ok := c.mirrorProbed[sourceID]; ok && now.Before(probed.until) {
+		absent := probed.absent
+		c.state.mu.Unlock()
+		// A confirmed-absent mirror needs no new probe: upload the
+		// local copy straight away. An inconclusive probe still in
+		// its grace window is left alone until the window passes.
+		if absent && uploadIfAbsent {
+			if _, err := os.Stat(c.path(sourceID)); err == nil {
+				c.publish(sourceID, mimeType)
+			}
+		}
+		return
+	}
 	c.probing[sourceID] = true
 	c.state.mu.Unlock()
-	go func() {
-		defer func() {
-			c.state.mu.Lock()
-			delete(c.probing, sourceID)
-			c.state.mu.Unlock()
-		}()
-		if _, err := c.originals.Size(CopyObjectKey(sourceID)); err == nil {
-			c.state.mu.Lock()
-			c.published[sourceID] = true
-			c.state.mu.Unlock()
-			return
-		}
-		c.publish(sourceID, mimeType)
+	go c.runMirrorProbe(sourceID, mimeType, uploadIfAbsent)
+}
+
+// runMirrorProbe performs one mirror existence probe and records what it
+// learned. Only a definitive not-found counts as absent; any other error
+// is inconclusive and merely counts toward the encode fallback.
+func (c *PlaybackCache) runMirrorProbe(sourceID, mimeType string, uploadIfAbsent bool) {
+	defer func() {
+		c.state.mu.Lock()
+		delete(c.probing, sourceID)
+		c.state.mu.Unlock()
 	}()
+	c.probeSlots <- struct{}{}
+	defer func() { <-c.probeSlots }()
+	c.state.mu.Lock()
+	closed := c.state.closed
+	c.state.mu.Unlock()
+	if closed {
+		return
+	}
+	_, err := c.originals.Size(CopyObjectKey(sourceID))
+	// The probe is finished: clear the marker before any follow-up, so
+	// a StartBackground the intent triggers does not see its own probe
+	// still in flight and decline again. The deferred delete is a
+	// no-op second clear.
+	c.state.mu.Lock()
+	delete(c.probing, sourceID)
+	c.state.mu.Unlock()
+	now := c.now()
+	localExists := false
+	if _, statErr := os.Stat(c.path(sourceID)); statErr == nil {
+		localExists = true
+	}
+	switch {
+	case err == nil:
+		c.state.mu.Lock()
+		c.published[sourceID] = true
+		delete(c.mirrorProbed, sourceID)
+		delete(c.backgroundIntent, sourceID)
+		c.state.mu.Unlock()
+		// A newly confirmed mirror makes its local copy evictable;
+		// keep this copy, which a playback may be about to fall back
+		// to if presigning fails.
+		c.evictLocalCopies(sourceID)
+	case mirrorAbsent(err):
+		c.state.mu.Lock()
+		c.mirrorProbed[sourceID] = mirrorProbe{absent: true, until: now.Add(mirrorAbsentTTL)}
+		c.state.mu.Unlock()
+		if localExists {
+			if uploadIfAbsent {
+				c.publish(sourceID, mimeType)
+			}
+		} else {
+			c.startBackgroundIntent(sourceID)
+		}
+	default:
+		c.state.mu.Lock()
+		probed := c.mirrorProbed[sourceID]
+		probed.absent = false
+		probed.failures++
+		probed.until = now.Add(mirrorProbeGrace)
+		c.mirrorProbed[sourceID] = probed
+		c.state.mu.Unlock()
+		// With a local copy to serve, keep the old behavior of trying
+		// the upload anyway; without one, the grace window decides
+		// when an encode may fall back.
+		if localExists && uploadIfAbsent {
+			c.publish(sourceID, mimeType)
+		}
+	}
+}
+
+// mirrorAbsent reports whether a probe error definitively says the
+// mirror object does not exist, as opposed to the bucket being
+// unavailable or misconfigured.
+func mirrorAbsent(err error) bool {
+	if errors.Is(err, fs.ErrNotExist) {
+		return true
+	}
+	var missing s3NotFound
+	return errors.As(err, &missing)
+}
+
+// startBackgroundIntent starts the encode a declined StartBackground was
+// waiting for, once the mirror is known to be absent. StartBackground
+// re-checks every condition, so a busy or closed cache simply declines
+// again and the periodic backfill remains the fallback.
+func (c *PlaybackCache) startBackgroundIntent(sourceID string) {
+	c.state.mu.Lock()
+	intent, ok := c.backgroundIntent[sourceID]
+	if ok {
+		delete(c.backgroundIntent, sourceID)
+	}
+	c.state.mu.Unlock()
+	if ok {
+		c.StartBackground(intent.key, intent.revision)
+	}
 }
 
 // publish mirrors one finished local copy to the object store in the
@@ -225,8 +467,9 @@ func (c *PlaybackCache) publish(sourceID, mimeType string) {
 }
 
 // uploadCopy streams the local copy to its object key. The local file
-// stays: it is the fallback the routes serve whenever the mirror or its
-// presigned URL is unavailable.
+// stays as the fallback the routes serve whenever the mirror or its
+// presigned URL is unavailable, until eviction reclaims it under the
+// byte budget now that the mirror is confirmed.
 func (c *PlaybackCache) uploadCopy(sourceID, mimeType string) {
 	defer func() {
 		c.state.mu.Lock()
@@ -262,53 +505,118 @@ func (c *PlaybackCache) uploadCopy(sourceID, mimeType string) {
 	}
 	c.state.mu.Lock()
 	c.published[sourceID] = true
+	delete(c.mirrorProbed, sourceID)
+	delete(c.backgroundIntent, sourceID)
 	c.state.mu.Unlock()
+	c.evictLocalCopies("")
+}
+
+// evictLocalCopies enforces the local byte budget: while the finished
+// copies exceed it, the least recently played copies whose mirror is
+// confirmed are removed, oldest first. A copy is never evicted while it
+// is encoding or uploading, and never without a confirmed mirror — an
+// unmirrored copy is the only playable form of its video. Copies whose
+// mirror state is unknown are probed (oldest first, a bounded batch) so
+// a later pass can evict them once confirmed; that is how the cache
+// converges back under budget after a restart emptied the published
+// set. keep names one copy this pass must not remove. Eviction is
+// best-effort: every failure simply leaves the copy for a later pass
+// and never affects playback.
+func (c *PlaybackCache) evictLocalCopies(keep string) {
+	if _, ok := c.publishTarget(); !ok {
+		return
+	}
+	if !c.evictMu.TryLock() {
+		return
+	}
+	defer c.evictMu.Unlock()
+	classify := func(sourceID string) (evictable, unknown bool) {
+		c.state.mu.Lock()
+		defer c.state.mu.Unlock()
+		if c.state.pending[sourceID] || c.publishing[sourceID] {
+			return false, false
+		}
+		if c.published[sourceID] {
+			return true, false
+		}
+		return false, !c.probing[sourceID]
+	}
+	unknown := pruneMirroredCopies(c.root, keep, c.cacheBytes, classify)
+	for _, sourceID := range unknown {
+		c.probeMirror(sourceID, PlaybackMimeType, false)
+	}
 }
 
 // Describe reports the current state of a derived artifact and, when prepare is
-// true, starts an encode in the background.
+// true, starts an encode in the background. A copy whose local file is
+// gone (evicted, or never made on this instance) still reports ready
+// when its object-store mirror is confirmed to exist, so a standby
+// instance serves it straight from the bucket instead of re-encoding.
+// While the mirror state is unknown, Describe reports preparing and
+// probes in the background rather than starting an encode that may
+// duplicate the mirror; only a confirmed-absent mirror (or a bucket
+// that repeatedly fails to answer) lets the encode proceed.
 func (c *PlaybackCache) Describe(key string, revision int64, prepare bool) DerivedStatus {
 	sourceID := c.SourceID(key, revision)
+	mimeType := PlaybackTypeForSource(key)
 	now := c.now()
 
 	c.state.mu.Lock()
 	c.state.expireFailuresLocked(now)
 	if _, err := os.Stat(c.path(sourceID)); err == nil {
 		c.state.mu.Unlock()
-		return DerivedStatus{SourceID: sourceID, MimeType: PlaybackTypeForSource(key), State: StateReady}
+		c.touch(sourceID)
+		return DerivedStatus{SourceID: sourceID, MimeType: mimeType, State: StateReady}
+	}
+	if _, canMirror := c.publishTarget(); canMirror {
+		ready, mayEncode := c.mirrorDecisionLocked(sourceID, now)
+		if ready {
+			c.state.mu.Unlock()
+			return DerivedStatus{SourceID: sourceID, MimeType: mimeType, State: StateReady}
+		}
+		if !mayEncode && !c.state.pending[sourceID] && !c.state.closed {
+			c.state.mu.Unlock()
+			c.probePublish(sourceID, mimeType)
+			return DerivedStatus{SourceID: sourceID, MimeType: mimeType, State: StatePreparing}
+		}
 	}
 	if _, ok := c.state.failures[sourceID]; ok {
 		c.state.mu.Unlock()
-		return DerivedStatus{SourceID: sourceID, MimeType: PlaybackTypeForSource(key), State: StateFailed}
+		return DerivedStatus{SourceID: sourceID, MimeType: mimeType, State: StateFailed}
 	}
 	if c.state.closed {
 		c.state.mu.Unlock()
-		return DerivedStatus{SourceID: sourceID, MimeType: PlaybackTypeForSource(key), State: StatePreparing}
+		return DerivedStatus{SourceID: sourceID, MimeType: mimeType, State: StatePreparing}
 	}
 	if c.state.pending[sourceID] {
 		progress := c.progress[sourceID]
 		c.state.mu.Unlock()
-		return DerivedStatus{SourceID: sourceID, MimeType: PlaybackTypeForSource(key), State: StatePreparing, Progress: progress}
+		return DerivedStatus{SourceID: sourceID, MimeType: mimeType, State: StatePreparing, Progress: progress}
 	}
 	if reason := c.ffmpegMissingLocked(); reason != "" {
 		c.state.mu.Unlock()
-		return DerivedStatus{SourceID: sourceID, MimeType: PlaybackTypeForSource(key), State: StateIdle, Error: reason}
+		return DerivedStatus{SourceID: sourceID, MimeType: mimeType, State: StateIdle, Error: reason}
 	}
 	if !prepare {
 		c.state.mu.Unlock()
-		return DerivedStatus{SourceID: sourceID, MimeType: PlaybackTypeForSource(key), State: StateIdle}
+		return DerivedStatus{SourceID: sourceID, MimeType: mimeType, State: StateIdle}
 	}
 	c.state.pending[sourceID] = true
+	delete(c.backgroundIntent, sourceID)
 	c.state.mu.Unlock()
 
 	// encode releases the pending marker, so Describe must not clear it.
 	go c.encode(sourceID, key, false)
-	return DerivedStatus{SourceID: sourceID, MimeType: PlaybackTypeForSource(key), State: StatePreparing}
+	return DerivedStatus{SourceID: sourceID, MimeType: mimeType, State: StatePreparing}
 }
 
 // StartBackground begins a low-priority encode for a source nobody is waiting
 // for. It only starts while no other encode is pending, so a viewer's request
-// never queues behind the backfill, and it reports whether it started.
+// never queues behind the backfill, and it reports whether it started. A
+// source whose mirror already exists needs no encode, and one whose
+// mirror state is unknown is probed first — the encode starts when the
+// probe confirms the mirror is absent, so a standby instance does not
+// re-encode copies the bucket already holds.
 func (c *PlaybackCache) StartBackground(key string, revision int64) bool {
 	sourceID := c.SourceID(key, revision)
 	c.state.mu.Lock()
@@ -325,11 +633,26 @@ func (c *PlaybackCache) StartBackground(key string, revision int64) bool {
 		c.state.mu.Unlock()
 		return false
 	}
+	if _, canMirror := c.publishTarget(); canMirror {
+		ready, mayEncode := c.mirrorDecisionLocked(sourceID, c.now())
+		if ready {
+			delete(c.backgroundIntent, sourceID)
+			c.state.mu.Unlock()
+			return false
+		}
+		if !mayEncode {
+			c.backgroundIntent[sourceID] = backgroundIntent{key: key, revision: revision}
+			c.state.mu.Unlock()
+			c.probePublish(sourceID, PlaybackTypeForSource(key))
+			return false
+		}
+	}
 	if reason := c.ffmpegMissingLocked(); reason != "" {
 		c.state.mu.Unlock()
 		return false
 	}
 	c.state.pending[sourceID] = true
+	delete(c.backgroundIntent, sourceID)
 	c.state.mu.Unlock()
 	go c.encode(sourceID, key, true)
 	return true
@@ -513,6 +836,10 @@ func (c *PlaybackCache) encode(sourceID, key string, background bool) (err error
 	// backends) so the first viewer can already stream it directly; the
 	// upload runs in the background and never delays the encode's caller.
 	c.publish(sourceID, PlaybackTypeForSource(key))
+	// The new copy may have pushed the cache over its byte budget;
+	// reclaim the least recently played mirrored copies. This copy is
+	// kept: its mirror is not confirmed yet.
+	c.evictLocalCopies(sourceID)
 	return nil
 }
 
@@ -855,6 +1182,10 @@ func (c *PlaybackCache) RemoveOrphans(current map[string]bool, minAge time.Durat
 				}
 				c.state.mu.Lock()
 				delete(c.published, sourceID)
+				delete(c.mirrorProbed, sourceID)
+				delete(c.backgroundIntent, sourceID)
+				delete(c.mirrorProbed, sourceID)
+				delete(c.backgroundIntent, sourceID)
 				c.state.mu.Unlock()
 			}
 		}
@@ -914,6 +1245,8 @@ func (c *PlaybackCache) RemoveOrphanMirrors(ctx context.Context, current map[str
 		removed++
 		c.state.mu.Lock()
 		delete(c.published, sourceID)
+		delete(c.mirrorProbed, sourceID)
+		delete(c.backgroundIntent, sourceID)
 		c.state.mu.Unlock()
 	}
 	return removed, failed
