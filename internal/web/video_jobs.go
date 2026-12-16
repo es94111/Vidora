@@ -845,6 +845,7 @@ func (s *Server) apiVideoBundle(w http.ResponseWriter, r *http.Request, videoID 
 		s.writeError(w, http.StatusInternalServerError, messageBundleReadFailure)
 	}
 	if kind == "all" || kind == "captions" {
+		renderTranslated := captions.PrepareTranslatedExport(splitSegments, splitCues, settings)
 		// Keep legacy bilingual paths for existing bundle consumers.
 		for _, format := range []string{"vtt", "srt", "ass"} {
 			for _, variant := range []struct{ suffix, language string }{
@@ -858,7 +859,7 @@ func (s *Server) apiVideoBundle(w http.ResponseWriter, r *http.Request, videoID 
 				if variant.language == "original" {
 					body = captions.ExportTrack(segments, format, "original", cues, settings)
 				} else {
-					body = captions.Export(splitSegments, format, variant.language, splitCues, settings)
+					body = renderTranslated(format, variant.language)
 				}
 				if err := writeZipEntry(archive, "captions/transcript"+suffix+"."+format, body); err != nil {
 					fail(err)

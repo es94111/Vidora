@@ -1,23 +1,54 @@
 package captions
 
 import (
-	"cmp"
 	"math"
-	"slices"
+	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/es94111/vidora/internal/segmentation"
 	"github.com/es94111/vidora/internal/textlayout"
 )
 
+// A timeline gets a single allowance, shared across groups and recursive
+// retries. Charge scanned bytes plus a fixed cost per row/cut comparison.
+// This allows thousands of ordinary clauses but bounds dense punctuation
+// to at most 65,536 comparisons, even when no candidate is usable.
+const (
+	maxPaginationWork = 2 << 20
+	rowComparisonCost = 32
+	maxCutAttempts    = 64
+)
+
+type paginationWork struct {
+	remaining int
+}
+
+func newPaginationWork() *paginationWork {
+	return &paginationWork{remaining: maxPaginationWork}
+}
+
+func (work *paginationWork) spend(cost int) bool {
+	if cost > work.remaining {
+		work.remaining = 0
+		return false
+	}
+	work.remaining -= cost
+	return true
+}
+
 // A translated sentence can span several short English STT rows. When both
 // languages fit, keep the thought intact. Otherwise pair a Chinese clause
 // break with a real source timestamp instead of independently cutting two
 // texts and intersecting their estimated times.
-func phrasePages(rows []map[string]any, cue map[string]any, budget SplitBudget) ([]map[string]any, []map[string]any) {
-	text := strings.TrimSpace(stringOf(cue["text"]))
+func (work *paginationWork) phrasePages(rows []map[string]any, cue map[string]any, budget SplitBudget) ([]map[string]any, []map[string]any) {
+	text := stringOf(cue["text"])
+	if len(rows) < 2 || len(rows) > 24 || len(text) > 1024 || !work.spend(len(text)+len(rows)) || !utf8.ValidString(text) {
+		return nil, nil
+	}
+	text = strings.TrimSpace(text)
 	start, end := boundsOf(cue)
-	if len(rows) > 24 || len(text) > 1024 || !textlayout.LooksChinese(text) {
+	if !textlayout.LooksChinese(text) {
 		return nil, nil
 	}
 	words := make([]string, len(rows))
@@ -30,7 +61,11 @@ func phrasePages(rows []map[string]any, cue map[string]any, budget SplitBudget) 
 				return nil, nil
 			}
 		}
-		words[i] = strings.TrimSpace(stringOf(row["source_text"]))
+		source := stringOf(row["source_text"])
+		if len(source) > 4096 || !work.spend(len(source)) {
+			return nil, nil
+		}
+		words[i] = strings.TrimSpace(source)
 		if textlayout.LooksChinese(words[i]) || len(segmentation.InternalSentenceBreaks(words[i])) > 0 ||
 			(i+1 < len(rows) && segmentation.EndsSentence(words[i])) {
 			return nil, nil
@@ -47,10 +82,13 @@ func phrasePages(rows []map[string]any, cue map[string]any, budget SplitBudget) 
 		score       float64
 	}
 	// Bound retries even on malformed input with many possible cuts.
-	remainingCutAttempts := 64
+	remainingCutAttempts := maxCutAttempts
 	var parts, translations []map[string]any
 	var appendPhrasePages func(int, int, int64, int64, string) bool
 	appendPhrasePages = func(first, last int, from, to int64, phrase string) bool {
+		if !work.spend(len(phrase)) {
+			return false
+		}
 		targetWidth := segmentation.DisplayWidth(phrase)
 		sourceWidth := widths[last] - widths[first]
 		breaks := segmentation.InternalSentenceBreaks(phrase)
@@ -71,22 +109,39 @@ func phrasePages(rows []map[string]any, cue map[string]any, budget SplitBudget) 
 		if last-first < 2 || len(breaks) >= last-first || remainingCutAttempts == 0 {
 			return false
 		}
-		var candidates []cut
-		for offset, next := range phrase {
+		// Keep only the best cuts that could still be tried. Inserting
+		// after ties preserves the original stable traversal order.
+		var best [maxCutAttempts]cut
+		count, left, previous := 0, 0, 0
+		endOffset := 0
+		previousEndsClause := false
+		for _, cluster := range textlayout.GraphemeClusters(phrase, true) {
+			offset := endOffset
+			endOffset += len(cluster)
+			next, _ := utf8.DecodeRuneInString(cluster)
+			sentenceEnd := breaks[offset]
+			punctuation := sentenceEnd || previousEndsClause
+			// A joiner can attach the punctuation to the preceding letter.
+			lastBase, _ := utf8.DecodeLastRuneInString(strings.TrimRightFunc(cluster, func(r rune) bool {
+				return r == '\u200D' || textlayout.IsSpace(r) || textlayout.IsLayoutExtend(r)
+			}))
+			previousEndsClause = lastBase == '，' || lastBase == '：'
 			if strings.ContainsRune(lineStartForbidden, next) {
 				continue
 			}
-			prefix := phrase[:offset]
-			sentenceEnd := breaks[offset]
-			punctuation := sentenceEnd || strings.HasSuffix(prefix, "，") || strings.HasSuffix(prefix, "：")
 			if !punctuation && !clauseStart(phrase[offset:]) {
 				continue
 			}
-			left := segmentation.DisplayWidth(phrase[:offset])
+			// Each interval is measured once, not once per later prefix.
+			left += segmentation.DisplayWidth(phrase[previous:offset])
+			previous = offset
 			if left == 0 || left == targetWidth || (!sentenceEnd && min(left, targetWidth-left) < 8) {
 				continue
 			}
 			ratio := float64(left) / float64(targetWidth)
+			if !work.spend((last - first - 1) * rowComparisonCost) {
+				return false
+			}
 			for i := first + 1; i < last; i++ {
 				t, _ := boundsOf(rows[i])
 				if t-from < 850 || to-t < 850 {
@@ -108,13 +163,17 @@ func phrasePages(rows []map[string]any, cue map[string]any, budget SplitBudget) 
 				if sentenceEnd {
 					score -= 1
 				}
-				candidates = append(candidates, cut{i, offset, t, score})
+				at := sort.Search(count, func(n int) bool { return best[n].score > score })
+				if at < remainingCutAttempts {
+					count = min(count+1, remainingCutAttempts)
+					copy(best[at+1:count], best[at:count-1])
+					best[at] = cut{i, offset, t, score}
+				}
 			}
 		}
-		slices.SortStableFunc(candidates, func(a, b cut) int { return cmp.Compare(a.score, b.score) })
 		before := len(parts)
-		for _, c := range candidates {
-			if remainingCutAttempts == 0 {
+		for _, c := range best[:count] {
+			if remainingCutAttempts == 0 || work.remaining == 0 {
 				break
 			}
 			remainingCutAttempts--
@@ -153,11 +212,12 @@ func PlaybackTranslations(rows, cues []map[string]any, budget SplitBudget) ([]ma
 	out := make([]map[string]any, 0, len(cues))
 	next := 0
 	paged := false
+	work := newPaginationWork()
 	for _, group := range groups {
 		out = append(out, cues[next:group.CueIndex]...)
 		next = group.CueIndex + 1
 		cue := cues[group.CueIndex]
-		_, pages := phrasePages(rows[group.SourceStart:group.SourceEnd], cue, budget)
+		_, pages := work.phrasePages(rows[group.SourceStart:group.SourceEnd], cue, budget)
 		if len(pages) < 2 {
 			copy := cloneMap(cue)
 			copy["source_text"] = group.SourceText

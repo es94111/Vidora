@@ -194,7 +194,9 @@ func boundaryRanks(runes []rune) map[int]int {
 			for end < length && (sentenceMarks[runes[end]] || runes[end] == '.') {
 				end++
 			}
-			for end < length && closers[runes[end]] {
+			// A mark or variation selector belongs to the punctuation or
+			// closing quote. Never put the sentence boundary before it.
+			for end < length && (closers[runes[end]] || textlayout.IsLayoutExtend(runes[end])) {
 				end++
 			}
 			ranks[end] = sentenceBoundaryRank

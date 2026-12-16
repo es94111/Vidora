@@ -279,6 +279,7 @@ CAPTIONS_HARNESS_OK 24
 | 範圍 | 對應測試 |
 | --- | --- |
 | 逐字時間與中英文轉錄、校正、覆核及翻譯提示 | TestTaiwanSpeechPrompt、TestSpeechTimingAndEnglishReview、TestTaiwanTranslationRequests |
+| 分頁運算總量及耗盡後保留字幕 | internal/captions/phrases_test.go 的 TestPaginationWorkLimit、TestPaginationFallback |
 | 省略號與舊稿分頁回退 | internal/captions/phrases_test.go 的 TestCaptionEllipsis、TestPhrasePagesRetryAtLaterTimestamp、TestPhrasePagesAbandonUnusableCuts |
 | 英文長句與中文子句時間、ASS 換行 | TestLongEnglishClauseKeepsQuantity、TestGroupedChinesePhrases、TestChineseLineCut、TestPhrasePlaybackAndDownload |
 | 分頁不影響整句跳轉與自動切句 | TestOpenAPICaptionTimeline、TestSplitPreservesPagedTranslation、TestPhrasePlaybackAndDownload、tests/vue/captions/captions-store.test.ts、tests/frontend/captions-harness.ts、tests/frontend/harness.ts |
@@ -300,6 +301,8 @@ v1.125.0 驗收輸出節錄
 --- PASS: TestCaptionEllipsis (0.00s)
 --- PASS: TestPhrasePagesRetryAtLaterTimestamp (0.00s)
 --- PASS: TestPhrasePagesAbandonUnusableCuts (0.00s)
+--- PASS: TestPaginationWorkLimit (0.00s)
+--- PASS: TestPaginationFallback (0.12s)
 --- PASS: TestChineseLineCut (0.00s)
 --- PASS: TestEvictionProbesUnknownMirrorBeforeEvicting (0.02s)
 --- PASS: TestEvictionRetriesExpiredInconclusiveProbe (0.02s)
