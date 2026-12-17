@@ -507,7 +507,7 @@ func (s *Server) jobStepTranscribe(ctx context.Context, job *jobs.Context) error
 	if err != nil {
 		return err
 	}
-	noteQuality(ctx, job, "transcribe", provider.Model)
+	logQualitySettings(ctx, job, "transcribe", provider.Model)
 	signature := providerSignature(provider)
 	metadata := map[string]any{
 		"source_version":     int64(numberOf(video["current_source_version"])),
@@ -1014,7 +1014,7 @@ func (s *Server) jobStepAICorrect(ctx context.Context, job *jobs.Context) error 
 					return err
 				}
 				var stats ai.ReviewStats
-				accepted, stats = ai.CheckCorrections(complete, corrected, request, reviewRounds(job) > 0)
+				accepted, stats = ai.CheckCorrections(complete, corrected, request, checkpointBool(job, "repair_corrections"))
 				if stats.Flagged > 0 {
 					job.Warn(ctx, fmt.Sprintf("校正第 %d 批標記 %d 段，補修 %d 段，沿用前稿 %d 段。原因 %v。", batchIndex+1, stats.Flagged, stats.Repaired, stats.Flagged-stats.Repaired, stats.Reasons))
 				}
@@ -1336,12 +1336,12 @@ func (s *Server) jobStepTranslatePreview(ctx context.Context, job *jobs.Context)
 		if err != nil {
 			return err
 		}
-		if len(translated) != len(batch) {
-			return errors.New("翻譯結果不完整，候選譯文未套用。")
-		}
 		translated, err = reviewTranslations(ctx, job, complete, input, translated, terms)
 		if err != nil {
 			return err
+		}
+		if len(translated) != len(batch) {
+			return errors.New("翻譯結果不完整，候選譯文未套用。")
 		}
 		batchTranslations, batchCues, _ := translationWrites(batch, translated)
 		translations = append(translations, batchTranslations...)
@@ -1419,13 +1419,23 @@ func (s *Server) jobStepAssets(ctx context.Context, job *jobs.Context) error {
 		return complete(messages, jsonMode)
 	}
 	var stats ai.ReadingStats
-	assets, err := ai.GenerateReadingWithStats(checked, rows, noteChunk, index, reviewRounds(job), &stats)
-	job.Note(ctx, fmt.Sprintf("閱讀內容完成 %d 輪複審，標記 %d 次，補修 %d 次。%s", stats.Completed, stats.Flagged, stats.Repaired, stats.Reason))
+	var assets map[string]string
+	if _, pinned := job.Params["review_rounds"]; pinned {
+		assets, err = ai.GenerateReadingWithStats(checked, rows, noteChunk, index, reviewRounds(job), &stats)
+	} else {
+		assets, err = ai.GenerateLegacyReading(checked, rows, noteChunk, index, &stats)
+	}
+	message := fmt.Sprintf("閱讀內容完成 %d 輪複審，累計標記 %d 欄，補修 %d 欄。%s", stats.Completed, stats.Flagged, stats.Repaired, stats.Reason)
+	if stats.Flagged > stats.Repaired || err != nil {
+		job.Warn(ctx, message)
+	} else {
+		job.Note(ctx, message)
+	}
 	if err != nil {
 		if assets == nil || jobStopError(ctx, err) {
 			return err
 		}
-		job.Warn(ctx, "摘要複審未完成，保留上一輪完整的雙語版本。")
+		job.Warn(ctx, "摘要複審未完成，未通過的欄位沿用先前已核對的版本。")
 	}
 	if err := job.Check(ctx); err != nil {
 		return err
@@ -1961,7 +1971,7 @@ func (s *Server) jobComplete(ctx context.Context, provider ai.Provider, owner *s
 // to the job, and repeated after a transient service failure (see
 // retryingJobComplete) so one dropped answer does not fail the whole job.
 func (s *Server) jobCompleteForJob(ctx context.Context, provider ai.Provider, job *jobs.Context, operation string) ai.CompleteFunc {
-	noteQuality(ctx, job, operation, provider.Model)
+	logQualitySettings(ctx, job, operation, provider.Model)
 	return retryingJobComplete(ctx, job,
 		s.jobCompleteWithAttribution(ctx, provider, jobOwner(job), job.VideoID, job.JobID, operation))
 }

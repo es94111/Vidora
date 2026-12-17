@@ -10,6 +10,8 @@
 
 ## 可重現的驗收
 
+- [x] 更新 OpenAPI 3.2.1、契約與測試對照表。以 Redocly 及 Go 契約測試驗證同步閱讀、匯入輪數及重送行為。
+
 - [x] `internal/ai/quality_test.go` 以合成對話檢查錯位、術語、數量、時間範圍與摘要證據。即使未建章節，有時間軸的逐字稿也要在兩份完整總結中提供時間碼。
 - [x] `internal/web/audio_pipeline_test.go` 使用本機模擬模型處理音訊，正常路徑應有一次辨識、三次翻譯、三次閱讀生成。同步閱讀指定 0、1、2 輪時分別呼叫一次、兩次和三次，錯誤參數不得呼叫模型。
 - [x] `internal/segmentation/reading_test.go`、`internal/captions/quality_test.go` 與 `internal/store/correction_timings_test.go` 檢查數字、程式碼、逐字時間、手動斷句及顯示配對。

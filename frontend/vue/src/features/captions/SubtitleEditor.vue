@@ -18,6 +18,7 @@
  * - Late responses never repaint after a video switch (L07/X10 — the store
  *   drops them; this component additionally ignores stale form submits).
  */
+import { DEFAULT_REVIEW_ROUNDS } from "../../core/review";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useToast } from "../../composables/useToast";
 import { useCaptionsStore } from "../../stores/captions";
@@ -63,8 +64,8 @@ const confirmAction = useWorkspaceConfirm();
 
 /* ── search (legacy debounced(renderTranscript, 200)) ─────────────────── */
 
-const reviewRounds = ref(2);
-watch(() => captions.videoId, () => { reviewRounds.value = 2; });
+const reviewRounds = ref(DEFAULT_REVIEW_ROUNDS);
+watch(() => captions.videoId, () => { reviewRounds.value = DEFAULT_REVIEW_ROUNDS; });
 const query = ref("");
 const shownQuery = ref("");
 let searchTimer: ReturnType<typeof setTimeout> | null = null;

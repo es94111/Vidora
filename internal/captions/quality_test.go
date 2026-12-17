@@ -50,3 +50,25 @@ func TestWordTimingsKeepUntimedDigits(t *testing.T) {
 		t.Fatal(left, right)
 	}
 }
+
+func TestDenseCaptionPagesRespectTimeBudget(t *testing.T) {
+	for _, tc := range []struct {
+		ms    int64
+		count int
+	}{{1500, 1}, {2500, 2}, {4500, 4}} {
+		pages := assPages("a\nb\nc\nd", 0, tc.ms, 1, false, true)
+		if len(pages) != tc.count {
+			t.Errorf("%d: %v", tc.ms, pages)
+		}
+		var lines []string
+		for _, p := range pages {
+			if p.end-p.start < 1000 {
+				t.Fatal(p)
+			}
+			lines = append(lines, p.text)
+		}
+		if strings.Join(lines, "\n") != "a\nb\nc\nd" {
+			t.Fatal(pages)
+		}
+	}
+}

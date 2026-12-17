@@ -372,7 +372,7 @@ func (s *Store) ConsumePlaylistImportPreview(ctx context.Context, previewID stri
 		if len(selection) > 0 {
 			params["language"] = selection
 		}
-		job, err := s.CreateJob(ctx, JobOptions{
+		job, err := s.CreateProcessingJob(ctx, JobOptions{
 			VideoID: textOf(video["id"]), Language: summary, AutoProcess: autoProcess,
 			Owner: &owner, Kind: "pipeline", Params: params, Glossary: glossary,
 			Corrections: correctionsSnapshot,
@@ -499,7 +499,7 @@ func (s *Store) CreateURLImportJob(ctx context.Context, owner, sourceURL, title 
 		}
 		params["language"] = selection
 	}
-	job, err := s.CreateJob(ctx, JobOptions{
+	job, err := s.CreateProcessingJob(ctx, JobOptions{
 		VideoID: videoID, Language: summary, AutoProcess: autoProcess, Owner: &owner,
 		Kind: "pipeline", Params: params, Corrections: corrections,
 	})

@@ -256,11 +256,11 @@ func TestSpeechTimingAndEnglishReview(t *testing.T) {
 
 func TestNeighborTermsDoNotAdvance(t *testing.T) {
 	row := map[string]any{"source_text": "We finished testing the package.", TranslationContextKey: map[string]string{"after": "Next up is formal verification."}}
-	if got := cueIssue(row, "", "接下來進行形式化驗證", nil); got != "借用鄰句術語" {
+	if got := TranslationCueIssue(row, "", "接下來進行形式化驗證", nil); got != "借用鄰句術語" {
 		t.Fatal(got)
 	}
 	row["source_text"] = "Formal verification is still running."
-	if got := cueIssue(row, "", "形式化驗證仍在進行中", nil); got != "" {
+	if got := TranslationCueIssue(row, "", "形式化驗證仍在進行中", nil); got != "" {
 		t.Fatal(got)
 	}
 }

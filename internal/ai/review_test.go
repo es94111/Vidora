@@ -1,6 +1,7 @@
 package ai_test
 
 import (
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -11,10 +12,11 @@ import (
 func TestReviewedAssetsKeepValidatedDraft(t *testing.T) {
 	first := repairFields(nil)
 	second := repairFields(map[string]any{"summary_zh": "已核對的摘要。"})
-	third := repairFields(map[string]any{"summary_full_original": "missing sections"})
-	script := &repairScript{replies: []repairReply{repairReplyOf(t, first), repairReplyOf(t, second), repairReplyOf(t, third)}}
+	// Both broken fields must retain their most recently verified values.
+	third := repairFields(map[string]any{"summary_zh": "", "summary_full_original": "missing sections"})
+	script := &repairScript{replies: []repairReply{repairReplyOf(t, first), repairReplyOf(t, second), repairReplyOf(t, third), repairReplyOf(t, third)}}
 	assets, err := ai.GenerateReviewedAssets(script.complete, repairSegments(), nil, "[00:00:00] 測試流程", 2)
-	if err == nil || len(assets) != 6 || assets["summary_zh"] != second["summary_zh"] || len(script.calls) != 3 {
+	if err == nil || len(assets) != 6 || assets["summary_zh"] != second["summary_zh"] || assets["summary_full_original"] != repairValidOriginal || len(script.calls) != 4 {
 		t.Fatalf("review: %v %v", assets, err)
 	}
 	for _, call := range script.calls {
@@ -22,6 +24,20 @@ func TestReviewedAssetsKeepValidatedDraft(t *testing.T) {
 	}
 	repairExpectContains(t, "revision", script.calls[2].messages[2].Content.(string), "已核對的摘要")
 	repairExpectContains(t, "prompt", script.calls[0].messages[0].Content.(string), "自然英文", "實際例子", "時間標記", "產品全名")
+}
+
+func TestReviewedAssetsRepairOnlyMissingFields(t *testing.T) {
+	updated := repairFields(map[string]any{"summary_zh": "已修正的摘要。"})
+	delete(updated, "intro_zh")
+	repaired := map[string]any{"intro_zh": "重新核對的簡介。", "summary_zh": "不應取代有效的欄位。"}
+	script := &repairScript{replies: []repairReply{
+		repairReplyOf(t, repairFields(nil)), repairReplyOf(t, updated), repairReplyOf(t, repaired),
+	}}
+	var stats ai.ReadingStats
+	assets, err := ai.GenerateReadingWithStats(script.complete, repairSegments(), nil, "", 1, &stats)
+	if err != nil || assets["summary_zh"] != updated["summary_zh"] || assets["intro_zh"] != repaired["intro_zh"] || stats.Completed != 1 || stats.Repaired != 1 || len(script.calls) != 3 {
+		t.Fatalf("review: %v %v %v", assets, stats, err)
+	}
 }
 
 func TestShortResponseRejectsNextSentence(t *testing.T) {
@@ -208,5 +224,76 @@ func TestReviewRepairsCompressedRestrictions(t *testing.T) {
 	got, err := ai.ReviewTranslations(script.complete, input, draft, nil, 1)
 	if err != nil || len(script.calls) != 2 || got[0]["text"] != "這份文件不能刪除，也不能分享" {
 		t.Fatal(got, err)
+	}
+}
+
+func TestReadingRepairFailureRetainsVerifiedFields(t *testing.T) {
+	newIntro := "另一份已完成的簡介。"
+	review := repairFields(map[string]any{"intro_zh": newIntro})
+	delete(review, "summary_full_original")
+	script := &repairScript{replies: []repairReply{
+		repairReplyOf(t, repairFields(nil)), repairReplyOf(t, review), {body: "{}"},
+	}}
+	assets, err := ai.GenerateReviewedAssets(script.complete, repairSegments(), nil, "", 1)
+	if err == nil || len(assets) != 6 || assets["summary_full_original"] != repairValidOriginal || assets["intro_zh"] != newIntro || len(script.calls) != 3 {
+		t.Fatalf("failed field recovery: %v %v", assets, err)
+	}
+}
+
+func TestTimedReviewKeepsWordRanges(t *testing.T) {
+	input := []map[string]any{{"id": 1, "source_text": "本を読む", "start_ms": 0, "end_ms": 2200,
+		"word_timings": []any{map[string]any{"text": "本を", "start_ms": 0}, map[string]any{"text": "読む", "start_ms": 950}}}}
+	replies := []string{
+		`{"translations":[{"id":1,"text":"看書","fragments":[{"word_start":0,"word_end":0,"text":"書"},{"word_start":1,"word_end":1,"text":"看"}]}]}`,
+		`{"translations":[{"id":1,"text":"讀書"}]}`,
+		`{"translations":[{"id":1,"text":"讀書","fragments":[{"word_start":0,"word_end":0,"text":"書"},{"word_start":1,"word_end":1,"text":"閱讀"}]}]}`,
+	}
+	calls := 0
+	complete := func(messages []ai.Message, _ bool) (string, error) {
+		if !strings.Contains(messages[1].Content.(string), "word_start") || calls >= len(replies) {
+			t.Fatalf("call %d omitted timed prompt", calls)
+		}
+		calls++
+		return replies[calls-1], nil
+	}
+	draft, err := ai.TranslateCueBatchOnce(complete, input, nil, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stats ai.ReviewStats
+	result, err := ai.ReviewTranslationBatch(complete, input, draft, nil, 1, &stats)
+	if err != nil || stats.Checked != 1 || stats.Repaired != 1 || calls != 3 {
+		t.Fatalf("review %v %v calls=%d", err, stats, calls)
+	}
+	cues := result[0]["cues"].([]any)
+	if len(cues) != 2 || cues[1].(map[string]any)["start_ms"] != 950 || cues[1].(map[string]any)["text"] != "閱讀" {
+		t.Fatalf("timed cues %v", cues)
+	}
+}
+
+func TestPartialReadingRepairKeepsEveryVerifiedField(t *testing.T) {
+	first := repairFields(nil)
+	review := repairFields(map[string]any{"summary_original": "Checked conclusion."})
+	delete(review, "intro_zh")
+	delete(review, "summary_zh")
+	fixed := map[string]any{"intro_zh": "已補好的簡介。"}
+	script := &repairScript{replies: []repairReply{repairReplyOf(t, first), repairReplyOf(t, review), repairReplyOf(t, fixed)}}
+	var stats ai.ReadingStats
+	got, err := ai.GenerateReadingWithStats(script.complete, repairSegments(), nil, "", 1, &stats)
+	if err == nil || len(got) != 6 || got["summary_original"] != review["summary_original"] || got["intro_zh"] != fixed["intro_zh"] || got["summary_zh"] != first["summary_zh"] || stats.Flagged != 2 || stats.Repaired != 1 || stats.Reason == "" || len(script.calls) != 3 {
+		t.Fatal(err, got, stats, len(script.calls))
+	}
+}
+
+func TestReadingSecondRoundAfterFirstReviewFails(t *testing.T) {
+	first := repairReplyOf(t, repairFields(nil))
+	finish := repairReplyOf(t, repairFields(map[string]any{"summary_zh": "第二輪核對完成。"}))
+	for _, failed := range []repairReply{{err: errors.New("private failure")}, {body: "malformed"}} {
+		script := &repairScript{replies: []repairReply{first, failed, finish}}
+		var stats ai.ReadingStats
+		result, err := ai.GenerateReadingWithStats(script.complete, repairSegments(), nil, "", 2, &stats)
+		if err == nil || len(script.calls) != 3 || stats.Completed != 1 || result["summary_zh"] != "第二輪核對完成。" || stats.Reason == "" || strings.Contains(stats.Reason, "private") {
+			t.Fatal(err, stats, len(script.calls))
+		}
 	}
 }

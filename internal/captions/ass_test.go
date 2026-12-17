@@ -64,7 +64,7 @@ func TestAssStyleColumns(t *testing.T) {
 		t.Errorf("default primary style line\n got %q\nwant %q", got, want)
 	}
 	secondary := assStyleColumns(cleaned, true)
-	if secondary["Name"] != "English" || secondary["Fontsize"] != 30 || secondary["PrimaryColour"] != "&H00FFE3BD" {
+	if secondary["Name"] != "English" || secondary["Fontsize"] != 30 || secondary["PrimaryColour"] != "&H00FF0000" {
 		t.Errorf("default English style = %#v", secondary)
 	}
 
@@ -237,6 +237,27 @@ func TestExportAssPagesOneLineCues(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("dialogues = %q, want %q", got, want)
+	}
+}
+
+// An approved four-line cue has the same text and time span in all
+// exports, even when ASS needs two pages to display it.
+func TestDisplayPagesPreserveExportedCue(t *testing.T) {
+	const source = "One\nTwo\nThree\nFour"
+	segments := []map[string]any{{"start_ms": 1000, "end_ms": 6000, "source_text": source}}
+	render := func(format string) string {
+		return Export(segments, format, "original", nil, map[string]any{"secondary_max_lines": 2})
+	}
+	for _, format := range []string{"srt", "vtt"} {
+		want := FormatTimestamp(1000, format == "srt") + " --> " + FormatTimestamp(6000, format == "srt") + "\n" + source
+		if text := render(format); strings.Count(text, " --> ") != 1 || !strings.Contains(text, want) {
+			t.Errorf("%s lost the source cue: %q", format, text)
+		}
+	}
+	pages := assDialogues(render("ass"))
+	if len(pages) != 2 || pages[0][0] != "0:00:01.00" || pages[0][1] != pages[1][0] || pages[1][1] != "0:00:06.00" ||
+		strings.ReplaceAll(pages[0][2]+"\n"+pages[1][2], `\N`, "\n") != source {
+		t.Fatalf("display pages changed the cue: %v", pages)
 	}
 }
 

@@ -22,6 +22,7 @@
  * - No legacy app.js / whole-page controller is loaded (X14); the single watch
  *   reporter lives behind PlayerShell.
  */
+import { DEFAULT_REVIEW_ROUNDS } from "../../core/review";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type PropType } from "vue";
 import BaseDialog from "../../components/BaseDialog.vue";
 import BaseLoading from "../../components/BaseLoading.vue";
@@ -475,8 +476,8 @@ onBeforeUnmount(() => {
 
 const currentVideo = computed(() => store.currentVideo);
 const startingAudio = ref(false);
-const audioReviewRounds = ref(2);
-watch(() => currentVideo.value?.id, () => { audioReviewRounds.value = 2; });
+const audioReviewRounds = ref(DEFAULT_REVIEW_ROUNDS);
+watch(() => currentVideo.value?.id, () => { audioReviewRounds.value = DEFAULT_REVIEW_ROUNDS; });
 const audioNeedsProcessing = computed(() =>
   Boolean(currentVideo.value?.playerMedia?.playback?.background && currentVideo.value.segmentCount === 0
     && !jobs.activeJobs.some((job) => job.videoId === currentVideo.value?.id)));

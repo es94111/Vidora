@@ -819,3 +819,40 @@ func scrubText(value string, scrub map[string]string) string {
 	}
 	return value
 }
+
+func TestCorrectionRepairPinnedIndependentlyOfTranslationReview(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		legacy bool
+		rounds int
+	}{{"zero", false, 0}, {"two", false, 2}, {"legacy", true, 2}} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newJobHarness(t)
+			opts := store.JobOptions{VideoID: h.newVideo("原文校正"), Owner: jobOwnerPointer(), Kind: "pipeline", Params: map[string]any{"review_rounds": tc.rounds}}
+			create := h.store.CreateProcessingJob
+			if tc.legacy {
+				create = h.store.CreateJob
+			}
+			j, err := create(t.Context(), opts)
+			if err != nil || j == nil {
+				t.Fatal(err)
+			}
+			id := textValue(j["id"])
+			h.claim(id, "worker-a", 120)
+			if _, err = h.store.FinishJob(t.Context(), id, "worker-a", "failed", "處理失敗", "模型逾時"); err != nil {
+				t.Fatal(err)
+			}
+			retry, err := h.store.RetryJob(t.Context(), id, nil)
+			if err != nil || retry == nil {
+				t.Fatal(err)
+			}
+			for _, job := range []map[string]any{j, retry} {
+				checkpoint := job["checkpoint"].(map[string]any)
+				params := job["params"].(map[string]any)
+				if (checkpoint["repair_corrections"] == true) == tc.legacy || fmt.Sprint(params["review_rounds"]) != fmt.Sprint(tc.rounds) {
+					t.Fatalf("unexpected retry settings %v %v", checkpoint, params)
+				}
+			}
+		})
+	}
+}

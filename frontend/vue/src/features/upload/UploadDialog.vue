@@ -17,6 +17,7 @@
  * (abort XHR + DELETE). Closing during the playlist *confirm* is still
  * guarded like legacy.
  */
+import { DEFAULT_REVIEW_ROUNDS } from "../../core/review";
 import { computed, ref, watch, type PropType } from "vue";
 import ReviewRounds from "../jobs/ReviewRounds.vue";
 import BaseDialog from "../../components/BaseDialog.vue";
@@ -70,7 +71,7 @@ const selectedFile = ref<File | null>(null);
 const currentTaskId = ref<string | null>(null);
 const targetId = ref<string | null>(null);
 const folderPreference = ref<string | null>(null);
-const reviewRounds = ref(2);
+const reviewRounds = ref(DEFAULT_REVIEW_ROUNDS);
 const importPending = ref(false);
 const languageMode = ref<"auto" | "fixed" | "candidates">("auto");
 const languageIds = ref<string[]>([]);
@@ -242,7 +243,7 @@ watch(() => props.open, (open) => {
   if (!open) return;
   activeTab.value = props.tab === "file" ? "file" : "url";
   selectedFile.value = null;
-  reviewRounds.value = 2;
+  reviewRounds.value = DEFAULT_REVIEW_ROUNDS;
   currentTaskId.value = null;
   targetId.value = props.targetVideoId || null;
   folderPreference.value = library.currentFolderId;

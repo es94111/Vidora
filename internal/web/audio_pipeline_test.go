@@ -143,7 +143,7 @@ func TestAudioUploadRunsSharedPipeline(t *testing.T) {
 				t.Fatalf("audio pipeline = %v (%v)", finished, err)
 			}
 			checkpoint, _ := finished["checkpoint"].(map[string]any)
-			for _, stage := range []string{"transcribe", "ai_correction_done", "translate", "unify_terms", "automatic_chapters", "assets"} {
+			for _, stage := range []string{"repair_corrections", "transcribe", "ai_correction_done", "translate", "unify_terms", "automatic_chapters", "assets"} {
 				if checkpoint[stage] != true {
 					t.Fatalf("stage %s did not complete: %v", stage, checkpoint)
 				}

@@ -2,6 +2,7 @@ package ai
 
 import (
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -69,6 +70,8 @@ func monthIn(text string) int {
 }
 
 func quantities(text string) map[string]int {
+	// In 千克, 千 is part of the unit, not a multiplier.
+	text = strings.ReplaceAll(text, "千克", "公斤")
 	if strings.Contains(text, "月") {
 		text = calendarMonth.ReplaceAllString(text, " ")
 	}
@@ -77,6 +80,46 @@ func quantities(text string) map[string]int {
 		m[quantityKey(v)]++
 	}
 	return m
+}
+
+// For common measurements compare the value and the unit as a pair.
+// Do not guess conversions or interpret a bare number as a measured quantity.
+var measuredValue = regexp.MustCompile(`(?i)([−-]?[0-9]+(?:[,，][0-9]{3})*(?:\.[0-9]+)?)[ \t]*(ms\b|secs?\b|mins?\b|hrs?\b|kg\b|kilograms?\b|公斤|千克|lit(?:er|re)s?\b|公升|升|hours?\b|小時|minutes?\b|分鐘|seconds?\b|秒|milliseconds?\b|毫秒|km\b|kilomet(?:er|re)s?\b|公里|公尺|met(?:er|re)s?\b)`)
+
+func measurementKeys(text string) []string {
+	var keys []string
+	for _, m := range measuredValue.FindAllStringSubmatch(text, -1) {
+		unit := strings.ToLower(m[2])
+		switch unit {
+		case "kg", "kilogram", "kilograms", "公斤", "千克":
+			unit = "kg"
+		case "litre", "litres", "liter", "liters", "公升", "升":
+			unit = "L"
+		case "hr", "hrs", "hour", "hours", "小時":
+			unit = "h"
+		case "min", "mins", "minute", "minutes", "分鐘":
+			unit = "min"
+		case "sec", "secs", "second", "seconds", "秒":
+			unit = "s"
+		case "millisecond", "milliseconds", "毫秒":
+			unit = "ms"
+		case "km", "kilometer", "kilometers", "kilometre", "kilometres", "公里":
+			unit = "km"
+		case "meter", "meters", "metre", "metres", "公尺":
+			unit = "m"
+		}
+		keys = append(keys, quantityKey(m[1])+unit)
+	}
+	return keys
+}
+
+// Reordering a sentence is allowed. Dropping, adding or duplicating a
+// measured quantity is not. Sort the fresh keys to compare both multisets.
+func changedMeasurement(source, next string) bool {
+	original, revised := measurementKeys(source), measurementKeys(next)
+	slices.Sort(original)
+	slices.Sort(revised)
+	return !slices.Equal(original, revised)
 }
 
 func changedFrequency(source, next string) bool {
@@ -96,7 +139,7 @@ func isIdentifier(token string) bool {
 }
 
 // TranslationIssue returns only a fixed reason suitable for job logs.
-func TranslationIssue(source, prior, next string, glossary ...[]GlossaryTerm) string {
+func TranslationIssue(source, prior, next string, glossary []GlossaryTerm) string {
 	if possibleNegationChange(source, prior, next) {
 		return "否定語意"
 	}
@@ -105,6 +148,9 @@ func TranslationIssue(source, prior, next string, glossary ...[]GlossaryTerm) st
 	}
 	if changedFrequency(source, next) {
 		return "時間範圍"
+	}
+	if changedMeasurement(source, next) {
+		return "計量單位"
 	}
 	src, got := quantities(source), quantities(next)
 	for key, count := range src {
@@ -132,11 +178,9 @@ func TranslationIssue(source, prior, next string, glossary ...[]GlossaryTerm) st
 		for _, token := range identifierPattern.FindAllString(next, -1) {
 			actual[token]++
 		}
-		for _, terms := range glossary {
-			for _, term := range terms {
-				if term.Source != term.Target && term.Target != "" && strings.Contains(next, term.Target) {
-					delete(identifiers, term.Source)
-				}
+		for _, term := range glossary {
+			if term.Source != term.Target && term.Target != "" && strings.Contains(next, term.Target) {
+				delete(identifiers, term.Source)
 			}
 		}
 		for id, count := range identifiers {
@@ -191,6 +235,9 @@ func CorrectionIssue(raw, before, after, next string, dictionary []GlossaryTerm)
 	}
 	if changedFrequency(raw, next) {
 		return "時間範圍"
+	}
+	if changedMeasurement(raw, next) {
+		return "計量單位"
 	}
 	a, b := quantities(raw), quantities(next)
 	for k, n := range a {

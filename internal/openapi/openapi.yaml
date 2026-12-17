@@ -4262,7 +4262,7 @@ paths:
         - { name: review_rounds, in: query, schema: { type: integer, enum: [0, 1, 2], default: 2 }, description: 選填。空值、重複傳入或值不合法時回應 400。 }
       responses:
         "200":
-          description: 已產生閱讀文件
+          description: 已產生六欄閱讀文件。額外複審部分失敗時保留通過的欄位，未通過的沿用前稿，重新核對完整六欄並記錄於伺服器。
           content:
             application/json:
               schema:
@@ -4271,6 +4271,10 @@ paths:
                 properties:
                   documents: { type: array, items: { type: object }, description: 閱讀文件清單。 }
                   generated_at: { type: string, description: 最新產生時間。 }
+        "400":
+          $ref: "#/components/responses/Error"
+        "502":
+          $ref: "#/components/responses/Error"
         "4XX":
           $ref: "#/components/responses/Error"
         default:
@@ -6244,6 +6248,8 @@ paths:
                 properties:
                   video: { $ref: "#/components/schemas/LibraryMediaItem" }
                   job: { description: 排入的處理工作（如有）；未排入為 null。 }
+        "400":
+          $ref: "#/components/responses/Error"
         "4XX":
           $ref: "#/components/responses/Error"
         default:
@@ -6385,6 +6391,8 @@ paths:
                 properties:
                   video: { $ref: "#/components/schemas/LibraryMediaItem" }
                   job: { description: 排入的處理工作（如有）；未排入為 null。 }
+        "400":
+          $ref: "#/components/responses/Error"
         "4XX":
           $ref: "#/components/responses/Error"
         default:
@@ -6414,7 +6422,7 @@ paths:
                   download_short_edge: {}
                 required: [download_resolution, download_short_edge]
               properties:
-                review_rounds: { type: integer, enum: [0, 1, 2], default: 2, description: 自動處理的翻譯與摘要複審輪數。播放清單在確認匯入時指定，預覽不執行 AI。 }
+                review_rounds: { type: integer, enum: [0, 1, 2], default: 2, description: 自動處理的翻譯與摘要複審輪數。播放清單預覽會驗證所附輪數，但不執行 AI 也不保留設定。以確認匯入時指定的輪數為準。 }
                 download_resolution:
                   $ref: "#/components/schemas/ImportDownloadResolution"
                 download_short_edge:
@@ -6437,6 +6445,8 @@ paths:
                 properties:
                   video: { type: object, description: 影片資料。 }
                   job: { type: object, description: 下載工作。 }
+        "400":
+          $ref: "#/components/responses/Error"
         "4XX":
           $ref: "#/components/responses/Error"
         default:
@@ -6490,7 +6500,7 @@ paths:
               type: object
               description: 選取項目與選項。
               properties:
-                review_rounds: { type: integer, enum: [0, 1, 2], default: 2, description: 自動處理的翻譯與摘要複審輪數。播放清單在確認匯入時指定，預覽不執行 AI。 }
+                review_rounds: { type: integer, enum: [0, 1, 2], description: 首次確認預設兩輪。重送已確認的選取與設定若未指定輪數則沿用原有工作，明確指定不同輪數回應 409。 }
                 download_resolution:
                   $ref: "#/components/schemas/ImportDownloadResolution"
       responses:
@@ -6499,6 +6509,10 @@ paths:
           content:
             application/json:
               schema: { type: object, description: 匯入結果。 }
+        "400":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
         "4XX":
           $ref: "#/components/responses/Error"
         default:

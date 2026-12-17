@@ -305,12 +305,11 @@ func (s *Server) importReviewRounds(w http.ResponseWriter, body map[string]any) 
 	if _, present := body["review_rounds"]; !present {
 		return nil, true
 	}
-	params := map[string]any{}
-	if err := pinBodyReviewRounds(params, body); err != nil {
+	rounds, err := bodyReviewRounds(body)
+	if err != nil {
 		s.writeError(w, http.StatusBadRequest, err.Error())
 		return nil, false
 	}
-	rounds := params["review_rounds"].(int)
 	return &rounds, true
 }
 

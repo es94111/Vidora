@@ -957,6 +957,20 @@ await check("painted bilingual bounds fit every alignment without losing approve
   view.engine.destroy();
 });
 
+await check("a short multiline cue stays whole in native playback", async () => {
+  const env = environment();
+  const data = captionData();
+  data.mode = "original";
+  data.duration_ms = data.segments[0].end_ms = 1500;
+  data.segments[0].source_text = "One two three four five six seven eight nine ten eleven twelve ".repeat(2).trim();
+  const view = env.create(data);
+  view.player.width = 200; view.player.height = 112;
+  view.engine.apply();
+  const payload = await env.blobs.get(view.track.src)!.text();
+  assert.equal((payload.match(/<c.source>/g) ?? []).length, 1, payload);
+  view.engine.destroy();
+});
+
 await check("native long tokens wrap and page without dropping text", async () => {
   const env = environment();
   const data = captionData();

@@ -104,8 +104,8 @@ func (s *Server) requireUploadVideo(w http.ResponseWriter, r *http.Request, vide
 }
 
 type processingOptions struct {
-	query     url.Values
-	jobParams map[string]any
+	query        url.Values
+	reviewRounds int
 }
 
 // Validate before accepting an upload or generating reading assets. URL.Query
@@ -127,14 +127,15 @@ func (s *Server) readProcessingOptions(w http.ResponseWriter, r *http.Request) (
 			return processingOptions{}, false
 		}
 	}
-	params := map[string]any{"review_rounds": store.DefaultReviewRounds}
+	rounds := store.DefaultReviewRounds
 	if values, present := query["review_rounds"]; present {
-		if len(values) != 1 || pinReviewRounds(params, values[0]) != nil {
+		rounds, err = parseReviewRounds(query.Get("review_rounds"))
+		if len(values) != 1 || err != nil {
 			s.writeError(w, http.StatusBadRequest, errReviewRounds.Error())
 			return processingOptions{}, false
 		}
 	}
-	return processingOptions{query: query, jobParams: params}, true
+	return processingOptions{query: query, reviewRounds: rounds}, true
 }
 
 // apiUploadMedia is PUT /api/videos/{id}/media: one-shot replacement of the
@@ -451,7 +452,8 @@ func (s *Server) apiCancelUpload(w http.ResponseWriter, r *http.Request, videoID
 // nothing.
 func (s *Server) finalizeUpload(r *http.Request, videoID, owner, temporary, filename, mediaType string, options processingOptions) (map[string]any, map[string]any, error) {
 	ctx := r.Context()
-	query, params := options.query, options.jobParams
+	query := options.query
+	params := map[string]any{"review_rounds": options.reviewRounds}
 	autoProcess := firstQueryValue(query, "auto_process") == "1" || firstQueryValue(query, "auto_process") == "true"
 	if autoProcess && !s.autoProcessReady(ctx) {
 		autoProcess = false
@@ -513,7 +515,7 @@ func (s *Server) finalizeUpload(r *http.Request, videoID, owner, temporary, file
 		if snapErr != nil {
 			return nil, nil, snapErr
 		}
-		created, createErr := s.store.CreateJob(ctx, store.JobOptions{
+		created, createErr := s.store.CreateProcessingJob(ctx, store.JobOptions{
 			VideoID: videoID, Language: summary, AutoProcess: true, Owner: &owner,
 			Kind: "pipeline", Params: params, Corrections: snapshot,
 		})

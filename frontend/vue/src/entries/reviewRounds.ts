@@ -1,4 +1,5 @@
 import { createApp } from "vue";
+import { DEFAULT_REVIEW_ROUNDS } from "../core/review";
 
 // Use the same selector, styles and usage notice on legacy workspace pages.
 // The legacy controller reads the native value when submitting a job.
@@ -8,7 +9,7 @@ export async function mountReviewRounds(root: ParentNode): Promise<void> {
     createApp(ReviewRounds, {
       subject: host.dataset.subject,
       selectId: host.dataset.reviewSelect,
-      modelValue: 2,
+      modelValue: DEFAULT_REVIEW_ROUNDS,
     }).mount(host);
   }
 }

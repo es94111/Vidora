@@ -681,12 +681,12 @@ interface CaptionsGlobalApi {
     };
   }
 
-  // Native VTT and the overlay must change pages on the same clock.
-  // Allow an extra wrapped line for a brief two-line response. For dense
-  // speech use the available time without changing either cue boundary.
+  // Match ASS: preserve all wrapped lines but cap page count by the
+  // available whole seconds. Very short cues remain a single event.
   function readingPages(parts: string[], duration: number): string[] {
-    if (duration < 2000 && parts.length === 2 && parts.every((part) => !part.includes("\n"))) return [parts.join("\n")];
-    return parts;
+    const count = Math.max(1, Math.floor(duration / 1000));
+    if (parts.length <= count) return parts;
+    return distributeLines(parts.join("\n").split("\n"), count).map((lines) => lines.join("\n"));
   }
 
   function pageBoundaries(weights: number[], duration: number, bilingual: boolean): number[] {
@@ -696,7 +696,7 @@ interface CaptionsGlobalApi {
     let elapsed = 0;
     for (let i = 1; i < weights.length; i++) {
       elapsed += weights[i - 1];
-      const target = duration * (bilingual ? i / weights.length : elapsed / total);
+      const target = Math.round(duration * (bilingual ? i / weights.length : elapsed / total));
       edges.push(Math.min(duration - (weights.length - i) * minimum, Math.max(edges[i - 1] + minimum, target)));
     }
     edges.push(duration);
@@ -966,7 +966,10 @@ interface CaptionsGlobalApi {
   function captionGroupLines<T>(lines: T[], maxLines: number): T[][] {
     const limit = Math.max(1, Math.floor(maxLines) || 1);
     if (lines.length <= limit) return [lines];
-    const count = Math.ceil(lines.length / limit);
+    return distributeLines(lines, Math.ceil(lines.length / limit));
+  }
+
+  function distributeLines<T>(lines: T[], count: number): T[][] {
     const base = Math.floor(lines.length / count);
     const extra = lines.length % count;
     const groups: T[][] = [];
@@ -1514,8 +1517,10 @@ interface CaptionsGlobalApi {
      */
     function approvedPage(lines: string[], timing: CaptionsTiming | null | undefined, milliseconds: number,
       currentStyle: CaptionsStyle): string[] {
-      const groups = captionGroupLines(lines, currentStyle.maxLines || 1);
-      if (groups.length <= 1 || !timed(timing)) return lines;
+      if (!timed(timing)) return lines;
+      const count = Math.min(Math.ceil(lines.length / (currentStyle.maxLines || 1)), Math.floor((timing.end_ms - timing.start_ms) / 1000));
+      if (count <= 1) return lines;
+      const groups = distributeLines(lines, count);
       pagedThisRender = true;
       return pageAt(groups, groups.map((group) => Math.max(1, captionMeasure(group.join("\n")))), timing, milliseconds);
     }

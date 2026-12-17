@@ -21,6 +21,7 @@
  * dialog is open), so its request tokens and preview state reset exactly like
  * `showUrlImportDialog` (app.ts:2708-2737).
  */
+import { DEFAULT_REVIEW_ROUNDS } from "../../core/review";
 import { computed, onBeforeUnmount, ref, watch, type PropType } from "vue";
 import {
   createWorkspaceClient,
@@ -85,7 +86,7 @@ let previewRequestToken = 0;
 let previewRequestUrl = "";
 
 /* ── form state ─────────────────────────────────────────────────────────── */
-const reviewRounds = ref(2);
+const reviewRounds = ref(DEFAULT_REVIEW_ROUNDS);
 const urlInput = ref("");
 const modeSelect = ref<"playlist" | "single">("playlist");
 const folderPreference = ref<string | null>(props.initialFolderId);

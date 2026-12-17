@@ -448,6 +448,70 @@ func TestStartMigrateAllowsSecretRotationAfterBoot(t *testing.T) {
 	}
 }
 
+// Holding the only SQL connection must not block the migration worker
+// or a second, canceled status request behind the first poll.
+func TestStatusReadAllowsMigrationAndCancellation(t *testing.T) {
+	service := testService(t)
+	service.Handle.SetMaxOpenConns(1)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	conn, err := service.Handle.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	waits := service.Handle.Stats().WaitCount
+	done := make(chan error, 1)
+	go func() {
+		_, err := service.Get(ctx)
+		done <- err
+	}()
+	for service.Handle.Stats().WaitCount == waits {
+		select {
+		case err := <-done:
+			t.Fatalf("status returned before waiting for its connection: %v", err)
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case <-time.After(time.Millisecond):
+		}
+	}
+	if !service.migrateMu.TryLock() {
+		cancel()
+		t.Fatal("status read holds the worker lock while waiting for SQL")
+	}
+	service.migrateMu.Unlock()
+	canceled, stop := context.WithCancel(ctx)
+	stop()
+	if _, err := service.Get(canceled); !errors.Is(err, context.Canceled) {
+		t.Fatalf("second canceled poll: %v", err)
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("canceled read: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("canceled status read did not return")
+	}
+}
+
+// Reproduce a worker finishing between the SQL read and the status check.
+func TestPollSpanningMigrationCompletion(t *testing.T) {
+	service := &Service{migrateRunning: true}
+	_, before := service.migrationActivity()
+	snapshot := settings{MigrateStatus: "running", MigrateTotal: 2, MigrateDone: 1}
+	service.migrationExited()
+	if status := service.migrationForPoll(snapshot, before); status.Status != "running" || status.Done != 1 {
+		t.Fatalf("poll misclassified a live migration: %+v", status)
+	}
+	_, after := service.migrationActivity()
+	completed := settings{MigrateStatus: "completed", MigrateTotal: 2, MigrateDone: 2}
+	if status := service.migrationForPoll(completed, after); status.Status != "completed" || status.Done != 2 {
+		t.Fatalf("lost final status: %+v", status)
+	}
+}
+
 // A payload left at "running" by a process that exited mid-run reads
 // back as interrupted, not as live progress.
 func TestGetReportsInterruptedMigration(t *testing.T) {

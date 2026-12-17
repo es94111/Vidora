@@ -84,10 +84,37 @@ func migrateStateOf(stored settings) migrateState {
 	}
 }
 
-func (s *Service) migrateActive() bool {
+const (
+	migrationRunning     = "running"
+	migrationInterrupted = "interrupted"
+)
+
+func (s *Service) migrationActivity() (running bool, exits uint64) {
 	s.migrateMu.Lock()
 	defer s.migrateMu.Unlock()
-	return s.migrateRunning
+	return s.migrateRunning, s.migrateExits
+}
+
+// A worker writes the terminal row before exiting. If this poll observed
+// a running row while that worker exited, return the snapshot as read.
+// The next poll sees the terminal row. An unchanged exit count with no
+// worker means the running row was left behind by a previous process.
+func (s *Service) migrationForPoll(stored settings, exitsBeforeQuery uint64) migrateState {
+	state := migrateStateOf(stored)
+	if state.Status == migrationRunning {
+		active, exits := s.migrationActivity()
+		if !active && exits == exitsBeforeQuery {
+			state.Status = migrationInterrupted
+		}
+	}
+	return state
+}
+
+func (s *Service) migrationExited() {
+	s.migrateMu.Lock()
+	defer s.migrateMu.Unlock()
+	s.migrateExits++
+	s.migrateRunning = false
 }
 
 // StartMigrate validates the preconditions and launches one background
@@ -157,7 +184,7 @@ func (s *Service) StartMigrate(ctx context.Context) (Status, error) {
 	if err != nil {
 		return fail(err)
 	}
-	state := migrateState{Status: "running", StartedAt: s.now().Format(time.RFC3339)}
+	state := migrateState{Status: migrationRunning, StartedAt: s.now().Format(time.RFC3339)}
 	if err := s.updateSettings(ctx, func(st *settings) error {
 		state.apply(st)
 		return nil
@@ -170,14 +197,10 @@ func (s *Service) StartMigrate(ctx context.Context) (Status, error) {
 
 // runMigrate is the background worker. It owns the migrateRunning flag
 // and always lands the final state on the settings row before clearing
-// it, so a poller never sees "running" with no worker behind it.
+// it. Polls already in progress can still have read the running row.
 func (s *Service) runMigrate(storage *media.S3Storage, root string) {
 	ctx := context.Background()
-	defer func() {
-		s.migrateMu.Lock()
-		s.migrateRunning = false
-		s.migrateMu.Unlock()
-	}()
+	defer s.migrationExited()
 	finish := func(state migrateState) {
 		state.FinishedAt = s.now().Format(time.RFC3339)
 		_ = s.updateSettings(ctx, func(st *settings) error {

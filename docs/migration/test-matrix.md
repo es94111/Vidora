@@ -330,3 +330,81 @@ Go 測試 `TestShortResponseRejectsNextSentence`、`TestTranslationReviewPreserv
 --- PASS: TestShortSourceUsesPlaybackGapWithoutEditing (0.00s)
 --- PASS: TestResumableUploadRoundTrip (2.07s)
 ```
+
+## v1.127.0 雙語字幕與閱讀品質
+
+[規格與驗收步驟](../../specs/013-subtitle-quality/tasks.md)包含下列契約與回歸測試。所有影片與模型回覆均以合成資料模擬。
+
+| 需求 | 對應測試 |
+| --- | --- |
+| 新工作預設兩輪、明選 0 或 1、舊工作及失敗重試 | internal/web 的 TestNewJobReviewDefault、TestLegacyJobAndUploadReviewSettings、TestReviewRoundJSONIntegers，internal/store 的 TestCorrectionRepairPinnedIndependentlyOfTranslationReview |
+| 單一網址、播放清單預覽及確認的輪數，重送沿用與衝突 | internal/web 的 TestImportSourceResolutionsAndStoreChosenVideo、TestImportReviewRoundsValidation、TestConfirmPlaylistImportCreatesVideos |
+| 上傳至轉錄、同步閱讀及無效輪數 400 不啟動 AI | internal/web 的 TestAudioUploadRunsSharedPipeline |
+| 候選翻譯、額外語言及局部失敗後繼續複審 | internal/web 的 TestTranslationPreviewExtraReviews、TestPartialRepairDoesNotSkipSecondRound、TestRejectInvalidDraftAfterExhaustedRepair |
+| 閱讀六欄、保留合格前稿、無效時間、數量與歸屬 | internal/ai 的 TestReviewedAssetsKeepValidatedDraft、TestReviewedAssetsRepairOnlyMissingFields、TestRejectUnsupportedUnitsAndEmptyChapterMarkers、TestFigureAttribution、TestLegacyReadingStillWarnsWithoutAddingCalls、TestReadingFailureRecordsSafeReason |
+| 雙語時間、跨格式文字及分頁 | internal/captions 的 TestDisplayPagesPreserveExportedCue、TestDenseCaptionPagesRespectTimeBudget，tests/frontend/captions-harness.ts |
+
+另以 internal/version 的 TestComposeUsesReleaseVersion 核對預設映像版本。internal/ai 的 TestTimedReviewKeepsWordRanges、TestReadingRepairFailureRetainsVerifiedFields 及 internal/web 的 TestUnreadableFirstReviewStillRunsSecondRound 核對逐字對時、欄位回退及錯誤復原。
+
+internal/ai 的 TestPartialReadingRepairKeepsEveryVerifiedField 和 TestReadingSecondRoundAfterFirstReviewFails 覆蓋補修部分成功和第一輪失敗後的第二輪複審。
+
+internal/ai 的 TestReadingNumbersAndChapterBoundaries、TestOneRepairPerChunkReview 和 internal/web 的 TestReviewLogsFinalIssue 涵蓋數量、章節、補修上限與紀錄。
+
+internal/ai 的 TestReadingSourceQuote、TestReadingSpanningCue、TestReadingNumeralForms、TestReadingRepairOutcome 和 TestOneRepairPerChunkReview 驗證無引號的直接引述、跨章語音、個位數換寫、補修紀錄與長片單段失敗後的續審。
+
+internal/ai 的 TestReadingRetainsCompatibleFullSummary 驗證雙語數量不一致時，保留搭配舊稿仍能通過核對的欄位。補充短引述、計量換寫與累計失敗段數的案例。
+
+internal/ai 的 TestReadingStrictHelperChecksSource 與 TestReadingCountsOnlyAppliedPairRepair 驗證新稿仍會核對原文，及部分補修僅計入最後採用的欄位。TestSummaryGolden 的 Python 樣本含無法回查的引述，使用舊工作相容入口核對原有六欄和呼叫次數。
+
+internal/ai 的 TestFirstChunkFailureRecordsReason 核對長片初稿失敗時記錄段數與安全原因。TestReadingNumeralForms 涵蓋英文空白、不同連字號的十位及個位數與慣用語，確認分句破折號和換行不會誤合併兩個數字，含空白的連字號及跨行的百位數也不會只取尾數。缺少標點時，百位數後另起一行的大寫詞可能是新句。測試涵蓋 Three minutes later 接逗號、Three minutes passed、前文已有數量終點的 Three people left（含逗號接 and、then、leaving 或後接原因），以及不能切開的 There were ... people left、left on the island、left in the queue、later than planned、and 和 point。另測試 reached 與 left 加地點片語或座位剩餘原因同時出現時，避免把剩餘人數或座位數的尾數獨立採用。逗號接 of whom twenty 或 twenty of whom 的片語也須保留原數量。這些線索用於輔助判斷，語意有歧義時仍須回查原音。
+
+全套競態測試發現 MEGA S4 搬移剛完成時可能誤報中斷。internal/megas4 的 TestStatusReadAllowsMigrationAndCancellation、TestPollSpanningMigrationCompletion、TestGetReportsInterruptedMigration 與 TestStartMigrateRefusesUntilBackendActive 核對取消查詢、跨越工作結束時的快照、真正中斷和啟用前拒絕執行。四項測試加上 -race 各執行十次。
+
+本機合成案例與前端驗收輸出節錄
+
+```text
+--- PASS: TestTranslationQuantitiesAndTerms (0.00s)
+--- PASS: TestReadingEvidenceRepair (0.00s)
+--- PASS: TestRejectUnsupportedUnitsAndEmptyChapterMarkers (0.00s)
+--- PASS: TestFigureAttribution (0.00s)
+--- PASS: TestReadingFailureRecordsSafeReason (0.00s)
+--- PASS: TestLegacyReadingStillWarnsWithoutAddingCalls (0.00s)
+--- PASS: TestReviewedAssetsKeepValidatedDraft (0.00s)
+--- PASS: TestReviewedAssetsRepairOnlyMissingFields (0.00s)
+--- PASS: TestAudioUploadRunsSharedPipeline (2.57s)
+--- PASS: TestImportReviewRoundsValidation (0.20s)
+--- PASS: TestImportSourceResolutionsAndStoreChosenVideo (0.42s)
+--- PASS: TestConfirmPlaylistImportCreatesVideos (0.23s)
+--- PASS: TestNewJobReviewDefault (0.00s)
+--- PASS: TestLegacyJobAndUploadReviewSettings (0.00s)
+--- PASS: TestPartialRepairDoesNotSkipSecondRound (0.18s)
+--- PASS: TestRejectInvalidDraftAfterExhaustedRepair (0.20s)
+--- PASS: TestReviewRoundJSONIntegers (0.00s)
+--- PASS: TestTranslationPreviewExtraReviews (0.19s)
+--- PASS: TestCorrectionRepairPinnedIndependentlyOfTranslationReview (1.04s)
+--- PASS: TestDisplayPagesPreserveExportedCue (0.00s)
+--- PASS: TestDenseCaptionPagesRespectTimeBudget (0.00s)
+      Tests  1138 passed (1138)
+FRONTEND_HARNESS_SUITE_OK 18
+--- PASS: TestComposeUsesReleaseVersion (0.00s)
+--- PASS: TestReadingRepairFailureRetainsVerifiedFields (0.00s)
+--- PASS: TestTimedReviewKeepsWordRanges (0.00s)
+--- PASS: TestUnreadableFirstReviewStillRunsSecondRound (0.20s)
+--- PASS: TestPartialReadingRepairKeepsEveryVerifiedField (0.00s)
+--- PASS: TestReadingSecondRoundAfterFirstReviewFails (0.00s)
+--- PASS: TestReadingNumbersAndChapterBoundaries (0.00s)
+--- PASS: TestOneRepairPerChunkReview (0.01s)
+--- PASS: TestReviewLogsFinalIssue (0.18s)
+--- PASS: TestReadingSourceQuote (0.00s)
+--- PASS: TestReadingSpanningCue (0.00s)
+--- PASS: TestReadingNumeralForms (0.00s)
+--- PASS: TestReadingRepairOutcome (0.00s)
+--- PASS: TestReadingRetainsCompatibleFullSummary (0.00s)
+--- PASS: TestReadingStrictHelperChecksSource (0.00s)
+--- PASS: TestReadingCountsOnlyAppliedPairRepair (0.00s)
+--- PASS: TestFirstChunkFailureRecordsReason (0.00s)
+--- PASS: TestStartMigrateRefusesUntilBackendActive (0.21s)
+--- PASS: TestStatusReadAllowsMigrationAndCancellation (0.21s)
+--- PASS: TestPollSpanningMigrationCompletion (0.00s)
+--- PASS: TestGetReportsInterruptedMigration (0.17s)
+```

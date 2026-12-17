@@ -449,15 +449,19 @@ type assPage struct {
 
 // assPages divides a wrapped cue into pages of at most maxLines lines, the
 // line counts as even as possible, each shown for a share of the cue's time
-// proportional to its text. A cue that fits, or that is too short to give
-// every page assMinPageMS, stays one event with all of its lines.
+// proportional to its text. For dense speech rebalance the wrapped lines
+// across the available whole seconds instead of flashing a partial page.
 func assPages(content string, start, end int64, maxLines int, inlineTags, bilingual bool) []assPage {
 	whole := []assPage{{start: start, end: end, text: content}}
 	all := strings.Split(content, "\n")
 	if maxLines < 1 || len(all) <= maxLines {
 		return whole
 	}
-	groups := groupEvenly(len(all), (len(all)+maxLines-1)/maxLines)
+	pageCount := min((len(all)+maxLines-1)/maxLines, int((end-start)/assMinPageMS))
+	if pageCount < 2 {
+		return whole
+	}
+	groups := groupEvenly(len(all), pageCount)
 	texts := make([]string, 0, len(groups))
 	weights := make([]int, 0, len(groups))
 	total := 0

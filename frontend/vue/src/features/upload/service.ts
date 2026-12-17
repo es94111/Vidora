@@ -26,6 +26,7 @@
  * Retries intentionally bypass `api/retry.ts` (5.3 末段): upload retries must
  * consult the server offset, never blind-resend.
  */
+import { DEFAULT_REVIEW_ROUNDS } from "../../core/review";
 import { reactive } from "vue";
 import { isApiError, isCancelled, type ApiError } from "../../api/errors";
 import { formatFileSize } from "../../core/format";
@@ -572,7 +573,7 @@ export function createUploadService(deps: UploadServiceDeps): UploadService {
         requestedTargetId: options.targetVideoId,
         folderId: options.folderId,
         autoProcess: options.autoProcess,
-        reviewRounds: options.reviewRounds ?? 2,
+        reviewRounds: options.reviewRounds ?? DEFAULT_REVIEW_ROUNDS,
         languageSelection: options.languageSelection,
         fallbackChunkSize: options.fallbackChunkSize > 0
           ? options.fallbackChunkSize

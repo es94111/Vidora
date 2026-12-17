@@ -164,6 +164,21 @@ func TestImportURLRefusesBadInput(t *testing.T) {
 	}
 }
 
+func TestImportReviewRoundsValidation(t *testing.T) {
+	server, manager := importTestServer(t)
+	cookie := signedIn(t, manager, adminTestStaff)
+	for _, tc := range []struct{ route, key, value string }{
+		{"", "url", "https://www.youtube.com/watch?v=aaaaaaaaaaa"},
+		{"", "url", "https://www.youtube.com/playlist?list=PL1"},
+		{"/confirm", "preview_id", "00000000-0000-4000-8000-000000000000"},
+	} {
+		response := adminRequest(t, server, http.MethodPost, "/api/videos/import-url"+tc.route, cookie, "application/json", map[string]any{tc.key: tc.value, "review_rounds": 3})
+		if response.Code != http.StatusBadRequest || textValue(decodeJSON(t, response)["error"]) != errReviewRounds.Error() {
+			t.Fatalf("bad rounds for %s: %d %s", tc.value, response.Code, response.Body)
+		}
+	}
+}
+
 func TestImportURLRejectsUnsupportedResolution(t *testing.T) {
 	server, manager := importTestServer(t)
 	cookie := signedIn(t, manager, adminTestStaff)
@@ -246,7 +261,11 @@ esac
 	payload := decodeJSON(t, response)
 	worker := jobs.NewService(server.store, 1, 30, 1, nil)
 	worker.Register("pipeline", server.runVideoJob)
-	jobID := textOf(payload["job"].(map[string]any)["id"])
+	job := payload["job"].(map[string]any)
+	if got := numberOf(job["params"].(map[string]any)["review_rounds"]); got != 2 {
+		t.Fatalf("new URL job review rounds = %d", got)
+	}
+	jobID := textOf(job["id"])
 	finished, err := worker.RunJob(ctx, jobID)
 	if err != nil || finished["status"] != "completed" {
 		t.Fatalf("import job failed: %v (%v)", err, finished)
@@ -453,6 +472,7 @@ func TestConfirmPlaylistImportCreatesVideos(t *testing.T) {
 	body := map[string]any{
 		"preview_id":          previewID,
 		"selected_ids":        []any{"bbbbbbbbbbb"},
+		"review_rounds":       1,
 		"download_resolution": "720p",
 	}
 	recorder := adminRequest(t, server, http.MethodPost, "/api/videos/import-url/confirm", cookie,
@@ -487,14 +507,21 @@ func TestConfirmPlaylistImportCreatesVideos(t *testing.T) {
 		t.Errorf("job kind = %v", job["kind"])
 	}
 	params, _ := job["params"].(map[string]any)
-	if params["download_resolution"] != "720p" {
+	if params["download_resolution"] != "720p" || numberOf(params["review_rounds"]) != 1 {
 		t.Errorf("job params = %v", params)
 	}
 
+	delete(body, "review_rounds")
 	replayed := adminRequest(t, server, http.MethodPost, "/api/videos/import-url/confirm", cookie, "application/json", body)
 	if replayed.Code != http.StatusAccepted || decodeJSON(t, replayed)["replayed"] != true {
 		t.Fatalf("same resolution did not replay: %d %s", replayed.Code, replayed.Body)
 	}
+	body["review_rounds"] = 0
+	changed := adminRequest(t, server, http.MethodPost, "/api/videos/import-url/confirm", cookie, "application/json", body)
+	if changed.Code != http.StatusConflict {
+		t.Fatalf("changed rounds did not conflict: %d %s", changed.Code, changed.Body)
+	}
+	delete(body, "review_rounds")
 	body["download_resolution"] = "highest"
 	conflict := adminRequest(t, server, http.MethodPost, "/api/videos/import-url/confirm", cookie, "application/json", body)
 	if conflict.Code != http.StatusConflict {

@@ -86,7 +86,7 @@ var primaryStyleSchema = []StyleField{
 		HasMax: true, Max: 3, ASS: "", Label: "最多行數", HasSuffix: true, Suffix: "行"},
 	{Group: "colour", Key: "font_color", Type: "colour", Default: "#ffffff",
 		ASS: "PrimaryColour", Label: "主要顏色"},
-	{Group: "colour", Key: "secondary_color", Type: "colour", Default: "#bde3ff",
+	{Group: "colour", Key: "secondary_color", Type: "colour", Default: "#0000ff",
 		ASS: "SecondaryColour", Label: "次要顏色"},
 	{Group: "colour", Key: "outline_color", Type: "colour", Default: "#000000",
 		ASS: "OutlineColour", Label: "描邊顏色"},
@@ -167,7 +167,7 @@ func buildStyleSchema() []StyleField {
 	// The legacy secondary_color is the English text colour; keep the key so
 	// existing saved blue values become visible as the secondary language.
 	fields = append(fields, StyleField{
-		Group: "secondary_colour", Key: "secondary_color", Type: "colour", Default: "#bde3ff",
+		Group: "secondary_colour", Key: "secondary_color", Type: "colour", Default: "#0000ff",
 		ASS: "PrimaryColour", Label: "英文字幕顏色",
 	})
 	return fields
