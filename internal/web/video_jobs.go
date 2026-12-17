@@ -667,7 +667,12 @@ func (s *Server) apiGenerateReading(w http.ResponseWriter, r *http.Request, vide
 		s.writeError(w, http.StatusBadGateway, err.Error())
 		return
 	}
-	assets, err := ai.GenerateReadingAssets(s.jobComplete(ctx, provider, &owner, "assets"), segments, nil)
+	rows, index, err := s.readingEvidence(ctx, videoID, &owner, segments)
+	if err != nil {
+		s.storeFailure(w, err)
+		return
+	}
+	assets, err := ai.GenerateReviewedAssets(s.jobComplete(ctx, provider, &owner, "assets"), rows, nil, index, 0)
 	if err != nil {
 		s.writeError(w, http.StatusBadGateway, err.Error())
 		return

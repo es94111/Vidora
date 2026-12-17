@@ -15,6 +15,10 @@ type TranslationGroup struct {
 }
 
 func TranslationGroups(segments, cues []map[string]any) []TranslationGroup {
+	return translationSpans(segments, cues, 2)
+}
+
+func translationSpans(segments, cues []map[string]any, minimum int) []TranslationGroup {
 	if len(segments) < 2 || len(cues) == 0 {
 		return nil
 	}
@@ -30,7 +34,7 @@ func TranslationGroups(segments, cues []map[string]any) []TranslationGroup {
 	for cueIndex, cue := range cues {
 		ids, _ := cue["source_segment_ids"].([]any)
 		ranges, _ := cue["source_word_ranges"].([]any)
-		if len(ids) < 2 || len(ranges) != 0 || strings.TrimSpace(stringOf(cue["text"])) == "" {
+		if len(ids) < minimum || len(ranges) != 0 || strings.TrimSpace(stringOf(cue["text"])) == "" {
 			continue
 		}
 		first, found := positions[stringOf(ids[0])]
@@ -92,15 +96,18 @@ func GroupedTranscript(segments, cues []map[string]any) []map[string]any {
 // mergeTranslationGroups prepares a separate presentation timeline. A group
 // can then be laid out as one pair, with both languages paged as needed.
 func mergeTranslationGroups(segments, cues []map[string]any, budget *SplitBudget) ([]map[string]any, []map[string]any) {
-	groups := TranslationGroups(segments, cues)
+	groups := presentationGroups(segments, cues, budget)
 	if len(groups) == 0 {
 		return segments, cues
 	}
-	byFirst := make(map[int]TranslationGroup, len(groups))
+	byFirst := make(map[int]presentationGroup, len(groups))
 	used := make(map[int]bool, len(groups))
 	for _, group := range groups {
 		byFirst[group.SourceStart] = group
 		used[group.CueIndex] = true
+		if group.joined {
+			used[group.CueIndex+1] = true
+		}
 	}
 	outSegments := make([]map[string]any, 0, len(segments))
 	outCues := make([]map[string]any, 0, len(cues))
@@ -109,7 +116,6 @@ func mergeTranslationGroups(segments, cues []map[string]any, budget *SplitBudget
 			outCues = append(outCues, cue)
 		}
 	}
-	work := newPaginationWork()
 	for index := 0; index < len(segments); {
 		group, found := byFirst[index]
 		if !found {
@@ -117,18 +123,15 @@ func mergeTranslationGroups(segments, cues []map[string]any, budget *SplitBudget
 			index++
 			continue
 		}
-		if budget != nil {
-			members := segments[group.SourceStart:group.SourceEnd]
-			if pages, translations := work.phrasePages(members, cues[group.CueIndex], *budget); len(pages) > 0 {
-				// Each exported page uses its own merged source row.
-				for i, page := range translations {
-					page["source_segment_ids"] = []any{pages[i]["id"]}
-				}
-				outSegments = append(outSegments, pages...)
-				outCues = append(outCues, translations...)
-				index = group.SourceEnd
-				continue
+		if pages, translations := group.pages, group.translations; len(pages) > 0 {
+			// Each exported page uses its own merged source row.
+			for i, page := range translations {
+				page["source_segment_ids"] = []any{pages[i]["id"]}
 			}
+			outSegments = append(outSegments, pages...)
+			outCues = append(outCues, translations...)
+			index = group.SourceEnd
+			continue
 		}
 		source := cloneMap(segments[index])
 		cue := cloneMap(cues[group.CueIndex])

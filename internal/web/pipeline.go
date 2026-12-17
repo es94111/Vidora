@@ -1309,6 +1309,10 @@ func (s *Server) jobStepTranslatePreview(ctx context.Context, job *jobs.Context)
 		if len(translated) != len(batch) {
 			return errors.New("翻譯結果不完整，候選譯文未套用。")
 		}
+		translated, err = reviewTranslations(ctx, job, complete, input, translated, terms)
+		if err != nil {
+			return err
+		}
 		batchTranslations, batchCues, _ := translationWrites(batch, translated)
 		translations = append(translations, batchTranslations...)
 		cues = append(cues, batchCues...)
@@ -1373,10 +1377,23 @@ func (s *Server) jobStepAssets(ctx context.Context, job *jobs.Context) error {
 		_, _ = job.Report(ctx, "分段整理逐字稿", progressOf(low+(high-low)*(index-1)/total),
 			fmt.Sprintf("已完成第 %d／%d 段逐字稿整理。", index, total))
 	}
-	assets, err := ai.GenerateReadingAssets(
-		s.jobCompleteForJob(ctx, provider, job, "assets"), segments, noteChunk)
+	rows, index, err := s.readingEvidence(ctx, job.VideoID, jobOwner(job), segments)
 	if err != nil {
 		return err
+	}
+	complete := s.jobCompleteForJob(ctx, provider, job, "assets")
+	checked := func(messages []ai.Message, jsonMode bool) (string, error) {
+		if err := job.Check(ctx); err != nil {
+			return "", err
+		}
+		return complete(messages, jsonMode)
+	}
+	assets, err := ai.GenerateReviewedAssets(checked, rows, noteChunk, index, reviewRounds(job))
+	if err != nil {
+		if assets == nil || jobStopError(ctx, err) {
+			return err
+		}
+		job.Warn(ctx, "摘要複審未完成，保留上一輪完整的雙語版本。")
 	}
 	if err := job.Check(ctx); err != nil {
 		return err

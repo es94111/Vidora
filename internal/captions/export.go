@@ -58,6 +58,10 @@ func ExportTrack(segments []map[string]any, format, language string, translation
 		segments, translationCues = source, nil
 	}
 	segments, translationCues = SentenceSplit(segments, translationCues, BudgetFromSettings(style))
+	if language == "original" {
+		segments = joinEnglishRows(segments, BudgetFromSettings(style))
+		segments, _ = holdShortLines(segments, nil, true)
+	}
 	return Export(segments, format, language, translationCues, style)
 }
 
@@ -74,6 +78,7 @@ func Export(segments []map[string]any, format, language string, translationCues 
 // and bilingual files in a download. Original-only files use ExportTrack.
 func PrepareTranslatedExport(segments, translationCues []map[string]any, style map[string]any) func(format, language string) string {
 	budget := BudgetFromSettings(style)
+	translationCues, _ = holdShortLines(segments, translationCues, false)
 	segments, translationCues = mergeTranslationGroups(segments, translationCues, &budget)
 	return func(format, language string) string {
 		return renderExport(segments, format, language, translationCues, style)

@@ -3916,7 +3916,11 @@ paths:
         required: true
         content:
           application/json:
-            schema: { type: object, description: 工作需求。 }
+            schema:
+              type: object
+              description: 工作需求。翻譯與摘要可選擇額外複審輪數，會增加 AI 用量。
+              properties:
+                review_rounds: { type: integer, enum: [0, 1, 2], default: 0 }
       responses:
         "202":
           description: 已排入
@@ -3944,7 +3948,11 @@ paths:
         required: false
         content:
           application/json:
-            schema: { type: object, description: 處理選項。 }
+            schema:
+              type: object
+              description: 處理選項。翻譯與摘要可選擇額外複審輪數，會增加 AI 用量。
+              properties:
+                review_rounds: { type: integer, enum: [0, 1, 2], default: 0 }
       responses:
         "202":
           description: 已排入
@@ -6206,6 +6214,8 @@ paths:
       x-vidora-auth-level: session
       parameters:
         - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+        - { name: auto_process, in: query, schema: { type: string }, description: 傳入 1 或 true，AI 就緒時排入自動處理。 }
+        - { name: review_rounds, in: query, schema: { type: integer, enum: [0, 1, 2], default: 0 }, description: 自動處理時翻譯與摘要的額外複審輪數。 }
       requestBody:
         required: true
         content:
@@ -6349,6 +6359,7 @@ paths:
         - { name: uploadId, in: path, required: true, schema: { type: string }, description: 上傳工作階段 ID。 }
         - { name: auto_process, in: query, schema: { type: string }, description: 傳入 1 或 true，AI 就緒時排入自動處理。 }
         - { name: language_selection, in: query, schema: { type: string }, description: 以 JSON 字串傳送語音語言選擇。 }
+        - { name: review_rounds, in: query, schema: { type: integer, enum: [0, 1, 2], default: 0 }, description: 自動處理時翻譯與摘要的額外複審輪數。 }
       requestBody:
         required: false
         content:

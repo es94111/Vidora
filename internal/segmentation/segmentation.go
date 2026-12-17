@@ -462,6 +462,9 @@ func splitSpan(layout *textLayout, span [2]int, limit int) [][2]int {
 			if layout.width(start, offset) < minWidth {
 				continue
 			}
+			if rank == 2 && !layout.chinese && WeakEnglishEnding(layout.slice(max(start, offset-24), offset)) {
+				rank++
+			}
 			if bestOffset < 0 || rank < bestRank || (rank == bestRank && offset > bestOffset) {
 				bestOffset, bestRank = offset, rank
 			}

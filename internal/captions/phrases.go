@@ -52,6 +52,7 @@ func (work *paginationWork) phrasePages(rows []map[string]any, cue map[string]an
 		return nil, nil
 	}
 	words := make([]string, len(rows))
+	weakEnd := make([]bool, len(rows))
 	widths := make([]int, len(rows)+1)
 	for i, row := range rows {
 		if i > 0 {
@@ -66,6 +67,7 @@ func (work *paginationWork) phrasePages(rows []map[string]any, cue map[string]an
 			return nil, nil
 		}
 		words[i] = strings.TrimSpace(source)
+		weakEnd[i] = segmentation.WeakEnglishEnding(words[i])
 		if textlayout.LooksChinese(words[i]) || len(segmentation.InternalSentenceBreaks(words[i])) > 0 ||
 			(i+1 < len(rows) && segmentation.EndsSentence(words[i])) {
 			return nil, nil
@@ -144,7 +146,7 @@ func (work *paginationWork) phrasePages(rows []map[string]any, cue map[string]an
 			}
 			for i := first + 1; i < last; i++ {
 				t, _ := boundsOf(rows[i])
-				if t-from < 850 || to-t < 850 {
+				if t-from < 1000 || to-t < 1000 {
 					continue
 				}
 				share := float64(widths[i]-widths[first]) / float64(max(1, sourceWidth))
@@ -159,6 +161,9 @@ func (work *paginationWork) phrasePages(rows []map[string]any, cue map[string]an
 				if left <= maxTarget && widths[i]-widths[first] > maxSource ||
 					targetWidth-left <= maxTarget && widths[last]-widths[i] > maxSource {
 					score += 0.3
+				}
+				if weakEnd[i-1] {
+					score += 0.55
 				}
 				if sentenceEnd {
 					score -= 1
@@ -205,20 +210,23 @@ func clauseStart(text string) bool {
 // and original-only playback. The first page retains the stored cue ID.
 // Later pages have negative display-only IDs, distinct from database IDs.
 func PlaybackTranslations(rows, cues []map[string]any, budget SplitBudget) ([]map[string]any, bool) {
-	groups := TranslationGroups(rows, cues)
+	cues, held := holdShortLines(rows, cues, false)
+	groups := presentationGroups(rows, cues, &budget)
 	if len(groups) == 0 {
-		return cues, false
+		return cues, held
 	}
 	out := make([]map[string]any, 0, len(cues))
 	next := 0
-	paged := false
-	work := newPaginationWork()
+	paged := held
 	for _, group := range groups {
 		out = append(out, cues[next:group.CueIndex]...)
 		next = group.CueIndex + 1
 		cue := cues[group.CueIndex]
-		_, pages := work.phrasePages(rows[group.SourceStart:group.SourceEnd], cue, budget)
-		if len(pages) < 2 {
+		pages := group.translations
+		if group.joined {
+			next++
+		}
+		if len(pages) < 2 && !group.joined {
 			copy := cloneMap(cue)
 			copy["source_text"] = group.SourceText
 			out = append(out, copy)

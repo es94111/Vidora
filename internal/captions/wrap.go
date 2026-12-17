@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/es94111/vidora/internal/segmentation"
 	"github.com/es94111/vidora/internal/textlayout"
 )
 
@@ -314,7 +315,7 @@ func chineseLineCut(tokens []wrapToken, mid int, maxWidth float64, maxUnits int)
 
 func splitChineseTerm(left, right string) bool {
 	for _, terms := range [][]string{textlayout.DefaultCJKPhrases, {
-		"代理人", "代理程式", "人工智慧", "語言模型", "強化學習", "機器學習", "深度學習", "神經網路",
+		"終端機", "工作階段", "中繼資料", "命令列", "垂直分頁", "水平分頁", "工作流程", "代理人", "代理程式", "人工智慧", "語言模型", "強化學習", "機器學習", "深度學習", "神經網路",
 		"海馬迴", "演算法", "資料庫", "作業系統", "程式設計", "解決方案", "感興趣", "所有", "工具", "明顯", "暫時",
 	}} {
 		for _, term := range terms {
@@ -340,6 +341,21 @@ func wrapParagraph(paragraph string, maxWidth, fontPx, spacingPx float64, maxUni
 		for i := 1; i+1 < len(bounds); i++ {
 			start, end := bounds[i-1], bounds[i+1]
 			bounds[i] = start + chineseLineCut(tokens[start:end], bounds[i]-start, maxWidth, maxUnits)
+		}
+	}
+	if !strings.Contains(paragraph, "{") && !textlayout.LooksChinese(paragraph) {
+		for i := 1; i+1 < len(bounds); i++ {
+			mid := bounds[i]
+			if !segmentation.WeakEnglishEnding(tokens[mid-1].text) {
+				continue
+			}
+			for _, cut := range []int{mid - 1, mid + 1, mid - 2} {
+				if cut > bounds[i-1] && cut < bounds[i+1] && tokens[cut-1].space != "" && !segmentation.WeakEnglishEnding(tokens[cut-1].text) && wrapBreakAllowed(tokens[cut-1], tokens[cut]) &&
+					wrapFits(tokens[bounds[i-1]:cut], maxWidth, maxUnits) && wrapFits(tokens[cut:bounds[i+1]], maxWidth, maxUnits) {
+					bounds[i] = cut
+					break
+				}
+			}
 		}
 	}
 	lines := make([]string, 0, len(bounds)-1)

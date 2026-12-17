@@ -25,6 +25,7 @@ import { useLibraryStore } from "../../stores/library";
 import { useSessionStore } from "../../stores/session";
 import { formatTime } from "../../core/format";
 import type { SubtitleSegmentInfo, TranslationCueInfo } from "../../api/types";
+import ReviewRounds from "../jobs/ReviewRounds.vue";
 import BaseDialog from "../../components/BaseDialog.vue";
 import BatchEditDialog from "./BatchEditDialog.vue";
 import RevisionDialog from "./RevisionDialog.vue";
@@ -62,6 +63,8 @@ const confirmAction = useWorkspaceConfirm();
 
 /* ── search (legacy debounced(renderTranscript, 200)) ─────────────────── */
 
+const reviewRounds = ref(0);
+watch(() => captions.videoId, () => { reviewRounds.value = 0; });
 const query = ref("");
 const shownQuery = ref("");
 let searchTimer: ReturnType<typeof setTimeout> | null = null;
@@ -452,7 +455,7 @@ function transcribe(): void {
     }
     processingRequest.value = "transcribe";
     try {
-      await captions.startVideoJob("transcribe", { language_selection: selection }, "");
+      await captions.startVideoJob("transcribe", { language_selection: selection, ...(reviewRounds.value ? { review_rounds: reviewRounds.value } : {}) }, "");
       toast.show("success", session.capabilities?.aiAvailable
         ? "已排入背景轉錄；轉錄、AI 校正與後續處理的進度可在「處理工作」查看"
         : "已排入背景轉錄；完成後字幕會自動更新，可關閉頁面稍後回來");
@@ -474,7 +477,7 @@ function retranslate(): void {
       return;
     }
     try {
-      await captions.startVideoJob("translate_preview", {}, "");
+      await captions.startVideoJob("translate_preview", reviewRounds.value ? { review_rounds: reviewRounds.value } : {}, "");
       toast.show("success", "已在背景產生候選翻譯；完成後可逐段比較，再選擇是否套用");
     } catch (cause) {
       toast.show("error", failureMessage(cause));
@@ -563,7 +566,7 @@ async function reprocessAll(): Promise<void> {
       isCurrent: () => captions.videoId === videoId && captions.baseRevision === revision,
       notify: (message, isError) => toast.show(isError ? "error" : "success", message),
       start: async (selection) => {
-        await captions.startVideoProcessing(selection);
+        await captions.startVideoProcessing(selection, reviewRounds.value);
       },
     });
   } finally {
@@ -628,6 +631,7 @@ defineExpose({
       @compare="openCompare"
       @retry="retryCueOps"
     />
+    <ReviewRounds v-model="reviewRounds" subject="重跑流程與候選翻譯" :disabled="processingRequest !== null" />
     <div class="transcript-tools subtitle-editor-tools">
       <label class="search-box"><span>⌕</span><input v-model="query" type="search" placeholder="搜尋字幕" aria-label="搜尋字幕"></label>
       <button class="icon-button toolbar-text-button" type="button" title="把長字幕依句子切成短句" @click="splitLong">切成短句</button>

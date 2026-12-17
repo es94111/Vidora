@@ -340,6 +340,13 @@ func (s *Server) apiCreateVideoJob(w http.ResponseWriter, r *http.Request, video
 	}
 	ctx := r.Context()
 	params := map[string]any{}
+	switch kind {
+	case "pipeline", "transcribe", "translate", "translate_preview", "summarize":
+		if err := pinReviewRounds(params, option("review_rounds")); err != nil {
+			s.writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
 	if kind == "translate" {
 		switch strings.ToLower(option("scope")) {
 		case "", translateScopeAll:
@@ -605,6 +612,10 @@ func (s *Server) apiProcessVideo(w http.ResponseWriter, r *http.Request, videoID
 	}
 	language := ""
 	params := map[string]any{}
+	if err := pinReviewRounds(params, textValue(body["review_rounds"])); err != nil {
+		s.writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	if selection != nil {
 		updated, err := s.store.UpdateLanguage(ctx, videoID, selection, &owner)
 		if err != nil {

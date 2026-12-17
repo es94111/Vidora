@@ -416,7 +416,11 @@ func (s *Server) finalizeUpload(r *http.Request, videoID, owner, temporary, file
 		autoProcess = false
 	}
 	var selection map[string]any
+	params := map[string]any{}
 	if autoProcess {
+		if err := pinReviewRounds(params, query.Get("review_rounds")); err != nil {
+			return nil, nil, rejectUpload(http.StatusBadRequest, err.Error())
+		}
 		resolved, err := selectionPayload(map[string]any{}, query)
 		if err != nil {
 			return nil, nil, rejectUpload(http.StatusBadRequest, err.Error())
@@ -463,7 +467,6 @@ func (s *Server) finalizeUpload(r *http.Request, videoID, owner, temporary, file
 				updated = replaced
 			}
 		}
-		params := map[string]any{}
 		summary := ""
 		if len(selection) > 0 {
 			params["language"] = selection

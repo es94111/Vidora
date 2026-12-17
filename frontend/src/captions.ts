@@ -809,7 +809,8 @@ interface CaptionsGlobalApi {
       const runs = chineseWords ? token.match(/(?:\p{Script=Han}\p{M}*)+|[^\p{Script=Han}]+/gu) : null;
       const parts = (runs ?? [token]).flatMap((run) =>
         chineseWords && /^\p{Script=Han}/u.test(run)
-          ? Array.from(chineseWords.segment(run), (part) => part.segment)
+          ? run.split(/(終端機|工作階段|中繼資料|命令列|垂直分頁|水平分頁|工作流程|代理程式|人工智慧|語言模型)/u)
+            .flatMap((chunk, i) => i % 2 ? [chunk] : Array.from(chineseWords.segment(chunk), (part) => part.segment))
           : run.match(/[\u2e80-\u9fff\u3000-\u303f\uff00-\uffef\uac00-\ud7af]\p{M}*|[^\u2e80-\u9fff\u3000-\u303f\uff00-\uffef\uac00-\ud7af]+/gu) ?? [run]);
       for (const part of parts) {
         if (tokens.length && /^[，。、；：！？）〕］｝〉》」』】….,!?;:)\]}%]$/.test(part)) tokens[tokens.length - 1] += part;
@@ -920,6 +921,26 @@ interface CaptionsGlobalApi {
       const middle = (low + high) / 2;
       const trial = captionFill(tokens, maxWidth * middle, maxUnits * middle);
       if (trial.length <= greedy.length) { best = trial; high = middle; } else low = middle;
+    }
+    // Keep short function words with their complement. A change is safe
+    // only if it fits both the font measurement and the character budget.
+    if (!paragraph.includes("{") && !CJK.test(paragraph)) {
+      const dangling = /\b(?:the|a|an|my|our|your|their|different|of|with|to|for|at|and|or|in|on|from|into|is|are|can|will)$/i;
+      for (let i = 1; i < best.length; i++) {
+        if (!dangling.test(best[i - 1])) continue;
+        const left = best[i - 1].split(" ");
+        const right = best[i].split(" ");
+        for (const move of [-1, 1, -2]) {
+          const at = left.length + move;
+          const pair = [...left, ...right];
+          if (at < 1 || at >= pair.length || dangling.test(pair[at - 1])) continue;
+          const lines = [pair.slice(0, at).join(" "), pair.slice(at).join(" ")];
+          if (lines.every((line) => captionMeasure(line) <= maxWidth && captionUnits(line) <= maxUnits)) {
+            [best[i - 1], best[i]] = lines;
+            break;
+          }
+        }
+      }
     }
     return best;
   }

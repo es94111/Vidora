@@ -564,15 +564,23 @@ func TestCreateTranslateJobValidatesScope(t *testing.T) {
 	if message := textValue(decodeJSON(t, bad)["error"]); message != messageTranslateScopeInvalid {
 		t.Fatalf("bad scope error = %q", message)
 	}
+	server.environment["VIDORA_TRANSCRIPTION_API_KEY"] = "test-key"
+	for _, endpoint := range []string{"jobs", "process"} {
+		badRounds := adminRequest(t, server, http.MethodPost, "/api/videos/"+videoID+"/"+endpoint, cookie,
+			"application/json", map[string]any{"kind": "pipeline", "review_rounds": 3})
+		if badRounds.Code != http.StatusBadRequest || !strings.Contains(badRounds.Body.String(), "複審輪數") {
+			t.Fatalf("%s accepted invalid review count or returned wrong error: %d %s", endpoint, badRounds.Code, badRounds.Body)
+		}
+	}
 	created := adminRequest(t, server, http.MethodPost, "/api/videos/"+videoID+"/jobs", cookie,
-		"application/json", map[string]any{"kind": "translate", "scope": "missing"})
+		"application/json", map[string]any{"kind": "translate", "scope": "missing", "review_rounds": 2})
 	if created.Code != http.StatusAccepted {
 		t.Fatalf("missing scope status = %d, want 202 (%s)", created.Code, created.Body)
 	}
 	job, _ := decodeJSON(t, created)["job"].(map[string]any)
 	params, _ := job["params"].(map[string]any)
-	if params["scope"] != translateScopeMissing {
-		t.Fatalf("job params = %v, want scope missing", params)
+	if params["scope"] != translateScopeMissing || numberOf(params["review_rounds"]) != 2 {
+		t.Fatalf("job params = %v, want scope missing with two reviews", params)
 	}
 }
 

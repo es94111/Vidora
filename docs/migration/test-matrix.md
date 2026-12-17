@@ -308,3 +308,7 @@ v1.125.0 驗收輸出節錄
 --- PASS: TestEvictionRetriesExpiredInconclusiveProbe (0.02s)
 --- PASS: TestMatchesVersionFile (0.00s)
 ```
+
+## v1.126.0 翻譯與閱讀複審
+
+Go 測試 `TestShortResponseRejectsNextSentence`、`TestTranslationReviewPreservesIDsAndTimes`、`TestReviewedAssetsKeepValidatedDraft`、`TestTranslationPreviewExtraReviews` 檢查重試、複審、時間及回退。字幕測試 `TestBridgeEnglishNounPhrase`、`TestShortLineUsesOnlyFreeTime` 檢查詞組與短句。Vue 的 review-rounds、upload-service 與共用字幕測試檢查輪數及排版。

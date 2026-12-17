@@ -318,3 +318,20 @@ func TestLongEnglishClauseKeepsQuantity(t *testing.T) {
 		t.Fatal("unexpected shift across speaker")
 	}
 }
+
+func TestTranslationPreviewExtraReviews(t *testing.T) {
+	stub, chat := newTranslationStub(t)
+	fixture := newTranslateJobFixture(t, []map[string]any{englishSource(1, 0, 2000, "A simple sentence.")})
+	fixture.useChat(chat)
+	finished, logs := fixture.run("translate_preview", map[string]any{"review_rounds": 2}, fixture.server.runVideoJob)
+	stub.mu.Lock()
+	defer stub.mu.Unlock()
+	if textValue(finished["status"]) != "completed" || strings.Count(strings.Join(stub.prompts, "\n"), `"draft"`) != 2 {
+		t.Fatalf("unexpected review count %d, status %v, %v", len(stub.prompts), finished["status"], logs)
+	}
+	for _, invalid := range []string{"-1", "3", "1.2", "true"} {
+		if pinReviewRounds(map[string]any{}, invalid) == nil {
+			t.Errorf("accepted %q", invalid)
+		}
+	}
+}

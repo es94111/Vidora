@@ -173,6 +173,8 @@
                   </section>
                   <section class="menu-group" role="group" aria-labelledby="menuHeadAi">
                     <p class="menu-heading" id="menuHeadAi">AI 處理</p>
+                    <label class="processing-language-action"><span>翻譯與摘要 AI 複審</span><select id="jobReviewRounds"><option value="0">標準處理</option><option value="1">加 1 輪 · 核對原文</option><option value="2">加 2 輪 · 核對後潤飾</option></select></label>
+                    <small class="processing-language-note">加做複審會增加 AI 用量與處理時間。</small>
                     <button type="button" id="generateSummaryButton">生成／更新完整總結</button>
                     <button type="button" id="translateMenuButton">重新翻譯（先比較）</button>
                     <button type="button" id="transcribeFromMenuButton">重新轉錄語音</button>
@@ -415,6 +417,8 @@
         <button class="upload-dropzone" id="chooseUploadFileButton" type="button"><span class="dropzone-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-upload"/></svg></span><strong>選擇影片或音檔</strong><small id="selectedFileName">MP4、MOV、MP3、M4A、WAV 等格式</small></button>
         <label for="uploadFolderSelect">儲存到資料夾</label>
         <select id="uploadFolderSelect"></select>
+        <label class="processing-language-action"><span>翻譯與摘要 AI 複審</span><select id="uploadReviewRounds"><option value="0">標準處理</option><option value="1">加 1 輪 · 核對原文</option><option value="2">加 2 輪 · 核對後潤飾</option></select></label>
+        <small class="processing-language-note">加做複審會增加 AI 用量與處理時間。</small>
         <p class="upload-limit-note">檔案上限 2 GB，影片長度不設上限。若已設定 AI，影片上傳後會接續轉錄、翻譯、摘要與小節生成。支援 MP3、M4A、WAV 音檔。</p>
         <div class="url-import-status" id="uploadStatus" role="status" hidden></div>
         <button class="small-primary" id="uploadVideoButton" type="submit" disabled>上傳並開始處理</button>

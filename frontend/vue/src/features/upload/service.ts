@@ -73,6 +73,7 @@ export interface UploadTask {
   requestedTargetId: string | null;
   folderId: string | null;
   autoProcess: boolean;
+  reviewRounds?: number;
   languageSelection: LanguageChoice | null;
   fallbackChunkSize: number;
   videoId: string | null;
@@ -93,6 +94,7 @@ export interface EnqueueOptions {
   targetVideoId: string | null;
   folderId: string | null;
   autoProcess: boolean;
+  reviewRounds?: number;
   languageSelection: LanguageChoice | null;
   fallbackChunkSize: number;
 }
@@ -387,6 +389,7 @@ export function createUploadService(deps: UploadServiceDeps): UploadService {
       const query = new URLSearchParams();
       if (task.autoProcess && task.languageSelection) {
         query.set("auto_process", "1");
+        if (task.reviewRounds) query.set("review_rounds", String(task.reviewRounds));
         query.set("language_selection", JSON.stringify(task.languageSelection));
       }
 
@@ -569,6 +572,7 @@ export function createUploadService(deps: UploadServiceDeps): UploadService {
         requestedTargetId: options.targetVideoId,
         folderId: options.folderId,
         autoProcess: options.autoProcess,
+        reviewRounds: options.reviewRounds ?? 0,
         languageSelection: options.languageSelection,
         fallbackChunkSize: options.fallbackChunkSize > 0
           ? options.fallbackChunkSize
