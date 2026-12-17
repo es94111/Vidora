@@ -93,7 +93,8 @@ func (s *Server) unifyTermsPass(ctx context.Context, job *jobs.Context, progress
 		return err
 	}
 	complete := s.jobCompleteForJob(ctx, provider, job, "unify_terms")
-	fixes, err := ai.UnifyCueTexts(complete, items, ai.GlossaryTerms(job.Glossary),
+	terms := ai.VideoTerms(segments, ai.GlossaryTerms(job.Glossary))
+	fixes, err := ai.UnifyCueTexts(complete, items, terms,
 		func(stage string, done, total int) error {
 			if err := job.Check(ctx); err != nil {
 				return err
@@ -110,6 +111,18 @@ func (s *Server) unifyTermsPass(ctx context.Context, job *jobs.Context, progress
 	}
 	if err := job.Check(ctx); err != nil {
 		return err
+	}
+	rejected := map[string]int{}
+	for _, item := range items {
+		if text, ok := fixes[item.ID]; ok {
+			if reason := ai.TranslationIssue(item.Source, item.Text, text, terms); reason != "" {
+				delete(fixes, item.ID)
+				rejected[reason]++
+			}
+		}
+	}
+	if len(rejected) > 0 {
+		job.Warn(ctx, fmt.Sprintf("統一譯法未通過複核，相關片段保留原譯。原因 %v。", rejected))
 	}
 	if len(fixes) == 0 {
 		return unifyNothing("譯法已一致，沒有需要修正的段落。")

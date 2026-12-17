@@ -133,7 +133,9 @@ func TestSummaryGolden(t *testing.T) {
 				segments := mapsOf(t, fields["segments"])
 				script := newReplyScript(t, fields)
 				var assets map[string]string
-				assets, err := ai.GenerateReadingAssets(script.complete, segments, nil)
+				// This Python baseline predates evidence checks and includes
+				// an unsupported direct quote. Replay the saved-job contract.
+				assets, err := ai.GenerateLegacyReading(script.complete, segments, nil, "", &ai.ReadingStats{})
 				expectOutcome(t, fields["outcome"],
 					func() any { return assets }, func() error { return err })
 				compareJSON(t, fields["calls"], callsToAny(script.calls))

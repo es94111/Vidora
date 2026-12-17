@@ -507,6 +507,7 @@ func (s *Server) jobStepTranscribe(ctx context.Context, job *jobs.Context) error
 	if err != nil {
 		return err
 	}
+	logQualitySettings(ctx, job, "transcribe", provider.Model)
 	signature := providerSignature(provider)
 	metadata := map[string]any{
 		"source_version":     int64(numberOf(video["current_source_version"])),
@@ -633,9 +634,9 @@ func (s *Server) jobStepTranscribe(ctx context.Context, job *jobs.Context) error
 				"偵測到的語言（%s）不在候選清單內，字幕仍以實際偵測結果產生。", detected))
 		}
 	}
-	// New subtitles are stored one sentence per cue (一句一段); every cut in
-	// the product goes through captions.SentenceSplit.
-	split, _ := captions.SentenceSplit(mapsOf(segments), nil, captions.BudgetFromSettings(settingsOf(video)))
+	// Keep semantic units independent of the viewer's font and line width.
+	// Sentence boundaries and a defensive upper bound still apply to long ASR runs.
+	split, _ := captions.SentenceSplit(mapsOf(segments), nil, captions.SplitBudget{SourceWidth: captions.MaxSplitWidth, TranslationWidth: captions.MaxSplitWidth})
 	saved, err := s.store.ReplaceSegments(ctx, job.VideoID, split, jobOwner(job), nil, jobSubtitleLease(job))
 	if err != nil {
 		return err
@@ -951,6 +952,7 @@ func (s *Server) jobStepAICorrect(ctx context.Context, job *jobs.Context) error 
 				items = append(items, ai.CorrectionItem{ID: int(int64(numberOf(segment["id"]))), Text: text})
 			}
 			previous := ""
+			accepted := map[int]string{}
 			corrected := []ai.CorrectionItem{}
 			if len(items) > 0 {
 				start := offset*ai.CorrectionBatch - 4
@@ -966,6 +968,22 @@ func (s *Server) jobStepAICorrect(ctx context.Context, job *jobs.Context) error 
 				request := ai.CorrectionRequest{
 					Dictionary: correctionTerms(rules), Terms: ai.GlossaryTerms(job.Glossary), Theme: theme,
 					Language: language, PrecedingContext: previous,
+				}
+				request.Evidence = map[int]ai.CorrectionEvidence{}
+				rawAt := func(i int) string {
+					if i < 0 || i >= len(segments) {
+						return ""
+					}
+					return originals[numberOf(segments[i]["id"])]
+				}
+				for i, row := range batch {
+					id := numberOf(row["id"])
+					pos := offset*ai.CorrectionBatch + i
+					request.Evidence[int(id)] = ai.CorrectionEvidence{StartMS: numberOf(row["start_ms"]), EndMS: numberOf(row["end_ms"]), Raw: originals[id], Before: rawAt(pos - 1), After: rawAt(pos + 1)}
+				}
+				end := offset*ai.CorrectionBatch + len(batch)
+				for _, row := range segments[end:min(end+3, len(segments))] {
+					request.FollowingContext += originals[numberOf(row["id"])] + " "
 				}
 				if review {
 					reviewOriginals := map[int]string{}
@@ -992,17 +1010,22 @@ func (s *Server) jobStepAICorrect(ctx context.Context, job *jobs.Context) error 
 					corrected = nil
 					warn(ctx, job, correctSkipMessage(batchIndex+1, totalBatches, err))
 				}
-			}
-			accepted := map[int]string{}
-			for _, item := range corrected {
-				accepted[item.ID] = item.Text
+				if err := job.Check(ctx); err != nil {
+					return err
+				}
+				var stats ai.ReviewStats
+				accepted, stats = ai.CheckCorrections(complete, corrected, request, checkpointBool(job, "repair_corrections"))
+				if stats.Flagged > 0 {
+					job.Warn(ctx, fmt.Sprintf("校正第 %d 批標記 %d 段，補修 %d 段，沿用前稿 %d 段。原因 %v。", batchIndex+1, stats.Flagged, stats.Repaired, stats.Flagged-stats.Repaired, stats.Reasons))
+				}
 			}
 			for _, segment := range batch {
-				key := strconv.FormatInt(int64(numberOf(segment["id"])), 10)
-				if text, ok := accepted[int(int64(numberOf(segment["id"])))]; ok {
+				id := numberOf(segment["id"])
+				key := strconv.FormatInt(id, 10)
+				if text, ok := accepted[int(id)]; ok {
 					textsOf()[key] = text
 				} else if strings.TrimSpace(textValue(textsOf()[key])) == "" {
-					textsOf()[key] = originals[int64(numberOf(segment["id"]))]
+					textsOf()[key] = originals[id]
 				}
 			}
 			state["done"] = batchIndex + 1
@@ -1111,6 +1134,13 @@ func (s *Server) jobStepTranslate(ctx context.Context, job *jobs.Context) error 
 			return err
 		}
 	}
+	if rows, readErr := s.store.ListSegments(ctx, job.VideoID, jobOwner(job)); readErr == nil {
+		if cues, cueErr := s.store.ListTranslationCues(ctx, job.VideoID, jobOwner(job)); cueErr == nil {
+			video, _ := s.jobVideo(ctx, job, false)
+			stats := captions.MeasureReading(rows, cues, captions.BudgetFromSettings(settingsOf(video)))
+			job.Note(ctx, fmt.Sprintf("雙語排版共 %d 段，短於一秒 %d 段，超過七秒 %d 段，超出閱讀速度 %d 段。短答及快速語音保留原音同步。", stats.Total, stats.Short, stats.Long, stats.Fast))
+		}
+	}
 	_, err = job.SaveCheckpoint(ctx, map[string]any{"translate": true})
 	return err
 }
@@ -1176,7 +1206,7 @@ func (s *Server) translateAllBatches(ctx context.Context, job *jobs.Context, pro
 	remaining := units[resumeFrom:]
 	boundaries := translationBatchBoundaries(remaining, existing)
 	complete := s.jobCompleteForJob(ctx, provider, job, "translate")
-	terms := ai.GlossaryTerms(job.Glossary)
+	terms := ai.VideoTerms(segments, ai.GlossaryTerms(job.Glossary))
 	start := 0
 	var progress translationBatchProgress
 	for index, end := range boundaries {
@@ -1285,7 +1315,7 @@ func (s *Server) jobStepTranslatePreview(ctx context.Context, job *jobs.Context)
 	units := subtitleTranslationUnits(segments, translationLanguage(video, job), nil)
 	total := (len(units) + transcriptBatchSize - 1) / transcriptBatchSize
 	complete := s.jobCompleteForJob(ctx, provider, job, "translate_preview")
-	terms := ai.GlossaryTerms(job.Glossary)
+	terms := ai.VideoTerms(segments, ai.GlossaryTerms(job.Glossary))
 	translations := []store.TranslationText{}
 	cues := []any{}
 	if err := report(ctx, job, "產生候選翻譯", progressOf(1), "開始產生候選譯文；目前字幕不會變更。"); err != nil {
@@ -1306,12 +1336,12 @@ func (s *Server) jobStepTranslatePreview(ctx context.Context, job *jobs.Context)
 		if err != nil {
 			return err
 		}
-		if len(translated) != len(batch) {
-			return errors.New("翻譯結果不完整，候選譯文未套用。")
-		}
 		translated, err = reviewTranslations(ctx, job, complete, input, translated, terms)
 		if err != nil {
 			return err
+		}
+		if len(translated) != len(batch) {
+			return errors.New("翻譯結果不完整，候選譯文未套用。")
 		}
 		batchTranslations, batchCues, _ := translationWrites(batch, translated)
 		translations = append(translations, batchTranslations...)
@@ -1388,12 +1418,24 @@ func (s *Server) jobStepAssets(ctx context.Context, job *jobs.Context) error {
 		}
 		return complete(messages, jsonMode)
 	}
-	assets, err := ai.GenerateReviewedAssets(checked, rows, noteChunk, index, reviewRounds(job))
+	var stats ai.ReadingStats
+	var assets map[string]string
+	if _, pinned := job.Params["review_rounds"]; pinned {
+		assets, err = ai.GenerateReadingWithStats(checked, rows, noteChunk, index, reviewRounds(job), &stats)
+	} else {
+		assets, err = ai.GenerateLegacyReading(checked, rows, noteChunk, index, &stats)
+	}
+	message := fmt.Sprintf("閱讀內容完成 %d 輪複審，累計標記 %d 欄，補修 %d 欄。%s", stats.Completed, stats.Flagged, stats.Repaired, stats.Reason)
+	if stats.Flagged > stats.Repaired || err != nil {
+		job.Warn(ctx, message)
+	} else {
+		job.Note(ctx, message)
+	}
 	if err != nil {
 		if assets == nil || jobStopError(ctx, err) {
 			return err
 		}
-		job.Warn(ctx, "摘要複審未完成，保留上一輪完整的雙語版本。")
+		job.Warn(ctx, "摘要複審未完成，未通過的欄位沿用先前已核對的版本。")
 	}
 	if err := job.Check(ctx); err != nil {
 		return err
@@ -1929,6 +1971,7 @@ func (s *Server) jobComplete(ctx context.Context, provider ai.Provider, owner *s
 // to the job, and repeated after a transient service failure (see
 // retryingJobComplete) so one dropped answer does not fail the whole job.
 func (s *Server) jobCompleteForJob(ctx context.Context, provider ai.Provider, job *jobs.Context, operation string) ai.CompleteFunc {
+	logQualitySettings(ctx, job, operation, provider.Model)
 	return retryingJobComplete(ctx, job,
 		s.jobCompleteWithAttribution(ctx, provider, jobOwner(job), job.VideoID, job.JobID, operation))
 }

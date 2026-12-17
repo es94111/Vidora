@@ -240,6 +240,27 @@ func TestExportAssPagesOneLineCues(t *testing.T) {
 	}
 }
 
+// An approved four-line cue has the same text and time span in all
+// exports, even when ASS needs two pages to display it.
+func TestDisplayPagesPreserveExportedCue(t *testing.T) {
+	const source = "One\nTwo\nThree\nFour"
+	segments := []map[string]any{{"start_ms": 1000, "end_ms": 6000, "source_text": source}}
+	render := func(format string) string {
+		return Export(segments, format, "original", nil, map[string]any{"secondary_max_lines": 2})
+	}
+	for _, format := range []string{"srt", "vtt"} {
+		want := FormatTimestamp(1000, format == "srt") + " --> " + FormatTimestamp(6000, format == "srt") + "\n" + source
+		if text := render(format); strings.Count(text, " --> ") != 1 || !strings.Contains(text, want) {
+			t.Errorf("%s lost the source cue: %q", format, text)
+		}
+	}
+	pages := assDialogues(render("ass"))
+	if len(pages) != 2 || pages[0][0] != "0:00:01.00" || pages[0][1] != pages[1][0] || pages[1][1] != "0:00:06.00" ||
+		strings.ReplaceAll(pages[0][2]+"\n"+pages[1][2], `\N`, "\n") != source {
+		t.Fatalf("display pages changed the cue: %v", pages)
+	}
+}
+
 func TestExportAssPagesUpToMaxLines(t *testing.T) {
 	segments := []map[string]any{
 		{"start_ms": 0, "end_ms": 4000, "source_text": "", "translated_text": strings.Repeat("字", 40)},
@@ -263,7 +284,7 @@ func TestExportAssPagesUpToMaxLines(t *testing.T) {
 	}
 }
 
-// A cue too short to give every page 100 ms stays one event: nothing is cut.
+// A cue too short to give every page one second stays one event: nothing is cut.
 func TestExportAssKeepsShortCueWhole(t *testing.T) {
 	segments := []map[string]any{
 		{"start_ms": 0, "end_ms": 250, "source_text": "", "translated_text": strings.Repeat("字", 40)},

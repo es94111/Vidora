@@ -12,7 +12,7 @@ import (
 const (
 	repairValidOriginal = "## Core conclusion\nThe talk is about testing.\n\n" +
 		"## Chapter highlights\n- Setup\n\n" +
-		"## Key quotes\n\"Test early.\"\n\n" +
+		"## Key quotes\n" + repairNoQuoteEN + "\n\n" +
 		"## Action items\n- Write tests"
 	repairValidChinese = "## 核心結論\n這場演講談測試。\n\n" +
 		"## 章節重點\n- 設定\n\n" +

@@ -88,6 +88,17 @@ func chineseTranslationSource(language, text string) bool {
 	return han
 }
 
+func hasTimedWords(value any) bool {
+	switch words := value.(type) {
+	case []any:
+		return len(words) > 0
+	case []map[string]any:
+		return len(words) > 0
+	default:
+		return false
+	}
+}
+
 func subtitleTranslationUnits(segments []map[string]any, language string, missing map[int64]bool) []translationUnit {
 	if language == "auto" {
 		language = ""
@@ -134,6 +145,11 @@ func subtitleTranslationUnits(segments []map[string]any, language string, missin
 				"end_ms":                 last["end_ms"],
 				ai.TranslationContextKey: map[string]string{},
 			}
+		} else if source != "" && !hasTimedWords(segment["word_timings"]) {
+			// Other languages keep the recognizer's boundaries. The marker
+			// allows the reviewer to check each whole cue in its own language.
+			input = maps.Clone(segment)
+			input[ai.TranslationContextKey] = map[string]string{}
 		}
 		units = append(units, translationUnit{sources: segments[first:end], input: input, offset: first, target: target})
 		first = end

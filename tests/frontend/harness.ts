@@ -2568,7 +2568,7 @@ assert.equal(playlistRequests.filter((item) => item.path.endsWith("/confirm")).l
 const confirmationBody = playlistRequests.find((item) => item.path.endsWith("/confirm"))!.body;
 assert.deepEqual(confirmationBody, {
   preview_id: "preview-1", selected_ids: ["lmnopqrstuv"], folder_id: "f2",
-  language_selection: { mode: "fixed", ids: ["ja"] }, download_resolution: "720p",
+  language_selection: { mode: "fixed", ids: ["ja"] }, download_resolution: "720p", review_rounds: 2,
 }, "confirmation sends snapshot IDs and explicit options, never source URLs");
 for (const id of ["videoUrlInput", "urlImportModeSelect", "urlImportFolderSelect", "importLanguageMode",
   "transcriptionLanguageSelect", "playlistSearchInput", "selectAllPlaylistEntriesButton",

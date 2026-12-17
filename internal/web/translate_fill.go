@@ -237,8 +237,24 @@ func translateBackgroundBatch(ctx context.Context, job *jobs.Context, complete a
 	}, func(leftSize, rightSize int) {
 		job.Warn(ctx, translateSplitMessage(batch, total, leftSize, rightSize))
 	})
-	if err == nil && len(outcome.translated) > 0 {
-		outcome.translated, err = reviewTranslations(ctx, job, checked, input, outcome.translated, terms)
+	if len(outcome.translated) > 0 {
+		if err == nil {
+			outcome.translated, err = reviewTranslations(ctx, job, checked, input, outcome.translated, terms)
+		} else if !jobStopError(ctx, err) {
+			outcome.translated = verifiedTranslations(ctx, job, input, outcome.translated, terms)
+		}
+		if len(outcome.translated)+len(outcome.unresolved) != len(input) {
+			accepted := make(map[int64]bool, len(outcome.translated))
+			for _, row := range outcome.translated {
+				accepted[numberOf(row["id"])] = true
+			}
+			outcome.unresolved = nil
+			for _, row := range input {
+				if !accepted[numberOf(row["id"])] {
+					outcome.unresolved = append(outcome.unresolved, row)
+				}
+			}
+		}
 	}
 	return outcome, err
 }
@@ -288,7 +304,7 @@ func (s *Server) fillMissingTranslations(ctx context.Context, job *jobs.Context,
 		return err
 	}
 	complete := s.jobCompleteForJob(ctx, provider, job, "translate")
-	terms := ai.GlossaryTerms(job.Glossary)
+	terms := ai.VideoTerms(segments, ai.GlossaryTerms(job.Glossary))
 	var progress translationBatchProgress
 	var stopped error
 	for index := 0; index < total; index++ {

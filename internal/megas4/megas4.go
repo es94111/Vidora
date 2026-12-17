@@ -188,9 +188,10 @@ type Service struct {
 	// 所有寫入者都要經 updateSettings，避免以過期的整列快照回寫。
 	settingsMu sync.Mutex
 
-	// migrateMu guards migrateRunning, the one-migration-at-a-time flag.
+	// The flag and worker exit count are sampled together, never across SQL.
 	migrateMu      sync.Mutex
 	migrateRunning bool
+	migrateExits   uint64
 }
 
 // New builds a service over the management database.
@@ -302,19 +303,13 @@ func validateEndpoint(endpoint string) error {
 
 // Get renders the stored settings for the admin API.
 func (s *Service) Get(ctx context.Context) (Status, error) {
+	_, exits := s.migrationActivity()
 	stored, err := s.readSettings(ctx)
 	if err != nil {
 		return Status{}, err
 	}
 	configured, _ := stored.complete()
-	migrate := migrateStateOf(stored)
-	if migrate.Status == "running" && !s.migrateActive() {
-		// The payload says a run is in flight but this process has no
-		// worker: the previous process exited mid-run. Report it as
-		// interrupted (the stored row is left untouched; a new run
-		// overwrites it) instead of claiming progress that never comes.
-		migrate.Status = "interrupted"
-	}
+	migrate := s.migrationForPoll(stored, exits)
 	failedKeys := migrate.FailedKeys
 	if failedKeys == nil {
 		failedKeys = []string{}

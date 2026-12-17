@@ -21,6 +21,7 @@
  * dialog is open), so its request tokens and preview state reset exactly like
  * `showUrlImportDialog` (app.ts:2708-2737).
  */
+import { DEFAULT_REVIEW_ROUNDS } from "../../core/review";
 import { computed, onBeforeUnmount, ref, watch, type PropType } from "vue";
 import {
   createWorkspaceClient,
@@ -45,6 +46,7 @@ import {
   validateLanguageSelection,
 } from "../upload/language";
 import { folderSelectOptions, resolveActiveFolderId } from "../upload/folderTarget";
+import ReviewRounds from "../jobs/ReviewRounds.vue";
 import ImportPlaylistDialog from "./ImportPlaylistDialog.vue";
 import ImportResolutionDialog from "./ImportResolutionDialog.vue";
 import {
@@ -84,6 +86,7 @@ let previewRequestToken = 0;
 let previewRequestUrl = "";
 
 /* ── form state ─────────────────────────────────────────────────────────── */
+const reviewRounds = ref(DEFAULT_REVIEW_ROUNDS);
 const urlInput = ref("");
 const modeSelect = ref<"playlist" | "single">("playlist");
 const folderPreference = ref<string | null>(props.initialFolderId);
@@ -350,6 +353,7 @@ function onSubmit(): void {
     url,
     folderId: urlFolderId.value,
     languageSelection: selection,
+    reviewRounds: reviewRounds.value,
     ...(currentChoices.playlist ? { importMode } : {}),
   };
   if (input.importMode === "playlist") {
@@ -369,9 +373,11 @@ function selectPlaylistResolution(): void {
     selectedIds: [...selectedIds.value],
     folderId: urlFolderId.value,
     languageSelection: selection,
+    reviewRounds: reviewRounds.value,
   };
   const retry = failedPlaylistConfirmation;
   if (retry && retry.previewId === previewId && retry.folderId === input.folderId
+      && retry.reviewRounds === input.reviewRounds
       && retry.selectedIds.length === input.selectedIds.length
       && retry.selectedIds.every((id) => input.selectedIds.includes(id))
       && retry.languageSelection.mode === selection.mode
@@ -430,6 +436,7 @@ onBeforeUnmount(() => {
       <select id="urlImportFolderSelect" v-model="urlFolderId" :disabled="pending || foldersPending">
         <option v-for="folder in folderOptions" :key="folder.id" :value="folder.id">{{ folder.name }}</option>
       </select>
+      <ReviewRounds v-model="reviewRounds" subject="翻譯與摘要" :disabled="pending || !!resolutionRequest" />
       <div class="url-import-status" id="urlImportStatus" role="status" :hidden="!statusText">{{ statusText }}</div>
       <button
         id="submitUrlImportButton"

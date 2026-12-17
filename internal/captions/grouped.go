@@ -96,6 +96,9 @@ func GroupedTranscript(segments, cues []map[string]any) []map[string]any {
 // mergeTranslationGroups prepares a separate presentation timeline. A group
 // can then be laid out as one pair, with both languages paged as needed.
 func mergeTranslationGroups(segments, cues []map[string]any, budget *SplitBudget) ([]map[string]any, []map[string]any) {
+	if budget != nil {
+		cues, _ = foldLayoutCuts(segments, cues)
+	}
 	groups := presentationGroups(segments, cues, budget)
 	if budget != nil {
 		cues, _ = holdShortLines(segments, cues, false)
@@ -151,7 +154,10 @@ func mergeTranslationGroups(segments, cues []map[string]any, budget *SplitBudget
 		parts, translations := []map[string]any{source}, []map[string]any{cue}
 		if budget != nil {
 			source["start_ms"], source["end_ms"] = cue["start_ms"], cue["end_ms"]
-			parts, translations = SentenceSplit(parts, translations, *budget)
+			start, end := boundsOf(cue)
+			if !keepReadingPair(group.SourceText, stringOf(cue["text"]), start, end) {
+				parts, translations = SentenceSplit(parts, translations, *budget)
+			}
 			positions := segmentIndex(parts)
 			for _, page := range translations {
 				var sourceLines []string

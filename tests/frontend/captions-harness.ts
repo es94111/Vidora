@@ -898,6 +898,10 @@ await check("the default budget pages one even line at a time", () => {
   const terminalPages = plain(view.engine.pages(terminal, view.translation));
   assert.equal(terminalPages.join(""), terminal);
   assert.ok(terminalPages.some((page) => page.includes("工作階段")), terminalPages.join("|"));
+  for (const word of ["驚人", "執行階段", "程式碼", "scheduleNextAnimationFrame", "12,345"]) {
+    const chunks = plain(view.engine.pages("這次演講提到了 " + word + " 可以用在不同的工作場合", view.source));
+    assert.ok(chunks.some((page) => page.includes(word)), chunks.join("|"));
+  }
   const clauses = "這個方法很簡單，但是仍需要時間才能完成";
   assert.deepEqual(plain(view.engine.pages(clauses, view.translation)), ["這個方法很簡單，", "但是仍需要時間才能完成"]);
   assert.deepEqual(plain(view.engine.pages("請注意；接下來我們會逐一檢查每個詳細步驟", view.translation)), ["請注意；", "接下來我們會逐一檢查每個詳細步驟"]);
@@ -950,6 +954,20 @@ await check("painted bilingual bounds fit every alignment without losing approve
   }
   oversized = false; view.engine.render();
   assert.ok(view.overlay.style.transform.endsWith("scale(1)"), "short cues recover their normal size");
+  view.engine.destroy();
+});
+
+await check("a short multiline cue stays whole in native playback", async () => {
+  const env = environment();
+  const data = captionData();
+  data.mode = "original";
+  data.duration_ms = data.segments[0].end_ms = 1500;
+  data.segments[0].source_text = "One two three four five six seven eight nine ten eleven twelve ".repeat(2).trim();
+  const view = env.create(data);
+  view.player.width = 200; view.player.height = 112;
+  view.engine.apply();
+  const payload = await env.blobs.get(view.track.src)!.text();
+  assert.equal((payload.match(/<c.source>/g) ?? []).length, 1, payload);
   view.engine.destroy();
 });
 

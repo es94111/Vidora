@@ -12,6 +12,7 @@
  * language default (never the playback preference) and the 內嵌字幕副本／背景
  * 輸出字幕影片 menu opens CaptionOutputDialog with the language/format picks.
  */
+import { DEFAULT_REVIEW_ROUNDS } from "../../core/review";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import {
   CLOUD_READING_VOICES,
@@ -57,7 +58,7 @@ const session = useSessionStore();
 const library = useLibraryStore();
 const toast = useToast();
 
-const reviewRounds = ref(0);
+const reviewRounds = ref(DEFAULT_REVIEW_ROUNDS);
 const outputOpen = ref(false);
 const outputMode = ref<"embed" | "export">("embed");
 const downloadOpen = ref(false);
@@ -266,7 +267,7 @@ onMounted(() => {
 // A video switch (implicit ones too — upload auto-open, hashchange) wipes the
 // store on attach, so the open panel must repopulate itself, not go blank.
 watch(() => reading.videoId, (videoId) => {
-  reviewRounds.value = 0;
+  reviewRounds.value = DEFAULT_REVIEW_ROUNDS;
   if (videoId) void reading.loadReading();
 });
 

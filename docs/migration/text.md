@@ -5,9 +5,9 @@ PR-10b 把 Python 的文字層搬到 Go，切成三塊的切片表見 `docs/migr
 
 | 項目 | 說明 |
 | --- | --- |
-| 目標 | 播放器看到的換行位置、每行寬度、讀速警告、字幕如何切段，全部與 Python 逐位元組相同 |
+| 目標 | 播放器看到的換行位置、每行寬度、讀速警告、字幕如何切段，除第 8 節列出的刻意差異外，與移植時的 Python 逐位元組相同 |
 | 不碰的東西 | 不讀資料庫、不呼叫 provider、不寫檔案；兩個模組都是純函式，輸入相同就輸出相同 |
-| 等價性來源 | `scripts/export_text.py` 產生的兩份樣本 + 九個與六個 golden 區段 |
+| 等價性來源 | `scripts/export_text.py` 產生的兩份歷史樣本及九個與六個 golden 區段。後續修正的個案以第 8 節列出的 Go 回歸測試為準 |
 | 影響面 | `internal/textlayout`（排版）、`internal/segmentation`（切段）；PR-11 的路由接上後才會對外 |
 
 B2 沒有型別轉換以外的「新功能」。真正的風險是浮點數與 Unicode 的細節漂移，因此整篇的重點在
@@ -166,6 +166,8 @@ Unicode 版本，重新產生即可。表頭固定寫著 `Code generated ... DO 
    才是 Python `text[start:end]` 的語意；直接用 `layout.text[a:b]` 會把中文字切成半個字。
 4. `toFloat`／`toInt` 對 bool 回 `false`（Python `float(True)` 是 1.0）。樣本未觸發此路徑，
    若日後有呼叫端傳 bool 進來再補。
+
+5. **v1.127.0 字幕品質變更**。混排切段會保留英文單字、程式碼、數字與單位的完整性。`internal/segmentation/testdata/segmentation.json` 中這些案例已依 Go 的預期分界更新。雙語顯示分頁以可用整秒為上限，頁面等分時間，單語依各頁字寬分配時間並保留至少一秒。`internal/captions/testdata/ass_parity.json` 的分頁時間也已更新。這些個案由 `reading_test.go`、`quality_test.go` 和 `ass_test.go` 驗證，重新匯出舊 Python 樣本時須保留上述刻意差異。
 
 ## 9. 驗證
 

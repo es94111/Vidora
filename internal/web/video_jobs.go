@@ -651,6 +651,10 @@ func (s *Server) apiGenerateReading(w http.ResponseWriter, r *http.Request, vide
 	if !ok {
 		return
 	}
+	options, ok := s.readProcessingOptions(w, r)
+	if !ok {
+		return
+	}
 	owner, err := s.owner(r)
 	if err != nil {
 		s.writeError(w, http.StatusInternalServerError, MessageInternal)
@@ -672,8 +676,20 @@ func (s *Server) apiGenerateReading(w http.ResponseWriter, r *http.Request, vide
 		s.storeFailure(w, err)
 		return
 	}
-	assets, err := ai.GenerateReviewedAssets(s.jobComplete(ctx, provider, &owner, "assets"), rows, nil, index, 0)
-	if err != nil {
+	rounds := options.reviewRounds
+	var stats ai.ReadingStats
+	assets, err := ai.GenerateReadingWithStats(s.jobComplete(ctx, provider, &owner, "assets"), rows, nil, index, rounds, &stats)
+	// This endpoint has no background job. Record only fixed reasons and
+	// counters. A non-nil draft has already passed all six field checks.
+	reason := stats.Reason
+	if err != nil && reason == "" {
+		reason = "模型呼叫或回覆格式未通過"
+	}
+	s.logger.InfoContext(ctx, "同步閱讀核對", "model", safeModelLabel(provider.Model),
+		"prompt", ai.QualityPromptVersion, "requested", rounds, "completed", stats.Completed,
+		"flagged", stats.Flagged, "repaired", stats.Repaired, "reason", reason,
+		"retained", err != nil && assets != nil && ctx.Err() == nil)
+	if err != nil && (assets == nil || ctx.Err() != nil) {
 		s.writeError(w, http.StatusBadGateway, err.Error())
 		return
 	}

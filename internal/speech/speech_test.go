@@ -3,6 +3,7 @@ package speech_test
 import (
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -272,21 +273,21 @@ func TestTranscribeVideo(t *testing.T) {
 	})
 
 	t.Run("resumes completed clips", func(t *testing.T) {
-		calls := []int{}
+		var calls atomic.Int32
 		completed := map[int]speech.ClipResult{
 			1: {Segments: []any{map[string]any{"start_ms": 10000}}, Detected: "zh-tw"},
 		}
 		segments, detected, err := speech.TranscribeVideo(
 			deps(func(path, _ string) (any, error) {
-				calls = append(calls, len(path))
+				calls.Add(1)
 				return reply(0), nil
 			}),
 			speech.TranscribeOptions{CompletedClips: completed})
 		if err != nil {
 			t.Fatalf("transcribe: %v", err)
 		}
-		if len(calls) != 2 {
-			t.Fatalf("calls = %v", calls)
+		if got := calls.Load(); got != 2 {
+			t.Fatalf("calls = %v", got)
 		}
 		if len(segments) != 3 {
 			t.Fatalf("segments = %d", len(segments))

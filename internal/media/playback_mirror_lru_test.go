@@ -434,6 +434,7 @@ func TestEvictionProbeBatchNotStarvedBySettledAbsent(t *testing.T) {
 
 	cache.evictLocalCopies("")
 	waitForPublished(t, cache, "mirrored")
+	waitForProbeEviction(t, cache)
 
 	cache.evictLocalCopies("")
 	if _, err := os.Stat(mirrored); !os.IsNotExist(err) {

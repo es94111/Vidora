@@ -238,12 +238,15 @@ describe("features/import/ImportDialog — F07 單網址與播放清單匯入", 
           language_selection: input.languageSelection,
           import_mode: input.importMode ?? null,
           download_short_edge: input.downloadShortEdge,
+          review_rounds: input.reviewRounds,
         });
         return importResult({ previewId: null, video: listItem(VIDEO_ID) });
       },
     }));
     await flushPromises();
 
+    expect(wrapper.get<HTMLSelectElement>("[data-testid=review-rounds]").element.value).toBe("2");
+    await wrapper.get("[data-testid=review-rounds]").setValue("0");
     await wrapper.get("#videoUrlInput").setValue("https://example.test/video");
     await flushPromises();
     expect(wrapper.get("#submitUrlImportButton").text()).toBe("匯入此影片");
@@ -262,6 +265,7 @@ describe("features/import/ImportDialog — F07 單網址與播放清單匯入", 
       language_selection: { mode: "auto", ids: [] },
       import_mode: null, // not sent for non-playlist URLs (app.ts:2763)
       download_short_edge: 720,
+      review_rounds: 0,
     }]);
     expect(refreshedWith).toEqual([VIDEO_ID]);
     expect(useToast().toasts.value.map((item) => item.message)).toContain("影片已加入清單，背景下載與處理已開始");

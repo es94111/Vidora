@@ -83,8 +83,13 @@ func TestSubtitleTranslationGroupsRespectSourceAndMissingBoundaries(t *testing.T
 		if before := units[0].input[ai.TranslationContextKey].(map[string]string)["before"]; before != "I have" {
 			t.Fatalf("before = %q", before)
 		}
-		if _, whole := subtitleTranslationUnits(rows, "fr", nil)[0].input[ai.TranslationContextKey]; whole {
-			t.Fatal("a known non-English track was treated as English")
+		other := subtitleTranslationUnits(rows, "fr", nil)
+		if len(other) != len(rows) || other[0].input[ai.TranslationContextKey] == nil || rows[0][ai.TranslationContextKey] != nil {
+			t.Fatal("non-English review must keep source boundaries and leave the editor untouched")
+		}
+		rows[0]["word_timings"] = []any{map[string]any{"text": "I"}}
+		if timed := subtitleTranslationUnits(rows, "fr", nil); timed[0].input[ai.TranslationContextKey] != nil {
+			t.Fatal("timed fragments must retain their word mapping")
 		}
 	})
 }
@@ -331,7 +336,7 @@ func TestTranslationPreviewExtraReviews(t *testing.T) {
 		t.Fatalf("unexpected review count %d, status %v, %v", len(stub.prompts), finished["status"], logs)
 	}
 	for _, invalid := range []string{"", "-1", "3", "1.2", "true"} {
-		if pinReviewRounds(map[string]any{}, invalid) == nil {
+		if _, err := parseReviewRounds(invalid); err == nil {
 			t.Errorf("accepted %q", invalid)
 		}
 	}

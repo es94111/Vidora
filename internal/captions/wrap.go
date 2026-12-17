@@ -314,10 +314,7 @@ func chineseLineCut(tokens []wrapToken, mid int, maxWidth float64, maxUnits int)
 }
 
 func splitChineseTerm(left, right string) bool {
-	for _, terms := range [][]string{textlayout.DefaultCJKPhrases, {
-		"終端機", "工作階段", "中繼資料", "命令列", "垂直分頁", "水平分頁", "工作流程", "代理人", "代理程式", "人工智慧", "語言模型", "強化學習", "機器學習", "深度學習", "神經網路",
-		"海馬迴", "演算法", "資料庫", "作業系統", "程式設計", "解決方案", "感興趣", "所有", "工具", "明顯", "暫時",
-	}} {
+	for _, terms := range [][]string{textlayout.DefaultCJKPhrases, textlayout.CaptionPhrases} {
 		for _, term := range terms {
 			for offset := range term {
 				if offset > 0 && strings.HasSuffix(left, term[:offset]) && strings.HasPrefix(right, term[offset:]) {

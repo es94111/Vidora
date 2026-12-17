@@ -152,6 +152,12 @@ func (work *paginationWork) phrasePages(rows []map[string]any, cue map[string]an
 				share := float64(widths[i]-widths[first]) / float64(max(1, sourceWidth))
 				elapsed := float64(t-from) / float64(to-from)
 				score := math.Abs(share-ratio) + 0.4*math.Abs(0.5-ratio) + 0.35*math.Abs(elapsed-ratio)
+				// Prefer real pauses that leave time for both languages. CJK
+				// display units are twice the number of ideographs.
+				pressure := func(en, zh int, ms int64) float64 {
+					return math.Max(0, math.Max(float64(en)/17, float64(zh)/18)*1000/float64(ms)-1)
+				}
+				score += 0.2 * (pressure(widths[i]-widths[first], left, t-from) + pressure(widths[last]-widths[i], targetWidth-left, to-t))
 				if punctuation {
 					score -= 0.22
 				}
@@ -211,14 +217,15 @@ func clauseStart(text string) bool {
 // Later pages have negative display-only IDs, distinct from database IDs.
 func PlaybackTranslations(rows, cues []map[string]any, budget SplitBudget) ([]map[string]any, bool) {
 	// Group against original boundaries before extending standalone cues.
+	cues, folded := foldLayoutCuts(rows, cues)
 	groups := presentationGroups(rows, cues, &budget)
 	cues, held := holdShortLines(rows, cues, false)
 	if len(groups) == 0 {
-		return cues, held
+		return cues, held || folded
 	}
 	out := make([]map[string]any, 0, len(cues))
 	next := 0
-	paged := held
+	paged := held || folded
 	for _, group := range groups {
 		out = append(out, cues[next:group.CueIndex]...)
 		next = group.CueIndex + 1

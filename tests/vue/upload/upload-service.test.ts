@@ -271,7 +271,7 @@ describe("features/upload/service — F01 正常分塊上傳", () => {
     await until(() => task.phase === "done");
 
     expect(log.completeUpload[0].query).toBe(
-      "auto_process=1&language_selection=%7B%22mode%22%3A%22fixed%22%2C%22ids%22%3A%5B%22en%22%5D%7D",
+      "auto_process=1&review_rounds=0&language_selection=%7B%22mode%22%3A%22fixed%22%2C%22ids%22%3A%5B%22en%22%5D%7D",
     );
     expect(notices).toEqual([UPLOAD_COPY.doneWithoutJob]);
   });

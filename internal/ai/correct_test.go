@@ -155,7 +155,7 @@ func TestCorrectionPromptAppliesChineseRulesConditionally(t *testing.T) {
 				t.Fatalf("CorrectTranscriptBatch() error = %v", err)
 			}
 			for _, rule := range []string{
-				"移除各語言中不承載語意的語助詞",
+				"僅刪除確定無意義的填充音",
 				"不要在 text 欄位手動加入換行",
 			} {
 				if !strings.Contains(prompt, rule) {

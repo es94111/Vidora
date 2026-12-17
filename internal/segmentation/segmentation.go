@@ -5,10 +5,12 @@ package segmentation
 import (
 	"encoding/json"
 	"math"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/es94111/vidora/internal/textlayout"
 )
@@ -203,6 +205,10 @@ func boundaryRanks(runes []rune) map[int]int {
 			index = end
 			continue
 		}
+		if (char == ',' || char == ':' || char == '，') && index > 0 && index+1 < length && unicode.IsDigit(runes[index-1]) && unicode.IsDigit(runes[index+1]) {
+			index++
+			continue
+		}
 		if clauseMarks[char] {
 			end := index + 1
 			for end < length && clauseMarks[runes[end]] {
@@ -276,6 +282,34 @@ type textLayout struct {
 	widths    []int
 	ranks     map[int]int
 	positions map[int]int
+	protected []bool
+}
+
+// Protect terms from both width-driven cuts and proportional bilingual
+// splits. Keep rune offsets compatible with grapheme and timing boundaries.
+var protectedTokens = func() *regexp.Regexp {
+	terms := []string{"[0-9]+(?:[.，,:][0-9]+)*(?: ?(?:[%％]|[kmµμn]?g\\b|[kmµμn]?m\\b|[mkMGT]?Hz\\b|[KMGT]?B\\b|ms\\b|°C))?", "[\\p{Latin}_][\\p{Latin}_0-9]*(?:[-./][\\p{Latin}_0-9]+)*"}
+	for _, word := range textlayout.NormaliseTerms(textlayout.CaptionPhrases, textlayout.DefaultCJKPhrases) {
+		terms = append(terms, regexp.QuoteMeta(word))
+	}
+	return regexp.MustCompile(strings.Join(terms, "|"))
+}()
+
+func protectedCuts(text string, length int) []bool {
+	result := make([]bool, length+1)
+	bytePos, pos := 0, 0
+	for _, span := range protectedTokens.FindAllStringIndex(text, -1) {
+		pos += utf8.RuneCountInString(text[bytePos:span[0]])
+		size := utf8.RuneCountInString(text[span[0]:span[1]])
+		if size <= 80 {
+			for i := pos + 1; i < pos+size; i++ {
+				result[i] = true
+			}
+		}
+		pos += size
+		bytePos = span[1]
+	}
+	return result
 }
 
 func newTextLayout(text string) *textLayout {
@@ -301,6 +335,7 @@ func newTextLayout(text string) *textLayout {
 		widths:    widths,
 		ranks:     boundaryRanks(runes),
 		positions: positions,
+		protected: protectedCuts(text, len(runes)),
 	}
 }
 
@@ -456,7 +491,7 @@ func splitSpan(layout *textLayout, span [2]int, limit int) [][2]int {
 		bestOffset := -1
 		bestRank := 0
 		for offset, rank := range layout.ranks {
-			if offset <= start || offset > maxOffset {
+			if offset <= start || offset > maxOffset || layout.protected[offset] {
 				continue
 			}
 			if layout.width(start, offset) < minWidth {
@@ -479,6 +514,19 @@ func splitSpan(layout *textLayout, span [2]int, limit int) [][2]int {
 			cut = end
 		}
 		cut = maxInt(cut, layout.bounds[startIndex+1])
+		if cut < end && layout.protected[cut] {
+			j := layout.index(cut)
+			for j > startIndex && layout.protected[layout.bounds[j]] {
+				j--
+			}
+			if j == startIndex {
+				j = layout.index(cut)
+				for j < endIndex && layout.protected[layout.bounds[j]] {
+					j++
+				}
+			}
+			cut = layout.bounds[j]
+		}
 		left, right := layout.trim(start, cut)
 		if left < right {
 			pieces = append(pieces, [2]int{left, right})
@@ -822,6 +870,20 @@ func splitToCount(layout *textLayout, count int, weights []int) []string {
 	if strings.TrimSpace(text) == "" {
 		return repeatEmpty(count)
 	}
+	// When each display slot needs one Latin word, reserve the final
+	// word together with its punctuation instead of orphaning a period.
+	if fields := strings.Fields(text); len(fields) == count && !layout.chinese {
+		valid := true
+		for i, r := range layout.runes {
+			if unicode.IsSpace(r) && layout.protected[i] {
+				valid = false
+				break
+			}
+		}
+		if valid {
+			return fields
+		}
+	}
 	bounds := layout.bounds
 	totalWidth := layout.widths[len(layout.widths)-1]
 	if totalWidth <= 0 || len(bounds)-1 < count {
@@ -862,6 +924,9 @@ func splitToCount(layout *textLayout, count int, weights []int) []string {
 				rank = 3
 			}
 			score := math.Abs(float64(layout.widths[index])-target) + float64(rankPenalty[rank])
+			if layout.protected[bounds[index]] {
+				score += float64(totalWidth + 1)
+			}
 			if !scored || score < bestScore || (score == bestScore && index > bestIndex) {
 				bestIndex, bestScore = index, score
 				scored = true

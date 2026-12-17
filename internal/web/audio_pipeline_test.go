@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/es94111/vidora/internal/ai"
@@ -31,7 +32,6 @@ func (s disconnectAfterSave) Save(key, source, contentType string) (string, erro
 }
 
 func TestAudioUploadRunsSharedPipeline(t *testing.T) {
-	model := audioPipelineModel(t)
 	for _, scenario := range []struct {
 		name, extension string
 		manual          bool
@@ -39,6 +39,8 @@ func TestAudioUploadRunsSharedPipeline(t *testing.T) {
 		{"mp3", "mp3", false}, {"m4a", "m4a", false}, {"wav", "wav", false}, {"saved-without-ai", "wav", true},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
+			var calls audioModelCalls
+			model := audioPipelineModel(t, &calls)
 			server, sessions := uploadTestServer(t)
 			providers := map[string]string{
 				"VIDORA_TRANSCRIPTION_API_KEY":  "test-key",
@@ -141,7 +143,7 @@ func TestAudioUploadRunsSharedPipeline(t *testing.T) {
 				t.Fatalf("audio pipeline = %v (%v)", finished, err)
 			}
 			checkpoint, _ := finished["checkpoint"].(map[string]any)
-			for _, stage := range []string{"transcribe", "ai_correction_done", "translate", "unify_terms", "automatic_chapters", "assets"} {
+			for _, stage := range []string{"repair_corrections", "transcribe", "ai_correction_done", "translate", "unify_terms", "automatic_chapters", "assets"} {
 				if checkpoint[stage] != true {
 					t.Fatalf("stage %s did not complete: %v", stage, checkpoint)
 				}
@@ -155,15 +157,39 @@ func TestAudioUploadRunsSharedPipeline(t *testing.T) {
 			if err != nil || len(assets) == 0 {
 				t.Fatalf("reading assets = %v (%v)", assets, err)
 			}
+			if calls.transcripts.Load() != 1 || calls.translations.Load() != 3 || calls.readings.Load() != 3 {
+				t.Fatalf("expected one transcription and two reviews of each draft, got %d/%d/%d", calls.transcripts.Load(), calls.translations.Load(), calls.readings.Load())
+			}
+			if scenario.manual {
+				for _, tc := range []struct {
+					query    string
+					status   int
+					requests int32
+				}{
+					{"", 200, 3}, {"?review_rounds=0", 200, 1}, {"?review_rounds=1", 200, 2}, {"?review_rounds=2", 200, 3},
+					{"?review_rounds=3", 400, 0}, {"?review_rounds=0&review_rounds=2", 400, 0}, {"?review_rounds=", 400, 0},
+				} {
+					prior := calls.readings.Load()
+					resp := adminRequest(t, server, http.MethodPost, base+"/reading"+tc.query, owner, "", nil)
+					if resp.Code != tc.status || calls.readings.Load()-prior != tc.requests {
+						t.Errorf("reading %q: status %d, requests %d", tc.query, resp.Code, calls.readings.Load()-prior)
+					}
+				}
+			}
 		})
 	}
 }
 
-func audioPipelineModel(t *testing.T) *httptest.Server {
+type audioModelCalls struct {
+	transcripts, translations, readings atomic.Int32
+}
+
+func audioPipelineModel(t *testing.T, calls *audioModelCalls) *httptest.Server {
 	t.Helper()
 	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if strings.HasSuffix(r.URL.Path, "/audio/transcriptions") {
+			calls.transcripts.Add(1)
 			_, _ = w.Write([]byte(`{"text":"test early","language":"en","segments":[{"start":0,"end":1,"text":"test early"}]}`))
 			return
 		}
@@ -182,6 +208,9 @@ func audioPipelineModel(t *testing.T) *httptest.Server {
 			{"待翻譯片段：\n", "translations", "盡早測試。"},
 		} {
 			if _, raw, ok := strings.Cut(prompt, batch.marker); ok {
+				if batch.field == "translations" {
+					calls.translations.Add(1)
+				}
 				var items []map[string]any
 				_ = json.Unmarshal([]byte(raw), &items)
 				for _, item := range items {
@@ -208,12 +237,13 @@ func audioPipelineModel(t *testing.T) *httptest.Server {
 					"title": "盡早測試", "start_segment_id": input.Transcript[0].SegmentID,
 					"end_segment_id": input.Transcript[len(input.Transcript)-1].SegmentID, "points": []any{},
 				}}}
-			case strings.Contains(prompt, "summary_full_original"):
+			case strings.Contains(textOf(request.Messages[0].Content), "你是影片學習編輯"):
+				calls.readings.Add(1)
 				content = map[string]string{
 					"intro_original": "This recording is about testing.", "intro_zh": "這段錄音談測試。",
 					"summary_original": "The speaker recommends testing early.", "summary_zh": "講者建議盡早測試。",
-					"summary_full_original": "## Core conclusion\nTest early.\n\n## Chapter highlights\n- Setup\n\n## Key quotes\nTest early.\n\n## Action items\n- Add tests.",
-					"summary_full_zh":       "## 核心結論\n盡早測試。\n\n## 章節重點\n- 事前設定\n\n## 關鍵引述\n盡早測試。\n\n## 行動項目\n- 補齊測試。",
+					"summary_full_original": "## Core conclusion\nTest early.\n\n## Chapter highlights\n- [00:00:00] Setup\n\n## Key quotes\nTest early.\n\n## Action items\n- Add tests.",
+					"summary_full_zh":       "## 核心結論\n盡早測試。\n\n## 章節重點\n- [00:00:00] 事前設定\n\n## 關鍵引述\n盡早測試。\n\n## 行動項目\n- 補齊測試。",
 				}
 			default:
 				content = map[string]any{"renderings": []any{}, "terms": []any{}, "fixes": []any{}}

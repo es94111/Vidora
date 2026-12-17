@@ -133,7 +133,7 @@ func holdShortLines(rows, cues []map[string]any, original bool) ([]map[string]an
 		line := track[i]
 		start, end := boundsOf(line)
 		next, _ := boundsOf(track[i+1])
-		if end-start >= 1000 || next <= end {
+		if end-start >= 7000 || next <= end {
 			continue
 		}
 		row := line
@@ -158,12 +158,22 @@ func holdShortLines(rows, cues []map[string]any, original bool) ([]map[string]an
 		if next <= end || !strings.ContainsFunc(source, func(r rune) bool { return unicode.Is(unicode.Latin, r) || unicode.Is(unicode.Han, r) }) {
 			continue
 		}
+		// Use a brief silence only when needed. Do not move an onset or
+		// cross the next source, even if its translation is missing.
+		wanted := readingMS(source, stringOf(line["text"]))
+		if end-start < 1000 {
+			wanted = max(wanted, 1200)
+		}
+		until := min(next, max(start+1200, end+750), start+7000, start+wanted)
+		if until <= end {
+			continue
+		}
 		if !changed {
 			track = append([]map[string]any(nil), track...)
 			changed = true
 		}
 		copy := cloneMap(line)
-		copy["end_ms"] = min(next, start+1200)
+		copy["end_ms"] = until
 		if !original {
 			copy["source_text"] = source
 		}

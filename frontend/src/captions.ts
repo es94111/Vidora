@@ -681,17 +681,34 @@ interface CaptionsGlobalApi {
     };
   }
 
-  function captionPagePlan(parts: string[], timing: CaptionsTiming | null | undefined): CaptionsCaptionPage[] {
+  // Match ASS: preserve all wrapped lines but cap page count by the
+  // available whole seconds. Very short cues remain a single event.
+  function readingPages(parts: string[], duration: number): string[] {
+    const count = Math.max(1, Math.floor(duration / 1000));
+    if (parts.length <= count) return parts;
+    return distributeLines(parts.join("\n").split("\n"), count).map((lines) => lines.join("\n"));
+  }
+
+  function pageBoundaries(weights: number[], duration: number, bilingual: boolean): number[] {
+    const total = weights.reduce((sum, value) => sum + value, 0);
+    const minimum = Math.min(1000, duration / weights.length);
+    const edges = [0];
+    let elapsed = 0;
+    for (let i = 1; i < weights.length; i++) {
+      elapsed += weights[i - 1];
+      const target = Math.round(duration * (bilingual ? i / weights.length : elapsed / total));
+      edges.push(Math.min(duration - (weights.length - i) * minimum, Math.max(edges[i - 1] + minimum, target)));
+    }
+    edges.push(duration);
+    return edges;
+  }
+
+  function captionPagePlan(parts: string[], timing: CaptionsTiming | null | undefined, bilingual: boolean): CaptionsCaptionPage[] {
     const start = Number(timing?.start_ms) || 0;
     const duration = Math.max(0, (Number(timing?.end_ms) || start) - start);
-    const weights = parts.map((part) => Math.max(1, captionMeasure(part)));
-    const total = weights.reduce((sum, value) => sum + value, 0);
-    let elapsed = 0;
-    return parts.map((text, index) => {
-      const from = start + duration * elapsed / total;
-      elapsed += weights[index];
-      return { text, start: from, end: start + duration * elapsed / total };
-    });
+    const pages = readingPages(parts, duration);
+    const edges = pageBoundaries(pages.map((part) => Math.max(1, captionMeasure(part))), duration, bilingual);
+    return pages.map((text, i) => ({ text, start: start + edges[i], end: start + edges[i + 1] }));
   }
 
   function nativePayload(data: CaptionsData | null | undefined, style: CaptionsStyle,
@@ -725,7 +742,7 @@ interface CaptionsGlobalApi {
       currentStyle: CaptionsStyle, currentLayout: CaptionsNativeLayout) => {
       let text = lines.join("\n");
       if (currentStyle.format === "ass" && currentStyle.values.inline_font_scale) text = text.replace(/\{\\fs\d+(?:\.\d+)?\}/g, "");
-      return captionPagePlan(captionPages(text, currentLayout.maxEm, currentLayout.maxLines, false, currentLayout.maxUnits), timing);
+      return captionPagePlan(captionPages(text, currentLayout.maxEm, currentLayout.maxLines, false, currentLayout.maxUnits), timing, mode === "bilingual");
     };
     for (let index = 0; index + 1 < times.length; index += 1) {
       const start = times[index];
@@ -809,7 +826,7 @@ interface CaptionsGlobalApi {
       const runs = chineseWords ? token.match(/(?:\p{Script=Han}\p{M}*)+|[^\p{Script=Han}]+/gu) : null;
       const parts = (runs ?? [token]).flatMap((run) =>
         chineseWords && /^\p{Script=Han}/u.test(run)
-          ? run.split(/(終端機|工作階段|中繼資料|命令列|垂直分頁|水平分頁|工作流程|代理程式|人工智慧|語言模型)/u)
+          ? run.split(/(終端機|工作階段|中繼資料|命令列|垂直分頁|水平分頁|工作流程|代理程式|人工智慧|語言模型|驚人|執行階段|驗證結果|程式碼|使用者|感興趣|暫時)/u)
             .flatMap((chunk, i) => i % 2 ? [chunk] : Array.from(chineseWords.segment(chunk), (part) => part.segment))
           : run.match(/[\u2e80-\u9fff\u3000-\u303f\uff00-\uffef\uac00-\ud7af]\p{M}*|[^\u2e80-\u9fff\u3000-\u303f\uff00-\uffef\uac00-\ud7af]+/gu) ?? [run]);
       for (const part of parts) {
@@ -949,7 +966,10 @@ interface CaptionsGlobalApi {
   function captionGroupLines<T>(lines: T[], maxLines: number): T[][] {
     const limit = Math.max(1, Math.floor(maxLines) || 1);
     if (lines.length <= limit) return [lines];
-    const count = Math.ceil(lines.length / limit);
+    return distributeLines(lines, Math.ceil(lines.length / limit));
+  }
+
+  function distributeLines<T>(lines: T[], count: number): T[][] {
     const base = Math.floor(lines.length / count);
     const extra = lines.length % count;
     const groups: T[][] = [];
@@ -1471,11 +1491,9 @@ interface CaptionsGlobalApi {
 
     /** The page shown at this moment: pages share the cue's time by text width. */
     function pageAt<T>(parts: T[], weights: number[], timing: CaptionsTiming, milliseconds: number): T {
-      let remaining = Math.max(0, Math.min(1, (milliseconds - timing.start_ms) / (timing.end_ms - timing.start_ms)))
-        * weights.reduce((sum, value) => sum + value, 0);
+      const edges = pageBoundaries(weights, timing.end_ms - timing.start_ms, dataMode(getData()) === "bilingual");
       for (let index = 0; index < parts.length; index += 1) {
-        if (remaining < weights[index]) return parts[index];
-        remaining -= weights[index];
+        if (milliseconds < timing.start_ms + edges[index + 1]) return parts[index];
       }
       return parts[parts.length - 1];
     }
@@ -1487,8 +1505,8 @@ interface CaptionsGlobalApi {
 
     function pageText(text: string, element: HTMLElement, timing: CaptionsTiming | null | undefined, milliseconds: number): string {
       if (!text || !timed(timing)) return text;
-      const parts = pages(text, element);
-      if (parts.length <= 1) return text;
+      const parts = readingPages(pages(text, element), timing.end_ms - timing.start_ms);
+      if (parts.length <= 1) return parts[0] ?? text;
       pagedThisRender = true;
       return pageAt(parts, parts.map((part) => Math.max(1, captionMeasure(part))), timing, milliseconds);
     }
@@ -1499,8 +1517,10 @@ interface CaptionsGlobalApi {
      */
     function approvedPage(lines: string[], timing: CaptionsTiming | null | undefined, milliseconds: number,
       currentStyle: CaptionsStyle): string[] {
-      const groups = captionGroupLines(lines, currentStyle.maxLines || 1);
-      if (groups.length <= 1 || !timed(timing)) return lines;
+      if (!timed(timing)) return lines;
+      const count = Math.min(Math.ceil(lines.length / (currentStyle.maxLines || 1)), Math.floor((timing.end_ms - timing.start_ms) / 1000));
+      if (count <= 1) return lines;
+      const groups = distributeLines(lines, count);
       pagedThisRender = true;
       return pageAt(groups, groups.map((group) => Math.max(1, captionMeasure(group.join("\n")))), timing, milliseconds);
     }

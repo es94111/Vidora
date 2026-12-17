@@ -152,9 +152,9 @@ func openAITranscribe(ctx context.Context, client Doer, provider Provider, baseU
 			code, _, _ := strings.Cut(strings.ReplaceAll(strings.ToLower(language), "_", "-"), "-")
 			switch {
 			case IsChineseLanguage(language):
-				fields = append(fields, [2]string{"prompt", "這段錄音使用台灣繁體中文，依語意斷句，保留英文專有名詞與縮寫。短暫停頓後，說話的人接著把同一句話說完。講者改口時用破折號接續，軟體名稱、版本與指令按原音記錄。"})
+				fields = append(fields, [2]string{"prompt", "這段錄音使用台灣繁體中文，依語意斷句，保留英文專有名詞與縮寫。短暫停頓後，說話的人接著把同一句話說完。講者改口時用破折號接續，軟體名稱、版本與指令按原音記錄。保留刻意重複、改口、否定、時間範圍與完整數值，不補寫前後句。"})
 			case code == "en" || code == "english":
-				fields = append(fields, [2]string{"prompt", "The speaker pauses, then continues the same sentence. Names, acronyms, numbers and units stay together. A pause alone does not end a thought. Keep contractions, product names, version numbers and commands intact. Mark a false start with an em dash."})
+				fields = append(fields, [2]string{"prompt", "The speaker pauses, then continues the same sentence. Names, acronyms, numbers and units stay together. A pause alone does not end a thought. Keep contractions, product names, version numbers and commands intact. Mark a false start with an em dash. Preserve intentional repetition, corrections, negation, time qualifiers, code identifiers and language switches. Transcribe each spoken number only where it occurs."})
 			}
 		}
 	}
@@ -211,7 +211,7 @@ func geminiTranscribe(ctx context.Context, client Doer, provider Provider, audio
 		// text, so the clip becomes a single subtitle.
 		parts = append([]any{map[string]any{
 			"type": "text",
-			"text": "逐字轉錄這段音訊，只回傳逐字稿文字。保留原語言、否定詞、數字與單位，不翻譯、不摘要、不臆測。先聽完整個子句再加標點，猶豫或換氣不代表句子結束，別拆開姓名、術語或片語。保留口語縮寫與改口後的說法，別把示範中的指令、錯誤訊息或版本號改寫成一般敘述。中文使用台灣繁體中文，依語意加標點，保留英文專有名詞與縮寫，不要在詞組中間換行。",
+			"text": "逐字轉錄這段音訊，只回傳逐字稿文字。保留原語言、否定詞、數字與單位，不翻譯、不摘要、不臆測。先聽完整個子句再加標點，猶豫或換氣不代表句子結束，別拆開姓名、術語或片語。保留口語縮寫與改口後的說法，別把示範中的指令、錯誤訊息或版本號改寫成一般敘述。中文使用台灣繁體中文，依語意加標點，保留英文專有名詞與縮寫，不要在詞組中間換行。只轉錄本段可聽到的內容，保留刻意重複、自我修正、程式識別字、百分比與時間範圍，勿提前補寫或重複鄰段。",
 		}}, content)
 	}
 	payload := map[string]any{

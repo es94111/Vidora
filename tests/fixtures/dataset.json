@@ -12,7 +12,20 @@
     "name": "遷移測試資料夾",
     "video_count": 1
   },
+  "import_review": {
+    "new_job_default": 2,
+    "playlist_preview_retains_rounds": false,
+    "replay_without_rounds": "reuse_original_jobs",
+    "conflicting_rounds_status": 409,
+    "invalid_rounds_status": 400
+  },
   "owner": "fixture@example.com",
+  "reading_review": {
+    "default_rounds": 2,
+    "valid_rounds": [0, 1, 2],
+    "invalid_query_status": 400,
+    "no_valid_draft_status": 502
+  },
   "translation_review_request": {
     "kind": "translate",
     "scope": "missing",

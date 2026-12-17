@@ -145,14 +145,14 @@ Connection: close
 
 | 方法與路徑 | 請求 | 回應 | 錯誤 | 授權 |
 | --- | --- | --- | --- | --- |
-| `PUT /api/videos/<id>/media` | 原始位元組（`Content-Length`） | 200 `{video}` | 400、404、413、415、503 | 登入 |
+| `PUT /api/videos/<id>/media` | 原始位元組（`Content-Length`），查詢參數 `review_rounds` 選填 | 201 `{video, job}` | 400、404、413、415、503 | 登入 |
 | `POST /api/videos/<id>/uploads` | `{filename, content_type, size}` | 201／200 `{upload, ...}` | 400、404、411、413、415 | 登入 |
 | `PUT /api/videos/<id>/uploads/<upload_id>` | 分片位元組 | 200 `{upload}` | 400、404、411、413 | 登入 |
 | `GET /api/videos/<id>/uploads/<upload_id>` | — | `{upload}`（進度） | 404 | 登入 |
-| `POST /api/videos/<id>/uploads/<upload_id>/complete` | — | 201 `{video, job}` | 400、404、409 | 登入 |
+| `POST /api/videos/<id>/uploads/<upload_id>/complete` | 查詢參數 `review_rounds` 選填 | 201 `{video, job}` | 400、404、409 | 登入 |
 | `DELETE /api/videos/<id>/uploads/<upload_id>` | — | 200 | 404 | 登入 |
-| `POST /api/videos/import-url` | `{url, folder_id?, import_mode?}` | 200 預覽（`preview_id`、候選項目） | 400、413、422、503 | 登入 |
-| `POST /api/videos/import-url/confirm` | `{preview_id, selected_ids}` | 201 `{videos, jobs}` | 400、404 | 登入 |
+| `POST /api/videos/import-url` | `{url, folder_id?, import_mode?, review_rounds?}` | 200 播放清單預覽（`preview_id`、候選項目），單支影片 202 `{video, job}` | 400、413、422、503 | 登入 |
+| `POST /api/videos/import-url/confirm` | `{preview_id, selected_ids, review_rounds?}` | 202 `{videos, jobs, replayed, ...}` | 400、404、409（預覽失效或重送設定衝突） | 登入 |
 | `POST /api/videos/import-url/cancel` | `{preview_id}` | 200 | 404 | 登入 |
 | `GET /media/<key>` | `Range` | 200／206 串流 | 404、416 | 登入 |
 | `GET /api/videos/<id>/download` | — | 302 或串流 | 404 | 登入 |
@@ -179,7 +179,7 @@ Connection: close
 | `POST /api/videos/<id>/subtitle-layouts/{preview,apply,restore}` | `{layout_id, layout_revision}` | 200 版面結果 | 400、404、409 | 登入 |
 | `GET /api/videos/<id>/subtitle-layout/{active,history}` | — | 200 `{layout, history}` | 404 | 登入 |
 | `GET /api/videos/<id>/reading` | — | 200 `{documents, generated_at}` | 404 | 登入 |
-| `POST /api/videos/<id>/reading` | — | 200 `{documents, generated_at}` | 404、503 | 登入 |
+| `POST /api/videos/<id>/reading` | 查詢參數 `review_rounds` 選填，預設 2 | 200 `{documents, generated_at}`，額外複審部分失敗時保留通過的欄位，未通過的沿用前稿，重新核對完整六欄並在伺服器記錄 | 400（輪數無效）、404、502（無有效稿、模型不可用或服務失敗） | 登入 |
 | `GET /api/videos/<id>/reading-versions` | — | `{versions: [...]}` | 404 | 登入 |
 
 字幕操作型別（`vidora/subtitles.py`）：`set_text`、`replace`、`delete`、`merge`、`retime`、
@@ -248,8 +248,8 @@ Connection: close
 | `GET /api/jobs/<id>/logs` | — | `{logs: [...]}` | 404 | 登入 |
 | `POST /api/jobs/<id>/{retry,cancel}` | — | 202／200 `{job}`（只回安全欄位） | 404、409 | 登入 |
 | `GET /api/videos/<id>/job` | — | `{job}` | 404 | 登入 |
-| `POST /api/videos/<id>/jobs` | 查詢參數／`{url?}` | 202 `{job}` | 400、404、409、415、503 | 登入 |
-| `POST /api/videos/<id>/process` | `{language?}` | 202 `{job}` | 400、404、503 | 登入 |
+| `POST /api/videos/<id>/jobs` | 查詢參數／`{kind?, url?, review_rounds?, ...}`（適用工作見下方） | 202 `{job}` | 400、404、409、415、503 | 登入 |
+| `POST /api/videos/<id>/process` | `{language?, review_rounds?}` | 202 `{job}` | 400、404、503 | 登入 |
 | `GET /api/videos/<id>/job`／`/jobs` | — | 同上 | 404 | 登入 |
 | `GET /api/lexicon`、`PUT /api/lexicon` | 詞庫條目 | 200 `{entries}` | 400 | 登入 |
 | `GET /api/correction-lexicon`、`PUT /api/correction-lexicon` | 修正詞條 | 200 `{entries}` | 400 | 登入 |
@@ -356,6 +356,6 @@ Connection: close
 3. 公開路由變動 → 更新 `tests/fixtures/public_routes.json`（需在 PR 說明理由）。
 4. Go 版對齊時，逐列把「既有測試」換成 Go 測試名稱，**不得**只做字串比對。
 
-## v1.126.0 翻譯與閱讀複審
+## 翻譯與閱讀複審
 
-影片工作與一鍵處理的 JSON 可選填整數 `review_rounds`，上傳原檔及完成上傳自動處理時由查詢參數傳入。支援 0、1、2，預設 0。傳入範圍外的值回應 400。管線、轉錄、翻譯、候選翻譯及摘要工作支援此選項，其餘工作不套用。chapters 與 audio-export 維持原有欄位限制。額外輪數只套用至該工作既有的整句翻譯與閱讀步驟。工作結果沿用原格式，不增加資料庫欄位。
+影片工作與一鍵處理的 JSON 可選填整數 `review_rounds`，上傳原檔、完成上傳自動處理及同步產生閱讀文件時由查詢參數傳入。支援 0、1、2。自高品質處理版本起，新工作預設 2，單支網址匯入及播放清單確認匯入的 JSON 亦同。播放清單預覽也會驗證所附輪數，無效時回應 400。預覽不執行 AI 也不保留設定，首次確認未指定輪數時為 2。已確認的播放清單重送相同選取內容與設定時，輪數省略則沿用原確認結果，指定不同輪數回應 409。明確傳入 0 可關閉複審。既有工作與重試沿用原設定，舊工作缺少欄位時為 0，通過原六欄格式檢查的內容仍會保留，新增的證據檢查只記錄警告。新工作明選 0 時不做額外複審，仍會檢查原文依據。傳入範圍外的值回應 400。管線、轉錄、翻譯、候選翻譯及摘要工作支援此選項，其餘工作不套用。chapters 與 audio-export 維持原有欄位限制。額外輪數只套用至該工作既有的整句翻譯與閱讀步驟。新建且啟用 AI 原文校正的工作另有獨立的原文核對，每批至多補修一次。既有工作沒有該補修設定時，重試也不會增加原文補修用量。工作結果沿用原格式，不增加資料庫欄位。

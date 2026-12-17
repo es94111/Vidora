@@ -539,7 +539,7 @@ func (s *Server) apiCreateVideoJob(w http.ResponseWriter, r *http.Request, video
 			}
 		}
 	}
-	job, err := s.store.CreateJob(ctx, store.JobOptions{
+	job, err := s.store.CreateProcessingJob(ctx, store.JobOptions{
 		VideoID: videoID, Language: language, AutoProcess: autoProcess, Owner: &owner,
 		Kind: kind, Params: params, Corrections: snapshot,
 	})
@@ -639,7 +639,7 @@ func (s *Server) apiProcessVideo(w http.ResponseWriter, r *http.Request, videoID
 		s.storeFailure(w, err)
 		return
 	}
-	job, err := s.store.CreateJob(ctx, store.JobOptions{
+	job, err := s.store.CreateProcessingJob(ctx, store.JobOptions{
 		VideoID: videoID, Language: language, AutoProcess: true, Owner: &owner,
 		Kind: "pipeline", Params: params, Corrections: snapshot,
 	})

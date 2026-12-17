@@ -188,6 +188,18 @@ func collectRows(rows *sql.Rows) ([]map[string]any, error) {
 	return result, rows.Err()
 }
 
+// CreateProcessingJob pins the repair budget only at an interactive entry
+// point. RetryJob and older queued jobs continue with their saved checkpoint.
+func (s *Store) CreateProcessingJob(ctx context.Context, opts JobOptions) (map[string]any, error) {
+	switch opts.Kind {
+	case "pipeline", "transcribe", "ai_correct":
+		if opts.Checkpoint == nil {
+			opts.Checkpoint = map[string]any{"repair_corrections": true}
+		}
+	}
+	return s.CreateJob(ctx, opts)
+}
+
 // CreateJob ports create_processing_job. It returns a *JobRuleError for the
 // cases Python raises ValueError, so the HTTP layer can map them uniformly.
 func (s *Store) CreateJob(ctx context.Context, opts JobOptions) (map[string]any, error) {

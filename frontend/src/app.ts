@@ -2474,7 +2474,7 @@ async function openVideo(videoId: string, allowAutomaticOpen?: () => boolean) {
     && !$("#studyView").classList.contains("assistant-collapsed");
   if (previousVideoId !== videoId) {
     const rounds = document.querySelector<HTMLSelectElement>("#jobReviewRounds");
-    if (rounds) rounds.value = "0";
+    if (rounds) rounds.value = "2";
   }
   state.video = payload.video;
   chapterController.setVideo(state.video);
@@ -2849,7 +2849,7 @@ async function uploadVideo(file: File | null | undefined) {
     const query = new URLSearchParams();
     if (autoProcess) {
       query.set("auto_process", "1");
-      if (review.review_rounds) query.set("review_rounds", String(review.review_rounds));
+      if (review.review_rounds !== undefined) query.set("review_rounds", String(review.review_rounds));
       query.set("language_selection", JSON.stringify(selection));
     }
     reportProgress(0);
@@ -3197,8 +3197,10 @@ function showUrlImportDialog(initialTab: string = "url", targetVideoId: string |
   const destinationFolderId = activeFolderId(state.currentFolderId) || "";
   $<HTMLSelectElement>("#urlImportFolderSelect").value = destinationFolderId;
   $<HTMLSelectElement>("#uploadFolderSelect").value = destinationFolderId;
+  const urlRounds = document.querySelector<HTMLSelectElement>("#urlReviewRounds");
+  if (urlRounds) urlRounds.value = "2";
   const rounds = document.querySelector<HTMLSelectElement>("#uploadReviewRounds");
-  if (rounds) rounds.value = "0";
+  if (rounds) rounds.value = "2";
   $("#selectedFileName").textContent = "MP4、MOV、WebM 等格式";
   $<HTMLDivElement>("#uploadStatus").hidden = true;
   $<HTMLDivElement>("#uploadStatus").textContent = "";
@@ -3359,6 +3361,7 @@ async function importVideoFromUrl(url: string) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         url, folder_id: folderId,
+        ...reviewOptions("#urlReviewRounds"),
         language_selection: selection, ...(choices.playlist ? { import_mode: importMode } : {}),
         ...(typeof resolution === "number" ? { download_short_edge: resolution }
           : (resolution ? { download_resolution: resolution } : {})),
@@ -3418,6 +3421,7 @@ async function importSelectedPlaylistVideos() {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         preview_id: preview.preview_id, selected_ids: selectedIds,
+        ...reviewOptions("#urlReviewRounds"),
         folder_id: folderId, language_selection: selection, download_resolution: resolution,
       }),
     });
@@ -4044,8 +4048,10 @@ async function updateGlossary(removeIndex = -1, addTerm: AppGlossaryTerm | null 
 }
 
 function reviewOptions(selector: string): { review_rounds?: number } {
-  const rounds = Number(document.querySelector<HTMLSelectElement>(selector)?.value);
-  return rounds === 1 || rounds === 2 ? { review_rounds: rounds } : {};
+  const value = document.querySelector<HTMLSelectElement>(selector)?.value;
+  if (!value) return {};
+  const rounds = Number(value);
+  return rounds === 0 || rounds === 1 || rounds === 2 ? { review_rounds: rounds } : {};
 }
 
 /** Queue one background job through the shared job service (G09). */
@@ -5013,7 +5019,7 @@ async function openReading() {
   $("#readingContent").textContent = "載入中…";
   if (!$<HTMLDialogElement>("#readingDialog").open) {
     const selector = document.querySelector<HTMLSelectElement>("#readingReviewRounds");
-    if (selector) selector.value = String(reviewOptions("#jobReviewRounds").review_rounds ?? 0);
+    if (selector) selector.value = String(reviewOptions("#jobReviewRounds").review_rounds ?? 2);
   }
   openDialogById("#readingDialog", $<HTMLButtonElement>("#readingButton"));
   try {

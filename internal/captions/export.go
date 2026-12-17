@@ -387,6 +387,35 @@ func sourceTextForWordRanges(segment map[string]any, ranges []any) *string {
 		}
 	}
 	text := JoinSourceWords(words)
+	// Some recognizers omit Latin words or numbers in a timed CJK stream.
+	// Partition the actual transcript at the next verified word, so gaps are
+	// retained on exactly one side without inventing a new time anchor.
+	source := stringOf(segment["source_text"])
+	if len(source) > 0 && len(source) <= 16384 && len(wordTimings) <= 1024 && len(merged) > 0 {
+		offsets := make([]int, len(wordTimings)+1)
+		cursor := 0
+		for i, raw := range wordTimings {
+			entry, _ := raw.(map[string]any)
+			word := strings.TrimSpace(stringOf(entry["text"]))
+			at := strings.Index(source[cursor:], word)
+			if word == "" || at < 0 {
+				offsets = nil
+				break
+			}
+			if i > 0 {
+				offsets[i] = cursor + at
+			}
+			cursor += at + len(word)
+		}
+		if offsets != nil {
+			offsets[len(wordTimings)] = len(source)
+			parts := make([]string, 0, len(merged))
+			for _, span := range merged {
+				parts = append(parts, strings.TrimSpace(source[offsets[span.start]:offsets[span.end+1]]))
+			}
+			text = JoinSourceWords(parts)
+		}
+	}
 	if text == "" {
 		return nil
 	}
