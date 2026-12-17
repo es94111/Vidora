@@ -210,8 +210,9 @@ func clauseStart(text string) bool {
 // and original-only playback. The first page retains the stored cue ID.
 // Later pages have negative display-only IDs, distinct from database IDs.
 func PlaybackTranslations(rows, cues []map[string]any, budget SplitBudget) ([]map[string]any, bool) {
-	cues, held := holdShortLines(rows, cues, false)
+	// Group against original boundaries before extending standalone cues.
 	groups := presentationGroups(rows, cues, &budget)
+	cues, held := holdShortLines(rows, cues, false)
 	if len(groups) == 0 {
 		return cues, held
 	}

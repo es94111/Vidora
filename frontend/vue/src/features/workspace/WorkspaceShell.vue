@@ -34,6 +34,7 @@ import UploadProgress from "../upload/UploadProgress.vue";
 import { createAudioExportClient } from "../audio/audioExport";
 import StudyNotesShelf from "../notes/StudyNotesShelf.vue";
 import AccountSecurityPanel from "../account/components/AccountSecurityPanel.vue";
+import ReviewRounds from "../jobs/ReviewRounds.vue";
 import { videoDownloadPath } from "../jobs/download";
 import { REPROCESS_COPY, runVideoProcessing } from "../captions/reprocess";
 import {
@@ -474,6 +475,8 @@ onBeforeUnmount(() => {
 
 const currentVideo = computed(() => store.currentVideo);
 const startingAudio = ref(false);
+const audioReviewRounds = ref(0);
+watch(() => currentVideo.value?.id, () => { audioReviewRounds.value = 0; });
 const audioNeedsProcessing = computed(() =>
   Boolean(currentVideo.value?.playerMedia?.playback?.background && currentVideo.value.segmentCount === 0
     && !jobs.activeJobs.some((job) => job.videoId === currentVideo.value?.id)));
@@ -492,7 +495,7 @@ async function startAudioProcessing(): Promise<void> {
       confirm: () => false, // A revision appeared. The subtitle editor can confirm a rerun.
       isCurrent: () => currentVideo.value?.id === video.id && currentVideo.value.mediaKey === video.mediaKey,
       notify: (message, isError) => toast.show(isError ? "error" : "success", message),
-      start: async (selection) => { await captions.startVideoProcessing(selection); },
+      start: async (selection) => { await captions.startVideoProcessing(selection, audioReviewRounds.value); },
     });
     if (queued) await jobs.refreshActive();
   } finally {
@@ -1298,6 +1301,7 @@ async function logout(): Promise<void> {
                 @upload-media="openUploadReplace"
                 @open-caption-style="openPanelById('caption-settings')"
               />
+              <ReviewRounds v-if="audioNeedsProcessing" v-model="audioReviewRounds" subject="翻譯與摘要" :disabled="startingAudio" />
               <button
                 v-if="audioNeedsProcessing"
                 type="button"

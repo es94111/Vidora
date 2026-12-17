@@ -53,22 +53,26 @@ func presentationGroups(rows, cues []map[string]any, budget *SplitBudget) []pres
 	return result
 }
 
-func canBridge(rows, cues []map[string]any, a, b TranslationGroup) bool {
-	if a.CueIndex+1 != b.CueIndex || a.SourceEnd != b.SourceStart || b.SourceEnd-a.SourceStart > 8 ||
-		len(a.SourceText)+len(b.SourceText) > 200 || !segmentation.WeakEnglishEnding(a.SourceText) {
+func canBridge(rows, cues []map[string]any, before, after TranslationGroup) bool {
+	if before.CueIndex+1 != after.CueIndex || before.SourceEnd != after.SourceStart || after.SourceEnd-before.SourceStart > 8 ||
+		len(before.SourceText)+len(after.SourceText) > 200 || !segmentation.WeakEnglishEnding(before.SourceText) {
 		return false
 	}
-	left, right := cues[a.CueIndex], cues[b.CueIndex]
-	from, mid := boundsOf(left)
-	start, to := boundsOf(right)
-	first, _ := boundsOf(rows[a.SourceStart])
-	_, end := boundsOf(rows[b.SourceEnd-1])
-	_, leftEnd := boundsOf(rows[a.SourceEnd-1])
-	rightStart, _ := boundsOf(rows[b.SourceStart])
-	x, y := stringOf(left["text"]), stringOf(right["text"])
-	return from == first && to == end && mid == leftEnd && start == rightStart && start >= mid && start-mid <= 500 && to-from <= 10000 &&
-		len(x)+len(y) <= 512 && textlayout.LooksChinese(x+y) && !segmentation.EndsSentence(x) &&
-		!strings.ContainsAny(a.SourceText+b.SourceText+x+y, "\r\n")
+	left, right := cues[before.CueIndex], cues[after.CueIndex]
+	leftStart, leftEnd := boundsOf(left)
+	rightStart, rightEnd := boundsOf(right)
+	matchesSource := func(group TranslationGroup, start, end int64) bool {
+		sourceStart, _ := boundsOf(rows[group.SourceStart])
+		_, sourceEnd := boundsOf(rows[group.SourceEnd-1])
+		return start == sourceStart && end == sourceEnd
+	}
+	if !matchesSource(before, leftStart, leftEnd) || !matchesSource(after, rightStart, rightEnd) ||
+		rightStart < leftEnd || rightStart-leftEnd > 500 || rightEnd-leftStart > 10000 {
+		return false
+	}
+	leftText, rightText := stringOf(left["text"]), stringOf(right["text"])
+	return len(leftText)+len(rightText) <= 512 && textlayout.LooksChinese(leftText+rightText) && !segmentation.EndsSentence(leftText) &&
+		!strings.ContainsAny(before.SourceText+after.SourceText+leftText+rightText, "\r\n")
 }
 
 // A source-only download must be independent of translation mappings. Keep
@@ -97,6 +101,12 @@ func joinEnglishRows(rows []map[string]any, budget SplitBudget) []map[string]any
 		out = append(out, row)
 	}
 	return out
+}
+
+// PlaybackSources keeps source IDs and onsets for seeking. Always compute
+// translated pages against the unextended rows before displaying these.
+func PlaybackSources(rows []map[string]any) ([]map[string]any, bool) {
+	return holdShortLines(rows, nil, true)
 }
 
 // Keep a quick utterance visible in the silence after it. Do not invent time
@@ -145,7 +155,7 @@ func holdShortLines(rows, cues []map[string]any, original bool) ([]map[string]an
 			next = min(next, sourceNext)
 		}
 		source := stringOf(row["source_text"])
-		if next <= end || !strings.ContainsFunc(source, func(r rune) bool { return unicode.Is(unicode.Latin, r) }) {
+		if next <= end || !strings.ContainsFunc(source, func(r rune) bool { return unicode.Is(unicode.Latin, r) || unicode.Is(unicode.Han, r) }) {
 			continue
 		}
 		if !changed {

@@ -811,6 +811,18 @@ func minInt(left, right int) int {
 	return right
 }
 
+// A short answer can pick up a neighbouring sentence from the batch
+// prefix or any other item's context. Preserve word alignment on other rows.
+func withoutCueContext(items []orderedObject) []orderedObject {
+	plain := append([]orderedObject(nil), items...)
+	for i, item := range plain {
+		if isWholeCueItem(item) {
+			plain[i] = translationItem(intOf(item[0].value), textOf(item[1].value))
+		}
+	}
+	return plain
+}
+
 // recoverCueReply asks again for the cues the model left out or answered with
 // an empty translation. A reply that skipped an id may also have cut off its
 // last cue, which is asked for again in the first round. Cues still unusable
@@ -818,32 +830,29 @@ func minInt(left, right int) int {
 func recoverCueReply(complete CompleteFunc, sourceByID map[int]map[string]any, reply cueReply, items []orderedObject, glossary []GlossaryTerm, precedingContext, raw string) (cueReply, string, error) {
 	needed := map[int]bool{}
 	detached := false
-	for i, item := range items {
+	for _, item := range items {
 		id := intOf(item[0].value)
+		source := sourceByID[id]
 		entry, ok := reply.byID[id]
-		if !ok {
-			needed[id] = true
-			continue
-		}
-		text, _ := cueTranslation(sourceByID[id], entry)
-		if text == "" {
-			needed[id] = true
-		} else if translationSpill(sourceByID[id], text) {
-			// Keep the preview retry local to the interjection. Otherwise
-			// the same neighbouring sentence can be translated again.
-			if !detached {
-				items = append([]orderedObject(nil), items...)
-				detached = true
+		if ok {
+			text, _ := cueTranslation(source, entry)
+			if text != "" && !translationSpill(source, text) {
+				continue
 			}
-			items[i] = translationItem(id, textOf(item[1].value))
-			needed[id] = true
+		}
+		needed[id] = true
+		if isWholeCueItem(item) && shortSpokenLine(textOf(source["source_text"])) {
+			detached = true
 		}
 	}
 	wanted := map[int]bool{}
 	for id := range needed {
 		wanted[id] = true
 	}
-	if len(reply.order) > 0 && len(reply.order) < len(items) {
+	if detached {
+		precedingContext = ""
+		items = withoutCueContext(items)
+	} else if len(reply.order) > 0 && len(reply.order) < len(items) {
 		wanted[reply.order[len(reply.order)-1]] = true
 	}
 	for attempt := 0; attempt < TranslationRetryLimit; attempt++ {
@@ -946,6 +955,15 @@ func TranslateCueBatchOnce(complete CompleteFunc, segments []map[string]any, glo
 		mode = compactCues
 	}
 	batch := buildCueBatch(segments, mode)
+	if textOnly {
+		for _, item := range batch.items {
+			if isWholeCueItem(item) && shortSpokenLine(textOf(item[1].value)) {
+				precedingContext = ""
+				batch.items = withoutCueContext(batch.items)
+				break
+			}
+		}
+	}
 	if len(batch.items) == 0 {
 		return batch.results(cueReply{}, "")
 	}
@@ -977,10 +995,6 @@ func buildCueBatch(segments []map[string]any, mode cueRequestMode) cueBatchInput
 			continue
 		}
 		if context, whole := segment[TranslationContextKey].(map[string]string); whole {
-			if mode == compactCues && shortSpokenLine(source) {
-				batch.items = append(batch.items, translationItem(segmentID, source))
-				continue
-			}
 			limit := 1200
 			if mode == compactCues {
 				limit = 300

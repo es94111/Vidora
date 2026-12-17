@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"reflect"
 	"sort"
 	"strings"
@@ -547,6 +548,15 @@ func TestTranscribeJobTranslatesBeforeChapters(t *testing.T) {
 	}
 }
 
+func TestReviewRoundJSONIntegers(t *testing.T) {
+	for _, value := range []json.Number{"1.0", "1e0", "1", "0.1e1", "100e-2"} {
+		params := map[string]any{}
+		if err := pinBodyReviewRounds(params, map[string]any{"review_rounds": value}); err != nil || params["review_rounds"] != 1 {
+			t.Fatalf("%v: %v %v", value, params, err)
+		}
+	}
+}
+
 func TestCreateTranslateJobValidatesScope(t *testing.T) {
 	server, manager := videoTestServer(t)
 	cookie := signedIn(t, manager, adminTestStaff)
@@ -565,15 +575,32 @@ func TestCreateTranslateJobValidatesScope(t *testing.T) {
 		t.Fatalf("bad scope error = %q", message)
 	}
 	server.environment["VIDORA_TRANSCRIPTION_API_KEY"] = "test-key"
+	refetch := adminRequest(t, server, http.MethodPost, "/api/videos/"+videoID+"/jobs", cookie,
+		"application/json", map[string]any{"kind": "refetch", "review_rounds": 3})
+	if refetch.Code != http.StatusBadRequest || !strings.Contains(refetch.Body.String(), "複審輪數") {
+		t.Fatalf("refetch review validation: %d %s", refetch.Code, refetch.Body)
+	}
 	for _, endpoint := range []string{"jobs", "process"} {
-		badRounds := adminRequest(t, server, http.MethodPost, "/api/videos/"+videoID+"/"+endpoint, cookie,
-			"application/json", map[string]any{"kind": "pipeline", "review_rounds": 3})
-		if badRounds.Code != http.StatusBadRequest || !strings.Contains(badRounds.Body.String(), "複審輪數") {
-			t.Fatalf("%s accepted invalid review count or returned wrong error: %d %s", endpoint, badRounds.Code, badRounds.Body)
+		for _, invalid := range []any{3, -1, 1.5, nil, true, "1", "", json.Number("1.00000000000000001"), json.Number("1e-400")} {
+			badRounds := adminRequest(t, server, http.MethodPost, "/api/videos/"+videoID+"/"+endpoint, cookie,
+				"application/json", map[string]any{"kind": "pipeline", "review_rounds": invalid})
+			if badRounds.Code != http.StatusBadRequest || !strings.Contains(badRounds.Body.String(), "複審輪數") {
+				t.Fatalf("%s accepted %#v or returned wrong error: %d %s", endpoint, invalid, badRounds.Code, badRounds.Body)
+			}
 		}
 	}
+	raw, err := os.ReadFile("../../tests/fixtures/dataset.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixture struct {
+		Request map[string]any `json:"translation_review_request"`
+	}
+	if err := json.Unmarshal(raw, &fixture); err != nil {
+		t.Fatal(err)
+	}
 	created := adminRequest(t, server, http.MethodPost, "/api/videos/"+videoID+"/jobs", cookie,
-		"application/json", map[string]any{"kind": "translate", "scope": "missing", "review_rounds": 2})
+		"application/json", fixture.Request)
 	if created.Code != http.StatusAccepted {
 		t.Fatalf("missing scope status = %d, want 202 (%s)", created.Code, created.Body)
 	}

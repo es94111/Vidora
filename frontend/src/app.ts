@@ -4043,8 +4043,8 @@ async function updateGlossary(removeIndex = -1, addTerm: AppGlossaryTerm | null 
   }
 }
 
-function reviewOptions(id: string): { review_rounds?: number } {
-  const rounds = Number(document.querySelector<HTMLSelectElement>(id)?.value);
+function reviewOptions(selector: string): { review_rounds?: number } {
+  const rounds = Number(document.querySelector<HTMLSelectElement>(selector)?.value);
   return rounds === 1 || rounds === 2 ? { review_rounds: rounds } : {};
 }
 
@@ -5011,6 +5011,10 @@ async function openReading() {
   $("#readingTabs").replaceChildren();
   $<HTMLHeadingElement>("#readingTitle").textContent = `${videoTitleText()}｜摘要與逐字稿`;
   $("#readingContent").textContent = "載入中…";
+  if (!$<HTMLDialogElement>("#readingDialog").open) {
+    const selector = document.querySelector<HTMLSelectElement>("#readingReviewRounds");
+    if (selector) selector.value = String(reviewOptions("#jobReviewRounds").review_rounds ?? 0);
+  }
   openDialogById("#readingDialog", $<HTMLButtonElement>("#readingButton"));
   try {
     const result = await request<AppReadingResponse>(`/api/videos/${videoId}/reading`);
@@ -5138,7 +5142,7 @@ async function generateReading() {
   if (!activeSegments().length) return notify("請先匯入或轉錄字幕");
   if (!state.config.ai_available) return notify(AI_KEY_HINT);
   try {
-    await startVideoJob("summarize", reviewOptions("#jobReviewRounds"));
+    await startVideoJob("summarize", reviewOptions("#readingReviewRounds"));
     notify("已在背景生成簡介與摘要；完成後「閱讀」會顯示最新內容");
   } catch (error: unknown) { notify((error as Error).message); }
 }
@@ -7148,7 +7152,8 @@ function wireEvents() {
       notify("影片已重新取得");
     } catch (error: unknown) { notify((error as Error).message); }
   });
-  $<HTMLButtonElement>("#generateSummaryButton").addEventListener("click", () => openReading().then(generateReading));
+  // Let the viewer confirm the review cost in the reading dialog before queueing.
+  $<HTMLButtonElement>("#generateSummaryButton").addEventListener("click", openReading);
   $<HTMLButtonElement>("#editTranscriptButton").addEventListener("click", () => {
     if (!activeSegments().length) { $<HTMLButtonElement>("#importTranscriptButton").click(); return; }
     openSubtitleEditor($<HTMLButtonElement>("#editTranscriptButton"));

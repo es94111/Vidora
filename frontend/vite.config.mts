@@ -51,10 +51,11 @@ export default defineConfig(({ isSsrBuild }) => ({
       preserveEntrySignatures: "exports-only",
       output: {
         // The legacy workspace imports this bridge on demand, through its stable URL.
-        entryFileNames: (entry) => entry.name === "audio-picker" ? "assets/audio-picker.js" : "assets/[name]-[hash].js",
+        entryFileNames: (entry) => ["audio-picker", "review-rounds"].includes(entry.name) ? "assets/[name].js" : "assets/[name]-[hash].js",
       },
       input: {
         "theme-boot": fromFrontend("./vue/src/entries/publicBoot.ts"),
+        "review-rounds": fromFrontend("./vue/src/entries/reviewRounds.ts"),
         "audio-picker": fromFrontend("./vue/src/entries/audioPicker.ts"),
         home: fromFrontend("./vue/pages/home.html"),
         index: fromFrontend("./vue/pages/index.html"),

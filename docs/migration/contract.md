@@ -129,7 +129,7 @@ Connection: close
 | `PUT /api/folders/<id>/order` | 排序清單 | 200 | 400 | 登入 |
 | `GET /api/videos` | 查詢參數（搜尋／排序／資料夾） | `{videos, total}` | — | 登入 |
 | `POST /api/videos` | `{title, folder_id?}` | 201 `{video}`（含 `translated_title` 嘗試） | 400 | 登入 |
-| `GET /api/videos/<id>` | `?segments=` | `{video}`（含 `segments`、`translation_cues`、`exports`，需修復時間的舊稿或跨段譯文需分頁時另附唯讀 `caption_timeline`，內含播放專用的 `segments`、`translation_cues`、是否修復時間的 `repaired`，同時修復及分頁時另附整句跳轉用的 `seek_cues`） | 404 | 登入 |
+| `GET /api/videos/<id>` | `?segments=` | `{video}`（含 `segments`、`translation_cues`、`exports`，需要修復時間、分頁、合併或延長短句顯示時另附唯讀 `caption_timeline`，內含播放專用的 `segments`、`translation_cues`、是否修復時間的 `repaired`，修復時間且譯文另有分頁、合併或延長顯示時另附整句跳轉用的 `seek_cues`） | 404 | 登入 |
 | `PUT /api/videos/<id>` | `{settings?, title?, favorite?, tags?, folder_id?, ...}` | 200 `{video}` | 400、404 | 登入 |
 | `DELETE /api/videos/<id>` | — | 200 | 404 | 登入 |
 | `POST /api/videos/move` | `{video_ids, folder_id}` | 200 `{videos, undo, ...}`（`include_undo=True`） | 404、409 | 登入 |
@@ -166,7 +166,7 @@ Connection: close
 
 | 方法與路徑 | 請求 | 回應 | 錯誤 | 授權 |
 | --- | --- | --- | --- | --- |
-| `PUT /api/videos/<id>/subtitles` | `{base_revision, operation?, operations?}` | 200 `{applied, revision, previous_revision?, summary, changes?, segments, translation_cues}`，套用變更後需要修復時間或分頁時另附唯讀 `caption_timeline` | 400、404、409（進行中工作或修訂衝突，後者帶 `current_revision`） | 登入 |
+| `PUT /api/videos/<id>/subtitles` | `{base_revision, operation?, operations?}` | 200 `{applied, revision, previous_revision?, summary, changes?, segments, translation_cues}`，套用變更後需要修復時間、分頁、合併或延長短句顯示時另附唯讀 `caption_timeline` | 400、404、409（進行中工作或修訂衝突，後者帶 `current_revision`） | 登入 |
 | `POST /api/videos/<id>/subtitles/preview` | 同上 | 200 `{preview: true, segments, changes, summary, previous_revision, revision, conflict}` | 400、404、409（進行中工作） | 登入 |
 | `PUT /api/videos/<id>/transcript/<ordinal>` | 片段欄位 | 200 `{segment, translation_cues, revision}` | 400、404 | 登入 |
 | `POST /api/videos/<id>/transcript` | `{segments}` 或 `{text, format}` | 200 `{segments, translation_cues, count}` | 400、404 | 登入 |
@@ -358,4 +358,4 @@ Connection: close
 
 ## v1.126.0 翻譯與閱讀複審
 
-影片工作與一鍵處理的 JSON 可選填整數 `review_rounds`，上傳原檔及完成上傳自動處理時由查詢參數傳入。支援 0、1、2，預設 0。管線、轉錄、翻譯、候選翻譯及摘要工作對範圍外的值回應 400。額外輪數只套用至該工作既有的整句翻譯與閱讀步驟。工作結果沿用原格式，不增加資料庫欄位。
+影片工作與一鍵處理的 JSON 可選填整數 `review_rounds`，上傳原檔及完成上傳自動處理時由查詢參數傳入。支援 0、1、2，預設 0。傳入範圍外的值回應 400。管線、轉錄、翻譯、候選翻譯及摘要工作支援此選項，其餘工作不套用。chapters 與 audio-export 維持原有欄位限制。額外輪數只套用至該工作既有的整句翻譯與閱讀步驟。工作結果沿用原格式，不增加資料庫欄位。

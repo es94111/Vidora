@@ -13,6 +13,11 @@
     "video_count": 1
   },
   "owner": "fixture@example.com",
+  "translation_review_request": {
+    "kind": "translate",
+    "scope": "missing",
+    "review_rounds": 2
+  },
   "share": {
     "access_gate": {
       "email_required": true,

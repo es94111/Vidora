@@ -97,6 +97,9 @@ func GroupedTranscript(segments, cues []map[string]any) []map[string]any {
 // can then be laid out as one pair, with both languages paged as needed.
 func mergeTranslationGroups(segments, cues []map[string]any, budget *SplitBudget) ([]map[string]any, []map[string]any) {
 	groups := presentationGroups(segments, cues, budget)
+	if budget != nil {
+		cues, _ = holdShortLines(segments, cues, false)
+	}
 	if len(groups) == 0 {
 		return segments, cues
 	}

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/es94111/vidora/internal/ai"
+	"github.com/es94111/vidora/internal/captions"
 	"github.com/es94111/vidora/internal/jobs"
 )
 
@@ -329,9 +330,29 @@ func TestTranslationPreviewExtraReviews(t *testing.T) {
 	if textValue(finished["status"]) != "completed" || strings.Count(strings.Join(stub.prompts, "\n"), `"draft"`) != 2 {
 		t.Fatalf("unexpected review count %d, status %v, %v", len(stub.prompts), finished["status"], logs)
 	}
-	for _, invalid := range []string{"-1", "3", "1.2", "true"} {
+	for _, invalid := range []string{"", "-1", "3", "1.2", "true"} {
 		if pinReviewRounds(map[string]any{}, invalid) == nil {
 			t.Errorf("accepted %q", invalid)
 		}
+	}
+}
+
+func TestShortSourceUsesPlaybackGapWithoutEditing(t *testing.T) {
+	rows := []map[string]any{englishSource(1, 0, 400, "好。"), englishSource(2, 1500, 2600, "下一句。")}
+	cues := []map[string]any{{"source_segment_ids": []any{1}, "text": "好。", "start_ms": 0, "end_ms": 400}, {"source_segment_ids": []any{2}, "text": "下一句。", "start_ms": 1500, "end_ms": 2600}}
+	payload := map[string]any{}
+	attachCaptionTimeline(payload, rows, cues, captions.BudgetFromSettings(nil))
+	timeline, ok := payload["caption_timeline"].(map[string]any)
+	if !ok {
+		t.Fatal("missing playback timeline")
+	}
+	for _, key := range []string{"segments", "translation_cues"} {
+		track := timeline[key].([]map[string]any)
+		if numberOf(track[0]["end_ms"]) != 1200 {
+			t.Fatal(key, track)
+		}
+	}
+	if rows[0]["end_ms"] != 400 || cues[0]["end_ms"] != 400 {
+		t.Fatal("modified editor data")
 	}
 }

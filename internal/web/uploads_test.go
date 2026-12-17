@@ -159,7 +159,7 @@ func TestUploadMediaRejectsUnsupportedExtension(t *testing.T) {
 	videoID, _ := seedVideo(t, server)
 
 	recorder := uploadRequest(t, server, http.MethodPut,
-		"/api/videos/"+videoID+"/media?filename=notes.txt", cookie, "text/plain", []byte("hello"))
+		"/api/videos/"+videoID+"/media?filename=notes.txt&unused=%ZZ", cookie, "text/plain", []byte("hello"))
 	if recorder.Code != http.StatusUnsupportedMediaType {
 		t.Fatalf("status = %d, want 415 (%s)", recorder.Code, recorder.Body)
 	}
@@ -271,8 +271,23 @@ func TestResumableUploadRoundTrip(t *testing.T) {
 		t.Fatalf("second chunk status = %d (%s)", second.Code, second.Body)
 	}
 
+	for _, bad := range []string{"3", "", "1&review_rounds=2"} {
+		rejected := adminRequest(t, server, http.MethodPost, "/api/videos/"+videoID+"/uploads/"+uploadID+"/complete?review_rounds="+bad, cookie, "application/json", map[string]any{})
+		if rejected.Code != http.StatusBadRequest || textValue(decodeJSON(t, rejected)["error"]) != errReviewRounds.Error() {
+			t.Fatalf("invalid review rounds: %d %s", rejected.Code, rejected.Body)
+		}
+	}
+	for _, rejected := range []*httptest.ResponseRecorder{
+		adminRequest(t, server, http.MethodPost, "/api/videos/"+videoID+"/uploads/"+uploadID+"/complete?review_rounds=2&review_rounds=%ZZ", cookie, "application/json", map[string]any{}),
+		uploadRequest(t, server, http.MethodPut, "/api/videos/"+videoID+"/media?filename=clip.mp4&review_rounds=2&review_rounds=%ZZ", cookie, "video/mp4", payload),
+	} {
+		if rejected.Code != http.StatusBadRequest || textValue(decodeJSON(t, rejected)["error"]) != errReviewRounds.Error() {
+			t.Fatalf("malformed query: %d %s", rejected.Code, rejected.Body)
+		}
+	}
+	// An unrelated malformed field is still ignored on retry.
 	complete := adminRequest(t, server, http.MethodPost,
-		"/api/videos/"+videoID+"/uploads/"+uploadID+"/complete", cookie, "application/json", map[string]any{})
+		"/api/videos/"+videoID+"/uploads/"+uploadID+"/complete?unused=%ZZ", cookie, "application/json", map[string]any{})
 	if complete.Code != http.StatusCreated {
 		t.Fatalf("complete status = %d (%s)", complete.Code, complete.Body)
 	}

@@ -2,8 +2,10 @@ package web
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/es94111/vidora/internal/ai"
@@ -11,13 +13,48 @@ import (
 	"github.com/es94111/vidora/internal/jobs"
 )
 
+var errReviewRounds = errors.New("AI 複審輪數只支援 0、1 或 2。")
+
+func pinBodyReviewRounds(params, body map[string]any) error {
+	raw, present := body["review_rounds"]
+	if !present {
+		return nil
+	}
+	n, ok := raw.(json.Number)
+	if !ok {
+		return errReviewRounds
+	}
+	// JSON Schema accepts 1.0 and 1e0. Compare decimal digits exactly:
+	// rounding a fractional value could enable a paid review.
+	mantissa, exponent, scientific := strings.Cut(strings.ToLower(n.String()), "e")
+	if strings.Trim(mantissa, "-0.") == "" {
+		return nil
+	}
+	power := 0
+	if scientific {
+		var err error
+		power, err = strconv.Atoi(exponent)
+		if err != nil {
+			return errReviewRounds
+		}
+	}
+	whole, fraction, _ := strings.Cut(mantissa, ".")
+	digits := strings.TrimLeft(whole+fraction, "0")
+	significant := strings.TrimRight(digits, "0")
+	trailingZeros := len(digits) - len(significant)
+	if power != len(fraction)-trailingZeros {
+		return errReviewRounds
+	}
+	return pinReviewRounds(params, significant)
+}
+
 func pinReviewRounds(params map[string]any, value string) error {
 	switch value {
-	case "", "0":
+	case "0":
 	case "1", "2":
 		params["review_rounds"] = int(value[0] - '0')
 	default:
-		return errors.New("AI 複審輪數只支援 0、1 或 2。")
+		return errReviewRounds
 	}
 	return nil
 }

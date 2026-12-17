@@ -2681,7 +2681,14 @@ context.renderTranslationPreview({ ...candidatePreview, stale: true });
 assert.equal(byId("applyTranslationPreviewButton").disabled, true, "a stale candidate cannot overwrite newer subtitles");
 context.closeDialogById("#translationPreviewDialog");
 requests.length = 0;
+byId("jobReviewRounds").value = "1";
+byId("readingReviewRounds").value = "2";
+bodies.length = 0;
 await context.generateReading();
+assert.ok(bodies.some((item) => item.body.includes('"review_rounds":2')),
+  "the visible reading dialog selection overrides the video menu");
+byId("readingReviewRounds").value = "0";
+byId("jobReviewRounds").value = "0";
 assert.ok(
   requests.some((url) => url.includes("kind=summarize")),
   `generating reading assets must queue a job: ${JSON.stringify(requests)}`,

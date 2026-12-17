@@ -41,8 +41,34 @@ func TestShortLineUsesOnlyFreeTime(t *testing.T) {
 	if !ok || got[0]["end_ms"] != int64(1180) || got[1]["end_ms"] != 1500 || cues[0]["end_ms"] != 500 {
 		t.Fatal(got)
 	}
+	rows[0]["source_text"] = "好。"
+	for _, original := range []bool{true, false} {
+		got, ok := holdShortLines(rows, cues, original)
+		if !ok || got[0]["end_ms"] != int64(1180) || rows[0]["end_ms"] != 500 {
+			t.Fatal(got)
+		}
+	}
 	cues[0]["end_ms"] = 450
 	if _, changed := holdShortLines(rows, cues, false); changed {
 		t.Fatal("extended manual subcue")
+	}
+}
+
+func TestBridgeBeforeExtendingShortLine(t *testing.T) {
+	rows := []map[string]any{
+		{"id": 1, "start_ms": 0, "end_ms": 700, "source_text": "Open the", "translated_text": "開啟"},
+		{"id": 2, "start_ms": 1000, "end_ms": 2200, "source_text": "terminal.", "translated_text": "終端機"},
+	}
+	cues := []map[string]any{
+		{"source_segment_ids": []any{1}, "text": "開啟", "start_ms": 0, "end_ms": 700},
+		{"source_segment_ids": []any{2}, "text": "終端機", "start_ms": 1000, "end_ms": 2200},
+	}
+	playback, _ := PlaybackTranslations(rows, cues, BudgetFromSettings(nil))
+	if len(playback) != 1 || playback[0]["source_text"] != "Open the terminal." || playback[0]["text"] != "開啟終端機" {
+		t.Fatal(playback)
+	}
+	srt := ExportTrack(rows, "srt", "bilingual", cues, nil)
+	if strings.Count(srt, " --> ") != 1 || !strings.Contains(srt, "Open the terminal.") || !strings.Contains(srt, "開啟終端機") {
+		t.Fatal(srt)
 	}
 }
