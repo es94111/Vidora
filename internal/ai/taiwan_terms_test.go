@@ -31,13 +31,17 @@ func TestTaiwanTermCoverage(t *testing.T) {
 			t.Errorf("%s missing %q", got, want)
 		}
 	}
-	if len(rows)-1 != 671 || keep != 36 || len(domains) != 11 {
+	if len(rows)-1 != 677 || keep != 36 || len(domains) != 11 {
 		t.Fatalf("rows=%d keeps=%d domains=%d", len(rows)-1, keep, len(domains))
 	}
 }
 
 func TestTaiwanHintSelection(t *testing.T) {
 	for _, tc := range []struct{ input, yes, no string }{
+		{"software verification", "Verification → 驗證", "查證"},
+		{"journalist verification", "Verification → 查證", "驗證"},
+		{"review verification artifacts", "Verification Artifacts → 驗證結果", "查證"},
+		{"runtime verification", "Runtime Verification → 執行階段驗證", "查證"},
 		{"用machine   learning訓練", "Machine Learning → 機器學習", "[教育] Learning"},
 		{"Supreme Court", "Supreme Court → 最高法院", "[網球] Court"},
 		{"JavaScript", "JavaScript（保留原文拼法）", "Java（"},
@@ -247,5 +251,16 @@ func TestSpeechTimingAndEnglishReview(t *testing.T) {
 				t.Error(want)
 			}
 		}
+	}
+}
+
+func TestNeighborTermsDoNotAdvance(t *testing.T) {
+	row := map[string]any{"source_text": "We finished testing the package.", TranslationContextKey: map[string]string{"after": "Next up is formal verification."}}
+	if got := cueIssue(row, "", "接下來進行形式化驗證", nil); got != "借用鄰句術語" {
+		t.Fatal(got)
+	}
+	row["source_text"] = "Formal verification is still running."
+	if got := cueIssue(row, "", "形式化驗證仍在進行中", nil); got != "" {
+		t.Fatal(got)
 	}
 }

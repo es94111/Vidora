@@ -651,6 +651,10 @@ func (s *Server) apiGenerateReading(w http.ResponseWriter, r *http.Request, vide
 	if !ok {
 		return
 	}
+	options, ok := s.readProcessingOptions(w, r)
+	if !ok {
+		return
+	}
 	owner, err := s.owner(r)
 	if err != nil {
 		s.writeError(w, http.StatusInternalServerError, MessageInternal)
@@ -672,8 +676,8 @@ func (s *Server) apiGenerateReading(w http.ResponseWriter, r *http.Request, vide
 		s.storeFailure(w, err)
 		return
 	}
-	assets, err := ai.GenerateReviewedAssets(s.jobComplete(ctx, provider, &owner, "assets"), rows, nil, index, 0)
-	if err != nil {
+	assets, err := ai.GenerateReviewedAssets(s.jobComplete(ctx, provider, &owner, "assets"), rows, nil, index, int(numberOf(options.jobParams["review_rounds"])))
+	if err != nil && (assets == nil || ctx.Err() != nil) {
 		s.writeError(w, http.StatusBadGateway, err.Error())
 		return
 	}

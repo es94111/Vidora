@@ -544,6 +544,12 @@ domain,source,target,tgt_lng,aliases
 新聞媒體,Commentator,評論員,zh-TW,评论员
 新聞媒體,Anchor,主播,zh-TW,
 新聞媒體,Fact check,事實查核,zh-TW,事实查核
+程式設計,Code Review,程式碼審查,zh-TW,代码审查
+科技,Screenshot,截圖,zh-TW,Screenshots|截图
+程式設計,Verification,驗證,zh-TW,验证
+程式設計,Runtime Verification,執行階段驗證,zh-TW,运行时验证
+程式設計,Verification Artifacts,驗證結果,zh-TW,验证产物
+程式設計,Formal Verification,形式化驗證,zh-TW,形式化验证
 新聞媒體,Verification,查證,zh-TW,查证
 新聞媒體,Censorship,審查,zh-TW,审查
 新聞媒體,Freedom of press,新聞自由,zh-TW,新闻自由

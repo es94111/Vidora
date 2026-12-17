@@ -36,7 +36,7 @@ var assBraceEscapes = strings.NewReplacer("{", `\{`, "}", `\}`)
 // assMinPageMS is the shortest page a paged cue may show; a cue too short to
 // give every page this long stays one event with every line (no text is ever
 // dropped).
-const assMinPageMS = 100
+const assMinPageMS = 1000
 
 // assOverrideBlock matches one {...} override block; assFontSizeOverride one
 // inline {\fs} size (or its bare reset) that a later page must inherit.
@@ -414,7 +414,7 @@ func exportAss(segments []map[string]any, language string, settings map[string]a
 		if content == "" {
 			continue
 		}
-		for _, page := range assPages(content, cue.StartMS, cue.EndMS, maxLines, inlineTags) {
+		for _, page := range assPages(content, cue.StartMS, cue.EndMS, maxLines, inlineTags, language == "bilingual") {
 			text := page.text
 			if !inlineTags {
 				// With inline sizes on, the author's {\\fs} tags stay live;
@@ -451,7 +451,7 @@ type assPage struct {
 // line counts as even as possible, each shown for a share of the cue's time
 // proportional to its text. A cue that fits, or that is too short to give
 // every page assMinPageMS, stays one event with all of its lines.
-func assPages(content string, start, end int64, maxLines int, inlineTags bool) []assPage {
+func assPages(content string, start, end int64, maxLines int, inlineTags, bilingual bool) []assPage {
 	whole := []assPage{{start: start, end: end, text: content}}
 	all := strings.Split(content, "\n")
 	if maxLines < 1 || len(all) <= maxLines {
@@ -464,6 +464,9 @@ func assPages(content string, start, end int64, maxLines int, inlineTags bool) [
 	for _, group := range groups {
 		text := strings.Join(all[group[0]:group[len(group)-1]+1], "\n")
 		weight := max(1, assTextUnits(text, inlineTags))
+		if bilingual {
+			weight = 1
+		} // Match the player when both languages have the same page count.
 		texts = append(texts, text)
 		weights = append(weights, weight)
 		total += weight
@@ -477,6 +480,7 @@ func assPages(content string, start, end int64, maxLines int, inlineTags bool) [
 		boundary := end
 		if index < len(texts)-1 {
 			boundary = start + int64(math.Round(float64(end-start)*float64(cumulative)/float64(total)))
+			boundary = min(end-int64(len(texts)-index-1)*assMinPageMS, max(cursor+assMinPageMS, boundary))
 		}
 		if boundary-cursor < assMinPageMS {
 			return whole

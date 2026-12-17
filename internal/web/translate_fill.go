@@ -288,7 +288,7 @@ func (s *Server) fillMissingTranslations(ctx context.Context, job *jobs.Context,
 		return err
 	}
 	complete := s.jobCompleteForJob(ctx, provider, job, "translate")
-	terms := ai.GlossaryTerms(job.Glossary)
+	terms := ai.VideoTerms(segments, ai.GlossaryTerms(job.Glossary))
 	var progress translationBatchProgress
 	var stopped error
 	for index := 0; index < total; index++ {

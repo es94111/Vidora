@@ -103,14 +103,14 @@ func (s *Server) requireUploadVideo(w http.ResponseWriter, r *http.Request, vide
 	return owner, true
 }
 
-type uploadOptions struct {
+type processingOptions struct {
 	query     url.Values
 	jobParams map[string]any
 }
 
-// Validate before writing a body or taking a resumable session. URL.Query
+// Validate before accepting an upload or generating reading assets. URL.Query
 // silently drops malformed pairs, which could hide duplicate paid options.
-func (s *Server) readUploadOptions(w http.ResponseWriter, r *http.Request) (uploadOptions, bool) {
+func (s *Server) readProcessingOptions(w http.ResponseWriter, r *http.Request) (processingOptions, bool) {
 	query, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
 		// Keep the legacy tolerance for unrelated malformed fields. Check
@@ -124,17 +124,17 @@ func (s *Server) readUploadOptions(w http.ResponseWriter, r *http.Request) (uplo
 		}
 		if seen != len(query["review_rounds"]) {
 			s.writeError(w, http.StatusBadRequest, errReviewRounds.Error())
-			return uploadOptions{}, false
+			return processingOptions{}, false
 		}
 	}
-	params := map[string]any{}
+	params := map[string]any{"review_rounds": store.DefaultReviewRounds}
 	if values, present := query["review_rounds"]; present {
 		if len(values) != 1 || pinReviewRounds(params, values[0]) != nil {
 			s.writeError(w, http.StatusBadRequest, errReviewRounds.Error())
-			return uploadOptions{}, false
+			return processingOptions{}, false
 		}
 	}
-	return uploadOptions{query: query, jobParams: params}, true
+	return processingOptions{query: query, jobParams: params}, true
 }
 
 // apiUploadMedia is PUT /api/videos/{id}/media: one-shot replacement of the
@@ -148,7 +148,7 @@ func (s *Server) apiUploadMedia(w http.ResponseWriter, r *http.Request, videoID 
 	if lengthErr != nil {
 		length = 0
 	}
-	options, ok := s.readUploadOptions(w, r)
+	options, ok := s.readProcessingOptions(w, r)
 	if !ok {
 		return
 	}
@@ -389,7 +389,7 @@ func (s *Server) apiCompleteUpload(w http.ResponseWriter, r *http.Request, video
 		s.writeError(w, http.StatusNotFound, "找不到這個上傳工作；它可能已完成或已過期。")
 		return
 	}
-	options, ok := s.readUploadOptions(w, r)
+	options, ok := s.readProcessingOptions(w, r)
 	if !ok {
 		return
 	}
@@ -449,7 +449,7 @@ func (s *Server) apiCancelUpload(w http.ResponseWriter, r *http.Request, videoID
 // finalizeUpload validates the recording, swaps it in, and optionally queues the
 // pipeline. The selection is validated before the swap so a bad request changes
 // nothing.
-func (s *Server) finalizeUpload(r *http.Request, videoID, owner, temporary, filename, mediaType string, options uploadOptions) (map[string]any, map[string]any, error) {
+func (s *Server) finalizeUpload(r *http.Request, videoID, owner, temporary, filename, mediaType string, options processingOptions) (map[string]any, map[string]any, error) {
 	ctx := r.Context()
 	query, params := options.query, options.jobParams
 	autoProcess := firstQueryValue(query, "auto_process") == "1" || firstQueryValue(query, "auto_process") == "true"

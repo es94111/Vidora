@@ -28,6 +28,7 @@ func (e *PlaylistPreviewConflict) Error() string { return e.Message }
 // PlaylistImportOptions carries the confirmation body fields, keeping
 // "absent" distinct from "explicitly empty" the way the Python sentinel does.
 type PlaylistImportOptions struct {
+	ReviewRounds      *int
 	FolderProvided    bool
 	FolderID          *string
 	SelectionProvided bool
@@ -302,18 +303,20 @@ func (s *Store) ConsumePlaylistImportPreview(ctx context.Context, previewID stri
 		outcome := decodeAnyObject(row["outcome_json"])
 		jobs := anySlice(outcome["jobs"])
 		confirmedAuto := false
+		var confirmedRounds int
 		confirmedResolution := downloader.DownloadResolution("")
 		if len(jobs) > 0 {
 			if first, ok := jobs[0].(map[string]any); ok {
 				confirmedAuto = truthyBool(first["auto_process"])
 				if params, ok := first["params"].(map[string]any); ok {
+					confirmedRounds = int(toInt(params["review_rounds"]))
 					confirmedResolution = downloader.DownloadResolution(textOf(params["download_resolution"]))
 				}
 			}
 		}
 		stored := textList(decodeAnyList(row["selected_ids_json"]))
 		if !equalStrings(stored, canonical) || !equalPointers(confirmationFolder, textPointer(row["folder_id"])) ||
-			!equalSelections(selection, storedSelection) || autoProcess != confirmedAuto || opts.Resolution != confirmedResolution {
+			!equalSelections(selection, storedSelection) || autoProcess != confirmedAuto || opts.Resolution != confirmedResolution || (opts.ReviewRounds != nil && *opts.ReviewRounds != confirmedRounds) {
 			return nil, false, &PlaylistPreviewConflict{Message: "這份播放清單已用不同選取內容或匯入設定匯入，不能再次變更。"}
 		}
 		return outcome, true, nil
@@ -365,7 +368,7 @@ func (s *Store) ConsumePlaylistImportPreview(ctx context.Context, previewID stri
 				video = replaced
 			}
 		}
-		params := urlImportParams(sourceURL, opts.Resolution)
+		params := urlImportParams(sourceURL, opts.Resolution, opts.ReviewRounds)
 		if len(selection) > 0 {
 			params["language"] = selection
 		}
@@ -460,8 +463,9 @@ func (s *Store) previewWindow() (string, string) {
 }
 
 type URLImportQuality struct {
-	Resolution downloader.DownloadResolution
-	ShortEdge  int
+	ReviewRounds *int
+	Resolution   downloader.DownloadResolution
+	ShortEdge    int
 }
 
 // CreateURLImportJob creates the video and the pipeline job for a single URL.
@@ -480,7 +484,7 @@ func (s *Store) CreateURLImportJob(ctx context.Context, owner, sourceURL, title 
 		}
 	}
 	summary := ""
-	params := urlImportParams(sourceURL, quality.Resolution)
+	params := urlImportParams(sourceURL, quality.Resolution, quality.ReviewRounds)
 	if quality.ShortEdge > 0 {
 		params["download_short_edge"] = quality.ShortEdge
 	}
@@ -510,8 +514,16 @@ func (s *Store) CreateURLImportJob(ctx context.Context, owner, sourceURL, title 
 	return video, job, nil
 }
 
-func urlImportParams(sourceURL string, resolution downloader.DownloadResolution) map[string]any {
-	params := map[string]any{"source_url": sourceURL}
+// DefaultReviewRounds is pinned only when accepting new work. Existing jobs
+// without this field, including retries, still perform zero reviews.
+const DefaultReviewRounds = 2
+
+func urlImportParams(sourceURL string, resolution downloader.DownloadResolution, reviewRounds *int) map[string]any {
+	rounds := DefaultReviewRounds
+	if reviewRounds != nil {
+		rounds = *reviewRounds
+	}
+	params := map[string]any{"source_url": sourceURL, "review_rounds": rounds}
 	if resolution != "" {
 		params["download_resolution"] = string(resolution)
 	}

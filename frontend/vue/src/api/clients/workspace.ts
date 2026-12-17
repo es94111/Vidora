@@ -196,6 +196,7 @@ export interface UrlImportInput {
   languageSelection: LanguageChoice;
   importMode?: "playlist" | "single";
   downloadResolution?: DownloadResolution;
+  reviewRounds?: number;
   downloadShortEdge?: number;
 }
 
@@ -205,6 +206,7 @@ export interface PlaylistImportInput {
   folderId: string | null;
   languageSelection: LanguageChoice;
   downloadResolution?: DownloadResolution;
+  reviewRounds?: number;
 }
 
 /** W08 URL / playlist import surface (app.ts:2596-2606, 2757-2765, 2808-2815). */
@@ -862,6 +864,7 @@ export function createWorkspaceClient(options: WorkspaceClientOptions = {}): Wor
       };
       // app.ts:2763: `import_mode` rides along only for YouTube playlist URLs.
       if (input.importMode) body.import_mode = input.importMode;
+      if (input.reviewRounds !== undefined) body.review_rounds = input.reviewRounds;
       if (input.downloadResolution) body.download_resolution = input.downloadResolution;
       if (input.downloadShortEdge !== undefined) body.download_short_edge = input.downloadShortEdge;
       const result = await write(`/api/videos/import-url`, {
@@ -882,6 +885,7 @@ export function createWorkspaceClient(options: WorkspaceClientOptions = {}): Wor
           selected_ids: [...input.selectedIds],
           folder_id: input.folderId,
           language_selection: input.languageSelection,
+          ...(input.reviewRounds !== undefined ? { review_rounds: input.reviewRounds } : {}),
           ...(input.downloadResolution ? { download_resolution: input.downloadResolution } : {}),
         },
         decode: decodeImportConfirmResult,
@@ -1133,7 +1137,7 @@ export function createWorkspaceClient(options: WorkspaceClientOptions = {}): Wor
       const result = await write(`/api/videos/${encodeURIComponent(videoId)}/process`, {
         method: "POST",
         body: {
-          ...(input.reviewRounds ? { review_rounds: input.reviewRounds } : {}),
+          ...(input.reviewRounds !== undefined ? { review_rounds: input.reviewRounds } : {}),
           language_selection: {
             mode: input.languageSelection.mode,
             ids: [...input.languageSelection.ids],

@@ -134,6 +134,10 @@ func (s *Server) apiImportURL(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	rounds, ok := s.importReviewRounds(w, body)
+	if !ok {
+		return
+	}
 	var shortEdge int
 	if value, present := body["download_short_edge"]; present {
 		pixels, valid := strictInteger(value)
@@ -209,7 +213,7 @@ func (s *Server) apiImportURL(w http.ResponseWriter, r *http.Request) {
 	}
 	video, job, err := s.store.CreateURLImportJob(ctx, owner, safe, fallback,
 		optionalFolderID(body["folder_id"]), selection, autoProcess, corrections,
-		store.URLImportQuality{Resolution: resolution, ShortEdge: shortEdge})
+		store.URLImportQuality{Resolution: resolution, ShortEdge: shortEdge, ReviewRounds: rounds})
 	if err != nil {
 		s.writeImportStoreFailure(w, err, "無法下載這部影片：")
 		return
@@ -247,7 +251,11 @@ func (s *Server) apiConfirmPlaylistImport(w http.ResponseWriter, r *http.Request
 		s.writeError(w, http.StatusBadRequest, messageSingleResolution)
 		return
 	}
-	options := store.PlaylistImportOptions{Resolution: resolution}
+	rounds, ok := s.importReviewRounds(w, body)
+	if !ok {
+		return
+	}
+	options := store.PlaylistImportOptions{Resolution: resolution, ReviewRounds: rounds}
 	if raw, present := body["folder_id"]; present {
 		options.FolderProvided = true
 		if text := textOf(raw); text != "" {
@@ -289,6 +297,21 @@ func (s *Server) apiConfirmPlaylistImport(w http.ResponseWriter, r *http.Request
 	}
 	payload["replayed"] = replayed
 	writeJSON(w, http.StatusAccepted, payload)
+}
+
+// A playlist preview does not enqueue work. The confirmation owns the
+// setting, so retrying an older confirmation can still return its old jobs.
+func (s *Server) importReviewRounds(w http.ResponseWriter, body map[string]any) (*int, bool) {
+	if _, present := body["review_rounds"]; !present {
+		return nil, true
+	}
+	params := map[string]any{}
+	if err := pinBodyReviewRounds(params, body); err != nil {
+		s.writeError(w, http.StatusBadRequest, err.Error())
+		return nil, false
+	}
+	rounds := params["review_rounds"].(int)
+	return &rounds, true
 }
 
 func (s *Server) importResolution(w http.ResponseWriter, body map[string]any) (downloader.DownloadResolution, bool) {

@@ -8,7 +8,7 @@ export async function mountReviewRounds(root: ParentNode): Promise<void> {
     createApp(ReviewRounds, {
       subject: host.dataset.subject,
       selectId: host.dataset.reviewSelect,
-      modelValue: 0,
+      modelValue: 2,
     }).mount(host);
   }
 }

@@ -63,8 +63,8 @@ const confirmAction = useWorkspaceConfirm();
 
 /* ── search (legacy debounced(renderTranscript, 200)) ─────────────────── */
 
-const reviewRounds = ref(0);
-watch(() => captions.videoId, () => { reviewRounds.value = 0; });
+const reviewRounds = ref(2);
+watch(() => captions.videoId, () => { reviewRounds.value = 2; });
 const query = ref("");
 const shownQuery = ref("");
 let searchTimer: ReturnType<typeof setTimeout> | null = null;
@@ -455,7 +455,7 @@ function transcribe(): void {
     }
     processingRequest.value = "transcribe";
     try {
-      await captions.startVideoJob("transcribe", { language_selection: selection, ...(reviewRounds.value ? { review_rounds: reviewRounds.value } : {}) }, "");
+      await captions.startVideoJob("transcribe", { language_selection: selection, review_rounds: reviewRounds.value }, "");
       toast.show("success", session.capabilities?.aiAvailable
         ? "已排入背景轉錄；轉錄、AI 校正與後續處理的進度可在「處理工作」查看"
         : "已排入背景轉錄；完成後字幕會自動更新，可關閉頁面稍後回來");
@@ -477,7 +477,7 @@ function retranslate(): void {
       return;
     }
     try {
-      await captions.startVideoJob("translate_preview", reviewRounds.value ? { review_rounds: reviewRounds.value } : {}, "");
+      await captions.startVideoJob("translate_preview", { review_rounds: reviewRounds.value }, "");
       toast.show("success", "已在背景產生候選翻譯；完成後可逐段比較，再選擇是否套用");
     } catch (cause) {
       toast.show("error", failureMessage(cause));

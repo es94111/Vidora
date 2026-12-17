@@ -63,7 +63,7 @@ var baseCaptionStyleSchema = []captionField{
 	intField("max_line_chars", 16, 10, 40),
 	intField("max_lines", 1, 1, 3),
 	colourField("font_color", "#ffffff"),
-	colourField("secondary_color", "#0000ff"),
+	colourField("secondary_color", "#bde3ff"),
 	colourField("outline_color", "#000000"),
 	colourField("background_color", "#111827"),
 	intField("background_opacity", 78, 0, 100),
@@ -113,7 +113,7 @@ func buildCaptionStyleSchema() []captionField {
 		}
 		fields = append(fields, field)
 	}
-	fields = append(fields, colourField("secondary_color", "#0000ff"))
+	fields = append(fields, colourField("secondary_color", "#bde3ff"))
 	return fields
 }
 

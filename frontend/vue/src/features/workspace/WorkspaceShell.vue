@@ -475,8 +475,8 @@ onBeforeUnmount(() => {
 
 const currentVideo = computed(() => store.currentVideo);
 const startingAudio = ref(false);
-const audioReviewRounds = ref(0);
-watch(() => currentVideo.value?.id, () => { audioReviewRounds.value = 0; });
+const audioReviewRounds = ref(2);
+watch(() => currentVideo.value?.id, () => { audioReviewRounds.value = 2; });
 const audioNeedsProcessing = computed(() =>
   Boolean(currentVideo.value?.playerMedia?.playback?.background && currentVideo.value.segmentCount === 0
     && !jobs.activeJobs.some((job) => job.videoId === currentVideo.value?.id)));

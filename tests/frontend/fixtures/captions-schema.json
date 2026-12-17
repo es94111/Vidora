@@ -508,7 +508,7 @@
     },
     {
       "ass": "PrimaryColour",
-      "default": "#0000ff",
+      "default": "#bde3ff",
       "group": "secondary_colour",
       "key": "secondary_color",
       "label": "英文字幕顏色",

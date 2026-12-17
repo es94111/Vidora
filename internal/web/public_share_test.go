@@ -887,9 +887,9 @@ func TestSharedGroupedCaptionsKeepTheBilingualSentenceTogether(t *testing.T) {
 	}
 	trackPath := "/s/" + token + "/captions/bilingual.vtt"
 	paged := fixture.do(http.MethodGet, trackPath, "", cookies)
-	if pages := strings.Count(paged.Body.String(), " --> "); paged.Code != http.StatusOK || pages < 2 ||
-		strings.Count(paged.Body.String(), "Windows versus Mac.\n") != pages {
-		t.Errorf("every bilingual page should keep its source, got %d: %s", paged.Code, paged.Body)
+	if pages := strings.Count(paged.Body.String(), " --> "); paged.Code != http.StatusOK || pages != 1 ||
+		strings.Count(paged.Body.String(), "Windows versus Mac.\n"+translated) != 1 {
+		t.Errorf("shared VTT must match the single player cue without repeating the source, got %d: %s", paged.Code, paged.Body)
 	}
 
 	if _, err := fixture.store.UpdateSettings(context.Background(), videoID, map[string]any{"max_line_chars": 40}, &owner); err != nil {

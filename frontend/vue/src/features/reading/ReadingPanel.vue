@@ -57,7 +57,7 @@ const session = useSessionStore();
 const library = useLibraryStore();
 const toast = useToast();
 
-const reviewRounds = ref(0);
+const reviewRounds = ref(2);
 const outputOpen = ref(false);
 const outputMode = ref<"embed" | "export">("embed");
 const downloadOpen = ref(false);
@@ -266,7 +266,7 @@ onMounted(() => {
 // A video switch (implicit ones too — upload auto-open, hashchange) wipes the
 // store on attach, so the open panel must repopulate itself, not go blank.
 watch(() => reading.videoId, (videoId) => {
-  reviewRounds.value = 0;
+  reviewRounds.value = 2;
   if (videoId) void reading.loadReading();
 });
 

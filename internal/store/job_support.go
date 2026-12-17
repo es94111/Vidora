@@ -136,8 +136,8 @@ func (s *Store) ApplyCorrectionRules(ctx context.Context, videoID string, rules 
 			return err
 		}
 		kept := reconcileTranslationGroups(rows, cues, translations)
-		// Corrections can shift word boundaries, so the text is kept but stale
-		// word timings are cleared and any existing translation is re-anchored as
+		// Recheck word anchors against the corrected source. Any existing
+		// translation is re-anchored as
 		// one conservative cue per source segment.
 		if _, err := tx.ExecContext(ctx, "DELETE FROM translation_cues WHERE video_id = ?", videoID); err != nil {
 			return err
@@ -145,8 +145,8 @@ func (s *Store) ApplyCorrectionRules(ctx context.Context, videoID string, rules 
 		for index, cue := range cues {
 			translated := textOf(cue["translated_text"])
 			if _, err := tx.ExecContext(ctx,
-				"UPDATE transcript_segments SET source_text = ?, translated_text = ?, word_timings_json = '[]' WHERE id = ?",
-				textOf(cue["source_text"]), translated, toInt(cue["id"])); err != nil {
+				"UPDATE transcript_segments SET source_text = ?, translated_text = ?, word_timings_json = ? WHERE id = ?",
+				textOf(cue["source_text"]), translated, correctedTimings(rows[index], textOf(cue["source_text"])), toInt(cue["id"])); err != nil {
 				return err
 			}
 			if input, ok := translationCueForSegment(cue, toInt(cue["id"]), kept); ok {
@@ -273,8 +273,8 @@ func (s *Store) ApplyAITranscriptCorrection(ctx context.Context, videoID string,
 		}
 		for _, item := range changed {
 			if _, err := tx.ExecContext(ctx,
-				"UPDATE transcript_segments SET source_text = ?, word_timings_json = '[]' WHERE id = ?",
-				item.Text, item.SegmentID); err != nil {
+				"UPDATE transcript_segments SET source_text = ?, word_timings_json = ? WHERE id = ?",
+				item.Text, correctedTimings(actual[item.SegmentID], item.Text), item.SegmentID); err != nil {
 				return err
 			}
 		}
@@ -466,7 +466,7 @@ var errNotFoundSentinel = errors.New("not found")
 // liveCuesTx reads the live cues in display order inside a transaction.
 func liveCuesTx(ctx context.Context, tx *sql.Tx, videoID string) ([]map[string]any, error) {
 	return txRows(ctx, tx,
-		"SELECT id, ordinal, start_ms, end_ms, source_text, translated_text "+
+		"SELECT id, ordinal, start_ms, end_ms, source_text, translated_text, word_timings_json "+
 			"FROM transcript_segments WHERE video_id = ? ORDER BY ordinal", videoID)
 }
 

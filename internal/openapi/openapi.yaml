@@ -3922,7 +3922,7 @@ paths:
               description: 工作需求。review_rounds 僅適用於 pipeline、transcribe、translate、translate_preview 與 summarize 的翻譯或摘要步驟，會增加 AI 用量。其他工作不套用，chapters 和 audio-export 不接受此欄位。
               properties:
                 kind: { type: [string, "null"], description: 工作類型，忽略前後空白與大小寫。null 時沿用查詢參數。 }
-                review_rounds: { type: integer, enum: [0, 1, 2], default: 0 }
+                review_rounds: { type: integer, enum: [0, 1, 2], default: 2 }
               if:
                 required: [kind]
                 properties:
@@ -3964,7 +3964,7 @@ paths:
               type: object
               description: 處理選項。翻譯與摘要可選擇額外複審輪數，會增加 AI 用量。
               properties:
-                review_rounds: { type: integer, enum: [0, 1, 2], default: 0 }
+                review_rounds: { type: integer, enum: [0, 1, 2], default: 2 }
       responses:
         "202":
           description: 已排入
@@ -4254,11 +4254,12 @@ paths:
     post:
       operationId: generateReading
       summary: 同步產生閱讀文件
-      description: 以目前字幕同步產生閱讀文件。需要額外複審時可使用 summarize 背景工作。
+      description: 以目前字幕同步產生閱讀文件。預設兩輪複審，額外輪數會增加 AI 用量。
       tags: [ai]
       x-vidora-auth-level: session
       parameters:
         - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+        - { name: review_rounds, in: query, schema: { type: integer, enum: [0, 1, 2], default: 2 }, description: 選填。空值、重複傳入或值不合法時回應 400。 }
       responses:
         "200":
           description: 已產生閱讀文件
@@ -6223,7 +6224,7 @@ paths:
       parameters:
         - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
         - { name: auto_process, in: query, schema: { type: string }, description: 傳入 1 或 true，AI 就緒時排入自動處理。 }
-        - { name: review_rounds, in: query, schema: { type: integer, enum: [0, 1, 2], default: 0 }, description: 自動處理時翻譯與摘要的額外複審輪數。選填，無論是否自動處理，傳空值、重複傳入或值不合法都回應 400。 }
+        - { name: review_rounds, in: query, schema: { type: integer, enum: [0, 1, 2], default: 2 }, description: 自動處理時翻譯與摘要的額外複審輪數。選填，無論是否自動處理，傳空值、重複傳入或值不合法都回應 400。 }
       requestBody:
         required: true
         content:
@@ -6367,7 +6368,7 @@ paths:
         - { name: uploadId, in: path, required: true, schema: { type: string }, description: 上傳工作階段 ID。 }
         - { name: auto_process, in: query, schema: { type: string }, description: 傳入 1 或 true，AI 就緒時排入自動處理。 }
         - { name: language_selection, in: query, schema: { type: string }, description: 以 JSON 字串傳送語音語言選擇。 }
-        - { name: review_rounds, in: query, schema: { type: integer, enum: [0, 1, 2], default: 0 }, description: 自動處理時翻譯與摘要的額外複審輪數。選填，無論是否自動處理，傳空值、重複傳入或值不合法都回應 400。 }
+        - { name: review_rounds, in: query, schema: { type: integer, enum: [0, 1, 2], default: 2 }, description: 自動處理時翻譯與摘要的額外複審輪數。選填，無論是否自動處理，傳空值、重複傳入或值不合法都回應 400。 }
       requestBody:
         required: false
         content:
@@ -6413,6 +6414,7 @@ paths:
                   download_short_edge: {}
                 required: [download_resolution, download_short_edge]
               properties:
+                review_rounds: { type: integer, enum: [0, 1, 2], default: 2, description: 自動處理的翻譯與摘要複審輪數。播放清單在確認匯入時指定，預覽不執行 AI。 }
                 download_resolution:
                   $ref: "#/components/schemas/ImportDownloadResolution"
                 download_short_edge:
@@ -6488,6 +6490,7 @@ paths:
               type: object
               description: 選取項目與選項。
               properties:
+                review_rounds: { type: integer, enum: [0, 1, 2], default: 2, description: 自動處理的翻譯與摘要複審輪數。播放清單在確認匯入時指定，預覽不執行 AI。 }
                 download_resolution:
                   $ref: "#/components/schemas/ImportDownloadResolution"
       responses:

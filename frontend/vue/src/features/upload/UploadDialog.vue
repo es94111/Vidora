@@ -70,7 +70,7 @@ const selectedFile = ref<File | null>(null);
 const currentTaskId = ref<string | null>(null);
 const targetId = ref<string | null>(null);
 const folderPreference = ref<string | null>(null);
-const reviewRounds = ref(0);
+const reviewRounds = ref(2);
 const importPending = ref(false);
 const languageMode = ref<"auto" | "fixed" | "candidates">("auto");
 const languageIds = ref<string[]>([]);
@@ -218,7 +218,7 @@ function submitUpload(): void {
     folderId: uploadFolderId.value,
     autoProcess: autoProcess.value,
     languageSelection: selection,
-    ...(reviewRounds.value ? { reviewRounds: reviewRounds.value } : {}),
+    reviewRounds: reviewRounds.value,
     fallbackChunkSize: resolveFallbackChunkSize(session.capabilities?.uploadChunkBytes),
   });
   currentTaskId.value = task.id;
@@ -242,7 +242,7 @@ watch(() => props.open, (open) => {
   if (!open) return;
   activeTab.value = props.tab === "file" ? "file" : "url";
   selectedFile.value = null;
-  reviewRounds.value = 0;
+  reviewRounds.value = 2;
   currentTaskId.value = null;
   targetId.value = props.targetVideoId || null;
   folderPreference.value = library.currentFolderId;

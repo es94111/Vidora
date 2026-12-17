@@ -64,7 +64,7 @@ func TestAssStyleColumns(t *testing.T) {
 		t.Errorf("default primary style line\n got %q\nwant %q", got, want)
 	}
 	secondary := assStyleColumns(cleaned, true)
-	if secondary["Name"] != "English" || secondary["Fontsize"] != 30 || secondary["PrimaryColour"] != "&H00FF0000" {
+	if secondary["Name"] != "English" || secondary["Fontsize"] != 30 || secondary["PrimaryColour"] != "&H00FFE3BD" {
 		t.Errorf("default English style = %#v", secondary)
 	}
 
@@ -263,7 +263,7 @@ func TestExportAssPagesUpToMaxLines(t *testing.T) {
 	}
 }
 
-// A cue too short to give every page 100 ms stays one event: nothing is cut.
+// A cue too short to give every page one second stays one event: nothing is cut.
 func TestExportAssKeepsShortCueWhole(t *testing.T) {
 	segments := []map[string]any{
 		{"start_ms": 0, "end_ms": 250, "source_text": "", "translated_text": strings.Repeat("字", 40)},

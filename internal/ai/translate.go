@@ -233,21 +233,16 @@ const translateSystemPrompt = "你是熟悉台灣用語的專業影片字幕譯�
 const translateStyleRules = "參考前文理解語境，譯成通順自然、符合台灣用語的繁體中文；專業術語採用台灣學界常用譯名，同一術語全片一致。" +
 	"刪除原文中只作填充、停頓或無實義的語助詞與重複（例如呃、嗯、就是、那個、然後等純填充用法）；保留有語意、態度或句子連接功能的詞。" +
 	"不要在字幕文字中手動加入換行；字幕輸出時會依版寬與中文避頭尾規則精確斷行。" +
-	"例如 distribution 用分布、convolution 用摺積、fluorophore 用螢光團、half maximum 用半高強度、" +
-	"diffraction-limited 用受繞射限制、bead 用微球、sample 用樣本（specimen 用標本）；" +
-	"equation 用方程式；imaging 用成像，不用造影。" +
-	"原文是縮寫就保留縮寫，例如 PSF、STED；但 NA 一律譯作數值孔徑；原文是全名就只譯全名，不要用括號附註縮寫、原文或補充說明。" +
+	"保留縮寫與程式識別字的大小寫，原文是全名就只譯全名，不要用括號附註縮寫、原文或補充說明。" +
 	"字幕結尾不加句號、逗號、頓號、分號或冒號，但可保留問號與驚嘆號；句中可用逗號；" +
 	"句首的連接詞後加逗號（例如 因此，那麼，請注意，總而言之，）。" +
 	"不要使用引號「」『』或刪節號……。" +
 	"中文與英文、數字或希臘字母之間加半形空格；" +
 	"數字依原文寫法：原文的阿拉伯數字與帶單位的數值保留阿拉伯數字；" +
-	"公式與計算式中的數字和次方用阿拉伯數字（例如 2 乘以光的波長、10 的負 9 次方、0.61）；" +
+	"保留公式、小數點、百分比、約數和單位。" +
 	"百萬以上的數目用阿拉伯數字加萬（例如 three million → 300 萬）；原文拼寫的少量數目可用中文數字（例如三種）。" +
 	"問句自然收尾：探問原因或方式的問句可用呢？（例如 那麼，為什麼…呢？），詢問大小或數量的問句只用問號。" +
-	"人名：當代人物與講者保留原文；歷史上著名的科學家用台灣通用中譯並以間隔號分隔（例如 Ernst Abbe → 恩斯特・阿貝）。" +
-	"年代換算成世紀表述（例如 In the 1800s → 19 世紀時）。" +
-	"機構名稱保留品牌名，描述性的部分照常翻譯（例如 Nikon Imaging Center → Nikon 成像中心）。" +
+	"保留姓名、品牌、完整機構名稱及原始時間範圍。上個月的一次成果不代表每月都能達成。逐句朗讀，調整英文語序，保留原因、結果、限制和說話者的態度。" +
 	"同位語或補充說明可用破折號 —— 連接。"
 
 const translationJSONRules = JSONReplyRules +
@@ -255,7 +250,7 @@ const translationJSONRules = JSONReplyRules +
 
 const backgroundCueRule = "每個非空白原文都必須回傳非空白的 text。若整段只有語助詞或停頓，保留最短的自然譯法（例如 uh → 呃）。\n"
 
-const subtitlePhrasing = "先讀懂整句再用台灣口語表達，轉折、因果或兩個完整意群之間用全形逗號。保留否定、數量與單位，勿拆開專有名詞，勿提前翻譯下一段或重複上一段的資訊。改口時以講者最後的說法為準，不逐字翻譯放棄的半句。保留幽默、比喻和保留語氣；軟體介面採台灣用語（如中繼資料、工作階段），完整產品名稱不局部翻譯。遇到簡短回應如 Okay? 只譯該回應，不能借用下一句補足字數。送出前依序核對每組 id、原文、譯文。"
+const subtitlePhrasing = "先理解整句、講者意圖與語境，用自然的台灣口語表達，逐句朗讀，調整直譯的語序。保留因果、限制、約數與時間範圍，上個月不能改成每個月。原文數字保持阿拉伯數字，百分比、程式識別字及版本需完整。自訂術語優先，跨領域同形詞依語境辨義。轉折、因果或兩個完整意群之間用全形逗號。保留否定、數量與單位，勿拆開專有名詞，勿提前翻譯下一段或重複上一段的資訊。改口時以講者最後的說法為準，不逐字翻譯放棄的半句。保留幽默、比喻和保留語氣；軟體介面採台灣用語（如中繼資料、工作階段），完整產品名稱不局部翻譯。遇到簡短回應如 Okay? 只譯該回應，不能借用下一句補足字數。送出前依序核對每組 id、原文、譯文。"
 
 const compactCuePrompt = subtitlePhrasing + "把每個 id 的 text 翻成自然的台灣繁體中文字幕。每個 id 回傳一次，保留原 id。" +
 	"before、after 與前文僅供參考。中文原文轉為台灣繁體，保留完整原意與專有名詞，不逐字拆開或自行換行。只回傳 JSON：{\"translations\":[{\"id\":1,\"text\":\"譯文\"}]}。" +
@@ -316,7 +311,15 @@ func translatePromptContext(glossary []GlossaryTerm, precedingContext string, it
 			}
 		}
 	}
-	return "術語表：\n" + glossaryDictionary(glossary) + "\n" +
+	var domain string
+	topic := termKey(strings.Join(promptTexts(items), " "))
+	for _, cue := range []string{"microscopy", "fluorophore", "numerical aperture", "diffraction", "顯微鏡", "光學", "繞射"} {
+		if containsDomainCue(topic, cue) {
+			domain = "光學語境才適用，若影片詞庫另有指定則以詞庫為準。NA 指數值孔徑，imaging 指成像，fluorophore 指螢光團，PSF 保留縮寫。\n"
+			break
+		}
+	}
+	return domain + "術語表：\n" + glossaryDictionary(glossary) + "\n" +
 		taiwanHints(promptTexts(items), strings.Join(nearby, " "), glossary) +
 		"前文（用於語境）：\n" + precedingContext + "\n" +
 		"待翻譯片段：\n" + pyJSONValue(items)

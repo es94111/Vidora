@@ -97,6 +97,8 @@ func (index taiwanIndex) matches(text string, visit func(string, []taiwanTerm)) 
 // In particular, "code generation" in a lecture is not a legal code, and
 // "raw data" has nothing to do with camera files.
 var domainCues = map[string][]string{
+	"程式設計":   {"程式設計", "程式碼", "軟體", "測試", "編譯", "程式庫", "software", "developer", "repository", "code review", "pull request", "runtime", "unit tests", "compiler", "github", "lint", "programming", "codebase", "verification artifacts", "formal verification"},
+	"新聞媒體":   {"新聞媒體", "新聞", "記者", "事實查核", "報導", "journalism", "newsroom", "journalist", "fact-checking", "reporter"},
 	"法律":     {"法律", "刑法", "民法", "法條", "法条", "法院", "律師", "律师", "遺囑", "遗嘱", "刑事", "legal", "court", "statute", "penal", "lawyer", "testament", "probate", "civil law"},
 	"網球":     {"網球", "网球", "發球", "发球", "球場", "球场", "破發", "tennis", "racket", "serve", "deuce", "tiebreak", "match point"},
 	"程式設計競賽": {"程式設計競賽", "競程", "编程竞赛", "程式競賽", "題解", "题解", "評測", "评测", "測資", "测试用例", "icpc", "competitive programming", "programming competition", "test case", "online judge", "codeforces", "leetcode"},
@@ -106,7 +108,7 @@ var domainCues = map[string][]string{
 
 func needsDomain(source string) bool {
 	switch source {
-	case "Will", "Code", "Order", "Trust", "Battery", "Trial", "Let", "Set", "Return", "Love", "Net", "Pressure", "Court", "Task", "sample", "generator", "Penalty", "practice", "Official", "Citation", "RAW", "Body", "Balance", "Angle", "Focus", "Depth", "Prime", "Street", "Base", "Try", "Goal", "Stick", "Track", "Conversion":
+	case "Verification", "Will", "Code", "Order", "Trust", "Battery", "Trial", "Let", "Set", "Return", "Love", "Net", "Pressure", "Court", "Task", "sample", "generator", "Penalty", "practice", "Official", "Citation", "RAW", "Body", "Balance", "Angle", "Focus", "Depth", "Prime", "Street", "Base", "Try", "Goal", "Stick", "Track", "Conversion":
 		return true
 	}
 	return false
