@@ -308,3 +308,25 @@ v1.125.0 驗收輸出節錄
 --- PASS: TestEvictionRetriesExpiredInconclusiveProbe (0.02s)
 --- PASS: TestMatchesVersionFile (0.00s)
 ```
+
+## v1.126.0 翻譯與閱讀複審
+
+Go 測試 `TestShortResponseRejectsNextSentence`、`TestTranslationReviewPreservesIDsAndTimes`、`TestReviewedAssetsKeepValidatedDraft`、`TestTranslationPreviewExtraReviews` 檢查重試、複審、時間及回退。字幕測試 `TestBridgeEnglishNounPhrase`、`TestShortLineUsesOnlyFreeTime` 檢查詞組與短句。Vue 的 review-rounds、upload-service 與共用字幕測試檢查輪數及排版。
+
+發版前在本機以合成資料執行複審、長片、請求參數及字幕回歸測試，通過輸出如下。
+
+```text
+--- PASS: TestReviewedAssetsKeepValidatedDraft (0.00s)
+--- PASS: TestShortResponseRejectsNextSentence (0.00s)
+--- PASS: TestTranslationReviewPreservesIDsAndTimes (0.00s)
+--- PASS: TestLongReviewRechecksEachSourceChunk (0.00s)
+--- PASS: TestShortReviewCanRemoveMisplacedClause (0.00s)
+--- PASS: TestBridgeEnglishNounPhrase (0.00s)
+--- PASS: TestShortLineUsesOnlyFreeTime (0.00s)
+--- PASS: TestBridgeBeforeExtendingShortLine (0.00s)
+--- PASS: TestReviewRoundJSONIntegers (0.00s)
+--- PASS: TestCreateTranslateJobValidatesScope (4.73s)
+--- PASS: TestTranslationPreviewExtraReviews (4.26s)
+--- PASS: TestShortSourceUsesPlaybackGapWithoutEditing (0.00s)
+--- PASS: TestResumableUploadRoundTrip (2.07s)
+```

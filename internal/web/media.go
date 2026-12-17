@@ -488,8 +488,9 @@ func attachCaptionTimeline(payload map[string]any, segments, cues []map[string]a
 	// Keep playback-only times and page IDs out of all edit operations.
 	rows, translations, repaired := captions.ReadableTimeline(segments, cues)
 	playback, paged := captions.PlaybackTranslations(rows, translations, budget)
-	if repaired || paged {
-		timeline := map[string]any{"segments": rows, "translation_cues": playback, "repaired": repaired}
+	source, held := captions.PlaybackSources(rows)
+	if repaired || paged || held {
+		timeline := map[string]any{"segments": source, "translation_cues": playback, "repaired": repaired}
 		if repaired && paged {
 			// The editor seeks whole cues on the repaired clock, not their first page.
 			timeline["seek_cues"] = translations

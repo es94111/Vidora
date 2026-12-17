@@ -161,15 +161,21 @@ func subtitleTranslationUnits(segments []map[string]any, language string, missin
 // translation unit. Only backtrack when the clause and next row fit together.
 func englishClauseRowsToKeep(rows []map[string]any, nextEnd int64) int {
 	start := numberOf(rows[0]["start_ms"])
+	keep := len(rows)
+	weakTail := segmentation.WeakEnglishEnding(textValue(rows[len(rows)-1]["source_text"]))
 	for n := len(rows) - 1; n > 0; n-- {
 		text := strings.TrimSpace(textValue(rows[n-1]["source_text"]))
-		if (strings.HasSuffix(text, ",") || strings.HasSuffix(text, ":")) &&
-			numberOf(rows[n-1]["end_ms"])-start >= 1500 &&
-			nextEnd-numberOf(rows[n]["start_ms"]) <= segmentation.DefaultMaxSeconds*1000 {
+		if numberOf(rows[n-1]["end_ms"])-start < 1500 || nextEnd-numberOf(rows[n]["start_ms"]) > segmentation.DefaultMaxSeconds*1000 {
+			break
+		}
+		if strings.HasSuffix(text, ",") || strings.HasSuffix(text, ":") {
 			return n
 		}
+		if weakTail && keep == len(rows) && !segmentation.WeakEnglishEnding(text) {
+			keep = n
+		}
 	}
-	return len(rows)
+	return keep
 }
 
 func canJoinTranslationSource(last, next map[string]any, firstStart int64, lastText string, chinese bool) bool {

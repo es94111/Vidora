@@ -894,6 +894,10 @@ await check("the default budget pages one even line at a time", () => {
   const pages = plain(view.engine.pages(phrase, view.translation));
   assert.equal(pages.join(""), phrase);
   assert.ok(pages.some((page) => page.includes("使用")), pages.join("|"));
+  const terminal = "現在就能管理多個工作階段並查看每個專案";
+  const terminalPages = plain(view.engine.pages(terminal, view.translation));
+  assert.equal(terminalPages.join(""), terminal);
+  assert.ok(terminalPages.some((page) => page.includes("工作階段")), terminalPages.join("|"));
   const clauses = "這個方法很簡單，但是仍需要時間才能完成";
   assert.deepEqual(plain(view.engine.pages(clauses, view.translation)), ["這個方法很簡單，", "但是仍需要時間才能完成"]);
   assert.deepEqual(plain(view.engine.pages("請注意；接下來我們會逐一檢查每個詳細步驟", view.translation)), ["請注意；", "接下來我們會逐一檢查每個詳細步驟"]);

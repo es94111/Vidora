@@ -385,6 +385,16 @@ func (s *Server) apiCreateVideoJob(w http.ResponseWriter, r *http.Request, video
 		}
 		params["format"] = format
 	}
+	if err := pinBodyReviewRounds(params, body); err != nil {
+		s.writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	switch kind {
+	case "pipeline", "transcribe", "translate", "translate_preview", "summarize":
+		// Only jobs with translation or summary stages use this option.
+	default:
+		delete(params, "review_rounds")
+	}
 	if kind == "export" || kind == "embed" {
 		segments, err := s.store.ListSegments(ctx, videoID, &owner)
 		if err != nil {
@@ -605,6 +615,10 @@ func (s *Server) apiProcessVideo(w http.ResponseWriter, r *http.Request, videoID
 	}
 	language := ""
 	params := map[string]any{}
+	if err := pinBodyReviewRounds(params, body); err != nil {
+		s.writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	if selection != nil {
 		updated, err := s.store.UpdateLanguage(ctx, videoID, selection, &owner)
 		if err != nil {

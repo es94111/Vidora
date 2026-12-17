@@ -103,6 +103,40 @@ func (s *Server) requireUploadVideo(w http.ResponseWriter, r *http.Request, vide
 	return owner, true
 }
 
+type uploadOptions struct {
+	query     url.Values
+	jobParams map[string]any
+}
+
+// Validate before writing a body or taking a resumable session. URL.Query
+// silently drops malformed pairs, which could hide duplicate paid options.
+func (s *Server) readUploadOptions(w http.ResponseWriter, r *http.Request) (uploadOptions, bool) {
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		// Keep the legacy tolerance for unrelated malformed fields. Check
+		// whether ParseQuery dropped any occurrence of the paid option.
+		seen := 0
+		for pair := range strings.SplitSeq(r.URL.RawQuery, "&") {
+			key, _, _ := strings.Cut(pair, "=")
+			if name, e := url.QueryUnescape(key); e == nil && name == "review_rounds" {
+				seen++
+			}
+		}
+		if seen != len(query["review_rounds"]) {
+			s.writeError(w, http.StatusBadRequest, errReviewRounds.Error())
+			return uploadOptions{}, false
+		}
+	}
+	params := map[string]any{}
+	if values, present := query["review_rounds"]; present {
+		if len(values) != 1 || pinReviewRounds(params, values[0]) != nil {
+			s.writeError(w, http.StatusBadRequest, errReviewRounds.Error())
+			return uploadOptions{}, false
+		}
+	}
+	return uploadOptions{query: query, jobParams: params}, true
+}
+
 // apiUploadMedia is PUT /api/videos/{id}/media: one-shot replacement of the
 // source file, optionally starting the pipeline afterwards.
 func (s *Server) apiUploadMedia(w http.ResponseWriter, r *http.Request, videoID string) {
@@ -114,8 +148,11 @@ func (s *Server) apiUploadMedia(w http.ResponseWriter, r *http.Request, videoID 
 	if lengthErr != nil {
 		length = 0
 	}
-	query := r.URL.Query()
-	filename := safeBasename(query.Get("filename"), "video.mp4")
+	options, ok := s.readUploadOptions(w, r)
+	if !ok {
+		return
+	}
+	filename := safeBasename(options.query.Get("filename"), "video.mp4")
 	mediaType, err := validateUpload(filename, r.Header.Get("Content-Type"), length)
 	if err != nil {
 		s.writeUploadRejection(w, err)
@@ -143,7 +180,7 @@ func (s *Server) apiUploadMedia(w http.ResponseWriter, r *http.Request, videoID 
 		s.writeError(w, http.StatusBadRequest, "上傳中斷。")
 		return
 	}
-	updated, job, finalErr := s.finalizeUpload(r, videoID, owner, temporary, filename, mediaType, query)
+	updated, job, finalErr := s.finalizeUpload(r, videoID, owner, temporary, filename, mediaType, options)
 	if finalErr != nil {
 		_ = os.Remove(temporary)
 		s.writeUploadRejection(w, finalErr)
@@ -352,6 +389,10 @@ func (s *Server) apiCompleteUpload(w http.ResponseWriter, r *http.Request, video
 		s.writeError(w, http.StatusNotFound, "找不到這個上傳工作；它可能已完成或已過期。")
 		return
 	}
+	options, ok := s.readUploadOptions(w, r)
+	if !ok {
+		return
+	}
 	session, err := s.uploads.Take(uploadID, videoID, owner)
 	if err != nil {
 		var uploadErr *media.UploadError
@@ -366,8 +407,7 @@ func (s *Server) apiCompleteUpload(w http.ResponseWriter, r *http.Request, video
 		s.writeError(w, http.StatusNotFound, "找不到這個上傳工作；它可能已完成或已過期。")
 		return
 	}
-	query := r.URL.Query()
-	updated, job, finalErr := s.finalizeUpload(r, videoID, owner, session.SessionPath(), session.Filename, session.MediaType, query)
+	updated, job, finalErr := s.finalizeUpload(r, videoID, owner, session.SessionPath(), session.Filename, session.MediaType, options)
 	if finalErr != nil {
 		_ = os.Remove(session.SessionPath())
 	}
@@ -409,8 +449,9 @@ func (s *Server) apiCancelUpload(w http.ResponseWriter, r *http.Request, videoID
 // finalizeUpload validates the recording, swaps it in, and optionally queues the
 // pipeline. The selection is validated before the swap so a bad request changes
 // nothing.
-func (s *Server) finalizeUpload(r *http.Request, videoID, owner, temporary, filename, mediaType string, query url.Values) (map[string]any, map[string]any, error) {
+func (s *Server) finalizeUpload(r *http.Request, videoID, owner, temporary, filename, mediaType string, options uploadOptions) (map[string]any, map[string]any, error) {
 	ctx := r.Context()
+	query, params := options.query, options.jobParams
 	autoProcess := firstQueryValue(query, "auto_process") == "1" || firstQueryValue(query, "auto_process") == "true"
 	if autoProcess && !s.autoProcessReady(ctx) {
 		autoProcess = false
@@ -463,7 +504,6 @@ func (s *Server) finalizeUpload(r *http.Request, videoID, owner, temporary, file
 				updated = replaced
 			}
 		}
-		params := map[string]any{}
 		summary := ""
 		if len(selection) > 0 {
 			params["language"] = selection

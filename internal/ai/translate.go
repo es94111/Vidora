@@ -255,7 +255,7 @@ const translationJSONRules = JSONReplyRules +
 
 const backgroundCueRule = "每個非空白原文都必須回傳非空白的 text。若整段只有語助詞或停頓，保留最短的自然譯法（例如 uh → 呃）。\n"
 
-const subtitlePhrasing = "先讀懂整句再用台灣口語表達，轉折、因果或兩個完整意群之間用全形逗號。保留否定、數量與單位，勿拆開專有名詞，勿提前翻譯下一段或重複上一段的資訊。"
+const subtitlePhrasing = "先讀懂整句再用台灣口語表達，轉折、因果或兩個完整意群之間用全形逗號。保留否定、數量與單位，勿拆開專有名詞，勿提前翻譯下一段或重複上一段的資訊。改口時以講者最後的說法為準，不逐字翻譯放棄的半句。保留幽默、比喻和保留語氣；軟體介面採台灣用語（如中繼資料、工作階段），完整產品名稱不局部翻譯。遇到簡短回應如 Okay? 只譯該回應，不能借用下一句補足字數。送出前依序核對每組 id、原文、譯文。"
 
 const compactCuePrompt = subtitlePhrasing + "把每個 id 的 text 翻成自然的台灣繁體中文字幕。每個 id 回傳一次，保留原 id。" +
 	"before、after 與前文僅供參考。中文原文轉為台灣繁體，保留完整原意與專有名詞，不逐字拆開或自行換行。只回傳 JSON：{\"translations\":[{\"id\":1,\"text\":\"譯文\"}]}。" +
@@ -298,7 +298,7 @@ const TranslationContextKey = "translation_context"
 
 const wholeCueContextRules = subtitlePhrasing + "before 和 after 只用來理解語境、語氣和指涉。每個 id 只翻譯自己的 text，" +
 	"保留品牌和型號的原文拼法。習慣用語按整體意思翻譯，例如 a game for the ages 是「一場經典比賽」。" +
-	"省略英語冗長的開場句型。用簡潔的主動句，保留原文的比喻及對比。術語依領域判斷，若詞庫未指定，自主規劃並執行任務的 AI agent 可譯為「AI 代理人」，與軟體代理程式、經紀人區分。" +
+	"省略英語冗長的開場句型。用簡潔的主動句，保留原文的比喻及對比。術語依領域判斷，若詞庫未指定，終端機或開發工具內的軟體用「AI 代理程式」，自主規劃並執行任務的 AI agent 可譯為「AI 代理人」，與經紀人區分。" +
 	"用台灣人說話時會用的短句和詞彙，如筆電、螢幕、軟體。原文沒指定的數量、單位或品項不得補寫。" +
 	"保留比較、程度、頻率和主觀語氣，即使整句因此較長也交給字幕排版處理。避免把前後的意思提前帶入或翻兩次。" +
 	"原文為中文時，將簡體字轉為台灣繁體，保留人名、數字、否定、條件和語氣。只調整有必要的用字與語序，不把完整句子縮成關鍵字。中文詞組不插入空白，不逐字拆開或自行換行。" +
@@ -811,28 +811,48 @@ func minInt(left, right int) int {
 	return right
 }
 
+// A short answer can pick up a neighbouring sentence from the batch
+// prefix or any other item's context. Preserve word alignment on other rows.
+func withoutCueContext(items []orderedObject) []orderedObject {
+	plain := append([]orderedObject(nil), items...)
+	for i, item := range plain {
+		if isWholeCueItem(item) {
+			plain[i] = translationItem(intOf(item[0].value), textOf(item[1].value))
+		}
+	}
+	return plain
+}
+
 // recoverCueReply asks again for the cues the model left out or answered with
 // an empty translation. A reply that skipped an id may also have cut off its
 // last cue, which is asked for again in the first round. Cues still unusable
 // after those retries get one simpler text-only request.
 func recoverCueReply(complete CompleteFunc, sourceByID map[int]map[string]any, reply cueReply, items []orderedObject, glossary []GlossaryTerm, precedingContext, raw string) (cueReply, string, error) {
 	needed := map[int]bool{}
+	detached := false
 	for _, item := range items {
 		id := intOf(item[0].value)
+		source := sourceByID[id]
 		entry, ok := reply.byID[id]
-		if !ok {
-			needed[id] = true
-			continue
+		if ok {
+			text, _ := cueTranslation(source, entry)
+			if text != "" && !translationSpill(source, text) {
+				continue
+			}
 		}
-		if text, _ := cueTranslation(sourceByID[id], entry); text == "" {
-			needed[id] = true
+		needed[id] = true
+		if isWholeCueItem(item) && shortSpokenLine(textOf(source["source_text"])) {
+			detached = true
 		}
 	}
 	wanted := map[int]bool{}
 	for id := range needed {
 		wanted[id] = true
 	}
-	if len(reply.order) > 0 && len(reply.order) < len(items) {
+	if detached {
+		precedingContext = ""
+		items = withoutCueContext(items)
+	} else if len(reply.order) > 0 && len(reply.order) < len(items) {
 		wanted[reply.order[len(reply.order)-1]] = true
 	}
 	for attempt := 0; attempt < TranslationRetryLimit; attempt++ {
@@ -852,7 +872,7 @@ func recoverCueReply(complete CompleteFunc, sourceByID map[int]map[string]any, r
 			if !ok {
 				continue
 			}
-			if text, _ := cueTranslation(sourceByID[segmentID], entry); text == "" {
+			if text, _ := cueTranslation(sourceByID[segmentID], entry); text == "" || translationSpill(sourceByID[segmentID], text) {
 				continue
 			}
 			if _, seen := reply.byID[segmentID]; !seen {
@@ -935,6 +955,15 @@ func TranslateCueBatchOnce(complete CompleteFunc, segments []map[string]any, glo
 		mode = compactCues
 	}
 	batch := buildCueBatch(segments, mode)
+	if textOnly {
+		for _, item := range batch.items {
+			if isWholeCueItem(item) && shortSpokenLine(textOf(item[1].value)) {
+				precedingContext = ""
+				batch.items = withoutCueContext(batch.items)
+				break
+			}
+		}
+	}
 	if len(batch.items) == 0 {
 		return batch.results(cueReply{}, "")
 	}
@@ -1014,7 +1043,7 @@ func (batch cueBatchInput) results(reply cueReply, raw string) ([]map[string]any
 			continue
 		}
 		text, normalized := cueTranslation(segment, entry)
-		if text == "" {
+		if text == "" || translationSpill(segment, text) {
 			blank = append(blank, segmentID)
 			continue
 		}

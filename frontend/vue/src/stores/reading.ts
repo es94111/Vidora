@@ -91,7 +91,7 @@ export const useReadingStore = defineStore("reading", () => {
   }
 
   /** app.ts:4266-4275 `generateReading` — explicit AI job start only. */
-  async function generateReading(): Promise<void> {
+  async function generateReading(reviewRounds = 0): Promise<void> {
     const captions = useCaptionsStore();
     const session = useSessionStore();
     if (!captions.segments.length) {
@@ -102,7 +102,7 @@ export const useReadingStore = defineStore("reading", () => {
       notify("error", "請先設定 AI 服務金鑰（VIDORA_CHAT_API_KEY 或 OPENAI_API_KEY）");
       return;
     }
-    await api().startVideoJob(videoId.value, "summarize", {}, "");
+    await api().startVideoJob(videoId.value, "summarize", reviewRounds ? { review_rounds: reviewRounds } : {}, "");
     notify("success", "已在背景生成簡介與摘要；完成後「閱讀」會顯示最新內容");
   }
 

@@ -58,6 +58,10 @@ func ExportTrack(segments []map[string]any, format, language string, translation
 		segments, translationCues = source, nil
 	}
 	segments, translationCues = SentenceSplit(segments, translationCues, BudgetFromSettings(style))
+	if language == "original" {
+		segments = joinEnglishRows(segments, BudgetFromSettings(style))
+		segments, _ = PlaybackSources(segments)
+	}
 	return Export(segments, format, language, translationCues, style)
 }
 

@@ -232,11 +232,15 @@ func translateBackgroundBatch(ctx context.Context, job *jobs.Context, complete a
 		}
 		return complete(messages, jsonMode)
 	}
-	return translateCueBatchTolerant(ctx, checked, input, terms, preceding, func(count int) {
+	outcome, err := translateCueBatchTolerant(ctx, checked, input, terms, preceding, func(count int) {
 		job.Note(ctx, fmt.Sprintf("第 %d／%d 批改用精簡提示補送 %d 段缺漏字幕。", batch, total, count))
 	}, func(leftSize, rightSize int) {
 		job.Warn(ctx, translateSplitMessage(batch, total, leftSize, rightSize))
 	})
+	if err == nil && len(outcome.translated) > 0 {
+		outcome.translated, err = reviewTranslations(ctx, job, checked, input, outcome.translated, terms)
+	}
+	return outcome, err
 }
 
 // fillMissingTranslations translates the segments that still have no

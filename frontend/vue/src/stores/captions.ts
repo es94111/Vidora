@@ -851,9 +851,10 @@ export const useCaptionsStore = defineStore("captions", () => {
    */
   async function startVideoProcessing(
     selection: { mode: string; ids: readonly string[] },
+    reviewRounds = 0,
   ): Promise<JobDetailInfo | null> {
     const forVideoId = videoId.value;
-    return api().startVideoProcessing(forVideoId, { languageSelection: selection });
+    return api().startVideoProcessing(forVideoId, { languageSelection: selection, ...(reviewRounds ? { reviewRounds } : {}) });
   }
 
   /* ── glossary / lexicons / language (app.ts:3383-3419, :5033-5282) ─── */

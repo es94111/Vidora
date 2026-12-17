@@ -18,6 +18,7 @@
  * guarded like legacy.
  */
 import { computed, ref, watch, type PropType } from "vue";
+import ReviewRounds from "../jobs/ReviewRounds.vue";
 import BaseDialog from "../../components/BaseDialog.vue";
 import {
   createWorkspaceClient,
@@ -69,6 +70,7 @@ const selectedFile = ref<File | null>(null);
 const currentTaskId = ref<string | null>(null);
 const targetId = ref<string | null>(null);
 const folderPreference = ref<string | null>(null);
+const reviewRounds = ref(0);
 const importPending = ref(false);
 const languageMode = ref<"auto" | "fixed" | "candidates">("auto");
 const languageIds = ref<string[]>([]);
@@ -216,6 +218,7 @@ function submitUpload(): void {
     folderId: uploadFolderId.value,
     autoProcess: autoProcess.value,
     languageSelection: selection,
+    ...(reviewRounds.value ? { reviewRounds: reviewRounds.value } : {}),
     fallbackChunkSize: resolveFallbackChunkSize(session.capabilities?.uploadChunkBytes),
   });
   currentTaskId.value = task.id;
@@ -239,6 +242,7 @@ watch(() => props.open, (open) => {
   if (!open) return;
   activeTab.value = props.tab === "file" ? "file" : "url";
   selectedFile.value = null;
+  reviewRounds.value = 0;
   currentTaskId.value = null;
   targetId.value = props.targetVideoId || null;
   folderPreference.value = library.currentFolderId;
@@ -364,7 +368,8 @@ function onRequestClose(): void {
         <select id="uploadFolderSelect" v-model="uploadFolderId" :disabled="taskActive || foldersPending">
           <option v-for="folder in folderOptions" :key="folder.id" :value="folder.id">{{ folder.name }}</option>
         </select>
-        <p class="upload-limit-note">檔案上限 2 GB，影片長度不設上限。支援 MP3、M4A、WAV 音檔，上傳後可在工作區啟動語音轉錄。</p>
+        <ReviewRounds v-if="autoProcess" v-model="reviewRounds" subject="翻譯與摘要" :disabled="taskActive" />
+        <p class="upload-limit-note">檔案上限 2 GB，影片長度不設上限。支援 MP3、M4A、WAV 音檔，已設定 AI 時會自動轉錄、翻譯並產生摘要。</p>
         <div class="url-import-status" id="uploadStatus" role="status" :hidden="!statusText">{{ statusText }}</div>
         <button class="small-primary" id="uploadVideoButton" type="submit" :disabled="uploadDisabled">
           {{ uploadButtonLabel }}

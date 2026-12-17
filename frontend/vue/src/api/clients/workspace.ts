@@ -378,7 +378,7 @@ export interface WorkspaceSubtitleApi {
    */
   startVideoProcessing(
     videoId: string,
-    input: { languageSelection: { mode: string; ids: readonly string[] } },
+    input: { languageSelection: { mode: string; ids: readonly string[] }; reviewRounds?: number },
     signal?: AbortSignal,
   ): Promise<JobDetailInfo | null>;
 }
@@ -1130,10 +1130,10 @@ export function createWorkspaceClient(options: WorkspaceClientOptions = {}): Wor
     },
 
     startVideoProcessing: async (videoId, input, signal) => {
-      // app.ts:5678-5680: body `{ language_selection: selection }` verbatim.
       const result = await write(`/api/videos/${encodeURIComponent(videoId)}/process`, {
         method: "POST",
         body: {
+          ...(input.reviewRounds ? { review_rounds: input.reviewRounds } : {}),
           language_selection: {
             mode: input.languageSelection.mode,
             ids: [...input.languageSelection.ids],

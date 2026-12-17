@@ -128,6 +128,7 @@ func TestAudioExportJobRequestValidationAndOwnership(t *testing.T) {
 		{name: "unsupported format", target: "?kind=audio-export", body: map[string]any{"format": "wav"}, want: messageAudioExportBadFormat},
 		{name: "case-sensitive format", target: "?kind=audio-export", body: map[string]any{"format": "MP3"}, want: messageAudioExportBadFormat},
 		{name: "unknown body field", target: "?kind=audio-export", body: map[string]any{"format": "mp3", "quality": "high"}, want: messageAudioExportBadFields},
+		{name: "unsupported review rounds", target: "?kind=audio-export", body: map[string]any{"format": "mp3", "review_rounds": 3}, want: messageAudioExportBadFields},
 		{name: "query format", target: "?kind=audio-export&format=mp3", body: map[string]any{}, want: messageAudioExportBadFields},
 	}
 	for _, test := range cases {

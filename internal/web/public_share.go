@@ -687,8 +687,9 @@ func (s *Server) shareCaptionPayload(ctx context.Context, current *share.Share) 
 	} else {
 		defaults["caption_language_override"] = nil
 	}
-	projected := make([]any, 0, len(segments))
-	for _, segment := range segments {
+	sourceRows, _ := captions.PlaybackSources(segments)
+	projected := make([]any, 0, len(sourceRows))
+	for _, segment := range sourceRows {
 		projected = append(projected, map[string]any{
 			"id":              segment["id"],
 			"ordinal":         segment["ordinal"],

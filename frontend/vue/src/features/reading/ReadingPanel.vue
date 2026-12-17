@@ -38,6 +38,7 @@ import { useSessionStore } from "../../stores/session";
 import { useLibraryStore } from "../../stores/library";
 import { videoTitleText } from "../library/labels";
 import VideoDownloadOptions from "../jobs/VideoDownloadOptions.vue";
+import ReviewRounds from "../jobs/ReviewRounds.vue";
 import BaseDialog from "../../components/BaseDialog.vue";
 import CaptionOutputDialog from "./CaptionOutputDialog.vue";
 import { parseReadingBlocks, type InlineNode } from "./readingMarkdown";
@@ -56,6 +57,7 @@ const session = useSessionStore();
 const library = useLibraryStore();
 const toast = useToast();
 
+const reviewRounds = ref(0);
 const outputOpen = ref(false);
 const outputMode = ref<"embed" | "export">("embed");
 const downloadOpen = ref(false);
@@ -264,6 +266,7 @@ onMounted(() => {
 // A video switch (implicit ones too — upload auto-open, hashchange) wipes the
 // store on attach, so the open panel must repopulate itself, not go blank.
 watch(() => reading.videoId, (videoId) => {
+  reviewRounds.value = 0;
   if (videoId) void reading.loadReading();
 });
 
@@ -276,7 +279,7 @@ async function copyBody(): Promise<void> {
 }
 
 function generate(): void {
-  void reading.generateReading().catch((cause: unknown) => {
+  void reading.generateReading(reviewRounds.value).catch((cause: unknown) => {
     toast.show("error", cause instanceof Error ? cause.message : String(cause));
   });
 }
@@ -312,6 +315,7 @@ function openOutput(mode: "embed" | "export"): void {
       <div><h2 id="readingTitle">{{ title }}</h2></div>
     </div>
     <p v-if="reading.statusText" class="reading-status" data-testid="reading-status">{{ reading.statusText }}</p>
+    <ReviewRounds v-model="reviewRounds" subject="簡介與摘要" :disabled="!canGenerate" />
     <div class="reading-dialog-actions">
       <button class="outline-button" type="button" :disabled="!reading.activeBody" @click="copyBody">{{ READING_COPY.copy }}</button>
       <button class="small-primary" type="button" :disabled="!canGenerate" :title="generateTitle" data-testid="reading-generate" @click="generate">

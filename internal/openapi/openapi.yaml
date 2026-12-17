@@ -3912,11 +3912,27 @@ paths:
       x-vidora-auth-level: session
       parameters:
         - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+        - { name: kind, in: query, schema: { type: string }, description: 工作類型。請求主體的 kind 未提供、為 null 或空字串時才讀取此參數。選定後去除前後空白並轉小寫，結果為空時使用 pipeline。chapters 與 audio-export 不接受 review_rounds。 }
       requestBody:
         required: true
         content:
           application/json:
-            schema: { type: object, description: 工作需求。 }
+            schema:
+              type: object
+              description: 工作需求。review_rounds 僅適用於 pipeline、transcribe、translate、translate_preview 與 summarize 的翻譯或摘要步驟，會增加 AI 用量。其他工作不套用，chapters 和 audio-export 不接受此欄位。
+              properties:
+                kind: { type: [string, "null"], description: 工作類型，忽略前後空白與大小寫。null 時沿用查詢參數。 }
+                review_rounds: { type: integer, enum: [0, 1, 2], default: 0 }
+              if:
+                required: [kind]
+                properties:
+                  kind:
+                    type: string
+                    # 與 Go 的 strings.TrimSpace（Unicode White_Space）及 ToLower 一致。
+                    pattern: '^[\u0009-\u000D\u0020\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]*(?:[Cc][Hh][Aa][Pp][Tt][Ee][Rr][Ss]|[Aa][Uu][Dd][Iiİ][Oo]-[Ee][Xx][Pp][Oo][Rr][Tt])[\u0009-\u000D\u0020\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]*$'
+              then:
+                properties:
+                  review_rounds: false
       responses:
         "202":
           description: 已排入
@@ -3944,7 +3960,11 @@ paths:
         required: false
         content:
           application/json:
-            schema: { type: object, description: 處理選項。 }
+            schema:
+              type: object
+              description: 處理選項。翻譯與摘要可選擇額外複審輪數，會增加 AI 用量。
+              properties:
+                review_rounds: { type: integer, enum: [0, 1, 2], default: 0 }
       responses:
         "202":
           description: 已排入
@@ -4233,27 +4253,23 @@ paths:
           $ref: "#/components/responses/Error"
     post:
       operationId: generateReading
-      summary: 產生讀書文件
-      description: 排入讀書文件產生工作（202）。
+      summary: 同步產生閱讀文件
+      description: 以目前字幕同步產生閱讀文件。需要額外複審時可使用 summarize 背景工作。
       tags: [ai]
       x-vidora-auth-level: session
       parameters:
         - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
-      requestBody:
-        required: false
-        content:
-          application/json:
-            schema: { type: object, description: 產生選項。 }
       responses:
-        "202":
-          description: 已排入
+        "200":
+          description: 已產生閱讀文件
           content:
             application/json:
               schema:
                 type: object
-                required: [job]
+                required: [documents, generated_at]
                 properties:
-                  job: { type: object, description: 工作資料。 }
+                  documents: { type: array, items: { type: object }, description: 閱讀文件清單。 }
+                  generated_at: { type: string, description: 最新產生時間。 }
         "4XX":
           $ref: "#/components/responses/Error"
         default:
@@ -4757,7 +4773,7 @@ paths:
             schema: { type: object, description: 批次修改內容。 }
       responses:
         "200":
-          description: 儲存結果。套用變更後需要修復時間或分頁時提供 caption_timeline。
+          description: 儲存結果。套用變更後需要修復時間、分頁、合併或延長短句顯示時提供 caption_timeline。
           content:
             application/json:
               example:
@@ -6206,6 +6222,8 @@ paths:
       x-vidora-auth-level: session
       parameters:
         - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+        - { name: auto_process, in: query, schema: { type: string }, description: 傳入 1 或 true，AI 就緒時排入自動處理。 }
+        - { name: review_rounds, in: query, schema: { type: integer, enum: [0, 1, 2], default: 0 }, description: 自動處理時翻譯與摘要的額外複審輪數。選填，無論是否自動處理，傳空值、重複傳入或值不合法都回應 400。 }
       requestBody:
         required: true
         content:
@@ -6349,6 +6367,7 @@ paths:
         - { name: uploadId, in: path, required: true, schema: { type: string }, description: 上傳工作階段 ID。 }
         - { name: auto_process, in: query, schema: { type: string }, description: 傳入 1 或 true，AI 就緒時排入自動處理。 }
         - { name: language_selection, in: query, schema: { type: string }, description: 以 JSON 字串傳送語音語言選擇。 }
+        - { name: review_rounds, in: query, schema: { type: integer, enum: [0, 1, 2], default: 0 }, description: 自動處理時翻譯與摘要的額外複審輪數。選填，無論是否自動處理，傳空值、重複傳入或值不合法都回應 400。 }
       requestBody:
         required: false
         content:
@@ -11103,13 +11122,13 @@ components:
     CaptionTimeline:
       type: object
       readOnly: true
-      description: 字幕需修復時間或跨段譯文需分頁時提供。播放用的後續分頁使用暫時的負數編號，編輯仍使用影片原始字幕。
+      description: 字幕需修復時間、譯文需分頁或合併、短句利用空檔延長顯示時提供。播放用的後續分頁使用暫時的負數編號，編輯仍使用影片原始字幕。
       required: [segments, translation_cues]
       properties:
-        repaired: { type: boolean, description: 只有顯示分頁時為 false。舊版未提供此欄位時視為已修復時間。 }
+        repaired: { type: boolean, description: 僅分頁、合併或延長短句顯示時間時為 false。舊版未提供此欄位時視為已修復時間。 }
         seek_cues:
           type: array
-          description: 同時修復時間及分頁時，供編輯器跳轉的完整譯文與修復後時間。
+          description: 修復時間且譯文另有分頁、合併或延長顯示時，供編輯器跳轉的完整譯文與修復後時間。
           items: { $ref: "#/components/schemas/PlaybackTranslationCue" }
         segments:
           type: array

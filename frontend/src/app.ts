@@ -192,6 +192,7 @@ interface AppFolderUpdate {
 }
 
 interface AppVideoJobRequest {
+  review_rounds?: number;
   language_selection?: AppLanguageChoice;
 }
 
@@ -2471,6 +2472,10 @@ async function openVideo(videoId: string, allowAutomaticOpen?: () => boolean) {
   clearSubtitleLayoutState();
   const keepChapterDock = previousVideoId === videoId && !$("#chaptersCard").hidden
     && !$("#studyView").classList.contains("assistant-collapsed");
+  if (previousVideoId !== videoId) {
+    const rounds = document.querySelector<HTMLSelectElement>("#jobReviewRounds");
+    if (rounds) rounds.value = "0";
+  }
   state.video = payload.video;
   chapterController.setVideo(state.video);
   captionEngine.clear();
@@ -2737,6 +2742,7 @@ async function uploadVideo(file: File | null | undefined) {
   const autoProcess = Boolean(state.config.ai_available && state.config.transcription_available);
   // Validate before the target video is created so a bad selection leaves no trace.
   const selection = autoProcess ? checkedLanguageSelection("import") : null;
+  const review = reviewOptions("#uploadReviewRounds");
   if (autoProcess && !selection) return;
   button.disabled = true;
   $<HTMLButtonElement>("#cancelUrlImportButton").disabled = true;
@@ -2843,6 +2849,7 @@ async function uploadVideo(file: File | null | undefined) {
     const query = new URLSearchParams();
     if (autoProcess) {
       query.set("auto_process", "1");
+      if (review.review_rounds) query.set("review_rounds", String(review.review_rounds));
       query.set("language_selection", JSON.stringify(selection));
     }
     reportProgress(0);
@@ -3190,6 +3197,8 @@ function showUrlImportDialog(initialTab: string = "url", targetVideoId: string |
   const destinationFolderId = activeFolderId(state.currentFolderId) || "";
   $<HTMLSelectElement>("#urlImportFolderSelect").value = destinationFolderId;
   $<HTMLSelectElement>("#uploadFolderSelect").value = destinationFolderId;
+  const rounds = document.querySelector<HTMLSelectElement>("#uploadReviewRounds");
+  if (rounds) rounds.value = "0";
   $("#selectedFileName").textContent = "MP4、MOV、WebM 等格式";
   $<HTMLDivElement>("#uploadStatus").hidden = true;
   $<HTMLDivElement>("#uploadStatus").textContent = "";
@@ -4034,6 +4043,11 @@ async function updateGlossary(removeIndex = -1, addTerm: AppGlossaryTerm | null 
   }
 }
 
+function reviewOptions(selector: string): { review_rounds?: number } {
+  const rounds = Number(document.querySelector<HTMLSelectElement>(selector)?.value);
+  return rounds === 1 || rounds === 2 ? { review_rounds: rounds } : {};
+}
+
 /** Queue one background job through the shared job service (G09). */
 async function startVideoJob(kind: string, body: AppVideoJobRequest = {}, query = "") {
   const result = await request<AppJobResponse>(`/api/videos/${state.video!.id}/jobs?kind=${kind}${query}`, {
@@ -4052,7 +4066,7 @@ async function runTranscription(button: Event | EventTarget | null = $<HTMLButto
   const selection = checkedLanguageSelection("video");
   if (!selection) return;
   try {
-    await startVideoJob("transcribe", { language_selection: selection });
+    await startVideoJob("transcribe", { language_selection: selection, ...reviewOptions("#jobReviewRounds") });
     notify(state.config.ai_available
       ? "已排入背景轉錄；轉錄、AI 校正與後續處理的進度可在「處理工作」查看"
       : "已排入背景轉錄；完成後字幕會自動更新，可關閉頁面稍後回來");
@@ -4065,7 +4079,7 @@ async function runTranslation(opener: Event | EventTarget | null = $<HTMLButtonE
   if (!state.video || !activeSegments().length) return;
   if (!state.config.ai_available) return notify(AI_KEY_HINT);
   try {
-    await startVideoJob("translate_preview");
+    await startVideoJob("translate_preview", reviewOptions("#jobReviewRounds"));
     state.translationPreviewOpener = opener;
     notify("已在背景產生候選翻譯；完成後可逐段比較，再選擇是否套用");
   } catch (error: unknown) {
@@ -4997,6 +5011,10 @@ async function openReading() {
   $("#readingTabs").replaceChildren();
   $<HTMLHeadingElement>("#readingTitle").textContent = `${videoTitleText()}｜摘要與逐字稿`;
   $("#readingContent").textContent = "載入中…";
+  if (!$<HTMLDialogElement>("#readingDialog").open) {
+    const selector = document.querySelector<HTMLSelectElement>("#readingReviewRounds");
+    if (selector) selector.value = String(reviewOptions("#jobReviewRounds").review_rounds ?? 0);
+  }
   openDialogById("#readingDialog", $<HTMLButtonElement>("#readingButton"));
   try {
     const result = await request<AppReadingResponse>(`/api/videos/${videoId}/reading`);
@@ -5124,7 +5142,7 @@ async function generateReading() {
   if (!activeSegments().length) return notify("請先匯入或轉錄字幕");
   if (!state.config.ai_available) return notify(AI_KEY_HINT);
   try {
-    await startVideoJob("summarize");
+    await startVideoJob("summarize", reviewOptions("#readingReviewRounds"));
     notify("已在背景生成簡介與摘要；完成後「閱讀」會顯示最新內容");
   } catch (error: unknown) { notify((error as Error).message); }
 }
@@ -6542,7 +6560,7 @@ async function startVideoProcessing() {
   try {
     const result = await request<AppJobResponse>(`/api/videos/${video.id}/process`, {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ language_selection: selection }),
+      body: JSON.stringify({ language_selection: selection, ...reviewOptions("#jobReviewRounds") }),
     });
     if (state.video?.id !== video.id) return;
     state.currentJob = result.job;
@@ -7134,7 +7152,8 @@ function wireEvents() {
       notify("影片已重新取得");
     } catch (error: unknown) { notify((error as Error).message); }
   });
-  $<HTMLButtonElement>("#generateSummaryButton").addEventListener("click", () => openReading().then(generateReading));
+  // Let the viewer confirm the review cost in the reading dialog before queueing.
+  $<HTMLButtonElement>("#generateSummaryButton").addEventListener("click", openReading);
   $<HTMLButtonElement>("#editTranscriptButton").addEventListener("click", () => {
     if (!activeSegments().length) { $<HTMLButtonElement>("#importTranscriptButton").click(); return; }
     openSubtitleEditor($<HTMLButtonElement>("#editTranscriptButton"));
