@@ -400,6 +400,9 @@ func clipWords(own any, whole any, relativeStart, relativeEnd, clipDuration, off
 			continue
 		}
 		text := pyText(fields["text"])
+		if text == "" {
+			text = pyText(fields["word"])
+		}
 		begin, err := pyFloat(fields["start"])
 		if err != nil {
 			continue
