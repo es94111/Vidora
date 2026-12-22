@@ -354,6 +354,7 @@ func (s *Server) transcribeMedia(ctx context.Context, attribution *usage.Context
 	durationMS int64, dir string, request store.ResolvedSelection,
 	onProgress func(done, total int)) ([]map[string]any, string, error) {
 	retryCount, retryDelay := s.transcriptionRetrySettings()
+	doubtful, repaired := 0, speech.RepairReport{}
 	segments, detected, err := speech.TranscribeVideo(speech.TranscribeDeps{
 		Duration: func() (float64, error) {
 			return float64(durationMS) / 1000, nil
@@ -374,16 +375,25 @@ func (s *Server) transcribeMedia(ctx context.Context, attribution *usage.Context
 		Getenv: s.getenv,
 		Fold:   proofread.FoldRune,
 	}, speech.TranscribeOptions{
-		Language:       request.Code,
-		Candidates:     len(request.CandidateCodes) > 0,
-		MaxRetries:     retryCount,
-		RetryDelay:     retryDelay,
-		OnProgress:     onProgress,
+		Language:   request.Code,
+		Candidates: len(request.CandidateCodes) > 0,
+		MaxRetries: retryCount,
+		RetryDelay: retryDelay,
+		OnProgress: onProgress,
+		OnJoin: func(_ float64, result speech.JoinResult) {
+			if result != speech.JoinMatched {
+				doubtful++
+			}
+		},
+		OnRepair:       func(found speech.RepairReport) { repaired = found },
 		CheckCancelled: func() error { return ctx.Err() },
 	})
 	if err != nil {
 		return nil, "", err
 	}
+	// This route has no job log.
+	s.logger.InfoContext(ctx, "同步轉錄核對", "doubtful_joins", doubtful, "restored", len(repaired.Restored),
+		"unclear", len(repaired.Open), "removed", len(repaired.Invented))
 	return mapsOf(segments), detected, nil
 }
 

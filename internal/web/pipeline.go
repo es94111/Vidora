@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -585,7 +586,10 @@ func (s *Server) jobStepTranscribe(ctx context.Context, job *jobs.Context) error
 		segments, _ := entry["segments"].([]any)
 		completed[index] = speech.ClipResult{Segments: segments, Detected: textValue(entry["detected"])}
 	}
+	var saving sync.Mutex // clips finish side by side
 	saveClip := func(index int, start, end float64, result speech.ClipResult) {
+		saving.Lock()
+		defer saving.Unlock()
 		clips[strconv.Itoa(index)] = map[string]any{
 			"segments": result.Segments, "detected": result.Detected,
 		}
@@ -720,8 +724,8 @@ func logRepair(ctx context.Context, job *jobs.Context, found speech.RepairReport
 		note(ctx, job, fmt.Sprintf("有 %d 處有人說話卻沒有文字（%s），重聽兩次結果一致，已補上。",
 			len(found.Restored), places(found.Restored)))
 	}
-	if found.Invented > 0 {
-		note(ctx, job, fmt.Sprintf("移除 %d 句辨識模型憑空寫出的文字。", found.Invented))
+	if len(found.Invented) > 0 {
+		note(ctx, job, fmt.Sprintf("移除 %d 句辨識模型憑空寫出的文字（%s）。", len(found.Invented), places(found.Invented)))
 	}
 	if len(found.Open) > 0 {
 		warn(ctx, job, fmt.Sprintf("有 %d 處聽起來有人說話，但沒有可靠的文字（%s），建議聽一下。",
