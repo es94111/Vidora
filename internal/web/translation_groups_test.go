@@ -236,7 +236,8 @@ func TestOriginalCaptionTrackDoesNotSplitAtTranslationBoundaries(t *testing.T) {
 }
 
 // A job that an older version left behind stopped at a row that may now lie
-// inside a sentence. Then the translation starts over, so no half of it is skipped.
+// inside a sentence. That sentence is translated as a whole, and nothing before
+// it is paid for again.
 func TestInterruptedJobWithOlderUnits(t *testing.T) {
 	stub, chat := newTranslationStub(t)
 	fixture := newTranslateJobFixture(t, []map[string]any{
@@ -265,8 +266,8 @@ func TestInterruptedJobWithOlderUnits(t *testing.T) {
 	if textValue(finished["status"]) != "completed" || !containsMessage(logs, "雙語排版") {
 		t.Fatalf("job: %v (%v)", finished["error"], logs)
 	}
-	if got := stub.sources(); !reflect.DeepEqual(got[len(got)-1], "How could you stop it?") {
-		t.Fatalf("the sentence was not translated as a whole: %v", got)
+	if got := stub.sources(); !reflect.DeepEqual(got, []string{"How could you stop it?"}) {
+		t.Fatalf("the sentence was not translated as a whole and alone: %v", got)
 	}
 	cues, err := fixture.server.store.ListTranslationCues(context.Background(), fixture.videoID, &fixture.owner)
 	if err != nil || len(cues) != 2 || cues[1]["text"] != "譯文：How could you stop it?" {

@@ -976,8 +976,13 @@ func (s *Server) translateAllBatches(ctx context.Context, job *jobs.Context, pro
 		numberOf(job.Checkpoint["subtitle_revision"]) == revision &&
 		textValue(job.Checkpoint["translation_language"]) == language {
 		for i, unit := range units {
-			if last := unit.sources[len(unit.sources)-1]; numberOf(last["id"]) == cursor {
+			at := slices.IndexFunc(unit.sources, func(row map[string]any) bool { return numberOf(row["id"]) == cursor })
+			if at == len(unit.sources)-1 {
 				resumeFrom = i + 1
+				break
+			}
+			if at >= 0 { // an earlier version translated in shorter units
+				resumeFrom = i
 				break
 			}
 		}
@@ -1006,7 +1011,10 @@ func (s *Server) translateAllBatches(ctx context.Context, job *jobs.Context, pro
 	remaining := units[resumeFrom:]
 	boundaries := translationBatchBoundaries(remaining, existing)
 	complete := s.jobCompleteForJob(ctx, provider, job, "translate")
-	terms := ai.VideoTerms(segments, ai.GlossaryTerms(job.Glossary))
+	terms, err := s.videoTerms(ctx, job, provider, segments)
+	if err != nil {
+		return err
+	}
 	start := 0
 	var progress translationBatchProgress
 	for index, end := range boundaries {
@@ -1115,7 +1123,10 @@ func (s *Server) jobStepTranslatePreview(ctx context.Context, job *jobs.Context)
 	units := subtitleTranslationUnits(segments, translationLanguage(video, job), nil)
 	total := (len(units) + transcriptBatchSize - 1) / transcriptBatchSize
 	complete := s.jobCompleteForJob(ctx, provider, job, "translate_preview")
-	terms := ai.VideoTerms(segments, ai.GlossaryTerms(job.Glossary))
+	terms, err := s.videoTerms(ctx, job, provider, segments)
+	if err != nil {
+		return err
+	}
 	translations := []store.TranslationText{}
 	cues := []any{}
 	if err := report(ctx, job, "產生候選翻譯", progressOf(1), "開始產生候選譯文；目前字幕不會變更。"); err != nil {
