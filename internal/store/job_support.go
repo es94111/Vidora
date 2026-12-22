@@ -189,9 +189,7 @@ func (s *Store) ApplyAITranscriptCorrection(ctx context.Context, videoID string,
 			continue
 		}
 		text := textOf(pair[1])
-		if len(text) > MaxSegmentTextLength {
-			text = text[:MaxSegmentTextLength]
-		}
+		text = truncateRunes(text, MaxSegmentTextLength)
 		text = strings.TrimSpace(text)
 		if text == "" {
 			continue

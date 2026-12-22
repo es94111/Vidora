@@ -43,26 +43,6 @@ func TestReviewRepairsQuantityInIsolation(t *testing.T) {
 	}
 }
 
-func TestTranscriptionAnchorChecks(t *testing.T) {
-	for _, tc := range []struct {
-		raw, after, updated string
-		ok                  bool
-	}{
-		{"I mean, I mean that.", "I mean that.", "I mean, I mean that!", true},
-		{"It is ready.", "We back up the database next.", "It is ready. We back up the database next.", false},
-		{"There were 324.", "324 users arrived.", "There were 324, 324.", false},
-		{"Call renderNextView.", "", "Call renderWrongView.", false},
-		{"No, don't save it.", "", "No, don't save it!", true},
-		{"保留 CPU 上的資料。", "保留 CPU 上的資料。", "保留 CPU 上的資料！", true},
-	} {
-		if got := ai.CorrectionIssue(tc.raw, "", tc.after, tc.updated, nil); (got == "") != tc.ok {
-			t.Errorf("%q %s", tc.updated, got)
-		}
-	}
-	if got := ai.CorrectionIssue("use libX", "", "", "Use libY.", []ai.GlossaryTerm{{Source: "libX", Target: "libY"}}); got != "" {
-		t.Fatal(got)
-	}
-}
 func TestTranslationQuantitiesAndTerms(t *testing.T) {
 	for _, tc := range []struct {
 		source, next string
@@ -110,32 +90,6 @@ func TestReadingEvidenceRepair(t *testing.T) {
 		if err != nil || len(assets) != 6 || stats.Flagged == 0 || stats.Repaired != stats.Flagged || len(script.calls) != 3 {
 			t.Fatal(bad, stats, err)
 		}
-	}
-}
-
-func TestCorrectionRepairUsesOnlyOriginalEvidence(t *testing.T) {
-	evidence := map[int]ai.CorrectionEvidence{
-		1: {Raw: "Stage 1.", StartMS: 20, EndMS: 2200, After: "Stage 2."},
-		2: {Raw: "Stage 2.", StartMS: 2200, EndMS: 3900, Before: "Stage 1."},
-	}
-	req := ai.CorrectionRequest{Evidence: evidence, FollowingContext: "Later context"}
-	got := []ai.CorrectionItem{{ID: 1, Text: "Stage 2."}, {ID: 2, Text: "Stage 2!"}}
-	calls := 0
-	reply := func(m []ai.Message, _ bool) (string, error) {
-		calls++
-		prompt := m[1].Content.(string)
-		if !strings.Contains(prompt, "start_ms") || !strings.Contains(prompt, "2200") || strings.Contains(prompt, "Stage 2") || strings.Contains(prompt, "Later context") {
-			t.Fatal(prompt)
-		}
-		return "{\"corrections\":[{\"id\":1,\"text\":\"Stage 1!\"}]}", nil
-	}
-	checked, stats := ai.CheckCorrections(reply, got, req, true)
-	if calls != 1 || stats.Repaired != 1 || stats.Flagged != 1 || checked[1] != "Stage 1!" || checked[2] != "Stage 2!" {
-		t.Fatal(calls, checked, stats)
-	}
-	checked, stats = ai.CheckCorrections(reply, got, req, false)
-	if calls != 1 || stats.Flagged != 1 || len(checked) != 1 || checked[2] != "Stage 2!" {
-		t.Fatal(calls, checked, stats)
 	}
 }
 

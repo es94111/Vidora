@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/es94111/vidora/internal/auth"
 	"github.com/es94111/vidora/internal/jobs"
 	"github.com/es94111/vidora/internal/logging"
 	"github.com/es94111/vidora/internal/store"
@@ -148,11 +149,12 @@ type translateJobFixture struct {
 	videoID string
 	owner   string
 	pool    *jobs.Service
+	manager *auth.Manager
 }
 
 func newTranslateJobFixture(t *testing.T, segments []map[string]any) *translateJobFixture {
 	t.Helper()
-	server, _ := videoTestServer(t)
+	server, manager := videoTestServer(t)
 	ctx := context.Background()
 	owner := adminTestStaff
 	video, err := server.store.CreateVideo(ctx, "翻譯測試", nil, nil, owner, "")
@@ -164,7 +166,7 @@ func newTranslateJobFixture(t *testing.T, segments []map[string]any) *translateJ
 		t.Fatalf("replace segments: %v", err)
 	}
 	pool := jobs.NewService(server.store, 1, 30, 0.05, func(logging.Level, string, ...any) {})
-	return &translateJobFixture{t: t, server: server, videoID: videoID, owner: owner, pool: pool}
+	return &translateJobFixture{t: t, server: server, videoID: videoID, owner: owner, pool: pool, manager: manager}
 }
 
 func (f *translateJobFixture) useChat(stub *httptest.Server) {

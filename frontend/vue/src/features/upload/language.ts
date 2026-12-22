@@ -19,6 +19,8 @@ export const FALLBACK_LANGUAGES: readonly LanguageInfo[] = [
 
 export const DEFAULT_MAX_CANDIDATES = 4;
 
+export type LanguageMode = "auto" | "fixed" | "candidates";
+
 /** app.ts:4835-4836 languageCatalogue. */
 export function languageCatalogue(catalogue: LanguageCatalogueInfo | null): readonly LanguageInfo[] {
   return catalogue && catalogue.languages.length ? catalogue.languages : FALLBACK_LANGUAGES;

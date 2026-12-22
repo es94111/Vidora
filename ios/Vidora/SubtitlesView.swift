@@ -4,6 +4,8 @@ struct SubtitlesView: View {
     @Environment(AppModel.self) private var app
     let model: VideoModel
     @Binding var mode: CaptionMode
+    let onReview: () -> Void
+    let onReport: () -> Void
     @State private var follow = true
     @State private var editing: SubtitleLine?
 
@@ -11,6 +13,7 @@ struct SubtitlesView: View {
         let lines = model.captionLines
         let active = SubtitleLines.activeIndex(in: lines, at: model.player.currentMs)
         let activeID = active.map { lines[$0].id }
+        let doubtful = Set(model.proofreading?.waiting.flatMap(\.segmentIds) ?? [])
         VStack(spacing: 0) {
             HStack {
                 Picker("字幕", selection: $mode) {
@@ -28,6 +31,9 @@ struct SubtitlesView: View {
             }
             .padding(.horizontal)
             .padding(.bottom, 6)
+            if let state = model.proofreading, state.report != nil {
+                ProofreadingBanner(state: state, onReview: onReview, onReport: onReport)
+            }
             if lines.isEmpty {
                 ContentUnavailableView {
                     Label(mode == .translation ? "尚無譯文" : "尚無字幕", systemImage: "captions.bubble")
@@ -38,7 +44,7 @@ struct SubtitlesView: View {
                 ScrollViewReader { proxy in
                     List {
                         ForEach(lines) { line in
-                            SubtitleRow(line: line, isActive: activeID == line.id) {
+                            SubtitleRow(line: line, isActive: activeID == line.id, isDoubtful: isDoubtful(line, doubtful)) {
                                 model.seek(to: line.startMs)
                             } edit: {
                                 editing = line
@@ -56,6 +62,14 @@ struct SubtitlesView: View {
         }
         .sheet(item: $editing) { line in
             editor(for: line)
+        }
+    }
+
+    private func isDoubtful(_ line: SubtitleLine, _ doubtful: Set<String>) -> Bool {
+        switch line.target {
+        case .segment(let id): doubtful.contains(id)
+        case .cue(let id):
+            model.detail?.translationCues.first { $0.id == id }?.sourceSegmentIds.contains(where: doubtful.contains) ?? false
         }
     }
 
@@ -81,6 +95,7 @@ struct SubtitlesView: View {
 struct SubtitleRow: View {
     let line: SubtitleLine
     let isActive: Bool
+    var isDoubtful = false
     let seek: () -> Void
     let edit: () -> Void
 
@@ -95,6 +110,11 @@ struct SubtitleRow: View {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(line.primary)
                             .foregroundStyle(.primary)
+                        if isDoubtful {
+                            Text("\(Image(systemName: "questionmark.circle")) 等你確認")
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                        }
                         if let secondary = line.secondary {
                             Text(secondary)
                                 .font(.callout)

@@ -272,6 +272,8 @@ func run() error {
 		playbackBackfill := media.NewPlaybackBackfill(options.Playback, storeHandle)
 		options.Storyboards = media.NewStoryboardCache(storage, filepath.Join(conf.DataDir, "storyboards"))
 		options.Storyboards.Logf = logging.Forward(logger)
+		options.Posters = media.NewPosterCache(storage, filepath.Join(conf.DataDir, "posters"))
+		options.Posters.Logf = logging.Forward(logger)
 		options.SignIn = auth.NewSignIn(options.Sessions, storeHandle, auth.WithSignInActivity(loginActivity))
 		options.States = states
 		options.Turnstile = auth.NewVerifier(states, func() (auth.TurnstileConfig, error) {

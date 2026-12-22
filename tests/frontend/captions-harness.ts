@@ -185,9 +185,23 @@ interface CaptionsHarnessRect {
 interface CaptionsHarnessComputedStyle {
   objectFit: string;
   objectPosition: string;
+  getPropertyValue?(name: string): string;
+}
+interface CaptionsHarnessVttCue {
+  line: number | "auto";
+  text: string;
 }
 interface CaptionsHarnessTextTrack {
   mode: string;
+  cues?: CaptionsHarnessVttCue[];
+  activeCues?: CaptionsHarnessVttCue[];
+}
+interface CaptionsHarnessMutationObserver {
+  callback: CaptionsHarnessCallback;
+  disconnected: boolean;
+  target?: CaptionsHarnessElement;
+  observe(target: CaptionsHarnessElement): void;
+  disconnect(): void;
 }
 interface CaptionsHarnessRangeStub {
   selectNodeContents(node?: CaptionsHarnessChild): void;
@@ -245,6 +259,7 @@ interface CaptionsHarnessSandbox {
   setTimeout(callback: CaptionsHarnessCallback): number;
   clearTimeout(id: number): void;
   ResizeObserver: new (callback: CaptionsHarnessCallback) => CaptionsHarnessResizeObserver;
+  MutationObserver: new (callback: CaptionsHarnessCallback) => CaptionsHarnessMutationObserver;
   fetch(): never;
   console: typeof console;
 }
@@ -320,6 +335,7 @@ function environment({ native = true, blob = true, sheet = true }: { native?: bo
   const timers = new Map<number, CaptionsHarnessCallback>();
   const frames = new Map<number, CaptionsHarnessCallback>();
   const observers: CaptionsHarnessResizeObserver[] = [];
+  const classObservers: CaptionsHarnessMutationObserver[] = [];
   const blobs = new Map<string, Blob>();
   const revoked: string[] = [];
   let nextTimer = 0;
@@ -360,6 +376,12 @@ function environment({ native = true, blob = true, sheet = true }: { native?: bo
       observe(target: CaptionsHarnessElement) { this.target = target; }
       disconnect() { this.disconnected = true; }
     },
+    MutationObserver: class {
+      declare callback: CaptionsHarnessCallback; declare disconnected: boolean; declare target?: CaptionsHarnessElement;
+      constructor(callback: CaptionsHarnessCallback) { this.callback = callback; this.disconnected = false; classObservers.push(this); }
+      observe(target: CaptionsHarnessElement) { this.target = target; }
+      disconnect() { this.disconnected = true; }
+    },
     fetch() { assert.fail("The engine must never fetch owner or share data"); },
     console,
   } satisfies CaptionsHarnessSandbox);
@@ -389,7 +411,7 @@ function environment({ native = true, blob = true, sheet = true }: { native?: bo
       controlPrefix: prefix, schema, data, ...extra });
     return { engine, player, overlay, source, translation, track, panel, container, setTime(value: number) { time = value; } };
   };
-  return { api: context.VidoraCaptions as CaptionsHarnessCaptionsApi, create, doc, view, timers, frames, observers, blobs, revoked,
+  return { api: context.VidoraCaptions as CaptionsHarnessCaptionsApi, create, doc, view, timers, frames, observers, classObservers, blobs, revoked,
     styleSheet, get created() { return created; },
     flushFrames() { const callbacks = [...frames.values()]; frames.clear(); callbacks.forEach((callback) => callback()); },
     flushTimers() { const callbacks = [...timers.values()]; timers.clear(); callbacks.forEach((callback) => callback()); },
@@ -1036,6 +1058,110 @@ await check("grouped subtitles share one playback interval in both languages", (
   assert.equal([...retimed.matchAll(/Windows 和 Mac 對決/g)].length, 1);
   assert.equal([...retimed.matchAll(/Windows versus Mac\./g)].length, 1);
   view.engine.destroy();
+});
+
+await check("a recording already in Chinese shows one line", () => {
+  const env = environment();
+  const data = captionData();
+  data.mode = "bilingual";
+  data.settings.caption_format = "vtt";
+  data.duration_ms = 6000;
+  data.segments = [
+    { id: 1, start_ms: 0, end_ms: 1000, source_text: "好,謝謝,上個月的營收是1280萬元" },
+    { id: 2, start_ms: 1000, end_ms: 2000, source_text: "Open the index first" },
+    { id: 3, start_ms: 2000, end_ms: 4000, source_text: "原因是停證過期,監控沒有發出警告" },
+    { id: 4, start_ms: 4000, end_ms: 5000, source_text: "東京大学の学生です" },
+    { id: 5, start_ms: 5000, end_ms: 6000, source_text: "PostgreSQL" },
+  ];
+  data.translation_cues = [
+    { id: 11, start_ms: 0, end_ms: 1000, text: "好的，謝謝，上個月的營收是 1280 萬元", source_segment_ids: [1] },
+    { id: 12, start_ms: 1000, end_ms: 2000, text: "先打開 index", source_segment_ids: [2] },
+    { id: 13, start_ms: 2000, end_ms: 3000, text: "原因是憑證過期，", source_segment_ids: [3] },
+    { id: 14, start_ms: 3000, end_ms: 4000, text: "監控沒有發出警告。", source_segment_ids: [3] },
+    { id: 15, start_ms: 4000, end_ms: 5000, text: "我是東京大學的學生", source_segment_ids: [4] },
+    { id: 16, start_ms: 5000, end_ms: 6000, text: "PostgreSQL", source_segment_ids: [5] },
+  ];
+  const view = env.create(data);
+  view.engine.apply();
+  const source = (time: number) => plain(view.engine.snapshot(time).sourceLines);
+  assert.deepEqual(source(500), []);
+  assert.deepEqual(source(1500), ["Open the index first"]);
+  assert.deepEqual(source(2500), []);
+  assert.deepEqual(source(3500), []);
+  assert.deepEqual(source(4500), ["東京大学の学生です"]);
+  assert.deepEqual(source(5500), []);
+  assert.equal([...view.engine.nativePayload().matchAll(/<c.source>/g)].length, 2);
+  data.mode = "original";
+  assert.deepEqual(source(500), ["好,謝謝,上個月的營收是1280萬元"], "the original on its own is always shown");
+  data.mode = "bilingual";
+  data.translation_cues = [];
+  assert.deepEqual(source(500), ["好,謝謝,上個月的營收是1280萬元"], "a missing translation hides nothing");
+  view.engine.destroy();
+});
+
+await check("native captions stay above the player controls", () => {
+  const env = environment();
+  const data = captionData();
+  data.settings.caption_format = "vtt";
+  data.mode = "bilingual";
+  const view = env.create(data);
+  let reserved = "72px";
+  view.container.computedStyle = { objectFit: "", objectPosition: "", getPropertyValue: (name: string) => name === "--caption-controls-offset" ? reserved : "" };
+  const cues: CaptionsHarnessVttCue[] = [
+    { line: 82, text: "<c.translation>譯文</c>" }, { line: 90, text: "<c.source>Source</c>" }, { line: "auto", text: "other" },
+  ];
+  view.track.track.cues = cues;
+  view.engine.apply();
+  assert.equal(view.track.track.mode, "showing");
+  const lifted = cues.map((cue) => cue.line);
+  assert.ok(Number(lifted[0]) < 82 - 10 && Number(lifted[1]) < 90 - 10, `${lifted}`);
+  assert.ok(Math.abs(82 - Number(lifted[0]) - (90 - Number(lifted[1]))) < 1e-9, "both lines move together");
+  assert.equal(lifted[2], "auto");
+  view.engine.render();
+  assert.deepEqual(cues.map((cue) => cue.line), lifted, "rendering again does not lift twice");
+  const [controls] = env.classObservers;
+  assert.equal(controls.target, view.container);
+  reserved = "0px";
+  controls.callback();
+  assert.deepEqual(cues.map((cue) => cue.line), [82, 90, "auto"], "captions return when the controls fade");
+  reserved = "72px";
+  view.player.dispatch("webkitbeginfullscreen");
+  assert.deepEqual(cues.map((cue) => cue.line), [82, 90, "auto"], "the system player has its own controls");
+  view.player.dispatch("webkitendfullscreen");
+  assert.deepEqual(cues.map((cue) => cue.line), lifted);
+  data.settings.margin_v = 400;
+  data.settings.secondary_margin_v = 400;
+  reserved = "20px";
+  view.engine.render();
+  assert.deepEqual(cues.map((cue) => cue.line), [82, 90, "auto"], "captions already above the controls stay put");
+
+  // A new caption file starts loading while the old cues are still in the list.
+  data.settings.margin_v = 0;
+  data.settings.secondary_margin_v = 0;
+  reserved = "72px";
+  data.revision = Number(data.revision ?? 0) + 1;
+  view.engine.apply();
+  const loaded: CaptionsHarnessVttCue[] = [
+    { line: 82, text: "<c.translation>新譯文</c>" }, { line: 90, text: "<c.source>New source</c>" }, { line: "auto", text: "other" },
+  ];
+  view.track.track.cues = loaded;
+  view.track.dispatch("load");
+  assert.ok(Number(loaded[0].line) < 82 - 10 && Number(loaded[1].line) < 90 - 10, `a caption file that has just loaded is lifted too: ${loaded.map((cue) => cue.line)}`);
+
+  // Chromium repaints the cue of a paused picture only when its track is shown again.
+  const modes: string[] = [];
+  let mode = view.track.track.mode;
+  Object.defineProperty(view.track.track, "mode", { configurable: true, get: () => mode, set: (next: string) => { mode = next; modes.push(next); } });
+  view.track.track.activeCues = loaded.slice(0, 2);
+  reserved = "0px";
+  controls.callback();
+  assert.deepEqual(loaded.map((cue) => cue.line), [82, 90, "auto"]);
+  assert.deepEqual(modes, ["hidden", "showing"]);
+  modes.length = 0;
+  controls.callback();
+  assert.deepEqual(modes, [], "nothing moved, nothing is painted again");
+  view.engine.destroy();
+  assert.equal(controls.disconnected, true);
 });
 
 await check("fonts and wrapper fullscreen refresh picture geometry", () => {

@@ -74,13 +74,15 @@ describe("cue-merge failure routing (E06/S02 regression)", () => {
     });
     await flushPromises();
 
-    // No cue editor is open — the merge buttons live on the rows themselves.
-    const mergeNext = wrapper.findAll("button").find((button) => button.text() === "合併下一段");
+    await wrapper.get(".translation-cue-row [aria-label='編輯這一句']").trigger("click");
+    const mergeNext = wrapper.findAll(".translation-cue-row button").find((button) => button.text() === "合併下一段");
     expect(mergeNext).toBeTruthy();
     await mergeNext?.trigger("click");
     await flushPromises();
 
-    // The failure is visible (never silent) even with no editor open.
+    // The failure is visible (never silent) outside the row, even once its editor is closed.
+    await wrapper.get(".translation-cue-row [aria-label='取消編輯']").trigger("click");
+    expect(wrapper.find(".transcript-row [data-testid='save-conflict-bar']").exists()).toBe(false);
     expect(wrapper.find("[data-testid='save-conflict-bar']").exists()).toBe(true);
     await wrapper.get("[data-testid='conflict-retry']").trigger("click");
     await flushPromises();
@@ -141,10 +143,10 @@ it("依播放時間跳轉，編輯仍使用原始時間", async () => {
   await wrapper.get('[data-cue-id="cue-3b"] .translation-cue-time').trigger("click");
   expect(seeks).toEqual([6000, 3000, 6000, 6000, 9000, 10000]);
   expect(store.playbackCue({ ...cues[3], id: "unmapped" }).startMs).toBe(3);
-  expect(source.text()).toBe("00:00:06");
-  expect(time.text()).toBe("00:00:03–00:00:09");
-  expect(link.text()).toContain("00:00:06");
-  await absorbedCueRow.get(".translation-cue-actions button").trigger("click");
+  expect(source.text()).toBe("0:06");
+  expect(time.text()).toBe("0:03–0:09");
+  expect(link.text()).toContain("0:06");
+  await absorbedCueRow.get("[aria-label='編輯這一句']").trigger("click");
   const inputs = absorbedCueRow.findAll<HTMLInputElement>('input[type="number"]');
   expect(inputs.map((input) => input.element.value)).toEqual(["0.002", "0.003"]);
 

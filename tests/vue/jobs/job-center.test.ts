@@ -239,6 +239,34 @@ describe("features/workspace/JobCenterPanel — J01 job list / logs / retry", ()
     expect(correction.findAll("button").map((button) => button.text())).toContain("取消");
   });
 
+  it("keeps running work on top and folds away older finished jobs", async () => {
+    const finished = Array.from({ length: 13 }, (_, index) => jobFixture({
+      id: `done-${index}`, status: "completed", progress: 100, attempt: 1, finishedAt: "2026-11-10T00:02:01.000Z",
+    }));
+    listQueue.push(async () => [finished[0], jobFixture({ id: "live", progress: 46 }), ...finished.slice(1)]);
+    const wrapper = mountPanel();
+    await vi.advanceTimersByTimeAsync(0);
+    await flushPromises();
+
+    const active = wrapper.get("[data-testid='jobs-active']");
+    expect(active.get("h3").text()).toBe("進行中1");
+    expect(active.findAll(".job-row").map((row) => row.attributes("data-job-id"))).toEqual(["live"]);
+    const bar = active.get("[role='progressbar']");
+    expect(bar.attributes("aria-valuenow")).toBe("46");
+    expect(bar.attributes("aria-label")).toBe("「教材」的進度");
+
+    const done = wrapper.get("[data-testid='jobs-finished']");
+    expect(done.get("h3").text()).toBe("已結束13");
+    expect(done.findAll(".job-row")).toHaveLength(10);
+    expect(done.find("[role='progressbar']").exists()).toBe(false);
+    // A finished job says how long it took and when it ended, not "100%".
+    expect(done.get(".job-row-detail").text()).toMatch(/^耗時 02:00 · /);
+    const more = done.findAll("button").find((button) => button.text() === "顯示更早的 3 筆");
+    await more?.trigger("click");
+    expect(done.findAll(".job-row")).toHaveLength(13);
+    expect(done.text()).not.toContain("顯示更早的");
+  });
+
   it("shows the empty copy and the key-missing note (app.ts:5384-5388)", async () => {
     useJobsStore().setDeps({ config: () => ({ ...CONFIG_OK, aiAvailable: false }) });
     const wrapper = mountPanel();

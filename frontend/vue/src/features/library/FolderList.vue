@@ -1,19 +1,15 @@
 <script setup lang="ts">
 /**
- * FolderList — 使用中／已封存 tabs, new-folder entry and the folder rows
- * (W07; legacy renderFolderNav + tab wiring, app.ts:1646-1715, :6164-6176).
+ * 側欄的資料夾：挑資料夾、新增、排序，以及切到已封存的資料夾（L03）。
  *
- * - Folder names filter locally against the search box (app.ts:1649-1650);
- *   videos never match by parent folder name (server-side search).
- * - Row select switches the folder and clears the batch selection
- *   (app.ts:1677-1688); the ⋯ button opens the management dialog
- *   (app.ts:1696-1699) whose copy/behaviour lives in FolderDialog.vue.
- * - Stable row keys are folder ids (G11). §5.1: no media-element access.
+ * 資料夾名稱在本機比對搜尋字；影片不會因為上層資料夾的名稱符合而被找到
+ * （伺服器端搜尋）。沒有封存過資料夾時，不顯示「使用中／已封存」的切換。
  */
 import { computed, ref } from "vue";
+import UiIcon from "../../components/UiIcon.vue";
 import { useLibraryStore } from "../../stores/library";
 import { useTimezone } from "../../composables/useTimezone";
-import { folderMetaText, folderMetaTitle } from "./labels";
+import { folderMetaTitle } from "./labels";
 import { runLibraryAction } from "./notify";
 import CreateFolderDialog from "./CreateFolderDialog.vue";
 import type { FolderListItem } from "../../api/types";
@@ -35,72 +31,76 @@ const filteredFolders = computed<FolderListItem[]>(() => {
   return [...filtered].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
 });
 
+const showsArchive = computed(() => store.archived || store.archivedFolders.length > 0);
+
 function metaTitle(folder: FolderListItem): string {
   return folderMetaTitle(folder, (value, options) => time.format(value, options));
 }
-
 </script>
 
 <template>
   <section class="library-section folders-section" aria-label="資料夾">
-    <div class="folder-toolbar">
-      <div class="folder-tabs" role="tablist" aria-label="資料夾狀態">
+    <div class="sidebar-heading">
+      <span class="heading-text">資料夾</span>
+      <span class="sidebar-heading-actions">
+        <select
+          v-if="store.folders.length > 1"
+          id="folderSortSelect"
+          v-model="folderSort"
+          class="folder-sort"
+          aria-label="資料夾排序"
+        >
+          <option value="default">預設排序</option>
+          <option value="name">名稱排序</option>
+        </select>
         <button
-          id="activeFolderTab"
-          class="folder-tab"
-          :class="{ active: !store.archived }"
+          id="newFolderButton"
+          class="icon-button"
           type="button"
-          role="tab"
-          :aria-selected="!store.archived ? 'true' : 'false'"
-          @click="void runLibraryAction(() => store.setArchivedTab(false))"
-        >使用中 <span id="activeFolderCount">{{ store.activeFolders.length }}</span></button>
-        <button
-          id="archivedFolderTab"
-          class="folder-tab"
-          :class="{ active: store.archived }"
-          type="button"
-          role="tab"
-          :aria-selected="store.archived ? 'true' : 'false'"
-          @click="void runLibraryAction(() => store.setArchivedTab(true))"
-        >已封存 <span id="archivedFolderCount">{{ store.archivedFolders.length }}</span></button>
-      </div>
+          aria-label="新增資料夾"
+          title="新增資料夾"
+          :hidden="store.archived"
+          @click="creatingFolder = true"
+        ><UiIcon name="plus" /></button>
+      </span>
+    </div>
+    <div v-if="showsArchive" class="folder-tabs" role="tablist" aria-label="資料夾狀態">
       <button
-        id="newFolderButton"
-        class="icon-button"
+        id="activeFolderTab"
+        class="folder-tab"
+        :class="{ active: !store.archived }"
         type="button"
-        aria-label="新增資料夾"
-        title="新增資料夾"
-        :hidden="store.archived"
-        @click="creatingFolder = true"
-      >
-        <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-plus"/></svg>
-      </button>
-      <select
-        id="folderSortSelect"
-        class="library-parity-sort"
-        aria-label="資料夾排序"
-        v-model="folderSort"
-      >
-        <option value="default">預設排序</option>
-        <option value="name">名稱排序</option>
-      </select>
+        role="tab"
+        :aria-selected="!store.archived ? 'true' : 'false'"
+        @click="void runLibraryAction(() => store.setArchivedTab(false))"
+      >使用中 <span id="activeFolderCount">{{ store.activeFolders.length }}</span></button>
+      <button
+        id="archivedFolderTab"
+        class="folder-tab"
+        :class="{ active: store.archived }"
+        type="button"
+        role="tab"
+        :aria-selected="store.archived ? 'true' : 'false'"
+        @click="void runLibraryAction(() => store.setArchivedTab(true))"
+      >已封存 <span id="archivedFolderCount">{{ store.archivedFolders.length }}</span></button>
     </div>
     <nav id="folderList" class="folder-nav" aria-label="資料夾清單">
       <div
         v-for="folder in filteredFolders"
         :key="folder.id"
         class="folder-row"
-        :class="{ active: store.currentFolderId === folder.id }"
+        :class="{ active: store.currentFolderId === folder.id, 'is-shown': store.browsedFolderId === folder.id && !store.currentVideo }"
       >
         <button
           class="folder-select"
           type="button"
+          :title="metaTitle(folder)"
           :aria-current="store.currentFolderId === folder.id ? 'true' : 'false'"
           @click="void runLibraryAction(() => store.selectFolder(folder.id))"
         >
+          <UiIcon name="folder" />
           <span class="folder-name">{{ folder.name }}</span>
-          <span class="folder-count">{{ folder.videoCount || 0 }}</span>
-          <span class="folder-meta" :title="metaTitle(folder)">{{ folderMetaText(folder) }}</span>
+          <span class="folder-count"><span class="sr-only">共 </span>{{ folder.videoCount || 0 }}<span class="sr-only"> 部</span></span>
         </button>
         <button
           class="folder-actions"
@@ -108,7 +108,7 @@ function metaTitle(folder: FolderListItem): string {
           :aria-label="`管理資料夾：${folder.name}`"
           :title="store.archived ? '還原資料夾' : '重新命名或封存資料夾'"
           @click="emit('manage-folder', folder)"
-        >⋯</button>
+        ><UiIcon name="more" /></button>
       </div>
       <p v-if="filteredFolders.length === 0" class="library-empty-note">
         {{ store.search.trim() ? '沒有符合的資料夾' : '目前沒有資料夾' }}
@@ -117,26 +117,3 @@ function metaTitle(folder: FolderListItem): string {
     <CreateFolderDialog :open="creatingFolder" @close="creatingFolder = false" />
   </section>
 </template>
-
-<style scoped>
-.folder-toolbar {
-  flex-wrap: wrap;
-}
-.folder-tabs {
-  min-width: 0;
-}
-.folder-tab {
-  white-space: nowrap;
-}
-/* Own row beneath the tabs and the new-folder button, at any sidebar width. */
-.library-parity-sort {
-  min-width: 0;
-  flex: 1 0 100%;
-  padding: 0.35rem 0.4rem;
-  border: 1px solid var(--line, #d3dcdf);
-  border-radius: 6px;
-  background: var(--surface, #ffffff);
-  color: var(--text, #172528);
-  font-size: 0.8rem;
-}
-</style>

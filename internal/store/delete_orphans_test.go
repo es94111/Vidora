@@ -188,8 +188,8 @@ func TestUpgradeV70CleansExistingOrphans(t *testing.T) {
 	}
 
 	applied, err := Apply(ctx, handle)
-	if err != nil || !slices.Equal(applied, []int{70, 71, 72}) {
-		t.Fatalf("v69 upgrade = %v (%v), want [70 71 72]", applied, err)
+	if err != nil || !slices.Equal(applied, []int{70, 71, 72, 73, 74}) {
+		t.Fatalf("v69 upgrade = %v (%v), want [70 71 72 73 74]", applied, err)
 	}
 	// Valid rows survive; orphans are gone.
 	if got := countRows(t, data, "SELECT COUNT(*) FROM shared_video_history"); got != 1 {

@@ -200,13 +200,14 @@ async function until(check: () => boolean, steps = 500): Promise<void> {
   if (!check()) throw new Error("condition was not met");
 }
 
-function enqueue(service: UploadService, file: File, overrides: Partial<{ autoProcess: boolean; fallbackChunkSize: number; reviewRounds: number }> = {}): UploadTask {
+function enqueue(service: UploadService, file: File, overrides: Partial<{ autoProcess: boolean; fallbackChunkSize: number; reviewRounds: number; correctionPasses: number }> = {}): UploadTask {
   return service.enqueue({
     file,
     targetVideoId: null,
     folderId: "f-1",
     autoProcess: overrides.autoProcess ?? false,
     reviewRounds: overrides.reviewRounds ?? 0,
+    correctionPasses: overrides.correctionPasses,
     languageSelection: overrides.autoProcess
       ? { mode: "fixed", ids: ["en"] }
       : null,
@@ -254,13 +255,15 @@ describe("features/upload/service — F01 正常分塊上傳", () => {
     expect(task.result?.video.mediaKey).toBe("key-1");
   });
 
-  it("pins extra review rounds to the selected upload only", async () => {
+  it("pins review rounds and correction passes to the selected upload only", async () => {
     const { client, log } = makeClient();
     const { sender } = scriptedSender([okAfter(2)]);
     const { service } = makeService(client, sender);
-    const task = enqueue(service, fileOf(2), { autoProcess: true, reviewRounds: 2 });
+    const task = enqueue(service, fileOf(2), { autoProcess: true, reviewRounds: 2, correctionPasses: 7 });
     await until(() => task.phase === "done");
-    expect(new URLSearchParams(log.completeUpload[0].query).get("review_rounds")).toBe("2");
+    const query = new URLSearchParams(log.completeUpload[0].query);
+    expect(query.get("review_rounds")).toBe("2");
+    expect(query.get("correction_passes")).toBe("7");
   });
 
   it("serialises language_selection into the complete query verbatim (app.ts:2374-2379)", async () => {

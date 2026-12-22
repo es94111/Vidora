@@ -609,6 +609,7 @@ defineExpose({ create, discardGuard });
             <option v-for="[value, text] in backupChoices()" :key="value" :value="value">{{ text }}</option>
           </select>
           <p class="field-help">主服務無法使用（連線失敗、逾時、金鑰被拒、404、408、429 或 5xx）且自身重試用盡時，自動改用備援服務；內容過長等請求錯誤不會切換。備援可再指定自己的備援、依序嘗試，不可形成循環。每次實際執行的呼叫才計入該服務的 AI 使用紀錄。</p>
+          <p v-if="editor.kind === 'transcription'" class="field-help">備援若是不同的模型，AI 校正也會用它重聽可疑的片段；兩個模型互相核對，能找出更多聽錯的字。</p>
         </div>
         <p class="inline-note warning">同一類型只會保留一個預設服務。已有後台設定、但未啟用預設服務時，該能力會停用，不會自動回退到環境設定。環境服務本身無法編輯或刪除。</p>
       </template>

@@ -58,7 +58,7 @@ describe("W10 面板接線 — askPanels.ts 自註冊（照 W09 模式）", () =
 });
 
 describe("W10 面板接線 — WorkspaceShell 的 Ask AI opener", () => {
-  it("opens the Ask panel from the toolbar button without touching the player", async () => {
+  it("opens the Ask panel from its tab without touching the player", async () => {
     const wrapper = mount(WorkspaceShell, {
       props: { loadEngine: () => Promise.resolve() },
       global: { plugins: [pinia], stubs: { teleport: true } },
@@ -71,11 +71,13 @@ describe("W10 面板接線 — WorkspaceShell 的 Ask AI opener", () => {
 
     const opener = wrapper.get("#askAiToggleButton");
     expect(opener.text()).toContain("Ask AI");
-    expect(opener.attributes("title")).toBe("開啟 Ask AI");
+    expect(opener.attributes("role")).toBe("tab");
+    expect(opener.attributes("aria-selected")).toBe("false");
     await opener.trigger("click");
     await flushPromises();
     await flushPromises();
 
+    expect(opener.attributes("aria-selected")).toBe("true");
     expect(wrapper.find("[data-testid='ask-panel']").exists()).toBe(true);
     expect(wrapper.text()).toContain("影片學習助理");
     // §5.1/X09: the panel switch never re-creates the player node.

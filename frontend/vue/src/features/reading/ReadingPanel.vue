@@ -42,7 +42,7 @@ import VideoDownloadOptions from "../jobs/VideoDownloadOptions.vue";
 import ReviewRounds from "../jobs/ReviewRounds.vue";
 import BaseDialog from "../../components/BaseDialog.vue";
 import CaptionOutputDialog from "./CaptionOutputDialog.vue";
-import { parseReadingBlocks, type InlineNode } from "./readingMarkdown";
+import ReadingBody from "./ReadingBody.vue";
 import { READING_SPEECH_RATES, readingSpeechText, useReadingSpeech } from "./readingSpeech";
 import {
   CAPTION_OUTPUT_MODES,
@@ -67,10 +67,6 @@ const title = computed(() => readingTitle(videoTitleText(library.currentVideo)))
 const documentsByKind = computed(() => new Map(reading.documents.map((item) => [item.kind, item])));
 /** app.ts:4241-4243 — only documents the server returned become tabs. */
 const visibleKinds = computed(() => READING_KINDS.filter((kind) => documentsByKind.value.has(kind)));
-const blocks = computed(() => parseReadingBlocks(
-  reading.activeBody,
-  readingKindUsesMarkdown(reading.activeKind),
-));
 const speechText = computed(() => readingSpeechText(
   reading.activeBody,
   readingKindUsesMarkdown(reading.activeKind),
@@ -255,10 +251,6 @@ const canGenerate = computed(() =>
 const generateTitle = computed(() =>
   session.capabilities?.aiAvailable ? READING_COPY.generateTitle : "請先設定 AI 服務金鑰（VIDORA_CHAT_API_KEY 或 OPENAI_API_KEY）");
 
-function inlinePieces(node: InlineNode): string[] {
-  return node.kind === "text" ? node.text.split("\n") : [node.text];
-}
-
 onMounted(() => {
   // Opening the panel reads the products; it never triggers AI (C12 sibling).
   void reading.loadReading();
@@ -401,28 +393,9 @@ function openOutput(mode: "embed" | "export"): void {
     </nav>
     <article class="reading-content" aria-live="polite" data-testid="reading-content">
       <p v-if="reading.loading">{{ READING_COPY.loading }}</p>
-      <template v-else-if="!blocks.length">{{ READING_COPY.emptyBody }}</template>
+      <template v-else-if="!reading.activeBody.trim()">{{ READING_COPY.emptyBody }}</template>
       <template v-else>
-        <template v-for="(block, index) in blocks" :key="index">
-          <pre v-if="block.kind === 'code'"><code :class="block.language ? `language-${block.language}` : undefined">{{ block.body }}</code></pre>
-          <hr v-else-if="block.kind === 'rule'">
-          <component
-            :is="`h${block.level}`"
-            v-else-if="block.kind === 'heading'"
-          ><template v-for="(node, nodeIndex) in block.inline" :key="nodeIndex"><a v-if="node.kind === 'link'" :href="node.href" target="_blank" rel="noopener noreferrer">{{ node.text }}</a><code v-else-if="node.kind === 'code'">{{ node.text }}</code><strong v-else-if="node.kind === 'strong'">{{ node.text }}</strong><em v-else-if="node.kind === 'em'">{{ node.text }}</em><template v-else>{{ node.text }}</template></template></component>
-          <blockquote v-else-if="block.kind === 'quote'"><template v-for="(node, nodeIndex) in block.inline" :key="nodeIndex">{{ node.text }}</template></blockquote>
-          <component
-            :is="block.ordered ? 'ol' : 'ul'"
-            v-else-if="block.kind === 'list'"
-          >
-            <li v-for="(item, itemIndex) in block.items" :key="itemIndex" :style="{ '--list-indent': String(block.indent) }">
-              <template v-for="(node, nodeIndex) in item" :key="nodeIndex"><a v-if="node.kind === 'link'" :href="node.href" target="_blank" rel="noopener noreferrer">{{ node.text }}</a><code v-else-if="node.kind === 'code'">{{ node.text }}</code><strong v-else-if="node.kind === 'strong'">{{ node.text }}</strong><em v-else-if="node.kind === 'em'">{{ node.text }}</em><template v-else>{{ node.text }}</template></template>
-            </li>
-          </component>
-          <p v-else>
-            <template v-for="(node, nodeIndex) in block.inline" :key="nodeIndex"><template v-for="(piece, pieceIndex) in inlinePieces(node)" :key="`${nodeIndex}-${pieceIndex}`"><br v-if="pieceIndex > 0"><a v-if="node.kind === 'link'" :href="node.href" target="_blank" rel="noopener noreferrer">{{ piece }}</a><code v-else-if="node.kind === 'code'">{{ piece }}</code><strong v-else-if="node.kind === 'strong'">{{ piece }}</strong><em v-else-if="node.kind === 'em'">{{ piece }}</em><template v-else>{{ piece }}</template></template></template>
-          </p>
-        </template>
+        <ReadingBody :body="reading.activeBody" :markdown="readingKindUsesMarkdown(reading.activeKind)" />
       </template>
     </article>
 

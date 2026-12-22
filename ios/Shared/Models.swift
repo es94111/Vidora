@@ -47,12 +47,19 @@ struct AppConfig: Decodable, Sendable, Equatable {
     var pushAvailable: Bool?
     var urlImportResolutionAvailable: Bool?
     var urlImportResolutionPreviewAvailable: Bool?
+    /// Rounds a transcript is proofread when the request does not say. Servers
+    /// without multi-round proofreading leave it out.
+    var correctionPasses: Int?
 
     var canUseAI: Bool { aiAvailable ?? false }
     /// Ask AI can carry a video frame only when the model reads pictures.
     var canAttachFrame: Bool { canUseAI && (visionAvailable ?? false) }
     var canTranscribe: Bool { transcriptionAvailable ?? false }
     var canPush: Bool { pushAvailable ?? false }
+    var canChooseCorrection: Bool { canUseAI && correctionPasses != nil }
+    var defaultCorrection: CorrectionQuality {
+        correctionPasses.flatMap(CorrectionQuality.init(rawValue:)) ?? .best
+    }
 }
 
 struct MobileTokenResponse: Decodable, Sendable {
@@ -143,9 +150,16 @@ struct VideoSummary: Decodable, Sendable, Identifiable, Hashable {
     let sourceUrl: String?
     let folderId: String?
     let folderName: String?
+    var lastPlayedMs = 0
+    var lastPlayedAt: String?
+    var createdAt: String?
+    var posterUrl: String?
+    /// Places the AI could not settle and that wait for a person.
+    var proofreadingOpen = 0
 
     private enum CodingKeys: String, CodingKey {
         case id, title, translatedTitle, hasMedia, durationMs, segmentCount, sourceUrl, folderId, folderName
+        case lastPlayedMs, lastPlayedAt, createdAt, posterUrl, proofreadingOpen
     }
 
     init(from decoder: Decoder) throws {
@@ -159,6 +173,11 @@ struct VideoSummary: Decodable, Sendable, Identifiable, Hashable {
         sourceUrl = try? container.decodeIfPresent(String.self, forKey: .sourceUrl)
         folderId = container.flexibleString(.folderId)
         folderName = try? container.decodeIfPresent(String.self, forKey: .folderName)
+        lastPlayedMs = container.flexibleInt(.lastPlayedMs) ?? 0
+        lastPlayedAt = try? container.decodeIfPresent(String.self, forKey: .lastPlayedAt)
+        createdAt = try? container.decodeIfPresent(String.self, forKey: .createdAt)
+        posterUrl = try? container.decodeIfPresent(String.self, forKey: .posterUrl)
+        proofreadingOpen = container.flexibleInt(.proofreadingOpen) ?? 0
     }
 
     init(id: String, title: String, folderId: String? = nil, folderName: String? = nil) {

@@ -1,6 +1,6 @@
 {
   "generated_by": "PostgreSQL 19 port of the frozen Vidora schema steps",
-  "latest_version": 72,
+  "latest_version": 74,
   "placeholders": {
     "now": "{{now}}",
     "uuid": "{{uuid}}"
@@ -1974,6 +1974,28 @@
         },
         {
           "sql": "ALTER TABLE ai_activity_questions ADD COLUMN answer TEXT COLLATE \"C\" NOT NULL DEFAULT ''",
+          "params": []
+        }
+      ]
+    },
+    {
+      "version": 73,
+      "name": "proofreading_reports",
+      "in_place": true,
+      "statements": [
+        {
+          "sql": "CREATE TABLE IF NOT EXISTS proofreading_reports (\n    video_id TEXT COLLATE \"C\" PRIMARY KEY REFERENCES videos(id) ON DELETE CASCADE,\n    open_items INTEGER NOT NULL DEFAULT 0,\n    report_json TEXT COLLATE \"C\" NOT NULL DEFAULT '{}',\n    updated_at TEXT COLLATE \"C\" NOT NULL DEFAULT ''\n)",
+          "params": []
+        }
+      ]
+    },
+    {
+      "version": 74,
+      "name": "video_last_played_at",
+      "in_place": true,
+      "statements": [
+        {
+          "sql": "ALTER TABLE videos ADD COLUMN last_played_at TEXT COLLATE \"C\" NOT NULL DEFAULT ''",
           "params": []
         }
       ]

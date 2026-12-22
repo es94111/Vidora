@@ -239,6 +239,7 @@ describe("features/import/ImportDialog — F07 單網址與播放清單匯入", 
           import_mode: input.importMode ?? null,
           download_short_edge: input.downloadShortEdge,
           review_rounds: input.reviewRounds,
+          correction_passes: input.correctionPasses,
         });
         return importResult({ previewId: null, video: listItem(VIDEO_ID) });
       },
@@ -247,9 +248,12 @@ describe("features/import/ImportDialog — F07 單網址與播放清單匯入", 
 
     expect(wrapper.get<HTMLSelectElement>("[data-testid=review-rounds]").element.value).toBe("2");
     await wrapper.get("[data-testid=review-rounds]").setValue("0");
+    // 沒有指定網站預設時，校正用最高品質；選過就照使用者的。
+    expect(wrapper.get<HTMLSelectElement>("[data-testid=correction-passes]").element.value).toBe("7");
+    await wrapper.get("[data-testid=correction-passes]").setValue("3");
     await wrapper.get("#videoUrlInput").setValue("https://example.test/video");
     await flushPromises();
-    expect(wrapper.get("#submitUrlImportButton").text()).toBe("匯入此影片");
+    expect(wrapper.get("#submitUrlImportButton").text()).toBe("匯入影片");
 
     await wrapper.get("#videoUrlForm").trigger("submit");
     await flushPromises();
@@ -266,6 +270,7 @@ describe("features/import/ImportDialog — F07 單網址與播放清單匯入", 
       import_mode: null, // not sent for non-playlist URLs (app.ts:2763)
       download_short_edge: 720,
       review_rounds: 0,
+      correction_passes: 3,
     }]);
     expect(refreshedWith).toEqual([VIDEO_ID]);
     expect(useToast().toasts.value.map((item) => item.message)).toContain("影片已加入清單，背景下載與處理已開始");
@@ -375,7 +380,7 @@ describe("features/import/ImportDialog — F07 單網址與播放清單匯入", 
     expect(cancelledPreviews).toEqual(["pv-1"]);
     expect(wrapper.get("#urlImportStatus").text()).toBe("已取消播放清單匯入；尚未建立影片或背景工作。");
     expect(wrapper.find("#playlistImportPreview").exists()).toBe(false);
-    expect(wrapper.get("#submitUrlImportButton").text()).toBe("預覽播放清單／開始處理");
+    expect(wrapper.get("#submitUrlImportButton").text()).toBe("預覽播放清單");
   });
 
   it("changing the URL discards the stale preview and cancels it", async () => {

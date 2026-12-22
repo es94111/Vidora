@@ -1,0 +1,130 @@
+import { describe, expect, it } from "vitest";
+import { correctionChoices, defaultCorrectionPasses } from "@/core/correction";
+import { decodeProofreadingState, proofreadingDecisionBody } from "@/api/proofreading";
+import {
+  buildTranscriptRows,
+  currentRowIndex,
+  filterRows,
+  hasTranslations,
+  markMatches,
+  proofreadPieces,
+  type TranscriptSource,
+} from "@/features/study/transcript";
+import {
+  changeNote,
+  decisionNotice,
+  percentLabel,
+  reportEnding,
+  reportHeadline,
+  reportListening,
+  reportNames,
+  reportTidying,
+  roundRows,
+} from "@/features/study/proofreadingText";
+import { item, lesson, nameItem, report } from "./fixtures";
+
+function sourceOf(texts: readonly string[], cues: ReadonlyArray<{ text: string; ids: string[] }> = []): TranscriptSource {
+  return {
+    segments: lesson(texts).segments,
+    cues: cues.map((cue, at) => ({
+      id: `c${at}`, startMs: at * 5_000, endMs: at * 5_000 + 4_000, text: cue.text, sourceSegmentIds: cue.ids, sourceWordRanges: [],
+    })),
+    segmentClock: (segment) => segment,
+    cueClock: (cue) => cue,
+  };
+}
+
+describe("transcript rows", () => {
+  it("places a translation under the last sentence it covers", () => {
+    const rows = buildTranscriptRows("bilingual", sourceOf(["Hello there", "my friends", "Bye"], [
+      { text: "各位朋友好", ids: ["s0", "s1"] }, { text: "再見", ids: ["s2"] },
+    ]));
+    expect(rows.map((row) => row.translation)).toEqual(["", "各位朋友好", "再見"]);
+    expect(rows.map((row) => row.source)).toEqual(["Hello there", "my friends", "Bye"]);
+  });
+
+  it("does not show a Chinese lecture twice", () => {
+    const same = sourceOf(["今天談正則化"], [{ text: "今天談正則化。", ids: ["s0"] }]);
+    expect(hasTranslations(same)).toBe(false);
+    expect(buildTranscriptRows("bilingual", same)[0].translation).toBe("");
+  });
+
+  it("stays on the last sentence through a pause", () => {
+    const rows = buildTranscriptRows("original", sourceOf(["一", "二", "三"]));
+    expect(currentRowIndex(rows, 4_500)).toBe(0);
+    expect(currentRowIndex(rows, 5_000)).toBe(1);
+    expect(currentRowIndex(rows, 59_000)).toBe(2);
+    expect(currentRowIndex([], 0)).toBe(-1);
+  });
+
+  it("finds text regardless of letter case and keeps the original spelling", () => {
+    const rows = buildTranscriptRows("original", sourceOf(["用 Docker 部署", "下課"]));
+    expect(filterRows(rows, " docker ").map((row) => row.id)).toEqual(["s0"]);
+    expect(markMatches("用 Docker 部署", "docker", "hit")).toEqual([
+      { text: "用 ", mark: "", was: "" }, { text: "Docker", mark: "hit", was: "" }, { text: " 部署", mark: "", was: "" },
+    ]);
+  });
+
+  it("marks a repair only while the text is still the repaired one", () => {
+    const change = item({ kind: "change", status: "applied" });
+    expect(proofreadPieces("今天談正規化", change)).toEqual([
+      { text: "今天談", mark: "", was: "" }, { text: "正規化", mark: "fixed", was: "正則化" },
+    ]);
+    expect(proofreadPieces("今天改談別的", change)).toEqual([{ text: "今天改談別的", mark: "", was: "" }]);
+  });
+});
+
+describe("proofreading wording", () => {
+  it("says why it stopped and never rounds an unfinished result up to 100%", () => {
+    expect(reportEnding(report())).toBe("第 2 輪找不到可再改的地方，提早停止（上限 7 輪）。");
+    expect(reportEnding(report({ stopped: "limit" }))).toContain("最後一輪仍有修正");
+    expect(percentLabel(99.9)).toBe("99%");
+    expect(roundRows(report()).map((row) => row.sound)).toEqual([60.9, 95, 99.9]);
+    expect(reportHeadline(20, 2)).toBe("修正 20 句，還有 2 處等你確認");
+    expect(reportListening(report())).toBe("用另一個辨識模型重聽 12 段錄音，共 2 分 47 秒");
+    expect(reportListening(report({ clips: 0 }))).toBe("");
+    expect(reportTidying(report())).toBe("另外整理了 3 句的標點");
+  });
+
+  it("explains a repair and a decision in plain words", () => {
+    const edits = [
+      { round: 1, from: "a", to: "b", reason: "同音字", heard: false },
+      { round: 2, from: "b", to: "c", reason: "同音字", heard: true },
+    ];
+    expect(changeNote(item({ kind: "change", edits }))).toBe("第 2 輪，重聽錄音後確認：同音字");
+    expect(decisionNotice("edit", { changed: 3, remembered: 1 })).toBe("已改寫，共改了 3 句，之後的影片也會用這個寫法");
+    expect(decisionNotice("keep", { changed: 0, remembered: 0 })).toBe("已確認，維持原文");
+  });
+});
+
+describe("correction quality", () => {
+  it("defaults to the highest quality and follows a valid site setting", () => {
+    expect(defaultCorrectionPasses(null)).toBe(7);
+    expect(defaultCorrectionPasses(0)).toBe(0);
+    expect(defaultCorrectionPasses(9)).toBe(7);
+    expect(correctionChoices(7).map((choice) => choice.value)).toEqual([7, 3, 1, 0]);
+    expect(correctionChoices(5).map((choice) => choice.value)).toEqual([7, 5, 3, 1, 0]);
+  });
+});
+
+describe("proofreading wire format", () => {
+  it("drops unusable items instead of failing the report", () => {
+    const state = decodeProofreadingState({
+      report: null, open: 1, revision: 7,
+      items: [{ id: "a", kind: "doubt", status: "open", segment_ids: ["s0"], quote: "字" }, { id: "b", kind: "unknown", status: "open" }, 3],
+    });
+    expect(state?.items.map((entry) => entry.id)).toEqual(["a"]);
+    expect(decodeProofreadingState({ open: 1 })).toBeNull();
+  });
+
+  it("sends only the options that were chosen", () => {
+    expect(proofreadingDecisionBody({ action: "keep" })).toEqual({ action: "keep" });
+    expect(proofreadingDecisionBody({ action: "edit", text: "李坦", everywhere: true, remember: true, baseRevision: 7 }))
+      .toEqual({ action: "edit", text: "李坦", everywhere: true, remember: true, base_revision: 7 });
+  });
+});
+
+it("says how many of the open questions are names", () => {
+  expect(reportNames([nameItem, item()])).toBe("等你確認的包含 1 個人名：聽得到讀音，但無法確定是哪幾個字。");
+  expect(reportNames([item()])).toBe("");
+});

@@ -1,39 +1,28 @@
 <script setup lang="ts">
 /**
- * VideoList — the sidebar video rows (W07; legacy renderVideoNav,
- * app.ts:1724-1818). §5.1 boundary: selecting/reordering rows never touches
- * the media element — playback state belongs to the player (§5.2).
+ * 側欄的影片清單（L01、L04、L05、L08、L10）。
  *
- * - Rows are keyed by the stable video id (G11): reordering or refreshing
- *   re-patches rows instead of recreating them, so focus and checkbox state
- *   survive (L08/L10).
- * - Details show the legacy 已看完/上次 marker from `last_played_ms` only —
- *   a stored position is never re-counted as watch time (L04/X31).
- * - Batch checkboxes exist outside the archived tab (app.ts:1768-1778);
- *   ↑/↓ + drag reorder exist only inside a folder without an active filter
- *   (app.ts:1782-1815) and go through the optimistic-lock order API (L05).
+ * - 列以影片 id 為 key，重新排序或更新時沿用同一個節點，焦點不會跑掉（G11）。
+ * - 平常只負責挑影片；勾選、上移下移與拖曳只在「管理」時出現，不會誤觸。
+ * - 排序只在單一資料夾、沒有搜尋或篩選時能用，並走有版本檢查的 API（L05）。
  */
 import { ref } from "vue";
+import UiIcon from "../../components/UiIcon.vue";
 import { useLibraryStore } from "../../stores/library";
-import {
-  videoDetailsText,
-  videoDetailsTitle,
-  videoThumbGlyph,
-  videoTitleAttribute,
-  videoTitleText,
-} from "./labels";
+import { videoDetailsTitle, videoTitleAttribute, videoTitleText } from "./labels";
 import { runLibraryAction } from "./notify";
+import VideoStatus from "./VideoStatus.vue";
+import VideoThumb from "./VideoThumb.vue";
 import type { VideoListItem } from "../../api/types";
+
+const props = defineProps<{ managing?: boolean }>();
+const emit = defineEmits<{ "add-video": [] }>();
 
 const store = useLibraryStore();
 const draggedVideoId = ref<string | null>(null);
 
 function open(videoId: string): void {
   void runLibraryAction(() => store.openVideo(videoId));
-}
-
-function toggleSelection(videoId: string): void {
-  store.toggleVideoSelection(videoId);
 }
 
 function move(videoId: string, direction: -1 | 1): void {
@@ -43,13 +32,13 @@ function move(videoId: string, direction: -1 | 1): void {
   void runLibraryAction(async () => {
     await store.reorderVideo(videoId, targetId);
     if (store.currentFolderId !== folderId) return;
-    // app.ts:1625-1626 — keep the viewer's place in the list after a reorder.
+    // 換完順序後，焦點留在剛移動的那一部。
     document.querySelector<HTMLElement>(`[data-library-video="${videoId}"]`)?.focus();
   });
 }
 
 function onDragStart(event: DragEvent, videoId: string): void {
-  if (!store.canReorder) {
+  if (!props.managing || !store.canReorder) {
     event.preventDefault();
     return;
   }
@@ -71,10 +60,6 @@ function onDrop(event: DragEvent, targetId: string): void {
   if (source) void runLibraryAction(() => store.reorderVideo(source, targetId));
 }
 
-function onDragEnd(): void {
-  draggedVideoId.value = null;
-}
-
 function neighborDisabled(video: VideoListItem, direction: -1 | 1): boolean {
   return !store.canReorder || store.reorderNeighbor(video.id, direction) === null;
 }
@@ -82,26 +67,26 @@ function neighborDisabled(video: VideoListItem, direction: -1 | 1): boolean {
 
 <template>
   <nav id="videoList" class="video-nav" aria-label="影片清單">
-    <!-- L01: load failures keep the previous rows (§1.4.6) but are always
-         announced; a newer successful query clears this line again. -->
+    <!-- 載入失敗時保留原本的清單，但一定要讓人知道（L01）。 -->
     <p v-if="store.status === 'error'" class="library-empty-note" role="alert">{{ store.errorMessage }}</p>
     <div
       v-for="video in store.visibleVideos"
       :key="video.id"
       class="library-video-row"
-      :draggable="store.canReorder"
+      :class="{ 'is-dragged': draggedVideoId === video.id }"
+      :draggable="managing === true && store.canReorder"
       @dragstart="onDragStart($event, video.id)"
       @dragover="onDragOver"
       @drop="onDrop($event, video.id)"
-      @dragend="onDragEnd"
+      @dragend="draggedVideoId = null"
     >
       <input
-        v-if="!store.archived"
+        v-if="managing && !store.archived"
         type="checkbox"
         :checked="store.selectedIds.has(video.id)"
         :disabled="store.mutating"
         :aria-label="`選取影片：${videoTitleText(video)}`"
-        @change="toggleSelection(video.id)"
+        @change="store.toggleVideoSelection(video.id)"
       >
       <button
         class="nav-video"
@@ -113,28 +98,39 @@ function neighborDisabled(video: VideoListItem, direction: -1 | 1): boolean {
         :title="videoTitleAttribute(video)"
         @click="open(video.id)"
       >
-        <span class="nav-thumb">{{ videoThumbGlyph(video) }}</span>
+        <VideoThumb :video="video" />
         <span class="nav-video-title">{{ videoTitleText(video) }}</span>
-        <span class="nav-video-details" :title="videoDetailsTitle(video)">{{ store.pendingVideoId === video.id ? '開啟中…' : videoDetailsText(video) }}</span>
+        <span class="nav-video-details" :title="videoDetailsTitle(video)">
+          <span v-if="video.favorite" class="nav-video-favorite"><UiIcon name="star" /><span class="sr-only">我的最愛</span></span>
+          <template v-if="store.pendingVideoId === video.id">開啟中…</template>
+          <VideoStatus v-else :video="video" show-added />
+        </span>
       </button>
-      <div v-if="store.currentFolderId && !store.archived && !store.libraryFilterActive" class="library-order-controls">
+      <div v-if="managing && store.currentFolderId && !store.archived && !store.libraryFilterActive" class="library-order-controls">
         <button
           type="button"
           :data-reorder-video="video.id"
           :disabled="neighborDisabled(video, -1)"
           :aria-label="`上移影片：${videoTitleText(video)}`"
           @click="move(video.id, -1)"
-        >↑</button>
+        ><UiIcon name="arrow-up" /></button>
         <button
           type="button"
           :disabled="neighborDisabled(video, 1)"
           :aria-label="`下移影片：${videoTitleText(video)}`"
           @click="move(video.id, 1)"
-        >↓</button>
+        ><UiIcon name="arrow-down" /></button>
       </div>
     </div>
-    <p v-if="store.visibleVideos.length === 0" class="library-empty-note">
-      {{ store.libraryFilterActive ? '沒有符合的影片' : '資料夾內沒有影片' }}
-    </p>
+    <div v-if="store.visibleVideos.length === 0 && store.status !== 'loading'" class="library-empty-note">
+      <p>{{ store.libraryFilterActive ? '沒有符合的影片' : '資料夾內沒有影片' }}</p>
+      <button
+        v-if="!store.libraryFilterActive && !store.archived"
+        id="addLibraryVideoButton"
+        class="text-button library-add-video"
+        type="button"
+        @click="emit('add-video')"
+      ><UiIcon name="plus" />新增影片</button>
+    </div>
   </nav>
 </template>

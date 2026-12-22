@@ -134,7 +134,7 @@ func (s *Server) apiImportURL(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	rounds, ok := s.importReviewRounds(w, body)
+	quality, ok := s.importQuality(w, body)
 	if !ok {
 		return
 	}
@@ -213,7 +213,7 @@ func (s *Server) apiImportURL(w http.ResponseWriter, r *http.Request) {
 	}
 	video, job, err := s.store.CreateURLImportJob(ctx, owner, safe, fallback,
 		optionalFolderID(body["folder_id"]), selection, autoProcess, corrections,
-		store.URLImportQuality{Resolution: resolution, ShortEdge: shortEdge, ReviewRounds: rounds})
+		store.URLImportQuality{Resolution: resolution, ShortEdge: shortEdge, ProcessingQuality: quality})
 	if err != nil {
 		s.writeImportStoreFailure(w, err, "無法下載這部影片：")
 		return
@@ -251,11 +251,11 @@ func (s *Server) apiConfirmPlaylistImport(w http.ResponseWriter, r *http.Request
 		s.writeError(w, http.StatusBadRequest, messageSingleResolution)
 		return
 	}
-	rounds, ok := s.importReviewRounds(w, body)
+	quality, ok := s.importQuality(w, body)
 	if !ok {
 		return
 	}
-	options := store.PlaylistImportOptions{Resolution: resolution, ReviewRounds: rounds}
+	options := store.PlaylistImportOptions{Resolution: resolution, ProcessingQuality: quality}
 	if raw, present := body["folder_id"]; present {
 		options.FolderProvided = true
 		if text := textOf(raw); text != "" {
@@ -299,18 +299,23 @@ func (s *Server) apiConfirmPlaylistImport(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusAccepted, payload)
 }
 
-// A playlist preview does not enqueue work. The confirmation owns the
-// setting, so retrying an older confirmation can still return its old jobs.
-func (s *Server) importReviewRounds(w http.ResponseWriter, body map[string]any) (*int, bool) {
-	if _, present := body["review_rounds"]; !present {
-		return nil, true
+// importQuality reads how much AI review an import asks for. A playlist preview
+// does not enqueue work: the confirmation owns these settings, so retrying an
+// older confirmation can still return its old jobs.
+func (s *Server) importQuality(w http.ResponseWriter, body map[string]any) (quality store.ProcessingQuality, ok bool) {
+	var err error
+	if _, present := body["review_rounds"]; present {
+		var rounds int
+		rounds, err = bodyReviewRounds(body)
+		quality.ReviewRounds = &rounds
 	}
-	rounds, err := bodyReviewRounds(body)
+	if err == nil {
+		quality.CorrectionPasses, err = bodyCorrectionPasses(body)
+	}
 	if err != nil {
 		s.writeError(w, http.StatusBadRequest, err.Error())
-		return nil, false
 	}
-	return &rounds, true
+	return quality, err == nil
 }
 
 func (s *Server) importResolution(w http.ResponseWriter, body map[string]any) (downloader.DownloadResolution, bool) {

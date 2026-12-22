@@ -18,6 +18,24 @@ export function formatTime(milliseconds: number | null | undefined): string {
   return [hours, minutes, seconds].map((part) => String(part).padStart(2, "0")).join(":");
 }
 
+/** 0:05、12:03、1:02:09：不滿一小時就不顯示小時。 */
+export function clockLabel(milliseconds: number): string {
+  const total = Math.max(0, Math.floor((Number(milliseconds) || 0) / 1000));
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const seconds = String(total % 60).padStart(2, "0");
+  return hours > 0 ? `${hours}:${String(minutes).padStart(2, "0")}:${seconds}` : `${minutes}:${seconds}`;
+}
+
+/** clockLabel 的反向：「1:35」「1:02:09」，全形冒號也收；看不懂時為 null。 */
+export function parseClock(text: string): number | null {
+  const match = /^(?:(\d{1,3}):)?(\d{1,3}):(\d{2})$/.exec(text.normalize("NFKC").trim());
+  if (!match) return null;
+  const [hours, minutes, seconds] = [match[1] ?? "0", match[2], match[3]].map(Number);
+  if (seconds > 59 || (match[1] !== undefined && minutes > 59)) return null;
+  return ((hours * 60 + minutes) * 60 + seconds) * 1000;
+}
+
 /** Elapsed run time as MM:SS; minutes keep counting past 59 (legacy formatElapsed). */
 export function formatElapsed(milliseconds: number | null | undefined): string {
   const total = Math.max(0, Math.floor(Number(milliseconds || 0) / 1000));

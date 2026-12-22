@@ -53,6 +53,12 @@ type Presigner interface {
 	PresignedGetURL(key string, ttl time.Duration) (string, error)
 }
 
+// Locator is implemented by backends whose objects are plain files on this
+// machine, so a tool can seek inside one without copying it first.
+type Locator interface {
+	LocalPath(key string) (string, error)
+}
+
 // OriginReporter is implemented by Presigner backends that can name the
 // origin presigned URLs point at, so player pages can preconnect to it.
 type OriginReporter interface {
@@ -107,6 +113,10 @@ func (s *LocalStorage) Namespace() string {
 	}
 	return "local:" + root
 }
+
+// LocalPath names the stored file itself, for tools that only need to read part
+// of it. Callers must not write to it.
+func (s *LocalStorage) LocalPath(key string) (string, error) { return s.resolve(key) }
 
 func (s *LocalStorage) resolve(key string) (string, error) {
 	candidate := filepath.Join(s.Root, filepath.FromSlash(key))

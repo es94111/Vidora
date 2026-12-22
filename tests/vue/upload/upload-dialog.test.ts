@@ -302,7 +302,95 @@ describe("features/upload/UploadDialog — legacy dialog copy and gates (F06)", 
 
     expect(queries).toHaveLength(1);
     expect(queries[0].get("auto_process")).toBe("1");
+    expect(queries[0].get("correction_passes")).toBe("7");
     expect(JSON.parse(queries[0].get("language_selection") ?? "null")).toEqual({ mode: "fixed", ids: ["ja"] });
+  });
+});
+
+describe("features/upload/UploadDialog — 處理設定", () => {
+  function enableAi(correctionPasses: number | null = null): void {
+    const session = useSessionStore();
+    session.capabilities = { ...session.capabilities!, aiAvailable: true, transcriptionAvailable: true, correctionPasses };
+  }
+  const passes = (wrapper: VueWrapper): HTMLSelectElement =>
+    wrapper.get<HTMLSelectElement>("#fileUploadForm [data-testid=correction-passes]").element;
+
+  it("校正輪數跟著網站設定，即使設定比對話框晚讀到；選過就不再跟著變", async () => {
+    enableAi();
+    const { wrapper } = mountDialog();
+    await flushPromises();
+    expect(passes(wrapper).value).toBe("7");
+
+    enableAi(3);
+    await flushPromises();
+    expect(passes(wrapper).value).toBe("3");
+
+    await wrapper.get("#fileUploadForm [data-testid=correction-passes]").setValue("0");
+    enableAi(5);
+    await flushPromises();
+    expect(passes(wrapper).value).toBe("0");
+  });
+
+  it("網站設定的輪數不在四個選項裡時也選得到", async () => {
+    enableAi(2);
+    const { wrapper } = mountDialog();
+    await flushPromises();
+    expect(passes(wrapper).value).toBe("2");
+    expect(passes(wrapper).selectedOptions[0].textContent).toBe("2 輪（網站預設）");
+  });
+
+  it("沒有 AI 服務時不顯示用不到的設定，並說明只會儲存影片", async () => {
+    const { wrapper } = mountDialog();
+    await flushPromises();
+    expect(wrapper.find(".processing-settings").exists()).toBe(false);
+    expect(wrapper.get(".upload-limit-note").text()).toContain("上傳後只會儲存影片");
+  });
+
+  it("切換分頁時沿用同一份語言選擇，畫面上只有一個語言欄位", async () => {
+    enableAi();
+    const { wrapper } = mountDialog();
+    await flushPromises();
+    await wrapper.get("#importLanguageMode").setValue("fixed");
+    await wrapper.get("#transcriptionLanguageSelect").setValue("zh");
+    await wrapper.get("#urlImportTab").trigger("click");
+
+    expect(wrapper.findAll("#importLanguageMode")).toHaveLength(1);
+    expect(wrapper.get("#urlImportPanel").find("#importLanguageMode").exists()).toBe(true);
+    expect(wrapper.get<HTMLSelectElement>("#transcriptionLanguageSelect").element.value).toBe("zh");
+  });
+});
+
+describe("features/upload/UploadDialog — 拖曳檔案", () => {
+  /** jsdom 沒有 DataTransfer，用同樣形狀的物件代替。 */
+  function drag(target: Element, type: "dragover" | "drop", files: File[]): Event {
+    const event = new Event(type, { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "dataTransfer", { value: { types: files.length ? ["Files"] : ["text/plain"], files } });
+    target.dispatchEvent(event);
+    return event;
+  }
+
+  it("在影片網址分頁放下檔案，會切到上傳檔案並選好", async () => {
+    const { wrapper } = mountDialog();
+    await flushPromises();
+    await wrapper.get("#urlImportTab").trigger("click");
+    const dialog = wrapper.get(".add-video").element;
+
+    expect(drag(dialog, "dragover", [fileOf(8)]).defaultPrevented).toBe(true);
+    await flushPromises();
+    expect(wrapper.get("#chooseUploadFileButton").text()).toContain("放開就會選擇這個檔案");
+
+    expect(drag(dialog, "drop", [fileOf(8, "課程.mp4")]).defaultPrevented).toBe(true);
+    await flushPromises();
+    expect(wrapper.get("#fileUploadTab").attributes("aria-selected")).toBe("true");
+    expect(wrapper.get("#selectedFileName").text()).toContain("課程.mp4");
+  });
+
+  it("拖曳文字（例如把網址拖進欄位）不攔截", async () => {
+    const { wrapper } = mountDialog();
+    await flushPromises();
+    const field = wrapper.get("#videoUrlInput").element;
+    expect(drag(field, "dragover", []).defaultPrevented).toBe(false);
+    expect(drag(field, "drop", []).defaultPrevented).toBe(false);
   });
 });
 

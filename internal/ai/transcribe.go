@@ -12,6 +12,7 @@ import (
 	"net/textproto"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -139,13 +140,16 @@ func openAITranscribe(ctx context.Context, client Doer, provider Provider, baseU
 		{"response_format", "verbose_json"},
 		{"timestamp_granularities[]", "segment"},
 	}
+	if textOnlyModel(provider.Model) {
+		fields = [][2]string{{"model", provider.Model}, {"response_format", "json"}}
+	}
 	// NormalizeClip already consumes per-word timestamps. Keep other
 	// compatible gateways on their existing segment-only request.
 	if provider.Model == DefaultTranscriptionModel && baseURL == DefaultBaseURL {
 		fields = append(fields, [2]string{"timestamp_granularities[]", "word"})
 	}
 	if language != "" {
-		fields = append(fields, [2]string{"language", language})
+		fields = append(fields, languageField(provider.Model, language))
 		// Whisper treats this field as a writing sample. Avoid adding it
 		// to auto-detection or to unrelated compatible endpoints.
 		if provider.Model == DefaultTranscriptionModel {
@@ -187,6 +191,26 @@ func openAITranscribe(ctx context.Context, client Doer, provider Provider, baseU
 		return nil, err
 	}
 	return decodeTranscriptionReply(response.Body, "轉錄服務回應無法解析")
+}
+
+// textOnlyModel reports OpenAI's transcription models after whisper-1. They
+// answer with text and refuse a request for timing.
+func textOnlyModel(model string) bool {
+	name := strings.ToLower(path.Base(strings.TrimSpace(model)))
+	return strings.HasPrefix(name, "gpt-") && strings.Contains(name, "transcribe") && !strings.Contains(name, "diarize")
+}
+
+// languageField names the spoken language the way a model expects it:
+// gpt-transcribe takes a list and knows the regional forms of Chinese.
+func languageField(model, language string) [2]string {
+	if !strings.HasPrefix(strings.ToLower(path.Base(strings.TrimSpace(model))), OpenAITextTranscriptionModel) {
+		return [2]string{"language", language}
+	}
+	code, _, _ := strings.Cut(strings.ReplaceAll(strings.ToLower(language), "_", "-"), "-")
+	if IsChineseLanguage(language) {
+		code = "zh-tw"
+	}
+	return [2]string{"languages[]", code}
 }
 
 // geminiTranscribe sends the clip inline to the native Gemini API. A speech

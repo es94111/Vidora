@@ -104,38 +104,54 @@ func (s *Server) requireUploadVideo(w http.ResponseWriter, r *http.Request, vide
 }
 
 type processingOptions struct {
-	query        url.Values
-	reviewRounds int
+	query            url.Values
+	reviewRounds     int
+	correctionPasses *int // nil follows the deployment default
 }
 
 // Validate before accepting an upload or generating reading assets. URL.Query
 // silently drops malformed pairs, which could hide duplicate paid options.
 func (s *Server) readProcessingOptions(w http.ResponseWriter, r *http.Request) (processingOptions, bool) {
 	query, err := url.ParseQuery(r.URL.RawQuery)
-	if err != nil {
+	options := processingOptions{query: query, reviewRounds: store.DefaultReviewRounds}
+	for _, option := range []struct {
+		name    string
+		most    int
+		refusal error
+		use     func(int)
+	}{
+		{"review_rounds", ai.MaxReviewRounds, errReviewRounds, func(n int) { options.reviewRounds = n }},
+		{"correction_passes", ai.MaxCorrectionPasses, errCorrectionPasses, func(n int) { options.correctionPasses = &n }},
+	} {
+		values, present := query[option.name]
 		// Keep the legacy tolerance for unrelated malformed fields. Check
 		// whether ParseQuery dropped any occurrence of the paid option.
-		seen := 0
-		for pair := range strings.SplitSeq(r.URL.RawQuery, "&") {
-			key, _, _ := strings.Cut(pair, "=")
-			if name, e := url.QueryUnescape(key); e == nil && name == "review_rounds" {
-				seen++
+		ok := err == nil || countQueryKey(r.URL.RawQuery, option.name) == len(values)
+		if ok && present {
+			var chosen int
+			if chosen, ok = parseDigit(values[0], option.most); ok {
+				option.use(chosen)
 			}
+			ok = ok && len(values) == 1
 		}
-		if seen != len(query["review_rounds"]) {
-			s.writeError(w, http.StatusBadRequest, errReviewRounds.Error())
+		if !ok {
+			s.writeError(w, http.StatusBadRequest, option.refusal.Error())
 			return processingOptions{}, false
 		}
 	}
-	rounds := store.DefaultReviewRounds
-	if values, present := query["review_rounds"]; present {
-		rounds, err = parseReviewRounds(query.Get("review_rounds"))
-		if len(values) != 1 || err != nil {
-			s.writeError(w, http.StatusBadRequest, errReviewRounds.Error())
-			return processingOptions{}, false
+	return options, true
+}
+
+// countQueryKey counts a key in a raw query, malformed pairs included.
+func countQueryKey(raw, name string) int {
+	seen := 0
+	for pair := range strings.SplitSeq(raw, "&") {
+		key, _, _ := strings.Cut(pair, "=")
+		if decoded, err := url.QueryUnescape(key); err == nil && decoded == name {
+			seen++
 		}
 	}
-	return processingOptions{query: query, reviewRounds: rounds}, true
+	return seen
 }
 
 // apiUploadMedia is PUT /api/videos/{id}/media: one-shot replacement of the
@@ -454,6 +470,7 @@ func (s *Server) finalizeUpload(r *http.Request, videoID, owner, temporary, file
 	ctx := r.Context()
 	query := options.query
 	params := map[string]any{"review_rounds": options.reviewRounds}
+	store.PinCorrectionPasses(params, options.correctionPasses)
 	autoProcess := firstQueryValue(query, "auto_process") == "1" || firstQueryValue(query, "auto_process") == "true"
 	if autoProcess && !s.autoProcessReady(ctx) {
 		autoProcess = false
@@ -515,7 +532,7 @@ func (s *Server) finalizeUpload(r *http.Request, videoID, owner, temporary, file
 		if snapErr != nil {
 			return nil, nil, snapErr
 		}
-		created, createErr := s.store.CreateProcessingJob(ctx, store.JobOptions{
+		created, createErr := s.store.CreateJob(ctx, store.JobOptions{
 			VideoID: videoID, Language: summary, AutoProcess: true, Owner: &owner,
 			Kind: "pipeline", Params: params, Corrections: snapshot,
 		})

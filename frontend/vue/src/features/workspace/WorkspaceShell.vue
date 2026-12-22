@@ -26,16 +26,22 @@ import { DEFAULT_REVIEW_ROUNDS } from "../../core/review";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type PropType } from "vue";
 import BaseDialog from "../../components/BaseDialog.vue";
 import BaseLoading from "../../components/BaseLoading.vue";
+import UiIcon from "../../components/UiIcon.vue";
 import { loadDialogOnDemand } from "../../components/loadDialogOnDemand";
 import { loadOnDemand, mountOnFirstUse } from "../../components/loadOnDemand";
 import { runLibraryAction, useLibraryNotifier } from "../library/notify";
 import { collapseSpaces, videoTitleText } from "../library/labels";
+import LibraryHome from "../library/LibraryHome.vue";
 import AddVideoEntry from "../upload-placeholder/AddVideoEntry.vue";
 import UploadProgress from "../upload/UploadProgress.vue";
 import { createAudioExportClient } from "../audio/audioExport";
 import StudyNotesShelf from "../notes/StudyNotesShelf.vue";
+import { isStackedLayout, type StudyTab } from "../study/dock";
+import StudyDock from "../study/StudyDock.vue";
 import AccountSecurityPanel from "../account/components/AccountSecurityPanel.vue";
+import CorrectionPasses from "../jobs/CorrectionPasses.vue";
 import ReviewRounds from "../jobs/ReviewRounds.vue";
+import { useCorrectionPasses } from "../jobs/quality";
 import { videoDownloadPath } from "../jobs/download";
 import { REPROCESS_COPY, runVideoProcessing } from "../captions/reprocess";
 import {
@@ -44,6 +50,7 @@ import {
 } from "../../stores/library";
 import { useCaptionsStore } from "../../stores/captions";
 import { useJobsStore } from "../../stores/jobs";
+import { useProofreadingStore } from "../../stores/proofreading";
 import { useSessionStore } from "../../stores/session";
 import { useUploadStore } from "../../stores/upload";
 import { useToast } from "../../composables/useToast";
@@ -59,17 +66,23 @@ import "../reading/readingPanels";
 // W10 Ask AI registration (askPanels.ts — same self-registering pattern).
 import "../ask/askPanels";
 import { WORKSPACE_LOGOUT_DRAFT_WARNING, useWorkspaceConfirm } from "./confirmation";
+import IconSprite from "./IconSprite.vue";
 import {
   ASSISTANT_WIDTH_MAX,
   ASSISTANT_WIDTH_MIN,
   clampAssistantWidth,
   clampSidebarWidth,
   readAssistantWidth,
+  readDockCollapsed,
+  readDockTab,
   readSidebarCollapsed,
   readSidebarWidth,
+  SIDEBAR_RAIL_WIDTH,
   SIDEBAR_WIDTH_MAX,
   SIDEBAR_WIDTH_MIN,
   writeAssistantWidth,
+  writeDockCollapsed,
+  writeDockTab,
   writeSidebarCollapsed,
   writeSidebarWidth,
 } from "./layoutPreferences";
@@ -108,6 +121,7 @@ const store = useLibraryStore();
 const session = useSessionStore();
 const captions = useCaptionsStore();
 const jobs = useJobsStore();
+const proofreading = useProofreadingStore();
 const upload = useUploadStore();
 const toast = useToast();
 const confirmAction = useWorkspaceConfirm();
@@ -221,6 +235,32 @@ function toggleAskPanel(): void {
   openPanelById("ask");
 }
 
+/* ── 學習面板：分頁、收合與排列方式 ──────────────────────────────────── */
+
+const workspaceStorage = windowStorage("local");
+const chosenStudyTab = ref<StudyTab>(readDockTab(workspaceStorage));
+const dockCollapsed = ref(readDockCollapsed(workspaceStorage));
+
+function selectStudyTab(tab: StudyTab): void {
+  chosenStudyTab.value = tab;
+  writeDockTab(workspaceStorage, tab);
+  // 焦點已經在剛按下的分頁上，不必還給開啟 Ask AI 的按鈕。
+  askPanelOpener.value = null;
+  askPanelOpen.value = false;
+}
+
+const dockShown = computed(() => stacked.value || askPanelOpen.value || !dockCollapsed.value);
+
+function toggleDock(): void {
+  const hide = dockShown.value;
+  if (hide && askPanelOpen.value) {
+    askPanelOpener.value = null;
+    askPanelOpen.value = false;
+  }
+  dockCollapsed.value = hide;
+  writeDockCollapsed(workspaceStorage, hide);
+}
+
 function onAskPanelKeydown(event: KeyboardEvent): void {
   if (!mobileViewport.value || !askPanelOpen.value) return;
   if (event.key === "Escape") {
@@ -315,15 +355,16 @@ const activeJobBadgeText = computed(() =>
 
 /**
  * The badge's single polling owner: `GET /api/jobs?active=1` every 10s
- * (app.ts:6831-6833 `setVisibleInterval(refreshJobBadge, 10000)`). Hidden tabs
- * skip the fetch and flush once on return (app.ts:3096-3110); unmount stops
- * the loop for good (J03). The job-center panel keeps its own 3s list poller —
- * the badge never drives or disturbs the panel.
+ * (app.ts:6831-6833 `setVisibleInterval(refreshJobBadge, 10000)`), or every 4s
+ * while something is running so its progress on the home page keeps moving and
+ * the result shows up soon after it is ready. Hidden tabs skip the fetch and
+ * flush once on return (app.ts:3096-3110); unmount stops the loop for good
+ * (J03). The job-center panel keeps its own 3s list poller.
  */
 const jobsBadgePoller = usePoller(async () => {
   if (document.hidden) return;
   await jobs.refreshActive();
-}, { intervalMs: 10_000, immediate: true });
+}, { intervalMs: () => (jobs.activeCount > 0 ? 4_000 : 10_000), immediate: true });
 
 function onBadgeVisibilityChange(): void {
   if (!document.hidden) void jobs.refreshActive();
@@ -361,9 +402,8 @@ const addVideoTab = ref<"url" | "file">("url");
 /** Legacy `state.uploadTargetId` (app.ts:2711) — the media-replace target. */
 const addVideoTargetId = ref("");
 
-function openAddVideo(): void {
-  // Every legacy entry opens the shared dialog on the URL tab.
-  addVideoTab.value = "url";
+function openAddVideo(tab: "url" | "file" = "url"): void {
+  addVideoTab.value = tab;
   addVideoTargetId.value = "";
   addVideoOpen.value = true;
 }
@@ -459,6 +499,7 @@ function onMoreMenuKeydown(event: KeyboardEvent): void {
 
 function onDocumentClick(event: MouseEvent): void {
   const target = event.target;
+  if (!(target instanceof Element && target.closest(".account-menu"))) closeAccountMenu();
   if (target instanceof Element && target.closest(".workspace-more-wrap")) return;
   closeMoreMenu();
 }
@@ -477,7 +518,11 @@ onBeforeUnmount(() => {
 const currentVideo = computed(() => store.currentVideo);
 const startingAudio = ref(false);
 const audioReviewRounds = ref(DEFAULT_REVIEW_ROUNDS);
-watch(() => currentVideo.value?.id, () => { audioReviewRounds.value = DEFAULT_REVIEW_ROUNDS; });
+const { passes: audioCorrectionPasses, resetPasses: resetAudioPasses } = useCorrectionPasses();
+watch(() => currentVideo.value?.id, () => {
+  audioReviewRounds.value = DEFAULT_REVIEW_ROUNDS;
+  resetAudioPasses();
+});
 const audioNeedsProcessing = computed(() =>
   Boolean(currentVideo.value?.playerMedia?.playback?.background && currentVideo.value.segmentCount === 0
     && !jobs.activeJobs.some((job) => job.videoId === currentVideo.value?.id)));
@@ -496,7 +541,9 @@ async function startAudioProcessing(): Promise<void> {
       confirm: () => false, // A revision appeared. The subtitle editor can confirm a rerun.
       isCurrent: () => currentVideo.value?.id === video.id && currentVideo.value.mediaKey === video.mediaKey,
       notify: (message, isError) => toast.show(isError ? "error" : "success", message),
-      start: async (selection) => { await captions.startVideoProcessing(selection, audioReviewRounds.value); },
+      start: async (selection) => {
+        await captions.startVideoProcessing(selection, audioReviewRounds.value, audioCorrectionPasses.value);
+      },
     });
     if (queued) await jobs.refreshActive();
   } finally {
@@ -616,19 +663,32 @@ function focusLibrarySearch(): void {
   void nextTick(() => document.getElementById("librarySearch")?.focus({ preventScroll: true }));
 }
 
+const notesShelf = ref<InstanceType<typeof StudyNotesShelf> | null>(null);
+
+/** 在目前的播放位置加筆記；上下排時筆記是學習面板的一頁，要先切過去。 */
+async function addNote(): Promise<void> {
+  if (stacked.value) {
+    selectStudyTab("notes");
+    await nextTick();
+  }
+  await notesShelf.value?.addNote();
+}
+
 function onWorkspaceShortcutKeydown(event: KeyboardEvent): void {
   const isHelp = event.key === "?";
   const isLibrarySearch = event.key === "/";
-  if ((!isHelp && !isLibrarySearch) || event.isComposing || event.defaultPrevented
+  const isNote = event.key.toLowerCase() === "n" && currentVideo.value !== null;
+  if ((!isHelp && !isLibrarySearch && !isNote) || event.isComposing || event.defaultPrevented
     || event.metaKey || event.ctrlKey || event.altKey
     || document.fullscreenElement
     || (mobileViewport.value && askPanelOpen.value)
-    || (mobileViewport.value && mobileLibraryOpen.value && isHelp)
+    || (mobileViewport.value && mobileLibraryOpen.value && !isLibrarySearch)
     || document.querySelector(".vidora-dialog-backdrop")) return;
   const target = event.target instanceof HTMLElement ? event.target : null;
   if (target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return;
   event.preventDefault();
   if (isLibrarySearch) focusLibrarySearch();
+  else if (isNote) void addNote();
   else openShortcutsDialog();
 }
 
@@ -671,12 +731,20 @@ function deleteVideo(): void {
 
 /* ── sidebar chrome and resize controller ─────────────────────────────── */
 
-const workspaceStorage = windowStorage("local");
-const sidebarWidth = ref(readSidebarWidth(workspaceStorage, 320));
+const sidebarWidth = ref(readSidebarWidth(workspaceStorage, 280));
 const assistantWidth = ref(readAssistantWidth(workspaceStorage, 400));
 const sidebarCollapsed = ref(readSidebarCollapsed(workspaceStorage));
 const mobileLibraryOpen = ref(false);
 const mobileViewport = ref(isMobileWorkspace());
+const viewport = ref({ width: window.innerWidth, height: window.innerHeight });
+/** 畫面不夠寬時，學習面板排到播放器下方。 */
+const stacked = computed(() => {
+  const library = mobileViewport.value ? 0 : sidebarCollapsed.value ? SIDEBAR_RAIL_WIDTH : sidebarWidth.value;
+  return isStackedLayout(viewport.value.width - library, viewport.value.height);
+});
+/** 並排時筆記在播放器下方，不佔分頁。 */
+const studyTab = computed<StudyTab>(() =>
+  chosenStudyTab.value === "notes" && !stacked.value ? "transcript" : chosenStudyTab.value);
 watch([mobileViewport, askPanelOpen], ([isMobile, isOpen]) => {
   if (!isMobile || !isOpen) return;
   void nextTick(() => {
@@ -821,6 +889,7 @@ function onShellKeydown(event: KeyboardEvent): void {
 
 function onViewportResize(): void {
   mobileViewport.value = isMobileWorkspace();
+  viewport.value = { width: window.innerWidth, height: window.innerHeight };
   if (!mobileViewport.value) mobileLibraryOpen.value = false;
 }
 
@@ -850,10 +919,69 @@ onBeforeUnmount(() => {
   window.removeEventListener("resize", onViewportResize);
 });
 
+/* ── 首頁與處理工作 ─────────────────────────────────────────────────── */
+
+const atHome = computed(() =>
+  currentVideo.value === null && !store.archived && !store.browsedFolderId && !store.libraryFilterActive);
+
+function goHome(): void {
+  closeMobileLibrary();
+  void runLibraryAction(() => store.goHome());
+}
+
+/** 手機的影片庫是蓋在畫面上的抽屜：先收起來，關掉面板後焦點才回得去。 */
+async function openJobs(): Promise<void> {
+  if (mobileViewport.value && mobileLibraryOpen.value) {
+    closeMobileLibrary(true);
+    await nextTick();
+    await nextTick();
+  }
+  openPanelById("jobs");
+}
+
+/** 首頁的「確認」：開影片、切到逐字稿，報告讀到後直接進入逐一確認。 */
+async function startReview(videoId: string): Promise<void> {
+  await runLibraryAction(() => store.openVideo(videoId));
+  if (currentVideo.value?.id !== videoId) return;
+  selectStudyTab("transcript");
+  dockCollapsed.value = false;
+  writeDockCollapsed(workspaceStorage, false);
+  proofreading.requestReview(videoId);
+}
+
+/* ── 帳號選單 ───────────────────────────────────────────────────────── */
+
+const accountMenu = ref<HTMLDetailsElement | null>(null);
+
+function closeAccountMenu(restoreFocus = false): void {
+  const menu = accountMenu.value;
+  if (!menu?.open) return;
+  menu.open = false;
+  if (restoreFocus) menu.querySelector("summary")?.focus();
+}
+
+function onAccountMenuKeydown(event: KeyboardEvent): void {
+  if (event.key !== "Escape" || !accountMenu.value?.open) return;
+  event.preventDefault();
+  event.stopPropagation();
+  closeAccountMenu(true);
+}
+
+function openReadingVoiceSettings(): void {
+  closeAccountMenu(true);
+  readingVoiceSettingsOpen.value = true;
+}
+
+function openAccountAppearance(): void {
+  closeAccountMenu(true);
+  appearanceOpen.value = true;
+}
+
 /* ── session block (app.ts:796-804 renderSession) ─────────────────────── */
 
 const sessionName = computed(() => session.info?.displayName ?? "");
 const sessionEmail = computed(() => session.info?.email ?? "");
+const sessionInitial = computed(() => Array.from((sessionName.value || sessionEmail.value).trim())[0]?.toLocaleUpperCase() ?? "");
 const sessionVisible = computed(() => session.info?.authEnabled === true);
 const adminVisible = computed(() => session.isAuthenticated && session.info?.adminRole === true);
 const libraryLoaded = mountOnFirstUse(() => store.status === "ready" || store.status === "error");
@@ -904,31 +1032,7 @@ async function logout(): Promise<void> {
     :style="sidebarStyle"
     data-testid="workspace-shell"
   >
-    <svg class="icon-sprite" aria-hidden="true" focusable="false">
-      <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
-      <symbol id="i-panel-left" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></symbol>
-      <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
-      <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></symbol>
-      <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.3-4.6L4 8.5"/><path d="M4 4v4.5h4.5"/><path d="M4 13a8 8 0 0 0 14.3 4.6l1.7-2.1"/><path d="M20 20v-4.5h-4.5"/></symbol>
-      <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
-      <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 5.500v13a.8.8 0 0 0 1.200.7l10.500-6.500a.8.8 0 0 0 0-1.400L8.200 4.800A.8.8 0 0 0 7 5.500z"/></symbol>
-      <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16V4M7.500 8.500 12 4l4.500 4.500"/><path d="M5 15v3.500A1.500 1.500 0 0 0 6.500 20h11a1.500 1.500 0 0 0 1.500-1.500V15"/></symbol>
-      <symbol id="i-share" viewBox="0 0 24 24"><path d="M12 15V3"/><path d="m7.5 7.5 4.5-4.5 4.5 4.5"/><path d="M5 12v6.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V12"/></symbol>
-      <symbol id="i-activity" viewBox="0 0 24 24"><path d="M3 12h4l2.5-6.5 4 13L16 12h5"/></symbol>
-      <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 5 6v5.500c0 4.200 2.800 7.600 7 9 4.200-1.400 7-4.800 7-9V6z"/><path d="m9 12 2 2 4-4"/></symbol>
-      <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
-      <symbol id="i-log-out" viewBox="0 0 24 24"><path d="M10 4H6.500A1.500 1.500 0 0 0 5 5.500v13A1.500 1.500 0 0 0 6.500 20H10"/><path d="M15 8l4 4-4 4M19 12H9"/></symbol>
-      <symbol id="i-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
-      <symbol id="i-book-open" viewBox="0 0 24 24"><path d="M12 7v13"/><path d="M3 5.5A1.5 1.5 0 0 1 4.5 4H9a3 3 0 0 1 3 3v13a3 3 0 0 0-3-3H4.5A1.5 1.5 0 0 1 3 15.5z"/><path d="M21 5.5A1.5 1.5 0 0 0 19.5 4H15a3 3 0 0 0-3 3v13a3 3 0 0 1 3-3h4.5a1.5 1.5 0 0 0 1.5-1.5z"/></symbol>
-      <symbol id="i-languages" viewBox="0 0 24 24"><path d="M4 6h9M8.5 4v2"/><path d="M6 6c.4 3.2 2.600 5.700 6 7.500"/><path d="M11.500 6c-.6 3.400-3 6.200-7 8"/><path d="m13 20 4-9 4 9M14.500 17h5"/></symbol>
-      <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></symbol>
-      <symbol id="i-sparkles" viewBox="0 0 24 24"><path d="M10 4.5 11.8 9.2 16.5 11l-4.7 1.8L10 17.5l-1.8-4.7L3.5 11l4.7-1.8z"/><path d="M18 3.5v4M16 5.5h4"/><path d="M18 16.5v4M16 18.5h4"/></symbol>
-      <symbol id="i-camera" viewBox="0 0 24 24"><path d="M4.500 8H7l1.500-2h7L17 8h2.500A1.500 1.500 0 0 1 21 9.500v8A1.500 1.500 0 0 1 19.500 19h-15A1.500 1.500 0 0 1 3 17.500v-8A1.500 1.500 0 0 1 4.500 8z"/><circle cx="12" cy="13" r="3.200"/></symbol>
-      <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.500 2.600 3.800 5.600 3.800 9s-1.300 6.400-3.800 9c-2.500-2.600-3.800-5.600-3.800-9S9.500 5.600 12 3z"/></symbol>
-      <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
-      <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
-      <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></symbol>
-    </svg>
+    <IconSprite />
 
     <button
       v-if="mobileLibraryOpen"
@@ -967,8 +1071,22 @@ async function logout(): Promise<void> {
           <svg class="icon icon-mobile" aria-hidden="true" focusable="false"><use href="#i-x"/></svg>
         </button>
       </div>
-      <AddVideoEntry id="newVideoButton" label="新增學習影片" variant="new-video" icon="plus" @activate="openAddVideo" />
+      <AddVideoEntry id="newVideoButton" label="新增影片" variant="new-video" icon="plus" @activate="openAddVideo()" />
       <UploadProgress />
+      <nav class="sidebar-nav" aria-label="主要頁面">
+        <button
+          id="homeNavButton"
+          class="sidebar-nav-item"
+          type="button"
+          title="首頁"
+          :aria-current="atHome ? 'page' : undefined"
+          @click="goHome"
+        ><UiIcon name="home" /><span class="sidebar-nav-label">首頁</span></button>
+        <button id="jobsNavButton" class="sidebar-nav-item" type="button" title="處理工作" @click="openJobs">
+          <UiIcon name="activity" /><span class="sidebar-nav-label">處理工作</span>
+          <span v-if="activeJobCount" class="sidebar-nav-count">{{ activeJobCount }}<span class="sr-only"> 個進行中</span></span>
+        </button>
+      </nav>
 
       <component
         :is="resolveWorkspacePanelComponent(panel)"
@@ -976,29 +1094,40 @@ async function logout(): Promise<void> {
         :key="panel.id"
         :data-panel-id="panel.id"
         @manage-folder="openFolderDialog"
-        @add-video="openAddVideo"
+        @add-video="openAddVideo()"
       />
 
-      <div class="sidebar-bottom">
+      <div class="sidebar-bottom" :hidden="!adminVisible && !sessionVisible">
         <a id="adminNavLink" class="admin-link" href="/admin" :hidden="!adminVisible">
-          <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-shield"/></svg><span>管理員後台</span>
+          <UiIcon name="shield" /><span>管理員後台</span>
         </a>
-        <div id="globalSession" class="global-session" :hidden="!sessionVisible" :title="sessionEmail ? `已登入：${sessionEmail}` : ''">
-          <span class="session-identity">
-            <span id="sessionName" class="session-name" :hidden="!sessionName">{{ sessionName }}</span>
-            <span id="sessionEmail" class="session-email">{{ sessionEmail }}</span>
-          </span>
-          <nav class="session-actions" aria-label="帳號選項">
-            <button v-if="session.isAuthenticated" id="readingVoiceSettingsButton" class="session-action" type="button" @click="readingVoiceSettingsOpen = true">設定</button>
-            <AccountSecurityPanel :after-logout="props.afterLogout" :has-workspace-draft="store.guardActive" />
-            <AskPromptReviewEntry v-if="sessionVisible && libraryLoaded" />
-            <a class="session-action" href="/history" title="查看觀看紀錄">
-              <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-clock"/></svg><span>觀看紀錄</span>
-            </a>
-            <button id="logoutButton" class="session-action session-action-logout" type="button" title="登出帳號" @click="logout">
-              <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-log-out"/></svg><span>登出</span>
-            </button>
-          </nav>
+        <div id="globalSession" class="global-session" :hidden="!sessionVisible">
+          <details ref="accountMenu" class="account-menu" @keydown="onAccountMenuKeydown">
+            <summary :title="sessionEmail ? `已登入：${sessionEmail}` : '帳號'">
+              <span class="account-avatar" aria-hidden="true">{{ sessionInitial }}</span>
+              <span class="session-identity">
+                <span id="sessionName" class="session-name" :hidden="!sessionName">{{ sessionName }}</span>
+                <span id="sessionEmail" class="session-email">{{ sessionEmail }}</span>
+              </span>
+              <UiIcon name="chevron-down" />
+            </summary>
+            <nav class="session-actions" aria-label="帳號選項">
+              <a class="session-action" href="/history" title="查看觀看紀錄">
+                <UiIcon name="clock" /><span>觀看紀錄</span>
+              </a>
+              <button v-if="session.isAuthenticated" id="readingVoiceSettingsButton" class="session-action" type="button" @click="openReadingVoiceSettings">
+                <UiIcon name="volume" /><span>朗讀語音設定</span>
+              </button>
+              <button id="accountAppearanceButton" class="session-action" type="button" @click="openAccountAppearance">
+                <UiIcon name="sun" /><span>外觀設定</span>
+              </button>
+              <AccountSecurityPanel :after-logout="props.afterLogout" :has-workspace-draft="store.guardActive" />
+              <AskPromptReviewEntry v-if="sessionVisible && libraryLoaded" />
+              <button id="logoutButton" class="session-action session-action-logout" type="button" title="登出帳號" @click="logout">
+                <UiIcon name="log-out" /><span>登出</span>
+              </button>
+            </nav>
+          </details>
         </div>
       </div>
       <div
@@ -1021,6 +1150,7 @@ async function logout(): Promise<void> {
       <header
         v-if="mobileViewport"
         class="workspace-mobile-header"
+        :class="{ 'has-video': currentVideo }"
         :inert="mobileLibraryOpen || askPanelOpen ? true : undefined"
       >
         <button
@@ -1032,11 +1162,9 @@ async function logout(): Promise<void> {
           :aria-expanded="mobileLibraryOpen ? 'true' : 'false'"
           @click="toggleSidebar"
         >
-          <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-menu"/></svg>
+          <UiIcon name="menu" />
         </button>
-        <span class="workspace-mobile-title" :title="currentVideo ? titleShown : '選擇影片'">
-          {{ currentVideo ? titleShown : "選擇影片" }}
-        </span>
+        <span class="workspace-mobile-title" :title="currentVideo ? titleShown : undefined">{{ currentVideo ? titleShown : "影片庫" }}</span>
         <button
           v-if="mobileViewport && currentVideo"
           id="mobileFavoriteButton"
@@ -1047,71 +1175,68 @@ async function logout(): Promise<void> {
           :aria-busy="updatingVideo ? 'true' : undefined"
           :disabled="updatingVideo"
           @click="toggleFavorite"
-        >{{ favorite ? '★' : '☆' }}</button>
-        <button id="mobileAddVideoButton" class="workspace-mobile-add" type="button" @click="openAddVideo">
-          <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-plus"/></svg>
+        ><UiIcon name="star" /></button>
+        <button id="mobileAddVideoButton" class="workspace-mobile-add" type="button" @click="openAddVideo()">
+          <UiIcon name="plus" />
           <span>新增</span>
         </button>
       </header>
       <BaseLoading v-if="store.pendingVideoId" class="workspace-action-status" :label="openingLabel" />
-      <div id="emptyState" class="empty-state" :hidden="currentVideo !== null" :inert="mobileViewport && askPanelOpen ? true : undefined">
-        <h1>今天，想學點什麼？<br><em>從你選擇的影片開始。</em></h1>
-        <p class="empty-copy">從影片庫選擇一部影片，或加入新的學習素材。<br class="desktop-only">不會自動開啟影片，學習步調由你決定。</p>
-        <div class="empty-actions-row">
-          <AddVideoEntry label="新增學習影片" variant="primary" icon="arrow-right" @activate="openAddVideo" />
-          <AddVideoEntry label="或貼上影片網址匯入" variant="text" @activate="openAddVideo" />
-          <div v-if="currentVideo === null" class="workspace-more-wrap workspace-empty-more-wrap" @keydown="onMoreMenuKeydown">
-            <button
-              id="workspaceEmptyMoreButton"
-              class="tool-button workspace-more-button workspace-empty-more-button"
-              type="button"
-              aria-controls="workspaceEmptyMoreMenu"
-              :aria-expanded="moreMenuOpen ? 'true' : 'false'"
-              @click.stop="toggleMoreMenu($event)"
-            >更多工具</button>
-            <div id="workspaceEmptyMoreMenu" class="workspace-more-panel workspace-empty-more-panel" :hidden="!moreMenuOpen" @click.stop>
-              <section class="workspace-more-group" aria-label="學習與處理">
-                <h2>學習與處理</h2>
-                <div class="workspace-more-items">
-                  <button
-                    v-for="panel in emptyToolPanels"
-                    :id="toolMenuButtonId(panel.id)"
-                    :key="panel.id"
-                    class="tool-button"
-                    type="button"
-                    :data-panel-id="panel.id"
-                    :title="panel.title"
-                    @click="openPanelById(panel.id, true)"
-                  >
-                    <svg class="icon" aria-hidden="true" focusable="false"><use :href="`#${panel.icon}`"/></svg>
-                    <span>{{ panel.label }}</span>
-                    <span
-                      v-if="panel.id === 'jobs'"
-                      id="activeJobBadge"
-                      class="job-center-badge"
-                      data-testid="active-job-badge"
-                      :hidden="activeJobCount === 0"
-                    >{{ activeJobBadgeText }}</span>
-                  </button>
-                </div>
-              </section>
-              <section class="workspace-more-group" aria-label="顯示與支援">
-                <h2>顯示與支援</h2>
-                <div class="workspace-more-items">
-                  <button id="workspaceAppearanceButton" class="tool-button" type="button" @click="openAppearanceDialog">外觀設定</button>
-                  <button id="workspaceShortcutsButton" class="tool-button" type="button" @click="openShortcutsDialog">鍵盤快捷鍵</button>
-                  <button id="reportProblemButton" class="tool-button" type="button" @click="openReportProblem">回報問題</button>
-                </div>
-              </section>
+      <div id="emptyState" class="home-area" :hidden="currentVideo !== null" :inert="mobileViewport && askPanelOpen ? true : undefined">
+        <LibraryHome @add-video="openAddVideo" @open-jobs="openPanelById('jobs')" @start-review="startReview">
+          <template #tools>
+            <div v-if="currentVideo === null" class="workspace-more-wrap workspace-empty-more-wrap" @keydown="onMoreMenuKeydown">
+              <button
+                id="workspaceEmptyMoreButton"
+                class="tool-button workspace-more-button workspace-empty-more-button"
+                type="button"
+                aria-controls="workspaceEmptyMoreMenu"
+                :aria-expanded="moreMenuOpen ? 'true' : 'false'"
+                @click.stop="toggleMoreMenu($event)"
+              >更多工具</button>
+              <div id="workspaceEmptyMoreMenu" class="workspace-more-panel workspace-empty-more-panel" :hidden="!moreMenuOpen" @click.stop>
+                <section class="workspace-more-group" aria-label="學習與處理">
+                  <h2>學習與處理</h2>
+                  <div class="workspace-more-items">
+                    <button
+                      v-for="panel in emptyToolPanels"
+                      :id="toolMenuButtonId(panel.id)"
+                      :key="panel.id"
+                      class="tool-button"
+                      type="button"
+                      :data-panel-id="panel.id"
+                      :title="panel.title"
+                      @click="openPanelById(panel.id, true)"
+                    >
+                      <svg class="icon" aria-hidden="true" focusable="false"><use :href="`#${panel.icon}`"/></svg>
+                      <span>{{ panel.label }}</span>
+                      <span
+                        v-if="panel.id === 'jobs'"
+                        id="activeJobBadge"
+                        class="job-center-badge"
+                        data-testid="active-job-badge"
+                        :hidden="activeJobCount === 0"
+                      >{{ activeJobBadgeText }}</span>
+                    </button>
+                  </div>
+                </section>
+                <section class="workspace-more-group" aria-label="顯示與支援">
+                  <h2>顯示與支援</h2>
+                  <div class="workspace-more-items">
+                    <button id="workspaceAppearanceButton" class="tool-button" type="button" @click="openAppearanceDialog"><UiIcon name="sun" /><span>外觀設定</span></button>
+                    <button id="workspaceShortcutsButton" class="tool-button" type="button" @click="openShortcutsDialog"><UiIcon name="keyboard" /><span>鍵盤快捷鍵</span></button>
+                    <button id="reportProblemButton" class="tool-button" type="button" @click="openReportProblem"><UiIcon name="flag" /><span>回報問題</span></button>
+                  </div>
+                </section>
+              </div>
             </div>
-          </div>
-        </div>
+          </template>
+        </LibraryHome>
       </div>
 
       <section
         id="studyView"
         class="study-view"
-        :class="{ 'assistant-collapsed': !askPanelOpen }"
         :hidden="currentVideo === null"
         :inert="store.pendingVideoId ? true : undefined"
       >
@@ -1129,7 +1254,7 @@ async function logout(): Promise<void> {
                 :title="favoriteLabel"
                 :disabled="updatingVideo"
                 @click="toggleFavorite"
-              >{{ favorite ? '★' : '☆' }}</button>
+              ><UiIcon name="star" /></button>
             </div>
             <p id="videoOriginalTitle" class="video-original-title" :hidden="!titleDiffers">{{ titleDiffers ? `原文：${titleOriginal}` : '' }}</p>
             <span id="breadcrumbTitle" class="sr-only">{{ breadcrumbText }}</span>
@@ -1152,18 +1277,18 @@ async function logout(): Promise<void> {
               id="readingButton"
               class="tool-button workspace-reading-button"
               type="button"
+              title="放大閱讀摘要與逐字稿，也可以朗讀與匯出"
               @click="openPanelById('reading')"
-            ><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-book-open"/></svg><span class="tool-label">閱讀摘要與逐字稿</span></button>
+            ><UiIcon name="book-open" /><span class="tool-label">閱讀模式</span></button>
             <button
-              id="askAiToggleButton"
-              class="tool-button tool-primary"
+              v-if="currentVideo"
+              id="shareVideoButton"
+              class="tool-button workspace-share-button"
               type="button"
-              title="開啟 Ask AI"
-              :aria-expanded="askPanelOpen ? 'true' : 'false'"
-              @click="toggleAskPanel"
-            >
-              <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-sparkles"/></svg><span class="tool-label">Ask AI</span>
-            </button>
+              title="建立或管理分享連結"
+              :disabled="store.mutating"
+              @click="openShareManager"
+            ><UiIcon name="share" /><span class="tool-label">分享</span></button>
             <div v-if="currentVideo" class="workspace-more-wrap" @keydown="onMoreMenuKeydown">
               <button
                 id="moreMenuButton"
@@ -1172,21 +1297,21 @@ async function logout(): Promise<void> {
                 aria-controls="workspaceMoreMenu"
                 :aria-expanded="moreMenuOpen ? 'true' : 'false'"
                 @click.stop="toggleMoreMenu($event)"
-              ><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-more"/></svg><span class="tool-label">更多</span></button>
+              ><UiIcon name="more" /><span class="tool-label">更多</span></button>
               <div id="workspaceMoreMenu" class="workspace-more-panel" :hidden="!moreMenuOpen" @click.stop>
                 <section class="workspace-more-group" aria-label="影片管理">
                   <h2>影片管理</h2>
                   <div class="workspace-more-items">
-                    <button id="renameVideoButton" class="tool-button" type="button" @click="openRenameDialog">重新命名</button>
-                    <button id="editVideoTagsButton" class="tool-button" type="button" @click="openTagsDialog">編輯標籤</button>
-                    <button id="shareCurrentVideoButton" class="tool-button" type="button" @click="openShareManager">分享影片</button>
+                    <button id="renameVideoButton" class="tool-button" type="button" @click="openRenameDialog"><UiIcon name="pencil" /><span>重新命名</span></button>
+                    <button id="editVideoTagsButton" class="tool-button" type="button" @click="openTagsDialog"><UiIcon name="tag" /><span>編輯標籤</span></button>
+                    <button id="shareCurrentVideoButton" class="tool-button" type="button" @click="openShareManager"><UiIcon name="share" /><span>分享影片</span></button>
                     <a
                       v-if="safeSourceHref"
                       class="tool-button"
                       :href="safeSourceHref"
                       target="_blank"
                       rel="noopener noreferrer"
-                    >開啟原始網址</a>
+                    ><UiIcon name="link" /><span>開啟原始網址</span></a>
                     <button
                       id="refetchVideoButton"
                       class="tool-button"
@@ -1194,16 +1319,16 @@ async function logout(): Promise<void> {
                       :disabled="!currentVideo.sourceUrl"
                       :title="currentVideo.sourceUrl ? '重新下載原始網址影片' : '只有網址匯入的影片可以重新取得'"
                       @click="refetchVideo"
-                    >重新取得影片</button>
+                    ><UiIcon name="refresh" /><span>重新取得影片</span></button>
                     <button
                       id="manageCurrentFolderButton"
                       class="tool-button"
                       type="button"
                       :disabled="!currentFolder"
                       @click="openCurrentFolderDialog"
-                    >管理目前資料夾</button>
+                    ><UiIcon name="folder" /><span>管理目前資料夾</span></button>
                     <label class="move-video-action" :hidden="store.archived || store.activeFolders.length === 0">
-                      <span>移至資料夾</span>
+                      <UiIcon name="arrow-right" /><span>移至資料夾</span>
                       <select
                         id="moveVideoFolderSelect"
                         aria-label="將影片移至資料夾"
@@ -1257,9 +1382,9 @@ async function logout(): Promise<void> {
                       aria-controls="exportMenu"
                       :aria-expanded="exportMenuOpen ? 'true' : 'false'"
                       @click="exportMenuOpen = !exportMenuOpen"
-                    >字幕與資料包</button>
-                    <button id="audioExportButton" class="tool-button" type="button" @click="openAudioExportDialog">音訊匯出（MP3/M4A）</button>
-                    <a id="downloadVideoLink" class="tool-button" :href="videoDownloadHref()" :hidden="!currentVideo?.hasMedia">下載目前影片</a>
+                    ><UiIcon name="file-text" /><span>字幕與資料包</span></button>
+                    <button id="audioExportButton" class="tool-button" type="button" @click="openAudioExportDialog"><UiIcon name="music" /><span>音訊匯出（MP3/M4A）</span></button>
+                    <a id="downloadVideoLink" class="tool-button" :href="videoDownloadHref()" :hidden="!currentVideo?.hasMedia"><UiIcon name="download" /><span>下載目前影片</span></a>
                   </div>
                   <div id="exportMenu" :hidden="!exportMenuOpen">
                     <VideoDownloadOptions v-if="exportMenuOpen" :video-id="currentVideo.id" :default-language="exportLanguageDefault" />
@@ -1268,14 +1393,25 @@ async function logout(): Promise<void> {
                 <section class="workspace-more-group" aria-label="顯示與支援">
                   <h2>顯示與支援</h2>
                   <div class="workspace-more-items">
-                    <button id="workspaceAppearanceButton" class="tool-button" type="button" @click="openAppearanceDialog">外觀設定</button>
-                    <button id="workspaceShortcutsButton" class="tool-button" type="button" @click="openShortcutsDialog">鍵盤快捷鍵</button>
-                    <button id="reportProblemButton" class="tool-button" type="button" @click="openReportProblem">回報問題</button>
+                    <button id="workspaceAppearanceButton" class="tool-button" type="button" @click="openAppearanceDialog"><UiIcon name="sun" /><span>外觀設定</span></button>
+                    <button id="workspaceShortcutsButton" class="tool-button" type="button" @click="openShortcutsDialog"><UiIcon name="keyboard" /><span>鍵盤快捷鍵</span></button>
+                    <button id="reportProblemButton" class="tool-button" type="button" @click="openReportProblem"><UiIcon name="flag" /><span>回報問題</span></button>
                   </div>
                 </section>
-                <button id="deleteVideoButton" class="tool-button menu-danger" type="button" @click="deleteVideo">刪除影片</button>
+                <button id="deleteVideoButton" class="tool-button menu-danger" type="button" @click="deleteVideo"><UiIcon name="trash" /><span>刪除影片</span></button>
               </div>
             </div>
+            <button
+              v-if="!stacked"
+              id="studyDockToggle"
+              class="icon-button study-dock-toggle"
+              type="button"
+              aria-controls="studyDock"
+              :aria-expanded="dockShown ? 'true' : 'false'"
+              :aria-label="dockShown ? '收合學習面板' : '展開學習面板'"
+              :title="dockShown ? '收合學習面板' : '展開學習面板'"
+              @click="toggleDock"
+            ><UiIcon name="panel-right" /></button>
           </nav>
         </header>
 
@@ -1289,7 +1425,7 @@ async function logout(): Promise<void> {
             aria-label="關閉 Ask AI"
             @click="closeAskPanel"
           />
-          <div class="study-grid">
+          <div class="study-grid" :class="{ 'is-stacked': stacked, 'is-dock-hidden': !dockShown }">
             <div class="study-column" :inert="mobileViewport && askPanelOpen ? true : undefined">
               <!-- Fixed stage node (X09/P03): only data swaps; the <video> persists. -->
               <component
@@ -1302,52 +1438,61 @@ async function logout(): Promise<void> {
                 @upload-media="openUploadReplace"
                 @open-caption-style="openPanelById('caption-settings')"
               />
-              <ReviewRounds v-if="audioNeedsProcessing" v-model="audioReviewRounds" subject="翻譯與摘要" :disabled="startingAudio" />
-              <button
-                v-if="audioNeedsProcessing"
-                type="button"
-                class="tool-button"
-                :disabled="startingAudio || session.capabilitiesPending || captions.videoId !== currentVideo?.id"
-                :title="REPROCESS_COPY.readyTitle"
-                @click="startAudioProcessing"
-              >開始處理</button>
-              <StudyNotesShelf class="workspace-notes-shelf" />
+              <div v-if="audioNeedsProcessing" class="processing-settings" role="group" aria-label="處理設定">
+                <CorrectionPasses v-model="audioCorrectionPasses" :disabled="startingAudio" />
+                <ReviewRounds v-model="audioReviewRounds" subject="翻譯與摘要" :disabled="startingAudio" />
+                <button
+                  type="button"
+                  class="small-primary"
+                  :disabled="startingAudio || session.capabilitiesPending || captions.videoId !== currentVideo?.id"
+                  :title="REPROCESS_COPY.readyTitle"
+                  @click="startAudioProcessing"
+                >開始處理</button>
+              </div>
+              <!-- 同一個筆記元件：並排時在播放器下方，上下排時移進學習面板的分頁。 -->
+              <Teleport defer to="#studyPane-notes" :disabled="!stacked">
+                <StudyNotesShelf ref="notesShelf" class="workspace-notes-shelf" />
+              </Teleport>
             </div>
-            <aside
-              v-if="askPanelMounted"
-              id="workspaceAskDock"
-              class="assistant-column workspace-ask-column"
-              :class="{ 'workspace-ask-mobile': mobileViewport }"
-              :role="mobileViewport ? 'dialog' : 'complementary'"
-              :aria-label="mobileViewport ? 'Ask AI' : 'Ask AI 面板'"
-              :aria-modal="mobileViewport ? 'true' : undefined"
-              :aria-hidden="askPanelOpen ? 'false' : 'true'"
-              :inert="!askPanelOpen ? true : undefined"
-              tabindex="-1"
-              @keydown="onAskPanelKeydown"
+            <StudyDock
+              :tab="studyTab"
+              :ask-open="askPanelOpen"
+              :collapsed="!dockShown"
+              :stacked="stacked"
+              :mobile="mobileViewport"
+              :width="assistantWidth"
+              :min-width="ASSISTANT_WIDTH_MIN"
+              :max-width="ASSISTANT_WIDTH_MAX"
+              @select="selectStudyTab"
+              @toggle-ask="toggleAskPanel"
+              @open-panel="openPanelById"
+              @resize-start="onAssistantResizePointerDown"
+              @resize-key="onAssistantResizeKeydown"
             >
-              <div
-                v-if="!mobileViewport"
-                class="assistant-resize-handle"
-                role="separator"
-                aria-orientation="vertical"
-                aria-label="調整 Ask AI 面板寬度"
-                :aria-valuemin="ASSISTANT_WIDTH_MIN"
-                :aria-valuemax="ASSISTANT_WIDTH_MAX"
-                :aria-valuenow="assistantWidth"
-                tabindex="0"
-                data-testid="assistant-resize-handle"
-                @pointerdown="onAssistantResizePointerDown"
-                @keydown="onAssistantResizeKeydown"
-              />
-              <component
-                :is="askPanelComponent"
-                v-if="askPanelComponent"
-                v-show="askPanelOpen"
-                :data-panel-id="askPanel?.id ?? 'ask'"
-                @request-close="closeAskPanel"
-              />
-            </aside>
+              <template #ask>
+                <aside
+                  v-if="askPanelMounted"
+                  id="workspaceAskDock"
+                  class="workspace-ask-column"
+                  :class="{ 'workspace-ask-mobile': mobileViewport, 'is-open': askPanelOpen }"
+                  :role="mobileViewport ? 'dialog' : 'complementary'"
+                  :aria-label="mobileViewport ? 'Ask AI' : 'Ask AI 面板'"
+                  :aria-modal="mobileViewport ? 'true' : undefined"
+                  :aria-hidden="askPanelOpen ? 'false' : 'true'"
+                  :inert="!askPanelOpen ? true : undefined"
+                  tabindex="-1"
+                  @keydown="onAskPanelKeydown"
+                >
+                  <component
+                    :is="askPanelComponent"
+                    v-if="askPanelComponent"
+                    v-show="askPanelOpen"
+                    :data-panel-id="askPanel?.id ?? 'ask'"
+                    @request-close="closeAskPanel"
+                  />
+                </aside>
+              </template>
+            </StudyDock>
           </div>
         </div>
       </section>
@@ -1411,7 +1556,12 @@ async function logout(): Promise<void> {
       @close="closeTranslationPreview"
     />
 
-    <BaseDialog :open="activeTool !== null" :label="activeTool?.title ?? ''" @request-close="closeTool">
+    <BaseDialog
+      :open="activeTool !== null"
+      :label="activeTool?.title ?? ''"
+      :panel-class="activeTool?.wide ? 'vidora-dialog--wide' : undefined"
+      @request-close="closeTool"
+    >
       <component
         :is="toolComponent"
         v-if="toolComponent"

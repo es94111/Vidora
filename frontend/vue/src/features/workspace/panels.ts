@@ -45,6 +45,8 @@ export interface WorkspacePanelDescriptor {
   placement: WorkspacePanelPlacement;
   /** Sidebar/stage/tool ordering; ties break on id. */
   order: number;
+  /** 寬版對話框，給清單、表格或長文用。 */
+  wide?: boolean;
   /** 元件型別 + 載入方式 (計畫 5.4: lazy panels load on first use). */
   source: WorkspacePanelSource;
 }

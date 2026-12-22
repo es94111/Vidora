@@ -1,0 +1,280 @@
+import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
+import { createPinia, setActivePinia, type Pinia } from "pinia";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { WorkspaceProofreadingApi, WorkspaceTransferClient } from "@/api/clients/workspace";
+import type { ProofreadingDecisionInfo, ProofreadingStateInfo } from "@/api/proofreading";
+import ProofreadingReport from "@/features/study/ProofreadingReport.vue";
+import ReviewWizard from "@/features/study/ReviewWizard.vue";
+import TranscriptPane from "@/features/study/TranscriptPane.vue";
+import { useCaptionsStore } from "@/stores/captions";
+import { useLibraryStore } from "@/stores/library";
+import { PROOFREADING_STALE_MESSAGE, useProofreadingStore } from "@/stores/proofreading";
+import { fakeClient, httpFailure } from "../captions/helpers";
+import { item, lesson, nameItem, segmentsWith, stateOf } from "./fixtures";
+
+type Decide = WorkspaceProofreadingApi["decideProofreading"];
+
+let pinia: Pinia;
+let wrapper: VueWrapper | null = null;
+let served: ProofreadingStateInfo;
+const decide = vi.fn<Decide>();
+const saveCorrectionLexicon = vi.fn();
+let lexicon: { source: string; target: string }[] = [];
+
+/** 伺服器的回應：決定過的項目離開清單，文字有改就換成新的字幕與版本。 */
+function answer(remaining: ProofreadingStateInfo["items"], texts: Record<string, string> = {}, remembered = 0): ProofreadingDecisionInfo {
+  const changed = Object.keys(texts).length;
+  const revision = changed ? 8 : 7;
+  served = stateOf(remaining, revision);
+  return {
+    state: served, changed, remembered,
+    subtitles: changed ? {
+      applied: true, segments: segmentsWith(lesson(), texts), translationCues: null, summary: "", revision,
+    } : null,
+  };
+}
+
+beforeEach(() => {
+  pinia = createPinia();
+  setActivePinia(pinia);
+  window.localStorage.clear();
+  decide.mockReset();
+  saveCorrectionLexicon.mockReset();
+  lexicon = [];
+  served = stateOf([item(), nameItem]);
+  const client: WorkspaceTransferClient = {
+    ...fakeClient().client,
+    getVideo: async () => lesson(),
+    getProofreading: async () => served,
+    decideProofreading: decide,
+    getCorrectionLexicon: async () => ({ entries: lexicon, revision: 3, limit: 200, maxFieldLength: 120 }),
+    saveCorrectionLexicon,
+  };
+  useCaptionsStore().setClient(client);
+  useCaptionsStore().attach(lesson());
+  useProofreadingStore().setClient(client);
+});
+
+afterEach(() => {
+  wrapper?.unmount();
+  wrapper = null;
+  document.body.innerHTML = "";
+});
+
+async function openWizard(): Promise<VueWrapper> {
+  await useProofreadingStore().load();
+  wrapper = mount(ReviewWizard, { props: { startId: "" }, attachTo: document.body, global: { plugins: [pinia] } });
+  await flushPromises();
+  return wrapper;
+}
+
+describe("ReviewWizard", () => {
+  it("asks one question at a time and moves on after each answer", async () => {
+    const page = await openWizard();
+    expect(page.get(".rv-count").text()).toBe("第 1 處，共 2 處");
+    expect(page.get(".rv-suggestion").text()).toContain("正規化");
+
+    decide.mockResolvedValueOnce(answer([nameItem], { s0: "今天談正規化" }));
+    await page.get("[data-testid=review-confirm]").trigger("click");
+    await flushPromises();
+    expect(decide).toHaveBeenCalledWith("video", "d1", { action: "accept", everywhere: false, remember: false, baseRevision: 7 });
+    expect(useCaptionsStore().segments[0].sourceText).toBe("今天談正規化");
+    expect(page.get(".rv-notice").text()).toBe("已採用建議");
+    expect(page.get(".rv-count").text()).toBe("第 2 處，共 2 處");
+    expect(page.get(".rv-question").text()).toContain("「李炭」這個名字寫對了嗎？");
+    // 換到下一題時焦點跟著走，鍵盤使用者不會停在消失的按鈕上。
+    expect(document.activeElement).toBe(page.get(".rv-question").element);
+  });
+
+  it("rewrites a name through the whole video and remembers it", async () => {
+    served = stateOf([nameItem]);
+    const page = await openWizard();
+    await page.get("[data-testid=review-edit]").trigger("click");
+    await page.get("[data-draft]").setValue("李坦");
+    decide.mockResolvedValueOnce(answer([], { s1: "請李坦老師說明", s2: "李坦老師會示範" }, 1));
+    await page.get("form").trigger("submit");
+    await flushPromises();
+    expect(decide).toHaveBeenCalledWith("video", "n1", { action: "edit", text: "李坦", everywhere: false, remember: true, baseRevision: 7 });
+    expect(page.get(".rv-notice").text()).toBe("已改寫，共改了 2 句，之後的影片也會用這個寫法");
+    expect(page.text()).toContain("都確認完了");
+  });
+
+  it("refuses an empty rewrite and treats an unchanged one as correct", async () => {
+    const page = await openWizard();
+    await page.get("[data-testid=review-edit]").trigger("click");
+    await page.get("[data-draft]").setValue("  ");
+    await page.get("form").trigger("submit");
+    expect(page.get("[role=alert]").text()).toBe("請輸入正確的文字。");
+    expect(decide).not.toHaveBeenCalled();
+
+    await page.get("[data-draft]").setValue("今天談正則化");
+    decide.mockResolvedValueOnce(answer([nameItem]));
+    await page.get("form").trigger("submit");
+    await flushPromises();
+    expect(decide).toHaveBeenCalledWith("video", "d1", { action: "keep", baseRevision: 7 });
+  });
+
+  it("keeps skipped questions and offers to go through them again", async () => {
+    const page = await openWizard();
+    await page.get("[data-testid=review-skip]").trigger("click");
+    await page.get("[data-testid=review-skip]").trigger("click");
+    expect(page.text()).toContain("還有 2 處沒有確認");
+    await page.findAll("button").find((button) => button.text() === "從頭再看一次")?.trigger("click");
+    expect(page.get(".rv-count").text()).toBe("第 1 處，共 2 處");
+  });
+
+  it("answers to single keys, but not while typing", async () => {
+    const page = await openWizard();
+    const clip = vi.fn();
+    useCaptionsStore().setClipHandler(clip);
+    await page.trigger("keydown", { key: "p" });
+    expect(clip).toHaveBeenCalledWith(0, 4_400);
+
+    await page.trigger("keydown", { key: "e" });
+    await page.get("[data-draft]").trigger("keydown", { key: "k" });
+    expect(decide).not.toHaveBeenCalled();
+    await page.get("[data-draft]").trigger("keydown", { key: "Escape" });
+    expect(page.find("[data-draft]").exists()).toBe(false);
+    expect(page.emitted("close")).toBeUndefined();
+
+    decide.mockResolvedValueOnce(answer([nameItem]));
+    await page.trigger("keydown", { key: "k" });
+    await flushPromises();
+    expect(decide).toHaveBeenCalledWith("video", "d1", { action: "keep", baseRevision: 7 });
+  });
+
+  it("shows the newest text when the subtitles changed elsewhere", async () => {
+    const page = await openWizard();
+    decide.mockRejectedValueOnce(httpFailure(409, "衝突", 9));
+    await page.get("[data-testid=review-keep]").trigger("click");
+    await flushPromises();
+    expect(page.get("[role=alert]").text()).toBe(PROOFREADING_STALE_MESSAGE);
+    expect(page.get(".rv-count").text()).toContain("共 2 處");
+  });
+
+  it("puts an answered question back with undo", async () => {
+    const page = await openWizard();
+    decide.mockResolvedValueOnce(answer([nameItem]));
+    await page.get("[data-testid=review-keep]").trigger("click");
+    await flushPromises();
+    decide.mockResolvedValueOnce(answer([item(), nameItem]));
+    await page.get("[data-testid=review-undo]").trigger("click");
+    await flushPromises();
+    expect(decide).toHaveBeenLastCalledWith("video", "d1", { action: "reopen", baseRevision: 7 });
+    expect(page.get(".rv-count").text()).toBe("第 1 處，共 2 處");
+    expect(page.find("[data-testid=review-undo]").exists()).toBe(false);
+  });
+});
+
+describe("proofreading store", () => {
+  it("forgets a remembered spelling when the rename is undone", async () => {
+    const store = useProofreadingStore();
+    await store.load();
+    lexicon = [{ source: "李炭", target: "李坦" }, { source: "甲", target: "乙" }];
+    decide.mockResolvedValueOnce(answer([item()], { s1: "請李坦老師說明", s2: "李坦老師會示範" }, 1));
+    await store.decide(nameItem, { action: "edit", text: "李坦", remember: true });
+    decide.mockResolvedValueOnce(answer([item(), nameItem], { s1: "請李炭老師說明", s2: "李炭老師會示範" }));
+    decide.mockResolvedValueOnce(answer([item(), nameItem]));
+    await store.undo();
+    expect(decide.mock.calls.slice(1).map((call) => call[2].action)).toEqual(["edit", "reopen"]);
+    expect(decide.mock.calls[1][2].text).toBe("李炭");
+    expect(saveCorrectionLexicon).toHaveBeenCalledWith({ entries: [{ source: "甲", target: "乙" }], revision: 3 });
+  });
+
+  it("drops an answer that arrives after another video was opened", async () => {
+    const store = useProofreadingStore();
+    await store.load();
+    let finish: (value: ProofreadingDecisionInfo) => void = () => undefined;
+    decide.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    const pending = store.decide(item(), { action: "keep" });
+    const late = answer([], { s0: "舊影片的文字" });
+    useCaptionsStore().attach({ ...lesson(["另一部影片"]), id: "other" });
+    served = stateOf([]);
+    await store.load();
+    finish(late);
+    expect(await pending).toBeNull();
+    expect(useCaptionsStore().segments[0].sourceText).toBe("另一部影片");
+    expect(store.videoId).toBe("other");
+  });
+
+  it("keeps an open doubt visible above a repair on the same sentence", async () => {
+    served = stateOf([item({ id: "c1", kind: "change", status: "applied" }), item()]);
+    const store = useProofreadingStore();
+    await store.load();
+    expect(store.marks.get("s0")?.id).toBe("d1");
+  });
+});
+
+describe("ProofreadingReport", () => {
+  it("lists every round and lets one repair be taken back", async () => {
+    const change = item({ id: "c1", kind: "change", status: "applied", text: "今天談正規化" });
+    served = stateOf([change]);
+    await useProofreadingStore().load();
+    wrapper = mount(ProofreadingReport, { props: { focusId: "" }, attachTo: document.body, global: { plugins: [pinia] } });
+    await flushPromises();
+    expect(wrapper.findAll(".rp-rounds tbody tr").map((row) => row.findAll("th, td").map((cell) => cell.text())))
+      .toEqual([["校正前", "60%", "—", "—"], ["第 1 輪", "95%", "20", "3"], ["第 2 輪", "99%", "0", "2"]]);
+
+    decide.mockResolvedValueOnce(answer([{ ...change, status: "reverted" }]));
+    await wrapper.findAll("button").find((button) => button.text() === "改回原文")?.trigger("click");
+    await flushPromises();
+    expect(decide).toHaveBeenCalledWith("video", "c1", { action: "revert", baseRevision: 7 });
+    expect(wrapper.text()).toContain("你改回了原文");
+    expect(wrapper.findAll("button").some((button) => button.text() === "重新採用")).toBe(true);
+  });
+});
+
+describe("TranscriptPane", () => {
+  async function openPane(): Promise<VueWrapper> {
+    await useProofreadingStore().load();
+    wrapper = mount(TranscriptPane, {
+      props: { active: true, stacked: false }, attachTo: document.body, global: { plugins: [pinia], stubs: { teleport: true } },
+    });
+    await flushPromises();
+    return wrapper;
+  }
+
+  it("follows playback, seeks on a click and is a single tab stop", async () => {
+    const page = await openPane();
+    const seek = vi.fn();
+    useCaptionsStore().setSeekHandler(seek);
+    useCaptionsStore().setPlayheadMs(6_000);
+    await flushPromises();
+    expect(page.get("[aria-current=true]").attributes("data-row-id")).toBe("s1");
+    expect(page.findAll(".tx-time").map((button) => button.attributes("tabindex"))).toEqual(["-1", "0", "-1"]);
+    await page.get("[data-row-id=s2]").trigger("click");
+    expect(seek).toHaveBeenCalledWith(10_000);
+  });
+
+  it("stops following when the reader scrolls and returns on request", async () => {
+    const page = await openPane();
+    useCaptionsStore().setPlayheadMs(6_000);
+    await page.get("[data-testid=transcript-scroller]").trigger("wheel");
+    await page.get("[data-testid=return-to-current]").trigger("click");
+    expect(page.find("[data-testid=return-to-current]").exists()).toBe(false);
+  });
+
+  it("goes from a doubtful word to its question and back", async () => {
+    const page = await openPane();
+    await page.get(".proof-mark.is-doubt").trigger("click");
+    expect(page.get(".rv-count").text()).toBe("第 1 處，共 2 處");
+    await page.get(".study-back").trigger("click");
+    await flushPromises();
+    expect(page.find("[data-testid=review-wizard]").exists()).toBe(false);
+  });
+
+  it("starts the questions straight away when asked from the home page", async () => {
+    useProofreadingStore().requestReview("video");
+    const page = await openPane();
+    expect(page.find("[data-testid=review-wizard]").exists()).toBe(true);
+    expect(useProofreadingStore().reviewRequest).toBe("");
+  });
+
+  it("guards an unsaved sentence", async () => {
+    const page = await openPane();
+    await page.get("[data-row-id=s0]").trigger("pointerover");
+    await page.get("[data-row-id=s0] [aria-label=編輯這句]").trigger("click");
+    await page.get("[data-row-id=s0] textarea").setValue("改到一半");
+    expect(useLibraryStore().guardActive()).toBe(true);
+  });
+});

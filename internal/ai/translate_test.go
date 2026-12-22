@@ -66,8 +66,6 @@ func errorDetail(err error) any {
 	switch typed := err.(type) {
 	case *ai.TranslationFormatError:
 		return typed.Detail
-	case *ai.TranscriptCorrectionFormatError:
-		return typed.Detail
 	}
 	return nil
 }

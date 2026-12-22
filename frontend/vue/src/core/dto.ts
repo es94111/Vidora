@@ -62,6 +62,8 @@ export interface AppConfigInfo {
   uploadChunkBytes: number | null;
   version: string | null;
   buildCommit: string | null;
+  /** 部署設定的 AI 校正輪數上限（0–7）；舊伺服器沒有這個欄位。 */
+  correctionPasses?: number | null;
 }
 
 export interface VideoListItem {
@@ -80,6 +82,14 @@ export interface VideoListItem {
   tags: string[];
   currentSubtitleRevision: number | null;
   segmentCount: number;
+  /** AI 校正後還有幾處等擁有者確認；只有影片清單會回傳。 */
+  proofreadingOpen?: number;
+  createdAt?: string | null;
+  /** 最近一次記錄播放位置的時間；沒播過是空值。 */
+  lastPlayedAt?: string | null;
+  mediaKind?: "video" | "audio";
+  /** 代表畫面的網址；音檔或還沒準備好的影片沒有。只有影片清單會回傳。 */
+  posterUrl?: string | null;
 }
 
 export interface VideoListPage {
@@ -198,6 +208,7 @@ export function decodeAppConfigInfo(value: unknown): AppConfigInfo | null {
     uploadChunkBytes: readFiniteNumber(value.upload_chunk_bytes),
     version: readOptionalString(value.version),
     buildCommit: readOptionalString(value.build_commit),
+    correctionPasses: readFiniteNumber(value.correction_passes),
   };
 }
 
@@ -221,6 +232,11 @@ export function decodeVideoListItem(value: unknown): VideoListItem | null {
     tags: readStringList(value.tags),
     currentSubtitleRevision: readFiniteNumber(value.current_subtitle_revision),
     segmentCount: readCount(value.segment_count),
+    proofreadingOpen: readCount(value.proofreading_open),
+    createdAt: readOptionalString(value.created_at),
+    lastPlayedAt: readOptionalString(value.last_played_at),
+    mediaKind: value.media_kind === "audio" ? "audio" : "video",
+    posterUrl: readOptionalString(value.poster_url),
   };
 }
 

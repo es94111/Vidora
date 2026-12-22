@@ -106,16 +106,3 @@ func (e *TranslationFormatError) Error() string { return e.Message }
 // Evidence returns Detail for the job log. The field keeps the name the
 // golden fixtures read, so the accessor needs another one.
 func (e *TranslationFormatError) Evidence() string { return e.Detail }
-
-// TranscriptCorrectionFormatError reports a correction reply that did not
-// cover every cue; Detail carries the evidence.
-type TranscriptCorrectionFormatError struct {
-	Message string
-	Detail  string
-}
-
-func (e *TranscriptCorrectionFormatError) Error() string { return e.Message }
-
-// Evidence returns Detail for the job log. The field keeps the name the
-// golden fixtures read, so the accessor needs another one.
-func (e *TranscriptCorrectionFormatError) Evidence() string { return e.Detail }

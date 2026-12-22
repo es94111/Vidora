@@ -78,9 +78,29 @@ export function jobDetailText(job: JobDetailInfo, now: number = Date.now()): str
   return text;
 }
 
+/** 已結束的工作：失敗原因、花了多久、什麼時候結束；進度已經沒有意義。 */
+export function jobSummaryText(job: JobDetailInfo, finished = ""): string {
+  return [
+    job.error,
+    job.attempt > 1 ? `第 ${job.attempt} 次執行` : "",
+    jobElapsedText(job),
+    finished,
+  ].filter(Boolean).join(" · ");
+}
+
 /** Status cell (app.ts:5408-5409). */
 export function jobStatusText(job: JobDetailInfo): string {
   return `${jobStatusLabel(job.status)} · ${jobKindLabel(job.kind)}`;
+}
+
+/**
+ * 工作結束時的提示。取消是使用者自己按的，不必再說一次，回傳空字串。
+ */
+export function jobFinishedText(job: JobDetailInfo): string {
+  const subject = `${job.videoTitle ? `「${job.videoTitle}」的` : ""}${jobKindLabel(job.kind)}`;
+  if (job.status === "completed") return `${subject}完成了`;
+  if (job.status === "failed") return `${subject}失敗${job.error ? `：${job.error}` : "，請到「處理工作」查看原因"}`;
+  return "";
 }
 
 /** Row title (app.ts:5402-5404). */

@@ -11,7 +11,8 @@ import { getCurrentScope, onScopeDispose, ref, type Ref } from "vue";
 import { isCancelled } from "../api/errors";
 
 export interface PollerOptions {
-  intervalMs: number;
+  /** A function is read again after every tick, so a loop can speed up while there is something to watch. */
+  intervalMs: number | (() => number);
   /** Run the first tick immediately (default true). */
   immediate?: boolean;
   onError?: (error: unknown) => void;
@@ -27,7 +28,8 @@ export function usePoller(
   task: (signal: AbortSignal) => Promise<void>,
   options: PollerOptions,
 ): Poller {
-  const intervalMs = Math.max(0, options.intervalMs);
+  const { intervalMs: interval } = options;
+  const intervalMs = (): number => Math.max(0, typeof interval === "function" ? interval() : interval);
   const immediate = options.immediate ?? true;
   const running = ref(false);
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -71,7 +73,7 @@ export function usePoller(
       }
       return;
     }
-    schedule(intervalMs);
+    schedule(intervalMs());
   }
 
   function start(): void {
@@ -80,7 +82,7 @@ export function usePoller(
     generation += 1;
     running.value = true;
     if (inFlight) deferredRestart = true;
-    else schedule(immediate ? 0 : intervalMs);
+    else schedule(immediate ? 0 : intervalMs());
   }
 
   function stop(): void {

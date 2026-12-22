@@ -407,6 +407,10 @@ func (s *Store) UpdateVideo(ctx context.Context, videoID string, values map[stri
 			updates[key] = number
 		}
 	}
+	if _, present := updates["last_played_ms"]; present {
+		// The position alone cannot say which recording was watched last.
+		updates["last_played_at"] = s.timestamp()
+	}
 	if raw, present := updates["favorite"]; present {
 		flag, ok := asBool(raw)
 		if !ok {
@@ -460,7 +464,7 @@ func (s *Store) UpdateVideo(ctx context.Context, videoID string, values map[stri
 		// Fixed column order keeps the statement stable between runs.
 		columns := []string{"title", "translated_title", "filename", "media_size_bytes",
 			"media_key", "media_type", "duration_ms", "folder_id", "favorite",
-			"last_played_ms", "source_url", "tags_json", "folder_position"}
+			"last_played_ms", "last_played_at", "source_url", "tags_json", "folder_position"}
 		assignments := make([]string, 0, len(updates))
 		args := make([]any, 0, len(updates)+1)
 		for _, column := range columns {

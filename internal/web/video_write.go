@@ -120,6 +120,11 @@ func (s *Server) videoPost(w http.ResponseWriter, r *http.Request, videoID strin
 			s.apiGenerateChapters(w, r, videoID)
 			return
 		}
+	case "proofreading":
+		if len(segments) == 2 {
+			s.apiDecideProofreading(w, r, videoID, segments[1])
+			return
+		}
 	case "jobs":
 		if len(segments) == 1 {
 			s.apiCreateVideoJob(w, r, videoID)
@@ -313,6 +318,7 @@ func (s *Server) apiSubtitleBatch(w http.ResponseWriter, r *http.Request, videoI
 		})
 		return
 	}
+	s.recountProofreading(r.Context(), videoID, owner)
 	segments, cues, ok := s.subtitleState(w, r, videoID, &owner)
 	if !ok {
 		return
@@ -469,6 +475,7 @@ func (s *Server) apiSaveTranscript(w http.ResponseWriter, r *http.Request, video
 		s.writeError(w, http.StatusNotFound, messageVideoNotFound)
 		return
 	}
+	s.recountProofreading(r.Context(), videoID, owner)
 	cueList, err = s.store.ListTranslationCues(r.Context(), videoID, &owner)
 	if err != nil {
 		s.storeFailure(w, err)
@@ -529,6 +536,7 @@ func (s *Server) apiUpdateTranscriptSegment(w http.ResponseWriter, r *http.Reque
 		s.writeError(w, http.StatusNotFound, "找不到字幕片段。")
 		return
 	}
+	s.recountProofreading(r.Context(), videoID, owner)
 	segments, cues, ok := s.subtitleState(w, r, videoID, &owner)
 	if !ok {
 		return

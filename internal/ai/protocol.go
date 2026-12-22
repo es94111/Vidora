@@ -12,6 +12,9 @@ const (
 	DefaultBaseURL            = "https://api.openai.com/v1"
 	DefaultChatModel          = "gpt-4o-mini"
 	DefaultTranscriptionModel = "whisper-1"
+	// OpenAITextTranscriptionModel answers with text only. Subtitles need the
+	// timing whisper-1 reports, so it serves as the proofreader's second ear.
+	OpenAITextTranscriptionModel = "gpt-transcribe"
 
 	ChatKeyHint          = "VIDORA_CHAT_API_KEY 或 OPENAI_API_KEY"
 	TranscriptionKeyHint = "VIDORA_TRANSCRIPTION_API_KEY 或 OPENAI_API_KEY"
@@ -73,6 +76,9 @@ const (
 	MAIBatchPath       = "/speechtotext/transcriptions:transcribe"
 	MAIBatchAPIVersion = "2025-10-15"
 	MAIBatchTimeout    = 300
+
+	// MAIEarlierTranscriptionModel is served by the same Fast Transcription API.
+	MAIEarlierTranscriptionModel = "MAI-Transcribe-1.5"
 )
 
 // Timeouts and retry policy.
@@ -134,12 +140,6 @@ const (
 	TranslationRawLimit   = 8000
 	TranslationIDLimit    = 20
 	TranslationRetryLimit = 2
-
-	CorrectionBatch        = 30
-	CorrectionIDLimit      = 20
-	CorrectionRetryLimit   = 2
-	CorrectionContextChars = 1200
-	CorrectionRawLimit     = 8000
 
 	SearchQueryLimit = 200
 	TranscriptBudget = 60000
@@ -241,6 +241,12 @@ func ResolveProtocol(baseURL, protocol string) string {
 func IsGemini(baseURL string) bool {
 	host := SplitURL(baseURL).Hostname()
 	return host == GeminiHost || strings.HasSuffix(host, "."+GeminiHost)
+}
+
+// IsOpenAI reports whether an address is OpenAI's own API rather than one that
+// merely speaks its format.
+func IsOpenAI(baseURL string) bool {
+	return SplitURL(baseURL).Hostname() == SplitURL(DefaultBaseURL).Hostname()
 }
 
 // IsMeta reports whether an address points at Meta's Model API.
@@ -490,6 +496,28 @@ func TranscriptionModelDefault(baseURL, protocol string) string {
 		return GeminiTranscriptionModel
 	}
 	return DefaultTranscriptionModel
+}
+
+// SecondTranscriptionModel names another model the same service has for speech,
+// or "" when none is known. Two models rarely mishear the same word, which is what
+// proofreading compares them for; the second one needs to report no timing.
+func SecondTranscriptionModel(provider Provider) string {
+	model := strings.ToLower(path.Base(strings.TrimSpace(provider.Model)))
+	switch {
+	case IsGemini(provider.BaseURL):
+		if strings.Contains(model, "transcribe") {
+			return GeminiChatModel
+		}
+		return GeminiTranscriptionModel
+	case IsMAI(provider.BaseURL) && IsMAIBatchModel(model):
+		if model == strings.ToLower(MAIBatchTranscriptionModel) {
+			return MAIEarlierTranscriptionModel
+		}
+		return MAIBatchTranscriptionModel
+	case IsOpenAI(provider.BaseURL) && model != OpenAITextTranscriptionModel:
+		return OpenAITextTranscriptionModel
+	}
+	return ""
 }
 
 // ChatModelDefault is the chat model for an endpoint; Gemini only answers its own

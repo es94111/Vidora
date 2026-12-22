@@ -112,11 +112,12 @@ type Options struct {
 	Jobs *jobs.Service
 	// Store is the owner-scoped data layer behind the application routes.
 	Store *store.Store
-	// Media stores the originals; Playback and Storyboards cache the derived
-	// artifacts. /media/* and the playback routes need them.
+	// Media stores the originals; Playback, Storyboards and Posters cache the
+	// derived artifacts. /media/* and the playback routes need them.
 	Media       media.Storage
 	Playback    *media.PlaybackCache
 	Storyboards *media.StoryboardCache
+	Posters     *media.PosterCache
 	// SignIn exchanges Google codes and issues session cookies.
 	SignIn *auth.SignIn
 	// States keeps one-time OAuth state and Turnstile nonces.
@@ -185,6 +186,7 @@ type Server struct {
 	storage                media.Storage
 	playback               *media.PlaybackCache
 	storyboards            *media.StoryboardCache
+	posters                *media.PosterCache
 	signIn                 *auth.SignIn
 	states                 *auth.StateStore
 	turnstile              *auth.Verifier
@@ -285,6 +287,7 @@ func New(options Options) (*Server, error) {
 		storage:                options.Media,
 		playback:               options.Playback,
 		storyboards:            options.Storyboards,
+		posters:                options.Posters,
 		signIn:                 options.SignIn,
 		states:                 options.States,
 		turnstile:              options.Turnstile,

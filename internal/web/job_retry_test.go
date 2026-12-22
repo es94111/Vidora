@@ -105,7 +105,6 @@ func TestResumableStageErrorClassification(t *testing.T) {
 		{"clip", &speech.TranscriptionClipError{Cause: &ai.PlainError{Message: "502", Status: 502}}, true},
 		{"clip refused", &speech.TranscriptionClipError{Cause: &ai.PlainError{Message: "x", RequestSide: true}}, false},
 		{"translation format", &ai.TranslationFormatError{Message: "x"}, true},
-		{"correction format", &ai.TranscriptCorrectionFormatError{Message: "x"}, true},
 		{"chapter format", &chapters.GenerationError{Err: errors.New("x")}, true},
 		{"chapter conflict", &chapters.Conflict{Message: chapters.ConflictSource}, false},
 		{"configuration", errors.New("尚未設定 AI"), false},
@@ -467,8 +466,8 @@ func TestPipelineChaptersLeaveTheJobRunningForTheSummary(t *testing.T) {
 	}
 }
 
-// A correction batch the model keeps answering unusably keeps its text and
-// the job carries on instead of failing.
+// A model that never answers usably leaves the text alone, and the job carries
+// on instead of failing.
 func TestAICorrectionKeepsTextWhenTheModelCannotAnswer(t *testing.T) {
 	stub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		answer, _ := json.Marshal(map[string]any{
@@ -485,8 +484,8 @@ func TestAICorrectionKeepsTextWhenTheModelCannotAnswer(t *testing.T) {
 	if status := textValue(finished["status"]); status != "completed" {
 		t.Fatalf("status = %q (%v), want completed", status, finished["error"])
 	}
-	if !containsMessage(messages, "保留這批原字幕並繼續") {
-		t.Errorf("job log does not explain the kept batch:\n%s", strings.Join(messages, "\n"))
+	if !containsMessage(messages, "模型回覆無法解析") {
+		t.Errorf("job log does not explain the skipped cues:\n%s", strings.Join(messages, "\n"))
 	}
 	segments, err := f.server.store.ListSegments(context.Background(), f.videoID, nil)
 	if err != nil {

@@ -1,28 +1,18 @@
 <script setup lang="ts">
+/** 翻譯、簡介與摘要寫好之後，AI 要再回頭複查幾次。 */
+import type { Choice } from "../../core/correction";
+import ChoiceField from "./ChoiceField.vue";
+
 defineProps<{ subject: string; disabled?: boolean; selectId?: string }>();
 const rounds = defineModel<number>({ required: true });
+
+const CHOICES: readonly Choice[] = [
+  { value: 2, label: "核對並潤飾", hint: "先核對原文，再把文字修順。AI 用量與處理時間最多。" },
+  { value: 1, label: "只核對", hint: "檢查有沒有譯錯或漏掉的內容。AI 用量居中。" },
+  { value: 0, label: "不複查", hint: "直接使用第一次的結果，AI 用量最少。" },
+];
 </script>
 
 <template>
-  <label class="review-rounds">
-    <span>{{ subject }} AI 複審</span>
-    <select :id="selectId" v-model.number="rounds" :disabled="disabled" data-testid="review-rounds">
-      <option :value="0">標準處理 · 0 輪</option>
-      <option :value="1">加 1 輪 · 核對原文</option>
-      <option :value="2">高品質處理 · 2 輪，核對後潤飾</option>
-    </select>
-    <small>加做複審會增加 AI 用量與處理時間，長片每輪會分多次請求。</small>
-  </label>
+  <ChoiceField v-model="rounds" :label="`${subject}複查`" :choices="CHOICES" :disabled="disabled" :select-id="selectId" test-id="review-rounds" />
 </template>
-
-<style scoped>
-.review-rounds {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--sp-2);
-  margin-block: var(--sp-2);
-  font-size: var(--text-sm);
-}
-.review-rounds small { color: var(--text-2); }
-</style>

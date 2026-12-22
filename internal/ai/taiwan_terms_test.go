@@ -64,24 +64,6 @@ func TestTaiwanHintSelection(t *testing.T) {
 	}
 }
 
-func TestTaiwanCorrectionAndReview(t *testing.T) {
-	for _, review := range []bool{false, true} {
-		req := CorrectionRequest{Language: "未指定，依逐字稿實際語言校正", Terms: []GlossaryTerm{{"Cache", "自訂快取"}}}
-		if review {
-			req.Originals = map[int]string{1: "软件"}
-		}
-		got := correctionPrompt(req, []orderedObject{translationItem(1, "这个软件用 Python 和 Cache 处理数据库")})
-		for _, want := range []string{"若逐字稿語言為中文", "軟體", "資料庫", "Python（保留原文拼法）", "不要翻譯", "自訂快取", "跨段"} {
-			if !strings.Contains(got, want) {
-				t.Errorf("missing %s, review=%v", want, review)
-			}
-		}
-		if strings.Contains(got, "Cache → 快取") {
-			t.Error("built-in overrode user term")
-		}
-	}
-}
-
 func TestTaiwanTranslationRequests(t *testing.T) {
 	for _, mode := range []cueRequestMode{strictCues, backgroundCues, compactCues} {
 		calls := 0
@@ -191,10 +173,6 @@ func TestTaiwanCompactHintsAndCustomRule(t *testing.T) {
 	if got := strings.Count(taiwanHints(terms, ""), "\n["); got != maxTaiwanHints {
 		t.Fatalf("unexpected prompt size %d", got)
 	}
-	got := correctionPrompt(CorrectionRequest{Dictionary: []GlossaryTerm{{"软件", "特定名稱"}}}, []orderedObject{translationItem(1, "我的软件")})
-	if strings.Contains(got, "軟體") || !strings.Contains(got, "软件 → 特定名稱") {
-		t.Fatal("user correction must win")
-	}
 	if got := taiwanHints([]string{"請保留競爭對象", "The server will return the set"}, ""); strings.Contains(got, "物件") || strings.Contains(got, "接發球") || strings.Contains(got, "遺囑") {
 		t.Fatal(got)
 	}
@@ -217,7 +195,6 @@ func TestTaiwanBatchContext(t *testing.T) {
 	for _, prompt := range []string{
 		translatePromptContext(nil, context, []orderedObject{item}),
 		translatePromptContext(nil, "", []orderedObject{append(item, orderedField{"before", context})}),
-		correctionPrompt(CorrectionRequest{PrecedingContext: context}, []orderedObject{item}),
 	} {
 		if !strings.Contains(prompt, "Paper → 紙") || strings.Contains(prompt, "JavaScript（保留原文拼法）") {
 			t.Error("use context to select meanings only")
@@ -225,7 +202,7 @@ func TestTaiwanBatchContext(t *testing.T) {
 	}
 }
 
-func TestSpeechTimingAndEnglishReview(t *testing.T) {
+func TestSpeechTimingFields(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "clip.wav")
 	if err := os.WriteFile(path, []byte("audio"), 0600); err != nil {
 		t.Fatal(err)
@@ -242,14 +219,6 @@ func TestSpeechTimingAndEnglishReview(t *testing.T) {
 		})
 		if _, err := openAITranscribe(context.Background(), mock, Provider{Model: DefaultTranscriptionModel}, base, path, ""); err != nil {
 			t.Fatal(err)
-		}
-	}
-	for _, originals := range []map[int]string{nil, {1: "not five"}} {
-		got := correctionPrompt(CorrectionRequest{Language: "en", Originals: originals}, []orderedObject{translationItem(1, "not five")})
-		for _, want := range []string{"時間切點不代表句尾", "保留否定詞", "不把相鄰 id 的內容搬過來"} {
-			if !strings.Contains(got, want) {
-				t.Error(want)
-			}
 		}
 	}
 }

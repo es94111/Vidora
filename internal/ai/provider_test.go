@@ -237,11 +237,6 @@ func checkProviderConstants(t *testing.T, want any) {
 		"translation_raw_limit":         ai.TranslationRawLimit,
 		"translation_id_limit":          ai.TranslationIDLimit,
 		"translation_retry_limit":       ai.TranslationRetryLimit,
-		"correction_batch":              ai.CorrectionBatch,
-		"correction_id_limit":           ai.CorrectionIDLimit,
-		"correction_retry_limit":        ai.CorrectionRetryLimit,
-		"correction_context_chars":      ai.CorrectionContextChars,
-		"correction_raw_limit":          ai.CorrectionRawLimit,
 		"search_query_limit":            ai.SearchQueryLimit,
 		"transcript_budget":             ai.TranscriptBudget,
 		"chunk_budget":                  ai.ChunkBudget,
@@ -474,6 +469,15 @@ func checkCorrectionPasses(t *testing.T, want any) {
 		got := ai.CorrectionPasses(env, jobDefault)
 		if recorded := mustMap(t, fields["outcome"])["value"]; recorded != anyInt(got) {
 			t.Fatalf("case %d (%v): want %v, got %v", index, fields, recorded, got)
+		}
+	}
+}
+
+// Job parameters come back from the database as json.Number.
+func TestCorrectionPassesReadsStoredParameters(t *testing.T) {
+	for text, want := range map[string]int{"0": 0, "3": 3, "7": 7, "12": 7, "1.0": 1} {
+		if got := ai.CorrectionPasses(nil, json.Number(text)); got != want {
+			t.Errorf("CorrectionPasses(%s) = %d, want %d", text, got, want)
 		}
 	}
 }

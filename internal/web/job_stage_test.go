@@ -2,7 +2,6 @@ package web
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -186,13 +185,7 @@ func TestMediaStageRecoveryResumesSavedTranscription(t *testing.T) {
 	if err != nil || len(raw) != 1 || raw[0]["source_text"] != "Helo world." {
 		t.Fatalf("raw subtitles were not saved: %v (%v)", raw, err)
 	}
-	reply := fmt.Sprintf(`{"corrections":[{"id":%d,"text":"Hello world."}]}`, numberOf(raw[0]["id"]))
-	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"choices": []any{map[string]any{"message": map[string]any{"content": reply}}},
-		})
-	}))
-	t.Cleanup(model.Close)
+	model := (&listener{said: map[string]string{"Helo world.": "Hello world."}}).serve(t)
 	server.environment = map[string]string{
 		"VIDORA_CHAT_API_KEY": "test-key", "VIDORA_CHAT_BASE_URL": model.URL, "VIDORA_AI_CORRECTION_PASSES": "1",
 	}

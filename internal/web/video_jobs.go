@@ -291,6 +291,7 @@ func (s *Server) apiTranscribeVideo(w http.ResponseWriter, r *http.Request, vide
 			return
 		}
 	}
+	s.recountProofreading(ctx, videoID, owner)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"count": len(saved), "segments": saved, "corrections": corrected,
 	})

@@ -586,6 +586,34 @@ paths:
           $ref: "#/components/responses/Error"
         default:
           $ref: "#/components/responses/Error"
+  /media/{videoId}/poster.jpg:
+    get:
+      operationId: getMediaPoster
+      summary: 影片代表畫面
+      description: |
+        影片庫縮圖用的 480×270 JPEG，取自影片開頭約十分之一處，第一次讀取時才產生。
+        產生中回應 202 與 Retry-After，沒有內容。音檔、沒有影片檔或無法讀取的影片回應 404。限擁有人可讀。
+      tags: [uploads]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+        - { name: v, in: query, required: false, schema: { type: integer }, description: 影片檔版本，只用來避免瀏覽器沿用舊圖。 }
+      responses:
+        "200":
+          description: 圖片內容
+          content:
+            image/jpeg: {}
+        "202":
+          description: 產生中，請依 Retry-After 的秒數再讀一次。
+          headers:
+            Retry-After:
+              required: true
+              schema: { type: integer, minimum: 1 }
+        "404": { $ref: "#/components/responses/Error" }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
   /media/{videoId}/playback/{sourceId}.mp4:
     get:
       operationId: streamMediaPlayback
@@ -3923,6 +3951,8 @@ paths:
               properties:
                 kind: { type: [string, "null"], description: 工作類型，忽略前後空白與大小寫。null 時沿用查詢參數。 }
                 review_rounds: { type: integer, enum: [0, 1, 2], default: 2 }
+                correction_passes: { $ref: "#/components/schemas/CorrectionPasses" }
+                passes: { type: integer, minimum: 0, maximum: 7, description: 僅 `ai_correct` 工作使用，意義同 `correction_passes`。未提供時使用伺服器預設。 }
               if:
                 required: [kind]
                 properties:
@@ -3965,6 +3995,7 @@ paths:
               description: 處理選項。翻譯與摘要可選擇額外複審輪數，會增加 AI 用量。
               properties:
                 review_rounds: { type: integer, enum: [0, 1, 2], default: 2 }
+                correction_passes: { $ref: "#/components/schemas/CorrectionPasses" }
       responses:
         "202":
           description: 已排入
@@ -4758,6 +4789,105 @@ paths:
                 properties:
                   revision: { type: object, description: 版本內容。 }
         "404": { $ref: "#/components/responses/Error" }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/videos/{videoId}/proofreading:
+    get:
+      operationId: getProofreading
+      summary: 校正報告
+      description: 讀取最近一次 AI 轉錄校正的逐輪結果、已修正的字句，以及等擁有者確認的地方。項目狀態依目前的字幕計算，在其他地方改過也會反映。
+      tags: [captions]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+      responses:
+        "200":
+          description: 校正報告
+          content:
+            application/json:
+              example:
+                report:
+                  limit: 7
+                  stopped: clean
+                  start_sound: 75
+                  rounds: [{ round: 1, fixed: 1, tidied: 0, refused: 0, listened: 2, studied: 2, doubts: 1, sound: 75 }, { round: 2, fixed: 0, tidied: 0, refused: 0, listened: 0, studied: 0, doubts: 1, sound: 75 }]
+                  heard_ms: 18400
+                  clips: 2
+                  independent: true
+                  updated_at: "2026-12-22T10:00:00Z"
+                open: 1
+                revision: 2
+                items:
+                  - { id: "9f2c0d5e7a11b3c4", kind: doubt, status: open, segment_ids: [3], start_ms: 3500, end_ms: 4500, text: "打開卓比特筆記本。", quote: "卓比特", reason: "像是軟體名稱", heard: "打開朱彼特筆記本", before: "打開卓比特筆記本。", suggestion: "打開 Jupyter 筆記本。", parts: [{ text: "打開 " }, { text: "Jupyter", was: "卓比特", changed: true }, { text: " 筆記本。" }], edits: [], elsewhere: 1 }
+              schema: { $ref: "#/components/schemas/ProofreadingState" }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/videos/{videoId}/proofreading/{itemId}:
+    post:
+      operationId: decideProofreading
+      summary: 處理校正項目
+      description: |
+        處理一個校正項目，並在有改字時寫入字幕（視同手動編輯，AI 之後不會再改這一段）。
+
+        - `accept`：採用建議，或重新套用改回去的修正。適用 doubt、change。
+        - `revert`：把修正改回原文。適用 change。
+        - `keep`：目前的文字正確，不用改。適用 doubt、name。
+        - `edit`：改成 `text` 的內容。人名填正確寫法，全片一起更新；其他項目填整段文字。
+        - `reopen`：取消確認，恢復成等待確認。適用 doubt、name。
+      tags: [captions]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+        - { name: itemId, in: path, required: true, schema: { type: string }, description: 校正項目 ID。 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            example: { action: accept, everywhere: true, remember: true, base_revision: 2 }
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action: { type: string, enum: [accept, revert, keep, edit, reopen] }
+                text: { type: string, description: 搭配 edit 使用。 }
+                everywhere: { type: boolean, default: false, description: 其他段落裡同樣的寫法也一起改。 }
+                remember: { type: boolean, default: false, description: 把這次的用字修正加入帳號的校正詞庫，之後轉錄自動套用。詞庫已滿時略過。 }
+                base_revision: { type: integer, description: 讀取報告時的字幕修訂編號。提供時，字幕已在別處修改就回應 409。 }
+      responses:
+        "200":
+          description: 處理後的報告。有改字時一併提供最新字幕。
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [report, open, revision, items, changed, remembered]
+                properties:
+                  report:
+                    oneOf:
+                      - $ref: "#/components/schemas/ProofreadingReport"
+                      - type: "null"
+                  open: { type: integer, minimum: 0, description: 等待確認的項目數。 }
+                  revision: { type: integer, description: 目前字幕修訂編號。 }
+                  items: { type: array, items: { $ref: "#/components/schemas/ProofreadingItem" }, description: 處理後的項目。 }
+                  changed: { type: integer, description: 改動的段落數。 }
+                  remembered: { type: integer, description: 加入校正詞庫的詞數。 }
+                  segments: { type: array, items: { type: object }, description: 儲存後段落。 }
+                  translation_cues: { type: [array, "null"], items: { type: object }, description: 儲存後譯文。 }
+                  caption_timeline: { $ref: "#/components/schemas/CaptionTimeline" }
+        "409":
+          description: 背景工作進行中，或字幕修訂衝突。僅修訂衝突時提供目前修訂編號。
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error: { type: string }
+                  current_revision: { type: integer }
         "4XX":
           $ref: "#/components/responses/Error"
         default:
@@ -5780,6 +5910,7 @@ paths:
                   push_available: { type: boolean, description: 伺服器是否已設定 iPhone 推播（APNs）。 }
                   url_import_resolution_available: { type: boolean, description: 伺服器是否支援指定網址匯入的下載解析度。 }
                   url_import_resolution_preview_available: { type: boolean, description: 伺服器是否支援查詢單支影片的來源解析度。 }
+                  correction_passes: { type: integer, minimum: 0, maximum: 7, description: 伺服器預設的 AI 轉錄校正輪數上限。建立工作時未指定就採用這個值。 }
         "4XX":
           $ref: "#/components/responses/Error"
         default:
@@ -6229,6 +6360,7 @@ paths:
         - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
         - { name: auto_process, in: query, schema: { type: string }, description: 傳入 1 或 true，AI 就緒時排入自動處理。 }
         - { name: review_rounds, in: query, schema: { type: integer, enum: [0, 1, 2], default: 2 }, description: 自動處理時翻譯與摘要的額外複審輪數。選填，無論是否自動處理，傳空值、重複傳入或值不合法都回應 400。 }
+        - { name: correction_passes, in: query, schema: { $ref: "#/components/schemas/CorrectionPasses" }, description: 自動處理時 AI 轉錄校正最多幾輪。選填，無論是否自動處理，傳空值、重複傳入或值不合法都回應 400。 }
       requestBody:
         required: true
         content:
@@ -6375,6 +6507,7 @@ paths:
         - { name: auto_process, in: query, schema: { type: string }, description: 傳入 1 或 true，AI 就緒時排入自動處理。 }
         - { name: language_selection, in: query, schema: { type: string }, description: 以 JSON 字串傳送語音語言選擇。 }
         - { name: review_rounds, in: query, schema: { type: integer, enum: [0, 1, 2], default: 2 }, description: 自動處理時翻譯與摘要的額外複審輪數。選填，無論是否自動處理，傳空值、重複傳入或值不合法都回應 400。 }
+        - { name: correction_passes, in: query, schema: { $ref: "#/components/schemas/CorrectionPasses" }, description: 自動處理時 AI 轉錄校正最多幾輪。選填，無論是否自動處理，傳空值、重複傳入或值不合法都回應 400。 }
       requestBody:
         required: false
         content:
@@ -6423,6 +6556,7 @@ paths:
                 required: [download_resolution, download_short_edge]
               properties:
                 review_rounds: { type: integer, enum: [0, 1, 2], default: 2, description: 自動處理的翻譯與摘要複審輪數。播放清單預覽會驗證所附輪數，但不執行 AI 也不保留設定。以確認匯入時指定的輪數為準。 }
+                correction_passes: { $ref: "#/components/schemas/CorrectionPasses" }
                 download_resolution:
                   $ref: "#/components/schemas/ImportDownloadResolution"
                 download_short_edge:
@@ -6501,6 +6635,7 @@ paths:
               description: 選取項目與選項。
               properties:
                 review_rounds: { type: integer, enum: [0, 1, 2], description: 首次確認預設兩輪。重送已確認的選取與設定若未指定輪數則沿用原有工作，明確指定不同輪數回應 409。 }
+                correction_passes: { $ref: "#/components/schemas/CorrectionPasses" }
                 download_resolution:
                   $ref: "#/components/schemas/ImportDownloadResolution"
       responses:
@@ -11136,6 +11271,89 @@ components:
           oneOf:
             - $ref: "#/components/schemas/PlaybackMediaStatus"
             - type: "null"
+        last_played_at: { type: string, description: 最近一次記錄播放位置的時間（UTC，ISO 8601）。尚未播放或更換影片檔後為空字串。 }
+        proofreading_open: { type: integer, minimum: 0, description: AI 轉錄校正後還有幾處等擁有者確認。僅影片清單提供。 }
+        poster_url: { type: string, description: 代表畫面的網址。音檔、沒有影片檔或還不知道片長時為空字串。僅影片清單提供。 }
+    CorrectionPasses:
+      type: integer
+      minimum: 0
+      maximum: 7
+      description: AI 轉錄校正最多幾輪。每一輪都要有改善才會繼續，沒有可改的地方就提早停止。1 只通讀一次、不重聽錄音，0 不校正。未提供時使用伺服器預設，值不合法回應 400。
+    ProofreadingPart:
+      type: object
+      required: [text]
+      properties:
+        text: { type: string, description: 這一段文字。 }
+        was: { type: string, description: 被取代的原文。 }
+        changed: { type: boolean, description: 是否為修改處。未提供時為 false。 }
+    ProofreadingItem:
+      type: object
+      required: [id, kind, status, segment_ids, start_ms, end_ms, text, quote, reason, heard, before, suggestion, parts, edits, elsewhere]
+      properties:
+        id: { type: string, description: 校正項目 ID。 }
+        kind: { type: string, enum: [change, doubt, name], description: change 是已修正的字句，doubt 是 AI 無法確定的字句，name 是只聽得到讀音、需要確認寫法的人名。 }
+        status: { type: string, enum: [open, applied, reverted, kept, edited], description: open 等待確認，applied 修正已寫入字幕，reverted 已改回原文，kept 已確認目前的文字正確，edited 已由人改成其他文字。 }
+        segment_ids: { type: array, items: { type: integer }, description: 相關字幕段落。人名會列出所有出現的段落。 }
+        start_ms: { type: integer, description: 段落開始時間。 }
+        end_ms: { type: integer, description: 段落結束時間。 }
+        text: { type: string, description: 段落目前的文字。 }
+        quote: { type: string, description: 有疑問的字詞或人名。 }
+        reason: { type: string, description: 判斷依據。 }
+        heard: { type: string, description: 重聽錄音時另一次辨識的結果。 }
+        before: { type: string, description: 修正前的文字。疑點則是校正結束時的文字。 }
+        suggestion: { type: string, description: 建議改成的整段文字。沒有建議或已處理時為空字串。 }
+        parts: { type: array, items: { $ref: "#/components/schemas/ProofreadingPart" }, description: 標出修改處的整段文字。 }
+        edits:
+          type: array
+          description: 這一段的每一處修正。
+          items:
+            type: object
+            required: [round, from, to, reason, heard]
+            properties:
+              round: { type: integer, description: 第幾輪修正。 }
+              from: { type: string }
+              to: { type: string }
+              reason: { type: string }
+              heard: { type: boolean, description: 重聽錄音的結果是否支持這個修正。 }
+        elsewhere: { type: integer, description: 其他段落中，同樣寫法的段落數。 }
+    ProofreadingReport:
+      type: object
+      required: [limit, stopped, start_sound, rounds, heard_ms, clips, independent, updated_at]
+      properties:
+        limit: { type: integer, minimum: 1, maximum: 7, description: 這次校正最多幾輪。 }
+        stopped: { type: string, enum: [clean, limit], description: clean 表示最後一輪已找不到可改的地方而提早停止，limit 表示做滿輪數。 }
+        start_sound: { type: number, description: 校正前沒有問題的段落比例（百分比，依後續各輪的結果回推）。 }
+        rounds:
+          type: array
+          description: 每一輪的結果。
+          items:
+            type: object
+            required: [round, fixed, tidied, refused, listened, studied, doubts, sound]
+            properties:
+              round: { type: integer }
+              fixed: { type: integer, description: 修正的用字處數。 }
+              tidied: { type: integer, description: 只調整標點或字體的段落數。 }
+              refused: { type: integer, description: 審核後沒有採用的修改。 }
+              listened: { type: integer, description: 重聽的錄音片段數。 }
+              studied: { type: integer, description: 重聽後再判斷一次的段落數。 }
+              doubts: { type: integer, description: 這一輪結束時仍存疑的處數。 }
+              sound: { type: number, description: 這一輪結束時沒有問題的段落比例（百分比）。 }
+        heard_ms: { type: integer, description: 重聽的錄音總長度。 }
+        clips: { type: integer, description: 重聽的錄音片段總數。 }
+        independent: { type: boolean, description: 重聽時是否使用另一個辨識模型交叉比對。 }
+        updated_at: { type: string, description: 校正完成時間。 }
+    ProofreadingState:
+      type: object
+      required: [report, open, revision, items]
+      properties:
+        report:
+          description: 還沒有校正過，或校正後換了新的逐字稿時為 null。
+          oneOf:
+            - $ref: "#/components/schemas/ProofreadingReport"
+            - type: "null"
+        open: { type: integer, minimum: 0, description: 等待確認的項目數。 }
+        revision: { type: integer, description: 目前字幕修訂編號。 }
+        items: { type: array, items: { $ref: "#/components/schemas/ProofreadingItem" }, description: 依人名、疑點、已修正排列，同類依時間排列。 }
     CaptionTimeline:
       type: object
       readOnly: true

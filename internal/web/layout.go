@@ -1109,6 +1109,7 @@ func (s *Server) apiSubtitleLayoutRestore(w http.ResponseWriter, r *http.Request
 		s.layoutConflictResponse(w, result, messageLayoutRestoreStale)
 		return
 	}
+	s.recountProofreading(r.Context(), videoID, owner)
 	restored := true
 	writeJSON(w, http.StatusOK, layoutResponse(result, "restore", nil, &restored))
 }

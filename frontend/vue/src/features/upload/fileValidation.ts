@@ -16,6 +16,12 @@ export function tooLargeMessage(maxBytes: number): string {
   return `檔案超過上傳上限（${Math.floor(maxBytes / 1024 ** 3)} GB），請選擇較小的影片。`;
 }
 
+/** 檔案上限的白話寫法；不足 1 GB 的部署用 MB。 */
+export function uploadLimitText(maxBytes: number): string {
+  const gigabytes = maxBytes / 1024 ** 3;
+  return gigabytes >= 1 ? `${Math.floor(gigabytes * 10) / 10} GB` : `${Math.floor(maxBytes / 1024 ** 2)} MB`;
+}
+
 export const EMPTY_FILE_MESSAGE = "檔案是空的，請選擇有效的影片檔案。";
 export const INVALID_NAME_MESSAGE = "檔案名稱無效，請重新選擇檔案。";
 export const UNSUPPORTED_TYPE_HINT =

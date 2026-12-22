@@ -398,7 +398,7 @@ describe("features/workspace/WorkspaceShell — entries and copy", () => {
     expect(menu.find('[data-panel-id="caption-settings"]').exists()).toBe(false);
     expect(menu.find("#readingButton").exists()).toBe(false);
     const readingButton = wrapper.get(".workspace-toolbar #readingButton");
-    expect(readingButton.text()).toBe("閱讀摘要與逐字稿");
+    expect(readingButton.text()).toBe("閱讀模式");
     await readingButton.trigger("click");
     await vi.waitFor(() => expect(wrapper.find('[data-testid="reading-panel"]').exists()).toBe(true));
     await wrapper.get('[aria-label="關閉對話框"]').trigger("click");
@@ -734,8 +734,8 @@ describe("features/workspace/WorkspaceShell — workspace shell integrations", (
     const sidebarHandle = wrapper.get('[data-testid="sidebar-resize-handle"]');
 
     await sidebarHandle.trigger("keydown", { key: "ArrowRight" });
-    expect(sidebarHandle.attributes("aria-valuenow")).toBe("330");
-    expect(window.localStorage.getItem(WORKSPACE_SIDEBAR_WIDTH_KEY)).toBe("330");
+    expect(sidebarHandle.attributes("aria-valuenow")).toBe("290");
+    expect(window.localStorage.getItem(WORKSPACE_SIDEBAR_WIDTH_KEY)).toBe("290");
     await sidebarHandle.trigger("keydown", { key: "Home" });
     expect(sidebarHandle.attributes("aria-valuenow")).toBe("260");
     await sidebarHandle.trigger("keydown", { key: "End" });
