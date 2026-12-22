@@ -77,7 +77,7 @@ jobs:
     timeout-minutes: 20
     services:
       postgres:
-        image: postgres:19.0-trixie@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e
+        image: postgres:19.0-trixie@sha256:f8f9045d6c44914ba11f543c384de341695e210d2af440c6b82a409de20a80c6
         env:
           POSTGRES_PASSWORD: vidora-ci-local
         ports:
@@ -167,4 +167,4 @@ jobs:
       # 關卡 (a1)：OAD 語意 lint（OpenAPI Specification v3.2.1）。
       # pin 版本唯一來源：specs/001-api-openapi-conformance/quickstart.md
       - name: Lint OpenAPI Description (OAS v3.2.1)
-        run: npx --yes @redocly/cli@2.85.0 lint internal/openapi/openapi.yaml
+        run: npx --yes @redocly/cli@2.98.0 lint internal/openapi/openapi.yaml
