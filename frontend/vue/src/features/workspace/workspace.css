@@ -19,14 +19,6 @@
 @import "../../../../../static/captions.css";
 @import "../../../../../static/player-controls.css";
 
-/* The transcript footer keeps its translation actions together on the right. */
-.transcript-footer-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--sp-3);
-}
-
 /* W08 placeholder entries keep the legacy hit area while disabled. */
 .new-video-button[disabled],
 .primary-button[disabled],
@@ -36,30 +28,67 @@
   opacity: 0.6;
 }
 
-/* The library panel wrapper is layout-neutral (structure only). */
-.library-sidebar {
-  display: contents;
-}
-
 /* Keep the delivered notes feature legible on the workspace's dark and light tokens. */
-.app-shell .study-column > .workspace-notes-shelf {
-  --text-primary: var(--text);
-  --text-muted: var(--text-2);
-  --border: var(--line);
-  --surface: var(--field);
-  box-sizing: border-box;
-  padding: var(--sp-5);
-  border: 1px solid var(--line);
-  border-radius: var(--r-lg);
-  background: var(--panel);
+.app-shell .workspace-notes-shelf {
+  padding: var(--sp-4);
   color: var(--text);
 }
 
-/* Placeholder body of the 處理工作 entry (W08 swaps the panel module). */
-.job-center-placeholder {
-  display: grid;
-  gap: 0.75rem;
-  padding: 0.5rem 0;
+.app-shell .study-column > .workspace-notes-shelf {
+  padding: var(--sp-4) var(--sp-5) var(--sp-5);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--panel);
+}
+
+/* 影片標題列：一行標題、右側三個動作，把高度讓給影片。 */
+.app-shell .topbar {
+  min-height: 60px;
+  padding: var(--sp-2) var(--sp-4) var(--sp-2) var(--sp-6);
+  box-shadow: none;
+}
+
+.app-shell .study-view {
+  --chrome-h: 200px;
+}
+
+.app-shell .workspace-toolbar {
+  gap: var(--sp-1);
+}
+
+.app-shell .workspace-toolbar > .tool-button,
+.app-shell .workspace-more-wrap > .tool-button {
+  padding: 0 var(--sp-3);
+  border-color: transparent;
+  color: var(--text-2);
+}
+
+.app-shell .workspace-toolbar > .tool-button:hover,
+.app-shell .workspace-more-wrap > .tool-button:hover {
+  background: var(--raised);
+  color: var(--text);
+}
+
+.app-shell .workspace-more-wrap > .tool-button[aria-expanded="true"] {
+  background: var(--raised);
+  color: var(--text);
+}
+
+.app-shell .study-dock-toggle {
+  border-color: transparent;
+}
+
+.app-shell .study-dock-toggle[aria-expanded="true"] {
+  color: var(--accent-ink);
+}
+
+.app-shell .favorite-button .icon {
+  width: 18px;
+  height: 18px;
+}
+
+.app-shell .favorite-button[aria-pressed="true"] .icon {
+  fill: currentColor;
 }
 
 /* Vue-owned shell state: keep it scoped instead of mutating shared body classes. */
@@ -100,13 +129,7 @@
 
   .app-shell.sidebar-collapsed .brand-word,
   .app-shell.sidebar-collapsed .new-video-label,
-  .app-shell.sidebar-collapsed .library-controls,
-  .app-shell.sidebar-collapsed .tag-filter-bar,
-  .app-shell.sidebar-collapsed .library-body,
-  .app-shell.sidebar-collapsed .tile-label,
-  .app-shell.sidebar-collapsed .global-session,
   .app-shell.sidebar-collapsed .admin-link span,
-  .app-shell.sidebar-collapsed .app-version,
   .app-shell.sidebar-collapsed .sidebar-resize-handle {
     display: none;
   }
@@ -158,12 +181,21 @@
     display: flex;
     flex: none;
     align-items: center;
-    gap: var(--sp-3);
-    min-height: calc(56px + env(safe-area-inset-top));
-    padding: env(safe-area-inset-top) var(--sp-3) 0;
+    gap: var(--sp-1);
+    min-height: calc(52px + env(safe-area-inset-top));
+    padding: env(safe-area-inset-top) max(var(--sp-2), env(safe-area-inset-right)) 0 max(var(--sp-2), env(safe-area-inset-left));
     border-bottom: 1px solid var(--line);
-    background: var(--toolbar-bg), var(--panel);
+    background: var(--panel);
     color: var(--text);
+  }
+
+  /* 右側留給浮在標題列上的「更多」；加影片的入口在影片庫裡。 */
+  .app-shell .workspace-mobile-header.has-video {
+    padding-right: calc(max(var(--sp-2), env(safe-area-inset-right)) + var(--h-control) + var(--sp-1));
+  }
+
+  .app-shell .workspace-mobile-header.has-video .workspace-mobile-add {
+    display: none;
   }
 
   .app-shell .mobile-library-button {
@@ -175,6 +207,8 @@
     flex: none;
     width: var(--h-control);
     height: var(--h-control);
+    border-color: transparent;
+    background: transparent;
   }
 
   .app-shell .workspace-mobile-title {
@@ -214,11 +248,6 @@
     height: 18px;
   }
 
-  .app-shell .empty-state {
-    flex: 1 1 auto;
-    min-height: 0;
-  }
-
   .app-shell .study-view {
     flex: 1 1 auto;
     height: auto;
@@ -226,12 +255,47 @@
   }
 
   .app-shell .workspace-info,
-  .app-shell .topbar > .theme-toggle {
+  .app-shell .workspace-reading-button,
+  .app-shell .workspace-share-button {
     display: none;
   }
 
+  /* 標題列已經在上方，這裡只剩工具，浮在同一列的右側。 */
   .app-shell .topbar {
-    padding-left: var(--sp-3);
+    height: 0;
+    min-height: 0;
+    padding: 0;
+    overflow: visible;
+    border: 0;
+  }
+
+  .app-shell .workspace-toolbar {
+    position: fixed;
+    top: calc(env(safe-area-inset-top) + 26px - var(--h-control) / 2);
+    right: max(var(--sp-2), env(safe-area-inset-right));
+    bottom: auto;
+    left: auto;
+    display: flex;
+    width: auto;
+    height: auto;
+    padding: 0;
+    border: 0;
+    background: transparent;
+  }
+
+  .app-shell .workspace-more-wrap > .workspace-more-button:not(.workspace-empty-more-button) {
+    width: var(--h-control);
+    height: var(--h-control);
+    min-height: 0;
+    padding: 0;
+  }
+
+  .app-shell .workspace-more-wrap > .workspace-more-button:not(.workspace-empty-more-button) .tool-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
 
   .app-shell .sidebar {
@@ -251,8 +315,7 @@
     visibility: hidden;
   }
 
-  .app-shell .sidebar-resize-handle,
-  .app-shell .assistant-resize-handle {
+  .app-shell .sidebar-resize-handle {
     display: none;
   }
 
@@ -262,10 +325,6 @@
 
   .app-shell .sidebar-toggle .icon-mobile {
     display: block;
-  }
-
-  .app-shell .study-view:not(.assistant-collapsed) .study-grid {
-    grid-template-columns: minmax(0, 1fr);
   }
 
   .app-shell .workspace-ask-scrim {
@@ -284,13 +343,13 @@
     position: fixed;
     inset: 0;
     z-index: calc(var(--z-bar) + 1);
+    display: flex;
+    flex-direction: column;
     width: 100%;
     min-height: 0;
-    padding: var(--sp-3) var(--sp-3) env(safe-area-inset-bottom);
+    padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
     overflow: hidden;
-    border: 0;
-    background: var(--surface-bg), var(--panel);
-    box-shadow: none;
+    background: var(--panel);
   }
 }
 
@@ -316,21 +375,22 @@
   right: 0;
   z-index: var(--z-menu);
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--sp-4);
-  width: min(660px, calc(100vw - var(--sidebar-width) - var(--sp-6)));
-  max-height: calc(100dvh - 96px);
-  padding: var(--sp-4);
+  width: min(520px, calc(100vw - var(--sp-8)));
+  max-height: calc(100dvh - 84px);
+  padding: var(--sp-3);
   overflow: auto;
   border: 1px solid var(--line-strong);
-  border-radius: var(--r-lg);
-  background: var(--menu-bg), var(--surface);
+  border-radius: var(--r-xl);
+  background: var(--surface);
   box-shadow: var(--shadow-pop);
   overscroll-behavior: contain;
 }
 
 .workspace-more-panel.workspace-empty-more-panel {
-  width: min(420px, calc(100vw - var(--sidebar-width) - var(--sp-6)));
+  grid-template-columns: minmax(0, 1fr);
+  width: min(280px, calc(100vw - var(--sp-8)));
 }
 
 .workspace-more-panel[hidden],
@@ -341,25 +401,20 @@
 .workspace-more-group {
   display: grid;
   align-content: start;
-  gap: var(--sp-2);
+  gap: var(--sp-1);
   min-width: 0;
 }
 
 .workspace-more-group h2 {
   margin: 0;
-  padding: 0 0 var(--sp-1);
-  border-bottom: 1px solid var(--line);
+  padding: var(--sp-1) var(--sp-2);
   color: var(--text-2);
-  font-size: var(--fs-12);
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  font-size: var(--fs-13);
+  font-weight: 600;
 }
 
 .workspace-more-items {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 128px), 1fr));
-  gap: var(--sp-2);
 }
 
 .workspace-more-panel .tool-button,
@@ -367,25 +422,34 @@
   display: flex;
   flex-direction: row;
   align-items: center;
-  gap: var(--sp-2);
+  justify-content: flex-start;
+  gap: 10px;
   width: 100%;
   height: auto;
-  min-height: var(--h-control-sm);
-  padding: var(--sp-2) var(--sp-3);
-  border: 1px solid var(--line);
-  border-radius: var(--r-sm);
-  background: var(--raised);
+  min-height: 36px;
+  padding: 6px var(--sp-2);
+  border: 0;
+  border-radius: var(--r-md);
+  background: transparent;
   color: var(--text);
   font-size: var(--fs-14);
-  line-height: 1.35;
+  font-weight: 500;
+  line-height: 1.4;
   text-align: left;
   text-decoration: none;
-  transition: border-color var(--t-fast), background-color var(--t-fast);
+  white-space: normal;
+}
+
+.workspace-more-panel .tool-button .icon,
+.workspace-more-panel .move-video-action .icon {
+  width: 18px;
+  height: 18px;
+  color: var(--text-2);
 }
 
 .workspace-more-panel .tool-button:hover:not(:disabled) {
-  border-color: var(--line-strong);
-  background: var(--chip);
+  background: var(--raised);
+  color: var(--text);
 }
 
 .workspace-more-panel .tool-button:disabled {
@@ -397,76 +461,36 @@
   margin-left: auto;
 }
 
-.workspace-more-panel .menu-danger {
-  justify-self: end;
-  width: auto;
+.workspace-more-panel > .menu-danger {
+  grid-column: 1 / -1;
+  justify-self: stretch;
+  border-radius: 0 0 var(--r-md) var(--r-md);
   color: var(--danger-ink);
 }
 
-.workspace-more-panel .menu-danger:hover:not(:disabled) {
-  border-color: var(--danger-line);
+.workspace-more-panel > .menu-danger .icon {
+  color: inherit;
+}
+
+.workspace-more-panel > .menu-danger:hover:not(:disabled) {
   background: var(--danger-bg);
+  color: var(--danger-ink);
 }
 
 .workspace-more-panel .move-video-action {
   flex-wrap: wrap;
-  justify-content: space-between;
 }
 
 .workspace-more-panel .move-video-action select {
+  flex: 1 1 96px;
   min-width: 0;
   max-width: 100%;
+  min-height: 32px;
+  border-color: var(--line);
 }
 
-.app-shell .account-security-entry {
-  display: contents;
-}
-
-.app-shell .session-actions {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--sp-2);
-}
-
-.app-shell .session-action {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--sp-2);
-  min-width: 0;
-  min-height: var(--h-control-sm);
-  padding: 0 var(--sp-2);
-  border: 1px solid var(--line);
-  border-radius: var(--r-sm);
-  background: var(--raised);
-  color: var(--text-2);
-  font: inherit;
-  font-size: var(--fs-13);
-  line-height: 1.2;
-  text-decoration: none;
-  white-space: nowrap;
-  transition: border-color var(--t-fast), background-color var(--t-fast), color var(--t-fast);
-}
-
-.app-shell .session-action:hover {
-  border-color: var(--line-strong);
-  background: var(--chip);
-  color: var(--text);
-}
-
-.app-shell .session-action:focus-visible {
-  outline: 2px solid var(--accent-ink);
-  outline-offset: 2px;
-}
-
-.app-shell .session-action .icon {
-  flex: none;
-  width: 16px;
-  height: 16px;
-}
-
-.app-shell .session-action-logout {
-  grid-column: 1 / -1;
+#exportMenu {
+  padding-left: calc(18px + 10px + var(--sp-2));
 }
 
 .workspace-ask-panel {
@@ -605,15 +629,6 @@
 }
 
 @media (max-width: 720px) {
-  .app-shell .topbar {
-    height: 0;
-    min-height: 0;
-    padding: 0;
-    overflow: visible;
-    border: 0;
-    box-shadow: none;
-  }
-
   .workspace-dialog-actions > * {
     flex: 1 1 auto;
   }
@@ -625,33 +640,18 @@
   .workspace-shortcut-list dl > div {
     grid-template-columns: minmax(96px, auto) minmax(0, 1fr);
   }
-  .app-shell .workspace-toolbar {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .app-shell .workspace-toolbar:has(.workspace-reading-button) {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-  .app-shell .workspace-toolbar .workspace-reading-button .tool-label {
-    white-space: normal;
-    line-height: 1.1;
-    text-align: center;
-  }
 
-  .workspace-more-panel {
+  /* 手機的「更多」從底部升起，拇指搆得到。 */
+  .workspace-more-panel,
+  .workspace-more-panel.workspace-empty-more-panel {
     position: fixed;
     top: auto;
     right: var(--sp-2);
-    bottom: calc(var(--bar-h) + env(safe-area-inset-bottom) + var(--sp-2));
-    left: var(--sp-2);
-    grid-template-columns: 1fr;
-    width: auto;
-    max-height: calc(100dvh - var(--bar-h) - 96px);
-    padding: var(--sp-3);
-  }
-
-  .workspace-more-panel.workspace-empty-more-panel {
     bottom: calc(env(safe-area-inset-bottom) + var(--sp-2));
+    left: var(--sp-2);
+    grid-template-columns: minmax(0, 1fr);
     width: auto;
+    max-height: calc(100dvh - 96px);
   }
 
   .workspace-more-panel .tool-button,

@@ -4,8 +4,8 @@
  *
  * DOM/copy mirror the legacy `#subtitleEditorDialog` (index.html:433-465) and
  * app.ts:2879-3255: segment rows with inline 原文/譯文 correction
- * (合併上一段／合併下一段／刪除本段 per row), the 譯文字幕 list with
- * text/time editing and merge/split, search with `<mark>` highlighting, the
+ * (合併上一段／合併下一段／刪除本段 while a row is open), the 譯文字幕 list
+ * with text/time editing and merge/split, search with `<mark>` highlighting, the
  * import (ASS/SRT/WebVTT/JSON/plain — C10) and 自動轉錄 empty-state actions,
  * and the toolbar 切成短句／批次校正／版本 entries.
  *
@@ -19,15 +19,18 @@
  *   drops them; this component additionally ignores stale form submits).
  */
 import { DEFAULT_REVIEW_ROUNDS } from "../../core/review";
-import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { useToast } from "../../composables/useToast";
 import { useCaptionsStore } from "../../stores/captions";
 import { useLibraryStore } from "../../stores/library";
 import { useSessionStore } from "../../stores/session";
-import { formatTime } from "../../core/format";
+import { clockLabel } from "../../core/format";
 import type { SubtitleSegmentInfo, TranslationCueInfo } from "../../api/types";
+import CorrectionPasses from "../jobs/CorrectionPasses.vue";
 import ReviewRounds from "../jobs/ReviewRounds.vue";
+import { useCorrectionPasses } from "../jobs/quality";
 import BaseDialog from "../../components/BaseDialog.vue";
+import UiIcon from "../../components/UiIcon.vue";
 import BatchEditDialog from "./BatchEditDialog.vue";
 import RevisionDialog from "./RevisionDialog.vue";
 import SaveConflictBar from "./SaveConflictBar.vue";
@@ -65,7 +68,11 @@ const confirmAction = useWorkspaceConfirm();
 /* ── search (legacy debounced(renderTranscript, 200)) ─────────────────── */
 
 const reviewRounds = ref(DEFAULT_REVIEW_ROUNDS);
-watch(() => captions.videoId, () => { reviewRounds.value = DEFAULT_REVIEW_ROUNDS; });
+const { passes: correctionPasses, resetPasses } = useCorrectionPasses();
+watch(() => captions.videoId, () => {
+  reviewRounds.value = DEFAULT_REVIEW_ROUNDS;
+  resetPasses();
+});
 const query = ref("");
 const shownQuery = ref("");
 let searchTimer: ReturnType<typeof setTimeout> | null = null;
@@ -100,6 +107,13 @@ const filteredCues = computed<readonly TranslationCueInfo[]>(() => {
     : cues.value.filter((cue) => cueMatchesQuery(cue, sourceTextById.value, needle));
   return matches;
 });
+
+/** 有獨立譯文時分成兩頁，一次只看一份清單；數字是目前符合搜尋的句數。 */
+const view = ref<"source" | "translation">("source");
+const views = computed(() => [
+  { id: "source" as const, label: "原文", count: filteredSegments.value.length },
+  { id: "translation" as const, label: "譯文", count: filteredCues.value.length },
+]);
 
 /* ── inline edit state (the draft; cleared only on save/discard) ──────── */
 
@@ -166,7 +180,7 @@ function translationText(segment: SubtitleSegmentInfo): string {
 
 function playbackRange(cue: TranslationCueInfo): string {
   const playing = captions.playbackCue(cue);
-  return `${formatTime(playing.startMs)}–${formatTime(playing.endMs)}`;
+  return `${clockLabel(playing.startMs)}–${clockLabel(playing.endMs)}`;
 }
 
 function seekSource(sourceId: string): void {
@@ -174,9 +188,43 @@ function seekSource(sourceId: string): void {
   if (source) captions.requestSeek(captions.playbackStart(source));
 }
 
+/** 這個視窗會蓋住影片，所以只播放這一句的聲音，播完就停。 */
+function playRow({ startMs, endMs }: { startMs: number; endMs: number }): void {
+  captions.requestClip(startMs, endMs);
+}
+
+/** 打開一句就把游標放進文字框；存好後回到那一句的編輯鈕，不會跳回最上面。 */
+const root = ref<HTMLElement | null>(null);
+let opener: HTMLElement | null = null;
+
+async function focusDraft(event?: Event): Promise<void> {
+  if (event?.currentTarget instanceof HTMLElement) opener = event.currentTarget;
+  await nextTick();
+  root.value?.querySelector<HTMLElement>(".is-editing textarea")?.focus({ preventScroll: true });
+}
+
+async function closeDraft(): Promise<void> {
+  clearDrafts();
+  await nextTick();
+  if (opener?.isConnected) opener.focus({ preventScroll: true });
+}
+
+/** Esc 收起還沒改過的草稿；改過的交給視窗去問要不要放棄。 */
+function onDraftKeydown(event: KeyboardEvent, changed: boolean, save: () => Promise<void>): void {
+  if (event.isComposing) return;
+  if (event.key === "Escape" && !changed) {
+    event.preventDefault();
+    event.stopPropagation();
+    void closeDraft();
+  } else if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+    event.preventDefault();
+    void save();
+  }
+}
+
 /* ── segment edit (app.ts:3160-3255) ──────────────────────────────────── */
 
-function editSegment(segment: SubtitleSegmentInfo): void {
+function editSegment(segment: SubtitleSegmentInfo, event?: Event): void {
   if (editingSegmentId.value === segment.id) {
     clearDrafts();
     return;
@@ -185,6 +233,11 @@ function editSegment(segment: SubtitleSegmentInfo): void {
   editingSegmentId.value = segment.id;
   sourceDraft.value = segment.sourceText;
   translationDraft.value = segment.translatedText;
+  void focusDraft(event);
+}
+
+function segmentChanged(segment: SubtitleSegmentInfo): boolean {
+  return sourceDraft.value !== segment.sourceText || translationDraft.value !== segment.translatedText;
 }
 
 async function saveSegment(segment: SubtitleSegmentInfo): Promise<void> {
@@ -196,7 +249,7 @@ async function saveSegment(segment: SubtitleSegmentInfo): Promise<void> {
   if (!hasCues.value) body.translatedText = translationDraft.value;
   try {
     const result = await captions.saveSegment(segment.id, body);
-    clearDrafts();
+    void closeDraft();
     toast.show(
       "success",
       sourceWasEdited && result.translationCleared
@@ -267,8 +320,12 @@ function retryCueOps(): void {
 
 /* ── translation cue edit (app.ts:2958-3095) ──────────────────────────── */
 
-function editCue(cue: TranslationCueInfo): void {
-  if (editingTranslationCueId.value === cue.id) {
+function cueOpen(cue: TranslationCueInfo): boolean {
+  return editingTranslationCueId.value === cue.id || splittingTranslationCueId.value === cue.id;
+}
+
+function editCue(cue: TranslationCueInfo, event?: Event): void {
+  if (cueOpen(cue)) {
     clearDrafts();
     return;
   }
@@ -277,6 +334,12 @@ function editCue(cue: TranslationCueInfo): void {
   cueTextDraft.value = cue.text;
   cueStartDraft.value = formatCueSeconds(cue.startMs);
   cueEndDraft.value = formatCueSeconds(cue.endMs);
+  void focusDraft(event);
+}
+
+function cueChanged(cue: TranslationCueInfo): boolean {
+  return cueTextDraft.value !== cue.text || cueStartDraft.value !== formatCueSeconds(cue.startMs)
+    || cueEndDraft.value !== formatCueSeconds(cue.endMs);
 }
 
 async function saveCue(cue: TranslationCueInfo): Promise<void> {
@@ -292,7 +355,7 @@ async function saveCue(cue: TranslationCueInfo): Promise<void> {
   cueFailure.value = null;
   try {
     await captions.updateTranslationCue(cue.id, { startMs, endMs, text: cueTextDraft.value });
-    clearDrafts();
+    void closeDraft();
     toast.show("success", "譯文字幕已儲存");
   } catch (cause) {
     cueFailure.value = describeSaveFailure(cause);
@@ -317,16 +380,13 @@ function mergeCueWith(cue: TranslationCueInfo, position: number, direction: "pre
 }
 
 function startSplit(cue: TranslationCueInfo): void {
-  if (splittingTranslationCueId.value === cue.id) {
-    clearDrafts();
-    return;
-  }
   clearDrafts();
   splittingTranslationCueId.value = cue.id;
   const splitIndex = translationSplitIndex(cue.text);
   splitFirstDraft.value = cue.text.slice(0, splitIndex);
   splitSecondDraft.value = cue.text.slice(splitIndex);
   splitAtDraft.value = ((cue.startMs + cue.endMs) / 2000).toFixed(3);
+  void focusDraft();
 }
 
 async function saveSplit(cue: TranslationCueInfo): Promise<void> {
@@ -381,7 +441,7 @@ function cueSourceLabel(cue: TranslationCueInfo, sourceId: string): { text: stri
   const excerpt = source?.sourceText || `原文片段 ${sourceId}`;
   const range = cue.sourceWordRanges.find((item) => item.segmentId === sourceId);
   return {
-    text: `${formatTime(startMs)} · ${excerpt.slice(0, 26)}${excerpt.length > 26 ? "…" : ""}${range ? `（詞 ${range.wordStart + 1}–${range.wordEnd + 1}）` : ""}`,
+    text: `${clockLabel(startMs)} · ${excerpt.slice(0, 26)}${excerpt.length > 26 ? "…" : ""}${range ? `（詞 ${range.wordStart + 1}–${range.wordEnd + 1}）` : ""}`,
     title: source?.sourceText || "來源字幕已不存在",
     disabled: !source,
   };
@@ -456,7 +516,11 @@ function transcribe(): void {
     }
     processingRequest.value = "transcribe";
     try {
-      await captions.startVideoJob("transcribe", { language_selection: selection, review_rounds: reviewRounds.value }, "");
+      await captions.startVideoJob("transcribe", {
+        language_selection: selection,
+        review_rounds: reviewRounds.value,
+        correction_passes: correctionPasses.value,
+      }, "");
       toast.show("success", session.capabilities?.aiAvailable
         ? "已排入背景轉錄；轉錄、AI 校正與後續處理的進度可在「處理工作」查看"
         : "已排入背景轉錄；完成後字幕會自動更新，可關閉頁面稍後回來");
@@ -567,7 +631,7 @@ async function reprocessAll(): Promise<void> {
       isCurrent: () => captions.videoId === videoId && captions.baseRevision === revision,
       notify: (message, isError) => toast.show(isError ? "error" : "success", message),
       start: async (selection) => {
-        await captions.startVideoProcessing(selection, reviewRounds.value);
+        await captions.startVideoProcessing(selection, reviewRounds.value, correctionPasses.value);
       },
     });
   } finally {
@@ -618,13 +682,7 @@ defineExpose({
 </script>
 
 <template>
-  <section class="batch-dialog subtitle-editor-dialog" data-testid="subtitle-editor">
-    <div class="reading-dialog-header">
-      <div>
-        <h2 id="subtitleEditorTitle">字幕編輯 <span class="count-pill">{{ segments.length }}</span></h2>
-        <p>逐句校正原文與譯文，或合併、刪除與拆分字幕片段</p>
-      </div>
-    </div>
+  <section ref="root" class="subtitle-editor" data-testid="subtitle-editor">
     <SaveConflictBar
       v-if="cueOpsFailure"
       :failure="cueOpsFailure"
@@ -632,34 +690,53 @@ defineExpose({
       @compare="openCompare"
       @retry="retryCueOps"
     />
-    <ReviewRounds v-model="reviewRounds" subject="重跑流程與候選翻譯" :disabled="processingRequest !== null" />
-    <div class="transcript-tools subtitle-editor-tools">
-      <label class="search-box"><span>⌕</span><input v-model="query" type="search" placeholder="搜尋字幕" aria-label="搜尋字幕"></label>
-      <button class="icon-button toolbar-text-button" type="button" title="把長字幕依句子切成短句" @click="splitLong">切成短句</button>
-      <button class="icon-button toolbar-text-button" type="button" title="批次校正字幕" @click="openBatch">批次校正</button>
-      <button class="icon-button toolbar-text-button" type="button" title="檢視字幕版本" @click="openRevisions">版本</button>
-      <!-- P6 留白④ wired: 重新執行全流程 (index.html:177, app.ts:5670). -->
-      <button
-        class="icon-button toolbar-text-button"
-        type="button"
-        data-testid="reprocess-video-button"
-        :disabled="reprocessDisabled"
-        :title="reprocessTitle"
-        @click="reprocessAll"
-      >{{ processingRequest === "reprocess" ? "正在送出…" : library.currentVideo?.playerMedia?.playback?.background && segments.length === 0 ? "開始處理" : REPROCESS_COPY.button }}</button>
+    <div v-if="segments.length" class="transcript-tools">
+      <label class="search-box"><UiIcon name="search" /><input v-model="query" type="search" placeholder="搜尋字幕" aria-label="搜尋字幕"></label>
+      <button class="outline-button" type="button" title="把長字幕依句子切成短句" @click="splitLong">切成短句</button>
+      <button class="outline-button" type="button" title="用尋找與取代一次改全部字幕" @click="openBatch">批次校正</button>
+      <button class="outline-button" type="button" title="比較或還原先前的字幕" @click="openRevisions">版本</button>
     </div>
 
     <div v-if="segments.length === 0" class="transcript-empty" data-testid="transcript-empty">
-      <div class="document-icon">▤</div>
-      <strong>匯入字幕，開始和影片一起學習</strong>
-      <span>支援 ASS、SRT、WebVTT、JSON 與純文字</span>
+      <UiIcon name="file-text" />
+      <strong>這部影片還沒有字幕</strong>
+      <span>可以讓 AI 聽寫，或匯入 ASS、SRT、WebVTT、JSON 與純文字檔</span>
       <div class="empty-actions">
-        <button class="outline-button" type="button" @click="fileInput?.click()">匯入字幕</button>
-        <button class="text-button" type="button" title="需要 FFmpeg 與 AI API 金鑰" :disabled="processingRequest !== null"
+        <button class="small-primary" type="button" title="需要設定語音辨識服務" :disabled="processingRequest !== null"
           :aria-busy="processingRequest === 'transcribe' ? 'true' : undefined"
-          @click="transcribe">{{ processingRequest === "transcribe" ? "正在送出轉錄…" : "自動轉錄" }} <span>✳</span></button>
+          @click="transcribe">{{ processingRequest === "transcribe" ? "正在送出轉錄…" : "自動轉錄" }}</button>
+        <button class="outline-button" type="button" @click="fileInput?.click()">匯入字幕</button>
       </div>
     </div>
+
+    <!-- P6 留白④ wired: 重新執行全流程 (index.html:177, app.ts:5670). -->
+    <details class="editor-reprocess" :open="segments.length === 0">
+      <summary>{{ segments.length ? "重新處理" : "處理設定" }}<UiIcon name="chevron-down" /></summary>
+      <div class="processing-settings" role="group" aria-label="處理設定">
+        <CorrectionPasses v-model="correctionPasses" :disabled="processingRequest !== null" />
+        <ReviewRounds v-model="reviewRounds" subject="翻譯與摘要" :disabled="processingRequest !== null" />
+      </div>
+      <div class="editor-reprocess-actions">
+        <button
+          class="outline-button"
+          type="button"
+          data-testid="reprocess-video-button"
+          :disabled="reprocessDisabled"
+          :title="reprocessTitle"
+          @click="reprocessAll"
+        >{{ processingRequest === "reprocess" ? "正在送出…" : library.currentVideo?.playerMedia?.playback?.background && segments.length === 0 ? "開始處理" : REPROCESS_COPY.button }}</button>
+        <template v-if="segments.length">
+          <button class="outline-button" type="button" title="先產生候選譯文供逐段比較" @click="retranslate">重新翻譯（先比較）</button>
+          <button
+            class="outline-button"
+            type="button"
+            data-testid="unify-terms-button"
+            title="統一全片同一詞彙的譯法（依術語表）"
+            @click="unifyTerms"
+          >統一譯法</button>
+        </template>
+      </div>
+    </details>
     <input
       ref="fileInput"
       type="file"
@@ -668,20 +745,50 @@ defineExpose({
       @change="importFile"
     >
 
-    <div class="transcript-list" data-testid="transcript-list">
-      <article v-for="segment in filteredSegments" :key="segment.id" class="transcript-row" :data-segment-id="segment.id">
-        <button class="transcript-time" type="button" @click="seekSource(segment.id)">{{ formatTime(captions.playbackStart(segment)) }}</button>
+    <div v-if="hasCues" class="editor-views" role="tablist" aria-label="字幕種類">
+      <button
+        v-for="entry in views"
+        :id="`editorTab-${entry.id}`"
+        :key="entry.id"
+        type="button"
+        role="tab"
+        :aria-selected="view === entry.id ? 'true' : 'false'"
+        :aria-controls="`editorPane-${entry.id}`"
+        @click="view = entry.id"
+      >{{ entry.label }}<span class="count-pill">{{ entry.count }}</span></button>
+    </div>
+
+    <div
+      id="editorPane-source"
+      class="transcript-list"
+      data-testid="transcript-list"
+      :role="hasCues ? 'tabpanel' : undefined"
+      :aria-labelledby="hasCues ? 'editorTab-source' : undefined"
+      :hidden="hasCues && view !== 'source'"
+    >
+      <article
+        v-for="segment in filteredSegments"
+        :key="segment.id"
+        class="transcript-row"
+        :class="{ 'is-editing': editingSegmentId === segment.id }"
+        :data-segment-id="segment.id"
+      >
+        <button class="transcript-time" type="button" @click="seekSource(segment.id)">{{ clockLabel(captions.playbackStart(segment)) }}</button>
         <div class="transcript-copy">
-          <p>{{ segment.sourceText }}</p>
-          <p
-            v-if="translationText(segment)"
-            class="translation"
-            :class="{ 'missing-translation': !segment.translatedText && hasCues === false }"
-          >{{ translationText(segment) }}</p>
-          <button class="transcript-edit-button" type="button" @click="editSegment(segment)">
-            {{ editingSegmentId === segment.id ? "取消校正" : "校正" }}
-          </button>
-          <form v-if="editingSegmentId === segment.id" class="transcript-editor" @submit.prevent="saveSegment(segment)">
+          <template v-if="editingSegmentId !== segment.id">
+            <p>{{ segment.sourceText }}</p>
+            <p
+              v-if="translationText(segment)"
+              class="translation"
+              :class="{ 'missing-translation': !segment.translatedText && hasCues === false }"
+            >{{ translationText(segment) }}</p>
+          </template>
+          <form
+            v-else
+            class="transcript-editor"
+            @submit.prevent="saveSegment(segment)"
+            @keydown="onDraftKeydown($event, segmentChanged(segment), () => saveSegment(segment))"
+          >
             <textarea v-model="sourceDraft" aria-label="原文字幕"></textarea>
             <textarea
               v-if="!hasCues"
@@ -690,7 +797,6 @@ defineExpose({
               placeholder="繁體中文翻譯（選填）"
             ></textarea>
             <div class="transcript-editor-actions">
-              <button class="small-primary" type="submit" :disabled="busy">儲存校正</button>
               <button
                 class="text-button"
                 type="button"
@@ -703,7 +809,8 @@ defineExpose({
                 :disabled="segmentPosition(segment) >= segments.length - 1"
                 @click="mergeSegmentWith(segment, 'next')"
               >合併下一段</button>
-              <button class="text-button" type="button" @click="deleteSegment(segment)">刪除本段</button>
+              <button class="text-button is-danger" type="button" @click="deleteSegment(segment)">刪除本段</button>
+              <button class="small-primary" type="submit" :disabled="busy">儲存校正</button>
             </div>
             <SaveConflictBar
               v-if="inlineFailure"
@@ -714,52 +821,57 @@ defineExpose({
             />
           </form>
         </div>
+        <div class="transcript-row-actions">
+          <button v-if="captions.hasMedia" class="icon-button" type="button" aria-label="播放這一句" title="播放這一句" @click="playRow(captions.playbackSegment(segment))"><UiIcon name="volume" /></button>
+          <button
+            class="icon-button"
+            type="button"
+            :aria-label="editingSegmentId === segment.id ? '取消編輯' : '編輯這一句'"
+            :title="editingSegmentId === segment.id ? '取消編輯' : '編輯這一句'"
+            :aria-expanded="editingSegmentId === segment.id ? 'true' : 'false'"
+            @click="editSegment(segment, $event)"
+          ><UiIcon :name="editingSegmentId === segment.id ? 'x' : 'pencil'" /></button>
+        </div>
       </article>
-      <div v-if="shownQuery && filteredSegments.length === 0 && filteredCues.length === 0" class="transcript-empty">沒有符合的字幕</div>
+      <div v-if="shownQuery && filteredSegments.length === 0" class="transcript-empty">沒有符合的字幕</div>
     </div>
 
-    <section v-if="hasCues" class="translation-cues-section" aria-labelledby="translationCuesHeading">
-      <div class="translation-cues-heading">
-        <h3 id="translationCuesHeading">譯文字幕 <span class="count-pill">{{ cues.length }}</span></h3>
-        <span>時間與分段可獨立於原文調整</span>
-      </div>
+    <section
+      v-if="hasCues"
+      id="editorPane-translation"
+      class="translation-cues-section"
+      role="tabpanel"
+      aria-labelledby="editorTab-translation"
+      :hidden="view !== 'translation'"
+    >
+      <p class="field-note">譯文的時間與分段可以和原文不同，在這裡調整不會改到原文。</p>
+      <div v-if="shownQuery && filteredCues.length === 0" class="transcript-empty">沒有符合的字幕</div>
       <div class="translation-cue-list">
-        <article v-for="(cue, index) in filteredCues" :key="cue.id" class="translation-cue-row" :data-cue-id="cue.id">
-          <button class="translation-cue-time" type="button" title="跳到譯文字幕起始時間" @click="captions.requestSeek(captions.playbackCue(cue).startMs)">
-            {{ playbackRange(cue) }}
-          </button>
-          <div class="translation-cue-copy">
-            <div>{{ cue.text }}</div>
-            <div class="translation-cue-sources">
-              <template v-if="cue.sourceSegmentIds.length">
-                <button
-                  v-for="sourceId in cue.sourceSegmentIds"
-                  :key="sourceId"
-                  class="translation-cue-source"
-                  type="button"
-                  :title="cueSourceLabel(cue, sourceId).title"
-                  :disabled="cueSourceLabel(cue, sourceId).disabled"
-                  @click="seekSource(sourceId)"
-                >{{ cueSourceLabel(cue, sourceId).text }}</button>
-              </template>
-              <span v-else>無來源映射</span>
-            </div>
-            <div class="translation-cue-actions">
-              <button class="text-button" type="button" @click="editCue(cue)">{{ editingTranslationCueId === cue.id ? "取消編輯" : "編輯譯文／時間" }}</button>
-              <button class="text-button" type="button" :disabled="index === 0 || Boolean(shownQuery)" @click="mergeCueWith(cue, index, 'previous')">合併上一段</button>
-              <button class="text-button" type="button" :disabled="index >= filteredCues.length - 1 || Boolean(shownQuery)" @click="mergeCueWith(cue, index, 'next')">合併下一段</button>
-              <button
-                class="text-button"
-                type="button"
-                :disabled="!canSplitCue(cue) || Boolean(shownQuery)"
-                @click="startSplit(cue)"
-              >{{ splittingTranslationCueId === cue.id ? "取消拆分" : "拆分譯文" }}</button>
-            </div>
-            <form v-if="editingTranslationCueId === cue.id" class="translation-cue-editor" @submit.prevent="saveCue(cue)">
-              <label>開始時間（秒）<input v-model="cueStartDraft" type="number" min="0" step="0.001"></label>
-              <label>結束時間（秒）<input v-model="cueEndDraft" type="number" min="0" step="0.001"></label>
-              <label>譯文內容<textarea v-model="cueTextDraft" required></textarea></label>
-              <div class="translation-cue-editor-actions">
+        <article
+          v-for="(cue, index) in filteredCues"
+          :key="cue.id"
+          class="transcript-row translation-cue-row"
+          :class="{ 'is-editing': cueOpen(cue) }"
+          :data-cue-id="cue.id"
+        >
+          <button class="transcript-time translation-cue-time" type="button" @click="captions.requestSeek(captions.playbackCue(cue).startMs)">{{ playbackRange(cue) }}</button>
+          <div class="transcript-copy">
+            <p v-if="!cueOpen(cue)">{{ cue.text }}</p>
+            <form
+              v-if="editingTranslationCueId === cue.id"
+              class="transcript-editor"
+              @submit.prevent="saveCue(cue)"
+              @keydown="onDraftKeydown($event, cueChanged(cue), () => saveCue(cue))"
+            >
+              <textarea v-model="cueTextDraft" required aria-label="譯文"></textarea>
+              <div class="cue-times">
+                <label>開始（秒）<input v-model="cueStartDraft" type="number" min="0" step="0.001"></label>
+                <label>結束（秒）<input v-model="cueEndDraft" type="number" min="0" step="0.001"></label>
+              </div>
+              <div class="transcript-editor-actions">
+                <button class="text-button" type="button" :disabled="index === 0 || Boolean(shownQuery)" @click="mergeCueWith(cue, index, 'previous')">合併上一段</button>
+                <button class="text-button" type="button" :disabled="index >= filteredCues.length - 1 || Boolean(shownQuery)" @click="mergeCueWith(cue, index, 'next')">合併下一段</button>
+                <button class="text-button" type="button" :disabled="!canSplitCue(cue) || Boolean(shownQuery)" @click="startSplit(cue)">拆成兩段</button>
                 <button class="small-primary" type="submit" :disabled="busy">儲存譯文</button>
               </div>
               <SaveConflictBar
@@ -772,20 +884,22 @@ defineExpose({
             </form>
             <form
               v-if="splittingTranslationCueId === cue.id"
-              class="translation-cue-editor translation-cue-split-editor"
+              class="transcript-editor"
               @submit.prevent="saveSplit(cue)"
+              @keydown="onDraftKeydown($event, true, () => saveSplit(cue))"
             >
-              <textarea v-model="splitFirstDraft" required aria-label="拆分後第一段譯文"></textarea>
-              <textarea v-model="splitSecondDraft" required aria-label="拆分後第二段譯文"></textarea>
-              <input
-                v-model="splitAtDraft"
-                type="number"
-                :min="String((cue.startMs + 1) / 1000)"
-                :max="String((cue.endMs - 1) / 1000)"
-                step="0.001"
-                aria-label="兩段譯文的時間分界（秒）"
-              >
-              <div class="translation-cue-editor-actions">
+              <textarea v-model="splitFirstDraft" required aria-label="第一段譯文"></textarea>
+              <textarea v-model="splitSecondDraft" required aria-label="第二段譯文"></textarea>
+              <div class="cue-times">
+                <label>第二段開始（秒）<input
+                  v-model="splitAtDraft"
+                  type="number"
+                  :min="String((cue.startMs + 1) / 1000)"
+                  :max="String((cue.endMs - 1) / 1000)"
+                  step="0.001"
+                ></label>
+              </div>
+              <div class="transcript-editor-actions">
                 <button class="small-primary" type="submit" :disabled="busy">確認拆分</button>
               </div>
               <SaveConflictBar
@@ -796,6 +910,31 @@ defineExpose({
                 @retry="saveSplit(cue)"
               />
             </form>
+            <div class="translation-cue-sources">
+              <template v-if="cue.sourceSegmentIds.length">
+                <button
+                  v-for="sourceId in cue.sourceSegmentIds"
+                  :key="sourceId"
+                  class="translation-cue-source"
+                  type="button"
+                  :title="cueSourceLabel(cue, sourceId).title"
+                  :disabled="cueSourceLabel(cue, sourceId).disabled"
+                  @click="seekSource(sourceId)"
+                >{{ cueSourceLabel(cue, sourceId).text }}</button>
+              </template>
+              <span v-else>沒有對應的原文</span>
+            </div>
+          </div>
+          <div class="transcript-row-actions">
+            <button v-if="captions.hasMedia" class="icon-button" type="button" aria-label="播放這一句" title="播放這一句" @click="playRow(captions.playbackCue(cue))"><UiIcon name="volume" /></button>
+            <button
+              class="icon-button"
+              type="button"
+              :aria-label="cueOpen(cue) ? '取消編輯' : '編輯這一句'"
+              :title="cueOpen(cue) ? '取消編輯' : '編輯這一句'"
+              :aria-expanded="cueOpen(cue) ? 'true' : 'false'"
+              @click="editCue(cue, $event)"
+            ><UiIcon :name="cueOpen(cue) ? 'x' : 'pencil'" /></button>
           </div>
         </article>
       </div>
@@ -803,24 +942,14 @@ defineExpose({
 
     <div v-if="segments.length" class="transcript-footer" data-testid="transcript-footer">
       <span>字幕時間會對應影片原始時間軸</span>
-      <span class="transcript-footer-actions">
-        <button
-          v-if="missingTranslationCount"
-          class="text-button"
-          type="button"
-          data-testid="fill-missing-translations"
-          title="只翻譯尚未翻譯的段落，保留既有譯文"
-          @click="fillMissingTranslations"
-        >補翻缺漏（{{ missingTranslationCount }} 段）</button>
-        <button class="text-button" type="button" title="先產生候選譯文供逐段比較" @click="retranslate">重新翻譯（先比較） <span>→</span></button>
-        <button
-          class="text-button"
-          type="button"
-          data-testid="unify-terms-button"
-          title="統一全片同一詞彙的譯法（依術語表）"
-          @click="unifyTerms"
-        >統一譯法 <span>→</span></button>
-      </span>
+      <button
+        v-if="missingTranslationCount"
+        class="text-button"
+        type="button"
+        data-testid="fill-missing-translations"
+        title="只翻譯尚未翻譯的段落，保留既有譯文"
+        @click="fillMissingTranslations"
+      >補翻缺漏（{{ missingTranslationCount }} 段）</button>
     </div>
 
     <BaseDialog :open="batchOpen" label="批次校正字幕" @request-close="closeNested">

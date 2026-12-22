@@ -39,6 +39,7 @@ import type {
 import { useToast } from "../../composables/useToast";
 import { isApiError } from "../../api/errors";
 import { useLibraryStore } from "../../stores/library";
+import { useSessionStore } from "../../stores/session";
 import {
   DEFAULT_MAX_CANDIDATES,
   languageChoiceOf,
@@ -46,7 +47,9 @@ import {
   validateLanguageSelection,
 } from "../upload/language";
 import { folderSelectOptions, resolveActiveFolderId } from "../upload/folderTarget";
+import CorrectionPasses from "../jobs/CorrectionPasses.vue";
 import ReviewRounds from "../jobs/ReviewRounds.vue";
+import { useCorrectionPasses } from "../jobs/quality";
 import ImportPlaylistDialog from "./ImportPlaylistDialog.vue";
 import ImportResolutionDialog from "./ImportResolutionDialog.vue";
 import {
@@ -58,7 +61,7 @@ import {
 
 const props = defineProps({
   active: { type: Boolean, default: true },
-  /** Shared 語音語言設定 lives in the dialog frame (legacy picker). */
+  /** 影片語言由對話框共用一份，欄位從 `language` slot 放進這張表單。 */
   languageMode: { type: String, default: "auto" },
   languageIds: { type: Array as PropType<readonly string[]>, default: () => [] },
   catalogue: { type: Object as PropType<LanguageCatalogueInfo | null>, default: null },
@@ -77,7 +80,10 @@ const emit = defineEmits<{
   "close-request": [];
 }>();
 
+defineSlots<{ language?: () => unknown }>();
+
 const library = useLibraryStore();
+const session = useSessionStore();
 const toast = useToast();
 const api = props.client ?? createWorkspaceClient();
 
@@ -87,13 +93,17 @@ let previewRequestUrl = "";
 
 /* ── form state ─────────────────────────────────────────────────────────── */
 const reviewRounds = ref(DEFAULT_REVIEW_ROUNDS);
+const { passes: correctionPasses } = useCorrectionPasses();
+/** 設定還沒讀到時先顯示；確定沒有 AI 服務才收起來，因為選了也不會用到。 */
+const canProcess = computed(() => !session.capabilities
+  || Boolean(session.capabilities.aiAvailable && session.capabilities.transcriptionAvailable));
 const urlInput = ref("");
 const modeSelect = ref<"playlist" | "single">("playlist");
 const folderPreference = ref<string | null>(props.initialFolderId);
 const statusText = ref("");
 const submitDisabled = ref(false);
 const submitHidden = ref(false);
-const submitLabel = ref("預覽播放清單／開始處理");
+const submitLabel = ref("匯入影片");
 const pending = ref(false);
 const preview = ref<PlaylistPreviewInfo | null>(null);
 const selectedIds = ref<string[]>([]);
@@ -162,7 +172,7 @@ function updateUrlImportModeChoice(): void {
   if (!preview.value) {
     submitLabel.value = choices.value.playlist && modeSelect.value !== "single"
       ? "預覽播放清單"
-      : "匯入此影片";
+      : "匯入影片";
   }
 }
 
@@ -173,7 +183,7 @@ function resetPlaylistImportPanel(): void {
   searchQuery.value = "";
   submitHidden.value = false;
   submitDisabled.value = false;
-  submitLabel.value = "預覽播放清單／開始處理";
+  updateUrlImportModeChoice();
   setPending(false);
 }
 
@@ -354,6 +364,7 @@ function onSubmit(): void {
     folderId: urlFolderId.value,
     languageSelection: selection,
     reviewRounds: reviewRounds.value,
+    correctionPasses: correctionPasses.value,
     ...(currentChoices.playlist ? { importMode } : {}),
   };
   if (input.importMode === "playlist") {
@@ -374,10 +385,12 @@ function selectPlaylistResolution(): void {
     folderId: urlFolderId.value,
     languageSelection: selection,
     reviewRounds: reviewRounds.value,
+    correctionPasses: correctionPasses.value,
   };
   const retry = failedPlaylistConfirmation;
   if (retry && retry.previewId === previewId && retry.folderId === input.folderId
       && retry.reviewRounds === input.reviewRounds
+      && retry.correctionPasses === input.correctionPasses
       && retry.selectedIds.length === input.selectedIds.length
       && retry.selectedIds.every((id) => input.selectedIds.includes(id))
       && retry.languageSelection.mode === selection.mode
@@ -412,18 +425,20 @@ onBeforeUnmount(() => {
 <template>
   <section class="add-video-panel" id="urlImportPanel" role="tabpanel" aria-labelledby="urlImportTab">
     <form id="videoUrlForm" @submit.prevent="onSubmit">
-      <label for="videoUrlInput">影片網址、YouTube 播放清單或 Google Drive 分享連結</label>
+      <label for="videoUrlInput">影片或播放清單的網址</label>
       <input
         id="videoUrlInput"
         v-model="urlInput"
         type="url"
         maxlength="2048"
-        placeholder="https://youtu.be/… 或 drive.google.com/file/d/…"
+        placeholder="https://"
         autocomplete="url"
         required
+        aria-describedby="videoUrlHint"
         :disabled="pending"
         @input="onUrlInput"
       >
+      <p id="videoUrlHint" class="field-note">支援 YouTube 影片與播放清單、Google Drive 分享連結，以及多數公開的影片網頁。播放清單會先列出影片讓你挑選，確認後才開始下載。</p>
       <div id="urlImportModeChoice" :hidden="!modeChoiceVisible">
         <label for="urlImportModeSelect">此網址同時包含影片與播放清單，要匯入哪一種？</label>
         <select id="urlImportModeSelect" v-model="modeSelect" :disabled="pending" @change="onModeChange">
@@ -431,12 +446,15 @@ onBeforeUnmount(() => {
           <option value="single">只匯入目前這一部影片</option>
         </select>
       </div>
-      <p class="processing-language-note">播放清單僅讀取中繼資料，不會下載或執行 AI；勾選後確認才開始匯入。其他網址一次匯入一部。</p>
       <label for="urlImportFolderSelect">儲存到資料夾</label>
       <select id="urlImportFolderSelect" v-model="urlFolderId" :disabled="pending || foldersPending">
         <option v-for="folder in folderOptions" :key="folder.id" :value="folder.id">{{ folder.name }}</option>
       </select>
-      <ReviewRounds v-model="reviewRounds" subject="翻譯與摘要" :disabled="pending || !!resolutionRequest" />
+      <div v-if="canProcess" class="processing-settings" role="group" aria-label="處理設定">
+        <CorrectionPasses v-model="correctionPasses" :disabled="pending || !!resolutionRequest" />
+        <ReviewRounds v-model="reviewRounds" subject="翻譯與摘要" :disabled="pending || !!resolutionRequest" />
+        <slot name="language" />
+      </div>
       <div class="url-import-status" id="urlImportStatus" role="status" :hidden="!statusText">{{ statusText }}</div>
       <button
         id="submitUrlImportButton"

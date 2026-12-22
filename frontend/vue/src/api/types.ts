@@ -109,7 +109,7 @@ export interface FolderUpdateValues {
   archived?: boolean;
 }
 
-function decodeCaptionTimeline(value: unknown): Pick<VideoDetailInfo, "captionTimeline"> {
+export function decodeCaptionTimeline(value: unknown): Pick<VideoDetailInfo, "captionTimeline"> {
   if (!isRecord(value) || !Array.isArray(value.segments) || !Array.isArray(value.translation_cues)) return {};
   return {
     captionTimeline: {
@@ -529,7 +529,8 @@ export interface SubtitleBatchOperation {
 /** AppCueOperation (app.ts:584-588) input: merge/delete one cue per revision. */
 export type SubtitleCueOperation =
   | { type: "merge"; ids: string[] }
-  | { type: "delete"; id: string };
+  | { type: "delete"; id: string }
+  | { type: "set_text"; id: string; sourceText: string };
 
 /** AppSubtitleBatchChange (app.ts:277-282). */
 export interface SubtitleBatchChangeInfo {
@@ -898,7 +899,8 @@ export function decodeAskHistory(value: unknown): AskHistoryInfo | null {
   return { messages: decodeAskChatMessages(value.messages) };
 }
 
-function readIdString(value: unknown): string | null {
+/** 段落與字幕的編號在 API 裡是數字，前端一律當字串比對。 */
+export function readIdString(value: unknown): string | null {
   if (isString(value) && value.length > 0) return value;
   return isFiniteNumber(value) ? String(value) : null;
 }

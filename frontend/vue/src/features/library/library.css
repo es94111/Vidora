@@ -1,0 +1,1260 @@
+/*
+ * 影片庫：縮圖、側欄與首頁。
+ *
+ * 只在工作區載入，規則都掛在 .app-shell 底下；分享頁共用的清單樣式仍在
+ * components/page-base.css。顏色與尺寸全部取自 shell.css 的 token。
+ */
+
+/* ---------- 縮圖 ---------- */
+.video-thumb {
+  position: relative;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: var(--r-sm);
+  background: var(--chip);
+  color: var(--text-3);
+}
+
+.video-thumb > .icon {
+  width: 20px;
+  height: 20px;
+}
+
+.video-thumb > img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+  transition: opacity var(--t-base) var(--ease);
+}
+
+.video-thumb > img.is-loaded {
+  opacity: 1;
+}
+
+/* 深色畫面貼在深色背景上、白色投影片貼在淺色背景上，都還看得到邊界。 */
+.video-thumb::after {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px rgb(128 145 145 / 22%);
+  content: "";
+  pointer-events: none;
+}
+
+/* 影片畫面有亮有暗，標籤一律用深底白字，不跟主題走。 */
+.video-thumb-length {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: rgb(5 8 9 / 80%);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 16px;
+}
+
+.video-thumb-progress {
+  position: absolute;
+  inset: auto 0 0;
+  height: 3px;
+  background: rgb(5 8 9 / 60%);
+}
+
+.video-thumb-progress > span {
+  display: block;
+  height: 100%;
+  background: #19d3d8;
+  transform-origin: 0 50%;
+}
+
+.video-thumb:has(.video-thumb-progress) .video-thumb-length {
+  bottom: 7px;
+}
+
+.video-status {
+  font-variant-numeric: tabular-nums;
+}
+
+.video-status .is-busy {
+  color: var(--accent-ink);
+}
+
+.video-status .is-waiting {
+  color: var(--warn-ink);
+}
+
+/* ---------- 側欄：骨架 ---------- */
+.app-shell .sidebar {
+  padding: var(--sp-3) var(--sp-3) 0;
+}
+
+.app-shell .sidebar-brand-row {
+  margin-bottom: var(--sp-2);
+}
+
+.app-shell .new-video-button {
+  min-height: 36px;
+  font-weight: 600;
+}
+
+.app-shell .new-video-button:hover {
+  box-shadow: none;
+}
+
+.app-shell .library-sidebar {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--sp-3);
+  min-height: 0;
+  /* 這一欄放不下時會捲動；四邊各留 4px，搜尋框的焦點外框才不會被切掉。 */
+  margin: var(--sp-2) -4px 0;
+  padding: 4px 4px 0;
+}
+
+/* 導覽、資料夾與影片列用同一種選取樣式：主畫面正在看的是青綠，其餘是中性底。 */
+.app-shell .sidebar-nav {
+  display: grid;
+  gap: 2px;
+  margin-top: var(--sp-3);
+}
+
+.app-shell .sidebar-nav-item,
+.app-shell .folder-select {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+  padding: 0 var(--sp-2);
+  border: 0;
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--text-2);
+  font-size: var(--fs-14);
+  font-weight: 500;
+  text-align: left;
+  transition: background-color var(--t-fast), color var(--t-fast);
+}
+
+.app-shell .sidebar-nav-item > .icon,
+.app-shell .folder-select > .icon {
+  width: 18px;
+  height: 18px;
+}
+
+.app-shell .sidebar-nav-item:hover {
+  background: var(--raised);
+  color: var(--text);
+}
+
+.app-shell .sidebar-nav-item[aria-current="page"],
+.app-shell .folder-row.is-shown {
+  background: var(--accent-soft);
+  color: var(--on-soft);
+}
+
+.app-shell .sidebar-nav-count {
+  min-width: 20px;
+  margin-left: auto;
+  padding: 0 6px;
+  border-radius: var(--r-pill);
+  background: var(--accent-solid);
+  color: var(--on-accent);
+  font-size: var(--fs-12);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 20px;
+  text-align: center;
+}
+
+.app-shell .sidebar-heading {
+  min-height: 32px;
+  padding: 0 0 0 var(--sp-2);
+  font-weight: 600;
+}
+
+.app-shell .sidebar-heading-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.app-shell .sidebar-heading-actions .icon-button {
+  width: 28px;
+  height: 28px;
+  border-color: transparent;
+}
+
+.app-shell .sidebar-heading-actions .icon-button .icon {
+  width: 16px;
+  height: 16px;
+}
+
+.app-shell .sidebar-heading-actions .text-button {
+  min-height: 28px;
+}
+
+.app-shell #videoCount {
+  min-height: 0;
+  padding: 0;
+  background: none;
+  color: var(--text-3);
+  font-weight: 500;
+}
+
+/* ---------- 側欄：搜尋與標籤 ---------- */
+.app-shell .library-controls {
+  gap: var(--sp-1);
+  margin-top: 0;
+}
+
+.app-shell .library-controls .search-box {
+  gap: 10px;
+  min-height: 36px;
+  padding: 0 var(--sp-2);
+  border-color: var(--line);
+}
+
+.app-shell .library-controls .icon-button {
+  width: 36px;
+  height: 36px;
+  border-color: transparent;
+}
+
+.app-shell .library-controls .icon-button .icon {
+  width: 18px;
+  height: 18px;
+}
+
+.app-shell .tag-filter-bar {
+  gap: var(--sp-1);
+  margin-top: var(--sp-2);
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.app-shell .available-tag-filter,
+.app-shell .folder-sort {
+  min-height: 28px;
+  padding: 0 var(--sp-1);
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-2);
+  font-size: var(--fs-13);
+}
+
+.app-shell .available-tag-filter {
+  max-width: 108px;
+}
+
+.app-shell .available-tag-filter:hover,
+.app-shell .folder-sort:hover {
+  background: var(--raised);
+  color: var(--text);
+}
+
+.app-shell .tag-filter-chips {
+  flex: 1 1 auto;
+  align-items: center;
+  min-width: 0;
+}
+
+.app-shell .tag-filter-chips .tag-chip {
+  max-width: 128px;
+  padding: 0 6px 0 10px;
+}
+
+.app-shell .tag-filter-chips .tag-chip > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app-shell .tag-filter-chips .tag-chip > .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.app-shell .tag-filter-overflow {
+  position: relative;
+  flex: none;
+}
+
+.app-shell .tag-filter-overflow summary {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--r-pill);
+  background: var(--accent-soft);
+  color: var(--on-soft);
+  font-size: var(--fs-13);
+  cursor: pointer;
+  list-style: none;
+}
+
+.app-shell .tag-filter-overflow summary::-webkit-details-marker,
+.app-shell .account-menu > summary::-webkit-details-marker {
+  display: none;
+}
+
+.app-shell .tag-filter-overflow-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 20;
+  display: grid;
+  gap: 6px;
+  min-width: 160px;
+  max-height: 224px;
+  padding: var(--sp-2);
+  overflow: auto;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  box-shadow: var(--shadow-pop);
+}
+
+.app-shell .tag-filter-overflow-menu .tag-chip {
+  justify-content: space-between;
+  max-width: 100%;
+}
+
+/* ---------- 側欄：資料夾 ---------- */
+.app-shell .folder-tabs {
+  margin: 2px 0 var(--sp-1);
+}
+
+.app-shell .folder-tab {
+  min-height: 28px;
+}
+
+.app-shell .folder-nav {
+  gap: 2px;
+  max-height: clamp(76px, 26dvh, 228px);
+  margin-top: 2px;
+}
+
+.app-shell .folder-row,
+.app-shell .folder-row:hover,
+.app-shell .folder-row.active {
+  flex: none;
+  box-shadow: none;
+}
+
+.app-shell .folder-row.active:not(.is-shown) {
+  background: var(--raised);
+}
+
+.app-shell .folder-row.active .folder-select {
+  color: inherit;
+  font-weight: 600;
+}
+
+.app-shell .folder-row.active:not(.is-shown) .folder-select {
+  color: var(--text);
+}
+
+.app-shell .folder-select {
+  padding-right: 10px;
+}
+
+.app-shell .folder-name {
+  flex: 1 1 auto;
+}
+
+.app-shell .folder-count {
+  color: inherit;
+  opacity: 0.85;
+}
+
+.app-shell .folder-actions {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  color: inherit;
+}
+
+.app-shell .folder-actions .icon {
+  width: 18px;
+  height: 18px;
+}
+
+/* 滑鼠移上去時，⋯ 蓋在數量的位置；數字欄因此永遠對齊。 */
+@media (hover: hover) {
+  .app-shell .folder-actions {
+    position: absolute;
+    right: 2px;
+  }
+
+  .app-shell .folder-row.active .folder-actions {
+    opacity: 0;
+  }
+
+  .app-shell .folder-row:hover .folder-actions,
+  .app-shell .folder-row:focus-within .folder-actions {
+    opacity: 1;
+  }
+
+  .app-shell .folder-row:hover .folder-count,
+  .app-shell .folder-row:focus-within .folder-count {
+    visibility: hidden;
+  }
+}
+
+/* ---------- 側欄：影片列 ---------- */
+.app-shell .videos-section {
+  position: relative;
+  flex: 1 1 168px;
+}
+
+.app-shell .library-video-row {
+  flex: none;
+}
+
+.app-shell .library-video-row.is-dragged {
+  opacity: 0.5;
+}
+
+.app-shell .nav-video {
+  grid-template-columns: 76px minmax(0, 1fr);
+  row-gap: 0;
+  column-gap: 10px;
+  min-height: 58px;
+  padding: var(--sp-2);
+}
+
+.app-shell .nav-video .video-thumb {
+  grid-area: thumb;
+}
+
+.app-shell .nav-video.active {
+  box-shadow: none;
+}
+
+.app-shell .nav-video-title {
+  font-size: var(--fs-13);
+  line-height: 1.4;
+}
+
+.app-shell .nav-video.active .nav-video-title {
+  color: var(--on-soft);
+  font-weight: 600;
+}
+
+.app-shell .nav-video-details {
+  line-height: 1.5;
+}
+
+.app-shell .nav-video.active .nav-video-details {
+  color: var(--on-soft);
+}
+
+.app-shell .nav-video-favorite {
+  margin-right: 4px;
+  color: var(--star);
+}
+
+.app-shell .nav-video-favorite .icon {
+  width: 12px;
+  height: 12px;
+  vertical-align: -1px;
+  fill: currentColor;
+}
+
+.app-shell .library-empty-note {
+  display: grid;
+  justify-items: start;
+  gap: var(--sp-1);
+}
+
+.app-shell .library-empty-note .text-button {
+  margin-left: calc(var(--sp-2) * -1);
+}
+
+.app-shell .library-empty-note .icon {
+  width: 16px;
+  height: 16px;
+}
+
+/* 管理：勾選框自成一欄，不再蓋住縮圖。 */
+.app-shell .library-video-row > input[type="checkbox"] {
+  position: static;
+  width: 20px;
+  height: 20px;
+  margin: 0 0 0 var(--sp-1);
+  opacity: 1;
+}
+
+.app-shell .library-video-row > input[type="checkbox"]::after {
+  width: 5px;
+  height: 9px;
+}
+
+.app-shell .library-video-row .video-thumb {
+  opacity: 1;
+}
+
+.app-shell .library-order-controls {
+  position: static;
+  flex-direction: column;
+  gap: 0;
+  padding: 0;
+  background: none;
+  box-shadow: none;
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+
+.app-shell .library-order-controls button {
+  min-width: 28px;
+  min-height: 26px;
+  border: 0;
+  background: transparent;
+}
+
+.app-shell .library-order-controls .icon {
+  width: 16px;
+  height: 16px;
+}
+
+.app-shell #libraryBulkActions {
+  position: static;
+  flex: none;
+  margin: 0 calc(var(--sp-3) * -1);
+  padding: var(--sp-2) var(--sp-3) var(--sp-3);
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+  box-shadow: none;
+}
+
+.app-shell .library-hint {
+  padding-bottom: var(--sp-1);
+}
+
+/* ---------- 側欄：帳號 ---------- */
+.app-shell .sidebar-bottom {
+  gap: 2px;
+  padding: var(--sp-2) var(--sp-3);
+}
+
+.app-shell .admin-link {
+  gap: 10px;
+  min-height: 36px;
+  padding: 0 var(--sp-2);
+  font-size: var(--fs-14);
+  font-weight: 500;
+}
+
+.app-shell .admin-link .icon {
+  width: 18px;
+  height: 18px;
+}
+
+.app-shell .global-session {
+  position: relative;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.app-shell .account-menu > summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: var(--sp-1) var(--sp-2);
+  border-radius: var(--r-md);
+  color: var(--text-2);
+  cursor: pointer;
+  list-style: none;
+  transition: background-color var(--t-fast);
+}
+
+.app-shell .account-menu > summary:hover,
+.app-shell .account-menu[open] > summary {
+  background: var(--raised);
+}
+
+.app-shell .account-menu > summary > .icon {
+  width: 16px;
+  height: 16px;
+  margin-left: auto;
+  transform: rotate(180deg);
+}
+
+.app-shell .account-avatar {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--on-soft);
+  font-size: var(--fs-13);
+  font-weight: 600;
+}
+
+.app-shell .session-actions {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 6px);
+  left: 0;
+  z-index: var(--z-menu);
+  display: grid;
+  justify-content: stretch;
+  gap: 0;
+  width: auto;
+  min-width: 208px;
+  padding: 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-pop);
+}
+
+.app-shell .account-security-entry {
+  display: contents;
+}
+
+.app-shell .session-action {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  min-height: 36px;
+  padding: 0 var(--sp-2);
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-14);
+  text-align: left;
+  text-decoration: none;
+  transition: background-color var(--t-fast);
+}
+
+.app-shell .session-action:hover {
+  background: var(--raised);
+}
+
+.app-shell .session-action .icon {
+  width: 18px;
+  height: 18px;
+  color: var(--text-2);
+}
+
+.app-shell .session-action-logout {
+  position: relative;
+  margin-top: 9px;
+}
+
+.app-shell .session-action-logout::before {
+  position: absolute;
+  inset: -5px 0 auto;
+  border-top: 1px solid var(--line);
+  content: "";
+}
+
+/* 收合後的側欄：留下導覽與帳號，名字和清單收起來。 */
+@media (min-width: 981px) {
+  .app-shell.sidebar-collapsed .library-sidebar,
+  .app-shell.sidebar-collapsed .sidebar-nav-label,
+  .app-shell.sidebar-collapsed .session-identity,
+  .app-shell.sidebar-collapsed .account-menu > summary > .icon,
+  .app-shell.sidebar-collapsed .upload-progress {
+    display: none;
+  }
+
+  .app-shell.sidebar-collapsed .sidebar-nav-item,
+  .app-shell.sidebar-collapsed .account-menu > summary {
+    position: relative;
+    justify-content: center;
+    min-height: 40px;
+    padding: 0;
+  }
+
+  .app-shell.sidebar-collapsed .sidebar-nav-count {
+    position: absolute;
+    top: 2px;
+    right: 2px;
+    min-width: 16px;
+    padding: 0 4px;
+    font-size: 11px;
+    line-height: 16px;
+  }
+
+  .app-shell.sidebar-collapsed .sidebar-bottom {
+    padding: var(--sp-2) var(--sp-3);
+  }
+
+  .app-shell.sidebar-collapsed .session-actions {
+    right: auto;
+  }
+}
+
+/* 手指操作：每一列至少 44px，按鈕之間留得出空隙。 */
+@media (pointer: coarse) {
+  .app-shell .new-video-button,
+  .app-shell .sidebar-nav-item,
+  .app-shell .folder-select,
+  .app-shell .admin-link,
+  .app-shell .session-action,
+  .app-shell .library-controls .search-box {
+    min-height: 44px;
+  }
+
+  .app-shell .library-controls .icon-button,
+  .app-shell .folder-actions,
+  .app-shell .sidebar-heading-actions .icon-button {
+    width: 44px;
+    height: 44px;
+  }
+
+  .app-shell .sidebar-heading-actions .text-button,
+  .app-shell .folder-tab,
+  .app-shell .available-tag-filter,
+  .app-shell .folder-sort,
+  .app-shell .tag-filter-chips .tag-chip {
+    min-height: 40px;
+  }
+
+  .app-shell .library-video-row > input[type="checkbox"] {
+    width: 28px;
+    height: 28px;
+  }
+
+  .app-shell .library-order-controls button {
+    min-width: 40px;
+    min-height: 32px;
+  }
+}
+
+/* 矮視窗（筆電外接、1366×768）：縮小縮圖與間距，清單才看得到幾部影片。 */
+@media (pointer: fine) and (max-height: 800px) {
+  .app-shell .library-sidebar {
+    gap: var(--sp-2);
+    margin-top: var(--sp-1);
+  }
+
+  .app-shell .sidebar-nav {
+    margin-top: var(--sp-2);
+  }
+
+  .app-shell .sidebar-nav-item,
+  .app-shell .folder-select,
+  .app-shell .admin-link {
+    min-height: 32px;
+  }
+
+  .app-shell .folder-nav {
+    max-height: clamp(66px, 20dvh, 168px);
+  }
+
+  .app-shell .nav-video {
+    grid-template-columns: 64px minmax(0, 1fr);
+    min-height: 48px;
+    padding: 6px var(--sp-2);
+  }
+
+  .app-shell .account-menu > summary {
+    min-height: 40px;
+  }
+
+  .app-shell .global-session .session-name {
+    display: block;
+  }
+}
+
+.app-shell .session-name:not([hidden]) + .session-email {
+  display: none;
+}
+
+/* ---------- 首頁 ---------- */
+.app-shell .home-area {
+  height: 100dvh;
+  overflow-y: auto;
+  /* 「更多工具」選單只需要蓋過首頁，不能蓋過手機的影片庫抽屜。 */
+  isolation: isolate;
+  overscroll-behavior: contain;
+}
+
+.app-shell .home-area > .empty-state {
+  min-height: 100%;
+}
+
+.app-shell .empty-state h1 {
+  font-size: clamp(26px, 2.6vw, 32px);
+  letter-spacing: 0;
+  text-wrap: balance;
+}
+
+.app-shell .empty-copy {
+  font-size: var(--fs-15);
+  line-height: 1.7;
+  text-wrap: pretty;
+}
+
+.app-shell .empty-actions-row {
+  gap: var(--sp-3);
+  margin-top: var(--sp-6);
+}
+
+.library-home {
+  max-width: 1160px;
+  margin-inline: auto;
+  padding: var(--sp-6) var(--sp-8) var(--sp-10);
+  container: library-home / inline-size;
+}
+
+.home-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-4);
+  min-height: 44px;
+  margin-bottom: var(--sp-6);
+}
+
+.home-heading {
+  min-width: 0;
+}
+
+.home-heading h1 {
+  overflow-wrap: anywhere;
+  font-size: var(--fs-24);
+  font-weight: 650;
+  line-height: 1.35;
+  text-wrap: balance;
+}
+
+.home-heading p {
+  margin-top: 2px;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.home-main,
+.home-side {
+  display: grid;
+  align-content: start;
+  gap: var(--sp-8);
+  min-width: 0;
+}
+
+.home-body {
+  display: grid;
+  gap: var(--sp-8);
+}
+
+.home-body h2 {
+  font-size: var(--fs-16);
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.home-body h2:not(.sr-only) + * {
+  margin-top: var(--sp-3);
+}
+
+.home-body h2 + .home-note {
+  margin-top: 2px;
+}
+
+.home-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+
+.home-section-head > .text-button {
+  margin: 0 calc(var(--sp-2) * -1) 0 0;
+}
+
+.home-note {
+  color: var(--text-2);
+  font-size: var(--fs-13);
+  line-height: 1.6;
+}
+
+.home-body ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* 影片列：整列都能按，滑過時只換底色。 */
+.home-row,
+.home-feature {
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+}
+
+.home-row {
+  display: grid;
+  grid-template-columns: 112px minmax(0, 1fr) minmax(0, max-content) auto;
+  align-items: center;
+  gap: var(--sp-4);
+  padding: var(--sp-2);
+  border-radius: var(--r-lg);
+  transition: background-color var(--t-fast);
+}
+
+.home-row:hover {
+  background: var(--raised);
+}
+
+.home-row .video-thumb {
+  border-radius: var(--r-md);
+}
+
+.home-main .home-list {
+  margin-inline: calc(var(--sp-2) * -1);
+}
+
+.home-row-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.home-row-title {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: var(--fs-15);
+  font-weight: 600;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.home-row-place {
+  overflow: hidden;
+  color: var(--text-2);
+  font-size: var(--fs-13);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.home-row > .video-status {
+  color: var(--text-2);
+  font-size: var(--fs-13);
+  text-align: right;
+}
+
+.home-row-favorite {
+  width: 16px;
+  height: 16px;
+  color: var(--star);
+  fill: currentColor;
+}
+
+.home-row.is-compact {
+  grid-template-columns: 112px minmax(0, 1fr);
+  gap: var(--sp-3);
+}
+
+.home-row.is-compact .home-row-title {
+  font-size: var(--fs-14);
+}
+
+.home-more {
+  margin-top: var(--sp-3);
+}
+
+.home-blank {
+  display: grid;
+  justify-items: start;
+  gap: var(--sp-3);
+  padding: var(--sp-6) 0;
+  color: var(--text-2);
+}
+
+/* 最近在看的那一部放大，是首頁唯一的大圖。 */
+.home-resume {
+  display: grid;
+  gap: var(--sp-3);
+}
+
+.home-feature {
+  position: relative;
+  display: grid;
+  gap: var(--sp-3);
+  align-content: start;
+}
+
+.home-feature .video-thumb {
+  border-radius: var(--r-lg);
+}
+
+.home-feature .video-thumb > .icon {
+  width: 32px;
+  height: 32px;
+}
+
+.home-feature .video-thumb-length {
+  right: 8px;
+  bottom: 12px;
+  padding: 0 6px;
+  font-size: var(--fs-12);
+  line-height: 20px;
+}
+
+.home-feature .video-thumb-progress {
+  height: 4px;
+}
+
+.home-feature-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  padding-right: 112px;
+}
+
+.home-feature-title {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: var(--fs-18);
+  font-weight: 600;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.home-feature-go {
+  position: absolute;
+  right: 0;
+  bottom: 4px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 0 var(--sp-4) 0 var(--sp-3);
+  border-radius: var(--r-md);
+  background: var(--accent-solid);
+  color: var(--on-accent);
+  font-size: var(--fs-14);
+  font-weight: 600;
+  transition: background-color var(--t-fast);
+}
+
+.home-feature-go .icon {
+  width: 18px;
+  height: 18px;
+}
+
+.home-feature:hover .home-feature-go {
+  background: var(--accent-solid-hover);
+}
+
+/* 右側：等你確認與處理中，各自是一份短清單。 */
+.home-side-title {
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.home-side li + li {
+  border-top: 1px solid var(--line);
+}
+
+.home-waiting > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: var(--sp-3);
+  min-height: 56px;
+  padding: var(--sp-2) 0;
+}
+
+.home-waiting .home-side-title {
+  display: -webkit-box;
+  line-height: 1.45;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.home-waiting-count {
+  color: var(--warn-ink);
+  font-size: var(--fs-13);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.home-waiting .outline-button {
+  min-height: var(--h-control-sm);
+  padding: 0 var(--sp-3);
+  font-size: var(--fs-13);
+}
+
+.home-jobs > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px var(--sp-3);
+  padding: var(--sp-3) 0;
+}
+
+.home-jobs > li:first-child {
+  padding-top: 0;
+}
+
+.home-jobs .home-side-title {
+  grid-column: 1 / -1;
+}
+
+.home-job-step,
+.home-job-percent {
+  color: var(--text-2);
+  font-size: var(--fs-13);
+  font-variant-numeric: tabular-nums;
+}
+
+.home-job-step {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 工作進度條：首頁與處理工作共用。 */
+.job-progress {
+  display: block;
+  grid-column: 1 / -1;
+  height: 4px;
+  margin-top: 6px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: rgba(var(--accent-rgb), 0.24);
+}
+
+.job-progress > span {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--accent-solid);
+  transform-origin: 0 50%;
+  transition: transform var(--t-slow) var(--ease);
+}
+
+@container library-home (min-width: 560px) {
+  .home-resume.is-alone .home-feature {
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+    gap: var(--sp-6);
+    align-items: center;
+  }
+
+  .home-resume.is-alone .home-feature-copy {
+    padding: 0 0 56px;
+  }
+
+  .home-resume.is-alone .home-feature-go {
+    right: auto;
+    bottom: calc(50% - 48px);
+    left: calc(52.4% + 12px);
+  }
+
+  .home-resume:not(.is-alone) {
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+    gap: var(--sp-5);
+  }
+
+  .home-side:has(> section + section) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container library-home (min-width: 940px) {
+  .home-body.has-side {
+    grid-template-columns: minmax(0, 1fr) 288px;
+    gap: var(--sp-10);
+  }
+
+  .home-body.has-side > .home-side {
+    grid-template-columns: minmax(0, 1fr);
+    order: 2;
+  }
+}
+
+@media (max-width: 980px) {
+  .app-shell .home-area {
+    flex: 1 1 auto;
+    height: auto;
+    min-height: 0;
+  }
+}
+
+@container library-home (max-width: 559px) {
+  .home-row {
+    grid-template-columns: 124px minmax(0, 1fr) auto;
+    gap: 2px var(--sp-3);
+  }
+
+  .home-row .video-thumb {
+    grid-row: 1 / span 2;
+  }
+
+  .home-row-copy {
+    align-self: end;
+  }
+
+  .home-row:not(:has(> .video-status > *)) .home-row-copy {
+    grid-row: 1 / span 2;
+    align-self: center;
+  }
+
+  .home-row > .video-status {
+    grid-column: 2;
+    align-self: start;
+    text-align: left;
+  }
+
+  .home-row-title {
+    font-size: var(--fs-14);
+  }
+
+  .home-row.is-compact {
+    grid-template-columns: 124px minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 720px) {
+  .library-home {
+    padding: var(--sp-4) var(--sp-4) calc(var(--sp-8) + env(safe-area-inset-bottom));
+  }
+
+  .home-head {
+    margin-bottom: var(--sp-4);
+  }
+
+  .home-heading h1 {
+    font-size: var(--fs-20);
+  }
+}

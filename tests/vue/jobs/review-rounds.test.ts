@@ -25,5 +25,5 @@ it("mounts independent native selectors on the legacy workspace", async () => {
   menu.value = "0";
   menu.dispatchEvent(new Event("change"));
   expect(reading.value).toBe("2");
-  expect(root.textContent).toContain("摘要 AI 複審");
+  expect(root.textContent).toContain("摘要複查");
 });

@@ -8,6 +8,7 @@ import StudyNotesShelf from "@/features/notes/StudyNotesShelf.vue";
 import {
   createStudyNotesClient,
   type StudyNote,
+  type StudyNoteInput,
   type StudyNotesClient,
 } from "@/features/notes/client";
 import { useLibraryStore } from "@/stores/library";
@@ -224,7 +225,7 @@ describe("StudyNotesShelf", () => {
     await wrapper.get("textarea").setValue("重點摘要");
     await wrapper.get(".study-notes__cancel").trigger("click");
     expect(confirm).toHaveBeenCalledOnce();
-    expect(wrapper.find("[role='dialog']").exists()).toBe(true);
+    expect(wrapper.find("form.study-notes__editor").exists()).toBe(true);
 
     confirm.mockReturnValue(true);
     await wrapper.get(".study-notes__save").trigger("click");
@@ -260,21 +261,125 @@ describe("StudyNotesShelf", () => {
     expect((wrapper.get(".study-notes__add").element as HTMLButtonElement).disabled).toBe(true);
     expect((wrapper.get("li .study-notes__actions button").element as HTMLButtonElement).disabled).toBe(true);
     expect((wrapper.get("textarea").element as HTMLTextAreaElement).disabled).toBe(true);
-    await wrapper.get(".vidora-dialog-close").trigger("click");
-    await wrapper.get(".vidora-dialog-backdrop").trigger("keydown", { key: "Escape" });
+    await wrapper.get("form").trigger("keydown", { key: "Escape" });
+    await wrapper.get("form").trigger("submit");
     expect((wrapper.get(".study-notes__cancel").element as HTMLButtonElement).disabled).toBe(true);
-    expect(wrapper.find("[role='dialog']").exists()).toBe(true);
+    expect(wrapper.find("form.study-notes__editor").exists()).toBe(true);
     expect(confirm).not.toHaveBeenCalled();
     expect(client.create).toHaveBeenCalledOnce();
 
     resolveCreate(created);
     await flushPromises();
-    expect(wrapper.find("[role='dialog']").exists()).toBe(false);
+    expect(wrapper.find("form.study-notes__editor").exists()).toBe(false);
     await wrapper.get(".study-notes__add").trigger("click");
     await wrapper.get("textarea").setValue("第二則草稿");
     await flushPromises();
-    expect(wrapper.find("[role='dialog']").exists()).toBe(true);
+    expect(wrapper.find("form.study-notes__editor").exists()).toBe(true);
     expect(wrapper.get("textarea").element.value).toBe("第二則草稿");
+    wrapper.unmount();
+  });
+
+  async function mountShelf(existing: StudyNote[], confirm: () => boolean = () => true) {
+    const client = {
+      list: vi.fn(async () => existing),
+      create: vi.fn(async (_videoId: string, input: StudyNoteInput) => ({ ...note(99, input.timestampMs), ...input })),
+      update: vi.fn(async (_videoId: string, id: number, input: StudyNoteInput) => ({ ...note(id, input.timestampMs), ...input })),
+      delete: vi.fn(async () => undefined),
+    } satisfies StudyNotesClient;
+    const library = useLibraryStore(pinia);
+    library.currentVideo = detailFor();
+    const store = useStudyNotesStore(pinia);
+    store.setClient(client);
+    const wrapper = mount(StudyNotesShelf, {
+      attachTo: document.body,
+      global: { plugins: [pinia], provide: { [WORKSPACE_CONFIRM]: confirm } },
+    });
+    await flushPromises();
+    return { client, library, store, wrapper };
+  }
+
+  it("opens the editor at the playhead and lets Escape leave an untouched draft without asking", async () => {
+    const confirm = vi.fn(() => true);
+    const { store, wrapper } = await mountShelf([], confirm);
+    store.setPlayheadMs(95_400);
+    wrapper.vm.addNote();
+    await flushPromises();
+    expect(document.activeElement).toBe(wrapper.get("textarea").element);
+    expect(wrapper.get<HTMLInputElement>(".study-notes__time-field input").element.value).toBe("1:35");
+
+    await wrapper.get("textarea").trigger("keydown", { key: "Escape" });
+    await flushPromises();
+    expect(confirm).not.toHaveBeenCalled();
+    expect(wrapper.find("form").exists()).toBe(false);
+    expect(document.activeElement).toBe(wrapper.get(".study-notes__add").element);
+    wrapper.unmount();
+  });
+
+  it("keeps the exact position of a note until its time is rewritten", async () => {
+    const { client, store, wrapper } = await mountShelf([note(1, 1_234)]);
+    await wrapper.get("[aria-label='編輯筆記']").trigger("click");
+    await wrapper.get("textarea").setValue("補充");
+    await wrapper.get("textarea").trigger("keydown", { key: "Enter", metaKey: true });
+    await flushPromises();
+    expect(client.update).toHaveBeenLastCalledWith("A", 1, { timestampMs: 1_234, text: "補充" });
+
+    await wrapper.get("[aria-label='編輯筆記']").trigger("click");
+    const time = wrapper.get(".study-notes__time-field input");
+    await time.setValue("一分半");
+    await wrapper.get("form").trigger("submit");
+    expect(wrapper.get("[role='alert']").text()).toBe("時間請寫成 1:35 或 1:02:09。");
+    expect(client.update).toHaveBeenCalledOnce();
+
+    await time.setValue("0:42");
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+    expect(client.update).toHaveBeenLastCalledWith("A", 1, { timestampMs: 42_000, text: "補充" });
+
+    store.setPlayheadMs(12_345);
+    await wrapper.get("[aria-label='編輯筆記']").trigger("click");
+    await wrapper.findAll("form button").find((button) => button.text().startsWith("用目前時間"))?.trigger("click");
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+    expect(client.update).toHaveBeenLastCalledWith("A", 1, { timestampMs: 12_345, text: "補充" });
+    wrapper.unmount();
+  });
+
+  it("asks before an unsaved note is left for another one, and protects it from a video switch", async () => {
+    const confirm = vi.fn(() => false);
+    const { library, wrapper } = await mountShelf([note(1, 1_000, "第一則"), note(2, 2_000, "第二則")], confirm);
+    await wrapper.get("[data-note-id='1'] [aria-label='編輯筆記']").trigger("click");
+    expect(library.guardActive()).toBe(false);
+    await wrapper.get("textarea").setValue("改到一半");
+    expect(library.guardActive()).toBe(true);
+
+    await wrapper.get("[data-note-id='2'] [aria-label='編輯筆記']").trigger("click");
+    await flushPromises();
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(wrapper.get("textarea").element.value).toBe("改到一半");
+
+    confirm.mockReturnValue(true);
+    await wrapper.get("[data-note-id='2'] [aria-label='編輯筆記']").trigger("click");
+    await flushPromises();
+    expect(wrapper.get("textarea").element.value).toBe("第二則");
+    expect(wrapper.get("[data-note-id='1']").text()).toContain("第一則");
+    expect(library.guardActive()).toBe(false);
+    wrapper.unmount();
+  });
+
+  it("refuses an empty note and shows why the server refused one", async () => {
+    const { client, wrapper } = await mountShelf([]);
+    await wrapper.get(".study-notes__add").trigger("click");
+    await wrapper.get("textarea").setValue("   ");
+    await wrapper.get("form").trigger("submit");
+    expect(wrapper.get("[role='alert']").text()).toBe("請輸入筆記內容。");
+    expect(client.create).not.toHaveBeenCalled();
+
+    client.create.mockRejectedValueOnce(new Error("時間超過影片長度"));
+    await wrapper.get("textarea").setValue("重點");
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+    expect(wrapper.findAll("[role='alert']").map((alert) => alert.text())).toEqual(["時間超過影片長度"]);
+    expect(wrapper.get("textarea").element.value).toBe("重點");
     wrapper.unmount();
   });
 });

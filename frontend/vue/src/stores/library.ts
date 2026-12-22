@@ -145,6 +145,8 @@ export const useLibraryStore = defineStore("library", () => {
   const archivedFolders: Ref<FolderListItem[]> = ref([]);
   const archived: Ref<boolean> = ref(false);
   const currentFolderId: Ref<string | null> = ref(null);
+  /** 使用者點開來看的資料夾，首頁會改列這個資料夾；空值表示總覽。 */
+  const browsedFolderId: Ref<string | null> = ref(null);
   const search: Ref<string> = ref("");
   const tags: Ref<string[]> = ref([]);
   const activeTagOptions: Ref<string[]> = ref([]);
@@ -196,7 +198,10 @@ export const useLibraryStore = defineStore("library", () => {
     const video = currentVideo.value;
     if (video?.id === videoId && video.mediaKey === mediaKey) video.lastPlayedMs = position;
     const listed = videos.value.find((item) => item.id === videoId && item.mediaKey === mediaKey);
-    if (listed) listed.lastPlayedMs = position;
+    if (listed) {
+      listed.lastPlayedMs = position;
+      listed.lastPlayedAt = new Date().toISOString();
+    }
   });
 
   function api(): WorkspaceLibraryClient {
@@ -364,6 +369,16 @@ export const useLibraryStore = defineStore("library", () => {
   }
 
   /**
+   * 背景工作做完後更新清單。正在看的那支影片只換上新內容，不會因為清單正在
+   * 搜尋或篩選就被關掉，也不會搶走使用者剛選的影片。
+   */
+  async function refreshAfterJob(videoId: string): Promise<void> {
+    await refreshInBackground();
+    if (!videoId || currentVideo.value?.id !== videoId || pendingVideoId.value) return;
+    await openVideo(videoId, () => currentVideo.value?.id === videoId && !pendingVideoId.value);
+  }
+
+  /**
    * Reload folders + videos + move-undos + folder order. `preferredId` is the
    * video to keep/reopen (legacy default = the current one); a viewer switch
    * made while the refresh was in flight always wins (app.ts:1282-1285).
@@ -466,6 +481,25 @@ export const useLibraryStore = defineStore("library", () => {
     currentVideo.value = null;
     showVideoInAddressBar("");
     saveLibrarySelection();
+  }
+
+  /** 回到首頁總覽：先問還沒儲存的編輯，再關閉影片，並清掉搜尋、篩選與已封存的檢視。 */
+  async function goHome(): Promise<void> {
+    if (pendingVideoId.value) {
+      cancelVideoOpen();
+      showVideoInAddressBar(currentVideo.value?.id ?? "");
+    }
+    const intent = ++selectionIntent;
+    if (currentVideo.value && guardActive("draft")
+      && (!await confirmDraftSwitch() || intent !== selectionIntent)) return;
+    browsingRevision += 1;
+    clearTimeout(searchTimer);
+    search.value = "";
+    tags.value = [];
+    archived.value = false;
+    browsedFolderId.value = null;
+    if (currentVideo.value) clearCurrentVideo();
+    if (loadedQuery !== JSON.stringify(libraryQuery())) await runRefresh(null, { saveProgress: false });
   }
 
   function cancelVideoOpen(): void {
@@ -689,6 +723,7 @@ export const useLibraryStore = defineStore("library", () => {
     browsingRevision += 1;
     archived.value = next;
     currentFolderId.value = null;
+    browsedFolderId.value = null;
     cancelVideoOpen();
     showVideoInAddressBar(currentVideo.value?.id ?? "");
     await runRefresh(undefined);
@@ -713,6 +748,7 @@ export const useLibraryStore = defineStore("library", () => {
     }
     browsingRevision += 1;
     currentFolderId.value = folderId;
+    browsedFolderId.value = folderId;
     selectedIds.value = new Set();
     orderGeneration += 1;
     folderOrder.value = [];
@@ -972,6 +1008,12 @@ export const useLibraryStore = defineStore("library", () => {
     }
   }
 
+  /** 校正項目處理完一處，清單上的待確認數量就跟著更新，不必重抓整份清單。 */
+  function setProofreadingOpen(videoId: string, open: number): void {
+    const listed = videos.value.find((item) => item.id === videoId);
+    if (listed) listed.proofreadingOpen = open;
+  }
+
   /** app.ts:5689-5695 toggleFavorite. */
   async function toggleFavorite(): Promise<void> {
     const video = currentVideo.value;
@@ -1072,6 +1114,7 @@ export const useLibraryStore = defineStore("library", () => {
     archivedFolders,
     archived,
     currentFolderId,
+    browsedFolderId,
     search,
     tags,
     availableTags,
@@ -1115,8 +1158,10 @@ export const useLibraryStore = defineStore("library", () => {
     currentHashVideoId,
     // actions
     refresh: runRefresh,
+    refreshAfterJob,
     captureUploadRefresh,
     openVideo,
+    goHome,
     savePlaybackPosition: playbackProgress.save,
     clearCurrentVideo,
     openFromHash,
@@ -1142,6 +1187,7 @@ export const useLibraryStore = defineStore("library", () => {
     reorderNeighbor,
     updateVideo,
     toggleFavorite,
+    setProofreadingOpen,
     moveCurrentVideoToFolder,
     deleteCurrentVideo,
     refetchCurrentVideo,

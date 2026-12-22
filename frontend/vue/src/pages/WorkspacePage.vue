@@ -181,3 +181,5 @@ onBeforeUnmount(() => {
 
 <style src="../components/page-base.css"></style>
 <style src="../features/workspace/workspace.css"></style>
+<style src="../features/library/library.css"></style>
+<style src="../features/study/study.css"></style>

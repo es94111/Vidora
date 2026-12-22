@@ -18,7 +18,7 @@ import type {
   VideoDetailInfo,
   VideoListItem,
 } from "@/api/types";
-import { videoDetailsText, videoDetailsTitle, videoTitleText } from "@/features/library/labels";
+import { newestVideos, resumableVideos, videoDetailsTitle, videoStatusParts, videoTitleText } from "@/features/library/labels";
 
 // W07 library store behaviour, ported 1:1 from app.ts (call-site line refs in
 // stores/library.ts): L01 empty/error/large/search-clear, L02 search semantics
@@ -412,15 +412,41 @@ describe("stores/library — L04 favourite + finished markers (X31)", () => {
     expect(useLibraryStore().isCompleted(finished)).toBe(true);
     expect(useLibraryStore().isCompleted(midway)).toBe(false);
     // The marker shows the stored position as a position — never as watched time.
-    expect(videoDetailsText(finished)).toContain("✓ 已看完");
-    expect(videoDetailsText(finished)).not.toContain("觀看");
-    expect(videoDetailsText(midway)).toContain("上次 00:00:30");
-    expect(videoDetailsText(midway)).not.toContain("已看完");
-    expect(videoDetailsText(untouched)).toContain("2 KB");
-    expect(videoDetailsText(listItem(ID_A, { tags: ["one", "two", "three", "four"] }))).toContain("#one #two +2");
-    expect(videoDetailsTitle(finished)).toContain("已看完（上次播放 00:01:39）");
+    const texts = (video: VideoListItem): string[] => videoStatusParts(video).map((part) => part.text);
+    expect(texts(finished)).toContain("已看完");
+    expect(texts(midway)).toContain("看到 0:30");
+    expect(texts(midway)).not.toContain("已看完");
+    expect(texts(untouched).join()).not.toContain("看到");
+    expect(videoDetailsTitle(finished)).toContain("上次播放到 1:39");
+    expect(videoDetailsTitle(untouched)).toContain("2 KB");
+    expect(videoDetailsTitle(listItem(ID_A, { tags: ["one", "two"] }))).toContain("標籤：one、two");
     expect(videoTitleText({ title: "原文標題", translatedTitle: " 翻譯  標題 " })).toBe("翻譯 標題");
     expect(videoTitleText({ title: "原文標題", translatedTitle: "  " })).toBe("原文標題");
+  });
+
+  it("puts what needs attention first in the status line", () => {
+    const video = listItem(ID_A, { durationMs: 100_000, lastPlayedMs: 30_000, segmentCount: 4, proofreadingOpen: 2 });
+    expect(videoStatusParts(video, { status: "running", progress: 40 })).toEqual([
+      { text: "處理中 40%", tone: "busy" },
+      { text: "看到 0:30", tone: "" },
+      { text: "2 處待確認", tone: "waiting" },
+    ]);
+    expect(videoStatusParts(listItem(ID_B), { status: "queued", progress: 0 })).toEqual([{ text: "排隊中", tone: "busy" }]);
+    expect(videoStatusParts(listItem(ID_B, { segmentCount: 0 }))).toEqual([{ text: "尚無逐字稿", tone: "" }]);
+  });
+
+  it("offers only videos worth resuming, most recently played first", () => {
+    const at = (id: string, lastPlayedMs: number, lastPlayedAt: string): VideoListItem =>
+      listItem(id, { durationMs: 600_000, lastPlayedMs, lastPlayedAt });
+    const older = at("older", 60_000, "2026-12-01T00:00:00Z");
+    const newer = at("newer", 90_000, "2026-12-03T00:00:00Z");
+    const glanced = at("glanced", 2_000, "2026-12-04T00:00:00Z");
+    const credits = at("credits", 590_000, "2026-12-04T00:00:00Z");
+    expect(resumableVideos([older, glanced, credits, newer]).map((video) => video.id)).toEqual(["newer", "older"]);
+    expect(newestVideos([
+      listItem("first", { createdAt: "2026-12-01T00:00:00Z" }),
+      listItem("second", { createdAt: "2026-12-02T00:00:00Z" }),
+    ]).map((video) => video.id)).toEqual(["second", "first"]);
   });
 });
 

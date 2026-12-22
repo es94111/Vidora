@@ -100,6 +100,7 @@ const schemaProvider = () => captions.styleSchemaSource;
 /* ── seek / playhead / timeline hooks (app.ts:3256-3265, :3303) ───────── */
 
 captions.setSeekHandler((milliseconds) => shellRef.value?.seekTo(milliseconds));
+captions.setClipHandler(playClip);
 chapters.setSeekHandler((milliseconds) => shellRef.value?.seekTo(milliseconds));
 studyNotes.setSeekHandler((milliseconds) => shellRef.value?.seekTo(milliseconds));
 // W10: answer timestamps/sources jump through the same seam (app.ts:3256).
@@ -113,6 +114,8 @@ ask.setFrameSource(createVideoFrameSource(
 
 onBeforeUnmount(() => {
   captions.setSeekHandler(null);
+  captions.setClipHandler(null);
+  stopClip();
   chapters.setSeekHandler(null);
   chapters.detach();
   studyNotes.setSeekHandler(null);
@@ -131,10 +134,55 @@ const timelineChapters = computed(() => chapters.chapters.map((item) => ({
 let playheadSource: HTMLVideoElement | null = null;
 const onTimeupdate = (): void => {
   const milliseconds = Math.round((playheadSource?.currentTime ?? 0) * 1000);
+  watchClip(milliseconds);
+  captions.setPlayheadMs(milliseconds);
   chapters.setPlayheadMs(milliseconds);
   studyNotes.setPlayheadMs(milliseconds);
   ask.setPlayheadMs(milliseconds);
 };
+
+/* ── 只播放一小段：校正時逐句核對，播完就停在句尾 ─────────────────────── */
+
+let clip: { startMs: number; endMs: number } | null = null;
+let clipTimer: ReturnType<typeof setTimeout> | null = null;
+
+function stopClip(): void {
+  clip = null;
+  if (clipTimer) clearTimeout(clipTimer);
+  clipTimer = null;
+}
+
+function playClip(startMs: number, endMs: number): void {
+  stopClip();
+  if (!shellRef.value?.playerEl) return;
+  clip = { startMs, endMs };
+  shellRef.value.seekTo(startMs);
+}
+
+/** timeupdate 約每 250 毫秒一次，最後一小段改用計時器停得準一點。 */
+function watchClip(milliseconds: number): void {
+  if (!clip) return;
+  const player = shellRef.value?.playerEl;
+  // 使用者自己拖到別的位置，就不再替他停下來。
+  if (!player || milliseconds < clip.startMs - 1000 || milliseconds > clip.endMs + 1000) {
+    stopClip();
+    return;
+  }
+  const remaining = (clip.endMs - milliseconds) / (player.playbackRate || 1);
+  if (remaining <= 0) {
+    player.pause();
+    stopClip();
+    return;
+  }
+  if (remaining < 300 && !clipTimer && !player.paused) {
+    const current = clip;
+    clipTimer = setTimeout(() => {
+      if (clip !== current) return;
+      player.pause();
+      stopClip();
+    }, remaining);
+  }
+}
 
 watch(
   () => shellRef.value?.playerEl ?? null,

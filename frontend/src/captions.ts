@@ -600,6 +600,33 @@ interface CaptionsGlobalApi {
     return { cue, timing: { ...cue, end_ms: Math.max(Number(cue.end_ms), until) } };
   }
 
+  // Han and kana count one by one, other scripts by the word, so a shared term
+  // such as "index" does not make a sentence look like its own translation.
+  const SPOKEN_UNIT = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]|(?:(?![\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}])[\p{L}\p{M}\p{N}])+/gu;
+
+  /**
+   * Whether both lines say the same thing in the same language, as they do for a
+   * recording that is already in Chinese: its translation only tidies the words.
+   * Either side may be the longer one, because a cue and its segment do not always
+   * cover the same words. The transcript panel follows the same rule
+   * (frontend/vue/src/core/captionText.ts).
+   */
+  function repeatsSource(sourceText: string, translatedText: string): boolean {
+    const [shorter, longer] = [sourceText, translatedText]
+      .map((text) => text.normalize("NFKC").toLowerCase().match(SPOKEN_UNIT) || [])
+      .sort((left, right) => left.length - right.length);
+    if (!shorter.length) return false;
+    if (shorter.join(" ") === longer.join(" ")) return true;
+    if (!shorter.some((unit) => /\p{Script=Han}/u.test(unit))) return false;
+    const left = [...longer];
+    const shared = shorter.filter((unit) => {
+      const at = left.indexOf(unit);
+      if (at >= 0) left.splice(at, 1);
+      return at >= 0;
+    });
+    return shared.length > shorter.length * 0.75;
+  }
+
   /** A renderer-independent snapshot, also usable by a host's frame capture. */
   function selectCaption(data: CaptionsData | null | undefined, milliseconds: number): CaptionsSnapshot {
     const segments = Array.isArray(data?.segments) ? data.segments : [];
@@ -618,7 +645,9 @@ interface CaptionsGlobalApi {
       || (sourceText ? MISSING_TRANSLATION : ""));
     return {
       mode, segment, translationCue,
-      sourceLines: mode === "translated" || mode === "none" ? []
+      // One line is enough when the second would repeat it, and leaves more of
+      // the picture visible.
+      sourceLines: mode === "translated" || mode === "none" || mode === "bilingual" && repeatsSource(groupedSource || sourceText, translatedText) ? []
         : groupedSource ? [groupedSource] : layoutLines(row, "source", sourceText),
       translatedLines: mode === "original" || mode === "none" ? [] : (cues.length
         ? [translatedText].filter(Boolean) : layoutLines(row, "translated", translatedText)),
@@ -1246,7 +1275,51 @@ interface CaptionsGlobalApi {
       trackUrl = "";
       trackKey = "";
       trackInputs = [];
+      cueLines.clear();
       for (const url of pendingUrls.keys()) revokePending(url);
+    }
+
+    // The browser paints native cues, so the room the player controls take is
+    // written into each cue; the overlay follows the same offset in captions.css.
+    // The cues are held on to: one that is let go can come back as another object,
+    // and its raised line would then pass for the original.
+    let cueLines = new Map<TextTrackCue, LineAndPositionSetting>();
+    let liftKey = "";
+
+    function liftNativeCues() {
+      const list = track?.track?.cues;
+      if (destroyed || !list?.length || track!.track.mode !== "showing") return;
+      const picture = pictureBounds();
+      const reserved = nativeFullscreen() || !options.container ? 0
+        : Number.parseFloat(view.getComputedStyle?.(options.container)?.getPropertyValue?.("--caption-controls-offset")) || 0;
+      const edge = 100 - reserved * picture.viewport.height / picture.height;
+      const lift = (current: CaptionsStyle) => current.position !== "bottom" ? 0 : Math.max(0,
+        picture.viewport.top + (100 - nativeLayout(current, picture).vertical) * picture.viewport.height / 100 - edge);
+      const styles = [style(), style(undefined, true)];
+      const lifts = styles.map(lift);
+      // Two lines at the bottom are one block and move together.
+      if (styles.every((current) => current.position === "bottom")) lifts.fill(Math.max(...lifts));
+      const key = JSON.stringify(lifts);
+      // The previous file's cues stay in the list until the next one has loaded.
+      if (key === liftKey && list.length === cueLines.size && cueLines.has(list[0]) && cueLines.has(list[list.length - 1])) return;
+      liftKey = key;
+      const cues = Array.from(list) as VTTCue[];
+      cueLines = new Map(cues.map((cue) => [cue, cueLines.get(cue) ?? cue.line]));
+      let moved = false;
+      for (const cue of cues) {
+        const line = cueLines.get(cue);
+        if (typeof line !== "number") continue;
+        const raised = Math.max(0, line - lifts[cue.text.startsWith("<c.source>") ? 1 : 0]);
+        if (cue.line === raised) continue;
+        cue.line = raised;
+        moved = true;
+      }
+      // Chromium leaves the cues of a paused picture where they were painted
+      // until the track is shown again.
+      if (moved && track!.track.activeCues?.length) {
+        track!.track.mode = "hidden";
+        track!.track.mode = "showing";
+      }
     }
 
     function syncNativeTrack(data: CaptionsData | null | undefined = getData(), currentStyle: CaptionsStyle = style()): boolean {
@@ -1286,6 +1359,7 @@ interface CaptionsGlobalApi {
       }
       applyNativeStyle(currentStyle, layout, secondaryStyle, secondaryLayout);
       track.track.mode = mode === "none" ? "disabled" : useNative ? "showing" : "hidden";
+      liftNativeCues();
       return useNative;
     }
 
@@ -1693,6 +1767,9 @@ interface CaptionsGlobalApi {
     const observer = globalThis.ResizeObserver ? new globalThis.ResizeObserver(resize) : null;
     observer?.observe(player);
     if (options.container && options.container !== player) observer?.observe(options.container);
+    // The controls announce themselves through the container's classes.
+    const controlsObserver = options.container && globalThis.MutationObserver ? new globalThis.MutationObserver(liftNativeCues) : null;
+    controlsObserver?.observe(options.container!, { attributes: true, attributeFilter: ["class"] });
 
     return Object.freeze({
       schema, style, presentation, renderControls, syncControls, readControls, apply, render, clear,
@@ -1714,6 +1791,7 @@ interface CaptionsGlobalApi {
         clear();
         removers.forEach((remove) => remove());
         observer?.disconnect();
+        controlsObserver?.disconnect();
         if (pendingResize !== null) {
           // The handle mirrors how it was scheduled: rAF id vs timer id.
           if (view.cancelAnimationFrame && typeof pendingResize === "number") {

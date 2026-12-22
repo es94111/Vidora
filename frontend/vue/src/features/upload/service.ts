@@ -75,6 +75,8 @@ export interface UploadTask {
   folderId: string | null;
   autoProcess: boolean;
   reviewRounds?: number;
+  /** 逐字稿校正上限；沒有指定時由伺服器的預設決定。 */
+  correctionPasses?: number;
   languageSelection: LanguageChoice | null;
   fallbackChunkSize: number;
   videoId: string | null;
@@ -96,6 +98,7 @@ export interface EnqueueOptions {
   folderId: string | null;
   autoProcess: boolean;
   reviewRounds?: number;
+  correctionPasses?: number;
   languageSelection: LanguageChoice | null;
   fallbackChunkSize: number;
 }
@@ -391,6 +394,7 @@ export function createUploadService(deps: UploadServiceDeps): UploadService {
       if (task.autoProcess && task.languageSelection) {
         query.set("auto_process", "1");
         if (task.reviewRounds !== undefined) query.set("review_rounds", String(task.reviewRounds));
+        if (task.correctionPasses !== undefined) query.set("correction_passes", String(task.correctionPasses));
         query.set("language_selection", JSON.stringify(task.languageSelection));
       }
 
@@ -574,6 +578,7 @@ export function createUploadService(deps: UploadServiceDeps): UploadService {
         folderId: options.folderId,
         autoProcess: options.autoProcess,
         reviewRounds: options.reviewRounds ?? DEFAULT_REVIEW_ROUNDS,
+        correctionPasses: options.correctionPasses,
         languageSelection: options.languageSelection,
         fallbackChunkSize: options.fallbackChunkSize > 0
           ? options.fallbackChunkSize

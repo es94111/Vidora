@@ -89,6 +89,14 @@ import {
   type VideoUpdateValues,
   type WorkspaceConfigInfo,
 } from "../types";
+import {
+  decodeProofreadingDecision,
+  decodeProofreadingState,
+  proofreadingDecisionBody,
+  type ProofreadingDecisionInfo,
+  type ProofreadingDecisionInput,
+  type ProofreadingStateInfo,
+} from "../proofreading";
 import { createInvalidResponseError, isApiError } from "../errors";
 import { createRetryGate, runOnce, runSafeRead, type RetryGate } from "../retry";
 import { createTransport, type Transport } from "../transport";
@@ -197,6 +205,7 @@ export interface UrlImportInput {
   importMode?: "playlist" | "single";
   downloadResolution?: DownloadResolution;
   reviewRounds?: number;
+  correctionPasses?: number;
   downloadShortEdge?: number;
 }
 
@@ -207,6 +216,7 @@ export interface PlaylistImportInput {
   languageSelection: LanguageChoice;
   downloadResolution?: DownloadResolution;
   reviewRounds?: number;
+  correctionPasses?: number;
 }
 
 /** W08 URL / playlist import surface (app.ts:2596-2606, 2757-2765, 2808-2815). */
@@ -380,9 +390,26 @@ export interface WorkspaceSubtitleApi {
    */
   startVideoProcessing(
     videoId: string,
-    input: { languageSelection: { mode: string; ids: readonly string[] }; reviewRounds?: number },
+    input: {
+      languageSelection: { mode: string; ids: readonly string[] };
+      reviewRounds?: number;
+      correctionPasses?: number;
+    },
     signal?: AbortSignal,
   ): Promise<JobDetailInfo | null>;
+}
+
+/** AI 校正報告與逐項處理。 */
+export interface WorkspaceProofreadingApi {
+  /** GET /api/videos/{id}/proofreading — `report: null` 代表目前字幕沒有校正紀錄。 */
+  getProofreading(videoId: string, signal?: AbortSignal): Promise<ProofreadingStateInfo>;
+  /** POST /api/videos/{id}/proofreading/{item} — 採用、改回、保留、改寫或重新打開。 */
+  decideProofreading(
+    videoId: string,
+    itemId: string,
+    input: ProofreadingDecisionInput,
+    signal?: AbortSignal,
+  ): Promise<ProofreadingDecisionInfo>;
 }
 
 /** W09 chapters surface (chapters.ts:65-370 endpoint calls). */
@@ -446,6 +473,7 @@ export type WorkspaceTransferClient = WorkspaceLibraryClient &
   WorkspaceImportApi &
   WorkspaceJobsApi &
   WorkspaceSubtitleApi &
+  WorkspaceProofreadingApi &
   WorkspaceChaptersApi &
   WorkspaceAskApi;
 
@@ -509,6 +537,7 @@ function subtitleOperationBody(operation: SubtitleOperation): Record<string, unk
   }
   if (operation.type === "merge") return { type: "merge", ids: [...(operation.ids ?? [])] };
   if (operation.type === "delete") return { type: "delete", id: operation.id ?? "" };
+  if (operation.type === "set_text") return { type: "set_text", id: operation.id, source_text: operation.sourceText };
   return { type: "split_long" };
 }
 
@@ -865,6 +894,7 @@ export function createWorkspaceClient(options: WorkspaceClientOptions = {}): Wor
       // app.ts:2763: `import_mode` rides along only for YouTube playlist URLs.
       if (input.importMode) body.import_mode = input.importMode;
       if (input.reviewRounds !== undefined) body.review_rounds = input.reviewRounds;
+      if (input.correctionPasses !== undefined) body.correction_passes = input.correctionPasses;
       if (input.downloadResolution) body.download_resolution = input.downloadResolution;
       if (input.downloadShortEdge !== undefined) body.download_short_edge = input.downloadShortEdge;
       const result = await write(`/api/videos/import-url`, {
@@ -886,6 +916,7 @@ export function createWorkspaceClient(options: WorkspaceClientOptions = {}): Wor
           folder_id: input.folderId,
           language_selection: input.languageSelection,
           ...(input.reviewRounds !== undefined ? { review_rounds: input.reviewRounds } : {}),
+          ...(input.correctionPasses !== undefined ? { correction_passes: input.correctionPasses } : {}),
           ...(input.downloadResolution ? { download_resolution: input.downloadResolution } : {}),
         },
         decode: decodeImportConfirmResult,
@@ -1138,6 +1169,7 @@ export function createWorkspaceClient(options: WorkspaceClientOptions = {}): Wor
         method: "POST",
         body: {
           ...(input.reviewRounds !== undefined ? { review_rounds: input.reviewRounds } : {}),
+          ...(input.correctionPasses !== undefined ? { correction_passes: input.correctionPasses } : {}),
           language_selection: {
             mode: input.languageSelection.mode,
             ids: [...input.languageSelection.ids],
@@ -1147,6 +1179,23 @@ export function createWorkspaceClient(options: WorkspaceClientOptions = {}): Wor
         signal,
       });
       return result ? result.job : null;
+    },
+
+    getProofreading: (videoId, signal) =>
+      read(`/api/videos/${encodeURIComponent(videoId)}/proofreading`, decodeProofreadingState, signal),
+
+    decideProofreading: async (videoId, itemId, input, signal) => {
+      const result = await write(
+        `/api/videos/${encodeURIComponent(videoId)}/proofreading/${encodeURIComponent(itemId)}`,
+        {
+          method: "POST",
+          body: proofreadingDecisionBody(input),
+          decode: decodeProofreadingDecision,
+          signal,
+        },
+      );
+      if (!result) throw createInvalidResponseError("empty", "", 200);
+      return result;
     },
 
     /* ── W09 小節（chapters.ts:65-370 endpoint calls） ─────────────────── */

@@ -20,6 +20,7 @@ registerWorkspacePanel(defineWorkspacePanel({
   icon: "i-book-open",
   placement: "tool",
   order: 20,
+  wide: true,
   source: { load: "lazy", component: () => import("./SubtitleEditor.vue").then((module) => module.default) },
 }));
 

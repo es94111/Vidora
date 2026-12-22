@@ -114,6 +114,7 @@ export const useCaptionsStore = defineStore("captions", () => {
   let notifier: CaptionsNotifier | null = null;
   let storage: KeyValueStore | null | undefined;
   let seekHandler: ((milliseconds: number) => void) | null = null;
+  let clipHandler: ((startMs: number, endMs: number) => void) | null = null;
 
   function api(): WorkspaceTransferClient {
     return (client ??= createWorkspaceClient());
@@ -143,6 +144,21 @@ export const useCaptionsStore = defineStore("captions", () => {
   /** app.ts:3256-3265 seekTo — the player notice copy lives behind the shell. */
   function requestSeek(milliseconds: number): void {
     seekHandler?.(milliseconds);
+  }
+
+  function setClipHandler(next: ((startMs: number, endMs: number) => void) | null): void {
+    clipHandler = next;
+  }
+
+  /** 只播放這一小段就停下來，用來逐句核對字幕。 */
+  function requestClip(startMs: number, endMs: number): void {
+    clipHandler?.(startMs, endMs);
+  }
+
+  /** 播放器目前的位置，讓逐字稿標示正在說的那一句。 */
+  const playheadMs = ref(0);
+  function setPlayheadMs(milliseconds: number): void {
+    playheadMs.value = milliseconds;
   }
 
   /* ── scope (L07/X10) ───────────────────────────────────────────────── */
@@ -211,7 +227,7 @@ export const useCaptionsStore = defineStore("captions", () => {
   const playbackIndex = computed(() => {
     const track = repairedTimeline.value;
     if (!track) return null;
-    const segmentStartById = new Map(track.segments.map((row) => [row.id, row.startMs]));
+    const segmentById = new Map(track.segments.map((row) => [row.id, row]));
     const playbackByOriginalId = new Map((track.seekCues ?? track.translationCues).map((cue) => [cue.id, cue]));
     // Both timeline joins preserve order and keep the first cue's id.
     // Bind absorbed rows to that cue only until the next retained id,
@@ -227,11 +243,16 @@ export const useCaptionsStore = defineStore("captions", () => {
         retained = undefined;
       }
     }
-    return { segmentStartById, playbackByOriginalId };
+    return { segmentById, playbackByOriginalId };
   });
 
+  /** The segment as the player times it. */
+  function playbackSegment(segment: SubtitleSegmentInfo): SubtitleSegmentInfo {
+    return playbackIndex.value?.segmentById.get(segment.id) ?? segment;
+  }
+
   function playbackStart(segment: SubtitleSegmentInfo): number {
-    return playbackIndex.value?.segmentStartById.get(segment.id) ?? segment.startMs;
+    return playbackSegment(segment).startMs;
   }
 
   function playbackCue(cue: TranslationCueInfo): TranslationCueInfo {
@@ -852,9 +873,14 @@ export const useCaptionsStore = defineStore("captions", () => {
   async function startVideoProcessing(
     selection: { mode: string; ids: readonly string[] },
     reviewRounds?: number,
+    correctionPasses?: number,
   ): Promise<JobDetailInfo | null> {
     const forVideoId = videoId.value;
-    return api().startVideoProcessing(forVideoId, { languageSelection: selection, ...(reviewRounds !== undefined ? { reviewRounds } : {}) });
+    return api().startVideoProcessing(forVideoId, {
+      languageSelection: selection,
+      ...(reviewRounds !== undefined ? { reviewRounds } : {}),
+      ...(correctionPasses !== undefined ? { correctionPasses } : {}),
+    });
   }
 
   /* ── glossary / lexicons / language (app.ts:3383-3419, :5033-5282) ─── */
@@ -964,6 +990,7 @@ export const useCaptionsStore = defineStore("captions", () => {
     revisions.value = [];
     revisionsCurrent.value = null;
     comparison.value = null;
+    playheadMs.value = 0;
     if (!detail) {
       videoId.value = "";
       segments.value = [];
@@ -998,6 +1025,11 @@ export const useCaptionsStore = defineStore("captions", () => {
     setNotifier,
     setSeekHandler,
     requestSeek,
+    setClipHandler,
+    requestClip,
+    playheadMs,
+    setPlayheadMs,
+    playbackSegment,
     playbackStart,
     playbackCue,
     // scope
@@ -1009,6 +1041,7 @@ export const useCaptionsStore = defineStore("captions", () => {
     baseRevision,
     durationMs,
     language,
+    hasMedia,
     segmentById,
     sourceTextById,
     captionData,

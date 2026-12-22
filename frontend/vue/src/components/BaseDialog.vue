@@ -240,7 +240,7 @@ watch(() => props.to, async () => {
             @pointerdown="emit('dismiss-pointerdown', $event)"
             @click="requestClose('button')"
           >
-            ×
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18"/></svg>
           </button>
         </header>
         <div class="vidora-dialog-body">
@@ -275,51 +275,97 @@ watch(() => props.to, async () => {
 .vidora-dialog {
   width: min(34rem, 100%);
   max-height: calc(100vh - 2rem);
+  max-height: calc(100dvh - 2rem);
   overflow: auto;
+  overscroll-behavior: contain;
   background: var(--panel, #f7fafa);
   color: var(--text, #172528);
   border: 1px solid var(--line, #d3dcdf);
-  border-radius: 10px;
+  border-radius: 14px;
   box-shadow: var(--shadow-dialog, 0 8px 28px rgba(23, 37, 40, 0.14));
+}
+
+.vidora-dialog--wide {
+  width: min(52rem, 100%);
 }
 
 .vidora-dialog:focus {
   outline: none;
 }
 
+/* 標題列固定在上方：內容再長，關閉鈕都在同一個位置。 */
 .vidora-dialog-header {
+  position: sticky;
+  top: 0;
+  z-index: 3;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
-  padding: 0.75rem 1rem;
+  min-height: 56px;
+  padding: 0.5rem 0.5rem 0.5rem 1rem;
   border-bottom: 1px solid var(--line, #d3dcdf);
+  background: var(--panel, #f7fafa);
 }
 
 .vidora-dialog-title {
   margin: 0;
-  font-size: 1.05rem;
+  font-size: 1.0625rem;
+  font-weight: 650;
+  line-height: 1.4;
 }
 
 .vidora-dialog-close {
-  border: 1px solid var(--line, #d3dcdf);
-  background: var(--surface, #ffffff);
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
   color: var(--text-2, #43565b);
-  border-radius: 6px;
-  line-height: 1;
-  padding: 0.25rem 0.5rem;
   cursor: pointer;
+  transition: background-color 0.15s, color 0.15s;
+}
+
+.vidora-dialog-close:hover {
+  background: var(--raised, #e7eded);
+  color: var(--text, #172528);
+}
+
+.vidora-dialog-close svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+}
+
+@media (pointer: coarse) {
+  .vidora-dialog-close {
+    width: 44px;
+    height: 44px;
+  }
 }
 
 .vidora-dialog-body {
   padding: 1rem;
 }
 
+/* 動作列固定在下方：不必捲到底就按得到。 */
 .vidora-dialog-footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 3;
   display: flex;
   justify-content: flex-end;
   gap: 0.5rem;
   padding: 0.75rem 1rem;
   border-top: 1px solid var(--line, #d3dcdf);
+  background: var(--panel, #f7fafa);
 }
 </style>

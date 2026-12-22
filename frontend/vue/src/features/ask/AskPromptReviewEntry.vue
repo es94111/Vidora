@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import BaseDialog from "../../components/BaseDialog.vue";
+import UiIcon from "../../components/UiIcon.vue";
 import { errorPresentation, isApiError } from "../../api/errors";
 import { useSessionStore } from "../../stores/session";
 import AskAnswerBody from "./AskAnswerBody.vue";
@@ -139,7 +140,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <button v-if="invitations.length" type="button" class="session-action" @click="open = true">Ask AI 回答評選</button>
+  <button v-if="invitations.length" type="button" class="session-action" @click="open = true"><UiIcon name="sparkles" /><span>Ask AI 回答評選</span></button>
   <BaseDialog :open="open" label="Ask AI 回答評選" panel-class="prompt-review-dialog" @request-close="close">
     <p v-if="error" role="alert">{{ error }}</p>
     <p v-if="loading" role="status">正在載入評選…</p>

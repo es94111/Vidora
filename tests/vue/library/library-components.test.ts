@@ -172,7 +172,7 @@ afterEach(() => {
 });
 
 describe("features/library/VideoList", () => {
-  it("keeps row DOM identity across reorders (G11/L08) and shows the legacy markers", async () => {
+  it("keeps row DOM identity across reorders (G11/L08) and says where each video stands", async () => {
     const store = useLibraryStore();
     store.setClient(clientDouble());
     store.currentFolderId = "f-1";
@@ -189,10 +189,11 @@ describe("features/library/VideoList", () => {
 
     // Marker semantics (app.ts:1750-1755, X31): position vs finished stay apart.
     const rows = wrapper.findAll(".nav-video");
-    expect(rows[0].text()).toContain("上次 00:00:05");
-    expect(rows[1].text()).toContain("★ · ✓ 已看完");
-    expect(rows[1].text()).not.toContain("觀看");
-    expect(rows[2].text()).toContain("MKV");
+    expect(rows[0].text()).toContain("看到 0:05");
+    expect(rows[1].text()).toContain("我的最愛");
+    expect(rows[1].text()).toContain("已看完");
+    expect(rows[1].text()).not.toContain("看到 ");
+    expect(rows[2].get(".nav-video-details").attributes("title")).toContain("MKV");
 
     // Reordering only re-patches rows — the same DOM nodes survive (stable keys).
     store.folderOrder = [ID_C, ID_B, ID_A];
@@ -211,6 +212,11 @@ describe("features/library/VideoList", () => {
     store.folderOrderRevision = 1;
     store.videos = [listItem(ID_A, { folderId: "f-1" }), listItem(ID_B, { folderId: "f-1" })];
     const wrapper = mountWith(VideoList);
+    // 平常只負責挑影片，按「管理」之後才有勾選與排序。
+    expect(wrapper.find('input[type="checkbox"]').exists()).toBe(false);
+    expect(wrapper.find(".library-order-controls").exists()).toBe(false);
+    expect(wrapper.get(".library-video-row").attributes("draggable")).toBe("false");
+    await wrapper.setProps({ managing: true });
     const checkbox = wrapper.findAll('input[type="checkbox"]')[0];
     await checkbox.setValue(true);
     expect([...store.selectedIds]).toEqual([ID_A]);
@@ -237,6 +243,8 @@ describe("features/library/VideoList", () => {
     store.setClient(clientDouble());
     const wrapper = mountWith(VideoList);
     expect(wrapper.text()).toContain("資料夾內沒有影片");
+    await wrapper.get("#addLibraryVideoButton").trigger("click");
+    expect(wrapper.emitted("add-video")).toHaveLength(1);
     store.search = "zzz";
     store.videos = [];
     await flushPromises();
@@ -260,8 +268,8 @@ describe("features/library/FolderList", () => {
 
     expect(wrapper.get("#activeFolderCount").text()).toBe("1");
     expect(wrapper.get("#archivedFolderCount").text()).toBe("1");
-    expect(wrapper.text()).toContain("2 部");
-    expect(wrapper.get(".folder-meta").attributes("title")).toContain("可播放");
+    expect(wrapper.get(".folder-count").text().replace(/\s+/g, " ")).toBe("共 2 部");
+    expect(wrapper.get(".folder-select").attributes("title")).toContain("可播放");
     const actions = wrapper.get(".folder-actions");
     expect(actions.attributes("aria-label")).toBe("管理資料夾：課程");
     expect(actions.attributes("title")).toBe("重新命名或封存資料夾");
@@ -352,7 +360,7 @@ describe("features/library/LibraryToolbar", () => {
     expect(store.tags).toEqual(["one", "two", "three", "four"]);
   });
 
-  it("offers available tags, searches URLs and emits the add-video intent", async () => {
+  it("offers available tags and searches URLs", async () => {
     const store = useLibraryStore();
     store.setClient(clientDouble({
       listAllVideos: async () => ({ videos: [listItem(ID_A, { tags: ["ml", "go"] })], total: 1 }),
@@ -364,9 +372,6 @@ describe("features/library/LibraryToolbar", () => {
     await wrapper.get("#availableTagFilter").setValue("ml");
     await flushPromises();
     expect(store.tags).toEqual(["ml"]);
-
-    await wrapper.get("#addLibraryVideoButton").trigger("click");
-    expect(wrapper.emitted("add-video")).toHaveLength(1);
   });
 });
 
@@ -391,6 +396,10 @@ describe("features/library/LibrarySidebar", () => {
     store.toggleVideoSelection(ID_A);
     const wrapper = mountWith(LibrarySidebar);
 
+    // 批次工具收在「管理」裡。
+    expect(wrapper.find("#libraryBulkActions").exists()).toBe(false);
+    await wrapper.get("#manageVideosButton").trigger("click");
+    expect(wrapper.get("#manageVideosButton").text()).toBe("完成");
     expect(wrapper.get("#librarySelectionCount").text()).toBe("已選 1 部");
     expect(wrapper.get("#bulkMoveButton").attributes("disabled")).toBeUndefined();
     await wrapper.get("#bulkMoveButton").trigger("click");
@@ -404,25 +413,33 @@ describe("features/library/LibrarySidebar", () => {
     expect(undoButton.text()).toContain("復原 3 部移動（");
     expect(undoButton.attributes("title")).toContain("不恢復分享授權");
 
-    expect(wrapper.get("#folderOrderHelp").text()).toContain("拖曳或用 ↑ ↓ 調整順序");
+    expect(wrapper.get("#folderOrderHelp").text()).toContain("拖曳或用上下箭頭調整順序");
     store.search = "x";
     await flushPromises();
     expect(wrapper.get("#folderOrderHelp").text()).toBe("清除搜尋與標籤篩選後可調整順序。");
   });
 
-  it("forwards add-video and opens tag editing for the current video", async () => {
+  it("leaves management with nothing still selected", async () => {
     const store = useLibraryStore();
     store.setClient(clientDouble());
-    store.currentVideo = detail(ID_A, { tags: ["current"] });
-    store.videos = [listItem(ID_A, { tags: ["current"] })];
+    store.videos = [listItem(ID_A), listItem(ID_B)];
+    const wrapper = mountWith(LibrarySidebar);
+
+    await wrapper.get("#manageVideosButton").trigger("click");
+    await wrapper.get('input[type="checkbox"]').setValue(true);
+    expect(store.selectionCount).toBe(1);
+    await wrapper.get("#manageVideosButton").trigger("click");
+    expect(store.selectionCount).toBe(0);
+    expect(wrapper.find('input[type="checkbox"]').exists()).toBe(false);
+  });
+
+  it("forwards add-video from an empty folder", async () => {
+    const store = useLibraryStore();
+    store.setClient(clientDouble());
     const wrapper = mountWith(LibrarySidebar);
 
     await wrapper.get("#addLibraryVideoButton").trigger("click");
     expect(wrapper.emitted("add-video")).toHaveLength(1);
-
-    await wrapper.get("#editCurrentVideoTags").trigger("click");
-    await vi.waitFor(() => expect(wrapper.find("#videoTagInput").exists()).toBe(true));
-    expect(wrapper.findAll(".video-tags-chip").map((chip) => chip.text().replace("×", "").trim())).toEqual(["current"]);
   });
 });
 
