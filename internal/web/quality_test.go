@@ -85,7 +85,7 @@ func TestPartialRepairDoesNotSkipSecondRound(t *testing.T) {
 	}
 }
 
-func TestRejectInvalidDraftAfterExhaustedRepair(t *testing.T) {
+func TestKeepDraftAfterExhaustedRepair(t *testing.T) {
 	f := newTranslateJobFixture(t, plainSegments("It cost 50 dollars.", "Keep it."))
 	rows := []map[string]any{
 		{"id": 1, "source_text": "It cost 50 dollars.", ai.TranslationContextKey: map[string]string{}},
@@ -105,8 +105,38 @@ func TestRejectInvalidDraftAfterExhaustedRepair(t *testing.T) {
 		got, err = translateBackgroundBatch(ctx, job, complete, rows, nil, "", 1, 1)
 		return err
 	})
-	if calls != 5 || len(got.translated) != 1 || got.translated[0]["text"] != "保留它" || len(got.unresolved) != 1 || numberOf(got.unresolved[0]["id"]) != 1 {
+	if calls != 5 || len(got.translated) != 2 || got.translated[0]["text"] != "花了 80 美元" || len(got.unresolved) != 0 || !containsMessage(notes, "其中 1 段可能改變原意") {
 		t.Fatalf("%d calls: %v %v", calls, got, notes)
+	}
+}
+
+// Standard processing has no review, but a changed number still gets one look.
+func TestChangedMeaningIsRetriedWithoutReviewRounds(t *testing.T) {
+	f := newTranslateJobFixture(t, plainSegments("It cost 50 dollars.", "Keep it."))
+	rows := []map[string]any{
+		{"id": 1, "source_text": "Keep it.", ai.TranslationContextKey: map[string]string{}},
+		{"id": 2, "source_text": "It cost 50 dollars.", ai.TranslationContextKey: map[string]string{}},
+	}
+	drafts := []map[string]any{{"id": 1, "text": "保留它"}, {"id": 2, "text": "花了 80 美元"}}
+	calls := 0
+	complete := func(messages []ai.Message, _ bool) (string, error) {
+		calls++
+		if strings.Contains(messages[1].Content.(string), "Keep it.") {
+			t.Error("asked again for a cue without a finding")
+		}
+		return `{"translations":[{"id":2,"text":"花了 50 美元"}]}`, nil
+	}
+	for _, params := range []map[string]any{{"review_rounds": 0}, {}} {
+		calls = 0
+		var got []map[string]any
+		_, notes := f.run("translate", params, func(ctx context.Context, job *jobs.Context) error {
+			var err error
+			got, err = reviewTranslations(ctx, job, complete, rows, drafts, nil)
+			return err
+		})
+		if calls != 1 || len(got) != 2 || got[0]["text"] != "保留它" || got[1]["text"] != "花了 50 美元" {
+			t.Fatalf("%d calls: %v %v", calls, got, notes)
+		}
 	}
 }
 

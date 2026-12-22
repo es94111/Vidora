@@ -115,6 +115,10 @@ func (s *Server) saveTranslatedBatch(ctx context.Context, job *jobs.Context, bat
 	if err := job.Check(ctx); err != nil {
 		return false, err
 	}
+	translated, err := s.keepExistingOverDoubts(ctx, job, batch, translated)
+	if err != nil {
+		return false, err
+	}
 	translations, cues, expected := translationWrites(batch, translated)
 	if len(translations) == 0 {
 		return true, nil
@@ -138,6 +142,44 @@ func (s *Server) saveTranslatedBatch(ctx context.Context, job *jobs.Context, bat
 	}
 	*revision = *revision + 1
 	return true, nil
+}
+
+// keepExistingOverDoubts drops a new translation with an open finding when the
+// viewer already has text there. That text may be a person's edit or have
+// passed the checks before. Without existing text the new one is always used.
+func (s *Server) keepExistingOverDoubts(ctx context.Context, job *jobs.Context, batch []translationUnit, translated []map[string]any) ([]map[string]any, error) {
+	doubted := func(row map[string]any) bool { return row[translationDoubt] != nil }
+	if !slices.ContainsFunc(translated, doubted) {
+		return translated, nil
+	}
+	cues, err := s.store.ListTranslationCues(ctx, job.VideoID, jobOwner(job))
+	if err != nil {
+		return nil, err
+	}
+	results := rowsByID(translated)
+	var kept []map[string]any
+	for _, unit := range batch {
+		row := results[numberOf(unit.input["id"])]
+		if row != nil && doubted(row) && hasTranslation(unit.sources, cues) {
+			kept = append(kept, unit.input)
+		}
+	}
+	if len(kept) == 0 {
+		return translated, nil
+	}
+	held := rowsByID(kept)
+	accepted := slices.DeleteFunc(slices.Clone(translated), func(row map[string]any) bool { return held[numberOf(row["id"])] != nil })
+	accepted, kept = protectIncompleteTranslations(batch, cues, accepted, kept)
+	job.Warn(ctx, fmt.Sprintf("新譯文未通過核對，保留 %d 段原有字幕。", len(kept)))
+	return accepted, nil
+}
+
+// hasTranslation reports whether any of the segments already shows text.
+func hasTranslation(segments, cues []map[string]any) bool {
+	return slices.ContainsFunc(segments, func(segment map[string]any) bool {
+		return strings.TrimSpace(textValue(segment["source_text"])) != "" &&
+			len(missingTranslationSegments([]map[string]any{segment}, cues)) == 0
+	})
 }
 
 // translateBatchProblems logs what a batch left behind: segments the model
@@ -241,7 +283,7 @@ func translateBackgroundBatch(ctx context.Context, job *jobs.Context, complete a
 		if err == nil {
 			outcome.translated, err = reviewTranslations(ctx, job, checked, input, outcome.translated, terms)
 		} else if !jobStopError(ctx, err) {
-			outcome.translated = verifiedTranslations(ctx, job, input, outcome.translated, terms)
+			outcome.translated = markDoubtedTranslations(ctx, job, input, outcome.translated, terms)
 		}
 		if len(outcome.translated)+len(outcome.unresolved) != len(input) {
 			accepted := make(map[int64]bool, len(outcome.translated))

@@ -92,70 +92,127 @@ func reviewRounds(job *jobs.Context) int {
 }
 
 func reviewTranslations(ctx context.Context, job *jobs.Context, complete ai.CompleteFunc, input, drafts []map[string]any, terms []ai.GlossaryTerm) ([]map[string]any, error) {
+	var err error
 	for round := 1; round <= reviewRounds(job); round++ {
-		if err := job.Check(ctx); err != nil {
+		if drafts, err = reviewRound(ctx, job, complete, input, drafts, terms, round); err != nil {
 			return nil, err
 		}
-		var stats ai.ReviewStats
-		revised, err := ai.ReviewTranslationBatch(complete, input, drafts, terms, round, &stats)
-		if stats.Checked > 0 && revised != nil {
-			message := fmt.Sprintf("翻譯複審第 %d 輪，檢查 %d 段，標記 %d 段，補修 %d 段，沿用前稿 %d 段。", round, stats.Checked, stats.Flagged, stats.Repaired, stats.Flagged-stats.Repaired)
-			if stats.Flagged > 0 {
-				message += fmt.Sprintf("原因 %v。", stats.Reasons)
-			}
-			if stats.Flagged > stats.Repaired {
-				message += fmt.Sprintf("補修後仍未通過的原因 %v。", stats.Unresolved)
-				job.Warn(ctx, message)
-			} else {
-				job.Note(ctx, message)
-			}
-		}
-		if err != nil {
-			if jobStopError(ctx, err) {
-				return nil, err
-			}
-			if revised != nil {
-				drafts = revised
-				job.Warn(ctx, "局部補譯未完成，已保留通過複審的段落。")
-				continue
-			}
-			reason := ai.TranslationFailureReason(err)
-			job.Warn(ctx, fmt.Sprintf("第 %d 輪翻譯複審%s，這批保留上一版譯文並核對疑點。", round, reason))
-			continue
-		}
-		drafts = revised
 	}
-	return verifiedTranslations(ctx, job, input, drafts, terms), nil
+	if reviewRounds(job) == 0 {
+		if drafts, err = retryChangedMeaning(ctx, job, complete, input, drafts, terms); err != nil {
+			return nil, err
+		}
+	}
+	return markDoubtedTranslations(ctx, job, input, drafts, terms), nil
 }
 
-// Do not treat a failed first draft as a verified fallback. The caller
-// preserves existing translations and accounts for unanswered source IDs.
-func verifiedTranslations(ctx context.Context, job *jobs.Context, input, drafts []map[string]any, terms []ai.GlossaryTerm) []map[string]any {
-	sources := make(map[int64]map[string]any, len(input))
-	for _, row := range input {
-		sources[numberOf(row["id"])] = row
+// reviewRound returns the drafts with every accepted revision. It only fails
+// when the job has to stop.
+func reviewRound(ctx context.Context, job *jobs.Context, complete ai.CompleteFunc, input, drafts []map[string]any, terms []ai.GlossaryTerm, round int) ([]map[string]any, error) {
+	if err := job.Check(ctx); err != nil {
+		return nil, err
 	}
-	_, pinned := job.Params["review_rounds"]
-	issues := map[string]int{}
-	accepted := make([]map[string]any, 0, len(drafts))
+	var stats ai.ReviewStats
+	revised, err := ai.ReviewTranslationBatch(complete, input, drafts, terms, round, &stats)
+	if stats.Checked > 0 && revised != nil {
+		message := fmt.Sprintf("翻譯複審第 %d 輪，檢查 %d 段，標記 %d 段，補修 %d 段，沿用前稿 %d 段。", round, stats.Checked, stats.Flagged, stats.Repaired, stats.Flagged-stats.Repaired)
+		if stats.Flagged > 0 {
+			message += fmt.Sprintf("原因 %v。", stats.Reasons)
+		}
+		if stats.Flagged > stats.Repaired {
+			message += fmt.Sprintf("補修後仍未通過的原因 %v。", stats.Unresolved)
+			job.Warn(ctx, message)
+		} else {
+			job.Note(ctx, message)
+		}
+	}
+	switch {
+	case err == nil:
+		return revised, nil
+	case jobStopError(ctx, err):
+		return nil, err
+	case revised != nil:
+		job.Warn(ctx, "局部補譯未完成，已保留通過複審的段落。")
+		return revised, nil
+	}
+	job.Warn(ctx, fmt.Sprintf("第 %d 輪翻譯複審%s，這批保留上一版譯文並核對疑點。", round, ai.TranslationFailureReason(err)))
+	return drafts, nil
+}
+
+// retryChangedMeaning gives standard processing, which has no review, one look
+// at the cues whose translation states another fact than the source.
+func retryChangedMeaning(ctx context.Context, job *jobs.Context, complete ai.CompleteFunc, input, drafts []map[string]any, terms []ai.GlossaryTerm) ([]map[string]any, error) {
+	sources := rowsByID(input)
+	var rows, changed []map[string]any
 	for _, draft := range drafts {
-		text := textValue(draft["text"])
-		if issue := ai.TranslationCueIssue(sources[numberOf(draft["id"])], text, text, terms); issue != "" {
-			issues[issue]++
-			if pinned {
-				continue
+		row, text := sources[numberOf(draft["id"])], textValue(draft["text"])
+		if ai.MeaningChanged(ai.TranslationCueIssue(row, text, text, terms)) {
+			rows, changed = append(rows, row), append(changed, draft)
+		}
+	}
+	if len(rows) == 0 {
+		return drafts, nil
+	}
+	job.Note(ctx, fmt.Sprintf("有 %d 段譯文可能改變原意，集中補譯一次。", len(rows)))
+	changed, err := reviewRound(ctx, job, complete, rows, changed, terms, 1)
+	if err != nil {
+		return nil, err
+	}
+	repaired := rowsByID(changed)
+	result := make([]map[string]any, len(drafts))
+	for i, draft := range drafts {
+		result[i] = draft
+		if row := repaired[numberOf(draft["id"])]; row != nil {
+			result[i] = row
+		}
+	}
+	return result, nil
+}
+
+func rowsByID(rows []map[string]any) map[int64]map[string]any {
+	byID := make(map[int64]map[string]any, len(rows))
+	for _, row := range rows {
+		byID[numberOf(row["id"])] = row
+	}
+	return byID
+}
+
+// translationDoubt is set on a translation that did not pass the checks.
+const translationDoubt = "doubt"
+
+// markDoubtedTranslations reports what the checks still find. It never drops a
+// translation: a viewer is better served by a doubtful line than by none. The
+// review only replaces a draft by a version without findings, so the draft is
+// the best candidate. saveTranslatedBatch keeps existing text over a doubt.
+func markDoubtedTranslations(ctx context.Context, job *jobs.Context, input, drafts []map[string]any, terms []ai.GlossaryTerm) []map[string]any {
+	sources := rowsByID(input)
+	issues := map[string]int{}
+	var changed []int
+	earliest := int64(0)
+	for _, draft := range drafts {
+		row, text := sources[numberOf(draft["id"])], textValue(draft["text"])
+		issue := ai.TranslationCueIssue(row, text, text, terms)
+		if issue == "" {
+			continue
+		}
+		issues[issue]++
+		draft[translationDoubt] = issue
+		if ai.MeaningChanged(issue) {
+			if start := numberOf(row["start_ms"]); len(changed) == 0 || start < earliest {
+				earliest = start
 			}
+			changed = append(changed, int(numberOf(draft["id"])))
 		}
-		accepted = append(accepted, draft)
 	}
-	if len(issues) > 0 {
-		action := "沿用舊工作的初稿"
-		if pinned {
-			action = "未通過的片段保留原有字幕或列為缺譯"
-		}
-		job.Warn(ctx, fmt.Sprintf("譯文核對疑點 %v，%s。", issues, action))
+	if len(issues) == 0 {
+		return drafts
 	}
-	return accepted
+	message := fmt.Sprintf("譯文核對疑點 %v，仍採用目前最好的譯文。", issues)
+	if len(changed) > 0 {
+		message += fmt.Sprintf("其中 %d 段可能改變原意，請檢查（最早位於 %s，字幕 ID：%s）。", len(changed), clockText(earliest), ai.IDList(changed))
+	}
+	job.Warn(ctx, message)
+	return drafts
 }
 
 // Pair a full translation with every source row it covers, once. Only use
