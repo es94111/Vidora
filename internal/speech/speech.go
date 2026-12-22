@@ -17,7 +17,7 @@ import (
 	"unicode/utf8"
 )
 
-// Provider request sizing and silence-detection defaults.
+// Provider request sizing.
 const (
 	DefaultClipWorkers = 4
 	DefaultClipSeconds = 240
