@@ -24,12 +24,16 @@ func TestBridgeEnglishNounPhrase(t *testing.T) {
 		t.Fatal("mutated originals")
 	}
 	rows[2]["speaker"] = "second"
-	if presentationGroups(rows, cues, &budget)[0].joined {
+	separate := func() bool {
+		pages, _ := PlaybackTranslations(rows, cues, budget)
+		return pages[len(pages)-1]["text"] == "不同的檔案"
+	}
+	if !separate() {
 		t.Fatal("merged speakers")
 	}
 	delete(rows[2], "speaker")
 	cues[1]["start_ms"] = 5600
-	if presentationGroups(rows, cues, &budget)[0].joined {
+	if !separate() {
 		t.Fatal("merged manual timing")
 	}
 }
@@ -37,19 +41,23 @@ func TestBridgeEnglishNounPhrase(t *testing.T) {
 func TestShortLineUsesOnlyFreeTime(t *testing.T) {
 	rows := []map[string]any{{"id": 1, "source_text": "Okay?", "start_ms": 100, "end_ms": 500}, {"id": 2, "source_text": "Here.", "start_ms": 1180, "end_ms": 1500}}
 	cues := []map[string]any{{"source_segment_ids": []any{1}, "text": "好嗎？", "start_ms": 100, "end_ms": 500}, {"source_segment_ids": []any{2}, "text": "這裡。", "start_ms": 1250, "end_ms": 1500}}
-	got, ok := holdShortLines(rows, cues, false)
+	budget := BudgetFromSettings(nil)
+	got, ok := PlaybackTranslations(rows, cues, budget)
 	if !ok || got[0]["end_ms"] != int64(1180) || got[1]["end_ms"] != 1500 || cues[0]["end_ms"] != 500 {
 		t.Fatal(got)
 	}
 	rows[0]["source_text"] = "好。"
 	for _, original := range []bool{true, false} {
-		got, ok := holdShortLines(rows, cues, original)
+		got, ok := PlaybackSources(rows)
+		if !original {
+			got, ok = PlaybackTranslations(rows, cues, budget)
+		}
 		if !ok || got[0]["end_ms"] != int64(1180) || rows[0]["end_ms"] != 500 {
 			t.Fatal(got)
 		}
 	}
 	cues[0]["end_ms"] = 450
-	if _, changed := holdShortLines(rows, cues, false); changed {
+	if got, _ := PlaybackTranslations(rows, cues, budget); got[0]["end_ms"] != 450 {
 		t.Fatal("extended manual subcue")
 	}
 }

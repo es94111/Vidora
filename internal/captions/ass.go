@@ -408,7 +408,12 @@ func exportAss(segments []map[string]any, language string, settings map[string]a
 			if text == "" {
 				continue
 			}
-			wrapped = append(wrapped, wrapCaptionText(text, wrapWidth, wrapFontPx, wrapSpacingPx, maxUnits, inlineTags))
+			for _, line := range strings.Split(wrapCaptionText(text, wrapWidth, wrapFontPx, wrapSpacingPx, maxUnits, inlineTags), "\n") {
+				if entry.order == 0 {
+					line = trimFinalMarks(line)
+				}
+				wrapped = append(wrapped, line)
+			}
 		}
 		content := strings.Join(wrapped, "\n")
 		if content == "" {
@@ -521,4 +526,29 @@ func assTextUnits(text string, inlineTags bool) int {
 		}
 	}
 	return units
+}
+
+// groupEvenly splits count positions into groups contiguous groups whose sizes
+// differ by at most one.
+func groupEvenly(count, groups int) [][]int {
+	result := make([][]int, 0, groups)
+	if groups < 1 || count < groups {
+		return result
+	}
+	base := count / groups
+	extra := count % groups
+	position := 0
+	for group := 0; group < groups; group++ {
+		size := base
+		if group < extra {
+			size++
+		}
+		members := make([]int, 0, size)
+		for offset := 0; offset < size; offset++ {
+			members = append(members, position)
+			position++
+		}
+		result = append(result, members)
+	}
+	return result
 }

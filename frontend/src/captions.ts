@@ -768,17 +768,17 @@ interface CaptionsGlobalApi {
       });
     const cues: CaptionsNativeCue[] = [];
     const plan = (lines: string[], timing: CaptionsTiming | null | undefined,
-      currentStyle: CaptionsStyle, currentLayout: CaptionsNativeLayout) => {
+      currentStyle: CaptionsStyle, currentLayout: CaptionsNativeLayout, translated: boolean) => {
       let text = lines.join("\n");
       if (currentStyle.format === "ass" && currentStyle.values.inline_font_scale) text = text.replace(/\{\\fs\d+(?:\.\d+)?\}/g, "");
-      return captionPagePlan(captionPages(text, currentLayout.maxEm, currentLayout.maxLines, false, currentLayout.maxUnits), timing, mode === "bilingual");
+      return captionPagePlan(captionPages(text, currentLayout.maxEm, currentLayout.maxLines, false, currentLayout.maxUnits, translated), timing, mode === "bilingual");
     };
     for (let index = 0; index + 1 < times.length; index += 1) {
       const start = times[index];
       const end = times[index + 1];
       const snapshot = selectCaption(data, start + (end - start) / 2);
-      const source = plan(snapshot.sourceLines, snapshot.sourceTiming, secondaryStyle, secondaryLayout);
-      const translation = plan(snapshot.translatedLines, snapshot.translationTiming, style, layout);
+      const source = plan(snapshot.sourceLines, snapshot.sourceTiming, secondaryStyle, secondaryLayout, false);
+      const translation = plan(snapshot.translatedLines, snapshot.translationTiming, style, layout, true);
       const pageTimes = [...new Set([start, end, ...[...source, ...translation].flatMap((page) => [page.start, page.end])
         .filter((time) => time > start && time < end)])].sort((a, b) => a - b);
       for (let page = 0; page + 1 < pageTimes.length; page += 1) {
@@ -1011,13 +1011,20 @@ interface CaptionsGlobalApi {
     return groups;
   }
 
-  function captionPages(text: string, maxEm: number, maxLines: number, protectInline = false, maxUnits = Infinity): string[] {
+  // Chinese subtitles end no line with a comma or a period. Same rule as
+  // trimFinalMarks() on the server; Japanese and Korean keep their marks.
+  function trimFinalMarks(line: string): string {
+    if (/[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(line)) return line;
+    return line.replace(/\s*[，、。；．]+\s*$/u, "") || line;
+  }
+
+  function captionPages(text: string, maxEm: number, maxLines: number, protectInline = false, maxUnits = Infinity, translated = false): string[] {
     const lines: string[] = [];
     for (const paragraph of String(text ?? "").replace(/\r\n?/g, "\n").split("\n")) {
       const fits = captionMeasure(paragraph, protectInline) <= maxEm && captionUnits(paragraph, protectInline) <= maxUnits;
       lines.push(...(fits ? [paragraph] : captionWrapParagraph(paragraph, maxEm, protectInline, maxUnits)));
     }
-    return captionGroupLines(lines, maxLines).map((group) => group.join("\n"));
+    return captionGroupLines(translated ? lines.map(trimFinalMarks) : lines, maxLines).map((group) => group.join("\n"));
   }
 
   function styleReadout(field: CaptionsStyleField, value: CaptionsFieldValue): string {
@@ -1555,9 +1562,10 @@ interface CaptionsGlobalApi {
       const spacing = Math.max(0, Number.parseFloat(element?.style?.letterSpacing) || 0);
       const maxEm = Math.max(0.1, (width - paddingX * 2) / (fontPx + spacing * 2) * 0.9);
       const protectInline = currentStyle.format === "ass" && currentStyle.values.inline_font_scale;
-      const key = `${maxEm.toFixed(2)}\u0000${maxLines}\u0000${currentStyle.lineUnits}\u0000${protectInline}\u0000${raw}`;
+      const translated = element === translation || dataMode(data) === "translated";
+      const key = `${translated}\u0000${maxEm.toFixed(2)}\u0000${maxLines}\u0000${currentStyle.lineUnits}\u0000${protectInline}\u0000${raw}`;
       if (paginationCache.has(key)) return paginationCache.get(key)!;
-      const result = captionPages(raw, maxEm, maxLines, protectInline, currentStyle.lineUnits);
+      const result = captionPages(raw, maxEm, maxLines, protectInline, currentStyle.lineUnits, translated);
       if (paginationCache.size >= 160) paginationCache.clear();
       paginationCache.set(key, result);
       return result;

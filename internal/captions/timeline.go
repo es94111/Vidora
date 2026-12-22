@@ -13,7 +13,7 @@ import (
 // PlaybackSplit repairs the viewing copy before applying the normal display budget.
 func PlaybackSplit(rows, cues []map[string]any, budget SplitBudget) ([]map[string]any, []map[string]any) {
 	rows, cues, _ = ReadableTimeline(rows, cues)
-	return SentenceSplit(rows, cues, budget)
+	return cutForDisplay(rows, cues, budget)
 }
 
 // Allow for quantization when a damaged track has been exported and

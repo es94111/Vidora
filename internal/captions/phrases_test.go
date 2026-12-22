@@ -18,7 +18,7 @@ func TestGroupedChinesePhrases(t *testing.T) {
 	cues := []map[string]any{cue}
 	for _, lang := range []string{"bilingual", "translated"} {
 		got := ExportTrack(rows, "srt", lang, cues, nil)
-		if strings.Count(got, " --> ") != 2 || !strings.Contains(got, "很明顯，\n\n2\n00:00:03,600 --> 00:00:06,200") || !strings.Contains(got, "因為現有工具還不夠好") {
+		if strings.Count(got, " --> ") != 2 || !strings.Contains(got, "很明顯\n\n2\n00:00:03,600 --> 00:00:06,200") || !strings.Contains(got, "因為現有工具還不夠好") {
 			t.Fatal(got)
 		}
 	}
@@ -30,12 +30,11 @@ func TestGroupedChinesePhrases(t *testing.T) {
 	if !strings.Contains(got, "00:00:00.500 --> 00:00:03.600") || !strings.Contains(got, "00:00:03.600 --> 00:00:05.600") {
 		t.Fatal(got)
 	}
-	rows[2]["end_ms"], cue["end_ms"] = 8200, 8200
+	rows[2]["end_ms"], cue["start_ms"], cue["end_ms"] = 8200, 200, 8200
 	for _, phrase := range []string{target, "第一句。第二句。"} {
 		cue["text"] = phrase
-		pages, _ := newPaginationWork().phrasePages(rows, cue, BudgetFromSettings(nil))
-		if len(pages) != 2 || pages[0]["end_ms"] != int64(3600) ||
-			stringOf(pages[0]["translated_text"])+stringOf(pages[1]["translated_text"]) != phrase {
+		pages := shown(rows, cues)
+		if len(pages) != 2 || pages[0]["end_ms"] != int64(3600) || spokenText(pages) != withoutMarks(phrase) {
 			t.Fatalf("long or multi-sentence cue: %v", pages)
 		}
 	}
@@ -55,12 +54,19 @@ func TestCaptionEllipsis(t *testing.T) {
 	}
 }
 
-func TestPhrasePagesRetryAtLaterTimestamp(t *testing.T) {
-	rows := []map[string]any{
-		{"start_ms": 0, "end_ms": 2000, "source_text": "abcdefgh"},
-		{"start_ms": 2000, "end_ms": 6000, "source_text": "abcd"},
-		{"start_ms": 6000, "end_ms": 10000, "source_text": "efgh"},
+// grouped builds one translation over several source rows.
+func grouped(text string, ends []int64, sources ...string) (rows, cues []map[string]any) {
+	var ids []any
+	from := int64(0)
+	for i, source := range sources {
+		rows = append(rows, map[string]any{"id": i + 1, "start_ms": from, "end_ms": ends[i], "source_text": source})
+		ids, from = append(ids, i+1), ends[i]
 	}
+	rows[0]["translated_text"] = text
+	return rows, []map[string]any{{"id": 90, "start_ms": 0, "end_ms": from, "text": text, "source_segment_ids": ids}}
+}
+
+func TestGroupedPagesAvoidLongCues(t *testing.T) {
 	for _, pair := range [][2]string{
 		{"第一句。", "第二句。"},
 		{"他說『第一句。』", "接著說第二句。"},
@@ -75,128 +81,34 @@ func TestPhrasePagesRetryAtLaterTimestamp(t *testing.T) {
 		{"先確認內容，\u200D ", "再核對結果"},
 		{"先確認內容\u0600：\uFE0F", "再核對結果"},
 	} {
-		cue := map[string]any{"start_ms": 0, "end_ms": 10000, "text": pair[0] + pair[1]}
-		pages, _ := newPaginationWork().phrasePages(rows, cue, BudgetFromSettings(nil))
+		rows, cues := grouped(pair[0]+pair[1], []int64{2000, 6000, 10000}, "abcdefgh", "abcd", "efgh")
+		pages := shown(rows, cues)
 		if len(pages) != 2 || pages[0]["end_ms"] != int64(6000) ||
-			pages[0]["translated_text"] != strings.TrimSpace(pair[0]) || pages[1]["translated_text"] != pair[1] {
-			t.Errorf("wanted two complete sentences %v at 6s, got %v", pair, pages)
+			pages[0]["text"] != trimFinalMarks(strings.TrimSpace(pair[0])) || pages[1]["text"] != trimFinalMarks(pair[1]) {
+			t.Errorf("wanted two complete clauses %q at 6s, got %v", pair, pages)
 		}
 	}
 }
 
-func TestPhrasePagesAbandonUnusableCuts(t *testing.T) {
-	// Many clause and time combinations but no way to fit the last word.
-	// A bounded search must discard all partial results before fallback.
-	var rows []map[string]any
-	var ids []any
-	for i := 0; i < 12; i++ {
-		ids = append(ids, i+1)
-		rows = append(rows, map[string]any{"id": i + 1, "start_ms": i * 1000, "end_ms": (i + 1) * 1000, "source_text": "part"})
-	}
-	cue := map[string]any{"start_ms": 0, "end_ms": 12000, "text": strings.Repeat("還有一點，", 10) + strings.Repeat("長", 60)}
-	target := stringOf(cue["text"])
-	rows[0]["translated_text"], cue["source_segment_ids"] = target, ids
-	cues := []map[string]any{cue}
-	if len(TranslationGroups(rows, cues)) != 1 {
-		t.Fatal("fixture must exercise grouped subtitles")
-	}
-	if parts, translations := newPaginationWork().phrasePages(rows, cue, BudgetFromSettings(nil)); len(parts) != 0 || len(translations) != 0 {
-		t.Fatal("partial pages escaped fallback", parts, translations)
-	}
-	playback, paged := PlaybackTranslations(rows, cues, BudgetFromSettings(nil))
-	if paged || len(playback) != 1 || playback[0]["text"] != target {
-		t.Fatal("playback lost the original cue", playback)
-	}
-	srt := ExportTrack(rows, "srt", "translated", cues, nil)
-	var text strings.Builder
-	for _, block := range strings.Split(strings.TrimSpace(srt), "\n\n") {
-		lines := strings.Split(block, "\n")
-		if len(lines) < 3 {
-			t.Fatal("invalid SRT", block)
+func TestDenseGroupsKeepEveryWord(t *testing.T) {
+	// Far more clauses than time, and a last one that no cut can help.
+	for _, text := range []string{
+		strings.Repeat("還有一點，", 10) + strings.Repeat("長", 60),
+		strings.Repeat("還有一點，", 400) + strings.Repeat("長", 60),
+	} {
+		var ends []int64
+		var sources []string
+		for i := int64(1); i <= 12; i++ {
+			ends, sources = append(ends, i*1000), append(sources, "part")
 		}
-		text.WriteString(strings.Join(lines[2:], ""))
-	}
-	if text.String() != target {
-		t.Fatal("export lost text", srt)
-	}
-}
-
-func TestPaginationWorkLimit(t *testing.T) {
-	const text = "第一句。第二句。"
-	rows := []map[string]any{
-		{"start_ms": 0, "end_ms": 2000, "source_text": "one"},
-		{"start_ms": 2000, "end_ms": 4000, "source_text": "two"},
-	}
-	cue := map[string]any{"start_ms": 0, "end_ms": 4000, "text": text}
-	// Input validation, the whole phrase, one comparison and both children.
-	cost := len(rows) + 6 + 3*len(text) + rowComparisonCost
-	work := paginationWork{remaining: 2*cost - 1}
-	pages, _ := work.phrasePages(rows, cue, BudgetFromSettings(nil))
-	if len(pages) != 2 || work.remaining != cost-1 {
-		t.Fatalf("unexpected first group: %v, remaining %d", pages, work.remaining)
-	}
-	// Run out in the right child after the left one has already succeeded.
-	for range 2 {
-		pages, translations := work.phrasePages(rows, cue, BudgetFromSettings(nil))
-		if len(pages) != 0 || len(translations) != 0 || work.remaining != 0 {
-			t.Fatalf("partial pages or renewed budget: %v, %d", pages, work.remaining)
+		rows, cues := grouped(text, ends, sources...)
+		if len(TranslationGroups(rows, cues)) != 1 {
+			t.Fatal("fixture must exercise grouped subtitles")
 		}
-	}
-}
-
-func TestPaginationFallback(t *testing.T) {
-	// Enough complex groups to spend the shared allowance. The last group
-	// is easy to split on its own, so a per-group reset would be visible.
-	var rows, cues []map[string]any
-	var want strings.Builder
-	for group := 0; group < 100; group++ {
-		text := strings.Repeat("還有一點，", 15) + strings.Repeat("長", 60)
-		if group == 0 || group == 99 {
-			text = "第一句。第二句。"
+		if got := spokenText(shown(rows, cues)); got != withoutMarks(text) {
+			t.Errorf("lost text: %d of %d bytes", len(got), len(withoutMarks(text)))
 		}
-		from := len(rows) * 1000
-		var ids []any
-		for i := 0; i < 12; i++ {
-			id := len(rows) + 1
-			row := map[string]any{"id": id, "source_text": "part", "start_ms": (id - 1) * 1000, "end_ms": id * 1000}
-			if i == 0 {
-				row["translated_text"] = text
-			}
-			rows = append(rows, row)
-			ids = append(ids, id)
-		}
-		cues = append(cues, map[string]any{"id": group + 1, "text": text, "start_ms": from, "end_ms": len(rows) * 1000, "source_segment_ids": ids})
-		want.WriteString(text)
-	}
-	// Distinguish actual row boundaries from the proportional fallback.
-	const cutMS = 6150
-	lastGroupRow := len(rows) - 12
-	for _, groupStartRow := range []int{0, lastGroupRow} {
-		boundaryMS := groupStartRow*1000 + cutMS
-		rows[groupStartRow+5]["end_ms"] = boundaryMS
-		rows[groupStartRow+6]["start_ms"] = boundaryMS
-	}
-	budget := BudgetFromSettings(nil)
-	playback, paged := PlaybackTranslations(rows, cues, budget)
-	var got strings.Builder
-	for _, page := range playback {
-		got.WriteString(stringOf(page["text"]))
-	}
-	if !paged || playback[0]["text"] != "第一句。" || playback[len(playback)-1]["text"] != "第一句。第二句。" || got.String() != want.String() {
-		t.Fatal("expected early pagination and intact fallback after the shared limit")
-	}
-	_, pages := mergeTranslationGroups(rows, cues, &budget)
-	_, firstPageEndMS := boundsOf(pages[0])
-	lastPageStartMS, _ := boundsOf(pages[len(pages)-1])
-	if firstPageEndMS != cutMS || lastPageStartMS == int64(lastGroupRow*1000+cutMS) {
-		t.Fatalf("export must share one allowance across groups: first end %d, last start %d", firstPageEndMS, lastPageStartMS)
-	}
-	got.Reset()
-	for _, page := range pages {
-		got.WriteString(stringOf(page["text"]))
-	}
-	if got.String() != want.String() {
-		t.Fatal("export fallback changed the translation")
+		assertSameEverywhere(t, rows, cues)
 	}
 }
 
