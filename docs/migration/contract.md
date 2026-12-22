@@ -168,13 +168,13 @@ Connection: close
 | --- | --- | --- | --- | --- |
 | `PUT /api/videos/<id>/subtitles` | `{base_revision, operation?, operations?}` | 200 `{applied, revision, previous_revision?, summary, changes?, segments, translation_cues}`，套用變更後需要修復時間、分頁、合併或延長短句顯示時另附唯讀 `caption_timeline` | 400、404、409（進行中工作或修訂衝突，後者帶 `current_revision`） | 登入 |
 | `POST /api/videos/<id>/subtitles/preview` | 同上 | 200 `{preview: true, segments, changes, summary, previous_revision, revision, conflict}` | 400、404、409（進行中工作） | 登入 |
-| `PUT /api/videos/<id>/transcript/<ordinal>` | 片段欄位 | 200 `{segment, translation_cues, revision}` | 400、404 | 登入 |
+| `PUT /api/videos/<id>/transcript/<ordinal>` | 片段欄位 | 200 `{segment, segments, translation_cues, revision, caption_timeline?}`。只改時間時譯文保留並跟著移動，改原文會清除這一句的譯文 | 400、404 | 登入 |
 | `POST /api/videos/<id>/transcript` | `{segments}` 或 `{text, format}` | 200 `{segments, translation_cues, count}` | 400、404 | 登入 |
 | `GET /api/videos/<id>/subtitle-revisions` | — | `{revisions: [...]}` | 404 | 登入 |
 | `GET /api/videos/<id>/subtitle-revisions/<n>` | — | `{revision, segments, ...}` | 404 | 登入 |
-| `PUT /api/videos/<id>/translation-cues/<ordinal>` | 譯文欄位 | 200 `{translation_cue, translation_cues, revision}` | 400、404 | 登入 |
-| `POST /api/videos/<id>/translation-cues/merge` | `{cue_ids}` | 200 `{translation_cue, translation_cues, revision}` | 404 | 登入 |
-| `POST /api/videos/<id>/translation-cues/<ordinal>/split` | 分割參數 | 200 `{translation_cues, revision}` | 400、404 | 登入 |
+| `PUT /api/videos/<id>/translation-cues/<ordinal>` | 譯文欄位 | 200 `{translation_cue, segments, translation_cues, revision, caption_timeline?}` | 400、404 | 登入 |
+| `POST /api/videos/<id>/translation-cues/merge` | `{cue_ids}` | 200 `{translation_cue, segments, translation_cues, revision, caption_timeline?}` | 404 | 登入 |
+| `POST /api/videos/<id>/translation-cues/<ordinal>/split` | 分割參數 | 200 `{segments, translation_cues, revision, caption_timeline?}` | 400、404 | 登入 |
 | `GET /api/videos/<id>/subtitle-layouts` | `?active` | 200 `{layouts, active}` | 404 | 登入 |
 | `POST /api/videos/<id>/subtitle-layouts/{preview,apply,restore}` | `{layout_id, layout_revision}` | 200 版面結果 | 400、404、409 | 登入 |
 | `GET /api/videos/<id>/subtitle-layout/{active,history}` | — | 200 `{layout, history}` | 404 | 登入 |
@@ -361,7 +361,7 @@ Connection: close
 
 ## 翻譯與閱讀複審
 
-影片工作與一鍵處理的 JSON 可選填整數 `review_rounds`，上傳原檔、完成上傳自動處理及同步產生閱讀文件時由查詢參數傳入。支援 0、1、2。自高品質處理版本起，新工作預設 2，單支網址匯入及播放清單確認匯入的 JSON 亦同。播放清單預覽也會驗證所附輪數，無效時回應 400。預覽不執行 AI 也不保留設定，首次確認未指定輪數時為 2。已確認的播放清單重送相同選取內容與設定時，輪數省略則沿用原確認結果，指定不同輪數回應 409。明確傳入 0 可關閉複審。既有工作與重試沿用原設定，舊工作缺少欄位時為 0，通過原六欄格式檢查的內容仍會保留，新增的證據檢查只記錄警告。新工作明選 0 時不做額外複審，仍會檢查原文依據。傳入範圍外的值回應 400。管線、轉錄、翻譯、候選翻譯及摘要工作支援此選項，其餘工作不套用。chapters 與 audio-export 維持原有欄位限制。額外輪數只套用至該工作既有的整句翻譯與閱讀步驟。工作結果沿用原格式，不增加資料庫欄位。
+影片工作與一鍵處理的 JSON 可選填整數 `review_rounds`，上傳原檔、完成上傳自動處理及同步產生閱讀文件時由查詢參數傳入。支援 0、1、2。自高品質處理版本起，新工作預設 2，單支網址匯入及播放清單確認匯入的 JSON 亦同。播放清單預覽也會驗證所附輪數，無效時回應 400。預覽不執行 AI 也不保留設定，首次確認未指定輪數時為 2。已確認的播放清單重送相同選取內容與設定時，輪數省略則沿用原確認結果，指定不同輪數回應 409。明確傳入 0 可關閉複審。既有工作與重試沿用原設定，舊工作缺少欄位時為 0，通過原六欄格式檢查的內容仍會保留，新增的證據檢查只記錄警告。新工作明選 0 時不做額外複審，仍會檢查原文依據，意思可能改變的字幕每批最多補譯兩次。傳入範圍外的值回應 400。管線、轉錄、翻譯、候選翻譯及摘要工作支援此選項，其餘工作不套用。chapters 與 audio-export 維持原有欄位限制。額外輪數只套用至該工作既有的整句翻譯與閱讀步驟。工作結果沿用原格式，不增加資料庫欄位。
 
 ## AI 轉錄校正
 
