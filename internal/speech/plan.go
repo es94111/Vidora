@@ -33,6 +33,9 @@ const (
 	// holds nothing to transcribe.
 	silentFloorDB = -70.0
 	levelMinDB    = -100.0
+	// PlanVersion changes with the way recordings are cut, so that a job which
+	// was interrupted never continues with clips of another plan.
+	PlanVersion = "contiguous-1"
 )
 
 // Clip is one request: the span it answers for and the wider span it hears.

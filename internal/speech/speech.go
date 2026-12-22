@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -453,8 +454,8 @@ func (failure *TranscriptionClipError) Unwrap() error { return failure.Cause }
 type TranscribeDeps struct {
 	// Duration reports the recording length in seconds.
 	Duration func() (float64, error)
-	// Ranges reports the clips to transcribe for a recording length.
-	Ranges func(duration float64) ([]Range, error)
+	// Clips plans the requests for a recording length.
+	Clips func(duration float64) ([]Clip, error)
 	// Extract writes one clip's audio and returns its path.
 	Extract func(index int, start, end float64) (string, error)
 	// Transcribe sends one audio file to the provider.
@@ -465,6 +466,8 @@ type TranscribeDeps struct {
 	Sleep func(time.Duration)
 	// Now reports the monotonic clock; defaults to time.Now.
 	Now func() time.Time
+	// Fold maps letters that count as the same when two requests are joined.
+	Fold func(rune) rune
 }
 
 // TranscribeOptions is the per-recording request.
@@ -477,6 +480,7 @@ type TranscribeOptions struct {
 	OnProgress     func(done, total int)
 	OnClipComplete func(index int, start, end float64, result ClipResult)
 	OnClipRetry    func(index int, start, end float64, attempt int, failure error, delay time.Duration)
+	OnJoin         func(at float64, result JoinResult)
 	CheckCancelled func() error
 }
 
@@ -493,12 +497,16 @@ func TranscribeVideo(deps TranscribeDeps, options TranscribeOptions) ([]any, str
 	if err != nil {
 		return nil, "", err
 	}
-	ranges, err := deps.Ranges(duration)
+	clips, err := deps.Clips(duration)
 	if err != nil {
 		return nil, "", err
 	}
-	if len(ranges) == 0 {
+	if len(clips) == 0 {
 		return []any{}, "", nil
+	}
+	ranges := make([]Range, len(clips))
+	for index, clip := range clips {
+		ranges[index] = clip.Audio
 	}
 	maxRetries := max(0, options.MaxRetries)
 	retryDelay := max(0, options.RetryDelay)
@@ -586,17 +594,18 @@ func TranscribeVideo(deps TranscribeDeps, options TranscribeOptions) ([]any, str
 	if failure != nil {
 		return nil, "", failure
 	}
-	segments := []any{}
+	transcripts := make([][]any, len(results))
 	detections := []string{}
-	for _, value := range results {
-		segments = append(segments, value.Segments...)
+	for index, value := range results {
+		transcripts[index] = slices.Clone(value.Segments)
+		sort.SliceStable(transcripts[index], func(left, right int) bool {
+			return segmentStart(transcripts[index][left]) < segmentStart(transcripts[index][right])
+		})
 		if value.Detected != "" && !containsText(detections, value.Detected) {
 			detections = append(detections, value.Detected)
 		}
 	}
-	sort.SliceStable(segments, func(left, right int) bool {
-		return segmentStart(segments[left]) < segmentStart(segments[right])
-	})
+	segments := JoinClips(clips, transcripts, deps.Fold, options.OnJoin)
 	if len(detections) > 0 {
 		return segments, detections[0], nil
 	}

@@ -77,6 +77,10 @@ func foldRune(r rune) rune {
 
 func fold(text string) string { return strings.Map(foldRune, text) }
 
+// FoldRune is the common form of a character's traditional, simplified and
+// variant shapes, for comparing texts.
+func FoldRune(r rune) rune { return foldRune(r) }
+
 func isHan(r rune) bool { return unicode.Is(unicode.Han, r) }
 
 // hasSimplified reports a character that only Simplified Chinese uses.

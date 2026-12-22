@@ -225,11 +225,15 @@ func TestNormalizeClipShapedWords(t *testing.T) {
 // TestTranscribeVideo covers the orchestration seams the baseline has no
 // fixture for: it needs ffmpeg, so the behaviour is asserted here instead.
 func TestTranscribeVideo(t *testing.T) {
-	clips := []speech.Range{{Start: 0, End: 10}, {Start: 10, End: 20}, {Start: 20, End: 30}}
+	clips := []speech.Clip{}
+	for start := 0.0; start < 30; start += 10 {
+		whole := speech.Range{Start: start, End: start + 10}
+		clips = append(clips, speech.Clip{Own: whole, Audio: whole})
+	}
 	deps := func(transcribe func(path, language string) (any, error)) speech.TranscribeDeps {
 		return speech.TranscribeDeps{
 			Duration:   func() (float64, error) { return 60, nil },
-			Ranges:     func(duration float64) ([]speech.Range, error) { return clips, nil },
+			Clips:      func(duration float64) ([]speech.Clip, error) { return clips, nil },
 			Extract:    func(index int, start, end float64) (string, error) { return fmt.Sprintf("clip-%d", index), nil },
 			Transcribe: transcribe,
 			Getenv:     func(string) string { return "" },
@@ -275,7 +279,7 @@ func TestTranscribeVideo(t *testing.T) {
 	t.Run("resumes completed clips", func(t *testing.T) {
 		var calls atomic.Int32
 		completed := map[int]speech.ClipResult{
-			1: {Segments: []any{map[string]any{"start_ms": 10000}}, Detected: "zh-tw"},
+			1: {Segments: []any{map[string]any{"start_ms": 10000, "end_ms": 11000, "source_text": "kept"}}, Detected: "zh-tw"},
 		}
 		segments, detected, err := speech.TranscribeVideo(
 			deps(func(path, _ string) (any, error) {
@@ -305,7 +309,7 @@ func TestTranscribeVideo(t *testing.T) {
 			attempts++
 			return map[string]any{"text": "", "language": "", "segments": []map[string]any{}}, nil
 		})
-		single.Ranges = func(float64) ([]speech.Range, error) { return clips[:1], nil }
+		single.Clips = func(float64) ([]speech.Clip, error) { return clips[:1], nil }
 		segments, detected, err := speech.TranscribeVideo(single, speech.TranscribeOptions{
 			MaxRetries:     2,
 			OnClipComplete: func(_ int, _, _ float64, _ speech.ClipResult) { completed++ },
@@ -328,7 +332,7 @@ func TestTranscribeVideo(t *testing.T) {
 		})
 		// One clip keeps the retry count deterministic: a second failing clip
 		// would be abandoned as soon as the first one gives up.
-		single.Ranges = func(float64) ([]speech.Range, error) { return clips[:1], nil }
+		single.Clips = func(float64) ([]speech.Clip, error) { return clips[:1], nil }
 		_, _, err := speech.TranscribeVideo(single,
 			speech.TranscribeOptions{MaxRetries: 2,
 				OnClipRetry: func(_ int, _, _ float64, _ int, failure error, _ time.Duration) { retries++ }})
@@ -360,7 +364,7 @@ func TestTranscribeVideo(t *testing.T) {
 
 	t.Run("no clips means no transcription", func(t *testing.T) {
 		empty := deps(func(path, _ string) (any, error) { return reply(0), nil })
-		empty.Ranges = func(float64) ([]speech.Range, error) { return []speech.Range{}, nil }
+		empty.Clips = func(float64) ([]speech.Clip, error) { return nil, nil }
 		segments, detected, err := speech.TranscribeVideo(empty, speech.TranscribeOptions{})
 		if err != nil || len(segments) != 0 || detected != "" {
 			t.Fatalf("segments = %v, detected = %q, err = %v", segments, detected, err)

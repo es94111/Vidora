@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -552,6 +553,7 @@ func (s *Server) jobStepTranscribe(ctx context.Context, job *jobs.Context) error
 		"candidates":         request.CandidateCodes,
 		"verify":             request.Verify,
 		"provider_signature": signature,
+		"clip_plan":          fmt.Sprintf("%s/%d", speech.PlanVersion, speech.ClipSeconds(s.getenv)),
 	}
 	partial, _ := job.Checkpoint["transcription_partial"].(map[string]any)
 	clips := map[string]any{}
@@ -561,7 +563,7 @@ func (s *Server) jobStepTranscribe(ctx context.Context, job *jobs.Context) error
 		}
 	} else if previous, ok := partial["clips"].(map[string]any); ok && len(previous) > 0 {
 		warn(ctx, job, fmt.Sprintf(
-			"影片來源版本或轉錄語言／服務設定已變更，捨棄 %d 段舊片段並重新轉錄。", len(previous)))
+			"影片來源、轉錄設定或切段方式已變更，捨棄 %d 段舊片段並重新轉錄。", len(previous)))
 	}
 	if len(clips) == 0 {
 		if _, err := job.SaveCheckpoint(ctx, map[string]any{
@@ -608,13 +610,14 @@ func (s *Server) jobStepTranscribe(ctx context.Context, job *jobs.Context) error
 	if err := job.Check(ctx); err != nil {
 		return err
 	}
+	joins := map[speech.JoinResult][]float64{}
 	retryCount, retryDelay := s.transcriptionRetrySettings()
 	segments, detected, err := speech.TranscribeVideo(speech.TranscribeDeps{
 		Duration: func() (float64, error) {
 			return float64(numberOf(video["duration_ms"])) / 1000, nil
 		},
-		Ranges: func(duration float64) ([]speech.Range, error) {
-			return speech.SpeechRanges(ctx, mediaPath, duration, s.getenv)
+		Clips: func(duration float64) ([]speech.Clip, error) {
+			return speech.SpeechClips(ctx, mediaPath, duration, s.getenv)
 		},
 		Extract: func(index int, start, end float64) (string, error) {
 			path := filepath.Join(filepath.Dir(mediaPath), fmt.Sprintf("clip-%d.wav", index))
@@ -634,6 +637,7 @@ func (s *Server) jobStepTranscribe(ctx context.Context, job *jobs.Context) error
 			})
 		},
 		Getenv: s.getenv,
+		Fold:   proofread.FoldRune,
 	}, speech.TranscribeOptions{
 		Language:       request.Code,
 		Candidates:     len(request.CandidateCodes) > 0,
@@ -643,11 +647,13 @@ func (s *Server) jobStepTranscribe(ctx context.Context, job *jobs.Context) error
 		OnProgress:     reportProgress,
 		OnClipComplete: saveClip,
 		OnClipRetry:    logRetry,
+		OnJoin:         func(at float64, result speech.JoinResult) { joins[result] = append(joins[result], at) },
 		CheckCancelled: func() error { return job.Check(ctx) },
 	})
 	if err != nil {
 		return err
 	}
+	logJoins(ctx, job, joins)
 	if len(segments) == 0 {
 		return errors.New("沒有偵測到可轉錄的語音。")
 	}
@@ -698,6 +704,22 @@ func (s *Server) jobStepTranscribe(ctx context.Context, job *jobs.Context) error
 		return err
 	}
 	return report(ctx, job, "轉錄完成", progressOf(high-1), fmt.Sprintf("已產生 %d 段字幕。", len(saved)))
+}
+
+// logJoins says where the transcripts of two requests could not be lined up by
+// their words, because that is where a word may be missing or appear twice.
+func logJoins(ctx context.Context, job *jobs.Context, joins map[speech.JoinResult][]float64) {
+	doubtful := append(slices.Clone(joins[speech.JoinByTime]), joins[speech.JoinUncertain]...)
+	if len(doubtful) == 0 {
+		return
+	}
+	slices.Sort(doubtful)
+	places := make([]string, 0, 5)
+	for _, at := range doubtful[:min(len(doubtful), 5)] {
+		places = append(places, clockText(int64(at*1000)))
+	}
+	warn(ctx, job, fmt.Sprintf("有 %d 處片段接合時兩邊的文字對不上（%s），建議聽一下前後幾秒。",
+		len(doubtful), strings.Join(places, "、")))
 }
 
 // metadataMatches reports whether a saved partial transcription describes the

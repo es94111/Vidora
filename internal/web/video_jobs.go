@@ -20,6 +20,7 @@ import (
 	"github.com/es94111/vidora/internal/corrections"
 	"github.com/es94111/vidora/internal/downloader"
 	"github.com/es94111/vidora/internal/media"
+	"github.com/es94111/vidora/internal/proofread"
 	"github.com/es94111/vidora/internal/speech"
 	"github.com/es94111/vidora/internal/store"
 	"github.com/es94111/vidora/internal/usage"
@@ -357,8 +358,8 @@ func (s *Server) transcribeMedia(ctx context.Context, attribution *usage.Context
 		Duration: func() (float64, error) {
 			return float64(durationMS) / 1000, nil
 		},
-		Ranges: func(duration float64) ([]speech.Range, error) {
-			return speech.SpeechRanges(ctx, mediaPath, duration, s.getenv)
+		Clips: func(duration float64) ([]speech.Clip, error) {
+			return speech.SpeechClips(ctx, mediaPath, duration, s.getenv)
 		},
 		Extract: func(index int, start, end float64) (string, error) {
 			path := filepath.Join(dir, fmt.Sprintf("clip-%d.wav", index))
@@ -371,6 +372,7 @@ func (s *Server) transcribeMedia(ctx context.Context, attribution *usage.Context
 			return s.transcribeAudioTracked(ctx, attribution, provider, path, language, nil)
 		},
 		Getenv: s.getenv,
+		Fold:   proofread.FoldRune,
 	}, speech.TranscribeOptions{
 		Language:       request.Code,
 		Candidates:     len(request.CandidateCodes) > 0,
