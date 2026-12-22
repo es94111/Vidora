@@ -11,28 +11,108 @@ import (
 	"testing"
 )
 
+// Every row either stands on its own or stays silent until its evidence is
+// there. Each cue is tried alone, so a cue that cannot work is found here.
 func TestTaiwanTermCoverage(t *testing.T) {
 	rows, err := csv.NewReader(strings.NewReader(taiwanCSV)).ReadAll()
 	if err != nil {
 		t.Fatal(err)
 	}
-	domains := map[string]bool{}
-	keep := 0
-	for _, row := range rows[1:] {
-		for _, d := range strings.Split(row[0], "、") {
-			domains[d] = true
+	count := map[string]int{}
+	for i, row := range rows[1:] {
+		count[row[5]]++
+		if row[5] == "topic" {
+			continue
 		}
-		want := row[1] + " → " + row[2]
-		if row[3] == "auto" {
-			want = row[1] + "（保留原文拼法）"
-			keep++
+		line := i + 2
+		want := "[" + row[0] + "] " + row[1] + " → " + row[2] + "\n"
+		if row[2] == "" {
+			want = "[" + row[0] + "] " + row[1] + "（保留原文拼法）\n"
 		}
-		if got := taiwanHints([]string{row[1], row[0], "文具"}, ""); !strings.Contains(got, want) {
-			t.Errorf("%s missing %q", got, want)
+		alone := taiwanHints([]string{row[1]}, "")
+		if row[5] == "safe" {
+			if !strings.Contains(alone, want) {
+				t.Errorf("line %d: %q missing in %q", line, want, alone)
+			}
+			continue
+		}
+		if alone != "" {
+			t.Errorf("line %d: hint without evidence: %s", line, alone)
+		}
+		for _, term := range taiwanUsage.terms[termKey(row[1])] {
+			if term.domain != row[0] || term.target != row[2] {
+				continue
+			}
+			for _, cue := range term.cues {
+				if got := taiwanHints([]string{row[1], cue}, ""); !strings.Contains(got, want) {
+					t.Errorf("line %d: cue %q gives no hint: %q", line, cue, got)
+				}
+			}
+		}
+		for _, alias := range strings.Split(row[4], "|") {
+			if alias != "" && !strings.Contains(taiwanHints([]string{alias}, ""), "（"+alias+"） → "+row[2]) {
+				t.Errorf("line %d: no hint for the Chinese name %q", line, alias)
+			}
 		}
 	}
-	if len(rows)-1 != 677 || keep != 36 || len(domains) != 11 {
-		t.Fatalf("rows=%d keeps=%d domains=%d", len(rows)-1, keep, len(domains))
+	if count["topic"] != 11 || count["safe"] < 300 || count["domain"]+count["nearby"] < 300 {
+		t.Fatalf("rows by evidence: %v", count)
+	}
+}
+
+func TestTaiwanTableIsStrict(t *testing.T) {
+	const topic = "網球,,,,,topic,tennis,,\n"
+	for _, tc := range []struct{ row, want string }{
+		{"網球,Lob,挑高球,zh-TW,,,,,", "evidence"},
+		{"網球,Lob,挑高球,zh-TW,,maybe,,,", "evidence"},
+		{"網球,Lob,挑高球,zh-TW,,nearby,,,", "needs cues"},
+		{"網球,Lob,挑高球,zh-TW,,safe,tennis,,", "needs cues"},
+		{"羽球,Lob,挑高球,zh-TW,,domain,,,", "topic row"},
+		{"網球,,挑高球,zh-TW,,safe,,,", "source"},
+		{"網球,Lob,,zh-TW,,safe,,,", "tgt_lng"},
+		{"網球,Lob,挑高球,auto,,safe,,,", "tgt_lng"},
+		{"網球,Lob,挑高球,zh-TW,,safe,,,upper", "case"},
+		{"網球,Lob,挑高球,zh-TW,,nearby,volley||net,,", "list"},
+		{"網球,Lob,挑高球,zh-TW,,nearby,Volley,,", "list"},
+		{"網球,Lob shot,挑高球,zh-TW,,nearby,lob,,", "part of the term"},
+		{"網球,Lob,挑高球,zh-TW,,nearby,打出挑高球,,", "repeats its target"},
+		{"網球,Lob,挑高球,zh-TW,,safe,,volley,", "does not contain"},
+		{"網球,Lob,挑高球,zh-TW,,safe,,,\n網球,Lob,吊球,zh-TW,,nearby,net,,", "line 4"},
+		{"網球,Lob,挑高球,zh-TW,高球,safe,,,\n網球,Clear,長球,zh-TW,高球,safe,,,", "line 4"},
+		{"網球,Lob,挑高球,zh-TW,,safe,,lob a question,\n網球,Lob a question,提問,zh-TW,,safe,,,", "line 4"},
+		{"網球,Lob,挑高球", "line 3"},
+	} {
+		_, err := loadTaiwanUsage(taiwanColumns + "\n" + topic + tc.row + "\n")
+		if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "line ") {
+			t.Errorf("%q: %v", tc.row, err)
+		}
+	}
+	if _, err := loadTaiwanUsage("domain,source\n"); err == nil {
+		t.Error("missing columns accepted")
+	}
+	if _, err := loadTaiwanUsage(taiwanColumns + "\n" + topic + "網球,Lob,挑高球,zh-TW,,domain,,lob a question,\n"); err != nil {
+		t.Error(err)
+	}
+}
+
+// Senses that a real 52-minute talk received and the model then used.
+func TestTaiwanMeasuredWrongSenses(t *testing.T) {
+	for _, tc := range []struct {
+		texts     []string
+		nearby    string
+		forbidden []string
+	}{
+		{[]string{"the constraints are very similar", "to the ones we had when we wrote software by hand"}, "you still run every test case", []string{"資料範圍"}},
+		{[]string{"so when the genie writes the code", "which of us deserves the credit"}, "I went to university and took a course", []string{"學分"}},
+		{[]string{"from my perspective, that word was hijacked"}, "the camera is on and the lens is over there", []string{"透視"}},
+		{[]string{"we had an experimental discrete math class", "in high school"}, "I played in a band and loved the music", []string{"實驗音樂", "班級", "類別"}},
+	} {
+		got := taiwanHints(tc.texts, tc.nearby)
+		for _, forbidden := range tc.forbidden {
+			if strings.Contains(got, forbidden) {
+				t.Errorf("%q: %s", tc.texts, got)
+			}
+		}
 	}
 }
 
@@ -45,22 +125,101 @@ func TestTaiwanHintSelection(t *testing.T) {
 		{"用machine   learning訓練", "Machine Learning → 機器學習", "[教育] Learning"},
 		{"Supreme Court", "Supreme Court → 最高法院", "[網球] Court"},
 		{"JavaScript", "JavaScript（保留原文拼法）", "Java（"},
-		{"jury’s answer", "jury's answer → 標準答案", "[法律] Jury"},
 		{"使用数据库", "資料庫", "資料範圍"},
 		{"神经网络", "神經網路", "神經網絡 →"},
-		{"class", "班級", "法典"}, {"CLASS", "類別", "法典"},
-		{"grade", "年級", "法典"}, {"Grade", "成績", "法典"},
+		{"這個模块的变量", "變數", "程式庫"},
+		// The general word for a sensor is not the part inside a camera.
+		{"温度传感器", "感測器", "感光元件"},
+		{"The image sensor of a mirrorless camera", "感光元件", "感測器"},
+		{"The robot has a sensor on each arm", "感測器", "感光元件"},
+		// The right field still brings the specialist sense.
+		{"Codeforces lists the constraints below the statement", "Constraints → 資料範圍", "限制"},
+		{"The seminar gives one credit; you need 120 credit hours", "Credit → 學分", "信用"},
+		{"Perspective drawing starts with a vanishing point", "Perspective → 透視", "觀點"},
+		{"an evening of experimental music", "Experimental music → 實驗音樂", "實驗性"},
+		{"The homeroom teacher knows everyone in the class", "Class → 班級", "類別"},
+		{"The class has one constructor and a subclass", "Class → 類別", "班級"},
+		{"這個 class 的建構子由子類別繼承", "Class → 類別", "班級"},
+		{"I was in third grade", "Grade → 年級", "成績"},
+		{"The grading is simple: homework is half the grade", "Grade → 成績", "年級"},
+		{"This course has a syllabus", "Course → 課程", "球場"},
+		{"Set up the camera, then rotate the focus ring until the focus is right", "Focus → 對焦", "專注"},
 	} {
 		got := taiwanHints([]string{tc.input}, "")
 		if !strings.Contains(got, tc.yes) || strings.Contains(got, tc.no) {
 			t.Errorf("%q: %s", tc.input, got)
 		}
 	}
-	if got := taiwanHints([]string{"MySQL JavaScripted Java_Parser CSharp reclassify iPhone"}, "", nil); got != "" {
+	for _, input := range []string{
+		"MySQL JavaScripted Java_Parser CSharp reclassify iPhone",
+		// One word alone does not say which sense is meant.
+		"class", "CLASS", "Any questions about class? Your classmates will thank you", "grade", "query", "jury's answer",
+		// Evidence for two senses is evidence for neither.
+		"The class size is ten, and the subclass overrides the class",
+		// Phrases that contain a term and mean something else.
+		"Of course, over the course of the semester you will see",
+		"The graduation requirements give credit to nobody",
+		"First-class functions and a constructor",
+		"The first class ticket and a subclass",
+		"She is majoring in physics and wrote a major version",
+		"The set of tennis balls is set up over there",
+		"Without exception",
+		// A cue has to be more than an ordinary word of the same spelling.
+		"You should try rugby", "Try scrum with your team", "This license permits copying",
+		"He sat down to settle the score", "People react to each component",
+		// Product names are ordinary words in lower case.
+		"an apple and the google of rust, meta and swift, not Java island",
+		"iPhone users ate an apple", "Facebook is very meta", "raw data from the camera",
+	} {
+		if got := taiwanHints([]string{input}, ""); got != "" && !strings.Contains(got, "Google") {
+			t.Errorf("%q: %s", input, got)
+		}
+	}
+	for input, want := range map[string]string{
+		"Apple sold the iPhone":           "Apple（保留原文拼法）",
+		"Meta owns Facebook":              "Meta（保留原文拼法）",
+		"Rust has a borrow checker":       "Rust（保留原文拼法）",
+		"Shoot in RAW, not JPEG":          "RAW → 原始檔",
+		"openai and OpenAI":               "OpenAI（保留原文拼法）",
+		"The İstanbul office uses OpenAI": "OpenAI（保留原文拼法）",
+	} {
+		if got := taiwanHints([]string{input}, ""); !strings.Contains(got, want) {
+			t.Errorf("%q: %s", input, got)
+		}
+	}
+	if got := taiwanHints([]string{"JavaScript and a class, CLASS or Class with a subclass"}, "", []GlossaryTerm{{"Class", "自訂"}, {"JavaScript", "JS"}}); got != "" {
 		t.Fatal(got)
 	}
-	if got := taiwanHints([]string{"class CLASS Class"}, "", []GlossaryTerm{{"Class", "自訂"}}); got != "" {
-		t.Fatal(got)
+}
+
+func TestTaiwanEvidenceDistance(t *testing.T) {
+	filler := strings.Repeat("and then we went on to something else ", 10)
+	// A cue row needs its cue within a few subtitles, before or after.
+	for _, texts := range [][]string{{"the constructor runs", "for each class"}, {"for each class", "the constructor runs"}} {
+		if got := taiwanHints(texts, ""); !strings.Contains(got, "類別") {
+			t.Errorf("%q: %s", texts, got)
+		}
+	}
+	if got := taiwanHints([]string{"the constructor runs", filler, "for each class"}, ""); got != "" {
+		t.Error(got)
+	}
+	if got := taiwanHints([]string{"for each class"}, "the constructor runs "+filler); got != "" {
+		t.Error(got)
+	}
+	// A domain row accepts the whole context that the caller passes.
+	if got := taiwanHints([]string{"she saved a break point"}, "Welcome to Wimbledon "+filler); !strings.Contains(got, "破發點") {
+		t.Error(got)
+	}
+}
+
+// Unify sends source and draft together. A wrong draft must not look like
+// evidence for the sense it got wrong.
+func TestTaiwanDraftIsNoEvidence(t *testing.T) {
+	if got := taiwanHints([]string{"which of us deserves the credit", "我們誰該拿到學分"}, ""); got != "" {
+		t.Error(got)
+	}
+	if got := taiwanHints([]string{"the credit is yours", "學分是你的"}, ""); got != "" {
+		t.Error(got)
 	}
 }
 
@@ -143,8 +302,8 @@ func TestTaiwanUnifyDifferentSenses(t *testing.T) {
 	complete := func(messages []Message, _ bool) (string, error) {
 		calls++
 		p := messages[1].Content.(string)
-		if !strings.Contains(p, "班級") || !strings.Contains(p, "類別") {
-			t.Errorf("missing Class senses in pass %d", calls)
+		if strings.Contains(p, "Class → ") {
+			t.Errorf("guessed a sense of Class in pass %d", calls)
 		}
 		switch calls {
 		case 1:
