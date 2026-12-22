@@ -19,7 +19,7 @@ struct PKCETests {
 
 struct MobileLoginTests {
     @Test func startURLCarriesTheChallengeAndFixedRedirect() throws {
-        let url = MobileLogin.startURL(server: URL(string: "https://tt.shao.one")!, challenge: "abc")
+        let url = MobileLogin.startURL(server: URL(string: "https://t.shao.one")!, challenge: "abc")
         let items = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
         #expect(url.path() == "/auth/mobile/start")
         #expect(items.first { $0.name == "code_challenge" }?.value == "abc")
@@ -53,20 +53,20 @@ struct GuestHomeResourceTests {
 
 struct ServerAddressTests {
     @Test func defaultsToTheProjectServer() {
-        #expect(AppConstants.defaultServer.absoluteString == "https://tt.shao.one")
+        #expect(AppConstants.defaultServer.absoluteString == "https://t.shao.one")
     }
 
     @Test func normalisesTypedAddresses() throws {
-        #expect(try ServerAddress.normalize("tt.shao.one").absoluteString == "https://tt.shao.one")
-        #expect(try ServerAddress.normalize(" https://TT.shao.one/workspace?x=1 ").absoluteString == "https://tt.shao.one")
+        #expect(try ServerAddress.normalize("t.shao.one").absoluteString == "https://t.shao.one")
+        #expect(try ServerAddress.normalize(" https://T.shao.one/workspace?x=1 ").absoluteString == "https://t.shao.one")
         #expect(try ServerAddress.normalize("http://localhost:8000").absoluteString == "http://localhost:8000")
         #expect(try ServerAddress.normalize("http://vidora.local").absoluteString == "http://vidora.local")
     }
 
     @Test func refusesInsecureOrEmptyAddresses() {
-        #expect(throws: ServerAddressError.insecure) { try ServerAddress.normalize("http://tt.shao.one") }
+        #expect(throws: ServerAddressError.insecure) { try ServerAddress.normalize("http://t.shao.one") }
         #expect(throws: ServerAddressError.empty) { try ServerAddress.normalize("   ") }
-        #expect(throws: ServerAddressError.invalid) { try ServerAddress.normalize("ftp://tt.shao.one") }
+        #expect(throws: ServerAddressError.invalid) { try ServerAddress.normalize("ftp://t.shao.one") }
     }
 
     @Test func requiresTheMobileServerRelease() {
