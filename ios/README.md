@@ -1,7 +1,7 @@
 # Vidora iPhone App
 
 SwiftUI 原生 iPhone App（iOS 18 以上），連線到 Vidora 伺服器（1.87.0 以上；直接播放 MP4 需 1.88.0，MP4 播放副本需 1.91.0）。預設伺服器為
-`https://tt.shao.one`，可在登入頁或「設定 → 變更伺服器」修改。
+`https://t.shao.one`，可在登入頁或「設定 → 變更伺服器」修改。
 
 ## 功能
 

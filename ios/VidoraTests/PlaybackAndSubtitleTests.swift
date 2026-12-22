@@ -113,7 +113,7 @@ struct PlaybackProgressTests {
 }
 
 struct PlaybackPlanTests {
-    private let client = APIClient(baseURL: URL(string: "https://tt.shao.one")!, sessionToken: nil)
+    private let client = APIClient(baseURL: URL(string: "https://t.shao.one")!, sessionToken: nil)
 
     private func video(state: String?, webm: String? = "/media/v/playback/abc.webm", mime: String? = nil) throws -> VideoDetail {
         let mimeField = mime.map { #","mime_type":"\#($0)""# } ?? ""
@@ -129,8 +129,8 @@ struct PlaybackPlanTests {
     @Test func prefersAReadyWebMCopyWhenTheDevicePlaysIt() throws {
         let sources = PlaybackPlan.sources(client: client, video: try video(state: "ready"), canPlayWebM: true)
         #expect(sources.map(\.absoluteString) == [
-            "https://tt.shao.one/media/v/playback/abc.webm",
-            "https://tt.shao.one/media/v?v=key",
+            "https://t.shao.one/media/v/playback/abc.webm",
+            "https://t.shao.one/media/v?v=key",
         ])
     }
 
@@ -139,8 +139,8 @@ struct PlaybackPlanTests {
         #expect(video.playback?.isMP4Copy == true)
         for canPlayWebM in [true, false] {
             #expect(PlaybackPlan.sources(client: client, video: video, canPlayWebM: canPlayWebM).map(\.absoluteString) == [
-                "https://tt.shao.one/media/v/playback/abc.mp4",
-                "https://tt.shao.one/media/v?v=key",
+                "https://t.shao.one/media/v/playback/abc.mp4",
+                "https://t.shao.one/media/v?v=key",
             ])
         }
     }
@@ -162,7 +162,7 @@ struct PlaybackPlanTests {
         #expect(video.playback?.isDirect == true)
         for canPlayWebM in [true, false] {
             #expect(PlaybackPlan.sources(client: client, video: video, canPlayWebM: canPlayWebM)
-                .map(\.absoluteString) == ["https://tt.shao.one/media/v?v=key"])
+                .map(\.absoluteString) == ["https://t.shao.one/media/v?v=key"])
         }
     }
 
@@ -173,13 +173,13 @@ struct PlaybackPlanTests {
 
     @Test func fallsBackToTheOriginal() throws {
         #expect(PlaybackPlan.sources(client: client, video: try video(state: "ready"), canPlayWebM: false)
-            .map(\.absoluteString) == ["https://tt.shao.one/media/v?v=key"])
+            .map(\.absoluteString) == ["https://t.shao.one/media/v?v=key"])
         #expect(PlaybackPlan.sources(client: client, video: try video(state: "pending"), canPlayWebM: true)
-            .map(\.absoluteString) == ["https://tt.shao.one/media/v?v=key"])
+            .map(\.absoluteString) == ["https://t.shao.one/media/v?v=key"])
         #expect(PlaybackPlan.sources(client: client, video: try video(state: "preparing", mime: mp4Mime), canPlayWebM: false)
-            .map(\.absoluteString) == ["https://tt.shao.one/media/v?v=key"])
+            .map(\.absoluteString) == ["https://t.shao.one/media/v?v=key"])
         #expect(PlaybackPlan.sources(client: client, video: try video(state: nil), canPlayWebM: true)
-            .map(\.absoluteString) == ["https://tt.shao.one/media/v?v=key"])
+            .map(\.absoluteString) == ["https://t.shao.one/media/v?v=key"])
     }
 }
 

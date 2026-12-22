@@ -366,7 +366,7 @@ VIDORA_TRUST_PROXY_CLIENT_IP=1
 
 ## iPhone App 與推播通知
 
-`ios/` 是 SwiftUI 原生 iPhone App（iOS 18 以上），預設連線 `https://tt.shao.one`，可在 App 內改成其他 Vidora 伺服器（需 1.87.0 以上；直接播放 MP4 需 1.88.0）。提供 Google 登入、資料夾分類（新增、改名、移動、排序、封存與還原）、貼上連結或從其他 App「分享」匯入、播放（WebView）、AI 問答與小節、重新轉錄、候選翻譯比較後套用、字幕文字與時間微調、工作清單，以及轉錄完成或失敗時的推播通知。建置與上傳 TestFlight 的步驟見 [`ios/README.md`](ios/README.md)。
+`ios/` 是 SwiftUI 原生 iPhone App（iOS 18 以上），預設連線 `https://t.shao.one`，可在 App 內改成其他 Vidora 伺服器（需 1.87.0 以上；直接播放 MP4 需 1.88.0）。提供 Google 登入、資料夾分類（新增、改名、移動、排序、封存與還原）、貼上連結或從其他 App「分享」匯入、播放（WebView）、AI 問答與小節、重新轉錄、候選翻譯比較後套用、字幕文字與時間微調、工作清單，以及轉錄完成或失敗時的推播通知。建置與上傳 TestFlight 的步驟見 [`ios/README.md`](ios/README.md)。
 
 ### App 登入
 

@@ -46,7 +46,7 @@ enum ServerAddress {
         return host == "localhost" || host == "127.0.0.1" || host == "::1" || host.hasSuffix(".local")
     }
 
-    /// The host shown in the interface, e.g. "tt.shao.one".
+    /// The host shown in the interface, e.g. "t.shao.one".
     static func display(_ url: URL) -> String {
         guard let host = url.host() else { return url.absoluteString }
         if let port = url.port { return "\(host):\(port)" }

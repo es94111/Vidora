@@ -145,7 +145,7 @@ struct ServerSheet: View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("tt.shao.one", text: $address)
+                    TextField("t.shao.one", text: $address)
                         .keyboardType(.URL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
