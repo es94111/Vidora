@@ -569,6 +569,7 @@ export interface TranscriptSaveResultInfo {
   segment: SubtitleSegmentInfo;
   segments?: SubtitleSegmentInfo[];
   translationCues: TranslationCueInfo[] | null;
+  captionTimeline?: VideoDetailInfo["captionTimeline"];
   revision: number | null;
 }
 
@@ -584,6 +585,7 @@ export interface TranslationCueMutation {
 export interface TranslationCueResultInfo {
   segments?: SubtitleSegmentInfo[];
   translationCues: TranslationCueInfo[] | null;
+  captionTimeline?: VideoDetailInfo["captionTimeline"];
   revision: number | null;
 }
 
@@ -1096,6 +1098,7 @@ export function decodeTranscriptSaveResult(value: unknown): TranscriptSaveResult
   if (!segment) return null;
   return {
     segment,
+    ...decodeCaptionTimeline(value.caption_timeline),
     ...(Array.isArray(value.segments) ? { segments: decodeSubtitleSegments(value.segments) } : {}),
     translationCues: Array.isArray(value.translation_cues) ? decodeTranslationCues(value.translation_cues) : null,
     revision: readFiniteNumber(value.revision),
@@ -1105,6 +1108,7 @@ export function decodeTranscriptSaveResult(value: unknown): TranscriptSaveResult
 export function decodeTranslationCueResult(value: unknown): TranslationCueResultInfo | null {
   if (!isRecord(value)) return null;
   return {
+    ...decodeCaptionTimeline(value.caption_timeline),
     ...(Array.isArray(value.segments) ? { segments: decodeSubtitleSegments(value.segments) } : {}),
     translationCues: Array.isArray(value.translation_cues) ? decodeTranslationCues(value.translation_cues) : null,
     revision: readFiniteNumber(value.revision),

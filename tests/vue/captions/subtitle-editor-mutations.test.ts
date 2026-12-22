@@ -150,11 +150,44 @@ it("依播放時間跳轉，編輯仍使用原始時間", async () => {
   const inputs = absorbedCueRow.findAll<HTMLInputElement>('input[type="number"]');
   expect(inputs.map((input) => input.element.value)).toEqual(["0.002", "0.003"]);
 
-  store.setTranslationCues([...cues], 8);
+  store.setTranslationCues({ translationCues: [...cues], revision: 8 });
   await flushPromises();
   await source.trigger("click");
   await time.trigger("click");
   await link.trigger("click");
   expect(seeks.slice(-3)).toEqual([2, 2, 2]);
   wrapper.unmount();
+});
+
+it("存檔後畫面沿用伺服器回傳的時間軸，不跳回儲存用的分段", async () => {
+  const detail = detailFor();
+  const cue = { id: "cue-1", startMs: 0, endMs: 9000, text: "前半句，後半句。", sourceSegmentIds: [detail.segments[0].id], sourceWordRanges: [] };
+  const pages = [
+    { ...cue, endMs: 4000, text: "前半句", sourceText: "First half" },
+    { ...cue, id: "-1", startMs: 4000, text: "後半句", sourceText: "second half." },
+  ];
+  const result = {
+    segments: detail.segments, translationCues: [cue], revision: 8,
+    captionTimeline: { repaired: false, segments: detail.segments, translationCues: pages },
+  };
+  const { client } = fakeClient();
+  const store = useCaptionsStore(pinia);
+  store.setClient({
+    ...client,
+    updateTranslationCue: async () => result,
+    mergeTranslationCues: async () => result,
+    saveTranscriptSegment: async () => ({ ...result, segment: detail.segments[0] }),
+  });
+  const shown = () => store.captionData()?.translation_cues?.map((item) => item.text);
+  for (const save of [
+    () => store.updateTranslationCue("cue-1", { startMs: 0, endMs: 9000, text: cue.text }),
+    () => store.mergeTranslationCues(["cue-1", "cue-2"]),
+    () => store.saveSegment(detail.segments[0].id, { sourceText: "First half second half." }),
+  ]) {
+    store.attach({ ...detail, translationCues: [cue] });
+    expect(shown()).toEqual(["前半句，後半句。"]);
+    await save();
+    expect(shown()).toEqual(["前半句", "後半句"]);
+    expect(store.translationCues.map((item) => item.text)).toEqual(["前半句，後半句。"]);
+  }
 });

@@ -360,7 +360,7 @@ it("uses repaired timing for playback without replacing the editable subtitles",
   expect(store.translationCues[0].text).toBe("長");
   expect(store.captionData()?.segments?.[0].end_ms).toBe(2200);
   expect(store.captionData()?.translation_cues?.[0].text).toBe("長時間");
-  store.setTranslationCues([], 8);
+  store.setTranslationCues({ translationCues: [], revision: 8 });
   expect(store.captionData()?.segments?.[0].end_ms).toBe(1);
   expect(store.captionData()?.translation_cues).toEqual([]);
 });

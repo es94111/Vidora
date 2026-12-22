@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"strconv"
 	"strings"
@@ -307,44 +308,43 @@ func (s *Server) apiSubtitleBatch(w http.ResponseWriter, r *http.Request, videoI
 		return
 	}
 	if len(result.Changes) == 0 {
-		segments, cues, ok := s.subtitleState(w, r, videoID, &owner)
-		if !ok {
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]any{
-			"applied": false, "revision": result.Revision,
-			"summary":  "沒有需要變更的內容。",
-			"segments": segments, "translation_cues": cues,
+		s.writeSubtitles(w, r, videoID, &owner, map[string]any{
+			"applied": false, "revision": result.Revision, "summary": "沒有需要變更的內容。",
 		})
 		return
 	}
 	s.recountProofreading(r.Context(), videoID, owner)
-	segments, cues, ok := s.subtitleState(w, r, videoID, &owner)
+	s.writeSubtitles(w, r, videoID, &owner, map[string]any{
+		"applied": true, "revision": result.Revision,
+		"previous_revision": result.PreviousRevision, "summary": result.Summary, "changes": changesOf(),
+	})
+}
+
+// writeSubtitles answers an edit with all a player needs: the stored tracks,
+// their revision and the timeline. Without the timeline it would show the stored
+// rows until the page is loaded again.
+func (s *Server) writeSubtitles(w http.ResponseWriter, r *http.Request, videoID string, owner *string, extra map[string]any) {
+	video, ok := s.requireOwnedVideo(w, r, videoID)
 	if !ok {
 		return
 	}
-	payload := map[string]any{
-		"applied": true, "revision": result.Revision,
-		"previous_revision": result.PreviousRevision, "summary": result.Summary,
-		"changes": changesOf(), "segments": segments, "translation_cues": cues,
-	}
-	attachCaptionTimeline(payload, segments, cues, budget)
-	writeJSON(w, http.StatusOK, payload)
-}
-
-// subtitleState reloads the segments and cues a batch response reports.
-func (s *Server) subtitleState(w http.ResponseWriter, r *http.Request, videoID string, owner *string) ([]map[string]any, []map[string]any, bool) {
 	segments, err := s.store.ListSegments(r.Context(), videoID, owner)
 	if err != nil {
 		s.storeFailure(w, err)
-		return nil, nil, false
+		return
 	}
 	cues, err := s.store.ListTranslationCues(r.Context(), videoID, owner)
 	if err != nil {
 		s.storeFailure(w, err)
-		return nil, nil, false
+		return
 	}
-	return segments, captions.WithGroupedSourceText(segments, cues), true
+	payload := map[string]any{
+		"segments": segments, "translation_cues": captions.WithGroupedSourceText(segments, cues),
+		"revision": numberOf(video["current_subtitle_revision"]),
+	}
+	attachCaptionTimeline(payload, segments, cues, captions.BudgetFromSettings(settingsOf(video)))
+	maps.Copy(payload, extra)
+	writeJSON(w, http.StatusOK, payload)
 }
 
 // apiSaveTranscript is POST /api/videos/{id}/transcript: a whole new subtitle
@@ -400,23 +400,7 @@ func (s *Server) apiApplyTranslationPreview(w http.ResponseWriter, r *http.Reque
 		s.writeError(w, http.StatusNotFound, messageVideoNotFound)
 		return
 	}
-	cues, err := s.store.ListTranslationCues(r.Context(), videoID, &owner)
-	if err != nil {
-		s.storeFailure(w, err)
-		return
-	}
-	revision, err := s.store.SubtitleRevision(r.Context(), videoID, &owner)
-	if err != nil {
-		s.storeFailure(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"segments":           saved,
-		"translation_cues":   captions.WithGroupedSourceText(saved, cues),
-		"revision":           revision,
-		"count":              len(saved),
-		"applied_preview_id": previewID,
-	})
+	s.writeSubtitles(w, r, videoID, &owner, map[string]any{"count": len(saved), "applied_preview_id": previewID})
 }
 
 func (s *Server) apiSaveTranscript(w http.ResponseWriter, r *http.Request, videoID string) {
@@ -476,14 +460,7 @@ func (s *Server) apiSaveTranscript(w http.ResponseWriter, r *http.Request, video
 		return
 	}
 	s.recountProofreading(r.Context(), videoID, owner)
-	cueList, err = s.store.ListTranslationCues(r.Context(), videoID, &owner)
-	if err != nil {
-		s.storeFailure(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"segments": saved, "translation_cues": captions.WithGroupedSourceText(saved, cueList), "count": len(saved),
-	})
+	s.writeSubtitles(w, r, videoID, &owner, map[string]any{"count": len(saved)})
 }
 
 // fillSplitBudget gives every split_long operation that names no width the
@@ -537,18 +514,7 @@ func (s *Server) apiUpdateTranscriptSegment(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	s.recountProofreading(r.Context(), videoID, owner)
-	segments, cues, ok := s.subtitleState(w, r, videoID, &owner)
-	if !ok {
-		return
-	}
-	revision, err := s.store.SubtitleRevision(r.Context(), videoID, &owner)
-	if err != nil {
-		s.storeFailure(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"segment": segment, "segments": segments, "translation_cues": cues, "revision": revision,
-	})
+	s.writeSubtitles(w, r, videoID, &owner, map[string]any{"segment": segment})
 }
 
 // apiUpdateTranslationCue is PUT /api/videos/{id}/translation-cues/{id}.
@@ -570,7 +536,7 @@ func (s *Server) apiUpdateTranslationCue(w http.ResponseWriter, r *http.Request,
 		s.writeError(w, http.StatusNotFound, "找不到譯文片段。")
 		return
 	}
-	s.writeCueList(w, r, videoID, &owner, map[string]any{"translation_cue": cue})
+	s.writeSubtitles(w, r, videoID, &owner, map[string]any{"translation_cue": cue})
 }
 
 // apiMergeTranslationCues is POST /api/videos/{id}/translation-cues/merge.
@@ -597,7 +563,7 @@ func (s *Server) apiMergeTranslationCues(w http.ResponseWriter, r *http.Request,
 		s.writeError(w, http.StatusNotFound, "找不到譯文片段。")
 		return
 	}
-	s.writeCueList(w, r, videoID, &owner, map[string]any{"translation_cue": saved})
+	s.writeSubtitles(w, r, videoID, &owner, map[string]any{"translation_cue": saved})
 }
 
 // apiSplitTranslationCue is POST /api/videos/{id}/translation-cues/{id}/split.
@@ -619,25 +585,7 @@ func (s *Server) apiSplitTranslationCue(w http.ResponseWriter, r *http.Request, 
 		s.writeError(w, http.StatusNotFound, "找不到譯文片段。")
 		return
 	}
-	s.writeCueList(w, r, videoID, &owner, nil)
-}
-
-// writeCueList finishes a cue edit by reloading the cues and the revision.
-func (s *Server) writeCueList(w http.ResponseWriter, r *http.Request, videoID string, owner *string, extra map[string]any) {
-	segments, cues, ok := s.subtitleState(w, r, videoID, owner)
-	if !ok {
-		return
-	}
-	revision, err := s.store.SubtitleRevision(r.Context(), videoID, owner)
-	if err != nil {
-		s.storeFailure(w, err)
-		return
-	}
-	payload := map[string]any{"segments": segments, "translation_cues": cues, "revision": revision}
-	for key, value := range extra {
-		payload[key] = value
-	}
-	writeJSON(w, http.StatusOK, payload)
+	s.writeSubtitles(w, r, videoID, &owner, nil)
 }
 
 // parseTranslationCues validates the cues a client posted and keeps their
