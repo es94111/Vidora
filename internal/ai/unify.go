@@ -2,6 +2,7 @@ package ai
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -311,16 +312,17 @@ func spokenTerms(terms []GlossaryTerm, texts []string) []GlossaryTerm {
 	})
 }
 
+var replacementMark = regexp.MustCompile(`[\[\]【】「」『』]|\p{Han} +\p{Han}`)
+
 // UnifyFixIssue says why a corrected text must not replace the present one.
 func UnifyFixIssue(item UnifyItem, next string, terms []GlossaryTerm) string {
 	if losesWording(item.Source, item.Text, next, terms) {
 		return issueWording
 	}
-	// Small models mark the words they replaced.
-	for _, mark := range "[]【】「」『』" {
-		if strings.Count(next, string(mark)) > strings.Count(item.Text, string(mark)) {
-			return "多餘標記"
-		}
+	// Small models put marks or spaces around the words they replaced. A space
+	// between two Chinese characters would later be shown as a pause.
+	if len(replacementMark.FindAllString(next, -1)) > len(replacementMark.FindAllString(item.Text, -1)) {
+		return "多餘標記"
 	}
 	return TranslationIssue(item.Source, item.Text, next, terms)
 }

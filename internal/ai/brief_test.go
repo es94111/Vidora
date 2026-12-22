@@ -118,8 +118,13 @@ func TestUnifyFollowsTheWording(t *testing.T) {
 	if got := UnifyFixIssue(item, "GenAI 會實現願望", terms); got != issueWording {
 		t.Errorf("a lost image passed: %q", got)
 	}
-	if got := UnifyFixIssue(item, "精靈會實現[心願]", terms); got == "" {
-		t.Error("a marked replacement passed")
+	for _, marked := range []string{"精靈會實現[心願]", "精靈會實現 心願"} {
+		if got := UnifyFixIssue(item, marked, terms); got == "" {
+			t.Errorf("a marked replacement passed: %s", marked)
+		}
+	}
+	if got := UnifyFixIssue(UnifyItem{Source: "We use Go.", Text: "我們用 Golang 寫"}, "我們用 Go 寫", nil); got != "" {
+		t.Errorf("the space beside a Latin word was refused: %q", got)
 	}
 	table := []GlossaryTerm{{"table", "資料表", "術語"}}
 	if missesWording("The table of contents.", "目錄", table) || !missesWording("A genie.", "神燈", terms) {
