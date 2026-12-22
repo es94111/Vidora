@@ -8,7 +8,7 @@ import (
 	"unicode"
 )
 
-const QualityPromptVersion = "bilingual-v2"
+const QualityPromptVersion = "bilingual-v3"
 
 // The reading evidence compares numeric literals. Translations are compared by
 // value in numbers.go. Keep percentages distinct from absolute quantities.

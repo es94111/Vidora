@@ -358,8 +358,8 @@ func (s *Server) transcribeMedia(ctx context.Context, attribution *usage.Context
 		Duration: func() (float64, error) {
 			return float64(durationMS) / 1000, nil
 		},
-		Clips: func(duration float64) ([]speech.Clip, error) {
-			return speech.SpeechClips(ctx, mediaPath, duration, s.getenv)
+		Plan: func(duration float64) (speech.Plan, error) {
+			return speech.PlanRecording(ctx, mediaPath, duration, ai.ReportsTimes(provider), s.getenv)
 		},
 		Extract: func(index int, start, end float64) (string, error) {
 			path := filepath.Join(dir, fmt.Sprintf("clip-%d.wav", index))
@@ -683,7 +683,7 @@ func (s *Server) apiGenerateReading(w http.ResponseWriter, r *http.Request, vide
 	var stats ai.ReadingStats
 	assets, err := ai.GenerateReadingWithStats(s.jobComplete(ctx, provider, &owner, "assets"), rows, nil, index, rounds, &stats)
 	// This endpoint has no background job. Record only fixed reasons and
-	// counters. A non-nil draft has already passed all six field checks.
+	// counters. Every field of a non-nil draft has passed its checks.
 	reason := stats.Reason
 	if err != nil && reason == "" {
 		reason = "模型呼叫或回覆格式未通過"

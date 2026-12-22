@@ -1,6 +1,6 @@
-// Package speech ports vidora/speech.py: it turns a recording into provider
-// requests by cutting the silence out, then places the clip timings back on the
-// video clock.
+// Package speech turns a recording into requests a recogniser can carry, puts
+// their transcripts back together on the video clock, and holds the words
+// against the sound to find what was skipped or made up.
 package speech
 
 import (
@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -24,11 +23,6 @@ const (
 	DefaultClipSeconds = 240
 	MinClipSeconds     = 10
 	MaxClipSeconds     = 240
-	// BridgeSeconds is a pause shorter than this: sending it is cheaper than
-	// spending another provider request on it.
-	BridgeSeconds = 1.5
-	// MinSpeechSeconds is the shortest run worth one provider request.
-	MinSpeechSeconds = 0.28
 	// SpeakerLimit is how many runes of a speaker label are kept.
 	SpeakerLimit = 40
 )
@@ -40,9 +34,6 @@ const (
 )
 
 var (
-	silenceStart = regexp.MustCompile(`silence_start:\s*([0-9.]+)`)
-	silenceEnd   = regexp.MustCompile(`silence_end:\s*([0-9.]+)`)
-
 	// ErrMissingFFmpeg reports that automatic transcription has no audio tool.
 	ErrMissingFFmpeg = errors.New("自動轉錄需要安裝 FFmpeg，並將 ffmpeg 與 ffprobe 加入 PATH。")
 )
@@ -127,79 +118,6 @@ func pyTruthy(value any) bool {
 		return len(typed) > 0
 	}
 	return true
-}
-
-// SilenceRanges reads the spans ffmpeg's silencedetect filter reported.
-func SilenceRanges(log string, duration float64) ([]Range, error) {
-	ranges := []Range{}
-	var open *float64
-	for _, line := range strings.Split(log, "\n") {
-		if match := silenceStart.FindStringSubmatch(line); match != nil {
-			value, err := strconv.ParseFloat(match[1], 64)
-			if err != nil {
-				return nil, fmt.Errorf("could not convert string to float: '%s'", match[1])
-			}
-			opened := value
-			open = &opened
-		}
-		if match := silenceEnd.FindStringSubmatch(line); match != nil && open != nil {
-			end, err := strconv.ParseFloat(match[1], 64)
-			if err != nil {
-				return nil, fmt.Errorf("could not convert string to float: '%s'", match[1])
-			}
-			if end > *open {
-				ranges = append(ranges, Range{Start: *open, End: end})
-			}
-			open = nil
-		}
-	}
-	if open != nil {
-		ranges = append(ranges, Range{Start: *open, End: duration})
-	}
-	return ranges, nil
-}
-
-// SpeechSpans cuts the silent spans out of the recording.
-func SpeechSpans(ranges []Range, duration float64) []Range {
-	speech := []Range{}
-	cursor := 0.0
-	for _, silent := range ranges {
-		start := math.Min(duration, math.Max(cursor, silent.Start))
-		end := math.Min(duration, math.Max(start, silent.End))
-		if start-cursor >= MinSpeechSeconds {
-			speech = append(speech, Range{Start: cursor, End: start})
-		}
-		cursor = end
-	}
-	if duration-cursor >= MinSpeechSeconds {
-		speech = append(speech, Range{Start: cursor, End: duration})
-	}
-	return speech
-}
-
-// ClipRanges groups speech runs into provider requests of at most limit seconds.
-func ClipRanges(speech []Range, limit float64) []Range {
-	grouped := [][2]float64{}
-	for _, run := range speech {
-		if len(grouped) > 0 && run.Start-grouped[len(grouped)-1][1] <= BridgeSeconds {
-			last := &grouped[len(grouped)-1]
-			last[1] = math.Max(last[1], run.End)
-			continue
-		}
-		grouped = append(grouped, [2]float64{run.Start, run.End})
-	}
-	clips := []Range{}
-	for _, group := range grouped {
-		start, end := group[0], group[1]
-		for end-start > limit {
-			clips = append(clips, Range{Start: start, End: start + limit})
-			start += limit
-		}
-		if end-start >= MinSpeechSeconds {
-			clips = append(clips, Range{Start: start, End: end})
-		}
-	}
-	return clips
 }
 
 // pyAtoi mirrors Python int() on the strings an operator can put in the env.
@@ -454,8 +372,8 @@ func (failure *TranscriptionClipError) Unwrap() error { return failure.Cause }
 type TranscribeDeps struct {
 	// Duration reports the recording length in seconds.
 	Duration func() (float64, error)
-	// Clips plans the requests for a recording length.
-	Clips func(duration float64) ([]Clip, error)
+	// Plan reads the recording and decides on its requests.
+	Plan func(duration float64) (Plan, error)
 	// Extract writes one clip's audio and returns its path.
 	Extract func(index int, start, end float64) (string, error)
 	// Transcribe sends one audio file to the provider.
@@ -481,6 +399,7 @@ type TranscribeOptions struct {
 	OnClipComplete func(index int, start, end float64, result ClipResult)
 	OnClipRetry    func(index int, start, end float64, attempt int, failure error, delay time.Duration)
 	OnJoin         func(at float64, result JoinResult)
+	OnRepair       func(RepairReport)
 	CheckCancelled func() error
 }
 
@@ -497,10 +416,11 @@ func TranscribeVideo(deps TranscribeDeps, options TranscribeOptions) ([]any, str
 	if err != nil {
 		return nil, "", err
 	}
-	clips, err := deps.Clips(duration)
+	plan, err := deps.Plan(duration)
 	if err != nil {
 		return nil, "", err
 	}
+	clips := plan.Clips
 	if len(clips) == 0 {
 		return []any{}, "", nil
 	}
@@ -598,6 +518,7 @@ func TranscribeVideo(deps TranscribeDeps, options TranscribeOptions) ([]any, str
 	detections := []string{}
 	for index, value := range results {
 		transcripts[index] = slices.Clone(value.Segments)
+		tighten(plan.Loudness, clips[index].Audio, transcripts[index])
 		sort.SliceStable(transcripts[index], func(left, right int) bool {
 			return segmentStart(transcripts[index][left]) < segmentStart(transcripts[index][right])
 		})
@@ -606,10 +527,48 @@ func TranscribeVideo(deps TranscribeDeps, options TranscribeOptions) ([]any, str
 		}
 	}
 	segments := JoinClips(clips, transcripts, deps.Fold, options.OnJoin)
+	segments, repaired := Repair(plan.Loudness, segments, deps.Fold, func(spans []Range) [][]any {
+		return listenAgain(deps, options, spans, len(clips), clipLanguage)
+	})
+	if options.CheckCancelled != nil {
+		if err := options.CheckCancelled(); err != nil {
+			return nil, "", err
+		}
+	}
+	if options.OnRepair != nil && !repaired.empty() {
+		options.OnRepair(repaired)
+	}
 	if len(detections) > 0 {
 		return segments, detections[0], nil
 	}
 	return segments, "", nil
+}
+
+// listenAgain transcribes extra spans. One that fails has no answer, which
+// leaves the transcript as it was. first keeps their files apart from the clips.
+func listenAgain(deps TranscribeDeps, options TranscribeOptions, spans []Range, first int, language string) [][]any {
+	answers := make([][]any, len(spans))
+	slots := make(chan struct{}, ClipWorkers(deps.Getenv, len(spans)))
+	var group sync.WaitGroup
+	for i, span := range spans {
+		slots <- struct{}{}
+		if options.CheckCancelled != nil && options.CheckCancelled() != nil {
+			<-slots
+			break
+		}
+		group.Add(1)
+		go func() {
+			defer group.Done()
+			defer func() { <-slots }()
+			// The transcript is complete without this answer.
+			defer func() { _ = recover() }()
+			if result, err := transcribeClip(deps, first+i, span, language); err == nil {
+				answers[i] = result.Segments
+			}
+		}()
+	}
+	group.Wait()
+	return answers
 }
 
 // transcribeClipWithRetries runs one clip until it succeeds or runs out of tries.

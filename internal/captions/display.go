@@ -749,17 +749,24 @@ func baseID(id any) string {
 	return base
 }
 
-type ReadingStats struct{ Short, Long, Fast, Total int }
+type ReadingStats struct{ Short, Long, FastChinese, FastEnglish, Total int }
 
 // readingMS allows nine Chinese characters or seventeen English ones a second.
 // A Latin letter or a digit inside a Chinese line is half as wide as a
 // character and counts as half of one.
 func readingMS(source, target string) int64 {
-	ms := (int64(segmentation.DisplayWidth(target))*1000 + 17) / 18
-	if strings.ContainsFunc(source, func(r rune) bool { return unicode.Is(unicode.Latin, r) }) {
-		ms = max(ms, (int64(utf8.RuneCountInString(source))*1000+16)/17)
+	return max(chineseReadingMS(target), englishReadingMS(source))
+}
+
+func chineseReadingMS(text string) int64 {
+	return (int64(segmentation.DisplayWidth(text))*1000 + 17) / 18
+}
+
+func englishReadingMS(text string) int64 {
+	if !strings.ContainsFunc(text, func(r rune) bool { return unicode.Is(unicode.Latin, r) }) {
+		return 0
 	}
-	return ms
+	return (int64(utf8.RuneCountInString(text))*1000 + 16) / 17
 }
 
 // MeasureReading counts once per displayed pair. Spaces count in the English
@@ -782,8 +789,11 @@ func MeasureReading(rows, cues []map[string]any, budget SplitBudget) ReadingStat
 		if ms > maxCueMS {
 			stats.Long++
 		}
-		if readingMS(source, stringOf(page["text"])) > ms {
-			stats.Fast++
+		if chineseReadingMS(stringOf(page["text"])) > ms {
+			stats.FastChinese++
+		}
+		if englishReadingMS(source) > ms {
+			stats.FastEnglish++
 		}
 	}
 	return stats

@@ -616,8 +616,8 @@ func (s *Server) jobStepTranscribe(ctx context.Context, job *jobs.Context) error
 		Duration: func() (float64, error) {
 			return float64(numberOf(video["duration_ms"])) / 1000, nil
 		},
-		Clips: func(duration float64) ([]speech.Clip, error) {
-			return speech.SpeechClips(ctx, mediaPath, duration, s.getenv)
+		Plan: func(duration float64) (speech.Plan, error) {
+			return speech.PlanRecording(ctx, mediaPath, duration, ai.ReportsTimes(provider), s.getenv)
 		},
 		Extract: func(index int, start, end float64) (string, error) {
 			path := filepath.Join(filepath.Dir(mediaPath), fmt.Sprintf("clip-%d.wav", index))
@@ -648,6 +648,7 @@ func (s *Server) jobStepTranscribe(ctx context.Context, job *jobs.Context) error
 		OnClipComplete: saveClip,
 		OnClipRetry:    logRetry,
 		OnJoin:         func(at float64, result speech.JoinResult) { joins[result] = append(joins[result], at) },
+		OnRepair:       func(found speech.RepairReport) { logRepair(ctx, job, found) },
 		CheckCancelled: func() error { return job.Check(ctx) },
 	})
 	if err != nil {
@@ -706,6 +707,40 @@ func (s *Server) jobStepTranscribe(ctx context.Context, job *jobs.Context) error
 	return report(ctx, job, "轉錄完成", progressOf(high-1), fmt.Sprintf("已產生 %d 段字幕。", len(saved)))
 }
 
+// logRepair says what the comparison of the words with the sound changed.
+func logRepair(ctx context.Context, job *jobs.Context, found speech.RepairReport) {
+	places := func(spans []speech.Range) string {
+		starts := make([]float64, len(spans))
+		for i, span := range spans {
+			starts[i] = span.Start
+		}
+		return clockList(starts)
+	}
+	if len(found.Restored) > 0 {
+		note(ctx, job, fmt.Sprintf("有 %d 處有人說話卻沒有文字（%s），重聽兩次結果一致，已補上。",
+			len(found.Restored), places(found.Restored)))
+	}
+	if found.Invented > 0 {
+		note(ctx, job, fmt.Sprintf("移除 %d 句辨識模型憑空寫出的文字。", found.Invented))
+	}
+	if len(found.Open) > 0 {
+		warn(ctx, job, fmt.Sprintf("有 %d 處聽起來有人說話，但沒有可靠的文字（%s），建議聽一下。",
+			len(found.Open), places(found.Open)))
+	}
+}
+
+// clockList names the first few places of a list.
+func clockList(seconds []float64) string {
+	names := make([]string, 0, 5)
+	for _, at := range seconds[:min(len(seconds), 5)] {
+		names = append(names, clockText(int64(at*1000)))
+	}
+	if len(seconds) > len(names) {
+		return strings.Join(names, "、") + " 等"
+	}
+	return strings.Join(names, "、")
+}
+
 // logJoins says where the transcripts of two requests could not be lined up by
 // their words, because that is where a word may be missing or appear twice.
 func logJoins(ctx context.Context, job *jobs.Context, joins map[speech.JoinResult][]float64) {
@@ -714,12 +749,7 @@ func logJoins(ctx context.Context, job *jobs.Context, joins map[speech.JoinResul
 		return
 	}
 	slices.Sort(doubtful)
-	places := make([]string, 0, 5)
-	for _, at := range doubtful[:min(len(doubtful), 5)] {
-		places = append(places, clockText(int64(at*1000)))
-	}
-	warn(ctx, job, fmt.Sprintf("有 %d 處片段接合時兩邊的文字對不上（%s），建議聽一下前後幾秒。",
-		len(doubtful), strings.Join(places, "、")))
+	warn(ctx, job, fmt.Sprintf("有 %d 處片段接合時兩邊的文字對不上（%s），建議聽一下前後幾秒。", len(doubtful), clockList(doubtful)))
 }
 
 // metadataMatches reports whether a saved partial transcription describes the
@@ -903,7 +933,8 @@ func (s *Server) jobStepTranslate(ctx context.Context, job *jobs.Context) error 
 		if cues, cueErr := s.store.ListTranslationCues(ctx, job.VideoID, jobOwner(job)); cueErr == nil {
 			video, _ := s.jobVideo(ctx, job, false)
 			stats := captions.MeasureReading(rows, cues, captions.BudgetFromSettings(settingsOf(video)))
-			job.Note(ctx, fmt.Sprintf("雙語排版共 %d 段，短於一秒 %d 段，超過七秒 %d 段，超出閱讀速度 %d 段。短答及快速語音保留原音同步。", stats.Total, stats.Short, stats.Long, stats.Fast))
+			job.Note(ctx, fmt.Sprintf("雙語排版共 %d 段，短於一秒 %d 段，超過七秒 %d 段。超出閱讀速度的有中文 %d 段、英文 %d 段，說話快的地方以跟上聲音為先。",
+				stats.Total, stats.Short, stats.Long, stats.FastChinese, stats.FastEnglish))
 		}
 	}
 	_, err = job.SaveCheckpoint(ctx, map[string]any{"translate": true})
@@ -1200,7 +1231,7 @@ func (s *Server) jobStepAssets(ctx context.Context, job *jobs.Context) error {
 		if assets == nil || jobStopError(ctx, err) {
 			return err
 		}
-		job.Warn(ctx, "摘要複審未完成，未通過的欄位沿用先前已核對的版本。")
+		job.Warn(ctx, "摘要複審未完成，未通過的欄位沿用先前已核對的版本，沒有舊版本的欄位先留空。")
 	}
 	if err := job.Check(ctx); err != nil {
 		return err

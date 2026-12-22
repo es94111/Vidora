@@ -110,12 +110,12 @@ const (
 	GeminiSegmentBreaksSorted = "!,.:;?…、。！，：；？"
 )
 
-// MAI commit policy: the audio buffer is committed where the pipeline's own
-// silence filter sees a pause, so each completed transcript covers one natural
+// MAI commit policy: the audio buffer is committed at a pause, which never drops
+// any of it, so each completed transcript covers one natural
 // utterance and its voiced span gives the cue times. A run without pauses is
 // committed on a bound instead of drifting for a whole clip.
 const (
-	MAISilencePeak          = 519 // -36 dBFS, the floor speech.SilenceFilter cuts at.
+	MAISilencePeak          = 519 // -36 dBFS
 	MAICommitSilenceSeconds = 0.45
 	MAICommitMaxSeconds     = 8.0
 )

@@ -200,6 +200,15 @@ func textOnlyModel(model string) bool {
 	return strings.HasPrefix(name, "gpt-") && strings.Contains(name, "transcribe") && !strings.Contains(name, "diarize")
 }
 
+// ReportsTimes tells whether a service says when its words or phrases were
+// spoken. Without that, only the edges of a request place its text.
+func ReportsTimes(provider Provider) bool {
+	if TranscriptionProtocol(provider) == "gemini" {
+		return strings.Contains(strings.ToLower(GeminiTranscriptionProvider(provider).Model), "transcribe")
+	}
+	return !textOnlyModel(provider.Model)
+}
+
 // languageField names the spoken language the way a model expects it:
 // gpt-transcribe takes a list and knows the regional forms of Chinese.
 func languageField(model, language string) [2]string {

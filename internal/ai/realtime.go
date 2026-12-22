@@ -278,7 +278,7 @@ func maiSendPCM(ctx context.Context, conn *websocket.Conn, committed chan<- maiI
 }
 
 // maiChunkVoiced reports whether a frame carries speech: a peak over the
-// silence floor of the pipeline's silencedetect filter.
+// silence floor.
 func maiChunkVoiced(chunk []byte) bool {
 	for index := 0; index+1 < len(chunk); index += 2 {
 		sample := int(binary.LittleEndian.Uint16(chunk[index : index+2]))

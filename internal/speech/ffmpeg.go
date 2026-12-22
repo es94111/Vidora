@@ -9,9 +9,6 @@ import (
 	"time"
 )
 
-// SilenceFilter is the ffmpeg silencedetect argument speech spans are cut from.
-const SilenceFilter = "silencedetect=noise=-36dB:d=0.45"
-
 // DurationSeconds reports the recording length, falling back to the duration
 // already known when ffprobe is absent or cannot read the file.
 func DurationSeconds(ctx context.Context, path string, fallbackMS int64) float64 {
@@ -51,31 +48,6 @@ func ProbeDurationMS(ctx context.Context, path string) (int64, bool) {
 		return 0, false
 	}
 	return int64(value * 1000), true
-}
-
-// SpeechRanges reports the clips to transcribe for a recording. Silence is
-// detected with ffmpeg, cut out, and the remaining speech is grouped into
-// provider requests.
-func SpeechRanges(ctx context.Context, path string, duration float64, getenv func(string) string) ([]Range, error) {
-	ffmpeg, err := exec.LookPath("ffmpeg")
-	if err != nil {
-		return nil, ErrMissingFFmpeg
-	}
-	timeout := max(120, int(duration*4))
-	runCtx, cancel := context.WithTimeout(ctx, time.Duration(timeout)*time.Second)
-	defer cancel()
-	command := exec.CommandContext(runCtx, ffmpeg, "-hide_banner", "-nostats", "-i", path,
-		"-vn", "-af", SilenceFilter, "-f", "null", "-")
-	output, runErr := command.CombinedOutput()
-	log := string(output)
-	ranges, err := SilenceRanges(log, duration)
-	if err != nil {
-		return nil, err
-	}
-	if runErr != nil && len(ranges) == 0 {
-		return nil, fmt.Errorf("FFmpeg 無法讀取影片音訊。%s", truncateRunes(strings.TrimSpace(tailOf(log, 700)), 700))
-	}
-	return ClipRanges(SpeechSpans(ranges, duration), float64(ClipSeconds(getenv))), nil
 }
 
 // ExtractClip cuts one speech range out of the recording. The seek stays on the
