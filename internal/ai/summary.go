@@ -706,13 +706,18 @@ func NormalizeReadingAsset(kind string, value any, allowLegacy bool) (string, bo
 // that is not a JSON object or lacks one of the four short bodies is asked
 // again with the rule it broke, up to summaryReplyAttempts requests in all; a
 // complete summary the model formats badly is re-requested up to
-// summaryRepairAttempts times before the call fails.
+// summaryRepairAttempts times before the call fails. It is all or nothing.
 func GenerateReadingAssets(complete CompleteFunc, segments []map[string]any, onProgress func(done, total int)) (map[string]string, error) {
-	return GenerateReviewedAssets(complete, segments, onProgress, "", 0)
+	assets, err := GenerateReviewedAssets(complete, segments, onProgress, "", 0)
+	if err != nil {
+		return nil, err
+	}
+	return assets, nil
 }
 
 // GenerateReviewedAssets reuses the same evidence for every pass. An error
-// with non-nil assets means a complete earlier draft is still available.
+// with non-nil assets means the work is incomplete, but every field in them
+// was verified. A field that never passed is absent.
 func GenerateReviewedAssets(complete CompleteFunc, segments []map[string]any, onProgress func(done, total int), chapters string, rounds int) (map[string]string, error) {
 	return GenerateReadingWithStats(complete, segments, onProgress, chapters, rounds, &ReadingStats{})
 }
@@ -756,21 +761,35 @@ func generateReading(complete CompleteFunc, segments []map[string]any, onProgres
 		chapters = "章節索引（僅供定位，依逐字稿核實）：\n" + chapters + "\n\n"
 	}
 	chapters += proof.excerpts
-	messages := readingMessages(chapters + transcript)
-	result, err := generateDraft(complete, chapters+transcript, messages)
-	if err == nil && rounds == 0 {
-		if fields, reason := proof.issues(result); reason != "" {
-			stats.note(reason)
+	quoteRule := readingQuoteRule
+	if legacy {
+		quoteRule = "" // Saved jobs replay the request they were created with.
+	}
+	messages := readingMessages(quoteRule, chapters+transcript)
+	result, draftErr := generateDraft(complete, chapters+transcript, messages)
+	if result == nil || legacy && draftErr != nil {
+		return nil, draftErr
+	}
+	if rounds == 0 {
+		if !legacy {
+			result = proof.settle(result, stats)
+		}
+		if faults := proof.faults(result); len(faults) > 0 {
+			fields, reasons := faultReasons(faults)
+			stats.note(reasons...)
 			stats.Flagged += len(fields)
 			if !legacy {
-				return nil, fmt.Errorf("閱讀內容未通過原文核對（%s）。", reason)
+				result = proof.retainVerified(nil, result)
+				if draftErr == nil {
+					draftErr = faultError(reasons)
+				}
 			}
 		}
-	} else if err == nil {
-		result, err = proof.verify(complete, messages, result, nil, stats)
+		return result, draftErr
 	}
-	if err != nil {
-		return nil, err
+	result, draftErr = proof.verify(complete, messages, result, nil, stats)
+	if result == nil {
+		return nil, draftErr
 	}
 	// A failed pass cannot invalidate earlier evidence or consume the next
 	// scheduled review. Preserve the error so callers can record partial work.
@@ -802,7 +821,7 @@ func generateReading(complete CompleteFunc, segments []map[string]any, onProgres
 			summaries = parts
 			transcript = RenderChunkSummaries(summaries) + reviewExcerpts(chunks, string(previous))
 		}
-		review := readingMessages(chapters + transcript)
+		review := readingMessages(quoteRule, chapters+transcript)
 		review = append(review, Message{Role: "assistant", Content: string(previous)}, Message{Role: "user", Content: focus + "只回傳修訂後的完整六欄 JSON。"})
 		raw, err := complete(review, true)
 		if err != nil {
@@ -825,6 +844,10 @@ func generateReading(complete CompleteFunc, segments []map[string]any, onProgres
 		} else if allPartsReviewed {
 			stats.Completed++
 		}
+	}
+	// A later round can supply what the first draft lacked.
+	if len(result) < len(readingAssetKeys) {
+		reviewErr = errors.Join(draftErr, reviewErr)
 	}
 	return result, reviewErr
 }
@@ -863,7 +886,14 @@ func reviewExcerpts(chunks [][]string, draft string) string {
 
 var reviewTimestamp = regexp.MustCompile("[0-9]{2}:[0-9]{2}:[0-9]{2}")
 
-func readingMessages(transcript string) []Message {
+// readingQuoteRule asks for exactly the form settleQuotes reads.
+const readingQuoteRule = "關鍵引述每則一行，格式為「- [HH:MM:SS] “逐字稿原句” — 說明」。引號內照抄逐字稿的原句，" +
+	"連同口誤、重複、數字與否定詞，不可改寫、刪節或合併不同段落；時間取自該句所在的那一行。" +
+	"中文版依相同順序與時間列出同樣幾則，格式為「- [HH:MM:SS] 「該句譯文」 — 說明」。" +
+	"其他段落與欄位的引號只放逐字稿裡真的說過的話，自訂的說法與強調不加引號。" +
+	"沒有可引述的句子時，原文版只寫「" + missingQuoteEN + "」，中文版只寫「" + missingQuoteZH + "」。"
+
+func readingMessages(quoteRule, transcript string) []Message {
 	return []Message{
 		{Role: "system", Content: readingAssetSystemPrompt},
 		{Role: "user", Content: "產生以下六個欄位：intro_original（一段原文簡介）、intro_zh（一段繁中簡介）、" +
@@ -872,7 +902,7 @@ func readingMessages(transcript string) []Message {
 			"Core conclusion／核心結論、Chapter highlights／章節重點、Key quotes／關鍵引述、" +
 			"Action items／行動項目；章節重點與行動項目使用清單。不可回傳巢狀 JSON 物件作為完整總結，" +
 			"不可補造逐字稿沒有支持的事實。若沒有可核對的引述，明確寫出沒有提供引述。" +
-			"六欄都必須有內容。" + JSONReplyRules + "\n\n逐字稿或分段摘要：\n" + transcript},
+			"六欄都必須有內容。" + quoteRule + JSONReplyRules + "\n\n逐字稿或分段摘要：\n" + transcript},
 	}
 }
 
@@ -891,6 +921,8 @@ func normalizeDraft(payload map[string]any) (map[string]string, []string) {
 	return result, invalid
 }
 
+// generateDraft returns the fields that can be read. With an error these are
+// not all six, and nil if there was no reply to read at all.
 func generateDraft(complete CompleteFunc, transcript string, messages []Message) (map[string]string, error) {
 	var payload map[string]any
 	for attempt := 1; ; attempt++ {
@@ -904,7 +936,11 @@ func generateDraft(complete CompleteFunc, transcript string, messages []Message)
 			break
 		}
 		if attempt >= summaryReplyAttempts {
-			return nil, failure
+			if fields == nil {
+				return nil, failure
+			}
+			result, _ := normalizeDraft(fields)
+			return result, failure
 		}
 		messages = withSummaryCorrection(messages, raw, reason)
 	}
@@ -929,8 +965,8 @@ func readingObject(raw string) (map[string]any, string, error) {
 }
 
 // readReadingAssets checks a reading-asset reply: a JSON object whose four
-// short bodies are usable. It returns the object, or the rule the reply broke
-// (for the corrective retry) with the error the call fails with.
+// short bodies are usable. It returns the object if there is one, and the rule
+// the reply broke (for the corrective retry) with the error the call fails with.
 func readReadingAssets(raw string) (map[string]any, string, error) {
 	payload, reason, err := readingObject(raw)
 	if err != nil {
@@ -941,7 +977,7 @@ func readReadingAssets(raw string) (map[string]any, string, error) {
 			continue
 		}
 		if _, ok := NormalizeReadingAsset(key, payload[key], false); !ok {
-			return nil, fmt.Sprintf("「%s」必須是非空字串", key),
+			return payload, fmt.Sprintf("「%s」必須是非空字串", key),
 				readingAssetError(key, describeAsset(key, payload[key]))
 		}
 	}
@@ -971,7 +1007,8 @@ type summaryFault struct {
 }
 
 // repairFullSummaries asks the model to reformat only the complete summaries
-// it got wrong, keeping every field that already passed.
+// it got wrong, keeping every field that already passed. A summary that stays
+// unreadable is missing from the result.
 func repairFullSummaries(complete CompleteFunc, transcript string, payload map[string]any, result map[string]string, invalid []string) (map[string]string, error) {
 	current := map[string]any{}
 	faults := map[string]summaryFault{}
@@ -1009,7 +1046,7 @@ func repairFullSummaries(complete CompleteFunc, transcript string, payload map[s
 		invalid = remaining
 	}
 	if len(invalid) > 0 {
-		return nil, readingAssetError(invalid[0], strings.Join(notes, "\n"))
+		return result, readingAssetError(invalid[0], strings.Join(notes, "\n"))
 	}
 	return result, nil
 }
@@ -1029,7 +1066,8 @@ func summaryRepairPrompt(keys []string, current map[string]any, faults map[strin
 		"- 依序包含四個二級標題，每個標題各自獨立一行，文字必須與下列指定完全相同，" +
 		"不可加編號、符號、冒號，也不可中英並列。\n" +
 		"- 四個段落都必須有內容；章節重點與行動項目使用「- 」清單。\n" +
-		"- 不可補造逐字稿沒有支持的事實。\n")
+		"- 不可補造逐字稿沒有支持的事實。\n" +
+		"- " + readingQuoteRule + "\n")
 	for _, key := range keys {
 		b.WriteString(summaryFormatRule(key))
 	}

@@ -19,11 +19,12 @@ type ReadingStats struct {
 }
 
 // Keep fixed diagnostics from earlier parts and rounds. Never include raw replies.
-func (stats *ReadingStats) note(reason string) {
-	if reason == "" || slices.Contains(stats.reasons, reason) {
-		return
+func (stats *ReadingStats) note(reasons ...string) {
+	for _, reason := range reasons {
+		if reason != "" && !slices.Contains(stats.reasons, reason) {
+			stats.reasons = append(stats.reasons, reason)
+		}
 	}
-	stats.reasons = append(stats.reasons, reason)
 	stats.Reason = strings.Join(stats.reasons, "。")
 }
 
@@ -33,7 +34,6 @@ var (
 	quoteTime    = regexp.MustCompile(`(?m)^[ \t]*(?:[-*+] +)?((?:[0-9]{1,3}:)?[0-9]{1,3}:[0-9]{2})(?:：|:[ \t]+)`)
 	assetTime    = regexp.MustCompile(`\[(?:[0-9]{1,3}:)?[0-9]{1,3}:[0-9]{2}\]`)
 	chapterStart = regexp.MustCompile("(?m)^\\[([0-9]{2,3}:[0-9]{2}:[0-9]{2})\\]")
-	sourceQuote  = regexp.MustCompile("[“「\"]([^”」\"\\n]{12,600})[”」\"]")
 	listOrdinal  = regexp.MustCompile("(?m)^[ \\t]*(?:#+[ \\t]*)?[0-9]{1,9}[.)、][ \\t]+")
 )
 
@@ -58,7 +58,7 @@ type readingProof struct {
 	byName              map[string]string
 	measurements        map[string]bool
 	months              map[string]int
-	original            string
+	spoken, translated  *spokenText // the same rows in both languages
 	lastMonth, monthly  bool
 	previous, recurring map[string]bool
 	excerpts            string
@@ -67,7 +67,6 @@ type readingProof struct {
 // Keep the source, rather than chapter titles, translations or intermediate
 // model summaries, as the authority for all six fields.
 func indexReadingProof(rows []map[string]any, chapters string) readingProof {
-	var original strings.Builder
 	p := readingProof{byName: map[string]string{}, measurements: map[string]bool{}, months: map[string]int{}, numbers: map[string]bool{}, previous: map[string]bool{}, recurring: map[string]bool{}}
 	type evidence struct {
 		sec, endMS int
@@ -75,6 +74,7 @@ func indexReadingProof(rows []map[string]any, chapters string) readingProof {
 		numeric    bool
 	}
 	var lines []evidence
+	var spoken, translated []spokenRow
 	for _, row := range rows {
 		start, _ := transcriptStart(row)
 		end := max(start, intOf(row["end_ms"]))
@@ -84,8 +84,8 @@ func indexReadingProof(rows []map[string]any, chapters string) readingProof {
 			continue
 		}
 		p.timed = p.timed || end > start
-		original.WriteString(source)
-		original.WriteByte(' ')
+		spoken = append(spoken, spokenRow{text: source, sec: start / 1000})
+		translated = append(translated, spokenRow{text: strings.TrimSpace(textOf(row["translated_text"])), sec: start / 1000})
 		month := monthIn(source)
 		once, recurring := previousMonth.MatchString(source), monthlyPattern.MatchString(source)
 		p.lastMonth = p.lastMonth || once
@@ -116,7 +116,7 @@ func indexReadingProof(rows []map[string]any, chapters string) readingProof {
 		}
 		lines = append(lines, evidence{start / 1000, end, source, len(nums) > 0 || once || recurring})
 	}
-	p.original = quoteKey(original.String())
+	p.spoken, p.translated = newSpokenText(spoken), newSpokenText(translated)
 	for _, m := range chapterStart.FindAllStringSubmatch(chapters, -1) {
 		sec := clockSeconds(m[1])
 		if sec < 0 || sec > p.end || len(p.chapters) > 0 && sec <= p.chapters[len(p.chapters)-1] {
@@ -232,10 +232,11 @@ func (p readingProof) changedNamedFigure(text string) bool {
 
 // A chapter is covered only when its anchor has content, in order, in
 // the highlights. Quotes and a list of timestamps alone are not coverage.
-func (p readingProof) chapterIssue(body string) string {
+// The second result lists the anchors the text has to follow.
+func (p readingProof) chapterIssue(body string) (string, string) {
 	required := p.chapters
 	if !p.timed && len(required) < 2 {
-		return ""
+		return "", ""
 	}
 	next := 0
 	seen := map[string]bool{}
@@ -265,7 +266,7 @@ func (p readingProof) chapterIssue(body string) string {
 			seen[label] = true
 			sec := clockSeconds(strings.Trim(stamps[0], "[]"))
 			if len(required) == 0 {
-				return ""
+				return "", ""
 			}
 			if next < len(required) && sec == required[next] {
 				next++
@@ -273,93 +274,150 @@ func (p readingProof) chapterIssue(body string) string {
 		}
 	}
 	if len(required) == 0 {
-		return "完整總結缺少時間碼"
+		return "完整總結缺少時間碼", ""
 	}
 	if next != len(required) {
-		return "章節起點覆蓋不完整"
+		anchors := make([]string, len(required))
+		for i, sec := range required {
+			anchors[i] = p.stamp(sec)
+		}
+		return "章節起點覆蓋不完整", "依序需要 " + strings.Join(anchors, "、")
+	}
+	return "", ""
+}
+
+// readingFault is one reason a field cannot be published. The detail can hold
+// model text: it belongs in the repair request and never in a log or an error.
+type readingFault struct{ field, reason, detail string }
+
+// Enough to find a statement without repeating the field in full.
+const faultDetailRunes = 200
+
+var claimBoundary = regexp.MustCompile(`[。！？!?；;\n]+|\.\s+`)
+
+// claimWith returns the first statement of a text the test is true for.
+func claimWith(text string, test func(string) bool) string {
+	for _, claim := range claimBoundary.Split(text, -1) {
+		if test(claim) {
+			return strings.TrimSpace(claim)
+		}
 	}
 	return ""
 }
 
-// Surround words with delimiters so "go" cannot match the end of "ago".
-// Keep individual CJK characters searchable without requiring whitespace.
-func quoteKey(text string) string {
-	var key strings.Builder
-	inWord := false
-	for _, r := range text {
-		if !unicode.IsLetter(r) && !unicode.IsDigit(r) {
-			inWord = false
+// cutQuotes removes the verified quotes, which are the transcript's own words,
+// from the text whose claims are checked. With whole it removes the section.
+func cutQuotes(body string, whole bool) string {
+	var out strings.Builder
+	last := 0
+	for _, heading := range scanSummaryHeadings(body) {
+		if heading.section != "quotes" {
 			continue
 		}
-		cjk := unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana)
-		if !inWord || cjk {
-			key.WriteByte(' ')
+		out.WriteString(body[last:heading.start])
+		last = heading.end
+		if whole {
+			continue
 		}
-		key.WriteRune(unicode.ToLower(r))
-		inWord = !cjk
+		for _, line := range strings.SplitAfter(body[heading.start:heading.end], "\n") {
+			at := 0
+			for _, phrase := range markedPhrases(line) {
+				out.WriteString(line[at:phrase.start])
+				at = phrase.end
+			}
+			out.WriteString(line[at:])
+		}
 	}
-	if key.Len() > 0 {
-		key.WriteByte(' ')
-	}
-	return key.String()
+	return out.String() + body[last:]
 }
 
-func (p readingProof) unsupportedQuote(text string) bool {
-	quote := quoteKey(text)
-	return quote != "" && quote != quoteKey(missingQuoteEN) && !strings.Contains(p.original, quote)
+// scriptOf tells a text written in Chinese or Japanese characters (1) from one
+// written in words (-1). Mixed and very short texts are undecided (0).
+func scriptOf(tokens []quoteToken) int {
+	characters, words := 0, 0
+	for _, token := range tokens {
+		r, _ := utf8.DecodeRuneInString(token.key)
+		switch {
+		case isCJK(r):
+			characters++
+		case unicode.IsLetter(r):
+			words++
+		}
+	}
+	switch total := characters + words; {
+	case total < 20:
+		return 0
+	case characters*4 < total:
+		return -1
+	case characters*2 > total:
+		return 1
+	}
+	return 0
 }
 
-func (p readingProof) fieldIssue(key, body string) string {
+// The headings and quotes of a full summary say nothing about its language.
+func (p readingProof) wrongLanguage(key, body string) bool {
+	script := scriptOf(quoteTokens(summaryHeadingRe.ReplaceAllString(cutQuotes(body, true), "")))
+	if strings.HasSuffix(key, "_zh") {
+		return script < 0
+	}
+	return script*scriptOf(p.spoken.tokens) < 0
+}
+
+func (p readingProof) fieldFaults(key, body string) []readingFault {
 	if strings.TrimSpace(body) == "" {
-		return "六欄不完整"
+		detail := ""
+		if isFullSummaryKey(key) {
+			detail = strings.TrimSpace(summaryFormatRule(key))
+		}
+		return []readingFault{{key, "六欄不完整", detail}}
+	}
+	var faults []readingFault
+	add := func(reason, detail string) {
+		fault := readingFault{key, reason, headRunes(detail, faultDetailRunes)}
+		if !slices.Contains(faults, fault) {
+			faults = append(faults, fault)
+		}
 	}
 	for _, mark := range timeCandidate.FindAllString(body, -1) {
 		if !assetTime.MatchString(mark) {
-			return "時間碼格式無效"
-		}
-		if sec := clockSeconds(strings.Trim(mark, "[]")); sec < 0 || sec > p.end {
-			return "時間碼超出逐字稿"
+			add("時間碼格式無效", mark)
+		} else if sec := clockSeconds(strings.Trim(mark, "[]")); sec < 0 || sec > p.end {
+			add("時間碼超出逐字稿", mark)
 		}
 	}
 	for _, match := range quoteTime.FindAllStringSubmatch(body, -1) {
 		if sec := clockSeconds(match[1]); sec < 0 || sec > p.end {
-			return "引述時間碼超出逐字稿"
+			add("引述時間碼超出逐字稿", match[1])
 		}
+	}
+	if p.wrongLanguage(key, body) {
+		add("語言不符", "")
+	}
+	if isFullSummaryKey(key) {
+		body = cutQuotes(body, false)
 	}
 	text := readingProse(body)
 	if p.lastMonth && !p.monthly && monthlyPattern.MatchString(text) {
-		return "把單次成果改成每月常態"
+		add("把單次成果改成每月常態", claimWith(text, monthlyPattern.MatchString))
 	}
 	counts := normalizeReadingCounts(text)
 	nums := p.readingFigures(text, counts)
 	if len(nums) > 0 && p.changedNamedFigure(counts) {
-		return "數字與原文對象不符"
+		add("數字與原文對象不符", claimWith(text, func(claim string) bool { return p.changedNamedFigure(normalizeReadingCounts(claim)) }))
 	}
 	for _, v := range measurementKeys(counts) {
 		if !p.measurements[v] {
-			return "計量單位沒有原文依據"
+			add("計量單位沒有原文依據", v+"，"+claimWith(text, func(claim string) bool {
+				return slices.Contains(measurementKeys(normalizeReadingCounts(claim)), v)
+			}))
 		}
 	}
-	for n := range nums {
+	for _, n := range slices.Sorted(maps.Keys(nums)) {
 		if !p.numbers[n] {
-			return "重要數字或單位沒有原文依據"
-		}
-	}
-	if key == "summary_full_original" {
-		// Structured quotes are rendered as a list, often without quote marks.
-		for _, section := range scanSummaryHeadings(text) {
-			if section.section == "quotes" {
-				for _, line := range strings.Split(text[section.start:section.end], "\n") {
-					if p.unsupportedQuote(line) {
-						return "原文引述無法核對"
-					}
-				}
-			}
-		}
-		for _, q := range sourceQuote.FindAllStringSubmatch(text, -1) {
-			if utf8.RuneCountInString(speechKey(q[1])) >= 12 && p.unsupportedQuote(q[1]) {
-				return "原文引述無法核對"
-			}
+			add("重要數字或單位沒有原文依據", n+"，"+claimWith(text, func(claim string) bool {
+				return quantities(normalizeReadingCounts(claim))[n] > 0
+			}))
 		}
 	}
 	if len(p.months) > 0 || p.monthly && p.lastMonth {
@@ -368,24 +426,25 @@ func (p readingProof) fieldIssue(key, body string) string {
 			if m := monthIn(clause); m != 0 && len(calendarMonth.FindAllString(clause, 2)) == 1 {
 				for n := range figures {
 					if p.months[n] > 0 && m != p.months[n] {
-						return "重要數字的月份不符"
+						add("重要數字的月份不符", clause)
 					}
 				}
 			}
 			if monthlyPattern.MatchString(clause) && !previousMonth.MatchString(clause) {
 				for n := range figures {
 					if p.previous[n] && !p.recurring[n] {
-						return "數字的時間範圍有誤"
+						add("數字的時間範圍有誤", clause)
 					}
 				}
 			}
 		}
 	}
-
 	if isFullSummaryKey(key) {
-		return p.chapterIssue(body)
+		if reason, detail := p.chapterIssue(body); reason != "" {
+			add(reason, detail)
+		}
 	}
-	return ""
+	return faults
 }
 
 const numberHyphens = "-‐‑"
@@ -495,7 +554,7 @@ func (p readingProof) readingFigures(text, counts string) map[string]int {
 
 func (p readingProof) summaryFigures(body string) map[string]bool {
 	values := map[string]bool{}
-	text := readingProse(body)
+	text := readingProse(cutQuotes(body, true))
 	for n := range p.readingFigures(text, normalizeReadingCounts(text)) {
 		values[n] = true
 	}
@@ -504,87 +563,147 @@ func (p readingProof) summaryFigures(body string) map[string]bool {
 
 // Field failures take priority over the pair check so an invalid field
 // cannot cause its already validated partner to be overwritten.
-func (p readingProof) issues(assets map[string]string) ([]string, string) {
-	var fields []string
-	var first string
+func (p readingProof) faults(assets map[string]string) []readingFault {
+	var faults []readingFault
 	var invalidFull bool
 	for _, key := range readingAssetKeys {
-		if reason := p.fieldIssue(key, assets[key]); reason != "" {
-			if first == "" {
-				first = reason
-			}
-			fields = append(fields, key)
-			invalidFull = invalidFull || isFullSummaryKey(key)
-		}
+		found := p.fieldFaults(key, assets[key])
+		faults = append(faults, found...)
+		invalidFull = invalidFull || len(found) > 0 && isFullSummaryKey(key)
 	}
-	if !invalidFull {
-		if !maps.Equal(p.summaryFigures(assets["summary_full_original"]), p.summaryFigures(assets["summary_full_zh"])) {
-			fields = append(fields, "summary_full_original", "summary_full_zh")
-			if first == "" {
-				first = "雙語重要數字不一致"
-			}
-		}
+	if invalidFull {
+		return faults
 	}
-	return fields, first
+	original, zh := p.summaryFigures(assets["summary_full_original"]), p.summaryFigures(assets["summary_full_zh"])
+	if maps.Equal(original, zh) {
+		return faults
+	}
+	onlyIn := func(own, other map[string]bool) string {
+		maps.DeleteFunc(own, func(n string, _ bool) bool { return other[n] })
+		return "另一種語言缺少的數字為 " + strings.Join(slices.Sorted(maps.Keys(own)), "、")
+	}
+	return append(faults,
+		readingFault{"summary_full_original", "雙語重要數字不一致", onlyIn(maps.Clone(original), zh)},
+		readingFault{"summary_full_zh", "雙語重要數字不一致", onlyIn(maps.Clone(zh), original)})
 }
 
-// Retain good fields from a mixed response. Recheck the assembled six
-// fields, since independently valid full summaries can disagree as a pair.
+// faultReasons names each failed field once with its own fixed reasons.
+func faultReasons(faults []readingFault) (fields, reasons []string) {
+	for _, fault := range faults {
+		if len(fields) == 0 || fields[len(fields)-1] != fault.field {
+			fields = append(fields, fault.field)
+			reasons = append(reasons, fault.field+"："+fault.reason)
+		} else if last := &reasons[len(reasons)-1]; !strings.Contains(*last, fault.reason) {
+			*last += "、" + fault.reason
+		}
+	}
+	return fields, reasons
+}
+
+func faultError(reasons []string) error {
+	return fmt.Errorf("閱讀內容未通過原文核對（%s）。", strings.Join(reasons, "；"))
+}
+
+func repairRequest(fields []string, faults []readingFault) string {
+	var b strings.Builder
+	b.WriteString("核對未通過。逐項回查原文，只修正下列問題，其餘文字照舊：\n")
+	for _, fault := range faults {
+		b.WriteString("- " + fault.field + "：" + fault.reason)
+		if fault.detail != "" {
+			b.WriteString("。問題所在：" + fault.detail)
+		}
+		b.WriteByte('\n')
+	}
+	b.WriteString("只回傳待修欄位的 JSON 物件，每欄都要完整。待修欄位為 " + strings.Join(fields, ", ") + "。")
+	return b.String()
+}
+
+// supported ignores fields that are absent: a missing one is not a false one.
+func (p readingProof) supported(assets map[string]string) bool {
+	for _, fault := range p.faults(assets) {
+		if assets[fault.field] != "" {
+			return false
+		}
+	}
+	return true
+}
+
+// Retain good fields from a mixed response. Recheck the assembled fields,
+// since independently valid full summaries can disagree as a pair. A field
+// that neither version has right is left out. Without any summary there is
+// nothing worth publishing, and the result is nil.
 func (p readingProof) retainVerified(previous, candidate map[string]string) map[string]string {
 	mixed := maps.Clone(candidate)
-	fields, _ := p.issues(mixed)
-	for _, key := range fields {
-		if !isFullSummaryKey(key) {
-			mixed[key] = previous[key]
+	for _, fault := range p.faults(mixed) {
+		if !isFullSummaryKey(fault.field) || mixed[fault.field] == "" {
+			mixed[fault.field] = previous[fault.field]
 		}
 	}
 	// A pair can disagree even if each field is individually supported.
-	// Prefer a compatible single-field fallback before restoring both.
-	if _, reason := p.issues(mixed); reason == "" {
-		return mixed
-	}
-	for _, key := range []string{"summary_full_zh", "summary_full_original"} {
-		mixed[key] = previous[key]
-		if _, reason := p.issues(mixed); reason == "" {
-			return mixed
+	// Prefer a compatible single-field fallback before replacing both.
+	if !p.supported(mixed) {
+		for _, keys := range [][]string{{"summary_full_zh"}, {"summary_full_original"}, {"summary_full_zh", "summary_full_original"}} {
+			trial := maps.Clone(mixed)
+			for _, key := range keys {
+				trial[key] = previous[key]
+			}
+			if p.supported(trial) || len(keys) == 2 {
+				mixed = trial
+				break
+			}
 		}
-		mixed[key] = candidate[key]
 	}
-	mixed["summary_full_zh"] = previous["summary_full_zh"]
-	mixed["summary_full_original"] = previous["summary_full_original"]
+	maps.DeleteFunc(mixed, func(_, body string) bool { return body == "" })
+	if mixed["summary_original"]+mixed["summary_zh"]+mixed["summary_full_original"]+mixed["summary_full_zh"] == "" {
+		return nil
+	}
+	// The two full summaries may now come from different versions.
+	mixed, _ = p.settleQuotes(mixed)
 	return mixed
 }
 
-// A faulty draft gets one repair. On failure the caller may retain the
-// verified subset, but only if it has a complete earlier version to use.
+// settle applies the quotation rules and records how many quotes were left out.
+func (p readingProof) settle(assets map[string]string, stats *ReadingStats) map[string]string {
+	settled, dropped := p.settleQuotes(assets)
+	for _, key := range readingAssetKeys {
+		if dropped[key] > 0 {
+			stats.note(fmt.Sprintf("%s：略去 %d 則無法核對的引述", key, dropped[key]))
+		}
+	}
+	return settled
+}
+
+// A faulty draft gets one repair. What still fails afterwards falls back to
+// the previous version of that field, or is left out if there is none. A call
+// that fails before anything was verified returns no assets, so the caller can
+// repeat the whole step.
 func (p readingProof) verify(complete CompleteFunc, messages []Message, assets, previous map[string]string, stats *ReadingStats) (map[string]string, error) {
-	fields, reason := p.issues(assets)
-	if reason == "" {
+	assets = p.settle(assets, stats)
+	faults := p.faults(assets)
+	if len(faults) == 0 {
 		return assets, nil
 	}
+	fields, reasons := faultReasons(faults)
 	stats.Flagged += len(fields)
-	stats.note(reason)
-	fallback := func(candidate map[string]string) map[string]string {
-		if previous == nil {
-			return nil
-		}
-		return p.retainVerified(previous, candidate)
-	}
+	stats.note(reasons...)
 	draft, err := json.Marshal(assets)
 	if err != nil {
-		return fallback(assets), err
+		return p.retainVerified(previous, assets), err
 	}
 	retry := append([]Message(nil), messages[:2]...)
-	retry = append(retry, Message{Role: "assistant", Content: string(draft)}, Message{Role: "user", Content: "核對未通過，原因為「" + reason + "」。逐項回查原文，只回傳待修欄位的 JSON 物件。待修欄位為 " + strings.Join(fields, ", ") + "。"})
+	retry = append(retry, Message{Role: "assistant", Content: string(draft)}, Message{Role: "user", Content: repairRequest(fields, faults)})
 	raw, err := complete(retry, true)
 	if err != nil {
 		stats.note("補修模型呼叫失敗")
-		return fallback(assets), err
+		if previous == nil {
+			return nil, err
+		}
+		return p.retainVerified(previous, assets), err
 	}
 	payload, _, err := readingObject(raw)
 	if err != nil || payload == nil {
 		stats.note("補修回覆格式無效")
-		return fallback(assets), fmt.Errorf("閱讀內容補修回覆格式無效。")
+		return p.retainVerified(previous, assets), fmt.Errorf("閱讀內容補修回覆格式無效。")
 	}
 	revised := maps.Clone(assets)
 	for _, key := range fields {
@@ -593,18 +712,20 @@ func (p readingProof) verify(complete CompleteFunc, messages []Message, assets, 
 			revised[key] = value
 		}
 	}
-	_, reason = p.issues(revised)
-	if reason == "" {
+	revised = p.settle(revised, stats)
+	faults = p.faults(revised)
+	if len(faults) == 0 {
 		stats.Repaired += len(fields)
 		return revised, nil
 	}
-	stats.note(reason)
-	kept := fallback(revised)
+	_, reasons = faultReasons(faults)
+	stats.note(reasons...)
+	kept := p.retainVerified(previous, revised)
 	for _, key := range fields {
 		// Count only changed values which survived the final pair check.
-		if kept != nil && kept[key] == revised[key] && revised[key] != assets[key] {
+		if kept[key] != "" && kept[key] == revised[key] && revised[key] != assets[key] {
 			stats.Repaired++
 		}
 	}
-	return kept, fmt.Errorf("閱讀內容未通過原文核對（%s）。", reason)
+	return kept, faultError(reasons)
 }
