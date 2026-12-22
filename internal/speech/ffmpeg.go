@@ -50,6 +50,12 @@ func ProbeDurationMS(ctx context.Context, path string) (int64, bool) {
 	return int64(value * 1000), true
 }
 
+// fileClock keeps decoded audio on the clock of the file. A missing packet, as
+// after a failed fragment of a stream, or an audio track that starts late would
+// otherwise move everything behind it: loudness is counted in samples, while a
+// clip is cut by time.
+const fileClock = "aresample=async=1:first_pts=0"
+
 // ExtractClip cuts one speech range out of the recording. The seek stays on the
 // input side so the container index is used instead of decoding and discarding
 // the whole recording again for every clip.
@@ -63,7 +69,7 @@ func ExtractClip(ctx context.Context, videoPath, audioPath string, start, end fl
 	command := exec.CommandContext(runCtx, ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
 		"-ss", fmt.Sprintf("%.3f", start), "-i", videoPath,
 		"-t", fmt.Sprintf("%.3f", end-start),
-		"-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", audioPath)
+		"-vn", "-af", fileClock, "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", audioPath)
 	output, runErr := command.CombinedOutput()
 	if runErr != nil {
 		return fmt.Errorf("FFmpeg 音訊切片失敗：%s", tailOf(string(output), 500))

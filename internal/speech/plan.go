@@ -2,9 +2,11 @@ package speech
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 )
@@ -28,9 +30,12 @@ const (
 	// no times: the edges of its requests are then the only clock there is.
 	pauseSeconds  = 1.5
 	pauseMarginDB = 6.0
+	// quietSpeechSeconds is how long a sound below the level of speech has to
+	// last before it may be somebody speaking softly.
+	quietSpeechSeconds = 0.5
 	// PlanVersion changes with the way recordings are cut, so that a job which
 	// was interrupted never continues with clips of another plan.
-	PlanVersion = "contiguous-1"
+	PlanVersion = "contiguous-2"
 )
 
 // Clip is one request: the span it answers for and the wider span it hears.
@@ -39,53 +44,79 @@ type Clip struct {
 	Audio Range
 }
 
-// Plan is how a recording is sent to the recogniser.
+// Plan is how a recording is sent to the recogniser. Timed says that the
+// service reports when words were spoken.
 type Plan struct {
 	Clips    []Clip
 	Loudness *Loudness
+	Timed    bool
 }
 
-// PlanClips covers the whole recording with requests of at most limit seconds.
-// The parts they answer for touch each other and leave nothing out. A service
-// that does not say when its words were spoken gets one request per utterance.
+// PlanClips covers the recording with requests of at most limit seconds. The
+// parts they answer for touch each other and leave out nothing that can be
+// heard. A service that does not say when its words were spoken gets one request
+// per utterance.
 func PlanClips(sound *Loudness, limit float64, timed bool) []Clip {
-	duration := sound.Duration()
 	if limit <= 0 || !audible(sound.levels) {
 		return nil
 	}
-	if timed {
-		return planSpan(sound.levels, Range{0, duration}, duration, limit)
+	spans := []Range{{0, sound.Duration()}}
+	if !timed {
+		spans = sound.utterances(spans[0])
 	}
 	clips := []Clip{}
-	start, spoken := 0.0, false
-	last := 0.0
-	flush := func(end float64) {
-		if spoken {
-			clips = append(clips, planSpan(sound.levels, Range{start, end}, end, limit)...)
-			// Nothing was said between the utterances, so they share no audio.
-			clips[len(clips)-1].Audio.End = end
-		}
-		start = end
+	for _, span := range spans {
+		clips = append(clips, planSpan(sound.levels, span, limit)...)
 	}
-	for _, run := range sound.above(0, duration, pauseMarginDB, 0.1, 0.05) {
-		if spoken && run.Start-last >= pauseSeconds {
-			flush((last + run.Start) / 2)
+	// Minutes in which nothing rises above the room need no request, if speech
+	// elsewhere shows what the room is. A sound that never changes shows nothing.
+	return slices.DeleteFunc(clips, func(clip Clip) bool {
+		return sound.distinct && len(sound.above(clip.Own.Start, clip.Own.End, pauseMarginDB, 0.1, 0.05)) == 0
+	})
+}
+
+// utterances lists where somebody speaks between two pauses, each with some of
+// the silence around it. A click is no utterance: that is as loud as speech, or
+// it lasts.
+func (l *Loudness) utterances(span Range) []Range {
+	said := []Range{}
+	for _, run := range l.above(span.Start, span.End, pauseMarginDB, 0.1, 0.05) {
+		if n := len(said); n > 0 && run.Start-said[n-1].End < pauseSeconds {
+			said[n-1].End = run.End
+		} else {
+			said = append(said, run)
 		}
-		spoken, last = true, run.End
 	}
-	flush(duration)
-	return clips
+	said = slices.DeleteFunc(said, func(run Range) bool {
+		return len(l.above(run.Start, run.End, spokenMarginDB, 0.2, 0.15)) == 0 &&
+			total(l.above(run.Start, run.End, pauseMarginDB, 0.1, 0.05)) < quietSpeechSeconds
+	})
+	if len(said) == 0 && !l.distinct {
+		return []Range{span} // nothing tells speech from the room here
+	}
+	spans := make([]Range, len(said))
+	for i, run := range said {
+		before, after := run.Start-span.Start, span.End-run.End
+		if i > 0 {
+			before = (run.Start - said[i-1].End) / 2
+		}
+		if i+1 < len(said) {
+			after = (said[i+1].Start - run.End) / 2
+		}
+		spans[i] = Range{run.Start - min(before, ContextSeconds), run.End + min(after, ContextSeconds)}
+	}
+	return spans
 }
 
 // planSpan cuts one span at the best places.
-func planSpan(levels []float64, span Range, duration, limit float64) []Clip {
+func planSpan(levels []float64, span Range, limit float64) []Clip {
 	margin := min(ContextSeconds, limit/8)
 	longest := limit - 2*margin
 	cuts := []float64{span.Start}
 	for {
 		last := cuts[len(cuts)-1]
 		rest := span.End - last
-		if rest <= limit-margin && len(cuts) > 1 || rest <= limit {
+		if rest <= limit-margin || len(cuts) == 1 && rest <= limit {
 			break
 		}
 		from, to := last+0.75*longest, last+longest
@@ -100,7 +131,7 @@ func planSpan(levels []float64, span Range, duration, limit float64) []Clip {
 	for i, start := range cuts[:len(cuts)-1] {
 		end := cuts[i+1]
 		clips = append(clips, Clip{Own: Range{start, end},
-			Audio: Range{math.Max(span.Start, start-margin), math.Min(duration, end+margin)}})
+			Audio: Range{math.Max(span.Start, start-margin), math.Min(span.End, end+margin)}})
 	}
 	return clips
 }
@@ -151,10 +182,14 @@ func PlanRecording(ctx context.Context, path string, duration float64, timed boo
 	if err != nil {
 		return Plan{}, ErrMissingFFmpeg
 	}
-	runCtx, cancel := context.WithTimeout(ctx, time.Duration(max(120, int(duration*4)))*time.Second)
+	allowed := time.Hour // nobody knows how long the recording is
+	if duration > 0 {
+		allowed = time.Duration(max(120, int(duration*4))) * time.Second
+	}
+	runCtx, cancel := context.WithTimeout(ctx, allowed)
 	defer cancel()
 	command := exec.CommandContext(runCtx, ffmpeg, "-hide_banner", "-nostats", "-loglevel", "error", "-i", path,
-		"-vn", "-ac", "1", "-ar", fmt.Sprint(levelRate), "-f", "s16le", "-")
+		"-vn", "-af", fileClock, "-ac", "1", "-ar", fmt.Sprint(levelRate), "-f", "s16le", "-")
 	var complaint strings.Builder
 	command.Stderr = &complaint
 	audio, err := command.StdoutPipe()
@@ -169,10 +204,13 @@ func PlanRecording(ctx context.Context, path string, duration float64, timed boo
 	if err := ctx.Err(); err != nil {
 		return Plan{}, err
 	}
+	if runCtx.Err() != nil {
+		return Plan{}, errors.New("FFmpeg 讀取影片音訊逾時。")
+	}
 	// A damaged file still yields the part in front of the damage.
 	if len(levels) == 0 && (readErr != nil || runErr != nil) {
 		return Plan{}, fmt.Errorf("FFmpeg 無法讀取影片音訊。%s", tailOf(strings.TrimSpace(complaint.String()), 700))
 	}
 	sound := NewLoudness(levels)
-	return Plan{Clips: PlanClips(sound, float64(ClipSeconds(getenv)), timed), Loudness: sound}, nil
+	return Plan{Clips: PlanClips(sound, float64(ClipSeconds(getenv)), timed), Loudness: sound, Timed: timed}, nil
 }

@@ -21,6 +21,7 @@ const (
 	// a second microphone moves the floor with it.
 	floorReachSeconds = 15.0
 	floorShare        = 0.1
+	distinctDB        = 20.0
 )
 
 // Loudness is how loud a recording is, every 20 ms, and how loud its room is.
@@ -29,6 +30,9 @@ const (
 type Loudness struct {
 	levels []float64
 	floors []float64 // one for every second
+	// distinct says that speech stands out from the room at all. In a hall as
+	// loud as its speaker nothing can be said about where somebody is talking.
+	distinct bool
 }
 
 // NewLoudness measures the room behind a recording.
@@ -46,6 +50,10 @@ func NewLoudness(levels []float64) *Loudness {
 			floor = around[int(floorShare*float64(len(around)))]
 		}
 		l.floors = append(l.floors, floor)
+	}
+	if len(levels) > 0 {
+		sorted, floors := slices.Sorted(slices.Values(levels)), slices.Sorted(slices.Values(l.floors))
+		l.distinct = sorted[len(sorted)*9/10]-floors[len(floors)/2] >= distinctDB
 	}
 	return l
 }
@@ -96,19 +104,6 @@ func (l *Loudness) above(from, to, margin, bridge, shortest float64) []Range {
 		}
 	}
 	return slices.DeleteFunc(runs, func(run Range) bool { return run.End-run.Start < shortest-1e-9 })
-}
-
-// distinct reports whether speech stands out from the room at all. In a hall as
-// loud as its speaker nothing can be said about where somebody is talking.
-func (l *Loudness) distinct() bool {
-	const enough = 20.0
-	if len(l.levels) == 0 {
-		return false
-	}
-	levels, floors := slices.Clone(l.levels), slices.Clone(l.floors)
-	slices.Sort(levels)
-	slices.Sort(floors)
-	return levels[len(levels)*9/10]-floors[len(floors)/2] >= enough
 }
 
 func total(runs []Range) float64 {

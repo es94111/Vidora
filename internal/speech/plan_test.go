@@ -4,6 +4,11 @@ import (
 	"bytes"
 	"encoding/binary"
 	"math"
+	"math/rand"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -139,10 +144,10 @@ func TestLoudnessFollowsTheRoom(t *testing.T) {
 		}
 		return true
 	}
-	if silent(10) || !silent(25) || silent(100) || !silent(85) || !sound.distinct() {
+	if silent(10) || !silent(25) || silent(100) || !silent(85) || !sound.distinct {
 		t.Errorf("runs = %v", runs)
 	}
-	if NewLoudness(room(60, -20, -20)).distinct() {
+	if NewLoudness(room(60, -20, -20)).distinct {
 		t.Error("steady sound has no pauses to tell apart")
 	}
 }
@@ -166,5 +171,117 @@ func TestNormalizeClipReadsOpenAIWordTimings(t *testing.T) {
 	last := words[1].(map[string]any)
 	if last["text"] != "there" || last["start_ms"] != 10500 || last["end_ms"] != 10900 {
 		t.Errorf("last word = %v", last)
+	}
+}
+
+func TestPlanClipsNeverExceedsTheLimit(t *testing.T) {
+	random := rand.New(rand.NewSource(1))
+	for range 150 {
+		seconds, limit := 5+random.Float64()*400, []float64{10, 60, 120, 240}[random.Intn(4)]
+		pauses := []Range{}
+		for at := random.Float64() * 20; at < seconds; at += 5 + random.Float64()*60 {
+			pauses = append(pauses, Range{at, at + random.Float64()*8})
+		}
+		sound := NewLoudness(room(seconds, -24, -60, pauses...))
+		for _, timed := range []bool{true, false} {
+			for i, clip := range PlanClips(sound, limit, timed) {
+				if length := clip.Audio.End - clip.Audio.Start; length > limit+1e-6 {
+					t.Fatalf("limit %.0f s, timed %v: clip %d is %.2f s long", limit, timed, i, length)
+				}
+			}
+		}
+	}
+}
+
+// A break without anybody talking costs nothing and cannot fail the job.
+func TestPlanClipsLeavesOutABreak(t *testing.T) {
+	sound := NewLoudness(room(1500, -24, -60, Range{300, 1200}))
+	for _, timed := range []bool{true, false} {
+		sent := 0.0
+		for _, clip := range PlanClips(sound, 240, timed) {
+			sent += clip.Audio.End - clip.Audio.Start
+			if clip.Own.Start > 301 && clip.Own.End < 1199 {
+				t.Errorf("timed %v: %+v holds only silence", timed, clip.Own)
+			}
+		}
+		if sent > 1050 {
+			t.Errorf("timed %v: sent %.0f s for 600 s of speech", timed, sent)
+		}
+	}
+}
+
+// A level that never changes may be a machine or a recording pressed flat.
+func TestPlanClipsSendsASteadySound(t *testing.T) {
+	levels := make([]float64, 30000)
+	for i := range levels {
+		levels[i] = -20
+	}
+	assertCovers(t, PlanClips(NewLoudness(levels), 240, true), 600, 240)
+	assertCovers(t, PlanClips(NewLoudness(levels), 240, false), 600, 240)
+}
+
+func TestPlanClipsMakesNoRequestForAClick(t *testing.T) {
+	levels := room(60, -24, -60, Range{20, 40})
+	for i := range 5 {
+		levels[int(30/levelFrameSeconds)+i] = -30
+	}
+	if clips := PlanClips(NewLoudness(levels), 240, false); len(clips) != 2 {
+		t.Errorf("clips = %+v", clips)
+	}
+	// Somebody who answers softly from the back of the room is heard.
+	for i := range 60 {
+		levels[int(30/levelFrameSeconds)+i] = -50
+	}
+	if clips := PlanClips(NewLoudness(levels), 240, false); len(clips) != 3 {
+		t.Errorf("clips = %+v", clips)
+	}
+}
+
+// A stream that lost a fragment has a hole in its audio track, and an audio
+// track may start later than the picture. The players keep the clock of the
+// file, so the plan and the clips have to keep it too.
+func TestAudioStaysOnTheClockOfTheFile(t *testing.T) {
+	if !HasFFmpeg() {
+		t.Skip("needs ffmpeg")
+	}
+	dir := t.TempDir()
+	run := func(args ...string) {
+		t.Helper()
+		if output, err := exec.Command("ffmpeg", append([]string{"-v", "error", "-y"}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, output)
+		}
+	}
+	// One second of tone at 2, 12 and 18 s of a 20 s recording.
+	tone := "aevalsrc='0.001*(random(0)-0.5)+0.3*sin(880*PI*t)*(between(t,2,3)+between(t,12,13)+between(t,18,19))':s=16000:d=20"
+	for name, filter := range map[string]string{
+		"whole":      "anull",
+		"hole":       "aselect='not(between(t,5,9))'",
+		"late start": "aselect='gte(t,1.5)'",
+		"many gaps":  "aselect='not(lt(mod(t,1),0.08)*lt(t,11))'",
+	} {
+		file := filepath.Join(dir, strings.ReplaceAll(name, " ", "")+".mkv")
+		run("-f", "lavfi", "-i", "color=black:s=16x16:r=5:d=20", "-f", "lavfi", "-i", tone, "-af", filter, "-c:v", "ffv1", "-c:a", "pcm_s16le", file)
+		plan, err := PlanRecording(t.Context(), file, 20, true, func(string) string { return "" })
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, at := range []float64{2, 12, 18} {
+			found := plan.Loudness.above(at-1, at+1.9, 30, 0.1, 0.5)
+			if len(found) != 1 || math.Abs(found[0].Start-at) > 0.2 {
+				t.Errorf("%s: the tone at %.0f s is planned at %v", name, at, found)
+			}
+			clip := filepath.Join(dir, "clip.wav")
+			if err := ExtractClip(t.Context(), file, clip, at-1, at+1.9); err != nil {
+				t.Fatal(err)
+			}
+			audio, err := os.ReadFile(clip)
+			if err != nil {
+				t.Fatal(err)
+			}
+			levels, _ := ReadLevels(bytes.NewReader(audio[44:]))
+			if heard := NewLoudness(levels).above(0, 2.9, 30, 0.1, 0.5); len(heard) != 1 || math.Abs(heard[0].Start-1) > 0.2 {
+				t.Errorf("%s: the clip around %.0f s has its tone at %v instead of 1 s", name, at, heard)
+			}
+		}
 	}
 }

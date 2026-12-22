@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 )
@@ -434,6 +435,7 @@ func TranscribeVideo(deps TranscribeDeps, options TranscribeOptions) ([]any, str
 	if options.Candidates {
 		clipLanguage = ""
 	}
+	recogniser := &recogniser{deps: deps, sound: plan.Loudness, language: clipLanguage}
 	workers := ClipWorkers(deps.Getenv, len(ranges))
 	results := make([]*ClipResult, len(ranges))
 	for index, value := range options.CompletedClips {
@@ -478,8 +480,7 @@ func TranscribeVideo(deps TranscribeDeps, options TranscribeOptions) ([]any, str
 				if stopped {
 					return
 				}
-				result, err := transcribeClipWithRetries(deps, options, ranges, index, clipLanguage,
-					maxRetries, retryDelay)
+				result, err := transcribeClipWithRetries(recogniser, options, ranges, index, maxRetries, retryDelay)
 				mutex.Lock()
 				if err != nil {
 					if failure == nil {
@@ -518,7 +519,6 @@ func TranscribeVideo(deps TranscribeDeps, options TranscribeOptions) ([]any, str
 	detections := []string{}
 	for index, value := range results {
 		transcripts[index] = slices.Clone(value.Segments)
-		tighten(plan.Loudness, clips[index].Audio, transcripts[index])
 		sort.SliceStable(transcripts[index], func(left, right int) bool {
 			return segmentStart(transcripts[index][left]) < segmentStart(transcripts[index][right])
 		})
@@ -527,9 +527,11 @@ func TranscribeVideo(deps TranscribeDeps, options TranscribeOptions) ([]any, str
 		}
 	}
 	segments := JoinClips(clips, transcripts, deps.Fold, options.OnJoin)
-	segments, repaired := Repair(plan.Loudness, segments, deps.Fold, func(spans []Range) [][]any {
-		return listenAgain(deps, options, spans, len(clips), clipLanguage)
-	})
+	listen := func(spans []Range) [][]any { return listenAgain(recogniser, options, spans, len(clips)) }
+	if !plan.Timed || recogniser.untimed.Load() {
+		listen = nil // without times nobody can tell which words are the missing ones
+	}
+	segments, repaired := Repair(plan.Loudness, float64(ClipSeconds(deps.Getenv)), segments, deps.Fold, listen)
 	if options.CheckCancelled != nil {
 		if err := options.CheckCancelled(); err != nil {
 			return nil, "", err
@@ -544,15 +546,88 @@ func TranscribeVideo(deps TranscribeDeps, options TranscribeOptions) ([]any, str
 	return segments, "", nil
 }
 
+// recogniser sends spans of one recording to the service.
+type recogniser struct {
+	deps     TranscribeDeps
+	sound    *Loudness
+	language string
+	// untimed says that the last answer to a long request came without times.
+	untimed atomic.Bool
+}
+
+// ask sends one span. timed is false when the answer is a single phrase over the
+// whole of it, which says nothing about when its words were spoken.
+func (r *recogniser) ask(index int, span Range) (result ClipResult, timed bool, err error) {
+	path, err := r.deps.Extract(index, span.Start, span.End)
+	if err != nil {
+		return result, false, err
+	}
+	transcription, err := r.deps.Transcribe(path, r.language)
+	if err != nil {
+		return result, false, err
+	}
+	result.Segments, result.Detected, err = NormalizeClip(span.Start, span.End, transcription)
+	if err != nil {
+		return ClipResult{}, false, err
+	}
+	return result, !tighten(r.sound, span, result.Segments), nil
+}
+
+// clip transcribes one planned request. An answer without times for several
+// utterances is asked for again utterance by utterance, so that the edges of
+// those requests place its words. The service may be a backup that answers once
+// or one that nobody knew to be without times.
+func (r *recogniser) clip(index int, span Range) (ClipResult, error) {
+	utterances := []Range{}
+	if r.sound != nil {
+		utterances = r.sound.utterances(span)
+	}
+	if len(utterances) < 2 {
+		result, _, err := r.ask(index, span)
+		return result, err
+	}
+	whole := ClipResult{}
+	if !r.untimed.Load() {
+		result, timed, err := r.ask(index, span)
+		if err != nil || timed || len(result.Segments) == 0 {
+			return result, err
+		}
+		whole = result
+		r.untimed.Store(true)
+	}
+	parts := ClipResult{Segments: []any{}}
+	for _, utterance := range utterances {
+		result, timed, err := r.ask(index, utterance)
+		if err != nil {
+			if whole.Segments != nil {
+				return whole, nil // the right words at a rough time
+			}
+			return ClipResult{}, err
+		}
+		if timed && len(result.Segments) > 0 {
+			r.untimed.Store(false)
+		}
+		parts.Segments = append(parts.Segments, result.Segments...)
+		if parts.Detected == "" {
+			parts.Detected = result.Detected
+		}
+	}
+	return parts, nil
+}
+
 // listenAgain transcribes extra spans. One that fails has no answer, which
-// leaves the transcript as it was. first keeps their files apart from the clips.
-func listenAgain(deps TranscribeDeps, options TranscribeOptions, spans []Range, first int, language string) [][]any {
+// leaves the transcript as it was. After a second failure the service is left
+// alone: the transcript is complete without it, and every request to a service
+// that refuses would wait through all its retries. first keeps the files apart
+// from those of the clips.
+func listenAgain(recogniser *recogniser, options TranscribeOptions, spans []Range, first int) [][]any {
 	answers := make([][]any, len(spans))
-	slots := make(chan struct{}, ClipWorkers(deps.Getenv, len(spans)))
+	slots := make(chan struct{}, ClipWorkers(recogniser.deps.Getenv, len(spans)))
+	var failures atomic.Int32
 	var group sync.WaitGroup
 	for i, span := range spans {
 		slots <- struct{}{}
-		if options.CheckCancelled != nil && options.CheckCancelled() != nil {
+		if failures.Load() > 1 || options.CheckCancelled != nil && options.CheckCancelled() != nil {
 			<-slots
 			break
 		}
@@ -562,7 +637,10 @@ func listenAgain(deps TranscribeDeps, options TranscribeOptions, spans []Range, 
 			defer func() { <-slots }()
 			// The transcript is complete without this answer.
 			defer func() { _ = recover() }()
-			if result, err := transcribeClip(deps, first+i, span, language); err == nil {
+			result, timed, err := recogniser.ask(first+i, span)
+			if err != nil {
+				failures.Add(1)
+			} else if timed {
 				answers[i] = result.Segments
 			}
 		}()
@@ -571,17 +649,25 @@ func listenAgain(deps TranscribeDeps, options TranscribeOptions, spans []Range, 
 	return answers
 }
 
-// transcribeClipWithRetries runs one clip until it succeeds or runs out of tries.
-func transcribeClipWithRetries(deps TranscribeDeps, options TranscribeOptions, ranges []Range,
-	index int, language string, maxRetries int, retryDelay time.Duration) (ClipResult, error) {
-	clip := ranges[index]
+// errNoWords is an answer without text to a clip in which somebody speaks.
+var errNoWords = errors.New("有人說話，但服務沒有回傳文字")
+
+// transcribeClipWithRetries runs one clip until it succeeds or runs out of
+// tries. An answer without text is a success, because nobody may have spoken;
+// where somebody clearly did, it is asked for once more.
+func transcribeClipWithRetries(recogniser *recogniser, options TranscribeOptions, ranges []Range,
+	index int, maxRetries int, retryDelay time.Duration) (ClipResult, error) {
+	clip, deps := ranges[index], recogniser.deps
 	for attempt := 0; attempt <= maxRetries; attempt++ {
 		if options.CheckCancelled != nil {
 			if err := options.CheckCancelled(); err != nil {
 				return ClipResult{}, err
 			}
 		}
-		result, err := transcribeClip(deps, index, clip, language)
+		result, err := recogniser.clip(index, clip)
+		if err == nil && len(result.Segments) == 0 && attempt == 0 && maxRetries > 0 && recogniser.sound.speaks(clip) {
+			err = errNoWords
+		}
 		if err != nil {
 			if options.CheckCancelled != nil {
 				if cancelled := options.CheckCancelled(); cancelled != nil {
@@ -618,23 +704,6 @@ func transcribeClipWithRetries(deps TranscribeDeps, options TranscribeOptions, r
 		return result, nil
 	}
 	return ClipResult{}, fmt.Errorf("第 %d 段音訊無法轉錄。", index+1)
-}
-
-// transcribeClip cuts one clip and places its timings on the video clock.
-func transcribeClip(deps TranscribeDeps, index int, clip Range, language string) (ClipResult, error) {
-	path, err := deps.Extract(index, clip.Start, clip.End)
-	if err != nil {
-		return ClipResult{}, err
-	}
-	transcription, err := deps.Transcribe(path, language)
-	if err != nil {
-		return ClipResult{}, err
-	}
-	segments, detected, err := NormalizeClip(clip.Start, clip.End, transcription)
-	if err != nil {
-		return ClipResult{}, err
-	}
-	return ClipResult{Segments: segments, Detected: detected}, nil
 }
 
 // errorName reports the error's type name, mirroring Python's type(error).__name__.

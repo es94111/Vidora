@@ -2,6 +2,7 @@ package speech
 
 import (
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -15,8 +16,9 @@ import (
 const (
 	// joinMinPairs and joinMinShare are how much of the shared speech has to
 	// agree. Unrelated texts line up by chance more loosely than that.
-	joinMinPairs = 3
-	joinMinShare = 0.45
+	joinMinPairs     = 3
+	joinMinShare     = 0.45
+	joinCertainShare = 0.8
 	// wordSlack is how far off one word timestamp may be, in seconds.
 	wordSlack = 0.5
 	// segmentSlackLimit bounds the slack of words placed by the length of a
@@ -242,15 +244,19 @@ func alignEnds(a, b []unit, byTime bool) (pairs []unitPair, columns, shared int)
 	return pairs, columns, len(a) - i + j
 }
 
-// joinPieces puts the transcript of the next request behind what is there.
-// Both heard shared; the requests answer for the sides of cut, in seconds.
-func joinPieces(before, after []piece, shared Range, cut float64, fold func(rune) rune) ([]piece, JoinResult) {
+// joinPieces puts the transcript of the next request behind what was said just
+// before. Both heard shared; the requests answer for the sides of cut, in
+// seconds. used holds the labels of all speakers so far.
+func joinPieces(before, after []piece, shared Range, cut float64, fold func(rune) rune, used map[string]bool) ([]piece, JoinResult) {
 	if len(before) == 0 || len(after) == 0 || shared.End <= shared.Start {
 		return append(before, after...), JoinApart
 	}
 	left, right := unitsOf(before, fold), unitsOf(after, fold)
-	timed := !anyUntimed(left) && !anyUntimed(right)
 	first, last := 0, len(right)
+	for last > 0 && float64(after[right[last-1].piece].start)/1000 > shared.End+segmentSlackLimit {
+		last--
+	}
+	timed := !anyUntimed(left) && !anyUntimed(right[:last])
 	if timed {
 		for first < len(left) && left[first].at+left[first].slack < shared.Start {
 			first++
@@ -259,8 +265,9 @@ func joinPieces(before, after []piece, shared Range, cut float64, fold func(rune
 			last--
 		}
 	} else {
-		reach := int(math.Ceil(1.5*speakingRate(before, left, after, right)*(shared.End-shared.Start))) + 4
-		first, last = max(0, len(left)-reach), min(len(right), reach)
+		// The average rate of a talk with long pauses is far too low here.
+		reach := int(math.Ceil(fastestSpeech * (shared.End - shared.Start)))
+		first, last = max(0, len(left)-reach), min(last, reach)
 	}
 	if first == len(left) || last == 0 {
 		return append(before, after...), JoinApart
@@ -271,9 +278,11 @@ func joinPieces(before, after []piece, shared Range, cut float64, fold func(rune
 		pairs, columns, overlap := alignEnds(a, b, byTime)
 		enough := len(pairs) >= joinMinPairs && float64(len(pairs)) >= joinMinShare*float64(columns)
 		if !byTime {
-			// Text alone needs one word more, and a plausible length.
+			// Text alone needs one word more, and a plausible length. Pauses
+			// make that hard to tell, but texts that agree throughout need none.
 			enough = enough && len(pairs) > joinMinPairs &&
-				(timed || float64(overlap) >= 0.4*expected && float64(overlap) <= 1.8*expected)
+				(timed || float64(len(pairs)) >= joinCertainShare*float64(columns) ||
+					float64(overlap) >= 0.4*expected && float64(overlap) <= 1.8*expected)
 		}
 		if !enough {
 			return nil
@@ -318,7 +327,7 @@ func joinPieces(before, after []piece, shared Range, cut float64, fold func(rune
 			best, lowest = pair, cost
 		}
 	}
-	renameSpeakers(before, after, pairs, a, b)
+	renameSpeakers(before, after, pairs, a, b, used)
 	return splice(before, after, a[best.left], b[best.right], right[best.right+1:]), JoinMatched
 }
 
@@ -341,9 +350,26 @@ func speakingRate(a []piece, left []unit, b []piece, right []unit) float64 {
 }
 
 // splice keeps the first transcript through one unit and the second after its
-// twin. The phrase that runs across the join becomes one phrase again.
+// twin. The phrase that runs across the join becomes one phrase again, unless
+// that would hide when its words were said.
 func splice(before, after []piece, last, twin unit, rest []unit) []piece {
 	head, tail := before[last.piece], after[twin.piece]
+	goesOn := len(rest) > 0 && rest[0].piece == twin.piece
+	if len(head.words) == 0 != (len(tail.words) == 0) || len(tail.words) == 0 && tail.end-head.start > untimedSeconds*1000 {
+		mark := len(tail.text)
+		if goesOn {
+			mark = rest[0].from
+		}
+		kept := trimmed(head, 0, last.to)
+		if strings.HasSuffix(kept.text, head.text[last.from:last.to]) {
+			kept.text += strings.TrimSpace(tail.text[twin.to:mark])
+		}
+		result := append(slices.Clone(before[:last.piece]), kept)
+		if goesOn {
+			result = append(result, trimmed(tail, mark, len(tail.text)))
+		}
+		return append(result, after[twin.piece+1:]...)
+	}
 	seam := int(math.Round(last.at * 1000))
 	joined := head
 	joined.text = strings.TrimSpace(head.text[:last.to] + tail.text[twin.to:])
@@ -355,9 +381,9 @@ func splice(before, after []piece, last, twin unit, rest []unit) []piece {
 	}
 	joined.end = max(seam, head.start+1)
 	if len(joined.words) > 0 {
-		joined.end = joined.words[len(joined.words)-1].end
+		joined.end = max(joined.end, joined.words[len(joined.words)-1].end)
 	}
-	if len(rest) > 0 && rest[0].piece == twin.piece {
+	if goesOn {
 		joined.end = max(joined.end, tail.end)
 		said := int(math.Round(twin.at * 1000))
 		for _, word := range tail.words {
@@ -372,11 +398,12 @@ func splice(before, after []piece, last, twin unit, rest []unit) []piece {
 
 // settle makes time run forward again. Two requests place the same word a
 // little differently, which would leave a phrase starting before the last ended.
+// Two people may well talk at the same time.
 func settle(pieces []piece) {
-	clock := 0
+	clocks := map[string]int{}
 	for i := range pieces {
 		p := &pieces[i]
-		p.start = max(p.start, clock)
+		p.start = max(p.start, clocks[p.speaker])
 		at := p.start
 		for j := range p.words {
 			word := &p.words[j]
@@ -385,7 +412,7 @@ func settle(pieces []piece) {
 			at = word.end
 		}
 		p.end = max(p.end, at, p.start+1)
-		clock = p.end
+		clocks[p.speaker] = p.end
 	}
 }
 
@@ -458,9 +485,9 @@ func trimmed(p piece, from, to int) piece {
 func isSpoken(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
 
 // renameSpeakers gives the speakers of the next request the labels they already
-// have: every request numbers its speakers from the start, and the words both
+// have: every request names its speakers from the start, and the words both
 // heard show who is who.
-func renameSpeakers(before, after []piece, pairs []unitPair, left, right []unit) {
+func renameSpeakers(before, after []piece, pairs []unitPair, left, right []unit, used map[string]bool) {
 	votes := map[[2]string]int{}
 	for _, pair := range pairs {
 		known, label := before[left[pair.left].piece].speaker, after[right[pair.right].piece].speaker
@@ -485,10 +512,6 @@ func renameSpeakers(before, after []piece, pairs []unitPair, left, right []unit)
 			names[top[0]], taken[top[1]] = top[1], true
 		}
 	}
-	used := map[string]bool{}
-	for _, p := range before {
-		used[p.speaker] = true
-	}
 	for i, p := range after {
 		if p.speaker == "" {
 			continue
@@ -497,7 +520,7 @@ func renameSpeakers(before, after []piece, pairs []unitPair, left, right []unit)
 			// Someone who was not heard at the join. A label that is already
 			// somebody else's would merge two people.
 			label := p.speaker
-			if _, err := strconv.Atoi(label); err == nil && taken[label] {
+			if taken[label] {
 				for n := 1; used[label] || taken[label]; n++ {
 					label = strconv.Itoa(n)
 				}
@@ -515,6 +538,7 @@ func JoinClips(clips []Clip, transcripts [][]any, fold func(rune) rune, note fun
 		fold = func(r rune) rune { return r }
 	}
 	all := []piece{}
+	speakers := map[string]bool{}
 	for i, clip := range clips {
 		next := []piece{}
 		for _, item := range transcripts[i] {
@@ -522,16 +546,23 @@ func JoinClips(clips []Clip, transcripts [][]any, fold func(rune) rune, note fun
 				next = append(next, p)
 			}
 		}
-		if i == 0 {
-			all = next
-			continue
+		if i > 0 {
+			shared := Range{clip.Audio.Start, clips[i-1].Audio.End}
+			near := 0
+			for near < len(all) && float64(all[near].end)/1000 < shared.Start-segmentSlackLimit {
+				near++
+			}
+			joined, result := joinPieces(slices.Clone(all[near:]), next, shared, clip.Own.Start, fold, speakers)
+			if note != nil && result != JoinApart {
+				note(clip.Own.Start, result)
+			}
+			all = all[:near]
+			next = joined
 		}
-		cut := clip.Own.Start
-		joined, result := joinPieces(all, next, Range{clip.Audio.Start, clips[i-1].Audio.End}, cut, fold)
-		if note != nil && result != JoinApart {
-			note(cut, result)
+		all = append(all, next...)
+		for _, p := range next {
+			speakers[p.speaker] = true
 		}
-		all = joined
 	}
 	settle(all)
 	segments := make([]any, len(all))

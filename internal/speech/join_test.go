@@ -274,3 +274,59 @@ func TestJoinClipsNeitherLosesNorRepeatsWords(t *testing.T) {
 		}
 	}
 }
+
+// A backup service may answer one request without saying when. That must neither
+// spoil the joins after it nor hide when the other words were said.
+func TestJoinClipsWithOneAnswerWithoutTimes(t *testing.T) {
+	clips := []Clip{{Range{0, 100}, Range{0, 105}}, {Range{100, 200}, Range{95, 205}}, {Range{200, 300}, Range{195, 305}}, {Range{300, 400}, Range{295, 400}}}
+	results := []JoinResult{}
+	joined := JoinClips(clips, [][]any{
+		{say(80, 94, "", "This is how we began."), say(96, 105, "", "Every morning we drew the map of")},
+		{plain(95, 205, "Every morning we drew the map of the whole system and then we asked who could explain it to")},
+		{say(196, 205, "", "asked who could explain it to"), say(250, 256, "", "Nobody could."), say(296, 305, "", "So we started again with an")},
+		{say(295.5, 310, "", "So we started again with an empty page.")},
+	}, nil, func(_ float64, result JoinResult) { results = append(results, result) })
+	want := "This is how we began. | Every morning we drew the map of | the whole system and then we | asked who could explain it to | Nobody could. | So we started again with an empty page."
+	if got := strings.Join(strings.Fields(strings.ReplaceAll(texts(joined), "|", "")), " "); got != strings.Join(strings.Fields(strings.ReplaceAll(want, "|", "")), " ") {
+		t.Errorf("got %q, %v", texts(joined), results)
+	}
+	if results[len(results)-1] != JoinMatched {
+		t.Errorf("joins = %v", results)
+	}
+	first, _ := pieceOf(joined[1])
+	if len(first.words) == 0 || first.end > 106_000 {
+		t.Errorf("the phrase with times became %d–%d ms with %d timed words", first.start, first.end, len(first.words))
+	}
+}
+
+func TestJoinClipsMatchesTextInATalkWithLongPauses(t *testing.T) {
+	// Forty words in a hundred seconds, but the shared ten seconds hold twenty.
+	shared := "we asked all of them to write down what they knew and none of the answers were the same as before"
+	got, result, _ := joinTwo(
+		[]any{plain(0, 105, "It took a year. Then "+shared)},
+		[]any{plain(95, 200, shared+" so we threw the whole list away.")})
+	if want := "It took a year. Then " + shared + " so we threw the whole list away."; result != JoinMatched || strings.ReplaceAll(got, " | ", " ") != want {
+		t.Errorf("%s: %q", result, got)
+	}
+}
+
+func TestJoinClipsLetsPeopleTalkAtTheSameTime(t *testing.T) {
+	joined := JoinClips(twoClips[:1], [][]any{{
+		say(2, 20, "1", "So the plan is to move the whole team before the end of the month."),
+		say(6, 7.5, "2", "Which building do you mean?"),
+		say(20.5, 24, "1", "That is still open."),
+	}}, nil, nil)
+	if p, _ := pieceOf(joined[1]); p.start != 6000 || p.end != 7500 {
+		t.Errorf("the question in between was moved to %d–%d ms", p.start, p.end)
+	}
+}
+
+func TestJoinClipsKeepsLetteredSpeakersApart(t *testing.T) {
+	joined := JoinClips(twoClips, [][]any{
+		{say(94, 104, "A", "I would like to start with the budget")},
+		{say(95, 108, "B", "would like to start with the budget for next year."), say(110, 115, "A", "How much is left?")},
+	}, nil, nil)
+	if a, b := joined[0].(map[string]any)["speaker"], joined[1].(map[string]any)["speaker"]; a != "A" || b == "A" {
+		t.Errorf("speakers = %v, %v", a, b)
+	}
+}
