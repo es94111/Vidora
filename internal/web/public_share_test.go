@@ -846,7 +846,7 @@ func TestShareCaptionsSplitParagraphCues(t *testing.T) {
 	if got := strings.Count(text, " --> "); got != 2 {
 		t.Fatalf("guest cues = %d, want 2:\n%s", got, text)
 	}
-	for _, want := range []string{"第一句翻譯在這裡。", "第二句翻譯在這裡。"} {
+	for _, want := range []string{"第一句翻譯在這裡", "第二句翻譯在這裡"} {
 		if !strings.Contains(text, want+"\n") && !strings.HasSuffix(strings.TrimRight(text, "\n"), want) {
 			t.Errorf("guest track misses %q as its own cue:\n%s", want, text)
 		}

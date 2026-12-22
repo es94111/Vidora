@@ -353,7 +353,8 @@ func TestShortSourceUsesPlaybackGapWithoutEditing(t *testing.T) {
 	}
 	for _, key := range []string{"segments", "translation_cues"} {
 		track := timeline[key].([]map[string]any)
-		if numberOf(track[0]["end_ms"]) != 1200 {
+		// 1200 ms would leave a gap of 300 ms, too short to look like a pause.
+		if numberOf(track[0]["end_ms"]) != 1500 {
 			t.Fatal(key, track)
 		}
 	}

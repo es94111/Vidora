@@ -83,7 +83,7 @@ func TestReadingEvidenceRepair(t *testing.T) {
 		return repairReplyOf(t, repairFields(map[string]any{"summary_full_original": strings.Replace(repairValidOriginal, "- Setup", t1, 1), "summary_full_zh": strings.Replace(repairValidChinese, "- 設定", t2, 1)}))
 	}
 	valid := "[00:00:00] 735 packages\n[00:01:05] Tests"
-	for _, bad := range []string{"[00:00:00] 735", valid + " [00:04:00]", valid + "\n[00:1] bad time", valid + "\n[XX:YY] draft", valid + "\n[00:70", "[00:00:00] 待補\n[00:01:05] 稍後", "[00:00:00] 735 X\n[00:01:05] X", strings.Replace(valid, "735", "915", 1), strings.Replace(valid, "735", "", 1), valid + " “This sentence was never said.”"} {
+	for _, bad := range []string{"[00:00:00] 735", valid + " [00:04:00]", valid + "\n[00:1] bad time", valid + "\n[XX:YY] draft", valid + "\n[00:70", "[00:00:00] 待補\n[00:01:05] 稍後", "[00:00:00] 735 X\n[00:01:05] X", strings.Replace(valid, "735", "915", 1), strings.Replace(valid, "735", "", 1)} {
 		script := &repairScript{replies: []repairReply{full(bad, valid), full(valid, valid), full(valid, valid)}}
 		var stats ai.ReadingStats
 		assets, err := ai.GenerateReadingWithStats(script.complete, rows, nil, "[00:00:00] Packages\n[00:01:05] Results", 1, &stats)
@@ -287,13 +287,14 @@ func TestReadingSourceQuote(t *testing.T) {
 		{"- Long ago.", true},
 		{"- 00:01：Go now.", false},
 		{"- We read.", true},
-		{repairNoQuoteEN, true},
+		{repairNoQuoteEN, false},
 	} {
 		draft := repairFields(map[string]any{"summary_full_original": strings.Replace(repairValidOriginal, repairNoQuoteEN, tc.line, 1)})
 		script := &repairScript{replies: []repairReply{repairReplyOf(t, draft)}}
-		_, err := ai.GenerateReviewedAssets(script.complete, rows, nil, "", 0)
-		if (err == nil) != tc.ok {
-			t.Errorf("quote %v: %v", tc, err)
+		got, err := ai.GenerateReviewedAssets(script.complete, rows, nil, "", 0)
+		// A quote nobody said is left out. It does not cost the summary.
+		if err != nil || strings.Contains(got["summary_full_original"], repairNoQuoteEN) == tc.ok {
+			t.Errorf("quote %v: %v, %v", tc, got["summary_full_original"], err)
 		}
 	}
 }
