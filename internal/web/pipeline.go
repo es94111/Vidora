@@ -12,9 +12,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/es94111/vidora/internal/ai"
 	"github.com/es94111/vidora/internal/captions"
@@ -24,8 +26,10 @@ import (
 	"github.com/es94111/vidora/internal/jobs"
 	"github.com/es94111/vidora/internal/logging"
 	"github.com/es94111/vidora/internal/media"
+	"github.com/es94111/vidora/internal/proofread"
 	"github.com/es94111/vidora/internal/speech"
 	"github.com/es94111/vidora/internal/store"
+	"github.com/es94111/vidora/internal/textlayout"
 	"github.com/es94111/vidora/internal/usage"
 )
 
@@ -44,8 +48,8 @@ var jobSteps = map[string]bool{
 
 // jobStepWindows are the progress ranges JOB_STEP_WINDOWS declares.
 var jobStepWindows = map[string][2]int{
-	"download": {0, 15}, "transcribe": {15, 50}, "ai_correct": {48, 50},
-	"translate": {50, 85}, "assets": {85, 100},
+	"download": {0, 15}, "transcribe": {15, 40}, "ai_correct": {40, 60},
+	"translate": {60, 85}, "assets": {85, 100},
 }
 
 // pipelineChapterWindow and pipelineSummaryWindow are the progress ranges of
@@ -232,7 +236,7 @@ func note(ctx context.Context, job *jobs.Context, message string) {
 }
 
 func warn(ctx context.Context, job *jobs.Context, message string) {
-	_, _ = job.Report(ctx, job.Step, nil, message)
+	_, _ = job.Report(ctx, "", nil, message)
 }
 
 // checkpointBool reports whether a stage recorded itself as finished.
@@ -317,6 +321,25 @@ func (s *Server) jobTempDir(prefix string) (string, func(), error) {
 		return "", nil, err
 	}
 	return dir, func() { os.RemoveAll(dir) }, nil
+}
+
+// jobMedia copies a video's media into a workspace of its own, for work that
+// cuts it with FFmpeg.
+func (s *Server) jobMedia(prefix string, video map[string]any) (string, func(), error) {
+	dir, cleanup, err := s.jobTempDir(prefix)
+	if err != nil {
+		return "", nil, err
+	}
+	suffix := strings.ToLower(filepath.Ext(textValue(video["filename"])))
+	if suffix == "" {
+		suffix = ".mp4"
+	}
+	mediaPath := filepath.Join(dir, "source"+suffix)
+	if err := s.mediaStorage().DownloadTo(textValue(video["media_key"]), mediaPath); err != nil {
+		cleanup()
+		return "", nil, err
+	}
+	return mediaPath, cleanup, nil
 }
 
 // jobStepDownload is _job_step_download: fetch the source, then adopt it only
@@ -447,7 +470,7 @@ func (s *Server) translateVideoTitle(ctx context.Context, job *jobs.Context, pro
 		return textValue(video["translated_title"])
 	}
 	source := clipText(collapseSpaces(textValue(video["title"])), 160)
-	if source == "" {
+	if source == "" || chineseTitle(source) {
 		return ""
 	}
 	translated, err := ai.TranslateTitle(s.jobCompleteForJob(ctx, provider, job, "title"), source, ai.GlossaryTerms(job.Glossary))
@@ -465,6 +488,20 @@ func (s *Server) translateVideoTitle(ctx context.Context, job *jobs.Context, pro
 		return ""
 	}
 	return textValue(saved["translated_title"])
+}
+
+var latinWord = regexp.MustCompile(`\p{Latin}+`)
+
+// chineseTitle reports a title that already reads as Traditional Chinese. A
+// translation would only rephrase it, and the library would show it twice.
+func chineseTitle(title string) bool {
+	han := 0
+	for _, r := range title {
+		if unicode.Is(unicode.Han, r) {
+			han++
+		}
+	}
+	return textlayout.LooksChinese(title) && han >= len(latinWord.FindAllString(title, -1)) && proofread.Traditional(title) == title
 }
 
 // collapseSpaces is Python's " ".join(text.split()).
@@ -563,19 +600,11 @@ func (s *Server) jobStepTranscribe(ctx context.Context, job *jobs.Context) error
 			"第 %d 段音訊（%.1f–%.1f 秒）轉錄失敗；第 %d 次額外重試將於 %g 秒後進行。錯誤：%v",
 			index+1, start, end, attempt, delay.Seconds(), failure))
 	}
-	dir, cleanup, err := s.jobTempDir("vidora-job-transcribe-")
+	mediaPath, cleanup, err := s.jobMedia("vidora-job-transcribe-", video)
 	if err != nil {
 		return err
 	}
 	defer cleanup()
-	suffix := filepath.Ext(textValue(video["filename"]))
-	if suffix == "" {
-		suffix = ".mp4"
-	}
-	mediaPath := filepath.Join(dir, "source"+strings.ToLower(suffix))
-	if err := s.mediaStorage().DownloadTo(textValue(video["media_key"]), mediaPath); err != nil {
-		return err
-	}
 	if err := job.Check(ctx); err != nil {
 		return err
 	}
@@ -588,7 +617,7 @@ func (s *Server) jobStepTranscribe(ctx context.Context, job *jobs.Context) error
 			return speech.SpeechRanges(ctx, mediaPath, duration, s.getenv)
 		},
 		Extract: func(index int, start, end float64) (string, error) {
-			path := filepath.Join(dir, fmt.Sprintf("clip-%d.wav", index))
+			path := filepath.Join(filepath.Dir(mediaPath), fmt.Sprintf("clip-%d.wav", index))
 			if err := speech.ExtractClip(ctx, mediaPath, path, start, end); err != nil {
 				return "", err
 			}
@@ -647,6 +676,8 @@ func (s *Server) jobStepTranscribe(ctx context.Context, job *jobs.Context) error
 	if err := s.applyJobCorrections(ctx, job); err != nil {
 		return err
 	}
+	// The report of the transcript before this one no longer applies.
+	s.recountProofreading(ctx, job.VideoID, textOf(job.Job["owner"]))
 	refreshed, err := s.jobVideo(ctx, job, false)
 	if err != nil {
 		return err
@@ -666,7 +697,7 @@ func (s *Server) jobStepTranscribe(ctx context.Context, job *jobs.Context) error
 	if _, err := job.DropCheckpoint(ctx, "transcription_partial"); err != nil {
 		return err
 	}
-	return report(ctx, job, "轉錄完成", progressOf(48), fmt.Sprintf("已產生 %d 段字幕。", len(saved)))
+	return report(ctx, job, "轉錄完成", progressOf(high-1), fmt.Sprintf("已產生 %d 段字幕。", len(saved)))
 }
 
 // metadataMatches reports whether a saved partial transcription describes the
@@ -803,294 +834,6 @@ func correctionLanguage(language string) string {
 		return "未指定，依逐字稿實際語言校正"
 	}
 	return strings.Join(labels, "、")
-}
-
-// jobStepAICorrect is _job_step_ai_correct.
-func (s *Server) jobStepAICorrect(ctx context.Context, job *jobs.Context) error {
-	standalone := job.Kind == "ai_correct"
-	if checkpointBool(job, "ai_correction_done") {
-		return nil
-	}
-	low, high := jobStepWindows["ai_correct"][0], jobStepWindows["ai_correct"][1]
-	if standalone {
-		low, high = 0, 100
-	}
-	provider, err := s.chatProvider(ctx)
-	if err != nil {
-		return err
-	}
-	if !ai.HasAPIKey(provider) {
-		if standalone {
-			return fmt.Errorf("尚未設定 %s。", ai.ChatKeyHint)
-		}
-		if job.Kind == "transcribe" {
-			if _, err := job.SaveCheckpoint(ctx, map[string]any{
-				"ai_correction_done": true, "ai_correction_skipped": "no_chat_provider",
-			}); err != nil {
-				return err
-			}
-			note(ctx, job, "轉錄已完成；未設定對話 AI，略過 AI 轉錄校正。")
-			return nil
-		}
-		return fmt.Errorf("尚未設定 %s。", ai.ChatKeyHint)
-	}
-	video, err := s.jobVideo(ctx, job, false)
-	if err != nil {
-		return err
-	}
-	if video == nil {
-		return errors.New("影片已不存在。")
-	}
-	segments, err := s.store.ListSegments(ctx, job.VideoID, jobOwner(job))
-	if err != nil {
-		return err
-	}
-	if len(segments) == 0 {
-		if standalone {
-			return errors.New("沒有可校正的字幕。")
-		}
-		_, err := job.SaveCheckpoint(ctx, map[string]any{
-			"ai_correction_done": true, "ai_correction_skipped": "no_subtitles",
-		})
-		return err
-	}
-	payload, _ := job.Params["ai_correction"].(map[string]any)
-	passes := ai.CorrectionPasses(s.environment, payload["passes"])
-	if passes <= 0 {
-		if _, err := job.SaveCheckpoint(ctx, map[string]any{
-			"ai_correction_done": true, "ai_correction_skipped": "disabled",
-		}); err != nil {
-			return err
-		}
-		return report(ctx, job, "AI 轉錄校正", progressOf(high), "本工作未啟用 AI 轉錄校正，直接沿用目前字幕。")
-	}
-	if err := job.UseStage(ctx, store.StageAICorrect); err != nil {
-		return err
-	}
-	theme := correctionTheme(job, video)
-	rules, err := s.store.ResolveCorrections(ctx, textOf(job.Job["owner"]), job.Params["corrections"])
-	if err != nil {
-		return err
-	}
-	language := correctionLanguage(job.Language)
-	originals := map[int64]string{}
-	for _, segment := range segments {
-		originals[int64(numberOf(segment["id"]))] = textValue(segment["source_text"])
-	}
-	digest := segmentsDigest(segments)
-	revision := int64(numberOf(video["current_subtitle_revision"]))
-	state, _ := job.Checkpoint["ai_correction_state"].(map[string]any)
-	if state == nil || textOf(state["digest"]) != digest ||
-		int64(numberOf(state["revision"])) != revision || int(numberOf(state["passes"])) != passes {
-		if state != nil {
-			warn(ctx, job, "字幕已在其他流程改寫，AI 轉錄校正從第一層重新開始。")
-		}
-		texts := map[string]any{}
-		for _, segment := range segments {
-			texts[strconv.FormatInt(int64(numberOf(segment["id"])), 10)] = textValue(segment["source_text"])
-		}
-		state = map[string]any{
-			"done": 0, "digest": digest, "revision": revision, "passes": passes, "texts": texts,
-		}
-	} else {
-		texts := map[string]any{}
-		if existing, ok := state["texts"].(map[string]any); ok {
-			for key, value := range existing {
-				texts[key] = textValue(value)
-			}
-		}
-		state = map[string]any{
-			"done": numberOf(state["done"]), "digest": digest, "revision": revision,
-			"passes": passes, "texts": texts,
-		}
-	}
-	textsOf := func() map[string]any {
-		value, _ := state["texts"].(map[string]any)
-		return value
-	}
-	batches := [][]map[string]any{}
-	for index := 0; index < len(segments); index += ai.CorrectionBatch {
-		end := index + ai.CorrectionBatch
-		if end > len(segments) {
-			end = len(segments)
-		}
-		batches = append(batches, segments[index:end])
-	}
-	totalBatches := passes * len(batches)
-	if totalBatches < 1 {
-		totalBatches = 1
-	}
-	done := int(numberOf(state["done"]))
-	var startProgress *int
-	if done == 0 {
-		startProgress = progressOf(low)
-	}
-	if err := report(ctx, job, "AI 轉錄校正", startProgress, "開始以 AI 多層校正原文。"); err != nil {
-		return err
-	}
-	complete := s.jobCompleteForJob(ctx, provider, job, "ai_correct")
-	for passIndex := 1; passIndex <= passes; passIndex++ {
-		review := passIndex > 1
-		for offset, batch := range batches {
-			batchIndex := (passIndex-1)*len(batches) + offset
-			if batchIndex < done {
-				continue
-			}
-			if err := job.Check(ctx); err != nil {
-				return err
-			}
-			items := []ai.CorrectionItem{}
-			for _, segment := range batch {
-				key := strconv.FormatInt(int64(numberOf(segment["id"])), 10)
-				text := textValue(textsOf()[key])
-				if text == "" {
-					text = originals[int64(numberOf(segment["id"]))]
-				}
-				if strings.TrimSpace(text) == "" {
-					continue
-				}
-				items = append(items, ai.CorrectionItem{ID: int(int64(numberOf(segment["id"]))), Text: text})
-			}
-			previous := ""
-			accepted := map[int]string{}
-			corrected := []ai.CorrectionItem{}
-			if len(items) > 0 {
-				start := offset*ai.CorrectionBatch - 4
-				if start < 0 {
-					start = 0
-				}
-				precedent := segments[start : offset*ai.CorrectionBatch]
-				parts := []string{}
-				for _, segment := range precedent {
-					parts = append(parts, textValue(textsOf()[strconv.FormatInt(int64(numberOf(segment["id"])), 10)]))
-				}
-				previous = strings.TrimSpace(strings.Join(parts, " "))
-				request := ai.CorrectionRequest{
-					Dictionary: correctionTerms(rules), Terms: ai.GlossaryTerms(job.Glossary), Theme: theme,
-					Language: language, PrecedingContext: previous,
-				}
-				request.Evidence = map[int]ai.CorrectionEvidence{}
-				rawAt := func(i int) string {
-					if i < 0 || i >= len(segments) {
-						return ""
-					}
-					return originals[numberOf(segments[i]["id"])]
-				}
-				for i, row := range batch {
-					id := numberOf(row["id"])
-					pos := offset*ai.CorrectionBatch + i
-					request.Evidence[int(id)] = ai.CorrectionEvidence{StartMS: numberOf(row["start_ms"]), EndMS: numberOf(row["end_ms"]), Raw: originals[id], Before: rawAt(pos - 1), After: rawAt(pos + 1)}
-				}
-				end := offset*ai.CorrectionBatch + len(batch)
-				for _, row := range segments[end:min(end+3, len(segments))] {
-					request.FollowingContext += originals[numberOf(row["id"])] + " "
-				}
-				if review {
-					reviewOriginals := map[int]string{}
-					for _, item := range items {
-						reviewOriginals[item.ID] = originals[int64(item.ID)]
-					}
-					request.Originals = reviewOriginals
-				}
-				corrected, err = correctTranscriptBatch(ctx, complete, items, request,
-					func(attempt, replyRunes int, retryErr error) {
-						warn(ctx, job, correctRetryMessage(batchIndex+1, totalBatches, attempt, replyRunes, retryErr))
-					},
-					func(leftSize, rightSize int) {
-						warn(ctx, job, correctSplitMessage(batchIndex+1, totalBatches, leftSize, rightSize))
-					})
-				if err != nil {
-					// Correction only polishes the transcript: a batch the model
-					// still answers unusably after its retries and split keeps
-					// its current text instead of failing the whole job.
-					var format *ai.TranscriptCorrectionFormatError
-					if !errors.As(err, &format) || ctx.Err() != nil {
-						return err
-					}
-					corrected = nil
-					warn(ctx, job, correctSkipMessage(batchIndex+1, totalBatches, err))
-				}
-				if err := job.Check(ctx); err != nil {
-					return err
-				}
-				var stats ai.ReviewStats
-				accepted, stats = ai.CheckCorrections(complete, corrected, request, checkpointBool(job, "repair_corrections"))
-				if stats.Flagged > 0 {
-					job.Warn(ctx, fmt.Sprintf("校正第 %d 批標記 %d 段，補修 %d 段，沿用前稿 %d 段。原因 %v。", batchIndex+1, stats.Flagged, stats.Repaired, stats.Flagged-stats.Repaired, stats.Reasons))
-				}
-			}
-			for _, segment := range batch {
-				id := numberOf(segment["id"])
-				key := strconv.FormatInt(id, 10)
-				if text, ok := accepted[int(id)]; ok {
-					textsOf()[key] = text
-				} else if strings.TrimSpace(textValue(textsOf()[key])) == "" {
-					textsOf()[key] = originals[id]
-				}
-			}
-			state["done"] = batchIndex + 1
-			done = batchIndex + 1
-			if _, err := job.SaveCheckpoint(ctx, map[string]any{"ai_correction_state": state}); err != nil {
-				return err
-			}
-			if err := report(ctx, job, "AI 轉錄校正",
-				progressOf(low+(high-low)*done/totalBatches),
-				fmt.Sprintf("第 %d 層校正：已完成第 %d/%d 批。", passIndex, done, totalBatches)); err != nil {
-				return err
-			}
-		}
-	}
-	updates := []any{}
-	for _, segment := range segments {
-		key := strconv.FormatInt(int64(numberOf(segment["id"])), 10)
-		text := textValue(textsOf()[key])
-		if strings.TrimSpace(text) == "" {
-			continue
-		}
-		if text == originals[int64(numberOf(segment["id"]))] {
-			continue
-		}
-		updates = append(updates, []any{int64(numberOf(segment["id"])), text})
-	}
-	converted := map[string]string{}
-	for id, text := range originals {
-		converted[strconv.FormatInt(id, 10)] = text
-	}
-	if err := job.Check(ctx); err != nil {
-		return err
-	}
-	result, err := s.store.ApplyAITranscriptCorrection(ctx, job.VideoID, updates, jobOwner(job),
-		converted, "ai_correct", jobSubtitleLease(job))
-	if err != nil {
-		return err
-	}
-	if result == nil {
-		return errors.New("影片已不存在。")
-	}
-	revised, err := s.jobVideo(ctx, job, false)
-	if err != nil {
-		return err
-	}
-	newRevision := int64(numberOf(revised["current_subtitle_revision"]))
-	var doneNote string
-	if numberOf(result["changed"]) != 0 {
-		doneNote = fmt.Sprintf("AI 轉錄校正完成：修正 %d 段原文，未校正的原文已保留為字幕版本 r%d。",
-			numberOf(result["changed"]), newRevision-1)
-	} else {
-		doneNote = "AI 轉錄校正完成：沒有需要修改的原文。"
-	}
-	// Persisted before clearing the state, so a restart never recharges a
-	// correction that was already merged into the live subtitles.
-	if _, err := job.SaveCheckpoint(ctx, map[string]any{
-		"ai_correction_done": true, "ai_correction_skipped": "",
-		"subtitle_revision": newRevision,
-	}); err != nil {
-		return err
-	}
-	if _, err := job.DropCheckpoint(ctx, "ai_correction_state"); err != nil {
-		return err
-	}
-	return report(ctx, job, "AI 轉錄校正", progressOf(high), doneNote)
 }
 
 // jobStepTranslate is _job_step_translate. The default scope retranslates

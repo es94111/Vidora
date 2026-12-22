@@ -171,6 +171,14 @@ func (s *Server) apiVideosList(w http.ResponseWriter, r *http.Request) {
 		s.storeFailure(w, err)
 		return
 	}
+	waiting, err := s.store.OpenProofreading(r.Context(), owner)
+	if err != nil {
+		s.storeFailure(w, err)
+		return
+	}
+	for _, video := range videos {
+		video["proofreading_open"] = waiting[textOf(video["id"])]
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"videos": videos, "total": total})
 }
 

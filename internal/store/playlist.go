@@ -25,10 +25,17 @@ type PlaylistPreviewConflict struct{ Message string }
 
 func (e *PlaylistPreviewConflict) Error() string { return e.Message }
 
+// ProcessingQuality is how much AI review an import asks for. Nil means the
+// request left the choice to the server.
+type ProcessingQuality struct {
+	ReviewRounds     *int
+	CorrectionPasses *int
+}
+
 // PlaylistImportOptions carries the confirmation body fields, keeping
 // "absent" distinct from "explicitly empty" the way the Python sentinel does.
 type PlaylistImportOptions struct {
-	ReviewRounds      *int
+	ProcessingQuality
 	FolderProvided    bool
 	FolderID          *string
 	SelectionProvided bool
@@ -303,20 +310,17 @@ func (s *Store) ConsumePlaylistImportPreview(ctx context.Context, previewID stri
 		outcome := decodeAnyObject(row["outcome_json"])
 		jobs := anySlice(outcome["jobs"])
 		confirmedAuto := false
-		var confirmedRounds int
-		confirmedResolution := downloader.DownloadResolution("")
+		var confirmed map[string]any
 		if len(jobs) > 0 {
 			if first, ok := jobs[0].(map[string]any); ok {
 				confirmedAuto = truthyBool(first["auto_process"])
-				if params, ok := first["params"].(map[string]any); ok {
-					confirmedRounds = int(toInt(params["review_rounds"]))
-					confirmedResolution = downloader.DownloadResolution(textOf(params["download_resolution"]))
-				}
+				confirmed, _ = first["params"].(map[string]any)
 			}
 		}
 		stored := textList(decodeAnyList(row["selected_ids_json"]))
 		if !equalStrings(stored, canonical) || !equalPointers(confirmationFolder, textPointer(row["folder_id"])) ||
-			!equalSelections(selection, storedSelection) || autoProcess != confirmedAuto || opts.Resolution != confirmedResolution || (opts.ReviewRounds != nil && *opts.ReviewRounds != confirmedRounds) {
+			!equalSelections(selection, storedSelection) || autoProcess != confirmedAuto ||
+			string(opts.Resolution) != textOf(confirmed["download_resolution"]) || !opts.matches(confirmed) {
 			return nil, false, &PlaylistPreviewConflict{Message: "這份播放清單已用不同選取內容或匯入設定匯入，不能再次變更。"}
 		}
 		return outcome, true, nil
@@ -368,11 +372,11 @@ func (s *Store) ConsumePlaylistImportPreview(ctx context.Context, previewID stri
 				video = replaced
 			}
 		}
-		params := urlImportParams(sourceURL, opts.Resolution, opts.ReviewRounds)
+		params := urlImportParams(sourceURL, opts.Resolution, opts.ProcessingQuality)
 		if len(selection) > 0 {
 			params["language"] = selection
 		}
-		job, err := s.CreateProcessingJob(ctx, JobOptions{
+		job, err := s.CreateJob(ctx, JobOptions{
 			VideoID: textOf(video["id"]), Language: summary, AutoProcess: autoProcess,
 			Owner: &owner, Kind: "pipeline", Params: params, Glossary: glossary,
 			Corrections: correctionsSnapshot,
@@ -463,9 +467,9 @@ func (s *Store) previewWindow() (string, string) {
 }
 
 type URLImportQuality struct {
-	ReviewRounds *int
-	Resolution   downloader.DownloadResolution
-	ShortEdge    int
+	ProcessingQuality
+	Resolution downloader.DownloadResolution
+	ShortEdge  int
 }
 
 // CreateURLImportJob creates the video and the pipeline job for a single URL.
@@ -484,7 +488,7 @@ func (s *Store) CreateURLImportJob(ctx context.Context, owner, sourceURL, title 
 		}
 	}
 	summary := ""
-	params := urlImportParams(sourceURL, quality.Resolution, quality.ReviewRounds)
+	params := urlImportParams(sourceURL, quality.Resolution, quality.ProcessingQuality)
 	if quality.ShortEdge > 0 {
 		params["download_short_edge"] = quality.ShortEdge
 	}
@@ -499,7 +503,7 @@ func (s *Store) CreateURLImportJob(ctx context.Context, owner, sourceURL, title 
 		}
 		params["language"] = selection
 	}
-	job, err := s.CreateProcessingJob(ctx, JobOptions{
+	job, err := s.CreateJob(ctx, JobOptions{
 		VideoID: videoID, Language: summary, AutoProcess: autoProcess, Owner: &owner,
 		Kind: "pipeline", Params: params, Corrections: corrections,
 	})
@@ -518,16 +522,34 @@ func (s *Store) CreateURLImportJob(ctx context.Context, owner, sourceURL, title 
 // without this field, including retries, still perform zero reviews.
 const DefaultReviewRounds = 2
 
-func urlImportParams(sourceURL string, resolution downloader.DownloadResolution, reviewRounds *int) map[string]any {
-	rounds := DefaultReviewRounds
-	if reviewRounds != nil {
-		rounds = *reviewRounds
+func urlImportParams(sourceURL string, resolution downloader.DownloadResolution, quality ProcessingQuality) map[string]any {
+	params := map[string]any{"source_url": sourceURL, "review_rounds": DefaultReviewRounds}
+	if quality.ReviewRounds != nil {
+		params["review_rounds"] = *quality.ReviewRounds
 	}
-	params := map[string]any{"source_url": sourceURL, "review_rounds": rounds}
+	PinCorrectionPasses(params, quality.CorrectionPasses)
 	if resolution != "" {
 		params["download_resolution"] = string(resolution)
 	}
 	return params
+}
+
+// PinCorrectionPasses records the proofreading limit chosen for a job. Nil
+// leaves it to the deployment default at the time the stage runs.
+func PinCorrectionPasses(params map[string]any, passes *int) {
+	if passes != nil {
+		params["ai_correction"] = map[string]any{"passes": *passes}
+	}
+}
+
+// matches reports whether a job was started with the choices made here; what
+// was left open agrees with anything.
+func (q ProcessingQuality) matches(params map[string]any) bool {
+	correction, _ := params["ai_correction"].(map[string]any)
+	if q.CorrectionPasses != nil && (correction["passes"] == nil || int(toInt(correction["passes"])) != *q.CorrectionPasses) {
+		return false
+	}
+	return q.ReviewRounds == nil || int(toInt(params["review_rounds"])) == *q.ReviewRounds
 }
 
 // playlistIDPattern is the YouTube video id shape the preview keeps.

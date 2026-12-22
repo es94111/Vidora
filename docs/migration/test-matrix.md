@@ -278,7 +278,7 @@ CAPTIONS_HARNESS_OK 24
 
 | 範圍 | 對應測試 |
 | --- | --- |
-| 逐字時間與中英文轉錄、校正、覆核及翻譯提示 | TestTaiwanSpeechPrompt、TestSpeechTimingAndEnglishReview、TestTaiwanTranslationRequests |
+| 逐字時間與中英文轉錄、翻譯提示 | TestTaiwanSpeechPrompt、TestSpeechTimingFields、TestTaiwanTranslationRequests |
 | 分頁運算總量及耗盡後保留字幕 | internal/captions/phrases_test.go 的 TestPaginationWorkLimit、TestPaginationFallback |
 | 省略號與舊稿分頁回退 | internal/captions/phrases_test.go 的 TestCaptionEllipsis、TestPhrasePagesRetryAtLaterTimestamp、TestPhrasePagesAbandonUnusableCuts |
 | 英文長句與中文子句時間、ASS 換行 | TestLongEnglishClauseKeepsQuantity、TestGroupedChinesePhrases、TestChineseLineCut、TestPhrasePlaybackAndDownload |
@@ -337,7 +337,7 @@ Go 測試 `TestShortResponseRejectsNextSentence`、`TestTranslationReviewPreserv
 
 | 需求 | 對應測試 |
 | --- | --- |
-| 新工作預設兩輪、明選 0 或 1、舊工作及失敗重試 | internal/web 的 TestNewJobReviewDefault、TestLegacyJobAndUploadReviewSettings、TestReviewRoundJSONIntegers，internal/store 的 TestCorrectionRepairPinnedIndependentlyOfTranslationReview |
+| 新工作預設兩輪、明選 0 或 1、舊工作及失敗重試 | internal/web 的 TestNewJobReviewDefault、TestLegacyJobAndUploadReviewSettings、TestReviewRoundJSONIntegers，internal/store 的 TestURLImportReviewDefault |
 | 單一網址、播放清單預覽及確認的輪數，重送沿用與衝突 | internal/web 的 TestImportSourceResolutionsAndStoreChosenVideo、TestImportReviewRoundsValidation、TestConfirmPlaylistImportCreatesVideos |
 | 上傳至轉錄、同步閱讀及無效輪數 400 不啟動 AI | internal/web 的 TestAudioUploadRunsSharedPipeline |
 | 候選翻譯、額外語言及局部失敗後繼續複審 | internal/web 的 TestTranslationPreviewExtraReviews、TestPartialRepairDoesNotSkipSecondRound、TestRejectInvalidDraftAfterExhaustedRepair |

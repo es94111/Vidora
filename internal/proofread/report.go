@@ -1,0 +1,381 @@
+package proofread
+
+import (
+	"errors"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+// Kinds of report items.
+const (
+	KindChange = "change" // words the run repaired
+	KindDoubt  = "doubt"  // words it could not settle
+	KindName   = "name"   // a person's name whose spelling nothing vouches for
+)
+
+// Where an item stands in the transcript as it is now.
+const (
+	StatusOpen     = "open"     // waits for a person
+	StatusApplied  = "applied"  // the repair is in the transcript
+	StatusReverted = "reverted" // a person put the original words back
+	StatusKept     = "kept"     // a person confirmed the words
+	StatusEdited   = "edited"   // a person wrote something else
+)
+
+// Report keeps what a run did and what it left open, for the person who reads
+// the transcript next.
+type Report struct {
+	Limit       int     `json:"limit"`
+	Stopped     string  `json:"stopped"`
+	StartSound  float64 `json:"start_sound"`
+	Rounds      []Round `json:"rounds"`
+	HeardMS     int64   `json:"heard_ms"`
+	Clips       int     `json:"clips"`
+	Independent bool    `json:"independent"`
+	Items       []Item  `json:"items"`
+	// Cues fingerprints every cue as the run left it. A cue that reads
+	// differently today was edited since.
+	Cues map[int64]string `json:"cues"`
+	// Settled lists cues a person had decided before the run; Names the
+	// spellings a person confirmed.
+	Settled []int64  `json:"settled"`
+	Names   []string `json:"names"`
+}
+
+// Item is one entry of a report.
+type Item struct {
+	ID   string `json:"id"`
+	Kind string `json:"kind"`
+	// Cue is where to listen; for a name, where it comes up first.
+	Cue int64 `json:"cue"`
+	// Before is the cue as first transcribed for a change, and as the run left
+	// it for a doubt.
+	Before     string `json:"before,omitempty"`
+	After      string `json:"after,omitempty"` // a change: the cue as repaired
+	Edits      []Edit `json:"edits,omitempty"`
+	Quote      string `json:"quote,omitempty"`      // the words in question
+	Suggestion string `json:"suggestion,omitempty"` // the whole cue as proposed
+	Heard      string `json:"heard,omitempty"`      // what the second hearing made of it
+	Reason     string `json:"reason,omitempty"`
+	Kept       bool   `json:"kept,omitempty"`
+}
+
+// Edit is one repair inside a changed cue.
+type Edit struct {
+	Round  int    `json:"round"`
+	From   string `json:"from"`
+	To     string `json:"to"`
+	Reason string `json:"reason"`
+	Heard  bool   `json:"heard"`
+}
+
+// NewReport describes a finished run over the cues it was given. Spellings a
+// person confirmed earlier are carried along.
+func NewReport(cues []Cue, options Options, independent bool, names []string, result *Result) *Report {
+	report := &Report{Limit: options.Rounds, Stopped: result.Stopped, StartSound: result.StartedAt, Rounds: result.Rounds,
+		HeardMS: result.HeardMS, Clips: result.Clips, Independent: independent, Items: []Item{},
+		Cues: map[int64]string{}, Settled: []int64{}, Names: names}
+	add := func(item Item) {
+		item.ID = digestOf(item.Kind, strconv.FormatInt(item.Cue, 10), item.Quote, item.Before, item.After, item.Suggestion)
+		report.Items = append(report.Items, item)
+	}
+	edits, left := map[int64][]Edit{}, map[int64]string{}
+	for _, change := range result.Changes {
+		edits[change.Cue] = append(edits[change.Cue], Edit{change.Round, change.From, change.To, change.Reason, change.Heard})
+	}
+	for _, cue := range cues {
+		text := cue.Text
+		if next, ok := result.Texts[cue.ID]; ok {
+			text = next
+		}
+		left[cue.ID], report.Cues[cue.ID] = text, digestOf(text)
+		if options.Decided[cue.ID] {
+			report.Settled = append(report.Settled, cue.ID)
+		}
+		if text != cue.Text && len(edits[cue.ID]) > 0 {
+			add(Item{Kind: KindChange, Cue: cue.ID, Before: cue.Text, After: text, Edits: edits[cue.ID]})
+		}
+	}
+	for _, name := range result.Names {
+		add(Item{Kind: KindName, Cue: name.Cues[0], Quote: name.Text, Reason: "只聽得到讀音，請確認用字"})
+	}
+	for _, doubt := range result.Doubts {
+		add(Item{Kind: KindDoubt, Cue: doubt.Cue, Quote: doubt.Quote, Before: left[doubt.Cue],
+			Suggestion: carry(doubt.Before, doubt.Suggestion, left[doubt.Cue]), Heard: doubt.Heard, Reason: doubt.Reason})
+	}
+	return report
+}
+
+// Suggested is the proposal as it would read in the cue's current text, or ""
+// when that text has moved too far to tell where the proposal belongs.
+func (item Item) Suggested(text string) string { return carry(item.Before, item.Suggestion, text) }
+
+// carry repeats the wording changes between two versions in a third.
+func carry(before, after, text string) string {
+	if after == "" || text == before {
+		return after
+	}
+	for _, h := range compare(before, after).hunks {
+		if h.from == "" || strings.Count(text, h.from) != 1 {
+			return ""
+		}
+		text = strings.Replace(text, h.from, h.to, 1)
+	}
+	return text
+}
+
+// Find returns the item with an id, or nil.
+func (r *Report) Find(id string) *Item {
+	for i := range r.Items {
+		if r.Items[i].ID == id {
+			return &r.Items[i]
+		}
+	}
+	return nil
+}
+
+// Live reports whether the report still describes this transcript: a new
+// transcription replaces every cue it knew.
+func (r *Report) Live(texts map[int64]string) bool {
+	for id := range r.Cues {
+		if _, ok := texts[id]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+// Status works out where an item stands from the transcript itself, so an edit
+// made anywhere counts. It is "" once there is nothing left to decide about.
+func (r *Report) Status(item Item, texts map[int64]string) string {
+	if item.Kind == KindName {
+		switch used := len(item.Places(texts)) > 0; {
+		case item.Kept && used:
+			return StatusKept
+		case used:
+			return StatusOpen
+		}
+		return StatusEdited
+	}
+	text, live := texts[item.Cue]
+	untouched := digestOf(text) == r.Cues[item.Cue]
+	questioned := item.Kind == KindDoubt && (untouched || item.Quote != "" && strings.Contains(squash(text), squash(item.Quote)))
+	switch {
+	case !live:
+		return ""
+	case item.Kind == KindChange && text == item.Before:
+		return StatusReverted
+	case item.Kind == KindChange && untouched:
+		return StatusApplied
+	case questioned && item.Kept:
+		return StatusKept
+	case questioned:
+		return StatusOpen
+	}
+	return StatusEdited
+}
+
+// Places lists the cues an item is about, in transcript order of their ids.
+func (item Item) Places(texts map[int64]string) []int64 {
+	places := []int64{}
+	for id, text := range texts {
+		if id == item.Cue && item.Kind != KindName || item.Kind == KindName && strings.Contains(text, item.Quote) {
+			places = append(places, id)
+		}
+	}
+	slices.Sort(places)
+	return places
+}
+
+// Open counts the items that wait for a person.
+func (r *Report) Open(texts map[int64]string) int {
+	open := 0
+	for _, item := range r.Items {
+		if r.Live(texts) && r.Status(item, texts) == StatusOpen {
+			open++
+		}
+	}
+	return open
+}
+
+// Decided lists the cues a person has settled: edited since the run, or
+// confirmed as they are. Another run leaves them alone.
+func (r *Report) Decided(texts map[int64]string) map[int64]bool {
+	decided := map[int64]bool{}
+	for _, id := range r.Settled {
+		if _, live := texts[id]; live {
+			decided[id] = true
+		}
+	}
+	for id, text := range texts {
+		if left, known := r.Cues[id]; known && left != digestOf(text) {
+			decided[id] = true
+		}
+	}
+	for _, item := range r.Items {
+		if _, live := texts[item.Cue]; live && item.Kept && item.Kind == KindDoubt {
+			decided[item.Cue] = true
+		}
+	}
+	return decided
+}
+
+// Pair is a correction of some words, worth applying elsewhere too.
+type Pair struct {
+	From string `json:"from"`
+	To   string `json:"to"`
+}
+
+// Repairs lists the word corrections between two versions of a cue that are
+// long enough to mean the same mistake in another place.
+func Repairs(before, after string) []Pair {
+	pairs := []Pair{}
+	for _, h := range compare(before, after).hunks {
+		pair := Pair{From: h.from, To: h.to}
+		if repeatable(h.from) && h.to != "" && !slices.Contains(pairs, pair) {
+			pairs = append(pairs, pair)
+		}
+	}
+	return pairs
+}
+
+// What a person can do with an item.
+const (
+	ActionAccept = "accept" // write the proposal, or a repair that was taken back
+	ActionRevert = "revert" // take a repair back
+	ActionKeep   = "keep"   // the words are right as they are
+	ActionEdit   = "edit"   // write something else
+	ActionReopen = "reopen" // undo a confirmation
+)
+
+// Decision is what a person chose for one item.
+type Decision struct {
+	Action string
+	// Text is the cue, or the name, as the person writes it.
+	Text string
+	// Everywhere repeats the corrected words in the other cues.
+	Everywhere bool
+}
+
+// Errors of a decision that cannot be carried out.
+var (
+	ErrUnsuitable = errors.New("proofread: the item does not offer this action")
+	ErrNoText     = errors.New("proofread: the decision needs a text")
+)
+
+// Rewrite works out which cues a decision changes, and the word corrections
+// behind them. It does not touch the report.
+func (r *Report) Rewrite(item Item, d Decision, texts map[int64]string) (map[int64]string, []Pair, error) {
+	changed := map[int64]string{}
+	text, next := texts[item.Cue], strings.Join(strings.Fields(d.Text), " ")
+	switch {
+	case (d.Action == ActionKeep || d.Action == ActionReopen) && item.Kind != KindChange:
+		return changed, nil, nil
+	case d.Action == ActionEdit && next == "":
+		return nil, nil, ErrNoText
+	case d.Action == ActionEdit && item.Kind == KindName:
+		for _, id := range item.Places(texts) {
+			changed[id] = respell(texts[id], item.Quote, next)
+		}
+		return changed, []Pair{{item.Quote, next}}, nil
+	case d.Action == ActionEdit:
+	case d.Action == ActionAccept && item.Kind == KindDoubt:
+		next = item.Suggested(text)
+	case d.Action == ActionAccept && item.Kind == KindChange:
+		next = carry(item.Before, item.After, text)
+	case d.Action == ActionRevert && item.Kind == KindChange:
+		next = carry(item.After, item.Before, text)
+	default:
+		return nil, nil, ErrUnsuitable
+	}
+	if next == "" {
+		return nil, nil, ErrUnsuitable
+	}
+	if next != text {
+		changed[item.Cue] = next
+	}
+	pairs := Repairs(text, next)
+	if d.Everywhere {
+		for id, other := range r.Elsewhere(item, pairs, texts) {
+			changed[id] = other
+		}
+	}
+	return changed, pairs, nil
+}
+
+// Elsewhere repeats word corrections in the other cues that contain the same
+// words and returns those cues as they would read.
+func (r *Report) Elsewhere(item Item, pairs []Pair, texts map[int64]string) map[int64]string {
+	changed := map[int64]string{}
+	for id, text := range texts {
+		next := text
+		for _, pair := range pairs {
+			next = respell(next, pair.From, pair.To)
+		}
+		if id != item.Cue && next != text {
+			changed[id] = next
+		}
+	}
+	return changed
+}
+
+// respell replaces a word and leaves the places that already read right alone,
+// when the right spelling contains the wrong one.
+func respell(text, from, to string) string {
+	parts := strings.Split(text, to)
+	for i, part := range parts {
+		parts[i] = strings.ReplaceAll(part, from, to)
+	}
+	return strings.Join(parts, to)
+}
+
+// Record keeps the part of a decision that the transcript itself does not show:
+// that a person vouches for the words as they stand.
+func (r *Report) Record(id string, d Decision) {
+	item := r.Find(id)
+	if item == nil || item.Kind == KindChange {
+		return
+	}
+	if item.Kind == KindName {
+		r.Names = slices.DeleteFunc(r.Names, func(name string) bool { return name == item.Quote })
+		if next := strings.Join(strings.Fields(d.Text), " "); d.Action == ActionEdit && next != "" {
+			item.Quote = next
+		}
+		if d.Action != ActionReopen {
+			r.Names = append(r.Names, item.Quote)
+		}
+	}
+	item.Kept = d.Action != ActionReopen
+}
+
+// Part is a stretch of a cue. A changed part replaces the words in Was; either
+// side can be empty.
+type Part struct {
+	Text    string `json:"text"`
+	Was     string `json:"was,omitempty"`
+	Changed bool   `json:"changed,omitempty"`
+}
+
+// Parts shows a new version of a cue with its wording changes marked.
+func Parts(before, after string) []Part {
+	c := compare(before, after)
+	parts := []Part{}
+	add := func(tokens []token) {
+		var out strings.Builder
+		for _, item := range tokens {
+			out.WriteString(item.text)
+		}
+		if out.Len() > 0 {
+			parts = append(parts, Part{Text: out.String()})
+		}
+	}
+	at := 0
+	for _, h := range c.hunks {
+		add(c.b[at:h.b0])
+		parts = append(parts, Part{Text: h.to, Was: h.from, Changed: true})
+		at = h.b1
+	}
+	add(c.b[at:])
+	return parts
+}

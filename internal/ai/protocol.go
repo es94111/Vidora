@@ -135,12 +135,6 @@ const (
 	TranslationIDLimit    = 20
 	TranslationRetryLimit = 2
 
-	CorrectionBatch        = 30
-	CorrectionIDLimit      = 20
-	CorrectionRetryLimit   = 2
-	CorrectionContextChars = 1200
-	CorrectionRawLimit     = 8000
-
 	SearchQueryLimit = 200
 	TranscriptBudget = 60000
 	ChunkBudget      = 48000

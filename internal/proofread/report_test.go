@@ -1,0 +1,166 @@
+package proofread
+
+import (
+	"reflect"
+	"testing"
+)
+
+func textsOf(cues []Cue, changed map[int64]string) map[int64]string {
+	texts := map[int64]string{}
+	for _, cue := range cues {
+		texts[cue.ID] = cue.Text
+		if text, ok := changed[cue.ID]; ok {
+			texts[cue.ID] = text
+		}
+	}
+	return texts
+}
+
+func TestReportFollowsTheTranscript(t *testing.T) {
+	cues := cuesOf("這就是過渡擬合。", "請國漢說明 secure learn。", "謝謝國漢。", "我們下週見。")
+	options := Options{Rounds: 7, Decided: map[int64]bool{4: true}}
+	report := NewReport(cues, options, true, nil, &Result{
+		Texts:   map[int64]string{1: "這就是過度擬合。"},
+		Changes: []Change{{Cue: 1, Round: 1, From: "渡", To: "度"}},
+		Doubts:  []Doubt{{Cue: 2, Quote: "secure learn", Before: cues[1].Text, Suggestion: "請國漢說明 scikit-learn。"}},
+		Names:   []Name{{Text: "國漢", Cues: []int64{2, 3}}},
+	})
+	kinds := map[string]Item{}
+	for _, item := range report.Items {
+		kinds[item.Kind] = item
+	}
+	texts := textsOf(cues, map[int64]string{1: "這就是過度擬合。"})
+	check := func(when string, want map[string]string, open int) {
+		t.Helper()
+		for kind, status := range want {
+			if got := report.Status(*report.Find(kinds[kind].ID), texts); got != status {
+				t.Errorf("%s: %s is %q, want %q", when, kind, got, status)
+			}
+		}
+		if got := report.Open(texts); got != open {
+			t.Errorf("%s: %d open, want %d", when, got, open)
+		}
+	}
+	check("after the run", map[string]string{KindChange: StatusApplied, KindDoubt: StatusOpen, KindName: StatusOpen}, 2)
+	if got := report.Decided(texts); !reflect.DeepEqual(got, map[int64]bool{4: true}) {
+		t.Fatalf("decided = %v", got)
+	}
+
+	texts[1] = cues[0].Text
+	texts[2], texts[3] = "請柏翰說明 secure learn。", "謝謝柏翰。"
+	check("after editing", map[string]string{KindChange: StatusReverted, KindDoubt: StatusOpen, KindName: StatusEdited}, 1)
+	if got := report.Find(kinds[KindDoubt].ID).Suggested(texts[2]); got != "請柏翰說明 scikit-learn。" {
+		t.Fatalf("the suggestion became %q", got)
+	}
+	if got := report.Find(kinds[KindDoubt].ID).Suggested("改寫過的句子"); got != "" {
+		t.Fatalf("a suggestion for text that is gone: %q", got)
+	}
+	report.Find(kinds[KindDoubt].ID).Kept = true
+	check("after confirming", map[string]string{KindDoubt: StatusKept}, 0)
+	if got := report.Decided(texts); !reflect.DeepEqual(got, map[int64]bool{1: true, 2: true, 3: true, 4: true}) {
+		t.Fatalf("decided = %v", got)
+	}
+
+	delete(texts, 1)
+	check("after deleting the cue", map[string]string{KindChange: ""}, 0)
+}
+
+func TestRepairsKeepsWordsWorthRepeating(t *testing.T) {
+	got := Repairs("請國漢說明怎麼在扣八上安裝漢測試", "請柏翰說明怎麼在 Kubernetes 上安裝和測試")
+	if want := []Pair{{"國漢", "柏翰"}, {"扣八", "Kubernetes"}}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("pairs = %+v", got)
+	}
+}
+
+func TestDecisionsRewriteTheTranscript(t *testing.T) {
+	cues := cuesOf("這就是過渡擬合。", "請國漢說明 secure learn。", "secure learn 由國漢負責。", "他說設成點一。", "一切順利。")
+	report := NewReport(cues, Options{Rounds: 7}, true, nil, &Result{
+		Texts:   map[int64]string{1: "這就是過度擬合。"},
+		Changes: []Change{{Cue: 1, Round: 1, From: "渡", To: "度"}},
+		Doubts: []Doubt{{Cue: 2, Quote: "secure learn", Before: cues[1].Text, Suggestion: "請國漢說明 scikit-learn。"},
+			{Cue: 4, Quote: "點一", Before: cues[3].Text}},
+		Names: []Name{{Text: "國漢", Cues: []int64{2, 3}}},
+	})
+	item := func(kind string, cue int64) Item {
+		for _, item := range report.Items {
+			if item.Kind == kind && item.Cue == cue {
+				return item
+			}
+		}
+		t.Fatalf("no %s on cue %d", kind, cue)
+		return Item{}
+	}
+	change, doubt, bare, name := item(KindChange, 1), item(KindDoubt, 2), item(KindDoubt, 4), item(KindName, 2)
+	texts := textsOf(cues, map[int64]string{1: "這就是過度擬合。"})
+	for label, tc := range map[string]struct {
+		item  Item
+		d     Decision
+		want  map[int64]string
+		pairs []Pair
+		err   error
+	}{
+		"take a repair back":       {change, Decision{Action: ActionRevert}, map[int64]string{1: cues[0].Text}, []Pair{}, nil},
+		"accept a proposal":        {doubt, Decision{Action: ActionAccept}, map[int64]string{2: "請國漢說明 scikit-learn。"}, []Pair{{"secure learn", "scikit-learn"}}, nil},
+		"accept it everywhere":     {doubt, Decision{Action: ActionAccept, Everywhere: true}, map[int64]string{2: "請國漢說明 scikit-learn。", 3: "scikit-learn 由國漢負責。"}, []Pair{{"secure learn", "scikit-learn"}}, nil},
+		"write something else":     {bare, Decision{Action: ActionEdit, Text: " 他說設成  0.1。"}, map[int64]string{4: "他說設成 0.1。"}, []Pair{{"點一", "0.1"}}, nil},
+		"save without a change":    {bare, Decision{Action: ActionEdit, Text: cues[3].Text}, map[int64]string{}, []Pair{}, nil},
+		"nothing was proposed":     {bare, Decision{Action: ActionAccept}, nil, nil, ErrUnsuitable},
+		"empty text":               {bare, Decision{Action: ActionEdit, Text: " "}, nil, nil, ErrNoText},
+		"confirm the words":        {doubt, Decision{Action: ActionKeep}, map[int64]string{}, nil, nil},
+		"confirm a repair":         {change, Decision{Action: ActionKeep}, nil, nil, ErrUnsuitable},
+		"unknown action":           {doubt, Decision{Action: "delete"}, nil, nil, ErrUnsuitable},
+		"spell a name":             {name, Decision{Action: ActionEdit, Text: "柏翰"}, map[int64]string{2: "請柏翰說明 secure learn。", 3: "secure learn 由柏翰負責。"}, []Pair{{"國漢", "柏翰"}}, nil},
+		"complete a name":          {name, Decision{Action: ActionEdit, Text: "陳國漢"}, map[int64]string{2: "請陳國漢說明 secure learn。", 3: "secure learn 由陳國漢負責。"}, []Pair{{"國漢", "陳國漢"}}, nil},
+		"a name has no suggestion": {name, Decision{Action: ActionAccept}, nil, nil, ErrUnsuitable},
+	} {
+		got, pairs, err := report.Rewrite(tc.item, tc.d, texts)
+		if err != tc.err || err == nil && (!reflect.DeepEqual(got, tc.want) || !reflect.DeepEqual(pairs, tc.pairs)) {
+			t.Errorf("%s: %v %v (%v)\nwant %v %v (%v)", label, got, pairs, err, tc.want, tc.pairs, tc.err)
+		}
+	}
+
+	// A name that was completed once is not completed again.
+	if got := respell("陳國漢說，國漢會來。", "國漢", "陳國漢"); got != "陳國漢說，陳國漢會來。" {
+		t.Errorf("respell = %q", got)
+	}
+
+	report.Record(name.ID, Decision{Action: ActionEdit, Text: "柏翰"})
+	texts[2], texts[3] = "請柏翰說明 secure learn。", "secure learn 由柏翰負責。"
+	if got := *report.Find(name.ID); report.Status(got, texts) != StatusKept || !reflect.DeepEqual(report.Names, []string{"柏翰"}) ||
+		!reflect.DeepEqual(got.Places(texts), []int64{2, 3}) {
+		t.Fatalf("after spelling the name: %+v, names %v", got, report.Names)
+	}
+	report.Record(name.ID, Decision{Action: ActionReopen})
+	if got := *report.Find(name.ID); report.Status(got, texts) != StatusOpen || len(report.Names) != 0 {
+		t.Fatalf("after reopening the name: %+v, names %v", got, report.Names)
+	}
+	report.Record(bare.ID, Decision{Action: ActionKeep})
+	if status := report.Status(*report.Find(bare.ID), texts); status != StatusKept {
+		t.Fatalf("a confirmed doubt is %q", status)
+	}
+	report.Record(change.ID, Decision{Action: ActionRevert}) // shows in the transcript itself
+	if report.Find(change.ID).Kept {
+		t.Fatal("a repair cannot be confirmed")
+	}
+
+	replaced := map[int64]string{901: "請國漢說明 secure learn。"}
+	if report.Live(replaced) || report.Open(replaced) != 0 {
+		t.Fatal("a new transcription makes the report obsolete")
+	}
+}
+
+func TestPartsMarkTheWording(t *testing.T) {
+	for _, tc := range []struct {
+		before, after string
+		want          []Part
+	}{
+		{"這就是過渡擬合", "這就是過度擬合。", []Part{{Text: "這就是過"}, {Text: "度", Was: "渡", Changed: true}, {Text: "擬合。"}}},
+		{"use the the index", "use the index", []Part{{Text: "use the "}, {Was: "the", Changed: true}, {Text: "index"}}},
+		{"三層 L2", "三層的 L2 正則化", []Part{{Text: "三層"}, {Text: "的", Changed: true}, {Text: " L2 "}, {Text: "正則化", Changed: true}}},
+		{"一樣", "一樣", []Part{{Text: "一樣"}}},
+	} {
+		if got := Parts(tc.before, tc.after); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("Parts(%q, %q) = %+v", tc.before, tc.after, got)
+		}
+	}
+}

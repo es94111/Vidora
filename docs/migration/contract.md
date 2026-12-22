@@ -181,6 +181,8 @@ Connection: close
 | `GET /api/videos/<id>/reading` | — | 200 `{documents, generated_at}` | 404 | 登入 |
 | `POST /api/videos/<id>/reading` | 查詢參數 `review_rounds` 選填，預設 2 | 200 `{documents, generated_at}`，額外複審部分失敗時保留通過的欄位，未通過的沿用前稿，重新核對完整六欄並在伺服器記錄 | 400（輪數無效）、404、502（無有效稿、模型不可用或服務失敗） | 登入 |
 | `GET /api/videos/<id>/reading-versions` | — | `{versions: [...]}` | 404 | 登入 |
+| `GET /api/videos/<id>/proofreading` | — | 200 `{report, open, revision, items}`，沒有校正過或已換成新的逐字稿時 `report` 為 `null` | 404 | 登入 |
+| `POST /api/videos/<id>/proofreading/<item>` | `{action, text?, everywhere?, remember?, base_revision?}`，`action` 為 `accept`、`revert`、`keep`、`edit`、`reopen` | 200 同 `GET` 形狀，另有 `changed`、`remembered`；有改字時附 `segments`、`translation_cues`、`caption_timeline` | 400、404、409 | 登入 |
 
 字幕操作型別（`vidora/subtitles.py`）：`set_text`、`replace`、`delete`、`merge`、`retime`、
 `split_long`；一次最多 200 個、最多 5000 次比對。`base_revision` 落後時**不得寫入**，
@@ -358,4 +360,10 @@ Connection: close
 
 ## 翻譯與閱讀複審
 
-影片工作與一鍵處理的 JSON 可選填整數 `review_rounds`，上傳原檔、完成上傳自動處理及同步產生閱讀文件時由查詢參數傳入。支援 0、1、2。自高品質處理版本起，新工作預設 2，單支網址匯入及播放清單確認匯入的 JSON 亦同。播放清單預覽也會驗證所附輪數，無效時回應 400。預覽不執行 AI 也不保留設定，首次確認未指定輪數時為 2。已確認的播放清單重送相同選取內容與設定時，輪數省略則沿用原確認結果，指定不同輪數回應 409。明確傳入 0 可關閉複審。既有工作與重試沿用原設定，舊工作缺少欄位時為 0，通過原六欄格式檢查的內容仍會保留，新增的證據檢查只記錄警告。新工作明選 0 時不做額外複審，仍會檢查原文依據。傳入範圍外的值回應 400。管線、轉錄、翻譯、候選翻譯及摘要工作支援此選項，其餘工作不套用。chapters 與 audio-export 維持原有欄位限制。額外輪數只套用至該工作既有的整句翻譯與閱讀步驟。新建且啟用 AI 原文校正的工作另有獨立的原文核對，每批至多補修一次。既有工作沒有該補修設定時，重試也不會增加原文補修用量。工作結果沿用原格式，不增加資料庫欄位。
+影片工作與一鍵處理的 JSON 可選填整數 `review_rounds`，上傳原檔、完成上傳自動處理及同步產生閱讀文件時由查詢參數傳入。支援 0、1、2。自高品質處理版本起，新工作預設 2，單支網址匯入及播放清單確認匯入的 JSON 亦同。播放清單預覽也會驗證所附輪數，無效時回應 400。預覽不執行 AI 也不保留設定，首次確認未指定輪數時為 2。已確認的播放清單重送相同選取內容與設定時，輪數省略則沿用原確認結果，指定不同輪數回應 409。明確傳入 0 可關閉複審。既有工作與重試沿用原設定，舊工作缺少欄位時為 0，通過原六欄格式檢查的內容仍會保留，新增的證據檢查只記錄警告。新工作明選 0 時不做額外複審，仍會檢查原文依據。傳入範圍外的值回應 400。管線、轉錄、翻譯、候選翻譯及摘要工作支援此選項，其餘工作不套用。chapters 與 audio-export 維持原有欄位限制。額外輪數只套用至該工作既有的整句翻譯與閱讀步驟。工作結果沿用原格式，不增加資料庫欄位。
+
+## AI 轉錄校正
+
+`review_rounds` 管翻譯與摘要，逐字稿的校正另由選填整數 `correction_passes` 決定最多幾輪，支援 0 至 7。0 不校正，1 只通讀一次、不重聽錄音。未提供時採用 `VIDORA_AI_CORRECTION_PASSES`（預設 7），目前的預設值列在 `/api/config` 的 `correction_passes`。`pipeline`、`transcribe` 工作、一鍵處理、網址匯入與播放清單確認由 JSON 傳入，上傳原檔與完成上傳由查詢參數傳入。空值、重複的查詢參數、小數或範圍外的值回應 400。`ai_correct` 工作沿用原有的 `passes`，範圍同樣是 0 至 7。輪數隨工作保存，重試沿用。
+
+影片清單的每一列多出 `proofreading_open`，表示還有幾處等擁有者確認。校正報告只有擁有者讀得到，分享頁與公開路由不變。

@@ -1,6 +1,7 @@
 package ai
 
 import (
+	"encoding/json"
 	"net"
 	"os"
 	"strconv"
@@ -259,27 +260,24 @@ func GeminiTranscriptionProvider(provider Provider) Provider {
 	return gemini
 }
 
-// CorrectionPasses is the number of AI correction passes. An explicit job
-// setting (nil when the job has none) wins; otherwise the environment pins the
-// deployment default (built-in 2); every value is clamped to 0-4, where 0
-// disables the stage.
+// MaxCorrectionPasses is the most proofreading rounds a job may ask for. It is
+// also the deployment default, because a run ends by itself with the first round
+// that finds nothing left to improve.
+const MaxCorrectionPasses = 7
+
+// CorrectionPasses is the highest number of AI proofreading rounds. An explicit
+// job setting (nil when the job has none) wins; otherwise the environment pins
+// the deployment default; every value is clamped to 0-7, where 0 disables the
+// stage. A value that is not a number means the default.
 func CorrectionPasses(env map[string]string, jobDefault any) int {
-	if jobDefault != nil {
-		value, ok := intValue(jobDefault)
-		if !ok {
-			return 2
-		}
-		return clampInt(value, 0, 4)
+	if jobDefault == nil {
+		jobDefault = strings.Trim(env["VIDORA_AI_CORRECTION_PASSES"], " \t\r\n")
 	}
-	raw := strings.Trim(env["VIDORA_AI_CORRECTION_PASSES"], " \t\r\n")
-	if raw == "" {
-		raw = "2"
+	value, ok := intValue(jobDefault)
+	if !ok {
+		return MaxCorrectionPasses
 	}
-	value, err := strconv.Atoi(raw)
-	if err != nil {
-		return 2
-	}
-	return clampInt(value, 0, 4)
+	return clampInt(value, 0, MaxCorrectionPasses)
 }
 
 // intValue is Python's int(): floats truncate towards zero, booleans count as 0
@@ -297,6 +295,10 @@ func intValue(value any) (int, bool) {
 		return int(typed), true
 	case float64:
 		return int(typed), true
+	case json.Number:
+		// Stored job parameters keep their numbers in this form.
+		number, err := typed.Float64()
+		return int(number), err == nil
 	case string:
 		parsed, err := strconv.Atoi(strings.Trim(typed, " \t\r\n"))
 		if err != nil {

@@ -140,7 +140,7 @@ B3 需要 **注入 `Script`**（依序回放 completion）與 **假的 HTTP clie
 
 | 檔案 | 區段 | 內容 |
 | --- | --- | --- |
-| `internal/ai/testdata/provider.json` | `constants`、`provider`（`defaults` 84、`resolve` 84、`openai_base` 63、`environment` 12、`correction_passes` 20、`transcription_protocol` 12、`vision` 8、`is_gemini`/`is_meta`/`roots` 21、`is_gemini_model`/`is_meta_model`/`is_live_model` 12、`language_map` 16、`language_from_tag` 8、`live_urls` 4、`gemini_provider` 4） | 端點、協定、環境變數、語言映射 |
+| `internal/ai/testdata/provider.json` | `constants`、`provider`（`defaults` 84、`resolve` 84、`openai_base` 63、`environment` 12、`correction_passes` 22、`transcription_protocol` 12、`vision` 8、`is_gemini`/`is_meta`/`roots` 21、`is_gemini_model`/`is_meta_model`/`is_live_model` 12、`language_map` 16、`language_from_tag` 8、`live_urls` 4、`gemini_provider` 4） | 端點、協定、環境變數、語言映射 |
 | 同上 | `shaping`、`replies`、`summary`、`translate`、`correction`、`normalize` | 轉錄整形、錯誤回覆、摘要、翻譯、校正 |
 | `internal/chapters/testdata/chapters.json` | `constants`、`validate` 20、`timed` 8、`chunks` 5、`parse` 13、`merged_points` 5、`normalize` 7、`generate` 5 | 章節產生流程 |
 | `internal/speech/testdata/speech.json` | `constants`、`silence` 8、`spans` 8、`clips` 16、`settings` 12、`normalize` 6 | 靜音偵測、切段、逐字稿正規化 |
@@ -168,7 +168,7 @@ Go 端 `testsupport.ExpectOutcome` 只比 `message`；`detail` 由 Python 端的
 | MAI 串流轉錄 | `internal/ai/realtime.go` | `maiRealtimeTranscribe`、`maiRealtimeSession` 的 `session.created`／`session.update`／`session.updated`、100 毫秒 PCM 影格、停頓／秒數上限的 `input_audio_buffer.commit`、`maiCollect` 對 `delta` 累積與 `completed` 的區間對應（未完成時以累積 delta 兜底）、`MAIHTTPMessage` 握手錯誤 |
 | MAI 批次轉錄 | `internal/ai/transcribe.go` | `maiBatchTranscribe` 的 Fast Transcription multipart（`definition`：`enhancedMode.model`＋`modelOptions.timestamps: "word"`＋`diarization`＋`locales`），回應交 `MAITranscript` 保留詞級時間戳記、說話者與偵測語言 |
 | 翻譯 | `internal/ai/translate.go` | `TranslateBatch`、`TranslateTitle`、`TranslateCueBatch`、`GlossaryTerms`、`TranslationDetail`、`CleanTitleTranslation` |
-| 校正 | `internal/ai/correct.go` | `CorrectTranscriptBatch`、`CorrectionUsable`、`CorrectionDictionary`、`CorrectionDetail` |
+| 校正 | `internal/proofread`、`internal/ai/correct.go` | `proofread.Run`（通讀、盲審、定案、重聽、再判斷，最多 7 輪）、`proofread.NewReport`、`CorrectionUsable`、`CorrectionDictionary` |
 | 摘要 | `internal/ai/summary.go` | `SearchKeywords`、`TranscriptLines`、`SplitTranscript`、`SummariseChunks`、`RenderChunkSummaries`、`RenderStructuredSummary`、`CompleteSummaryMarkdown`、`NormalizeReadingAsset`、`GenerateReadingAssets` |
 | 章節 | `internal/chapters/chapters.go` | `ChapterText`、`Validate`、`TimedSegments`、`TranscriptChunks`、`ParseGeneration`、`MergedPoints`、`MergeDrafts`、`NormalizeGenerated`、`Generate` |
 | 語音 | `internal/speech/speech.go` | `SilenceRanges`、`SpeechSpans`、`ClipRanges`、`ClipSeconds`、`ClipWorkers`、`NormalizeClip`、`TranscribeVideo` |

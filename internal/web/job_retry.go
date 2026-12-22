@@ -179,9 +179,8 @@ func resumableStageError(ctx context.Context, err error) bool {
 		return !jobStopError(ctx, clip.Cause) && !isReservationRefusal(clip.Cause)
 	}
 	var translation *ai.TranslationFormatError
-	var correction *ai.TranscriptCorrectionFormatError
 	var generation *chapters.GenerationError
-	if errors.As(err, &translation) || errors.As(err, &correction) || errors.As(err, &generation) {
+	if errors.As(err, &translation) || errors.As(err, &generation) {
 		return true
 	}
 	if ai.IsContextOverflow(err) {

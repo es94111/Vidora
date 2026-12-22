@@ -15,6 +15,7 @@ import (
 	"github.com/es94111/vidora/internal/access"
 	"github.com/es94111/vidora/internal/account"
 	"github.com/es94111/vidora/internal/admin"
+	"github.com/es94111/vidora/internal/ai"
 	"github.com/es94111/vidora/internal/auth"
 	"github.com/es94111/vidora/internal/captions"
 	"github.com/es94111/vidora/internal/geoip"
@@ -876,5 +877,6 @@ func (s *Server) apiConfig(w http.ResponseWriter, r *http.Request) {
 		"push_available":                          s.push != nil,
 		"url_import_resolution_available":         true,
 		"url_import_resolution_preview_available": true,
+		"correction_passes":                       ai.CorrectionPasses(s.settings(), nil),
 	})
 }

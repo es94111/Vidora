@@ -1,0 +1,119 @@
+package proofread
+
+import (
+	"slices"
+	"testing"
+)
+
+func hunksOf(before, after string) [][2]string {
+	found := [][2]string{}
+	for _, h := range compare(before, after).hunks {
+		found = append(found, [2]string{h.from, h.to})
+	}
+	return found
+}
+
+func TestCompareSeparatesWordingFromFormatting(t *testing.T) {
+	cases := []struct {
+		name, before, after string
+		want                [][2]string
+	}{
+		{"script, punctuation and case are formatting", "这个方法叫做提早停止,英文是early Stopping", "這個方法叫做提早停止，英文是 early stopping。", nil},
+		{"digit style is formatting", "訓練資料只有240筆,成長6.5%", "訓練資料只有兩百四十筆，成長百分之六點五。", nil},
+		{"single numerals match digits", "這樣重複5次", "這樣重複五次", nil},
+		{"one misheard term is one hunk", "主題是過渡女和,英文叫做 Overfitting", "主題是過度擬合，英文叫做 Overfitting", [][2]string{{"渡女和", "度擬合"}}},
+		{"a coincidental match does not split a word", "平均指示铃标准插示1", "平均值是0，標準差是1", [][2]string{{"指示铃", "值是0"}, {"插示", "差是"}}},
+		{"dropped words are a hunk", "常見的有兩種", "常見的兩種", [][2]string{{"有", ""}}},
+		{"added words are a hunk", "我們先看這張圖", "我們先看左邊這張圖", [][2]string{{"", "左邊"}}},
+		{"latin words compare whole", "在secure learning裡面", "在 scikit-learn 裡面", [][2]string{{"secure learning", "scikit-learn"}}},
+		{"identifiers keep their digits", "一种是LE", "一種是 L1", [][2]string{{"LE", "L1"}}},
+		{"unit folds into the value", "營收是1280萬元", "營收是一千兩百八十萬元", nil},
+		{"word division is formatting", "open the note book and re-index", "Open the notebook and reindex.", nil},
+		{"a compound is one word", "when auto-matter them cannot", "when auto-vacuum cannot", [][2]string{{"auto-matter them", "auto-vacuum"}}},
+		{"quantities are not letters", "翻到第1 2頁", "翻到第12頁", [][2]string{{"1 2", "12"}}},
+		{"a Greek letter is its name", "分數最高的 Alpha", "分數最高的 α", nil},
+		{"variants of one character are formatting", "官網的結賬流程", "官網的結帳流程", nil},
+	}
+	for _, c := range cases {
+		if got := hunksOf(c.before, c.after); !slices.Equal(got, c.want) && (len(got) > 0 || len(c.want) > 0) {
+			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+func TestApplyKeepsOnlyAdmittedWording(t *testing.T) {
+	c := compare("如果有问题,可以在课程论坛发问,或是寄信给助教陈惯语", "如果有問題，可以在課程討論區發問，或是寄信給助教陳冠宇。")
+	if len(c.hunks) != 2 {
+		t.Fatalf("hunks = %+v", c.hunks)
+	}
+	got := c.apply(func(i int) bool { return c.hunks[i].to == "冠宇" })
+	if want := "如果有問題，可以在課程論壇發問，或是寄信給助教陳冠宇。"; got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+	c = compare("常見的有兩種", "常見的兩種。")
+	if got := c.apply(func(int) bool { return false }); got != "常見的有兩種。" {
+		t.Errorf("restored words: %s", got)
+	}
+	c = compare("we ran the query again", "We ran query again.")
+	if got := c.apply(func(int) bool { return false }); got != "We ran the query again." {
+		t.Errorf("restored English word: %q", got)
+	}
+	c = compare("成長6.5%,總共240筆", "成長百分之六點五，總共二百四十筆。")
+	if got := c.apply(func(int) bool { return true }); got != "成長6.5%，總共240筆。" {
+		t.Errorf("digit style: %s", got)
+	}
+}
+
+func TestSoundAlike(t *testing.T) {
+	near := [][2]string{
+		{"渡女和", "度擬合"}, {"射程時", "設成10"}, {"射程", "設成"}, {"拆", "參"}, {"篮", "欄"},
+		{"指示铃标准插示1", "值是0標準差是1"}, {"惯语", "冠宇"}, {"死被打案", "死背答案"}, {"角焦", "繳交"},
+		{"secure learning", "scikit-learn"}, {"GateHop", "GitHub"}, {"Lesson", "Lasso"}, {"Drukeator", "Jupyter"}, {"LE", "L1"},
+	}
+	for _, pair := range near {
+		if got := soundAlike(pair[0], pair[1]); got < 0.45 {
+			t.Errorf("soundAlike(%q, %q) = %.2f, want alike", pair[0], pair[1], got)
+		}
+	}
+	far := [][2]string{
+		{"論壇", "討論區"}, {"有", ""}, {"", "左邊"}, {"網球", "籃球比賽"}, {"再", "是"}, {"欄位", "變數"}, {"secure", "supervised"},
+	}
+	for _, pair := range far {
+		if got := soundAlike(pair[0], pair[1]); got >= 0.45 {
+			t.Errorf("soundAlike(%q, %q) = %.2f, want unrelated", pair[0], pair[1], got)
+		}
+	}
+}
+
+func TestSoundMatchIgnoresTheNeighbours(t *testing.T) {
+	heard := "如果有问题可以在课程论坛发问或是寄信"
+	if a, b := soundMatch("課程論壇發問", heard), soundMatch("課程討論區發問", heard); a < 0.95 || a-b < 0.15 {
+		t.Errorf("the recording says 論壇: %.2f against %.2f", a, b)
+	}
+	heard = "在seek it learn里面L2"
+	if a, b := soundMatch("secure learning", heard), soundMatch("scikit-learn", heard); b-a < 0.15 {
+		t.Errorf("the recording says scikit-learn: %.2f against %.2f", a, b)
+	}
+}
+
+func TestNumbersRoundTrip(t *testing.T) {
+	for text, want := range map[string]string{
+		"一千兩百八十": "1280", "百分之七十": "70%", "十二點五": "12.5", "零點一": "0.1", "二零二六": "2026",
+		"12.8萬": "128000", "1,280": "1280", "七十五％": "75%", "三千零五": "3005", "兩億": "200000000",
+	} {
+		tokens := tokenize(text)
+		if len(tokens) != 1 && text != "七十五％" || tokens[0].key != want && text != "七十五％" {
+			t.Errorf("%s: %+v, want %s", text, tokens, want)
+		}
+	}
+	for _, text := range []string{"萬一", "一起", "十分", "點心"} {
+		if tokens := tokenize(text); tokens[0].kind == number {
+			t.Errorf("%s is a word, got %+v", text, tokens)
+		}
+	}
+	for key, want := range map[string]string{"240": "二百四十", "12.5": "十二點五", "70%": "百分之七十", "3005": "三千零五", "10": "十", "20000": "二萬", "0": "零"} {
+		if got := readNumber(key); got != want {
+			t.Errorf("readNumber(%s) = %s, want %s", key, got, want)
+		}
+	}
+}

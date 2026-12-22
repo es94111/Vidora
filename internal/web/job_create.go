@@ -28,8 +28,8 @@ const (
 	messageJobNoSourceURL         = "這部影片沒有可重新下載的來源網址。"
 	messageJobNoRefetchURL        = "這部影片沒有可重新取得的原始網址。"
 	messageJobThemeTooLong        = "影片主題最多 200 個字元。"
-	messageJobPassesInteger       = "校正層數必須是整數。"
-	messageJobPassesRange         = "校正層數必須在 0 到 4 之間。"
+	messageJobPassesInteger       = "校正輪數必須是整數。"
+	messageJobPassesRange         = "校正輪數必須在 0 到 7 之間。"
 	messageJobLayoutOnlyActive    = "字幕排版選項只支援 active。"
 	messageJobLanguageUnsupported = "不支援的語言代碼：%s"
 	messageJobProcessMedia        = "請先上傳影片，再啟動自動處理。"
@@ -395,6 +395,12 @@ func (s *Server) apiCreateVideoJob(w http.ResponseWriter, r *http.Request, video
 	default:
 		delete(params, "review_rounds")
 	}
+	if kind == "pipeline" || kind == "transcribe" {
+		if err := pinBodyCorrectionPasses(params, body); err != nil {
+			s.writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
 	if kind == "export" || kind == "embed" {
 		segments, err := s.store.ListSegments(ctx, videoID, &owner)
 		if err != nil {
@@ -512,7 +518,7 @@ func (s *Server) apiCreateVideoJob(w http.ResponseWriter, r *http.Request, video
 				s.writeError(w, http.StatusBadRequest, messageJobPassesInteger)
 				return
 			}
-			if passes < 0 || passes > 4 {
+			if passes < 0 || passes > ai.MaxCorrectionPasses {
 				s.writeError(w, http.StatusBadRequest, messageJobPassesRange)
 				return
 			}
@@ -539,7 +545,7 @@ func (s *Server) apiCreateVideoJob(w http.ResponseWriter, r *http.Request, video
 			}
 		}
 	}
-	job, err := s.store.CreateProcessingJob(ctx, store.JobOptions{
+	job, err := s.store.CreateJob(ctx, store.JobOptions{
 		VideoID: videoID, Language: language, AutoProcess: autoProcess, Owner: &owner,
 		Kind: kind, Params: params, Corrections: snapshot,
 	})
@@ -619,6 +625,10 @@ func (s *Server) apiProcessVideo(w http.ResponseWriter, r *http.Request, videoID
 		s.writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if err := pinBodyCorrectionPasses(params, body); err != nil {
+		s.writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	if selection != nil {
 		updated, err := s.store.UpdateLanguage(ctx, videoID, selection, &owner)
 		if err != nil {
@@ -639,7 +649,7 @@ func (s *Server) apiProcessVideo(w http.ResponseWriter, r *http.Request, videoID
 		s.storeFailure(w, err)
 		return
 	}
-	job, err := s.store.CreateProcessingJob(ctx, store.JobOptions{
+	job, err := s.store.CreateJob(ctx, store.JobOptions{
 		VideoID: videoID, Language: language, AutoProcess: true, Owner: &owner,
 		Kind: "pipeline", Params: params, Corrections: snapshot,
 	})

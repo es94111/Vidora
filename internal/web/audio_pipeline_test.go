@@ -143,7 +143,7 @@ func TestAudioUploadRunsSharedPipeline(t *testing.T) {
 				t.Fatalf("audio pipeline = %v (%v)", finished, err)
 			}
 			checkpoint, _ := finished["checkpoint"].(map[string]any)
-			for _, stage := range []string{"repair_corrections", "transcribe", "ai_correction_done", "translate", "unify_terms", "automatic_chapters", "assets"} {
+			for _, stage := range []string{"transcribe", "ai_correction_done", "translate", "unify_terms", "automatic_chapters", "assets"} {
 				if checkpoint[stage] != true {
 					t.Fatalf("stage %s did not complete: %v", stage, checkpoint)
 				}
@@ -203,22 +203,16 @@ func audioPipelineModel(t *testing.T, calls *audioModelCalls) *httptest.Server {
 		}
 		prompt := textOf(request.Messages[len(request.Messages)-1].Content)
 		var content any
-		for _, batch := range []struct{ marker, field, text string }{
-			{"待校正片段：\n", "corrections", "Test early."},
-			{"待翻譯片段：\n", "translations", "盡早測試。"},
-		} {
-			if _, raw, ok := strings.Cut(prompt, batch.marker); ok {
-				if batch.field == "translations" {
-					calls.translations.Add(1)
-				}
-				var items []map[string]any
-				_ = json.Unmarshal([]byte(raw), &items)
-				for _, item := range items {
-					item["text"] = batch.text
-				}
-				content = map[string]any{batch.field: items}
-				break
+		if _, raw, ok := strings.Cut(prompt, "待翻譯片段：\n"); ok {
+			calls.translations.Add(1)
+			var items []map[string]any
+			_ = json.Unmarshal([]byte(raw), &items)
+			for _, item := range items {
+				item["text"] = "盡早測試。"
 			}
+			content = map[string]any{"translations": items}
+		} else if strings.HasPrefix(prompt, "下面是影片的語音辨識稿") {
+			_, content = (&listener{said: map[string]string{"test early": "Test early."}}).answer(prompt)
 		}
 		if content == nil {
 			switch {

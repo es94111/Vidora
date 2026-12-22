@@ -336,7 +336,7 @@ func TestTranslationPreviewExtraReviews(t *testing.T) {
 		t.Fatalf("unexpected review count %d, status %v, %v", len(stub.prompts), finished["status"], logs)
 	}
 	for _, invalid := range []string{"", "-1", "3", "1.2", "true"} {
-		if _, err := parseReviewRounds(invalid); err == nil {
+		if _, ok := parseDigit(invalid, ai.MaxReviewRounds); ok {
 			t.Errorf("accepted %q", invalid)
 		}
 	}

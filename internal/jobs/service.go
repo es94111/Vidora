@@ -238,21 +238,29 @@ func (c *Context) UseStage(ctx context.Context, stage store.JobStage) error {
 	return nil
 }
 
+// currentStep is the step as last reported. Requests a stage runs side by side
+// may log at the same moment.
+func (c *Context) currentStep() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.Step
+}
+
 // Note appends a log line. Logging must never break a job, so failures are only
 // reported to the service logger.
 func (c *Context) Note(ctx context.Context, message string) map[string]any {
-	return c.Service.recordEvent(ctx, c.JobID, c.Step, message, logging.LevelInfo)
+	return c.Service.recordEvent(ctx, c.JobID, c.currentStep(), message, logging.LevelInfo)
 }
 
 // Warn appends an owner-visible warning without changing job progress.
 func (c *Context) Warn(ctx context.Context, message string) {
-	c.Service.recordEvent(ctx, c.JobID, c.Step, message, logging.LevelWarn)
+	c.Service.recordEvent(ctx, c.JobID, c.currentStep(), message, logging.LevelWarn)
 }
 
 // Diagnostic appends a larger admin-only event that owner-scoped job logs hide.
 func (c *Context) Diagnostic(ctx context.Context, message string) map[string]any {
 	event, err := c.Service.store().AddJobEvent(ctx, c.JobID, store.Redact(message),
-		store.JobEventLevelDiagnostic, c.Step, store.MaxJobDetailBytes)
+		store.JobEventLevelDiagnostic, c.currentStep(), store.MaxJobDetailBytes)
 	if err != nil {
 		logging.Emit(c.Logger, logging.LevelWarn, "Vidora job %s diagnostic log failed: %v", c.JobID, err)
 		return nil
@@ -269,14 +277,17 @@ func (c *Context) reportLevel(ctx context.Context, step string, progress *int, m
 	if err := c.Check(ctx); err != nil {
 		return nil, err
 	}
+	c.mu.Lock()
 	if step != "" {
 		c.Step = truncateRunes(step, 200)
 	}
 	if progress != nil {
 		c.Progress = clamp(*progress, 0, 100)
 	}
+	step, percent := c.Step, c.Progress
+	c.mu.Unlock()
 	updated, err := c.Service.store().UpdateLeasedJob(ctx, c.JobID, c.LeaseOwner, map[string]any{
-		"step": c.Step, "progress": c.Progress,
+		"step": step, "progress": percent,
 	})
 	if err != nil {
 		return nil, err
@@ -286,7 +297,7 @@ func (c *Context) reportLevel(ctx context.Context, step string, progress *int, m
 		return nil, ErrLeaseLost
 	}
 	if message != "" {
-		c.Service.recordEvent(ctx, c.JobID, c.Step, message, level)
+		c.Service.recordEvent(ctx, c.JobID, step, message, level)
 	}
 	return updated, nil
 }

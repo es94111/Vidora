@@ -44,22 +44,29 @@ func bodyReviewRounds(body map[string]any) (int, error) {
 	if !present {
 		return store.DefaultReviewRounds, nil
 	}
+	if rounds, ok := bodyDigit(raw, ai.MaxReviewRounds); ok {
+		return rounds, nil
+	}
+	return 0, errReviewRounds
+}
+
+// bodyDigit reads a whole number from 0 to most, at most 9, out of a JSON body.
+// JSON Schema accepts 1.0 and 1e0 as integers. Digits are compared exactly:
+// rounding a fractional value could enable paid work.
+func bodyDigit(raw any, most int) (int, bool) {
 	n, ok := raw.(json.Number)
 	if !ok {
-		return 0, errReviewRounds
+		return 0, false
 	}
-	// JSON Schema accepts 1.0 and 1e0. Compare decimal digits exactly:
-	// rounding a fractional value could enable a paid review.
 	mantissa, exponent, scientific := strings.Cut(strings.ToLower(n.String()), "e")
 	if strings.Trim(mantissa, "-0.") == "" {
-		return 0, nil
+		return 0, true
 	}
 	power := 0
 	if scientific {
 		var err error
-		power, err = strconv.Atoi(exponent)
-		if err != nil {
-			return 0, errReviewRounds
+		if power, err = strconv.Atoi(exponent); err != nil {
+			return 0, false
 		}
 	}
 	whole, fraction, _ := strings.Cut(mantissa, ".")
@@ -67,18 +74,17 @@ func bodyReviewRounds(body map[string]any) (int, error) {
 	significant := strings.TrimRight(digits, "0")
 	trailingZeros := len(digits) - len(significant)
 	if power != len(fraction)-trailingZeros {
-		return 0, errReviewRounds
+		return 0, false
 	}
-	return parseReviewRounds(significant)
+	return parseDigit(significant, most)
 }
 
-func parseReviewRounds(value string) (int, error) {
-	switch value {
-	case "0", "1", "2":
-		return int(value[0] - '0'), nil
-	default:
-		return 0, errReviewRounds
+// parseDigit reads one digit from 0 to most.
+func parseDigit(value string, most int) (int, bool) {
+	if len(value) != 1 || value[0] < '0' || int(value[0]-'0') > most {
+		return 0, false
 	}
+	return int(value[0] - '0'), true
 }
 
 func reviewRounds(job *jobs.Context) int {
