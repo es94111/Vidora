@@ -303,8 +303,11 @@ func TestDisplayTimelineProperties(t *testing.T) {
 			at = end + []int64{0, 0, 0, 120, 700, 2500, -1}[random.Intn(7)]
 		}
 		rows, cues := track(lines...)
-		if random.Intn(2) == 0 {
-			delete(rows[0], "word_timings")
+		// An edited row has no word times.
+		for _, row := range rows {
+			if random.Intn(5) == 0 {
+				delete(row, "word_timings")
+			}
 		}
 		keptRows, keptCues := make([]map[string]any, len(rows)), make([]map[string]any, len(cues))
 		var want strings.Builder
@@ -333,23 +336,121 @@ func TestDisplayTimelineProperties(t *testing.T) {
 				}
 			}
 		}
-		// The player shows each source line until its extended end. Without a
-		// translated page beside it, it would announce a missing translation.
-		sources, _ := PlaybackSources(rows)
-		for _, row := range sources {
-			from, to := boundsOf(row)
-			for _, page := range pages {
-				if start, end := boundsOf(page); start <= from && end > from {
-					from = end
-				}
-			}
-			if from < to {
-				t.Fatalf("round %d: no Chinese from %d to %d", round, from, to)
-			}
-		}
+		assertNoFlash(t, rows, pages)
 		assertSameEverywhere(t, rows, cues)
 		if t.Failed() {
 			t.Fatalf("round %d", round)
+		}
+	}
+}
+
+// sentence is one translation unit over several rows.
+func sentence(first int, target string, lines ...stored) (rows, cues []map[string]any) {
+	ids := []any{}
+	for i, line := range lines {
+		row, _ := spoken(first+i, line.start, line.end, line.source, "")
+		rows, ids = append(rows, row), append(ids, first+i)
+	}
+	rows[0]["translated_text"] = target
+	return rows, []map[string]any{{"id": first + 1000, "start_ms": lines[0].start, "end_ms": lines[len(lines)-1].end,
+		"text": target, "source_segment_ids": ids, "source_word_ranges": []any{}}}
+}
+
+// assertNoFlash checks that no source line outlasts its translation. The player
+// shows it until its extended end, and without a translated page beside it, it
+// would announce a missing translation.
+func assertNoFlash(t *testing.T, rows, pages []map[string]any) {
+	t.Helper()
+	sources, _ := PlaybackSources(rows, pages...)
+	for _, row := range sources {
+		from, to := boundsOf(row)
+		for _, page := range pages {
+			if start, end := boundsOf(page); start <= from && end > from {
+				from = end
+			}
+		}
+		if from < to {
+			t.Errorf("no Chinese from %d to %d", from, to)
+		}
+	}
+}
+
+// A row without word times holds the whole sentence to its stored times.
+func TestCorrectedSentenceEndsWithItsTranslation(t *testing.T) {
+	rows, cues := sentence(1, "我們發現根本沒有人看過這張圖", stored{0, 3000, "So what we found out was", ""}, stored{3000, 6000, "that nobody had read the map.", ""})
+	delete(rows[0], "word_timings")
+	next, cue := spoken(3, 7200, 9000, "And that was new.", "這倒是新鮮事")
+	rows, cues = append(rows, next), append(cues, cue)
+	assertNoFlash(t, rows, shown(rows, cues))
+}
+
+func assertShort(t *testing.T, pages []map[string]any) {
+	t.Helper()
+	for _, page := range pages {
+		if from, to := boundsOf(page); to-from > maxCueMS {
+			t.Errorf("%d ms for %q", to-from, page["text"])
+		}
+	}
+}
+
+// A mark that no line may be cut behind must not keep the whole sentence whole.
+func TestLongSentenceWithAMarkThatHoldsTogether(t *testing.T) {
+	for _, mark := range []string{"？", "？——", "……，", "！，"} {
+		rows, cues := sentence(1, "那這對每天在這裡工作的人來說到底意味著什麼"+mark+"這表示我們全都得從頭來過，而老實說，在場沒有人想再做一次",
+			stored{0, 5000, "So what does that really mean for the people who work here every single day,", ""},
+			stored{5000, 10000, "well, it means that we all have to start over from the very beginning", ""},
+			stored{10000, 15000, "and honestly nobody in this room wants to do that again.", ""})
+		if pages := shown(rows, cues); len(pages) < 3 {
+			t.Errorf("%s: %d pages", mark, len(pages))
+		} else {
+			assertShort(t, pages)
+		}
+	}
+}
+
+// Some recognisers write no marks at all. A long run of such sentences still has
+// to be cut.
+func TestLongRunWithoutMarksIsCut(t *testing.T) {
+	var rows, cues []map[string]any
+	at := int64(0)
+	for i := range 24 {
+		source := "and then we went on to look at the next part of the whole system that nobody had really understood before that day in march"
+		row, cue := sentence(3*i+1, "然後 我們 繼續 看 整個 系統 的 下一個 部分 在 三月 那天 之前 從來 沒有 人 真正 理解 過 它 是 怎麼 運作 的",
+			stored{at, at + 5000, source[:42], ""}, stored{at + 5000, at + 10000, source[43:80], ""}, stored{at + 10000, at + 14500, source[81:], ""})
+		rows, cues = append(rows, row...), append(cues, cue...)
+		at += 14500
+	}
+	assertShort(t, shown(rows, cues))
+}
+
+// Every player shows one cue at a time, so two people who talk at once share it.
+func TestTwoSpeakersShareTheScreen(t *testing.T) {
+	rows, cues := track(
+		stored{0, 6000, "I think the new release was a success for the whole team.", "我覺得這次的新版本很成功"},
+		stored{2500, 4300, "No, it was not.", "不，並沒有"},
+		stored{6200, 9000, "Then tell me what went wrong.", "那你告訴我哪裡出了問題"},
+		stored{8600, 11000, "Nobody had tested it.", "沒有人測試過"})
+	rows[1]["speaker"], rows[3]["speaker"] = "B", "B"
+	rows[0]["speaker"], rows[2]["speaker"] = "A", "A"
+	pages := shown(rows, cues)
+	if len(pages) != 3 || pages[0]["text"] != "我覺得這次的新版本很成功\n不，並沒有" || !strings.Contains(stringOf(pages[0]["source_text"]), "\nNo, it was not.") {
+		t.Fatalf("pages %+v", pages)
+	}
+	for i := 1; i < len(pages); i++ {
+		_, before := boundsOf(pages[i-1])
+		if from, _ := boundsOf(pages[i]); from < before {
+			t.Errorf("page %d starts at %d while the one before lasts until %d", i, from, before)
+		}
+	}
+	assertSameEverywhere(t, rows, cues)
+}
+
+func TestKnownWordsAreNotCut(t *testing.T) {
+	text := "我們寫的程式跑得很快"
+	inside := strings.Index(text, "式")
+	for _, at := range textBreaks(text) {
+		if at.offset == inside {
+			t.Error("程式 was cut")
 		}
 	}
 }

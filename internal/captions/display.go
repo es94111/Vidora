@@ -83,11 +83,64 @@ func displayPages(rows, cues []map[string]any, budget SplitBudget) []map[string]
 	sort.SliceStable(out, func(left, right int) bool {
 		return lessTiming(out[left]["start_ms"], out[right]["start_ms"])
 	})
+	out = sharedPages(rows, out)
 	for ordinal, page := range out {
 		page["ordinal"] = ordinal
 		if page["id"] == nil {
 			page["id"] = -ordinal - 1
 		}
+	}
+	return out
+}
+
+// sharedPages handles two people talking at once. Every player shows one cue at
+// a time, so a short overlap ends the first page and a longer one puts both
+// speakers into one page, each on a line of their own.
+func sharedPages(rows, pages []map[string]any) []map[string]any {
+	index := segmentIndex(rows)
+	source := func(page map[string]any) string {
+		if text := stringOf(page["source_text"]); text != "" {
+			return text
+		}
+		var parts []string
+		ids, _ := page["source_segment_ids"].([]any)
+		for _, id := range ids {
+			if position, ok := index[stringOf(id)]; ok {
+				parts = append(parts, strings.TrimSpace(stringOf(rows[position]["source_text"])))
+			}
+		}
+		return JoinSourceWords(parts)
+	}
+	speaker := func(page map[string]any) string {
+		ids, _ := page["source_segment_ids"].([]any)
+		if len(ids) > 0 {
+			if position, ok := index[stringOf(ids[len(ids)-1])]; ok {
+				return stringOf(rows[position]["speaker"])
+			}
+		}
+		return ""
+	}
+	out := make([]map[string]any, 0, len(pages))
+	for _, page := range pages {
+		if len(out) > 0 {
+			last := out[len(out)-1]
+			from, to := boundsOf(last)
+			start, end := boundsOf(page)
+			switch {
+			case to-start < 100 || speaker(last) == speaker(page): // imported rows may overlap themselves
+			case to-start <= 1000 && start-from >= minCueMS && end > to:
+				last["end_ms"] = start
+			default:
+				ids, _ := last["source_segment_ids"].([]any)
+				more, _ := page["source_segment_ids"].([]any)
+				last["source_text"] = joinNonEmpty(source(last), source(page))
+				last["text"] = joinNonEmpty(stringOf(last["text"]), stringOf(page["text"]))
+				last["source_segment_ids"] = append(slices.Clone(ids), more...)
+				last["end_ms"] = max(to, end)
+				continue
+			}
+		}
+		out = append(out, cloneMap(page))
 	}
 	return out
 }
@@ -99,7 +152,7 @@ func clipsOf(rows, cues []map[string]any) ([]clip, []map[string]any) {
 	base := func(position int) string { return baseID(rows[position]["id"]) }
 	// SentenceSplit leaves the id on the first piece of a cue only.
 	var groups [][]map[string]any
-	previous := ""
+	latest := map[string]int{} // the group of a row's last cue
 	for _, cue := range cues {
 		origin := ""
 		ids, _ := cue["source_segment_ids"].([]any)
@@ -111,12 +164,12 @@ func clipsOf(rows, cues []map[string]any) ([]clip, []map[string]any) {
 			}
 			origin = key
 		}
-		if cue["id"] == nil && origin != "" && origin == previous {
-			groups[len(groups)-1] = append(groups[len(groups)-1], cue)
-		} else {
-			groups = append(groups, []map[string]any{cue})
+		if group, ok := latest[origin]; ok && cue["id"] == nil && origin != "" {
+			groups[group] = append(groups[group], cue)
+			continue
 		}
-		previous = origin
+		latest[origin] = len(groups)
+		groups = append(groups, []map[string]any{cue})
 	}
 	covering := make([]int, len(rows))
 	covered := make([][]int, len(groups))
@@ -286,7 +339,7 @@ func cutPoints(clips []clip) []cutPoint {
 			}
 		}
 		points = append(points, start)
-		inside := item.cuts(maxRunCuts / len(clips))
+		inside := item.cuts(maxRunCuts)
 		for i := range inside {
 			inside[i].clip = number
 			inside[i].sourceWidth += total.sourceWidth
@@ -299,7 +352,11 @@ func cutPoints(clips []clip) []cutPoint {
 		total.sourceWidth += segmentation.DisplayWidth(item.source)
 		total.textWidth += segmentation.DisplayWidth(item.text)
 		total.sourceRunes += len([]rune(item.source)) + 1
-		total.breaksThrough += len(segmentation.InternalSentenceBreaks(item.text))
+		for _, at := range textBreaks(item.text) {
+			if at.sentence {
+				total.breaksThrough++
+			}
+		}
 		total.breaksBefore = total.breaksThrough
 	}
 	total.clip, total.at, total.stop = len(clips), clips[len(clips)-1].end, clips[len(clips)-1].end
@@ -348,6 +405,7 @@ func (item clip) cuts(limit int) []cutPoint {
 		return count
 	}
 	whole := sentences(sources) >= sentences(targets)
+	moments := make([]*moment, len(sources)) // measured when first needed
 	var points []cutPoint
 	previous, width := 0, 0
 	breaks := 0
@@ -372,7 +430,11 @@ func (item clip) cuts(limit int) []cutPoint {
 			if target.sentence && whole && !sources[i].sentence {
 				continue
 			}
-			moment := item.speech.at(item.source, sources[i].offset)
+			if moments[i] == nil {
+				at := item.speech.at(item.source, sources[i].offset)
+				moments[i] = &at
+			}
+			moment := moments[i]
 			if moment.start <= item.start || moment.start >= item.end {
 				continue
 			}
@@ -680,9 +742,17 @@ func displayTrack(rows, cues []map[string]any, budget SplitBudget) ([]map[string
 
 // PlaybackSources keeps source IDs and onsets for seeking. Always compute
 // translated pages against the unextended rows before displaying these.
-func PlaybackSources(rows []map[string]any) ([]map[string]any, bool) {
+func PlaybackSources(rows []map[string]any, pages ...map[string]any) ([]map[string]any, bool) {
 	out, changed := rows, false
 	edited := editedRows(rows)
+	translated := map[string]int64{} // until when a row has its translation
+	for _, page := range pages {
+		_, end := boundsOf(page)
+		ids, _ := page["source_segment_ids"].([]any)
+		for _, id := range ids {
+			translated[stringOf(id)] = max(translated[stringOf(id)], end)
+		}
+	}
 	for i := 0; i+1 < len(rows); i++ {
 		if edited[baseID(rows[i]["id"])] {
 			continue
@@ -690,6 +760,9 @@ func PlaybackSources(rows []map[string]any) ([]map[string]any, bool) {
 		_, end := boundsOf(rows[i])
 		next, _ := boundsOf(rows[i+1])
 		until := rowsEnd(rows[i:i+1], next)
+		if shown, ok := translated[stringOf(rows[i]["id"])]; ok {
+			until = max(end, min(until, shown))
+		}
 		if until == end {
 			continue
 		}
