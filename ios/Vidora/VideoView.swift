@@ -230,7 +230,6 @@ struct VideoView: View {
         }
     }
 
-    @ViewBuilder
     private func downloadOriginal() {
         guard downloadTask == nil else { return }
         let client = app.client
@@ -305,7 +304,7 @@ struct VideoView: View {
 
     @ViewBuilder
     private var captionStrip: some View {
-        let lines = model.captionLines
+        let lines = model.playingLines
         if let index = SubtitleLines.activeIndex(in: lines, at: model.player.currentMs) {
             VStack(spacing: 2) {
                 Text(lines[index].primary)

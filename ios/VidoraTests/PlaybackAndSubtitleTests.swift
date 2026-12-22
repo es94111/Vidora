@@ -216,6 +216,58 @@ struct SubtitleLineTests {
         #expect(original.map(\.startMs) == [0, 1000, 2500])
     }
 
+    /// A sentence of up to twenty seconds is translated as a whole. On screen the
+    /// server's timeline shows it in parts, next to the words being spoken.
+    @Test func playingCaptionsFollowTheTimelineOfTheServer() throws {
+        let video = try APIClient.decoder.decode(VideoDetail.self, from: Data("""
+        {"id":"v","title":"t","segments":[
+          {"id":1,"start_ms":0,"end_ms":4000,"source_text":"One two","translated_text":""},
+          {"id":2,"start_ms":4000,"end_ms":9000,"source_text":"three four.","translated_text":""},
+          {"id":3,"start_ms":9500,"end_ms":10500,"source_text":"Five.","translated_text":""}],
+         "translation_cues":[
+          {"id":7,"start_ms":0,"end_ms":9000,"text":"一二，三四","source_text":"One two three four.","source_segment_ids":[1,2]},
+          {"id":8,"start_ms":9500,"end_ms":10500,"text":"五","source_segment_ids":[3]}],
+         "caption_timeline":{"segments":[
+          {"id":1,"start_ms":0,"end_ms":4000,"source_text":"One two","translated_text":""},
+          {"id":2,"start_ms":4000,"end_ms":9000,"source_text":"three four.","translated_text":""},
+          {"id":3,"start_ms":9500,"end_ms":10500,"source_text":"Five.","translated_text":""}],
+          "translation_cues":[
+          {"id":7,"start_ms":0,"end_ms":3000,"text":"一二","source_text":"One two","source_segment_ids":[1]},
+          {"id":-1,"start_ms":3000,"end_ms":6000,"text":"三","source_text":"three","source_segment_ids":[2]},
+          {"id":-2,"start_ms":6000,"end_ms":9000,"text":"四","source_text":"four.","source_segment_ids":[2]},
+          {"id":8,"start_ms":9500,"end_ms":10500,"text":"五","source_segment_ids":[3]}]}}
+        """.utf8))
+        let shown = SubtitleLines.build(segments: video.shownSegments, cues: video.shownCues, mode: .bilingual)
+        #expect(CaptionTrack.cues(lines: shown) == [
+            CaptionCue(startMs: 0, endMs: 3000, text: "One two\n一二"),
+            CaptionCue(startMs: 3000, endMs: 6000, text: "three\n三"),
+            CaptionCue(startMs: 6000, endMs: 9000, text: "four.\n四"),
+            CaptionCue(startMs: 9500, endMs: 10500, text: "Five.\n五"),
+        ])
+        // The list stays on the stored sentences, which are what can be edited.
+        let list = SubtitleLines.build(segments: video.segments, cues: video.translationCues, mode: .bilingual)
+        #expect(list.map(\.target) == [.cue("7"), .segment("3")])
+    }
+
+    @Test func aServerWithoutATimelineShowsTheStoredRows() throws {
+        for timeline in ["", #","caption_timeline":null"#] {
+            let video = try APIClient.decoder.decode(VideoDetail.self, from: Data("""
+            {"id":"v","title":"t","segments":[{"id":1,"start_ms":0,"end_ms":900,"source_text":"One","translated_text":"一"}]\(timeline)}
+            """.utf8))
+            #expect(video.shownSegments == video.segments)
+            #expect(video.shownCues.isEmpty)
+        }
+    }
+
+    @Test func aRowKeepsTheTextOfAllItsCues() {
+        let parts = [
+            TranslationCue(id: "a", startMs: 0, endMs: 500, text: "一", sourceSegmentIds: ["1"]),
+            TranslationCue(id: "b", startMs: 500, endMs: 1000, text: "二", sourceSegmentIds: ["1"]),
+        ]
+        let lines = SubtitleLines.build(segments: [segments[0]], cues: parts, mode: .bilingual)
+        #expect(lines.map(\.secondary) == ["一二"])
+    }
+
     @Test func translationListsCuesWhenTheVideoHasThem() {
         let lines = SubtitleLines.build(segments: segments, cues: cues, mode: .translation)
         #expect(lines.map(\.primary) == ["一二", "三"])

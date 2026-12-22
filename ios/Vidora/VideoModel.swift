@@ -20,7 +20,9 @@ final class VideoModel {
     private(set) var pendingFrame: Data?
     private(set) var capturingFrame = false
     private(set) var isLoading = true
+    /// The subtitles to read and edit, and the ones to show while playing.
     private(set) var captionLines: [SubtitleLine] = []
+    private(set) var playingLines: [SubtitleLine] = []
     private(set) var jobActionMessage: String?
     private(set) var proofreading: ProofreadingState?
     /// The report item whose answer is being saved.
@@ -237,7 +239,9 @@ final class VideoModel {
     private func syncCaptions() {
         captionLines = SubtitleLines.build(
             segments: detail?.segments ?? [], cues: detail?.translationCues ?? [], mode: captionMode)
-        player.setCaptions(CaptionTrack.cues(lines: captionLines))
+        playingLines = SubtitleLines.build(
+            segments: detail?.shownSegments ?? [], cues: detail?.shownCues ?? [], mode: captionMode)
+        player.setCaptions(CaptionTrack.cues(lines: playingLines))
     }
 
     // MARK: Jobs

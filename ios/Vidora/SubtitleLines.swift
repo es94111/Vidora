@@ -56,35 +56,32 @@ enum SubtitleLines {
                 return SubtitleLine(target: .segment(segment.id), startMs: segment.startMs, endMs: segment.endMs, primary: text, secondary: nil)
             }
         case .bilingual:
-            var cueByFirstSegment: [String: TranslationCue] = [:]
-            var continuations: Set<String> = []
-            let texts = Dictionary(segments.map { ($0.id, $0.sourceText) }, uniquingKeysWith: { first, _ in first })
+            // A cue that brings its own source text is a line of its own and
+            // replaces the rows it covers. Any other cue belongs to its first row.
+            var lines: [SubtitleLine] = []
+            var covered: Set<String> = []
+            var cuesOfRow: [String: [TranslationCue]] = [:]
             for cue in cues {
-                guard let first = cue.sourceSegmentIds.first, cueByFirstSegment[first] == nil else { continue }
-                cueByFirstSegment[first] = cue
-                if cue.sourceText != nil {
-                    continuations.formUnion(cue.sourceSegmentIds.dropFirst())
+                if let source = cue.sourceText {
+                    lines.append(SubtitleLine(target: .cue(cue.id), startMs: cue.startMs, endMs: cue.endMs,
+                                              primary: source, secondary: repeatsSource(source, cue.text) ? nil : cue.text))
+                    covered.formUnion(cue.sourceSegmentIds)
+                } else if let row = cue.sourceSegmentIds.first {
+                    cuesOfRow[row, default: []].append(cue)
                 }
             }
-            return segments.compactMap { segment in
-                guard !continuations.contains(segment.id) else { return nil }
-                let cue = cueByFirstSegment[segment.id]
-                if let cue, let source = cue.sourceText {
-                    return SubtitleLine(target: .cue(cue.id), startMs: cue.startMs, endMs: cue.endMs,
-                                        primary: source, secondary: repeatsSource(source, cue.text) ? nil : cue.text)
-                }
-                let translation = cues.isEmpty ? segment.translatedText : cue?.text
-                let trimmed = translation?.trimmingCharacters(in: .whitespacesAndNewlines)
-                let repeated = trimmed.map { repeatsSource(sourceText(of: cue, segment, texts), $0) } ?? false
-                return SubtitleLine(target: .segment(segment.id), startMs: segment.startMs, endMs: segment.endMs,
-                                    primary: segment.sourceText, secondary: (trimmed?.isEmpty ?? true) || repeated ? nil : trimmed)
+            let texts = Dictionary(segments.map { ($0.id, $0.sourceText) }, uniquingKeysWith: { first, _ in first })
+            for segment in segments where !covered.contains(segment.id) {
+                let own = cuesOfRow[segment.id] ?? []
+                let translation = (cues.isEmpty ? segment.translatedText : own.map(\.text).joined())
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                let source = own.first.map { $0.sourceSegmentIds.compactMap { texts[$0] }.joined(separator: " ") } ?? segment.sourceText
+                lines.append(SubtitleLine(target: .segment(segment.id), startMs: segment.startMs, endMs: segment.endMs,
+                                          primary: segment.sourceText,
+                                          secondary: translation.isEmpty || repeatsSource(source, translation) ? nil : translation))
             }
+            return lines.sorted { ($0.startMs, $0.endMs) < ($1.startMs, $1.endMs) }
         }
-    }
-
-    private static func sourceText(of cue: TranslationCue?, _ segment: Segment, _ texts: [String: String]) -> String {
-        guard let cue, !cue.sourceSegmentIds.isEmpty else { return segment.sourceText }
-        return cue.sourceSegmentIds.compactMap { texts[$0] }.joined(separator: " ")
     }
 
     /// Whether the "translation" of a Chinese video is only the same sentence
