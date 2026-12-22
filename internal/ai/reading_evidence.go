@@ -55,6 +55,7 @@ type readingProof struct {
 	timed               bool
 	chapters            []int
 	numbers             map[string]bool
+	amounts             *amountReader // the same numbers by value, spelled out or not
 	byName              map[string]string
 	measurements        map[string]bool
 	months              map[string]int
@@ -67,7 +68,7 @@ type readingProof struct {
 // Keep the source, rather than chapter titles, translations or intermediate
 // model summaries, as the authority for all six fields.
 func indexReadingProof(rows []map[string]any, chapters string) readingProof {
-	p := readingProof{byName: map[string]string{}, measurements: map[string]bool{}, months: map[string]int{}, numbers: map[string]bool{}, previous: map[string]bool{}, recurring: map[string]bool{}}
+	p := readingProof{amounts: &amountReader{}, byName: map[string]string{}, measurements: map[string]bool{}, months: map[string]int{}, numbers: map[string]bool{}, previous: map[string]bool{}, recurring: map[string]bool{}}
 	type evidence struct {
 		sec, endMS int
 		source     string
@@ -84,12 +85,16 @@ func indexReadingProof(rows []map[string]any, chapters string) readingProof {
 			continue
 		}
 		p.timed = p.timed || end > start
-		spoken = append(spoken, spokenRow{text: source, sec: start / 1000})
-		translated = append(translated, spokenRow{text: strings.TrimSpace(textOf(row["translated_text"])), sec: start / 1000})
+		speaker := textOf(row["speaker"])
+		spoken = append(spoken, spokenRow{text: source, speaker: speaker, sec: start / 1000})
+		translated = append(translated, spokenRow{text: strings.TrimSpace(textOf(row["translated_text"])), speaker: speaker, sec: start / 1000})
 		month := monthIn(source)
 		once, recurring := previousMonth.MatchString(source), monthlyPattern.MatchString(source)
 		p.lastMonth = p.lastMonth || once
 		p.monthly = p.monthly || recurring
+		amounts := readAmounts(source)
+		p.amounts.found = append(p.amounts.found, amounts.found...)
+		p.amounts.excused = append(p.amounts.excused, amounts.excused...)
 		counts := normalizeReadingCounts(source)
 		for _, m := range measurementKeys(counts) {
 			p.measurements[m] = true
@@ -413,11 +418,26 @@ func (p readingProof) fieldFaults(key, body string) []readingFault {
 			}))
 		}
 	}
-	for _, n := range slices.Sorted(maps.Keys(nums)) {
-		if !p.numbers[n] {
-			add("重要數字或單位沒有原文依據", n+"，"+claimWith(text, func(claim string) bool {
-				return quantities(normalizeReadingCounts(claim))[n] > 0
-			}))
+	explained := func(a amount) bool {
+		for n := range p.numbers {
+			if slices.Contains(a.values, figureValue(n)) {
+				return true
+			}
+		}
+		return p.amounts.explains(a, func(a, b amount) bool { return tolerated(b, a) })
+	}
+	for _, claim := range claimBoundary.Split(text, -1) {
+		// Numbers above ten count by their value: "fifteen percent" is 15%.
+		amounts := slices.DeleteFunc(readAmounts(claim).found, func(a amount) bool {
+			return a.weight != firmAmount || !a.percent && smallWhole(a.values[0])
+		})
+		unsupported := slices.ContainsFunc(amounts, func(a amount) bool { return !explained(a) })
+		for n := range p.readingFigures(claim, normalizeReadingCounts(claim)) {
+			known := slices.ContainsFunc(amounts, func(a amount) bool { return slices.Contains(a.values, figureValue(n)) && explained(a) })
+			unsupported = unsupported || !p.numbers[n] && !known
+		}
+		if unsupported {
+			add("重要數字或單位沒有原文依據", strings.TrimSpace(claim))
 		}
 	}
 	if len(p.months) > 0 || p.monthly && p.lastMonth {
@@ -447,6 +467,19 @@ func (p readingProof) fieldFaults(key, body string) []readingFault {
 	return faults
 }
 
+// figureValue is the value of a quantity key such as "15%" or "2500000".
+func figureValue(key string) float64 {
+	digits, percent := strings.CutSuffix(key, "%")
+	v, err := strconv.ParseFloat(digits, 64)
+	if err != nil {
+		return -1
+	}
+	if percent {
+		v /= 100
+	}
+	return v
+}
+
 const numberHyphens = "-‐‑"
 
 // Normalize simple counts with a unit or classifier. Recognize English
@@ -467,8 +500,9 @@ var (
 	departureCue       = regexp.MustCompile(`(?i)^[ \t]+(?:people|persons|children|men|women|adults|students|employees|workers|members|visitors|attendees|guests|passengers|participants|customers|residents|volunteers|players|patients|users)[ \t]+left(?:[ \t]*(?:[.!?;。！？；]|$|[,，][ \t]*(?:and|but|so|yet|then|leaving)\b)|[ \t]+(?:because|when|early|late|immediately|quietly|suddenly|together|the|a|an)\b)`)
 	countEndpoint      = regexp.MustCompile(`(?i)\b(?:reached|hit|totalled|totaled|(?:rose|fell|grew|climbed|dropped|increased|decreased|went|returned|jumped|shrank|doubled|expanded|slipped|surged|amounted)[ \t]+to|(?:peaked|stood|settled|stopped|remained)[ \t]+at)[ \t]+(?:(?:about|roughly|approximately|almost|over|nearly|exactly)[ \t]+)?(?:a|one|two|three|four|five|six|seven|eight|nine|[0-9]+)[ \t]+$`)
 	largerNumberPrefix = regexp.MustCompile(`(?i)\b(?:point|(?:hundred|thousand|million|billion)(?:[\s\p{Zs}]+and)?)[\s\p{Zs}]+$`)
+	twiceWord          = regexp.MustCompile(`(?i)\btwice\b`)
 	oneBeforeWord      = regexp.MustCompile(`(?i)\b(one)\b[ \t]+[a-z]+\b`)
-	countWord          = regexp.MustCompile(`(?i)\b(zero|one|two|three|four|five|six|seven|eight|nine)\b[ \t]+(?:[a-z]{2,}s|people|children|men|women|feet|percent|hour|minute|second|millisecond|kilogram|litre|liter|kilometre|kilometer|metre|meter|kg|km|ms)\b`)
+	countWord          = regexp.MustCompile(`(?i)\b(zero|one|two|three|four|five|six|seven|eight|nine)\b[ \t]+(?:(?:other|more|different|separate|new|main|key|major|big|small|simple|important|basic)[ \t]+)?(?:[a-z]{2,}s|people|children|men|women|feet|percent|hour|minute|second|millisecond|kilogram|litre|liter|kilometre|kilometer|metre|meter|kg|km|ms)\b`)
 	countHan           = regexp.MustCompile(`([零〇一二兩三四五六七八九])[ \t]*(?:分鐘|小時|毫秒|公斤|公升|公里|公尺|[本個項位人次件台名瓶家套部張隻支種組天秒年歲筆箱份批堂場條頁顆架座杯步倍例款])`)
 	countDigit         = map[string]string{
 		"zero": "0", "one": "1", "two": "2", "three": "3", "four": "4", "five": "5", "six": "6", "seven": "7", "eight": "8", "nine": "9",
@@ -485,6 +519,7 @@ func likelyDeparture(beforeScale, afterNumber string) bool {
 }
 
 func normalizeReadingCounts(text string) string {
+	text = twiceWord.ReplaceAllString(text, "2 times")
 	for _, pattern := range []*regexp.Regexp{countWord, oneBeforeWord, countHan} {
 		var out strings.Builder
 		last := 0
@@ -542,23 +577,50 @@ func normalizeReadingCounts(text string) string {
 	return text
 }
 
+// 一種 and "one thing" are articles, not counts.
+var article = regexp.MustCompile(`(?i)\bone\b|一([個本項位人次件台名瓶家套部張隻支種組筆箱份批堂場條頁顆架座杯步例款])`)
+
 func (p readingProof) readingFigures(text, counts string) map[string]int {
 	numbers := quantities(counts)
-	// 一個 often translates an indefinite article. Keep explicit digits and
-	// measured values strict even if the source never said the word "one".
-	if numbers["1"] > 0 && !p.numbers["1"] && strings.Contains(text, "一個") {
-		numbers = quantities(normalizeReadingCounts(strings.ReplaceAll(text, "一個", "個")))
+	if numbers["1"] > 0 && quantities(normalizeReadingCounts(article.ReplaceAllString(text, "$1")))["1"] == 0 {
+		delete(numbers, "1")
 	}
 	return numbers
 }
 
-func (p readingProof) summaryFigures(body string) map[string]bool {
-	values := map[string]bool{}
+// summaryNumbers are the numbers of a full summary outside its quotes: counts up
+// to ten as they are written, everything else by value.
+type summaryNumbers struct {
+	small map[string]bool
+	all   *amountReader
+}
+
+func (p readingProof) summaryNumbers(body string) summaryNumbers {
 	text := readingProse(cutQuotes(body, true))
+	numbers := summaryNumbers{map[string]bool{}, readAmounts(text)}
 	for n := range p.readingFigures(text, normalizeReadingCounts(text)) {
-		values[n] = true
+		if !strings.HasSuffix(n, "%") && smallWhole(figureValue(n)) {
+			numbers.small[n] = true
+		}
 	}
-	return values
+	return numbers
+}
+
+// missingFrom lists the numbers that another version of the summary lacks.
+func (s summaryNumbers) missingFrom(other summaryNumbers) (small, large []string) {
+	for n := range s.small {
+		if !other.small[n] {
+			small = append(small, n)
+		}
+	}
+	slices.Sort(small)
+	for _, a := range s.all.found {
+		if a.weight != firmAmount || !a.percent && smallWhole(a.values[0]) || other.all.explains(a, func(a, b amount) bool { return tolerated(a, b) || tolerated(b, a) }) {
+			continue
+		}
+		large = append(large, strconv.FormatFloat(a.values[0], 'f', -1, 64))
+	}
+	return small, large
 }
 
 // Field failures take priority over the pair check so an invalid field
@@ -574,17 +636,20 @@ func (p readingProof) faults(assets map[string]string) []readingFault {
 	if invalidFull {
 		return faults
 	}
-	original, zh := p.summaryFigures(assets["summary_full_original"]), p.summaryFigures(assets["summary_full_zh"])
-	if maps.Equal(original, zh) {
+	original, zh := p.summaryNumbers(assets["summary_full_original"]), p.summaryNumbers(assets["summary_full_zh"])
+	smallHere, largeHere := original.missingFrom(zh)
+	smallThere, largeThere := zh.missingFrom(original)
+	// "Both" and 兩者 say the same. A small count missing on one side is a
+	// paraphrase, one missing on either side is a changed number.
+	if len(largeHere)+len(largeThere) == 0 && (len(smallHere) == 0 || len(smallThere) == 0) {
 		return faults
 	}
-	onlyIn := func(own, other map[string]bool) string {
-		maps.DeleteFunc(own, func(n string, _ bool) bool { return other[n] })
-		return "另一種語言缺少的數字為 " + strings.Join(slices.Sorted(maps.Keys(own)), "、")
+	detail := func(small, large []string) string {
+		return "另一種語言缺少的數字為 " + strings.Join(append(small, large...), "、")
 	}
 	return append(faults,
-		readingFault{"summary_full_original", "雙語重要數字不一致", onlyIn(maps.Clone(original), zh)},
-		readingFault{"summary_full_zh", "雙語重要數字不一致", onlyIn(maps.Clone(zh), original)})
+		readingFault{"summary_full_original", "雙語重要數字不一致", detail(smallHere, largeHere)},
+		readingFault{"summary_full_zh", "雙語重要數字不一致", detail(smallThere, largeThere)})
 }
 
 // faultReasons names each failed field once with its own fixed reasons.

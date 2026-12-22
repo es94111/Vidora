@@ -375,7 +375,19 @@ func TestReadingNumeralForms(t *testing.T) {
 		{"We waited 23 minutes.", "twenty-three minutes", "等了 23 分鐘", true},
 		{"We help each other.", "We help one another.", "我們互相幫忙", true},
 		{"We counted twenty one books.", "1 book", "1 本書", false},
-		{"We sold books.", "sold one book", "賣出一本書", false},
+		{"We sold books.", "sold one book", "賣出一本書", true}, // an article in both languages
+		{"We sold books.", "sold 1 book", "賣出 1 本書", false},
+		{"The team built a tool.", "They built a tool", "團隊做了一種工具", true},
+		{"The team built a tool, and one of them wrote the tests.", "They built a tool", "團隊做了一種工具", true},
+		{"There are two other baselines.", "Two other baselines", "另外兩個基準", true},
+		{"We cut our costs by fifteen percent.", "Costs fell by 15%", "成本降低了 15%", true},
+		{"We cut our costs by fifteen percent.", "Costs fell by 50%", "成本降低了 50%", false},
+		{"Three hundred engineers worked on it.", "300 engineers", "三百名工程師", true},
+		{"Three hundred engineers worked on it.", "Three thousand engineers", "三千名工程師", false},
+		{"About two and a half million people use it.", "2.5 million people", "250 萬人", true},
+		{"The model has 70B parameters.", "70B parameters", "700 億個參數", true},
+		{"We ship twice a day.", "Twice a day", "每天兩次", true},
+		{"We ship twice a day.", "5 times a day", "每天五次", false},
 		{"We sold one book.", "sold 1 book", "賣出一本書", true},
 		{"等了三分鐘。", "3 minutes", "等了 3 分鐘", true},
 		{"We waited three minutes.", "3 seconds", "等了 3 秒", false},
@@ -398,10 +410,10 @@ func TestReadingNumeralForms(t *testing.T) {
 
 func TestReadingRepairOutcome(t *testing.T) {
 	rows := repairSegments()
-	rows[0]["source_text"] = "We sold 3 books."
+	rows[0]["source_text"] = "We sold 35 books."
 	first := repairReplyOf(t, repairFields(nil))
 	bad := repairReplyOf(t, repairFields(map[string]any{"summary_zh": "", "summary_full_original": ""}))
-	mismatched := repairReplyOf(t, map[string]any{"summary_full_original": repairValidOriginal + " with 3 books"})
+	mismatched := repairReplyOf(t, map[string]any{"summary_full_original": repairValidOriginal + " with 35 books"})
 	for _, tc := range []struct {
 		reply  repairReply
 		reason string

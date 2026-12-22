@@ -169,3 +169,35 @@ func TestEveryPrintedQuoteIsInTheTranscript(t *testing.T) {
 		t.Fatalf("only %d quotations were printed", kept)
 	}
 }
+
+// A quote that begins behind a negation is printed with it. Taken out of its
+// clause it would say the reverse.
+func TestQuoteKeepsTheNegationBeforeIt(t *testing.T) {
+	spoken := spokenRows("I don't think this is ready for production.", "Nobody here believes that the genie writes safe code.", "Well, it works.", "我不認為這個版本可以上線。", "沒有人相信 AI 寫的程式是安全的。",
+		"然後我們就把整個資料庫搬過去，然後就沒有人發現。")
+	for quote, want := range map[string]string{
+		"this is ready for production": "I don't think this is ready for production",
+		"the genie writes safe code":   "Nobody here believes that the genie writes safe code",
+		"it works":                     "it works",
+		"這個版本可以上線":                     "我不認為這個版本可以上線",
+		"AI 寫的程式是安全的":                  "沒有人相信 AI 寫的程式是安全的",
+		"我們就把整個資料庫搬過去，就沒有人發現": "我們就把整個資料庫搬過去，然後就沒有人發現",
+	} {
+		span, ok := spoken.find(quote, -1)
+		if got := strings.TrimRight(spoken.text[span.from:span.to], "。."); !ok || got != want {
+			t.Errorf("%q is printed as %q", quote, got)
+		}
+	}
+}
+
+func TestQuoteHasOneSpeaker(t *testing.T) {
+	spoken := newSpokenText([]spokenRow{
+		{text: "Do you trust the code it writes?", speaker: "A"}, {text: "No, I never do.", speaker: "B"}, {text: "Then tell me what you read", speaker: "B"}, {text: "before you merge anything.", speaker: "B"},
+	})
+	if span, ok := spoken.find("Do you trust the code it writes? No, I never do.", -1); ok {
+		t.Errorf("two people became one: %q", spoken.text[span.from:span.to])
+	}
+	if _, ok := spoken.find("Then tell me what you read before you merge anything", -1); !ok {
+		t.Error("a sentence over two rows of one speaker was refused")
+	}
+}

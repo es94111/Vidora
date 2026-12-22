@@ -32,7 +32,7 @@ func wordSet(words string) map[string]bool {
 
 var (
 	spokenFillers = wordSet("um uh umm uhh uhm er erm ah hmm hm mm mmm mhm 嗯 呃 啊 欸 誒 唔 喔 哦")
-	negations     = wordSet("no not never none nothing neither nor without cannot cant dont doesnt didnt isnt arent wasnt werent wont " +
+	negations     = wordSet("no not never none nothing nobody hardly neither nor without cannot cant dont doesnt didnt isnt arent wasnt werent wont " +
 		"wouldnt couldnt shouldnt mustnt neednt hasnt havent hadnt aint 不 沒 没 無 无 非 未 別 别 勿")
 	limits = wordSet("only except unless until if must may might should could less more least most before after " +
 		"all every always some sometimes any few " +
@@ -60,7 +60,7 @@ func asciiDigits(text string) bool {
 func quoteTokens(text string) []quoteToken {
 	const none, letters, digits = 0, 1, 2
 	var out []quoteToken
-	open, paused := none, false
+	open, paused, skip := none, false, 0
 	add := func(key string, from, to, kind int) {
 		if open == kind && kind != none {
 			last := &out[len(out)-1]
@@ -77,6 +77,13 @@ func quoteTokens(text string) []quoteToken {
 			r -= '！' - '!' // full width to half width
 		}
 		rest := text[min(end, len(text)):]
+		if i < skip {
+			continue
+		}
+		if strings.HasPrefix(text[i:], "然後") || strings.HasPrefix(text[i:], "然后") {
+			open, skip = none, i+len("然後") // the most common filler of spoken Chinese
+			continue
+		}
 		switch {
 		case r == utf8.RuneError:
 			open = none
@@ -128,8 +135,8 @@ func tidySpeech(tokens []quoteToken) []quoteToken {
 }
 
 type spokenRow struct {
-	text      string
-	sec, from int // from is the offset in spokenText.text
+	text, speaker string
+	sec, from     int // from is the offset in spokenText.text
 }
 
 // spokenText is one side of the transcript, prepared once for many quotes.
@@ -236,7 +243,29 @@ func (s *spokenText) find(quote string, near int) (spokenSpan, bool) {
 	if before[best] > quoteEdit*allowed {
 		return spokenSpan{}, false
 	}
-	from, last := s.tokens[begun[best]].from, s.tokens[best]
+	first := begun[best]
+	rowStart := s.rows[s.row(s.tokens[first].from)].from
+	clause := first
+	for clause > 0 && !s.tokens[clause].paused {
+		before := s.tokens[clause-1]
+		if before.from < rowStart {
+			if !negations[before.key] {
+				break
+			}
+			rowStart = s.rows[s.row(before.from)].from
+		}
+		clause--
+	}
+	// "This is ready" out of "I don't think this is ready" says the reverse.
+	if slices.ContainsFunc(s.tokens[clause:first], func(t quoteToken) bool { return negations[t.key] }) {
+		first = clause
+	}
+	from, last := s.tokens[first].from, s.tokens[best]
+	// Two people never say one quote.
+	rows := s.rows[s.row(from) : s.row(last.from)+1]
+	if slices.ContainsFunc(rows, func(row spokenRow) bool { return row.text != "" && row.speaker != rows[0].speaker }) {
+		return spokenSpan{}, false
+	}
 	if last.to <= from {
 		return spokenSpan{from, last.repeated}, true
 	}
