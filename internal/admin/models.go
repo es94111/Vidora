@@ -287,7 +287,7 @@ func maiModelCatalogue() []map[string]any {
 		methods []string
 	}{
 		{ai.MAIBatchTranscriptionModel, []string{"transcribe"}},
-		{"MAI-Transcribe-1.5", []string{"transcribe"}},
+		{ai.MAINewerTranscriptionModel, []string{"transcribe"}},
 		{ai.MAITranscriptionModel, []string{"realtime"}},
 	}
 	models := make([]map[string]any, 0, len(entries))

@@ -77,8 +77,10 @@ const (
 	MAIBatchAPIVersion = "2025-10-15"
 	MAIBatchTimeout    = 300
 
-	// MAIEarlierTranscriptionModel is served by the same Fast Transcription API.
-	MAIEarlierTranscriptionModel = "MAI-Transcribe-1.5"
+	// MAINewerTranscriptionModel is the other model the Fast Transcription API
+	// serves. Microsoft withdrew MAI-Transcribe-1.5, which also refused the word
+	// timestamps and diarization every request asks for.
+	MAINewerTranscriptionModel = "MAI-Transcribe-2.5"
 )
 
 // Timeouts and retry policy.
@@ -318,7 +320,7 @@ func IsMAIStreamingModel(model string) bool {
 }
 
 // IsMAIBatchModel reports whether a model name is one of the Fast
-// Transcription models (MAI-Transcribe-2, MAI-Transcribe-1.5), which answer
+// Transcription models (MAI-Transcribe-2, MAI-Transcribe-2.5), which answer
 // one-shot with real word-level timestamps and diarization.
 func IsMAIBatchModel(model string) bool {
 	return IsMAIModel(model) && !IsMAIStreamingModel(model)
@@ -510,10 +512,10 @@ func SecondTranscriptionModel(provider Provider) string {
 		}
 		return GeminiTranscriptionModel
 	case IsMAI(provider.BaseURL) && IsMAIBatchModel(model):
-		if model == strings.ToLower(MAIBatchTranscriptionModel) {
-			return MAIEarlierTranscriptionModel
+		if model == strings.ToLower(MAINewerTranscriptionModel) {
+			return MAIBatchTranscriptionModel
 		}
-		return MAIBatchTranscriptionModel
+		return MAINewerTranscriptionModel
 	case IsOpenAI(provider.BaseURL) && model != OpenAITextTranscriptionModel:
 		return OpenAITextTranscriptionModel
 	}

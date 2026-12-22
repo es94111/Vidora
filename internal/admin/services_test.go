@@ -739,7 +739,7 @@ func TestListModelsMAIFamilyBuiltIn(t *testing.T) {
 	if len(models) != 3 || result["total"] != 3 || result["other_total"] != 0 {
 		t.Fatalf("counts = %v", result)
 	}
-	wanted := []string{"MAI-Transcribe-2", "MAI-Transcribe-1.5", "MAI-Transcribe-2-Streaming"}
+	wanted := []string{"MAI-Transcribe-2", "MAI-Transcribe-2.5", "MAI-Transcribe-2-Streaming"}
 	for index, model := range models {
 		if model["id"] != wanted[index] || model["label"] != wanted[index] {
 			t.Fatalf("model %d = %v", index, model)

@@ -26,8 +26,9 @@ func TestSecondTranscriptionModel(t *testing.T) {
 		{"Gemini's speech model", gemini, GeminiTranscriptionModel, GeminiChatModel},
 		{"Gemini's general model", gemini, GeminiChatModel, GeminiTranscriptionModel},
 		{"a Gemini model named by path", gemini, "models/" + GeminiTranscriptionModel, GeminiChatModel},
-		{"Azure's current model", azure, MAIBatchTranscriptionModel, MAIEarlierTranscriptionModel},
-		{"Azure's earlier model", azure, MAIEarlierTranscriptionModel, MAIBatchTranscriptionModel},
+		{"Azure's default model", azure, MAIBatchTranscriptionModel, MAINewerTranscriptionModel},
+		{"Azure's newer model", azure, MAINewerTranscriptionModel, MAIBatchTranscriptionModel},
+		{"an Azure model that is no longer offered", azure, "MAI-Transcribe-1.5", MAINewerTranscriptionModel},
 	} {
 		if got := SecondTranscriptionModel(Provider{BaseURL: tc.base, Model: tc.model}); got != tc.want {
 			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
