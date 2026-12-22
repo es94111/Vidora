@@ -15,7 +15,7 @@ struct VideoView: View {
 
         var label: String {
             switch self {
-            case .subtitles: "字幕"
+            case .subtitles: "逐字稿"
             case .ask: "AI 問答"
             case .chapters: "小節"
             }
@@ -34,8 +34,13 @@ struct VideoView: View {
     @State private var showPrimer = false
     @State private var confirmRetranslate = false
     @State private var moving: MoveRequest?
+    @State private var showReview = false
+    @State private var showReport = false
+    @State private var showCorrection = false
+    @State private var wantsReview: Bool
 
     init(route: VideoRoute) {
+        _wantsReview = State(initialValue: route.review)
         _model = State(initialValue: VideoModel(route: route))
     }
 
@@ -55,22 +60,13 @@ struct VideoView: View {
             if model.audioBackground != nil {
                 AudioTransportControls(player: model.player, onBackgrounds: { showBackgrounds = true })
             }
-            captionStrip
+            // The transcript already marks the sentence being spoken.
+            if panel != .subtitles { captionStrip }
             if model.audioBackground != nil, model.detail?.segments.isEmpty == true, !(model.job?.isActive ?? false) {
                 Button("開始處理") { showTranscribe = true }
                     .buttonStyle(.bordered)
                     .disabled(processingDisabled)
             }
-            Button {
-                showReading = true
-            } label: {
-                Label("閱讀摘要與逐字稿", systemImage: "book")
-                    .frame(maxWidth: .infinity, minHeight: 32)
-            }
-            .buttonStyle(.bordered)
-            .disabled(model.detail == nil)
-            .padding(.horizontal)
-            .accessibilityIdentifier("video-reading")
             if let pending = model.jobActionMessage {
                 ProgressView(pending).font(.callout).padding(.horizontal)
             }
@@ -87,7 +83,8 @@ struct VideoView: View {
             Group {
                 switch panel {
                 case .subtitles:
-                    SubtitlesView(model: model, mode: $model.captionMode)
+                    SubtitlesView(model: model, mode: $model.captionMode,
+                                  onReview: { showReview = true }, onReport: { showReport = true })
                 case .ask:
                     AskView(model: model)
                 case .chapters:
@@ -99,6 +96,11 @@ struct VideoView: View {
         .navigationTitle(model.title.isEmpty ? "影片" : model.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button("閱讀摘要與逐字稿", systemImage: "book") { showReading = true }
+                    .disabled(model.detail == nil)
+                    .accessibilityIdentifier("video-reading")
+            }
             ToolbarItem(placement: .primaryAction) {
                 Menu {
                     if model.audioBackground != nil {
@@ -113,6 +115,15 @@ struct VideoView: View {
                         Label(processingTitle, systemImage: "waveform")
                     }
                     .disabled(processingDisabled)
+                    if app.config.canChooseCorrection {
+                        Button {
+                            showCorrection = true
+                        } label: {
+                            Label("AI 校正逐字稿", systemImage: "text.badge.checkmark")
+                        }
+                        .disabled(model.jobActionMessage != nil || (model.detail?.segments.isEmpty ?? true)
+                                  || (model.job?.isActive ?? false))
+                    }
                     Button {
                         confirmRetranslate = true
                     } label: {
@@ -147,10 +158,29 @@ struct VideoView: View {
         .animation(.default, value: model.notice)
         .pushPrimer(isPresented: $showPrimer) { showTranscribe = true }
         .sheet(isPresented: $showTranscribe) {
-            TranscribeSheet(title: processingTitle, replacingSubtitles: model.detail?.segments.isEmpty == false) { language in
-                Task { await model.transcribe(language: language, app: app) }
+            TranscribeSheet(title: processingTitle, replacingSubtitles: model.detail?.segments.isEmpty == false) { language, passes in
+                Task { await model.transcribe(language: language, passes: passes, app: app) }
+            }
+            .presentationDetents([.medium, .large])
+        }
+        .sheet(isPresented: $showCorrection) {
+            CorrectionSheet { passes in
+                Task { await model.correct(passes: passes, app: app) }
             }
             .presentationDetents([.medium])
+        }
+        .sheet(isPresented: $showReview) {
+            ReviewView(model: model)
+                // The video stays in sight above the questions.
+                .presentationDetents([.fraction(0.6), .large])
+                .presentationBackgroundInteraction(.enabled(upThrough: .fraction(0.6)))
+                .presentationBackground(Color(.systemGroupedBackground))
+        }
+        .sheet(isPresented: $showReport) {
+            ProofreadingReportView(model: model) {
+                showReport = false
+                showReview = true
+            }
         }
         .sheet(isPresented: $showBackgrounds) {
             if let background = model.audioBackground {
@@ -179,7 +209,11 @@ struct VideoView: View {
                 Task { await model.load(app: app) }
             }
         }
-        .task { await model.load(app: app) }
+        .task {
+            await model.load(app: app)
+            if wantsReview, model.proofreading?.waiting.isEmpty == false { showReview = true }
+            wantsReview = false
+        }
         .onDisappear {
             downloadTask?.cancel()
             model.stop()
@@ -363,9 +397,11 @@ struct NoticeToast: View {
 struct TranscribeSheet: View {
     let title: String
     let replacingSubtitles: Bool
-    let start: (LanguageSelection) -> Void
+    let start: (LanguageSelection, Int?) -> Void
+    @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     @State private var languageID: String?
+    @State private var quality: CorrectionQuality?
 
     var body: some View {
         NavigationStack {
@@ -377,6 +413,10 @@ struct TranscribeSheet: View {
                         Text("重新處理會以新的逐字稿取代目前字幕（舊版本可在網頁版的版本紀錄還原），人工修改過的小節會保留。")
                     }
                 }
+                if app.config.canChooseCorrection {
+                    CorrectionQualitySection(quality: Binding(
+                        get: { quality ?? app.config.defaultCorrection }, set: { quality = $0 }))
+                }
             }
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
@@ -384,7 +424,8 @@ struct TranscribeSheet: View {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("開始") {
-                        start(languageID.languageSelection)
+                        // Not picking anything keeps the server's own setting.
+                        start(languageID.languageSelection, quality?.rawValue)
                         dismiss()
                     }
                 }

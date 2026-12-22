@@ -22,6 +22,9 @@ final class VideoModel {
     private(set) var isLoading = true
     private(set) var captionLines: [SubtitleLine] = []
     private(set) var jobActionMessage: String?
+    private(set) var proofreading: ProofreadingState?
+    /// The report item whose answer is being saved.
+    private(set) var decidingItemID: String?
     private(set) var preparingCopy = false
     /// How far the server has prepared the copy, 0–99, when it reports it.
     private(set) var copyProgress: Int?
@@ -50,6 +53,7 @@ final class VideoModel {
     @ObservationIgnored private var visitGeneration = 0
     @ObservationIgnored private var loadGeneration = 0
     @ObservationIgnored private var chapterGeneration = 0
+    @ObservationIgnored private var proofreadingGeneration = 0
     @ObservationIgnored private var jobGeneration = 0
     @ObservationIgnored private var jobReadGeneration = 0
 
@@ -78,6 +82,7 @@ final class VideoModel {
 
         async let latest: Void = loadLatestJob(app: app)
         async let chapterUpdate: Void = loadChapters(app: app)
+        async let report: Void = loadProofreading(app: app)
         await app.playbackProgress.waitFor(videoID: videoID, client: client)
         guard load == loadGeneration, isCurrent(visit, client: client, app: app) else { return }
         do {
@@ -90,7 +95,7 @@ final class VideoModel {
             self.error = app.message(for: error)
         }
         isLoading = false
-        _ = await (latest, chapterUpdate)
+        _ = await (latest, chapterUpdate, report)
     }
 
     private func isCurrent(_ visit: Int, client: APIClient, app: AppModel) -> Bool {
@@ -306,7 +311,8 @@ final class VideoModel {
         let request = jobGeneration
         async let reload: Void = reloadDetail(app: app)
         async let chapterUpdate: Void = loadChapters(app: app)
-        _ = await (reload, chapterUpdate)
+        async let report: Void = loadProofreading(app: app)
+        _ = await (reload, chapterUpdate, report)
         guard isCurrent(visit, client: client, app: app), request == jobGeneration else { return }
         switch finished.status {
         case "completed":
@@ -328,12 +334,18 @@ final class VideoModel {
         }
     }
 
-    func transcribe(language: LanguageSelection, app: AppModel) async {
+    func transcribe(language: LanguageSelection, passes: Int?, app: AppModel) async {
         let audio = audioBackground != nil
         await startJob(app: app, pending: audio ? "正在送出音檔處理…" : "正在送出轉錄…",
                        success: audio ? "音檔已排入背景處理，進度可在「工作」查看。" : "已排入背景轉錄，進度可在「工作」查看。") { client in
-            if audio { return try await client.startProcessing(videoID: videoID, language: language) }
-            return try await client.startTranscription(videoID: videoID, language: language)
+            if audio { return try await client.startProcessing(videoID: videoID, language: language, passes: passes) }
+            return try await client.startTranscription(videoID: videoID, language: language, passes: passes)
+        }
+    }
+
+    func correct(passes: Int, app: AppModel) async {
+        await startJob(app: app, pending: "正在送出校正…", success: "已開始校正，完成後逐字稿會自動更新。") { client in
+            try await client.startCorrection(videoID: videoID, passes: passes)
         }
     }
 
@@ -414,13 +426,59 @@ final class VideoModel {
         await reloadDetail(app: app)
     }
 
+    // MARK: Proofreading
+
+    /// Older servers have no report; the screen then simply offers none.
+    func loadProofreading(app: AppModel) async {
+        proofreadingGeneration += 1
+        let request = proofreadingGeneration
+        let visit = visitGeneration
+        let client = app.client
+        let current = try? await client.proofreading(videoID: videoID)
+        guard request == proofreadingGeneration, isCurrent(visit, client: client, app: app) else { return }
+        proofreading = current
+    }
+
+    /// Saves one answer. Returns what to tell the person, or throws the
+    /// message to show; subtitles changed elsewhere are loaded again first.
+    func decide(_ item: ProofreadingItem, _ choice: ProofreadingDecision, app: AppModel) async throws -> String? {
+        guard decidingItemID == nil else { return nil }
+        let visit = visitGeneration
+        let client = app.client
+        var decision = choice
+        decision.baseRevision = proofreading?.revision
+        decidingItemID = item.id
+        defer { decidingItemID = nil }
+        do {
+            let result = try await client.decideProofreading(videoID: videoID, itemID: item.id, decision: decision)
+            guard isCurrent(visit, client: client, app: app) else { return nil }
+            proofreadingGeneration += 1
+            proofreading = result.state
+            if result.changed > 0 { await reloadDetail(app: app) }
+            switch decision.action {
+            case .keep: return "已確認，維持原文"
+            case .reopen: return "已復原"
+            case .revert: return "已改回原文"
+            case .accept, .edit: return result.changed > 1 ? "已修改，共 \(result.changed) 句" : "已修改"
+            }
+        } catch let error as APIError where error.kind == .conflict {
+            guard isCurrent(visit, client: client, app: app) else { return nil }
+            async let reload: Void = reloadDetail(app: app)
+            async let report: Void = loadProofreading(app: app)
+            _ = await (reload, report)
+            throw error
+        }
+    }
+
     // MARK: Subtitle edits
 
     func saveSegment(_ segment: Segment, sourceText: String, translatedText: String?, startMs: Int, endMs: Int, app: AppModel) async throws {
         try await app.client.updateSegment(
             videoID: videoID, segmentID: segment.id, sourceText: sourceText,
             translatedText: hasCues ? nil : translatedText, startMs: startMs, endMs: endMs)
-        await reloadDetail(app: app)
+        async let reload: Void = reloadDetail(app: app)
+        async let report: Void = loadProofreading(app: app)
+        _ = await (reload, report)
     }
 
     func saveCue(_ cue: TranslationCue, text: String, startMs: Int, endMs: Int, app: AppModel) async throws {

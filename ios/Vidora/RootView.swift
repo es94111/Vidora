@@ -4,6 +4,8 @@ import SwiftUI
 struct VideoRoute: Hashable {
     let id: String
     let title: String
+    /// Opened from "等你確認": start with the first question.
+    var review = false
 }
 
 struct RootView: View {

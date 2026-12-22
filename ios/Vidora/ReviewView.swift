@@ -1,0 +1,428 @@
+import SwiftUI
+
+/// The state of the transcript above the list: answer what is open, or see
+/// what the AI changed.
+struct ProofreadingBanner: View {
+    let state: ProofreadingState
+    let onReview: () -> Void
+    let onReport: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Label(state.open > 0 ? "還有 \(state.open) 處等你確認" : "AI 校正完成",
+                  systemImage: state.open > 0 ? "questionmark.circle" : "checkmark.circle")
+                .foregroundStyle(state.open > 0 ? .orange : .secondary)
+            Spacer(minLength: 0)
+            Button("報告", action: onReport)
+                .buttonStyle(.borderless)
+            if state.open > 0 {
+                Button("開始確認", action: onReview)
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+            }
+        }
+        .font(.callout)
+        .padding(.horizontal)
+        .padding(.vertical, 6)
+    }
+}
+
+/// Asks about the places the AI could not settle, one at a time.
+struct ReviewView: View {
+    let model: VideoModel
+
+    @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    @State private var index = 0
+    @State private var answered = 0
+    @State private var editing = false
+    @State private var draft = ""
+    @State private var everywhere = true
+    @State private var remember = false
+    @State private var notice: String?
+    @State private var error: String?
+    /// The last "維持原文", which can be taken back.
+    @State private var undoable: ProofreadingItem?
+    @FocusState private var typing: Bool
+
+    private var waiting: [ProofreadingItem] { model.proofreading?.waiting ?? [] }
+    private var item: ProofreadingItem? { index < waiting.count ? waiting[index] : nil }
+    private var saving: Bool { model.decidingItemID != nil }
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if let item { card(item) } else { finished }
+            }
+            .safeAreaInset(edge: .bottom) { footer }
+            .navigationTitle(item == nil ? "確認校正" : "第 \(answered + index + 1) 處，共 \(answered + waiting.count) 處")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("關閉") { dismiss() } }
+                if item != nil && !editing {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button("略過") { move(1) }.disabled(saving)
+                    }
+                }
+            }
+        }
+        .interactiveDismissDisabled(saving || (editing && draft != base(item)))
+        .onChange(of: item?.id, initial: true) { _, _ in reset() }
+        .sensoryFeedback(.success, trigger: answered) { old, new in new > old }
+    }
+
+    private func card(_ item: ProofreadingItem) -> some View {
+        Form {
+            Section {
+                Text(item.question).font(.headline)
+                ForEach(places(item)) { segment in
+                    Button {
+                        model.player.playClip(startMs: segment.startMs, endMs: segment.endMs)
+                    } label: {
+                        HStack(alignment: .firstTextBaseline, spacing: 10) {
+                            Image(systemName: "speaker.wave.2").foregroundStyle(.tint)
+                            Text(ReviewText.marked(segment.sourceText, quote: item.quote))
+                                .foregroundStyle(.primary)
+                        }
+                    }
+                    .accessibilityLabel("聽這句：\(segment.sourceText)")
+                }
+                if item.segmentIds.count > 3 && item.isName {
+                    Text("這個名字共出現 \(item.segmentIds.count) 處").font(.footnote).foregroundStyle(.secondary)
+                }
+            } footer: {
+                if !item.reason.isEmpty { Text(item.reason) }
+            }
+            if !item.suggestion.isEmpty && !editing {
+                Section("建議") { Text(ReviewText.difference(item.parts)) }
+            }
+            if !item.heard.isEmpty { Section("重聽結果") { Text(item.heard) } }
+            if editing {
+                Section(item.isName ? "正確的寫法" : "正確的句子") {
+                    TextField(item.isName ? "正確的寫法" : "正確的句子", text: $draft, axis: item.isName ? .horizontal : .vertical)
+                        .focused($typing)
+                }
+            }
+            if editing || !item.suggestion.isEmpty {
+                Section {
+                    if !item.isName && (editing || item.elsewhere > 0) {
+                        Toggle("這支影片同樣的寫法一起改", isOn: $everywhere)
+                    }
+                    Toggle("之後的影片也用這個寫法", isOn: $remember)
+                }
+            }
+            Section { actions(item) }
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets())
+            if let error {
+                Section { Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red) }
+            }
+        }
+        .disabled(saving)
+    }
+
+    @ViewBuilder
+    private func actions(_ item: ProofreadingItem) -> some View {
+        VStack(spacing: 10) {
+            if editing {
+                wide(item.isName ? "全片改成這個寫法" : "儲存", prominent: true) { submit(item) }
+                    .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                wide("取消") { reset() }
+            } else {
+                wide(item.suggestion.isEmpty ? (item.isName ? "寫對了" : "這樣沒錯") : "採用建議", prominent: true) {
+                    if item.suggestion.isEmpty {
+                        decide(item, ProofreadingDecision(action: .keep))
+                    } else {
+                        decide(item, ProofreadingDecision(
+                            action: .accept, everywhere: item.elsewhere > 0 && everywhere, remember: remember))
+                    }
+                }
+                if !item.suggestion.isEmpty {
+                    wide("維持原文") { decide(item, ProofreadingDecision(action: .keep)) }
+                }
+                wide(item.isName ? "改寫法" : "自己改") {
+                    editing = true
+                    everywhere = false
+                    draft = item.suggestion.isEmpty ? base(item) : item.suggestion
+                    typing = true
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func wide(_ title: String, prominent: Bool = false, action: @escaping () -> Void) -> some View {
+        let label = Text(title).frame(maxWidth: .infinity, minHeight: 32)
+        if prominent {
+            Button(action: action) { label }.buttonStyle(.borderedProminent)
+        } else {
+            Button(action: action) { label }.buttonStyle(.bordered)
+        }
+    }
+
+    private var finished: some View {
+        ContentUnavailableView {
+            Label(waiting.isEmpty ? "都確認完了" : "還有 \(waiting.count) 處沒有確認",
+                  systemImage: waiting.isEmpty ? "checkmark.circle" : "questionmark.circle")
+        } description: {
+            Text(waiting.isEmpty ? "逐字稿已經是你確認過的版本。" : "略過的地方會留著，之後再回來看也可以。")
+        } actions: {
+            if !waiting.isEmpty { Button("從頭再看一次") { index = 0 } }
+            Button("回到逐字稿") { dismiss() }.buttonStyle(.borderedProminent)
+        }
+    }
+
+    @ViewBuilder
+    private var footer: some View {
+        if notice != nil || undoable != nil {
+            HStack {
+                Text(notice ?? "").foregroundStyle(.secondary)
+                Spacer()
+                if let undoable {
+                    Button("復原", systemImage: "arrow.uturn.backward") { undo(undoable) }.disabled(saving)
+                }
+            }
+            .font(.callout)
+            .padding(.horizontal)
+            .padding(.vertical, 10)
+            .background(.bar)
+        }
+    }
+
+    private func places(_ item: ProofreadingItem) -> [Segment] {
+        let ids = Set(item.segmentIds.prefix(3))
+        return model.detail?.segments.filter { ids.contains($0.id) } ?? []
+    }
+
+    private func base(_ item: ProofreadingItem?) -> String {
+        guard let item else { return "" }
+        return item.isName ? item.quote : item.text
+    }
+
+    private func reset() {
+        editing = false
+        typing = false
+        error = nil
+        everywhere = true
+        remember = item?.isName ?? false
+        draft = base(item)
+    }
+
+    private func move(_ offset: Int) {
+        notice = nil
+        index = min(waiting.count, max(0, index + offset))
+    }
+
+    private func submit(_ item: ProofreadingItem) {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text == base(item) {
+            decide(item, ProofreadingDecision(action: .keep))
+        } else {
+            decide(item, ProofreadingDecision(
+                action: .edit, text: text, everywhere: item.isName ? nil : everywhere, remember: remember))
+        }
+    }
+
+    private func decide(_ item: ProofreadingItem, _ decision: ProofreadingDecision) {
+        error = nil
+        Task {
+            do {
+                guard let done = try await model.decide(item, decision, app: app) else { return }
+                notice = done
+                answered += 1
+                undoable = decision.action == .keep ? item : nil
+            } catch {
+                self.error = app.message(for: error)
+            }
+        }
+    }
+
+    private func undo(_ item: ProofreadingItem) {
+        error = nil
+        Task {
+            do {
+                guard let done = try await model.decide(item, ProofreadingDecision(action: .reopen), app: app) else { return }
+                notice = done
+                undoable = nil
+                answered = max(0, answered - 1)
+                if let back = waiting.firstIndex(where: { $0.id == item.id }) { index = back }
+            } catch {
+                self.error = app.message(for: error)
+            }
+        }
+    }
+}
+
+enum ReviewText {
+    /// The sentence with the word in question underlined wherever it occurs.
+    static func marked(_ text: String, quote: String) -> AttributedString {
+        var result = AttributedString(text)
+        guard !quote.isEmpty else { return result }
+        var from = result.startIndex
+        while from < result.endIndex, let range = result[from...].range(of: quote) {
+            result[range].underlineStyle = .single
+            result[range].foregroundColor = .orange
+            from = range.upperBound
+        }
+        return result
+    }
+
+    /// Old wording struck through, new wording emphasised.
+    static func difference(_ parts: [ProofreadingItem.Part]) -> AttributedString {
+        parts.reduce(into: AttributedString()) { line, part in
+            guard part.changed else {
+                line += AttributedString(part.text)
+                return
+            }
+            var was = AttributedString(part.was)
+            was.strikethroughStyle = .single
+            was.foregroundColor = .secondary
+            var now = AttributedString(part.text)
+            now.foregroundColor = .accentColor
+            now.inlinePresentationIntent = .stronglyEmphasized
+            line += was + now
+        }
+    }
+}
+
+/// What every round improved and each sentence that was changed.
+struct ProofreadingReportView: View {
+    let model: VideoModel
+    let onReview: () -> Void
+
+    @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    @State private var error: String?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let state = model.proofreading, let report = state.report {
+                    Section {
+                        Text(state.headline).font(.headline)
+                        if !report.ending.isEmpty { Text(report.ending).foregroundStyle(.secondary) }
+                        if let names = state.namesNote { Text(names).foregroundStyle(.secondary) }
+                        if state.open > 0 { Button("開始確認", action: onReview) }
+                        if let error {
+                            Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
+                        }
+                    }
+                    if !report.rounds.isEmpty {
+                        Section {
+                            round("校正前", sound: report.startSound, detail: nil)
+                            ForEach(report.rounds) { entry in
+                                round("第 \(entry.round) 輪", sound: entry.sound,
+                                      detail: "修正 \(entry.fixed)・存疑 \(entry.doubts)")
+                            }
+                        } header: {
+                            Text("沒有問題的句子")
+                        } footer: {
+                            Text("用校正結束時的結果回頭計算：到最後都不必再改、也沒有存疑的句子佔全片多少。")
+                        }
+                    }
+                    Section("改過的句子（\(state.changes.count)）") {
+                        ForEach(state.changes) { change($0) }
+                        if state.changes.isEmpty { Text("這次校正沒有改動任何字。").foregroundStyle(.secondary) }
+                    }
+                } else {
+                    ContentUnavailableView("還沒有校正報告", systemImage: "text.badge.checkmark")
+                }
+            }
+            .navigationTitle("校正報告")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
+        }
+    }
+
+    private func round(_ label: String, sound: Double, detail: String?) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(label)
+                Spacer()
+                if let detail { Text(detail).font(.caption).foregroundStyle(.secondary) }
+                Text(ProofreadingReport.percent(sound)).monospacedDigit()
+            }
+            ProgressView(value: min(100, max(0, sound)), total: 100).accessibilityHidden(true)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func change(_ item: ProofreadingItem) -> some View {
+        let reverted = item.status == "reverted"
+        return VStack(alignment: .leading, spacing: 6) {
+            Text(item.status == "edited" ? AttributedString(item.text) : ReviewText.difference(item.parts))
+            HStack {
+                Button {
+                    model.player.playClip(startMs: item.startMs, endMs: item.endMs)
+                } label: {
+                    Label(TimeFormat.clock(item.startMs), systemImage: "speaker.wave.2")
+                }
+                .accessibilityLabel("聽 \(TimeFormat.clock(item.startMs)) 這句")
+                Spacer()
+                if item.status == "edited" {
+                    Text("你後來又改過這一句").foregroundStyle(.secondary)
+                } else {
+                    Button(reverted ? "重新採用" : "改回原文") { toggle(item, to: reverted ? .accept : .revert) }
+                        .disabled(model.decidingItemID != nil)
+                }
+            }
+            .font(.footnote)
+            .buttonStyle(.borderless)
+        }
+        .opacity(reverted ? 0.6 : 1)
+    }
+
+    private func toggle(_ item: ProofreadingItem, to action: ProofreadingDecision.Action) {
+        error = nil
+        Task {
+            do {
+                _ = try await model.decide(item, ProofreadingDecision(action: action), app: app)
+            } catch {
+                self.error = app.message(for: error)
+            }
+        }
+    }
+}
+
+struct CorrectionQualitySection: View {
+    @Binding var quality: CorrectionQuality
+    var allowsOff = true
+
+    var body: some View {
+        Section {
+            Picker("AI 校正", selection: $quality) {
+                ForEach(CorrectionQuality.allCases.filter { allowsOff || $0 != .off }) { Text($0.label).tag($0) }
+            }
+        } footer: {
+            Text(quality.hint)
+        }
+    }
+}
+
+struct CorrectionSheet: View {
+    let start: (Int) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var quality = CorrectionQuality.best
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Text("AI 會逐輪找出可能聽錯的字，重聽存疑的片段後再修改。改過的地方都看得到原文，也能逐一改回。")
+                }
+                CorrectionQualitySection(quality: $quality, allowsOff: false)
+            }
+            .navigationTitle("AI 校正逐字稿")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("開始") {
+                        start(quality.rawValue)
+                        dismiss()
+                    }
+                }
+            }
+        }
+    }
+}

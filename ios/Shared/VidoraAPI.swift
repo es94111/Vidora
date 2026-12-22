@@ -47,8 +47,16 @@ private struct PreviewRequest: Encodable, Sendable {
     let previewId: String
 }
 
-private struct TranscribeRequest: Encodable, Sendable {
+struct TranscribeRequest: Encodable, Sendable {
     let languageSelection: LanguageSelection
+    /// Left out for servers that do not offer the choice.
+    let correctionPasses: Int?
+}
+
+/// A proofreading job names its limit `passes`; jobs that also transcribe
+/// call it `correction_passes`.
+struct CorrectionRequest: Encodable, Sendable {
+    let passes: Int
 }
 
 private struct SegmentUpdate: Encodable, Sendable {
@@ -262,15 +270,22 @@ extension APIClient {
         let _: EmptyResponse = try await send("POST", "/api/jobs/\(jobID)/\(action.rawValue)", body: EmptyBody())
     }
 
-    func startTranscription(videoID: String, language: LanguageSelection) async throws -> Job? {
+    func startTranscription(videoID: String, language: LanguageSelection, passes: Int?) async throws -> Job? {
         let response: JobResponse = try await send("POST", "/api/videos/\(videoID)/jobs",
-            query: [URLQueryItem(name: "kind", value: "transcribe")], body: TranscribeRequest(languageSelection: language))
+            query: [URLQueryItem(name: "kind", value: "transcribe")],
+            body: TranscribeRequest(languageSelection: language, correctionPasses: passes))
         return response.job
     }
 
-    func startProcessing(videoID: String, language: LanguageSelection) async throws -> Job? {
+    func startProcessing(videoID: String, language: LanguageSelection, passes: Int?) async throws -> Job? {
         let response: JobResponse = try await send("POST", "/api/videos/\(videoID)/process",
-            body: TranscribeRequest(languageSelection: language))
+            body: TranscribeRequest(languageSelection: language, correctionPasses: passes))
+        return response.job
+    }
+
+    func startCorrection(videoID: String, passes: Int) async throws -> Job? {
+        let response: JobResponse = try await send("POST", "/api/videos/\(videoID)/jobs",
+            query: [URLQueryItem(name: "kind", value: "ai_correct")], body: CorrectionRequest(passes: passes))
         return response.job
     }
 
@@ -287,6 +302,17 @@ extension APIClient {
 
     func applyTranslationPreview(videoID: String, previewID: String) async throws {
         let _: EmptyResponse = try await send("POST", "/api/videos/\(videoID)/translation-previews/\(previewID)/apply", body: EmptyBody())
+    }
+
+    // MARK: Proofreading
+
+    func proofreading(videoID: String) async throws -> ProofreadingState {
+        try await get("/api/videos/\(videoID)/proofreading")
+    }
+
+    func decideProofreading(videoID: String, itemID: String,
+                            decision: ProofreadingDecision) async throws -> ProofreadingDecisionResult {
+        try await send("POST", "/api/videos/\(videoID)/proofreading/\(itemID)", body: decision)
     }
 
     // MARK: Subtitles

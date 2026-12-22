@@ -85,6 +85,44 @@ struct LibraryView: View {
 
     @ViewBuilder
     private var folderSections: some View {
+        if !library.resumable.isEmpty {
+            // A header, because list rows clip their content to the card shape.
+            Section {
+            } header: {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("繼續觀看")
+                    ScrollView(.horizontal) {
+                        LazyHStack(alignment: .top, spacing: 14) {
+                            ForEach(library.resumable) { video in
+                                NavigationLink(value: LibraryRoute.video(VideoRoute(id: video.id, title: video.displayTitle))) {
+                                    ResumeCard(video: video)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                    .scrollIndicators(.hidden)
+                    .scrollClipDisabled()
+                    .foregroundStyle(Color.primary)
+                }
+            }
+        }
+        if !library.waiting.isEmpty {
+            Section {
+                ForEach(library.waiting.prefix(4)) { video in
+                    NavigationLink(value: LibraryRoute.video(
+                        VideoRoute(id: video.id, title: video.displayTitle, review: true))) {
+                        LabeledContent(video.displayTitle) {
+                            Text("\(video.proofreadingOpen) 處").foregroundStyle(.orange)
+                        }
+                    }
+                }
+            } header: {
+                Text("等你確認")
+            } footer: {
+                Text("AI 拿不準的人名和用字，聽一下就能決定。")
+            }
+        }
         Section {
             NavigationLink(value: LibraryRoute.videos(.all)) {
                 FolderRow(name: VideoScope.all.title, systemImage: "play.rectangle.on.rectangle",
@@ -491,31 +529,17 @@ struct VideoRow: View {
     var showsFolder = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(video.displayTitle)
-                .font(.body.weight(.medium))
-                .lineLimit(2)
-            HStack(spacing: 8) {
-                if showsFolder, let name = video.folderName, !name.isEmpty {
-                    Label(name, systemImage: "folder")
-                        .lineLimit(1)
-                }
-                if let duration = video.durationMs, duration > 0 {
-                    Label(TimeFormat.clock(duration), systemImage: "clock")
-                }
-                if let count = video.segmentCount, count > 0 {
-                    Label("\(count) 段字幕", systemImage: "captions.bubble")
-                } else if !video.hasMedia {
-                    Label("尚未下載", systemImage: "arrow.down.circle")
-                }
-                if let job {
-                    Text("\(job.kindLabel)・\(job.statusLabel)")
-                        .foregroundStyle(.tint)
-                }
+        HStack(alignment: .top, spacing: 12) {
+            VideoPoster(video: video)
+                .frame(width: 112)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(video.displayTitle)
+                    .font(.body.weight(.medium))
+                    .lineLimit(2)
+                VideoStatusText(video: video, job: job, showsFolder: showsFolder)
+                    .font(.caption)
+                    .lineLimit(2)
             }
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .labelStyle(.titleAndIcon)
         }
         .padding(.vertical, 2)
     }

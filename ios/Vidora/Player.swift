@@ -66,6 +66,8 @@ final class PlayerController {
     @ObservationIgnored private var captions: [CaptionCue]?
     @ObservationIgnored private var sentCaptions: [CaptionCue]?
     @ObservationIgnored private var handler: MessageProxy?
+    /// Where a single sentence being listened to ends.
+    @ObservationIgnored private var clipEndMs: Int?
 
     @ObservationIgnored lazy var webView: WKWebView = {
         let configuration = WKWebViewConfiguration()
@@ -128,7 +130,14 @@ final class PlayerController {
         webView.evaluateJavaScript("window.vidoraPlayer.load(\(json), \(start))")
     }
 
+    /// Plays one sentence with a little room around it, then stops.
+    func playClip(startMs: Int, endMs: Int) {
+        seek(to: startMs - 400)
+        clipEndMs = endMs + 400
+    }
+
     func seek(to milliseconds: Int, play: Bool = true) {
+        clipEndMs = nil
         currentMs = max(0, milliseconds)
         guard pageReady else { return }
         webView.evaluateJavaScript("window.vidoraPlayer.seek(\(currentMs), \(play))")
@@ -194,6 +203,11 @@ final class PlayerController {
         case "time":
             if let ms = (message["ms"] as? NSNumber)?.intValue {
                 currentMs = ms
+                // A position reported before the jump took effect is not the end.
+                if let end = clipEndMs, ms >= end, ms < end + 2_000 {
+                    clipEndMs = nil
+                    pause()
+                }
                 let changed = message["progress"] as? Bool == true
                 let checkpoint = message["checkpoint"] as? Bool == true
                 if changed || checkpoint { onProgress?(changed ? ms : nil, checkpoint) }

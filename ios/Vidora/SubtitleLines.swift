@@ -58,6 +58,7 @@ enum SubtitleLines {
         case .bilingual:
             var cueByFirstSegment: [String: TranslationCue] = [:]
             var continuations: Set<String> = []
+            let texts = Dictionary(segments.map { ($0.id, $0.sourceText) }, uniquingKeysWith: { first, _ in first })
             for cue in cues {
                 guard let first = cue.sourceSegmentIds.first, cueByFirstSegment[first] == nil else { continue }
                 cueByFirstSegment[first] = cue
@@ -70,14 +71,55 @@ enum SubtitleLines {
                 let cue = cueByFirstSegment[segment.id]
                 if let cue, let source = cue.sourceText {
                     return SubtitleLine(target: .cue(cue.id), startMs: cue.startMs, endMs: cue.endMs,
-                                        primary: source, secondary: cue.text)
+                                        primary: source, secondary: repeatsSource(source, cue.text) ? nil : cue.text)
                 }
                 let translation = cues.isEmpty ? segment.translatedText : cue?.text
                 let trimmed = translation?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let repeated = trimmed.map { repeatsSource(sourceText(of: cue, segment, texts), $0) } ?? false
                 return SubtitleLine(target: .segment(segment.id), startMs: segment.startMs, endMs: segment.endMs,
-                                    primary: segment.sourceText, secondary: (trimmed?.isEmpty ?? true) ? nil : trimmed)
+                                    primary: segment.sourceText, secondary: (trimmed?.isEmpty ?? true) || repeated ? nil : trimmed)
             }
         }
+    }
+
+    private static func sourceText(of cue: TranslationCue?, _ segment: Segment, _ texts: [String: String]) -> String {
+        guard let cue, !cue.sourceSegmentIds.isEmpty else { return segment.sourceText }
+        return cue.sourceSegmentIds.compactMap { texts[$0] }.joined(separator: " ")
+    }
+
+    /// Whether the "translation" of a Chinese video is only the same sentence
+    /// tidied up. The website's core/captionText.ts follows the same rule.
+    static func repeatsSource(_ source: String, _ translation: String) -> Bool {
+        let sides = [units(source), units(translation)].sorted { $0.count < $1.count }
+        let (shorter, longer) = (sides[0], sides[1])
+        if shorter.isEmpty { return false }
+        if shorter == longer { return true }
+        guard shorter.contains(where: { $0.unicodeScalars.allSatisfy(\.properties.isIdeographic) }) else { return false }
+        var left = longer.reduce(into: [String: Int]()) { $0[$1, default: 0] += 1 }
+        let shared = shorter.count { unit in
+            guard let count = left[unit], count > 0 else { return false }
+            left[unit] = count - 1
+            return true
+        }
+        return Double(shared) > Double(shorter.count) * 0.75
+    }
+
+    /// Han characters and kana one by one, everything else word by word.
+    private static func units(_ text: String) -> [String] {
+        var units: [String] = []
+        var word = ""
+        for character in text.precomposedStringWithCompatibilityMapping.lowercased() {
+            let scalar = character.unicodeScalars.first!
+            let single = scalar.properties.isIdeographic || (0x3041...0x30FF).contains(scalar.value)
+            if !single, character.isLetter || character.isNumber {
+                word.append(character)
+                continue
+            }
+            if !word.isEmpty { units.append(word) }
+            word = ""
+            if single { units.append(String(character)) }
+        }
+        return word.isEmpty ? units : units + [word]
     }
 
     /// The line playing at `milliseconds`: the last one that has started and

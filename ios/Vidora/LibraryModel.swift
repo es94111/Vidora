@@ -43,6 +43,9 @@ final class LibraryModel {
     @ObservationIgnored private var jobsGeneration = 0
     @ObservationIgnored private var movingIDs: Set<String> = []
     private(set) var foldersLoaded = false
+    private(set) var recentVideos: [VideoSummary] = []
+    /// Poster frames already fetched, so scrolling back shows them at once.
+    @ObservationIgnored let posters = NSCache<NSString, UIImage>()
     private(set) var activeJobs: [String: Job] = [:]
     private(set) var revision = 0
     var error: String?
@@ -58,6 +61,9 @@ final class LibraryModel {
 
     var activeFolders: [Folder] { folders.activeFolders }
     var archivedFolders: [Folder] { folders.archivedFolders }
+
+    var resumable: [VideoSummary] { LibraryOverview.resumable(recentVideos) }
+    var waiting: [VideoSummary] { recentVideos.filter { $0.proofreadingOpen > 0 } }
 
     func folder(_ id: String?) -> Folder? {
         guard let id else { return nil }
@@ -83,6 +89,10 @@ final class LibraryModel {
             savedFolders = fetched
             foldersLoaded = true
             error = nil
+            // The overview is a convenience: without it the folders still work.
+            guard let page = try? await client.videos(search: "", folderID: nil, offset: 0, limit: 200),
+                  request == folderGeneration, client === app.client, !Task.isCancelled else { return }
+            recentVideos = page.videos
         } catch {
             guard request == folderGeneration, client === app.client, !Task.isCancelled else { return }
             if let message = app.message(for: error) { self.error = message }
