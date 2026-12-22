@@ -75,7 +75,9 @@ func briefEvidence(rows []map[string]any, glossary []GlossaryTerm) ([]briefWord,
 			words[key] = word
 		}
 		word.uses++
-		word.source = spelling
+		if inner || word.inner == 0 { // a name keeps the capital it has inside a sentence
+			word.source = spelling
+		}
 		if inner {
 			word.inner++
 		}
@@ -113,7 +115,9 @@ func briefEvidence(rows []map[string]any, glossary []GlossaryTerm) ([]briefWord,
 	for key, word := range words {
 		first, last := rows[word.rows[0]], rows[word.rows[len(word.rows)-1]]
 		name := word.inner*2 > word.uses
-		if decided[key] || word.uses < 3 && !(name && word.uses == 2) || len(word.rows) < 2 ||
+		// In any language, a word that every few rows have holds sentences together.
+		common := !name && len(word.rows) > max(20, len(rows)/6)
+		if decided[key] || common || word.uses < 3 && !(name && word.uses == 2) || len(word.rows) < 2 ||
 			!name && intOf(last["start_ms"])-intOf(first["start_ms"]) < briefSpread {
 			continue
 		}
@@ -171,11 +175,14 @@ const briefPrompt = "下面是一部影片逐字稿中反覆出現的候選詞�
 // without a request when the talk has no recurring Latin words or is Chinese,
 // whose translation keeps the words of the speaker.
 func DecideWording(complete CompleteFunc, rows []map[string]any, glossary []GlossaryTerm) ([]GlossaryTerm, error) {
-	texts := make([]string, len(rows))
+	texts, chinese := make([]string, len(rows)), 0
 	for i, row := range rows {
 		texts[i] = textOf(row["source_text"])
+		if textlayout.LooksChinese(texts[i]) {
+			chinese++
+		}
 	}
-	if textlayout.LooksChinese(strings.Join(texts, " ")) {
+	if 2*chinese > len(rows) { // a Chinese name in an English talk is no Chinese talk
 		return nil, nil
 	}
 	words, examples := briefEvidence(rows, glossary)
@@ -268,29 +275,66 @@ func WithWording(glossary, wording []GlossaryTerm) []GlossaryTerm {
 // glossary of the video itself is always given whole.
 func termsFor(terms []GlossaryTerm, texts []string) []GlossaryTerm {
 	return slices.DeleteFunc(slices.Clone(terms), func(term GlossaryTerm) bool {
-		return term.Kind != "" && !slices.ContainsFunc(texts, func(text string) bool { return mentions(text, term.Source) })
+		return term.Kind != "" && !slices.ContainsFunc(texts, func(text string) bool { return term.saidIn(text, terms) })
 	})
 }
 
-// spoken reports a decided word that must appear as decided. An ordinary term is
-// only offered: the table of contents is no 資料表.
-func (term GlossaryTerm) spoken(source string) bool {
-	return term.Kind != "" && term.Kind != "術語" && mentions(source, term.Source)
+var sentenceStart = regexp.MustCompile(`(^|[.!?…]["'”’)]*\s+)["'“‘(]*\p{Lu}[\p{L}\p{N}'-]*`)
+
+// saidIn reports whether a text has the word of a decided term. The cursor on the
+// screen is not the editor Cursor, and a word inside a longer term of the owner
+// belongs to that term.
+func (term GlossaryTerm) saidIn(text string, terms []GlossaryTerm) bool {
+	text, word := plainText(text), plainText(term.Source)
+	if term.Kind != "名稱" || word == strings.ToLower(word) {
+		text, word = strings.ToLower(text), strings.ToLower(word)
+	} else if first, size := utf8.DecodeRuneInString(word); word[size:] == strings.ToLower(word[size:]) && unicode.IsUpper(first) {
+		text = sentenceStart.ReplaceAllString(text, "$1 ") // there every word has a capital
+	}
+	for _, own := range terms {
+		if longer := plainText(own.Source); own.Kind == "" && len(longer) > len(word) && containsDomainCue(termKey(longer), strings.ToLower(word)) {
+			text = regexp.MustCompile(`(?i)`+regexp.QuoteMeta(longer)).ReplaceAllString(text, " ")
+		}
+	}
+	return containsAnyCue(text, []string{word})
+}
+
+// spoken reports a decided word that must appear as decided, by the owner of the
+// video or by its brief. An ordinary term of the brief is only offered: the table
+// of contents is no 資料表.
+func (term GlossaryTerm) spoken(source string, terms []GlossaryTerm) bool {
+	owned := term.Kind == "" && hanCount(term.Target) > 0
+	return (owned || term.Kind != "" && term.Kind != "術語") && term.saidIn(source, terms)
 }
 
 // missesWording reports an image or a name that is spoken but not translated as
 // decided.
 func missesWording(source, text string, terms []GlossaryTerm) bool {
 	return slices.ContainsFunc(terms, func(term GlossaryTerm) bool {
-		return term.spoken(source) && !containsFold(text, term.Target)
+		return term.spoken(source, terms) && !containsFold(text, term.Target)
 	})
 }
 
 // losesWording reports that a new text gives up a rendering the old one had.
 func losesWording(source, prior, next string, terms []GlossaryTerm) bool {
 	return slices.ContainsFunc(terms, func(term GlossaryTerm) bool {
-		return term.spoken(source) && containsFold(prior, term.Target) && !containsFold(next, term.Target)
+		return term.Target != "" && term.saidIn(source, terms) && containsFold(prior, term.Target) && !containsFold(next, term.Target)
 	})
+}
+
+// WordingInUse reports whether half of the translated rows that say a word have
+// its fixed rendering. Without a translated row there is nothing against it.
+func WordingInUse(term GlossaryTerm, rows []map[string]any) bool {
+	said, used := 0, 0
+	for _, row := range rows {
+		if text := textOf(row["translated_text"]); text != "" && term.saidIn(textOf(row["source_text"]), nil) {
+			said++
+			if containsFold(text, term.Target) {
+				used++
+			}
+		}
+	}
+	return 2*used >= said
 }
 
 func containsFold(text, part string) bool {

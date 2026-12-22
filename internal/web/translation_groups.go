@@ -59,23 +59,20 @@ func translationLanguageCode(value string) string {
 	return base
 }
 
-func englishTranslationSource(language, text string) bool {
-	if text == "" || (language != "" && language != "en") {
-		return false
-	}
-	if language == "en" {
-		return true
-	}
-	latin := false
+// spacedSource reports a text of words with spaces between them, in any
+// language, or of numbers only. It can be joined to a sentence and cut again at
+// every word.
+func spacedSource(text string) bool {
+	spaced, other := 0, 0
 	for _, r := range text {
-		if unicode.IsLetter(r) {
-			if !unicode.Is(unicode.Latin, r) {
-				return false
-			}
-			latin = true
+		switch {
+		case unicode.In(r, unicode.Latin, unicode.Cyrillic, unicode.Greek):
+			spaced++
+		case unicode.IsLetter(r):
+			other++
 		}
 	}
-	return latin
+	return text != "" && (other == 0 || spaced > 2*other) // a Chinese name may stand in it
 }
 
 // Chinese STT often timestamps individual characters. Ask for a complete
@@ -117,7 +114,7 @@ func subtitleTranslationUnits(segments []map[string]any, language string, missin
 	wanted := func(row map[string]any) bool { return missing == nil || missing[numberOf(row["id"])] }
 	whole := func(row map[string]any) bool {
 		source := strings.TrimSpace(textValue(row["source_text"]))
-		return chineseTranslationSource(language, source) || englishTranslationSource(language, source)
+		return chineseTranslationSource(language, source) || spacedSource(source)
 	}
 	pause := sentencePause(segments)
 	units := make([]translationUnit, 0, len(segments))
@@ -126,8 +123,8 @@ func subtitleTranslationUnits(segments []map[string]any, language string, missin
 		if !whole(segment) {
 			input := segment
 			if strings.TrimSpace(textValue(segment["source_text"])) != "" && !hasTimedWords(segment["word_timings"]) {
-				// Other languages keep the recognizer's boundaries. The marker
-				// allows the reviewer to check each whole cue in its own language.
+				// Japanese and other scripts without spaces keep the recognizer's
+				// boundaries. The marker lets the reviewer check each whole cue.
 				input = maps.Clone(segment)
 				input[ai.TranslationContextKey] = map[string]string{}
 			}

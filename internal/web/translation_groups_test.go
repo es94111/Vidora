@@ -83,12 +83,20 @@ func TestSubtitleTranslationGroupsRespectSourceAndMissingBoundaries(t *testing.T
 		if before := units[0].input[ai.TranslationContextKey].(map[string]string)["before"]; before != "I have" {
 			t.Fatalf("before = %q", before)
 		}
-		other := subtitleTranslationUnits(rows, "fr", nil)
+		// Without spaces between its words a joined text cannot be cut again.
+		rows = []map[string]any{englishSource(1, 0, 500, "結局のところ誰も"), englishSource(2, 500, 1200, "その仕組みを"), englishSource(3, 1200, 1800, "説明できなかった。")}
+		other := subtitleTranslationUnits(rows, "ja", nil)
 		if len(other) != len(rows) || other[0].input[ai.TranslationContextKey] == nil || rows[0][ai.TranslationContextKey] != nil {
-			t.Fatal("non-English review must keep source boundaries and leave the editor untouched")
+			t.Fatal("a Japanese review must keep source boundaries and leave the editor untouched")
 		}
-		rows[0]["word_timings"] = []any{map[string]any{"text": "I"}}
-		if timed := subtitleTranslationUnits(rows, "fr", nil); timed[0].input[ai.TranslationContextKey] != nil {
+		for language, lines := range map[string][]string{"fr": {"Nous avons décidé", "de tout", "recommencer."}, "ru": {"Мы решили", "начать всё", "сначала."}, "": {"I met", "王小明 yesterday", "at noon."}, "en": {"The answer", "is", "42."}} {
+			sentence := []map[string]any{englishSource(1, 0, 500, lines[0]), englishSource(2, 500, 1200, lines[1]), englishSource(3, 1200, 1800, lines[2])}
+			if units := subtitleTranslationUnits(sentence, language, nil); len(units) != 1 || units[0].input["source_text"] != strings.Join(lines, " ") {
+				t.Errorf("%q: %+v", language, units)
+			}
+		}
+		rows[0]["word_timings"] = []any{map[string]any{"text": "結局"}}
+		if timed := subtitleTranslationUnits(rows, "ja", nil); timed[0].input[ai.TranslationContextKey] != nil {
 			t.Fatal("timed fragments must retain their word mapping")
 		}
 	})

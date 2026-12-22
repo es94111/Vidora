@@ -96,7 +96,8 @@ var amountCleanup = strings.NewReplacer("{", " ", "}", " ", "\u00a0", " ", "’"
 	"０", "0", "１", "1", "２", "2", "３", "3", "４", "4", "５", "5", "６", "6", "７", "7", "８", "8", "９", "9",
 	"−", "-", "‐", "-", "‑", "-", "–", "-", "—", " , ", "○", "〇", "两", "兩", "万", "萬", "亿", "億", "几", "幾", "数", "數", "余", "餘",
 	"点", "點", "个", "個", "负", "負", "零下", "負", "钟", "鐘", "时", "時", "欧", "歐", "吨", "噸", "周年", "年", "週年", "年", "周", "週",
-	"千克", "公斤", "千米", "公里", "厘米", "公分", "千瓦", "kilowatt ", "百分之", "percentof ", "百份之", "percentof ", "百分比", "百分點",
+	"千克", "公斤", "千米", "公里", "厘米", "公分", "千瓦", "kilowatt ", "百分之", "percentof ", "百份之", "percentof ", "個百分點", "percent ", "百分點", "percent ", "個百分比", "percent ", "百分比", "percent ",
+	"一半", " half ", "半數", " half ",
 	// These contain a number character but no number. "twentysomething" does.
 	"里程", " ", "千赫", " ", "千卡", " ", "無數", " ", "多數", " ", "something", " something")
 
@@ -528,7 +529,7 @@ var phraseRules = []amountRule{
 	rule(mark+` ?(個|年|天|小時|個小時|個月|週|倍|分|公里|英里|公尺)半`, func(r *amountReader, p phrase) string {
 		return r.merge(firm(r.value(p.group[1])+0.5), p.group[1]) + strings.TrimSuffix(p.group[2], "個")
 	}),
-	rule(`一半|半數|半 ?(個|年|天|小時|分鐘|公里|英里|公斤|公升|世紀)`, func(r *amountReader, p phrase) string {
+	rule(`半 ?(個|年|天|小時|分鐘|公里|英里|公斤|公升|世紀)`, func(r *amountReader, p phrase) string {
 		return r.mark(loose(0.5)) + strings.TrimSuffix(p.group[1], "個")
 	}),
 	rule(`(?:`+mark+`|\ban?)[ -]dozen\b`, func(r *amountReader, p phrase) string {
@@ -584,7 +585,7 @@ var phraseRules = []amountRule{
 		}
 		return r.merge(firm(v, 1-v), p.group[1])
 	}),
-	rule(mark+`[ -]?(?:%|percent(?:age)?\b|per cent\b|趴|個?百分點)( off\b| discount\b)?`, func(r *amountReader, p phrase) string {
+	rule(mark+`[ -]?(?:%|percent(?:age)?\b|per cent\b|趴)( off\b| discount\b)?`, func(r *amountReader, p phrase) string {
 		if a := r.percent(p.group[1]); p.group[2] != "" && len(a.values) > 0 {
 			a.values = append(a.values, 1-a.values[0])
 		}

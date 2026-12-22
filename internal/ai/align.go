@@ -256,8 +256,36 @@ func (a *alignment) misplaced() []misplacement {
 			found = append(found, misplacement{next, i, issueRepeated}, misplacement{i, next, issueRepeated})
 		}
 	}
+	// A row in the wrong place misleads more than a word in another wording.
+	slices.SortStableFunc(found, func(a, b misplacement) int {
+		return boolInt(a.issue == issueWording) - boolInt(b.issue == issueWording)
+	})
 	return found
 }
+
+func boolInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+var sourceWord = regexp.MustCompile(`\p{Latin}[\p{Latin}'’-]*|[0-9]+`)
+
+// leavesOut reports a translation that is too short to hold a long sentence. Of
+// 180,000 human translations of 16 words or more, 5 in 1,000 have fewer than 0.8
+// characters a word.
+func leavesOut(source, text string) bool {
+	words := len(sourceWord.FindAllString(source, -1))
+	return words >= 16 && 10*(hanCount(text)+len(sourceWord.FindAllString(text, -1))) < 8*words
+}
+
+// askedAgain holds the text for which a row had its second translation.
+const askedAgain = "asked_again"
+
+// maxWordingRefusals ends the requests for a fixed wording that this talk does
+// not take: a wrong decision would otherwise be asked for in every row.
+const maxWordingRefusals = 3
 
 // RepairStats counts rows, not findings.
 type RepairStats struct {
@@ -269,9 +297,9 @@ type RepairStats struct {
 // neighbour can leak in, and keeps the new text only if that removes the
 // finding and passes the usual checks. One right answer can uncover the next
 // wrong row of a shifted run, so the search starts over after each of them.
-// Rows that were already misplaced with the same text in earlier have had their
-// second translation and are not asked for again.
-func RepairTranslations(complete CompleteFunc, rows, earlier, drafts []map[string]any, terms []GlossaryTerm, limit int) ([]map[string]any, RepairStats, error) {
+// A row that was asked for again carries askedAgain, so that a later pass does
+// not repeat the request while its text is the same.
+func RepairTranslations(complete CompleteFunc, rows, drafts []map[string]any, terms []GlossaryTerm, limit int) ([]map[string]any, RepairStats, error) {
 	stats := RepairStats{Reasons: map[string]int{}}
 	out := slices.Clone(drafts)
 	position := make(map[int]int, len(out))
@@ -279,23 +307,34 @@ func RepairTranslations(complete CompleteFunc, rows, earlier, drafts []map[strin
 		position[intOf(draft["id"])] = i
 	}
 	tried := map[int]bool{}
-	if past := newAlignment(rows, earlier, terms...); len(earlier) > 0 {
-		present := newAlignment(rows, drafts)
-		for _, item := range past.misplaced() {
-			tried[item.row] = past.texts[item.row] == present.texts[item.row]
+	for i, row := range rows {
+		if at, found := position[intOf(row["id"])]; found {
+			tried[i] = out[at][askedAgain] == textOf(out[at]["text"])
 		}
 	}
+	// Two rows that both hold both sentences are only right together: each new
+	// text alone still says what the other, wrong row says.
+	waiting := map[int]map[string]any{}
+	refused := 0
 	for calls := 0; calls < limit; calls++ {
 		track := newAlignment(rows, out, terms...)
 		found := track.misplaced()
-		next := slices.IndexFunc(found, func(item misplacement) bool { return !tried[item.row] })
+		next := slices.IndexFunc(found, func(item misplacement) bool {
+			return !tried[item.row] && (item.issue != issueWording || refused < maxWordingRefusals)
+		})
 		if next < 0 {
 			break
 		}
 		item := found[next]
 		tried[item.row] = true
+		at := position[intOf(rows[item.row]["id"])]
+		out[at] = maps.Clone(out[at])
+		out[at][askedAgain] = textOf(out[at]["text"])
 		stats.Flagged++
 		stats.Reasons[item.issue]++
+		if item.issue == issueWording {
+			refused++ // until it is taken
+		}
 		row := maps.Clone(rows[item.row])
 		row[TranslationContextKey] = map[string]string{}
 		reply, err := TranslateCueBatchOnce(complete, []map[string]any{row}, terms, "", true)
@@ -306,17 +345,32 @@ func RepairTranslations(complete CompleteFunc, rows, earlier, drafts []map[strin
 			continue
 		}
 		text, prior := textOf(reply[0]["text"]), track.texts[item.row]
-		if text == "" || TranslationCueIssue(row, prior, text, terms) != "" || losesWording(track.sources[item.row], prior, text, terms) {
+		if text == "" || TranslationCueIssue(row, prior, text, terms) != "" || losesWording(track.sources[item.row], prior, text, terms) ||
+			leavesOut(track.sources[item.row], text) {
 			continue
 		}
-		at := position[intOf(row["id"])]
+		reply[0][askedAgain] = text
 		before := out[at]
 		out[at] = reply[0]
-		if newAlignment(rows, out, terms...).has(item) {
-			out[at] = before
+		if !newAlignment(rows, out, terms...).has(item) {
+			stats.Repaired++
+			if item.issue == issueWording {
+				refused = 0
+			}
 			continue
 		}
-		stats.Repaired++
+		if partner := waiting[item.other]; item.issue == issueRepeated && partner != nil {
+			other := position[intOf(partner["id"])]
+			kept := out[other]
+			out[other] = partner
+			if !newAlignment(rows, out, terms...).has(item) {
+				stats.Repaired += 2
+				continue
+			}
+			out[other] = kept
+		}
+		out[at] = before
+		waiting[item.row] = reply[0]
 	}
 	return out, stats, nil
 }

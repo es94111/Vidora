@@ -133,7 +133,10 @@ func (s *Server) saveTranslatedBatch(ctx context.Context, job *jobs.Context, bat
 		}
 		var invalid *store.ValidationError
 		if errors.As(err, &invalid) {
-			return false, nil
+			// Somebody saved a line meanwhile. The passes over the whole track
+			// cannot tell that line from the job's own work.
+			_, err := job.SaveCheckpoint(ctx, map[string]any{editedCheckpoint: true})
+			return false, err
 		}
 		return false, err
 	}
@@ -314,6 +317,13 @@ func (s *Server) fillMissingTranslations(ctx context.Context, job *jobs.Context,
 		return errors.New("影片已不存在。")
 	}
 	revision := numberOf(video["current_subtitle_revision"])
+	if edited, err := s.editedMeanwhile(ctx, job); err != nil {
+		return err
+	} else if edited { // from here on their revision counts as the one of this job
+		if _, err := job.SaveCheckpoint(ctx, map[string]any{editedCheckpoint: true}); err != nil {
+			return err
+		}
+	}
 	segments, err := s.store.ListSegments(ctx, job.VideoID, jobOwner(job))
 	if err != nil {
 		return err

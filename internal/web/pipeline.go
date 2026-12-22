@@ -1127,8 +1127,7 @@ func (s *Server) jobStepTranslatePreview(ctx context.Context, job *jobs.Context)
 	if err != nil {
 		return err
 	}
-	translations := []store.TranslationText{}
-	cues := []any{}
+	var inputs, candidate []map[string]any
 	if err := report(ctx, job, "產生候選翻譯", progressOf(1), "開始產生候選譯文；目前字幕不會變更。"); err != nil {
 		return err
 	}
@@ -1154,9 +1153,7 @@ func (s *Server) jobStepTranslatePreview(ctx context.Context, job *jobs.Context)
 		if len(translated) != len(batch) {
 			return errors.New("翻譯結果不完整，候選譯文未套用。")
 		}
-		batchTranslations, batchCues, _ := translationWrites(batch, translated)
-		translations = append(translations, batchTranslations...)
-		cues = append(cues, batchCues...)
+		inputs, candidate = append(inputs, input...), append(candidate, translated...)
 		if err := report(ctx, job, "產生候選翻譯", progressOf(85*(index+1)/total),
 			fmt.Sprintf("已完成第 %d／%d 批；目前字幕仍保持不變。", index+1, total)); err != nil {
 			return err
@@ -1165,6 +1162,11 @@ func (s *Server) jobStepTranslatePreview(ctx context.Context, job *jobs.Context)
 	if err := job.Check(ctx); err != nil {
 		return err
 	}
+	candidate, err = repairDrafts(ctx, complete, inputs, candidate, terms, trackRepairLimit(len(units)))
+	if err != nil {
+		return err
+	}
+	translations, cues, _ := translationWrites(units, candidate)
 	preview, err := s.store.SaveTranslationPreview(ctx, job.VideoID, translations, cues, jobOwner(job), revision, digest)
 	if err != nil {
 		return err

@@ -30,6 +30,12 @@ Revenue was 1.2 trillion. | 營收是 1.2 兆。 | pass
 It rose by 0.7%. | 增加 0.7。 | block
 It rose by 0.7 percent. | 增加了百分之零點七。 | pass
 Twenty percent of users left. | 兩成的使用者離開了。 | pass
+Fifty percent of users left. | 一半的使用者離開了。 | pass
+It rose by 25 percentage points. | 上升了 25 個百分點。 | pass
+It rose by 25 percentage points. | 上升了 52 個百分點。 | block
+The ticket was 20 pounds. | 票價是 20 英鎊。 | pass
+Add 30 grams of sugar. | 加入 30 克的糖。 | pass
+Add 30 grams of sugar. | 加入 80 克的糖。 | block
 Eighty-five percent agreed. | 八成五的人同意。 | pass
 It is 30% off today. | 今天打七折。 | pass
 It is 30% off today. | 今天打三折。 | pass

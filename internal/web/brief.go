@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/es94111/vidora/internal/ai"
 	"github.com/es94111/vidora/internal/jobs"
@@ -26,6 +27,9 @@ func (s *Server) videoTerms(ctx context.Context, job *jobs.Context, provider ai.
 				return nil, err
 			}
 			job.Warn(ctx, "未能先決定全片用詞（"+ai.TranslationFailureReason(err)+"），翻譯照常進行。")
+			if !ai.IsFormatFailure(err) {
+				return terms, nil // no answer at all: a later stage or a retried job asks again
+			}
 		} else if len(wording) > 0 {
 			job.Note(ctx, fmt.Sprintf("已先固定全片 %d 個關鍵詞的譯法。", len(wording)))
 		}
@@ -39,5 +43,11 @@ func (s *Server) videoTerms(ctx context.Context, job *jobs.Context, provider ai.
 		}
 		saved = entries
 	}
-	return ai.WithWording(terms, ai.WordingTerms(saved)), nil
+	wording := ai.WordingTerms(saved)
+	if job.Kind == "unify_terms" || job.Kind == "translate" && translateScope(job) == translateScopeMissing {
+		// These jobs keep the translation that is there. A wording it does not
+		// use is not the wording of this video.
+		wording = slices.DeleteFunc(wording, func(term ai.GlossaryTerm) bool { return !ai.WordingInUse(term, segments) })
+	}
+	return ai.WithWording(terms, wording), nil
 }

@@ -119,7 +119,7 @@ func TestRepairTranslatesMisplacedRowsAlone(t *testing.T) {
 		"So I huffed my way home and came in the next morning.": "我氣沖沖地回家，隔天早上再進來",
 		"We rebuilt everything in about fifteen minutes.":       "我們大約花 15 分鐘就把一切重新做好",
 	}}
-	got, stats, err := RepairTranslations(script.complete, rows, nil, drafts, nil, 8)
+	got, stats, err := RepairTranslations(script.complete, rows, drafts, nil, 8)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,18 +151,22 @@ func TestRepairKeepsTheDraftWhenNothingBetterComesBack(t *testing.T) {
 	} {
 		rows, drafts := alignRows(pairs...)
 		script := &scriptedAnswers{answers: answers}
-		got, stats, err := RepairTranslations(script.complete, rows, nil, drafts, nil, 8)
+		got, stats, err := RepairTranslations(script.complete, rows, drafts, nil, 8)
 		if err != nil || stats.Repaired != 0 || got[0]["text"] != pairs[1] || got[1]["text"] != pairs[3] || len(script.prompts) != 2 {
 			t.Errorf("%s: %v %+v %v, %d requests", name, got, stats, err, len(script.prompts))
 		}
 	}
 	rows, drafts := alignRows(pairs...)
 	script := &scriptedAnswers{}
-	if _, _, err := RepairTranslations(script.complete, rows, nil, drafts, nil, 1); err != nil || len(script.prompts) != 1 {
+	got, _, err := RepairTranslations(script.complete, rows, drafts, nil, 1)
+	if err != nil || len(script.prompts) != 1 {
 		t.Errorf("the request limit was ignored: %d, %v", len(script.prompts), err)
 	}
-	if _, _, err := RepairTranslations(script.complete, rows, drafts, drafts, nil, 8); err != nil || len(script.prompts) != 1 {
-		t.Errorf("an unchanged row was asked for again: %d, %v", len(script.prompts), err)
+	// Only the row that the limit left over is asked for in the next pass.
+	for range 2 {
+		if got, _, err = RepairTranslations(script.complete, rows, got, nil, 8); err != nil || len(script.prompts) != 2 {
+			t.Errorf("an unchanged row was asked for again: %d, %v", len(script.prompts), err)
+		}
 	}
 }
 
@@ -178,5 +182,87 @@ func TestReviewCannotBringInTheNeighbour(t *testing.T) {
 	got, err := ReviewTranslationBatch(script.complete, rows, drafts, nil, 1, &stats)
 	if err != nil || got[0]["text"] != "你怎麼能毀掉它？" || stats.Reasons[issueRepeated] == 0 {
 		t.Fatalf("%v %+v %v", got, stats, err)
+	}
+}
+
+// When both rows hold both sentences, each answer alone still says what the
+// other, wrong row says. Only together they are right.
+func TestRepairOfTwoRowsThatBothHoldBoth(t *testing.T) {
+	both := "她終於毀掉那台老機器，他那天晚上氣沖沖地回家"
+	rows, drafts := alignRows("She finally destroyed the old machine.", both, "So he huffed his way home that night.", both)
+	script := &scriptedAnswers{answers: map[string]string{textOf(rows[0]["source_text"]): "她終於毀掉那台老機器", textOf(rows[1]["source_text"]): "他那天晚上氣沖沖地回家"}}
+	got, stats, err := RepairTranslations(script.complete, rows, drafts, nil, 8)
+	if err != nil || got[0]["text"] != "她終於毀掉那台老機器" || got[1]["text"] != "他那天晚上氣沖沖地回家" || stats.Repaired != 2 || len(script.prompts) != 2 {
+		t.Errorf("%v %+v %v, %d requests", got, stats, err, len(script.prompts))
+	}
+}
+
+func TestRepairLosesNeitherTextNorTheOwnersTerm(t *testing.T) {
+	long := "She finally destroyed the machine she had built with her own hands, and nobody in the village ever said a word about it."
+	for name, tc := range map[string]struct {
+		source, prior, answer string
+		glossary              []GlossaryTerm
+	}{
+		"half a sentence": {long, "她終於毀掉親手打造的機器，村裡沒有人再提過這件事，他那天晚上氣沖沖地回家", "她毀了機器", nil},
+		"the owner's term": {"We raise the gain before the show starts.", "演出前我們先調高增益，他那天晚上氣沖沖地回家", "演出開始前我們先提高收益",
+			[]GlossaryTerm{{Source: "gain", Target: "增益"}}},
+	} {
+		rows, drafts := alignRows(tc.source, tc.prior, "So he huffed his way home that night.", "他那天晚上氣沖沖地回家")
+		script := &scriptedAnswers{answers: map[string]string{tc.source: tc.answer, textOf(rows[1]["source_text"]): "他那天晚上氣沖沖地回家"}}
+		got, _, err := RepairTranslations(script.complete, rows, drafts, tc.glossary, 8)
+		if err != nil || got[0]["text"] != tc.prior {
+			t.Errorf("%s: %v, %v", name, got[0]["text"], err)
+		}
+	}
+}
+
+// A fixed wording that this talk does not take is asked for three times, not in
+// every row, and never before a row that stands in the wrong place.
+func TestUnfitWordingDoesNotUseUpTheRepairs(t *testing.T) {
+	var pairs []string
+	for i := range 14 {
+		pairs = append(pairs, fmt.Sprintf("Their craft number %c is old.", 'a'+i), fmt.Sprintf("他們的第%c門手藝很古老", rune(0x4E00+i*97)))
+	}
+	pairs = append(pairs, "She destroyed it at last.", "她終於毀掉它，他那天晚上氣沖沖地回家", "So he huffed his way home that night.", "他那天晚上氣沖沖地回家")
+	rows, drafts := alignRows(pairs...)
+	script := &scriptedAnswers{answers: map[string]string{"She destroyed it at last.": "她終於毀掉它"}}
+	got, stats, err := RepairTranslations(script.complete, rows, drafts, []GlossaryTerm{{Source: "craft", Target: "工藝", Kind: "比喻"}}, 20)
+	if err != nil || got[14]["text"] != "她終於毀掉它" {
+		t.Errorf("the repeated sentence was not repaired: %v, %v", got[14]["text"], err)
+	}
+	if stats.Reasons[issueWording] != maxWordingRefusals {
+		t.Errorf("%d requests for a wording nobody takes", stats.Reasons[issueWording])
+	}
+}
+
+// Rows that the reviewer left out are asked for together, however far apart.
+func TestReviewRetryDoesNotMixDistantRows(t *testing.T) {
+	var pairs []string
+	for i := range 10 {
+		pairs = append(pairs, fmt.Sprintf("Plain sentence about %s.", strings.Repeat(string(rune('b'+i)), 4)), "這一句只談到"+strings.Repeat(string(rune(0x6A00+i*7)), 3))
+	}
+	pairs[4], pairs[5] = "She finally destroyed the old machine.", "她終於毀掉那台老機器"
+	pairs[16], pairs[17] = "We went back to the village by boat.", "我們搭船回到村子裡"
+	rows, drafts := alignRows(pairs...)
+	calls := 0
+	complete := func([]Message, bool) (string, error) {
+		calls++
+		var parts []string
+		for i, draft := range drafts {
+			text, far := textOf(draft["text"]), i == 2 || i == 8
+			if calls <= 2 && far != (calls == 2) {
+				continue
+			}
+			if calls == 2 && i == 2 {
+				text = pairs[17]
+			}
+			parts = append(parts, fmt.Sprintf(`{"id":%d,"text":%q}`, i+1, text))
+		}
+		return `{"translations":[` + strings.Join(parts, ",") + `]}`, nil
+	}
+	var stats ReviewStats
+	got, err := ReviewTranslationBatch(complete, rows, drafts, nil, 1, &stats)
+	if err != nil || textOf(got[2]["text"]) != pairs[5] {
+		t.Errorf("a right line became %q, %v", got[2]["text"], err)
 	}
 }

@@ -153,3 +153,77 @@ func TestWordListHasNoNeighbours(t *testing.T) {
 		t.Errorf("hints:\n%s", got)
 	}
 }
+
+// The cursor on the screen is not the editor Cursor. At the start of a sentence
+// every word has a capital, so nothing can be told there.
+func TestANameIsNotTheWord(t *testing.T) {
+	terms := []GlossaryTerm{{"Cursor", "Cursor", "名稱"}, {"Teams", "Teams", "名稱"}, {"GitHub", "GitHub", "名稱"}, {"Austin", "奧斯汀", "名稱"}}
+	for source, wanted := range map[string]bool{
+		"Move the cursor to the end.":               false,
+		"Our teams meet every Monday.":              false,
+		"Teams that meet every day do better.":      false,
+		"It works. “Teams meet every Monday”.":      false,
+		"We open it in Cursor and wait.":            true,
+		"GitHub was down again.":                    true,
+		"The meeting is on Teams this time.":        true,
+		"He said that Austin is on Austin's phone.": true,
+	} {
+		if got := missesWording(source, "這一句沒有用到名稱", terms); got != wanted {
+			t.Errorf("%s: %v", source, got)
+		}
+	}
+}
+
+// A part of the owner's own term belongs to that term.
+func TestTheOwnersTermIsWhole(t *testing.T) {
+	terms := []GlossaryTerm{{Source: "Austin Powers", Target: "王牌大賤諜"}, {Source: "Powers", Target: "鮑爾斯", Kind: "名稱"}}
+	if missesWording("I love Austin Powers and this scene.", "我很愛王牌大賤諜和這一幕", terms) {
+		t.Error("a row with the owner's term was asked for again")
+	}
+	if !missesWording("You ask the genie for it.", "你向 GenAI 要", []GlossaryTerm{{Source: "genie", Target: "精靈"}}) {
+		t.Error("the owner's term counts less than one of the brief")
+	}
+}
+
+func TestOneChineseNameDoesNotEndTheBrief(t *testing.T) {
+	rows := genieTalk()
+	rows[1]["source_text"] = "My teacher 王小明 wrote it on the board."
+	if terms, prompts := decideWith(t, `{"terms":[{"source":"genie","means":"AI","kind":"比喻","target":"精靈"}]}`, rows, nil); len(prompts) != 1 || len(terms) != 1 {
+		t.Errorf("%d requests, terms %v", len(prompts), terms)
+	}
+}
+
+// Everyday words are listed for English only. In other languages they give
+// themselves away: they are in every few rows.
+func TestCommonWordsOfAnyLanguageAreNoCandidates(t *testing.T) {
+	var rows []map[string]any
+	for i := range 90 {
+		text := "Nous avons parlé dans la maison pour cette histoire"
+		if i%10 == 0 {
+			text = "Voici la lanterne dans la maison"
+		}
+		rows = append(rows, map[string]any{"id": i + 1, "source_text": text, "start_ms": i * 4000, "end_ms": i*4000 + 3000})
+	}
+	words, _ := briefEvidence(rows, nil)
+	for _, word := range words {
+		if strings.HasPrefix(word.source, "dan") || strings.HasPrefix(word.source, "pour") { // a final s is taken for a plural
+			t.Errorf("%s is a candidate", word.source)
+		}
+	}
+	if !slices.ContainsFunc(words, func(word briefWord) bool { return strings.Contains(word.source, "lanterne") }) {
+		t.Errorf("the image is no candidate: %v", words)
+	}
+}
+
+func TestWordingInUse(t *testing.T) {
+	rows := func(texts ...string) (rows []map[string]any) {
+		for _, text := range texts {
+			rows = append(rows, map[string]any{"source_text": "Ask the genie.", "translated_text": text})
+		}
+		return rows
+	}
+	term := GlossaryTerm{Source: "genie", Target: "精靈", Kind: "比喻"}
+	if WordingInUse(term, rows("問燈神", "問燈神", "問精靈")) || !WordingInUse(term, rows("問燈神", "問精靈", "")) || !WordingInUse(term, rows("", "")) {
+		t.Error("a wording counts as used when half of the translated rows have it")
+	}
+}

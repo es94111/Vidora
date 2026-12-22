@@ -155,7 +155,7 @@ func ReviewTranslationBatch(complete CompleteFunc, input, drafts []map[string]an
 	if err != nil || stats.Checked == 0 {
 		return out, err
 	}
-	out, repair, err := RepairTranslations(complete, input, drafts, out, terms, maxBatchRepairs)
+	out, repair, err := RepairTranslations(complete, input, out, terms, maxBatchRepairs)
 	stats.Flagged += repair.Flagged
 	stats.Repaired += repair.Repaired
 	for issue, count := range repair.Reasons {
@@ -218,7 +218,7 @@ func reviewBatch(complete CompleteFunc, input, drafts []map[string]any, terms []
 			prior, next := textOf(drafts[idx]["text"]), textOf(result["text"])
 			source := strings.TrimSpace(textOf(cue.source["source_text"]))
 			issue := TranslationCueIssue(cue.source, prior, next, terms)
-			if issue == "" && prior != next && takesFromNeighbour(sources, drafts, idx, next) {
+			if issue == "" && prior != next && takesFromAnother(sources, drafts, eligible, idx, next) {
 				issue = issueRepeated
 			}
 			if issue == "" && losesWording(source, prior, next, terms) {
@@ -267,24 +267,20 @@ func reviewBatch(complete CompleteFunc, input, drafts []map[string]any, terms []
 	return out, nil
 }
 
-// takesFromNeighbour reports that a revised row now says what the row before or
-// after it says, and did not do so before.
-func takesFromNeighbour(sources map[int]map[string]any, drafts []map[string]any, at int, next string) bool {
-	from, to := max(0, at-1), min(len(drafts), at+2)
-	near := slices.Clone(drafts[from:to])
-	rows := make([]map[string]any, len(near))
-	for i, draft := range near {
-		rows[i] = sources[intOf(draft["id"])]
+// takesFromAnother reports that a revised row now says what the row before or
+// after it says, or another row of the same request, and did not do so before.
+func takesFromAnother(sources map[int]map[string]any, drafts []map[string]any, asked []reviewCue, at int, next string) bool {
+	others := []int{at - 1, at + 1}
+	for _, cue := range asked {
+		others = append(others, cue.draftIndex)
 	}
-	before := newAlignment(rows, near)
-	near[at-from] = map[string]any{"id": drafts[at]["id"], "text": next}
-	after := newAlignment(rows, near)
-	for other := range near {
-		if other != at-from && after.repeats(at-from, other) && !before.repeats(at-from, other) {
-			return true
-		}
+	says := func(text string, other int) bool {
+		rows := []map[string]any{sources[intOf(drafts[at]["id"])], sources[intOf(drafts[other]["id"])]}
+		return newAlignment(rows, []map[string]any{{"id": drafts[at]["id"], "text": text}, drafts[other]}).repeats(0, 1)
 	}
-	return false
+	return slices.ContainsFunc(others, func(other int) bool {
+		return other >= 0 && other < len(drafts) && other != at && says(next, other) && !says(textOf(drafts[at]["text"]), other)
+	})
 }
 
 func preservesWordRanges(prior, next map[string]any) bool {
@@ -388,6 +384,9 @@ func TranslationCueIssue(row map[string]any, prior, next string, terms []Glossar
 }
 
 const formatFailure = "回覆格式無效"
+
+// IsFormatFailure reports an answer that came but could not be used.
+func IsFormatFailure(err error) bool { return TranslationFailureReason(err) == formatFailure }
 
 // TranslationFailureReason returns a safe job-log label without model content.
 func TranslationFailureReason(err error) string {

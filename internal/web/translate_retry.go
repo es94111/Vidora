@@ -30,7 +30,7 @@ const draftRepairLimit = 4
 
 // repairDrafts never fails for the sake of a repair: the draft is still there.
 func repairDrafts(ctx context.Context, complete ai.CompleteFunc, segments, drafts []map[string]any, terms []ai.GlossaryTerm, limit int) ([]map[string]any, error) {
-	repaired, _, err := ai.RepairTranslations(complete, segments, nil, drafts, terms, limit)
+	repaired, _, err := ai.RepairTranslations(complete, segments, drafts, terms, limit)
 	if err != nil && jobStopError(ctx, err) {
 		return nil, err
 	}
