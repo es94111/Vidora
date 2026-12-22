@@ -1,6 +1,6 @@
 {
  "generated_by": "vidora/migrations.py (frozen at v1.46.0)",
- "latest_version": 73,
+ "latest_version": 74,
  "placeholders": {
   "now": "{{now}}",
   "uuid": "{{uuid}}"
@@ -2097,6 +2097,17 @@
    "statements": [
     {
      "sql": "CREATE TABLE IF NOT EXISTS proofreading_reports (\n    video_id TEXT PRIMARY KEY REFERENCES videos(id) ON DELETE CASCADE,\n    open_items INTEGER NOT NULL DEFAULT 0,\n    report_json TEXT NOT NULL DEFAULT '{}',\n    updated_at TEXT NOT NULL DEFAULT ''\n)",
+     "params": []
+    }
+   ]
+  },
+  {
+   "version": 74,
+   "name": "video_last_played_at",
+   "in_place": true,
+   "statements": [
+    {
+     "sql": "ALTER TABLE videos ADD COLUMN last_played_at TEXT NOT NULL DEFAULT ''",
      "params": []
     }
    ]

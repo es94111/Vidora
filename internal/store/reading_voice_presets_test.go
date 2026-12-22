@@ -50,8 +50,8 @@ func TestReadingVoicePresetsUpgradeFromV66(t *testing.T) {
 				VALUES ('elevenlabs', 'existing-ciphertext', 'existing-fingerprint')`); err != nil {
 				t.Fatal(err)
 			}
-			if applied, err := Apply(ctx, handle); err != nil || !slices.Equal(applied, []int{67, 68, 69, 70, 71, 72, 73}) {
-				t.Fatalf("v66 upgrade = %v (%v), want v67 through v73", applied, err)
+			if applied, err := Apply(ctx, handle); err != nil || !slices.Equal(applied, []int{67, 68, 69, 70, 71, 72, 73, 74}) {
+				t.Fatalf("v66 upgrade = %v (%v), want v67 through v74", applied, err)
 			}
 			if applied, err := Apply(ctx, handle); err != nil || len(applied) != 0 {
 				t.Fatalf("reapplying = %v (%v), want nothing", applied, err)

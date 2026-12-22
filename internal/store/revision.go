@@ -875,7 +875,7 @@ func (s *Store) ReplaceMedia(ctx context.Context, videoID, filename, mediaKey, m
 			kind = "audio"
 		}
 		_, err = tx.Exec(
-			"UPDATE videos SET filename = ?, media_key = ?, media_type = ?, last_played_ms = 0, "+
+			"UPDATE videos SET filename = ?, media_key = ?, media_type = ?, last_played_ms = 0, last_played_at = '', "+
 				"current_source_version = ?, media_web_playable = 0, media_kind = ?, "+
 				"audio_background = CASE WHEN ? = 'audio' THEN audio_background ELSE '' END WHERE id = ?",
 			filename, mediaKey, mediaType, sourceVersion, kind, kind, videoID)

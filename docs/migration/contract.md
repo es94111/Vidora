@@ -217,6 +217,7 @@ Connection: close
 | `GET /api/videos/<id>/captions` | — | 200 VTT | 404 | 登入 |
 | `POST /api/videos/<id>/embed-captions` | 查詢參數 | 200／202 工作 | 400、404 | 登入 |
 | `GET /api/videos/<id>/storyboards`、`/media/<id>/storyboards/<hash>.jpg` | — | 200 圖片 | 404 | 登入 |
+| `GET /media/<id>/poster.jpg` | — | 200 圖片、202 產生中（`Retry-After`） | 404 | 登入 |
 | `GET /media/<id>/playback/<hash>.webm` | `Range` | 200／206 | 404 | 登入 |
 
 測試：`tests/test_exports.py`、`tests/test_captions.py`、`tests/test_embed_captions.py`、
@@ -367,3 +368,9 @@ Connection: close
 `review_rounds` 管翻譯與摘要，逐字稿的校正另由選填整數 `correction_passes` 決定最多幾輪，支援 0 至 7。0 不校正，1 只通讀一次、不重聽錄音。未提供時採用 `VIDORA_AI_CORRECTION_PASSES`（預設 7），目前的預設值列在 `/api/config` 的 `correction_passes`。`pipeline`、`transcribe` 工作、一鍵處理、網址匯入與播放清單確認由 JSON 傳入，上傳原檔與完成上傳由查詢參數傳入。空值、重複的查詢參數、小數或範圍外的值回應 400。`ai_correct` 工作沿用原有的 `passes`，範圍同樣是 0 至 7。輪數隨工作保存，重試沿用。
 
 影片清單的每一列多出 `proofreading_open`，表示還有幾處等擁有者確認。校正報告只有擁有者讀得到，分享頁與公開路由不變。
+
+## 影片庫的代表畫面與播放時間
+
+影片清單的每一列多出 `poster_url`，指向 `/media/<id>/poster.jpg`。畫面取自影片開頭約十分之一處，480×270，第一次讀取時才產生，存在 `DATA_DIR/posters`，總量上限 256 MB。音檔、沒有影片檔或還不知道片長時是空字串。影片放在物件儲存時，伺服器用短效網址只讀需要的片段，並限定影音容器格式，播放清單型的檔案不會讓伺服器連到清單裡的網址。
+
+影片物件多出 `last_played_at`，每次儲存播放位置時一起更新，換檔時清空。清單原有的排序不變，首頁的「繼續觀看」由前端依這個欄位排序。

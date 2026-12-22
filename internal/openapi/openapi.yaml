@@ -586,6 +586,34 @@ paths:
           $ref: "#/components/responses/Error"
         default:
           $ref: "#/components/responses/Error"
+  /media/{videoId}/poster.jpg:
+    get:
+      operationId: getMediaPoster
+      summary: 影片代表畫面
+      description: |
+        影片庫縮圖用的 480×270 JPEG，取自影片開頭約十分之一處，第一次讀取時才產生。
+        產生中回應 202 與 Retry-After，沒有內容。音檔、沒有影片檔或無法讀取的影片回應 404。限擁有人可讀。
+      tags: [uploads]
+      x-vidora-auth-level: session
+      parameters:
+        - { name: videoId, in: path, required: true, schema: { type: string }, description: 影片 ID。 }
+        - { name: v, in: query, required: false, schema: { type: integer }, description: 影片檔版本，只用來避免瀏覽器沿用舊圖。 }
+      responses:
+        "200":
+          description: 圖片內容
+          content:
+            image/jpeg: {}
+        "202":
+          description: 產生中，請依 Retry-After 的秒數再讀一次。
+          headers:
+            Retry-After:
+              required: true
+              schema: { type: integer, minimum: 1 }
+        "404": { $ref: "#/components/responses/Error" }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
   /media/{videoId}/playback/{sourceId}.mp4:
     get:
       operationId: streamMediaPlayback
@@ -11243,7 +11271,9 @@ components:
           oneOf:
             - $ref: "#/components/schemas/PlaybackMediaStatus"
             - type: "null"
+        last_played_at: { type: string, description: 最近一次記錄播放位置的時間（UTC，ISO 8601）。尚未播放或更換影片檔後為空字串。 }
         proofreading_open: { type: integer, minimum: 0, description: AI 轉錄校正後還有幾處等擁有者確認。僅影片清單提供。 }
+        poster_url: { type: string, description: 代表畫面的網址。音檔、沒有影片檔或還不知道片長時為空字串。僅影片清單提供。 }
     CorrectionPasses:
       type: integer
       minimum: 0

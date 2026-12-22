@@ -156,8 +156,21 @@ func TestPrivatePlaybackProgressIsSharedAcrossSessionsAndBoundToTheFile(t *testi
 		}
 	}
 
+	playedAt := func() string {
+		t.Helper()
+		response := adminRequest(t, server, http.MethodGet, path, reader, "", nil)
+		video, _ := decodeJSON(t, response)["video"].(map[string]any)
+		return textOf(video["last_played_at"])
+	}
+	if got := playedAt(); got != "" {
+		t.Fatalf("an unwatched video was last played at %q", got)
+	}
+
 	put(writer, 18500, key, http.StatusOK)
 	read(reader, 18500)
+	if playedAt() == "" {
+		t.Fatal("saving a position did not record when it was watched")
+	}
 	put(reader, 4300, key, http.StatusOK)
 	read(writer, 4300)
 	put(other, 20000, key, http.StatusNotFound)
@@ -170,6 +183,9 @@ func TestPrivatePlaybackProgressIsSharedAcrossSessionsAndBoundToTheFile(t *testi
 	}
 	put(writer, 22500, key, http.StatusConflict)
 	read(reader, 0)
+	if got := playedAt(); got != "" {
+		t.Fatalf("a replaced file was last played at %q", got)
+	}
 	put(reader, 4100, replacementKey, http.StatusOK)
 	put(writer, 0, replacementKey, http.StatusOK)
 	read(reader, 0)

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -257,6 +258,13 @@ func (s *Server) mediaRoutes(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.serveMedia(w, r, segments[0], queryFlag(r, "download"))
+	case 2:
+		switch segments[1] {
+		case "poster.jpg":
+			s.servePoster(w, r, segments[0])
+		default:
+			s.notFound(w, r)
+		}
 	case 3:
 		switch segments[1] {
 		case "playback":
@@ -423,6 +431,53 @@ func (s *Server) serveStoryboard(w http.ResponseWriter, r *http.Request, videoID
 			s.writeError(w, status, message)
 		},
 	})
+}
+
+// posterURL is where the library finds a recording's still frame, or "" when it
+// can have none. The version keeps a browser from showing the frame of a file
+// that has since been replaced.
+func posterURL(video map[string]any) string {
+	if textOf(video["media_key"]) == "" || textOf(video["media_kind"]) == "audio" ||
+		numberOf(video["duration_ms"]) <= 0 {
+		return ""
+	}
+	return fmt.Sprintf("/media/%s/poster.jpg?v=%d", textOf(video["id"]), sourceVersion(video))
+}
+
+// servePoster sends the still frame, or 202 while it is being made.
+func (s *Server) servePoster(w http.ResponseWriter, r *http.Request, videoID string) {
+	video, err := s.ownedVideo(r, videoID)
+	if err != nil {
+		s.writeError(w, http.StatusInternalServerError, MessageInternal)
+		return
+	}
+	if video == nil || posterURL(video) == "" {
+		s.writeError(w, http.StatusNotFound, "這部影片沒有代表畫面。")
+		return
+	}
+	if s.posters == nil {
+		s.writeError(w, http.StatusInternalServerError, MessageInternal)
+		return
+	}
+	status := s.posters.Describe(textOf(video["media_key"]), sourceVersion(video),
+		float64(numberOf(video["duration_ms"]))/1000)
+	switch status.State {
+	case media.StateReady:
+		media.ServeObject(w, r, &media.LocalStorage{Root: s.posters.Root()}, media.ServeOptions{
+			Key:          s.posters.Name(status),
+			MimeType:     status.MimeType,
+			CacheControl: "private, max-age=604800",
+			ErrorWriter: func(w http.ResponseWriter, status int, message string) {
+				s.writeError(w, status, message)
+			},
+		})
+	case media.StateBusy:
+		w.Header().Set("Retry-After", strconv.FormatInt(status.RetryAfter, 10))
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusAccepted)
+	default:
+		s.writeError(w, http.StatusNotFound, "這部影片沒有代表畫面。")
+	}
 }
 
 // mediaStillCurrent stops a stream whose source was replaced or deleted while
