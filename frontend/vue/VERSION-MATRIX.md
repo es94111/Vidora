@@ -10,20 +10,20 @@
 | Node（本地 / CI） | v24.20.0 / 26 | engines `>=24` | 全部工具 engines 相容 Node 24 與 26（見 §4） |
 | TypeScript（專案編譯器） | **7.0.2（固定）** | devDependencies `typescript-7`（npm alias） | Go 原生編譯器；legacy 建置、legacy／Node／工具型別檢查使用 |
 | TypeScript（經典 API 執行期） | 6.0.3 | devDependencies `typescript` | 供 typescript-eslint 與 vue-tsc，見 §2 |
-| Vue | 3.5.46 | dependencies | stable；與 @vue/compiler-sfc 同版 |
+| Vue | 3.5.47 | dependencies | stable；與 @vue/compiler-sfc 同版 |
 | Pinia | 4.1.0 | dependencies | peer `vue ^3.5.11`、`typescript >=5.6.0` 皆滿足 |
-| Vite | 8.4.0 | devDependencies | rolldown-based；`build.rolldownOptions`（`rollupOptions` 已 deprecated） |
-| @vitejs/plugin-vue | 6.0.11 | devDependencies | peer vite ^5–^8、vue ^3.2.25/^3.6-rc |
-| vue-tsc | 3.3.14 | devDependencies | 直接以 TS 6.0.3 執行 SFC 型別檢查（§7） |
+| Vite | 8.4.2 | devDependencies | rolldown-based；`build.rolldownOptions`（`rollupOptions` 已 deprecated） |
+| @vitejs/plugin-vue | 6.1.1 | devDependencies | peer vite ^5–^8、vue ^3.2.25/^3.6-rc |
+| vue-tsc | 3.4.1 | devDependencies | 直接以 TS 6.0.3 執行 SFC 型別檢查（§7） |
 | Vitest | 5.1.2 | devDependencies | engines `^22.12 \|\| ^24 \|\| >=26` |
 | @vitest/coverage-v8 | 5.1.2 | devDependencies | v8 provider |
 | @vue/test-utils | 2.6.0 | devDependencies | peer vue 3.x |
-| jsdom | 31.0.1 | devDependencies | engines `^22.22.2 \|\| ^24.15.0 \|\| >=26` |
-| ESLint | 10.16.0 | devDependencies | 直接相依 @eslint/js 10.0.1（recommended 規則） |
-| eslint-plugin-vue | 10.13.0 | devDependencies | flat/essential + vue-eslint-parser 10.4.2 |
-| typescript-eslint | 8.74.0 | devDependencies | 支援 ESLint 10，TS peer 為 `>=4.8.4 <6.1.0` |
-| Playwright | 1.65.1 | devDependencies | 瀏覽器自動化工具 |
-| @types/node | 26.6.11 | devDependencies | Node 腳本與工具設定型別 |
+| jsdom | 31.3.0 | devDependencies | engines `^22.22.2 \|\| ^24.15.0 \|\| >=26` |
+| ESLint | 10.17.0 | devDependencies | 直接相依 @eslint/js 10.0.1（recommended 規則） |
+| eslint-plugin-vue | 10.13.0 | devDependencies | flat/essential + vue-eslint-parser 10.5.1 |
+| typescript-eslint | 8.75.0 | devDependencies | 支援 ESLint 10，TS peer 為 `>=4.8.4 <6.1.0` |
+| Playwright | 1.66.0 | devDependencies | 瀏覽器自動化工具 |
+| @types/node | 26.6.12 | devDependencies | Node 腳本與工具設定型別 |
 
 ## 2. TypeScript 版本分工
 
@@ -32,13 +32,14 @@ legacy／Node／工具的型別檢查腳本都直接指向 `typescript-7/bin/tsc
 package.json 的 npm scripts 來選定專案編譯器。兩個 TypeScript 套件都提供同名
 `tsc` bin，直接執行未限定來源的 `tsc` 會交由 npm 決定其路徑。
 
-`typescript@6.0.3` 提供經典編譯器 API。它同時滿足 typescript-eslint 8.74.0
-的 TS peer `>=4.8.4 <6.1.0` 與 vue-tsc 3.3.14 的 Volar peer `<7`，所以
+`typescript@6.0.3` 提供經典編譯器 API。它同時滿足 typescript-eslint 8.75.0
+的 TS peer `>=4.8.4 <6.1.0` 與 vue-tsc 3.4.1 的 Volar peer `<7`，所以
 兩者可用一般 Node 模組解析載入。lint 使用語法規則，SFC 檢查語意見 §7。
 
 TS 7.0.2 的套件入口僅輸出版本資訊，vue-tsc 仍需 `typescript/lib/*` 與
 經典 language-service API。以 TS 7 語意執行 SFC 檢查仍須等穩定工具支援。
 Vite 與 Vitest 由建置器轉譯 TypeScript，工具設定則由 TS 7 型別檢查。
+Dependabot 暫停直接相依 `typescript` 的主要版本升級；經典 API 的相容性依 §7.3 重新驗證。
 
 ## 3. 其他驗證結論
 
@@ -106,13 +107,13 @@ template 型別錯誤另由 TS 6 語意的 `npm run typecheck:vue` 攔截（見 
 
 | 工具 | engines | 24.20.0 | 26 |
 | --- | --- | --- | --- |
-| vite 8.4.0 | `^20.19.0 \|\| >=22.12.0` | ✅ | ✅ |
+| vite 8.4.2 | `^20.19.0 \|\| >=22.12.0` | ✅ | ✅ |
 | vitest 5.1.2 | `^22.12.0 \|\| ^24.0.0 \|\| >=26.0.0` | ✅ | ✅ |
-| jsdom 31.0.1 | `^22.22.2 \|\| ^24.15.0 \|\| >=26.0.0` | ✅ | ✅ |
-| eslint 10.16.0 | `^20.19.0 \|\| ^22.13.0 \|\| >=24` | ✅ | ✅ |
+| jsdom 31.3.0 | `^22.22.2 \|\| ^24.15.0 \|\| >=26.0.0` | ✅ | ✅ |
+| eslint 10.17.0 | `^20.19.0 \|\| ^22.13.0 \|\| >=24` | ✅ | ✅ |
 | eslint-plugin-vue 10.13.0 | `^18.18.0 \|\| ^20.9.0 \|\| >=21.1.0` | ✅ | ✅ |
-| typescript-eslint 8.74.0 | `^18.18.0 \|\| ^20.9.0 \|\| >=21.1.0` | ✅ | ✅ |
-| playwright 1.65.1 | `>=20` | ✅ | ✅ |
+| typescript-eslint 8.75.0 | `^18.18.0 \|\| ^20.9.0 \|\| >=21.1.0` | ✅ | ✅ |
+| playwright 1.66.0 | `>=20` | ✅ | ✅ |
 | typescript 7.0.2 | `>=16.20.0` | ✅ | ✅ |
 
 ## 5. 標準驗證命令

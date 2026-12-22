@@ -201,6 +201,11 @@ describe("pages/HomePage（一頁式首頁）", () => {
   });
 
   it("renders the same markup as the legacy shell static/home.html", async () => {
+    // Compare the static scene in both shells with reduced motion enabled.
+    vi.stubGlobal("matchMedia", (media: string) => Object.assign(new EventTarget(), {
+      media,
+      matches: media === "(prefers-reduced-motion: reduce)",
+    }));
     const wrapper = mountHome();
     await flushPromises();
     const legacy = new DOMParser().parseFromString(readRepoFile("static/home.html"), "text/html").body;

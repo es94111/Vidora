@@ -145,6 +145,11 @@ beforeEach(() => {
   pinia = createPinia();
   setActivePinia(pinia);
   media = installMediaStubEnv();
+  // jsdom evaluates media queries against its own viewport; use the test width.
+  vi.stubGlobal("matchMedia", (media: string) => Object.assign(new EventTarget(), {
+    media,
+    matches: media === "(max-width: 980px)" && window.innerWidth <= 980,
+  }));
   useToast().clear();
   useStudyNotesStore().setClient(studyNotesClientDouble());
   Object.defineProperty(window, "innerWidth", { configurable: true, value: 1024 });
@@ -164,6 +169,7 @@ afterEach(() => {
   for (const wrapper of wrappers) wrapper.unmount();
   wrappers = [];
   media.restore();
+  vi.unstubAllGlobals();
   document.body.innerHTML = "";
 });
 
