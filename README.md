@@ -711,7 +711,7 @@ Microsoft Foundry 的 MAI 轉錄可作為轉錄供應商，依模型名稱與 Mi
 | `VIDORA_TRANSCRIPTION_API_KEY` | 對話金鑰 | 語音轉文字金鑰；與基底網址一起設定以使用第二個供應商 |
 | `VIDORA_TRANSCRIPTION_BASE_URL` | 對話基底網址 | 語音轉文字基底網址 |
 | `VIDORA_TRANSCRIPTION_PROTOCOL` | 對話協定，否則 `auto` | 語音轉文字 API 格式；值與 `VIDORA_CHAT_PROTOCOL` 相同，`auto` 會在缺少 `/audio/transcriptions` 時於 Gemini 的 `/v1beta/interactions` 重試 |
-| `VIDORA_TRANSCRIPTION_MODEL` | 供應商預設 | 語音轉文字模型（`whisper-1`，Gemini 使用 `gemini-3.5-transcribe`，Meta 使用 `muse-voice-transcribe-1.0`，MAI 使用 `MAI-Transcribe-2` 或 `MAI-Transcribe-2-Streaming`）；Gemini 名稱也會在代理伺服器後方選擇原生 API；Gemini 的 `-transcribe-live` 名稱則使用 Live API WebSocket 串流；含 `mai-transcribe` 的名稱走 MAI 格式——含 `streaming` 者用 Realtime API WebSocket 串流（估計時間），其餘（`MAI-Transcribe-2`、`MAI-Transcribe-1.5`）用 Fast Transcription 批次 API（真實詞級時間戳記與說話者分離） |
+| `VIDORA_TRANSCRIPTION_MODEL` | 供應商預設 | 語音轉文字模型（`whisper-1`，Gemini 使用 `gemini-3.5-transcribe`，Meta 使用 `muse-voice-transcribe-1.0`，MAI 使用 `MAI-Transcribe-2` 或 `MAI-Transcribe-2-Streaming`）；Gemini 名稱也會在代理伺服器後方選擇原生 API；Gemini 的 `-transcribe-live` 名稱則使用 Live API WebSocket 串流；含 `mai-transcribe` 的名稱走 MAI 格式——含 `streaming` 者用 Realtime API WebSocket 串流（估計時間），其餘（`MAI-Transcribe-2`、`MAI-Transcribe-2.5`）用 Fast Transcription 批次 API（真實詞級時間戳記與說話者分離） |
 | `VIDORA_TRANSCRIPTION_CONCURRENCY` | `4` | 同一部影片可同時送出的語音片段數；長影片會平行轉錄，供應商限制併發時設為 `1` |
 | `VIDORA_TRANSCRIPTION_CLIP_SECONDS` | `240` | 單次轉錄請求最多涵蓋的秒數（10–240），包含前後各約 5 秒的重疊；調低會增加請求次數與重疊的用量 |
 | `SERPKITE_API_KEY` | 空 | SerpKite 搜尋 API 金鑰；也可在管理頁面「網路搜尋」加密儲存 |
