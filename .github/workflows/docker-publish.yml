@@ -223,7 +223,7 @@ jobs:
           TRIVY_IMAGE_SRC: remote
         with:
           image-ref: ${{ secrets.DOCKERHUB_USERNAME }}/vidora@${{ steps.digest.outputs.digest }}
-          version: v0.76.2
+          version: v0.77.0
           severity: CRITICAL,HIGH
           ignore-unfixed: true
           trivyignores: .vidora-scan-policy/.trivyignore.yaml
@@ -287,7 +287,7 @@ jobs:
           TRIVY_IMAGE_SRC: remote
         with:
           image-ref: ${{ secrets.DOCKERHUB_USERNAME }}/vidora@${{ steps.zstd.outputs.digest }}
-          version: v0.76.2
+          version: v0.77.0
           severity: CRITICAL,HIGH
           ignore-unfixed: true
           trivyignores: .vidora-scan-policy/.trivyignore.yaml

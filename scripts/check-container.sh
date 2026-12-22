@@ -92,7 +92,7 @@ network="vidora-smoke-$$"
 docker network create "$network" >/dev/null
 db_container=$(docker run -d --network "$network" --network-alias db \
     -e "POSTGRES_PASSWORD=$database_password" \
-    postgres:19.0-trixie@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e)
+    postgres:19.0-trixie@sha256:f8f9045d6c44914ba11f543c384de341695e210d2af440c6b82a409de20a80c6)
 container=""
 cleanup() {
     if [ -n "$container" ]; then

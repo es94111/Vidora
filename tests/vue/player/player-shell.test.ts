@@ -44,6 +44,8 @@ let mounted: VueWrapper[] = [];
 beforeEach(() => {
   mediaStub = installMediaStubEnv();
   trackStub = installTrackStubEnv();
+  // Keep native track URLs inside the media stubs, independent of jsdom Blob internals.
+  urls = installObjectUrlLedger();
 });
 
 afterEach(() => {
@@ -183,7 +185,7 @@ describe("PlayerShell mount/unmount leak cycle (P13)", () => {
   it("100 cycles leave zero residual listeners, timers, object URLs and observers", async () => {
     vi.useFakeTimers();
     ledger = installListenerLedger([document, document.body]);
-    urls = installObjectUrlLedger();
+    const objectUrls = urls as ObjectUrlLedger;
     observers = installObserverLedger();
     const cycles = 100;
 
@@ -206,8 +208,8 @@ describe("PlayerShell mount/unmount leak cycle (P13)", () => {
     // No engine/board/poll/resume timer survives the cycles.
     expect(vi.getTimerCount()).toBe(0);
     // Every native-track object URL created per cycle was revoked (X20).
-    expect(urls.created.length).toBeGreaterThanOrEqual(cycles);
-    expect(urls.pending()).toHaveLength(0);
+    expect(objectUrls.created.length).toBeGreaterThanOrEqual(cycles);
+    expect(objectUrls.pending()).toHaveLength(0);
     // The captions engine observed player+container per cycle and disconnected
     // exactly one observer per cycle on destroy.
     expect(observers.observed).toBeGreaterThanOrEqual(cycles * 2);

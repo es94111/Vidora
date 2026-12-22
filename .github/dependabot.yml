@@ -30,6 +30,10 @@ updates:
     open-pull-requests-limit: 5
     cooldown:
       default-days: 7
+    ignore:
+      # ESLint and Volar require the classic TypeScript API. The compiler uses the typescript-7 alias.
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
     groups:
       frontend-minor-patch:
         patterns:
