@@ -2,9 +2,11 @@ package ai
 
 import (
 	"encoding/json"
+	"maps"
 	"math"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -20,6 +22,7 @@ var (
 	punctuationAfter  = regexp.MustCompile(`[(\[{（「『【]$`)
 	offsetSecondsRe   = regexp.MustCompile(`^\s*([0-9]+(?:\.[0-9]+)?)\s*s?\s*$`)
 	liveTokenRe       = regexp.MustCompile(`[\x{3000}-\x{30ff}\x{3400}-\x{9fff}\x{f900}-\x{faff}\x{ff00}-\x{ffef}]|[^\s\x{3000}-\x{30ff}\x{3400}-\x{9fff}\x{f900}-\x{faff}\x{ff00}-\x{ffef}]+`)
+	noSpeechReply     = regexp.MustCompile(`^[\s\p{P}]*無語音[\s\p{P}]*$`)
 	missingAudioReply = regexp.MustCompile(`(?i)(?:請|请)?\s*(?:提供|上傳|上传|附上|貼上|贴上).{0,12}(?:音訊|音讯|音檔|音档|音频|聲音|声音|錄音|录音|語音|语音)|(?:provide|upload|attach|include|send).{0,24}(?:audio|sound|recording|voice)`)
 )
 
@@ -328,7 +331,10 @@ func GeminiTranscript(response map[string]any) (map[string]any, error) {
 		}
 	}
 	segments := GeminiSegments(words)
-	if text == "" && len(segments) == 0 {
+	if noSpeechReply.MatchString(text) {
+		text = ""
+	}
+	if text == "" && len(segments) == 0 && !nobodySpoke(response, "output_text", "outputs", "steps") {
 		return nil, runtimeErrorf("Gemini 轉錄服務沒有回傳文字，請稍後重試。")
 	}
 	if len(segments) == 0 && utf8.RuneCountInString(text) <= 80 && missingAudioReply.MatchString(text) {
@@ -337,6 +343,16 @@ func GeminiTranscript(response map[string]any) (map[string]any, error) {
 	// The interaction does not report the detected language, so detection is left
 	// to the caller instead of being invented here.
 	return map[string]any{"text": text, "language": "", "segments": segments}, nil
+}
+
+// nobodySpoke tells a finished answer without text, which a clip of silence
+// gets, from something that is no answer: one of the fields for the text has to
+// be there.
+func nobodySpoke(response map[string]any, fields ...string) bool {
+	if status := textOf(response["status"]); status != "" && status != "completed" {
+		return false
+	}
+	return slices.ContainsFunc(fields, func(field string) bool { return response[field] != nil })
 }
 
 // MetaTranscript shapes a Muse response like the verbose JSON an OpenAI
@@ -377,7 +393,7 @@ func MetaTranscript(response map[string]any) (map[string]any, error) {
 		}
 		text = strings.Join(lines, "\n")
 	}
-	if text == "" && len(segments) == 0 {
+	if text == "" && len(segments) == 0 && !nobodySpoke(response, "transcript", "text", "turns") {
 		return nil, runtimeErrorf("Meta 轉錄服務沒有回傳文字，請稍後重試。")
 	}
 
@@ -626,70 +642,32 @@ func LiveWords(utterance map[string]any) []map[string]any {
 }
 
 // LiveTranscript shapes collected utterances like the verbose JSON an OpenAI
-// endpoint returns. Utterance offsets are used when every one of them has a
-// usable span; otherwise each turn gets a share of the clip by its text length.
+// endpoint returns. Without the span of every one of them only their text is
+// known: times that are made up would pass for heard ones.
 func LiveTranscript(utterances []map[string]any, duration float64) map[string]any {
 	duration = math.Max(0, duration)
-	timed := make([]map[string]any, 0, len(utterances))
-	exact := true
+	segments, lines, reported, exact := []map[string]any{}, []string{}, "", true
 	for _, utterance := range utterances {
+		lines = append(lines, textOf(utterance["text"]))
+		if reported == "" {
+			reported = textOf(utterance["language"])
+		}
 		start, startSet := optionalFloat(utterance["start"])
 		end, endSet := optionalFloat(utterance["end"])
-		copy := map[string]any{}
-		for key, value := range utterance {
-			copy[key] = value
-		}
 		if !startSet || !endSet || end <= start {
 			exact = false
+			continue
 		}
-		copy["start"] = start
-		copy["end"] = end
-		timed = append(timed, copy)
+		start = math.Min(math.Max(0, start), math.Max(0, duration-0.01))
+		timed := maps.Clone(utterance)
+		timed["start"], timed["end"] = start, math.Min(duration, math.Max(start+0.01, end))
+		segments = append(segments, GeminiSegments(LiveWords(timed))...)
 	}
-	if exact {
-		for _, utterance := range timed {
-			start := math.Min(math.Max(0, floatValue(utterance["start"])), math.Max(0, duration-0.01))
-			utterance["start"] = start
-			utterance["end"] = math.Min(duration, math.Max(start+0.01, floatValue(utterance["end"])))
-		}
-	} else {
-		weights := make([]int, 0, len(timed))
-		for _, utterance := range timed {
-			weight := DisplayWidth(textOf(utterance["text"]))
-			if weight < 1 {
-				weight = 1
-			}
-			weights = append(weights, weight)
-		}
-		total := float64(0)
-		for _, weight := range weights {
-			total += float64(weight)
-		}
-		cursor := 0.0
-		for index, utterance := range timed {
-			length := duration * float64(weights[index]) / total
-			utterance["start"] = cursor
-			utterance["end"] = math.Min(duration, cursor+length)
-			cursor = floatValue(utterance["end"])
-		}
-	}
-	segments := []map[string]any{}
-	for _, utterance := range timed {
-		segments = append(segments, GeminiSegments(LiveWords(utterance))...)
+	if !exact {
+		segments = []map[string]any{}
 	}
 	for _, segment := range segments {
 		delete(segment, "words")
-	}
-	reported := ""
-	for _, utterance := range timed {
-		if language := textOf(utterance["language"]); language != "" {
-			reported = language
-			break
-		}
-	}
-	lines := make([]string, 0, len(timed))
-	for _, utterance := range timed {
-		lines = append(lines, textOf(utterance["text"]))
 	}
 	return map[string]any{
 		"text":     strings.Join(lines, "\n"),

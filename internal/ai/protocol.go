@@ -115,7 +115,8 @@ const (
 // utterance and its voiced span gives the cue times. A run without pauses is
 // committed on a bound instead of drifting for a whole clip.
 const (
-	MAISilencePeak          = 519 // -36 dBFS
+	MAISilencePeak          = 519 // -36 dBFS, the loudest a pause may be
+	MAIQuietestPeak         = 16  // -66 dBFS, dither rather than a voice
 	MAICommitSilenceSeconds = 0.45
 	MAICommitMaxSeconds     = 8.0
 )

@@ -52,8 +52,8 @@ func TestTranscriptionRequestFields(t *testing.T) {
 		{OpenAITextTranscriptionModel, "en_US", url.Values{"model": {"gpt-transcribe"}, "response_format": {"json"}, "languages[]": {"en"}}},
 		{OpenAITextTranscriptionModel, "", url.Values{"model": {"gpt-transcribe"}, "response_format": {"json"}}},
 		{"gpt-4o-transcribe", "ja", url.Values{"model": {"gpt-4o-transcribe"}, "response_format": {"json"}, "language": {"ja"}}},
-		{"gpt-4o-transcribe-diarize", "ja", url.Values{"model": {"gpt-4o-transcribe-diarize"}, "response_format": {"verbose_json"},
-			"timestamp_granularities[]": {"segment"}, "language": {"ja"}}},
+		{"gpt-4o-transcribe-diarize", "ja", url.Values{"model": {"gpt-4o-transcribe-diarize"}, "response_format": {"diarized_json"},
+			"chunking_strategy": {"auto"}, "language": {"ja"}}},
 		{"whisper-large-v3", "ja", url.Values{"model": {"whisper-large-v3"}, "response_format": {"verbose_json"},
 			"timestamp_granularities[]": {"segment"}, "language": {"ja"}}},
 	} {
@@ -71,5 +71,39 @@ func TestTranscriptionRequestFields(t *testing.T) {
 		if !reflect.DeepEqual(sent, tc.want) {
 			t.Errorf("%s in %q sent %v, want %v", tc.model, tc.language, sent, tc.want)
 		}
+	}
+}
+
+// Only a service that says when words were spoken can be sent long clips.
+func TestReportsTimes(t *testing.T) {
+	for model, want := range map[string]bool{
+		"whisper-1": true, "gpt-transcribe": false, "gpt-4o-transcribe": false, "gpt-4o-transcribe-diarize": true,
+		"MAI-Transcribe-2": true, "MAI-Transcribe-2-Streaming": true, "muse-voice-transcribe-1.0": true, "whisper-large-v3": true,
+		"gemini-3.5-transcribe": true, "gemini-3.8-flash": false, "gemini-3.5-transcribe-live": false,
+	} {
+		if got := ReportsTimes(Provider{Model: model, BaseURL: "https://example.com/v1", ModelIsExplicit: true}); got != want {
+			t.Errorf("%s: %v", model, got)
+		}
+	}
+}
+
+// A clip of silence is an answer. A reply without any field for text is not.
+func TestAnswersWithoutText(t *testing.T) {
+	for name, tc := range map[string]struct {
+		reply map[string]any
+		fails bool
+	}{
+		"nothing said":      {reply: map[string]any{"status": "completed", "outputs": []any{}}},
+		"the agreed answer": {reply: map[string]any{"output_text": "[無語音]"}},
+		"not finished":      {reply: map[string]any{"status": "incomplete", "outputs": []any{}}, fails: true},
+		"no answer":         {reply: map[string]any{"id": "x"}, fails: true},
+	} {
+		transcript, err := GeminiTranscript(tc.reply)
+		if (err != nil) != tc.fails || err == nil && textOf(transcript["text"]) != "" {
+			t.Errorf("%s: %v, %v", name, transcript, err)
+		}
+	}
+	if transcript, err := GeminiTranscript(map[string]any{"output_text": "這段沒有無語音的問題"}); err != nil || textOf(transcript["text"]) == "" {
+		t.Errorf("a sentence with these words is speech: %v, %v", transcript, err)
 	}
 }

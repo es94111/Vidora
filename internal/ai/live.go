@@ -182,9 +182,6 @@ func geminiLiveSession(ctx context.Context, url, apiKey string, setup map[string
 	if err != nil {
 		return nil, err
 	}
-	if len(utterances) == 0 {
-		return nil, runtimeErrorf("Gemini Live 轉錄服務沒有回傳文字，請稍後重試。")
-	}
 	return LiveTranscript(utterances, duration), nil
 }
 
