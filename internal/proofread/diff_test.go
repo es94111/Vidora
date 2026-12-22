@@ -64,6 +64,36 @@ func TestApplyKeepsOnlyAdmittedWording(t *testing.T) {
 	}
 }
 
+func TestWordsOnlyOneVersionHasKeepTheirMarks(t *testing.T) {
+	cases := []struct{ name, before, after, kept, refused, old, proposal string }{
+		{"dropped before the last mark", "客服有沒有收到特速？", "客服有沒有收到？",
+			"客服有沒有收到？", "客服有沒有收到特速？", "客服有沒有收到【特速】？", "客服有沒有收到【】？"},
+		{"dropped with its comma", "特速，客服收到了。", "客服收到了。",
+			"客服收到了。", "特速，客服收到了。", "【特速】，客服收到了。", "【】客服收到了。"},
+		{"dropped where the reader put a comma", "決策樹漢隨機森林", "決策樹、隨機森林",
+			"決策樹、隨機森林", "決策樹漢隨機森林", "決策樹【漢】隨機森林", "決策樹【】、隨機森林"},
+		{"added between commas", "我們先看，這張圖。", "我們先看，左邊，這張圖。",
+			"我們先看，左邊，這張圖。", "我們先看，這張圖。", "我們先看，【】這張圖。", "我們先看，【左邊】，這張圖。"},
+		{"added English word", "we ran query again", "we ran the query again",
+			"we ran the query again", "we ran query again", "we ran 【】query again", "we ran 【the】 query again"},
+	}
+	for _, c := range cases {
+		change := compare(c.before, c.after)
+		if len(change.hunks) != 1 {
+			t.Fatalf("%s: hunks %+v", c.name, change.hunks)
+		}
+		if got := change.apply(func(int) bool { return true }); got != c.kept {
+			t.Errorf("%s, admitted: %q, want %q", c.name, got, c.kept)
+		}
+		if got := change.apply(func(int) bool { return false }); got != c.refused {
+			t.Errorf("%s, turned down: %q, want %q", c.name, got, c.refused)
+		}
+		if old, proposal := change.marked(0); old != c.old || proposal != c.proposal {
+			t.Errorf("%s, as a question: %q against %q, want %q against %q", c.name, old, proposal, c.old, c.proposal)
+		}
+	}
+}
+
 func TestSoundAlike(t *testing.T) {
 	near := [][2]string{
 		{"渡女和", "度擬合"}, {"射程時", "設成10"}, {"射程", "設成"}, {"拆", "參"}, {"篮", "欄"},
@@ -87,12 +117,40 @@ func TestSoundAlike(t *testing.T) {
 
 func TestSoundMatchIgnoresTheNeighbours(t *testing.T) {
 	heard := "如果有问题可以在课程论坛发问或是寄信"
-	if a, b := soundMatch("課程論壇發問", heard), soundMatch("課程討論區發問", heard); a < 0.95 || a-b < 0.15 {
+	if a, b := soundMatch("課程論壇發問", heard, false, false), soundMatch("課程討論區發問", heard, false, false); a < 0.95 || a-b < 0.15 {
 		t.Errorf("the recording says 論壇: %.2f against %.2f", a, b)
 	}
 	heard = "在seek it learn里面L2"
-	if a, b := soundMatch("secure learning", heard), soundMatch("scikit-learn", heard); b-a < 0.15 {
+	if a, b := soundMatch("secure learning", heard, false, false), soundMatch("scikit-learn", heard, false, false); b-a < 0.15 {
 		t.Errorf("the recording says scikit-learn: %.2f against %.2f", a, b)
+	}
+}
+
+func TestHearingBacksWordsAgainstNoWords(t *testing.T) {
+	cases := []struct {
+		name, before, after, heard string
+		want                       int
+	}{
+		{"dropped at the end, other words heard", "客服有沒有收到特速？", "客服有沒有收到？", "客服有沒有收到特殊", -1},
+		{"dropped at the end, unrelated words heard", "客服有沒有收到大家的特速？", "客服有沒有收到？", "客服有沒有收到新的合約書", -1},
+		{"dropped at the end, nothing heard", "客服有沒有收到特速？", "客服有沒有收到？", "客服有沒有收到", 1},
+		{"dropped at the start, other words heard", "特速客服有沒有收到？", "客服有沒有收到？", "特殊客服有沒有收到", -1},
+		{"dropped at the start, nothing heard", "特速客服有沒有收到？", "客服有沒有收到？", "客服有沒有收到", 1},
+		{"dropped inside, other words heard", "客服特速收到了", "客服收到了", "客服特殊收到了", -1},
+		{"dropped inside, nothing heard", "客服特速收到了", "客服收到了", "客服收到了", 1},
+		{"nothing left, other words heard", "特速", "", "特殊", -1},
+		{"added at the end and heard", "客服有沒有收到？", "客服有沒有收到客訴？", "客服有沒有收到客訴", 1},
+		{"added at the end, not heard", "客服有沒有收到？", "客服有沒有收到客訴？", "客服有沒有收到", -1},
+		{"added inside and heard", "我們先看這張圖", "我們先看左邊這張圖", "我們先看左邊這張圖", 1},
+	}
+	for _, c := range cases {
+		change := compare(c.before, c.after)
+		if len(change.hunks) != 1 {
+			t.Fatalf("%s: hunks %+v", c.name, change.hunks)
+		}
+		if got := change.favours(0, c.heard); got != c.want {
+			t.Errorf("%s: %d, want %d", c.name, got, c.want)
+		}
 	}
 }
 

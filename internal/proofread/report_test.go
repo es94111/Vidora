@@ -157,6 +157,7 @@ func TestPartsMarkTheWording(t *testing.T) {
 		{"這就是過渡擬合", "這就是過度擬合。", []Part{{Text: "這就是過"}, {Text: "度", Was: "渡", Changed: true}, {Text: "擬合。"}}},
 		{"use the the index", "use the index", []Part{{Text: "use the "}, {Was: "the", Changed: true}, {Text: "index"}}},
 		{"三層 L2", "三層的 L2 正則化", []Part{{Text: "三層"}, {Text: "的", Changed: true}, {Text: " L2 "}, {Text: "正則化", Changed: true}}},
+		{"有沒有收到特速？", "有沒有收到？", []Part{{Text: "有沒有收到"}, {Was: "特速", Changed: true}, {Text: "？"}}},
 		{"一樣", "一樣", []Part{{Text: "一樣"}}},
 	} {
 		if got := Parts(tc.before, tc.after); !reflect.DeepEqual(got, tc.want) {

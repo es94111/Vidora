@@ -313,8 +313,8 @@ func Run(cues []Cue, options Options, tools Tools, saved *State) (*Result, error
 }
 
 // prepare fills what a new or decoded state lacks. A Chinese transcript is
-// written in Traditional characters from the start: that needs no judgement, and
-// the readings can then concentrate on what was misheard.
+// written in Traditional characters and full-width marks from the start: that
+// needs no judgement, and the readings can then concentrate on what was misheard.
 func (r *run) prepare() {
 	s := r.state
 	if s.Heard == nil {
@@ -339,11 +339,24 @@ func (r *run) prepare() {
 		return
 	}
 	s.Texts = map[int64]string{}
-	for _, cue := range r.cues {
-		if text := Traditional(cue.Text); r.chinese && text != cue.Text && !r.options.Decided[cue.ID] {
+	for i, cue := range r.cues {
+		if text := r.original(i); text != cue.Text && !r.options.Decided[cue.ID] {
 			s.Texts[cue.ID] = text
 		}
 	}
+}
+
+// original is what the recogniser wrote for the cue at index i, in the script the
+// run works with.
+func (r *run) original(i int) string { return r.typeset(r.cues[i].Text) }
+
+// typeset gives any text that enters a Chinese transcript the same characters
+// and marks, whoever wrote it: the recogniser, the reader or the second hearing.
+func (r *run) typeset(text string) string {
+	if r.chinese {
+		return Punctuate(Traditional(text))
+	}
+	return text
 }
 
 func (r *run) check() error {

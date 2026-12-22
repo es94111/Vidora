@@ -362,19 +362,16 @@ func Parts(before, after string) []Part {
 	c := compare(before, after)
 	parts := []Part{}
 	add := func(tokens []token) {
-		var out strings.Builder
-		for _, item := range tokens {
-			out.WriteString(item.text)
-		}
-		if out.Len() > 0 {
-			parts = append(parts, Part{Text: out.String()})
+		if text := written(tokens); text != "" {
+			parts = append(parts, Part{Text: text})
 		}
 	}
 	at := 0
 	for _, h := range c.hunks {
-		add(c.b[at:h.b0])
+		_, now := c.places(h)
+		add(c.b[at:now.first])
 		parts = append(parts, Part{Text: h.to, Was: h.from, Changed: true})
-		at = h.b1
+		at = now.last
 	}
 	add(c.b[at:])
 	return parts

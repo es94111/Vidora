@@ -367,6 +367,109 @@ func TestNumbersNeedToBeHeard(t *testing.T) {
 	}
 }
 
+func TestOneRecogniserCannotSettleANumber(t *testing.T) {
+	// It hears another number the second time, so it knows neither.
+	m := &model{t: t, picks: prefers("2191"),
+		doubts: func(text string) string {
+			if strings.Contains(text, "2990") {
+				return "2990"
+			}
+			return ""
+		},
+		reads: func(_ int, text, heard string) string {
+			if strings.Contains(heard, "2191") {
+				return strings.Replace(text, "2990", "2191", 1)
+			}
+			return ""
+		}}
+	tools := m.listening("年费是2191元,谢谢大家")
+	tools.Independent = false
+	result := mustRun(t, cuesOf("年費是2990元。", "謝謝大家。"), Options{Rounds: 7}, tools)
+	if len(result.Texts) != 0 || len(result.Doubts) != 1 || result.Doubts[0].Suggestion != "年費是2191元。" {
+		t.Fatalf("texts %v, doubts %+v", result.Texts, result.Doubts)
+	}
+}
+
+func TestNumberHeardTwiceOutweighsAGuess(t *testing.T) {
+	for _, independent := range []bool{true, false} {
+		for rounds, asked := range map[int]int{1: 0, 7: 1} {
+			// The reader has the idea in the first round only, or in every round.
+			m := &model{t: t, picks: prefers("40"), reads: func(round int, text, _ string) string {
+				if round > rounds {
+					return ""
+				}
+				return strings.Replace(text, "4毫秒", "40毫秒", 1)
+			}}
+			tools := m.listening("同一个查询只花了4毫秒,谢谢大家")
+			tools.Independent = independent
+			result := mustRun(t, cuesOf("同一個查詢只花了4毫秒。", "謝謝大家。"), Options{Rounds: 7}, tools)
+			if len(result.Texts) != 0 || len(result.Doubts) != asked {
+				t.Errorf("independent %v, idea in %d rounds: texts %v, doubts %+v", independent, rounds, result.Texts, result.Doubts)
+			}
+		}
+	}
+}
+
+func TestDroppedWordsMustBeMissingFromTheRecording(t *testing.T) {
+	for name, c := range map[string]struct {
+		heard       string
+		independent bool
+		prefer      string
+		text        string
+		asked       int
+	}{
+		"other words are heard in their place": {"客服有沒有收到特殊,謝謝大家", false, "", "", 1},
+		"nothing is heard, the judge agrees":   {"客服有沒有收到,謝謝大家", false, "收到？", "客服有沒有收到？", 0},
+		"nothing is heard, the judge wavers":   {"客服有沒有收到,謝謝大家", false, "", "", 1},
+		"another model hears nothing":          {"客服有沒有收到,謝謝大家", true, "", "", 1},
+	} {
+		m := &model{t: t, reads: replaces("特速", "")}
+		if c.prefer != "" {
+			m.picks = prefers(c.prefer)
+		}
+		tools := m.listening(c.heard)
+		tools.Independent = c.independent
+		result := mustRun(t, cuesOf("客服有沒有收到特速？", "謝謝大家。"), Options{Rounds: 7}, tools)
+		if result.Texts[1] != c.text || len(result.Doubts) != c.asked || result.Clips == 0 {
+			t.Errorf("%s: texts %v, doubts %+v, %d clips", name, result.Texts, result.Doubts, result.Clips)
+		}
+	}
+}
+
+func TestWordsHeardTwiceAreQuestionedOnlyWhenTheyComeUpAgain(t *testing.T) {
+	for rounds, asked := range map[int]int{1: 0, 7: 1} {
+		m := &model{t: t}
+		m.doubts = func(text string) string {
+			if m.round <= rounds && strings.Contains(text, "尾牙") {
+				return "尾牙"
+			}
+			return ""
+		}
+		tools := m.listening("下週五是公司尾牙,謝謝大家")
+		tools.Independent = false
+		result := mustRun(t, cuesOf("下週五是公司尾牙。", "謝謝大家。"), Options{Rounds: 7}, tools)
+		if result.Clips == 0 || len(result.Doubts) != asked {
+			t.Errorf("flagged in %d rounds: %d clips, doubts %+v", rounds, result.Clips, result.Doubts)
+		}
+	}
+}
+
+func TestOneRecogniserGetsASecondSayOnlyWhereInDoubt(t *testing.T) {
+	// The judge would take 路燈 as well, had anybody asked.
+	m := &model{t: t, picks: prefers("繳交", "路燈"), doubts: func(text string) string {
+		if strings.Contains(text, "角焦") {
+			return "角焦"
+		}
+		return ""
+	}}
+	tools := m.listening("作業繳交期限是明天,可以在課程路燈發問")
+	tools.Independent = false
+	result := mustRun(t, cuesOf("作業角焦期限是明天。", "可以在課程論壇發問。"), Options{Rounds: 7}, tools)
+	if !reflect.DeepEqual(result.Texts, map[int64]string{1: "作業繳交期限是明天。"}) || !result.Changes[0].Heard || len(result.Doubts) != 0 {
+		t.Fatalf("texts %v, changes %+v, doubts %+v", result.Texts, result.Changes, result.Doubts)
+	}
+}
+
 func TestSecondHearingGivesTheReaderNewEvidence(t *testing.T) {
 	// The reader only recognises the product name once it was heard properly.
 	m := &model{t: t,
@@ -462,6 +565,48 @@ func TestSimplifiedTextIsConvertedWithoutAModel(t *testing.T) {
 	}
 }
 
+func TestPunctuate(t *testing.T) {
+	for _, c := range [][2]string{
+		{"有,總共收到23件,其中5件要求退款", "有，總共收到23件，其中5件要求退款"}, {"有, 總共", "有，總共"}, {"這樣可以嗎?", "這樣可以嗎？"},
+		{"真的?!好", "真的？！好"}, {"他說:「好」,然後走了.", "他說：「好」，然後走了。"}, {"用 Python,然後", "用 Python，然後"}, {"這樣 OK?", "這樣 OK？"},
+		{"從10:30到12:00,共1,500人", "從10:30到12:00，共1,500人"}, {"第2.0版.", "第2.0版。"},
+		{"用 Python, Go 都行", "用 Python, Go 都行"}, {"嗯...好", "嗯...好"}, {"看 https://a.tw/b?c=1 這頁", "看 https://a.tw/b?c=1 這頁"},
+		{"OK, let's go.", "OK, let's go."}, {"謝謝大家。", "謝謝大家。"}, {"", ""},
+	} {
+		if got := Punctuate(c[0]); got != c[1] {
+			t.Errorf("Punctuate(%q) = %q, want %q", c[0], got, c[1])
+		}
+	}
+}
+
+func TestMarksOfAChineseTranscriptAreFullWidth(t *testing.T) {
+	// The reader repairs a word and writes the comma the way it always does.
+	m := &model{t: t, reads: replaces("過渡擬合，", "過度擬合,"), picks: prefers("過度")}
+	result := mustRun(t, cuesOf("這是過渡擬合,很常見", "好,我們繼續", "OK, let's go."), Options{Rounds: 7}, m.tools())
+	want := map[int64]string{1: "這是過度擬合，很常見", 2: "好，我們繼續"}
+	if !reflect.DeepEqual(result.Texts, want) || len(result.Changes) != 1 || result.Rounds[0].Tidied != 0 {
+		t.Fatalf("texts %v, changes %+v, rounds %+v", result.Texts, result.Changes, result.Rounds)
+	}
+
+	// A model that answers in Simplified Chinese does not turn the cue back.
+	m = &model{t: t, picks: prefers("過度", "过度"), reads: func(_ int, text, _ string) string {
+		if strings.Contains(text, "過渡") {
+			return "这是过度拟合,很常见"
+		}
+		return ""
+	}}
+	result = mustRun(t, cuesOf("這是過渡擬合，很常見"), Options{Rounds: 7}, m.tools())
+	if got := result.Texts[1]; got != "這是過度擬合，很常見" {
+		t.Fatalf("a Simplified reply was written as %q", got)
+	}
+
+	m = &model{t: t}
+	result = mustRun(t, cuesOf("So, what is regularization?", "It keeps the weights small."), Options{Rounds: 1}, m.tools())
+	if len(result.Texts) != 0 {
+		t.Fatalf("an English transcript was rewritten: %v", result.Texts)
+	}
+}
+
 func TestDecidedCuesAreLeftAlone(t *testing.T) {
 	m := &model{t: t, reads: replaces("過渡", "過度"), picks: prefers("過度")}
 	result := mustRun(t, cuesOf("過渡擬合很常見。", "怎麼避免過渡擬合？", "谢谢大家。"),
@@ -491,6 +636,72 @@ func TestRepairSpreadsToTheSameMistakeElsewhere(t *testing.T) {
 	want := map[int64]string{1: "第一步先繳交作業。", 3: "記得準時繳交報告。"}
 	if !reflect.DeepEqual(result.Texts, want) {
 		t.Fatalf("texts = %v", result.Texts)
+	}
+}
+
+func TestRepairSpreadsInItsFinalWording(t *testing.T) {
+	// Both cues first become 評證. Only one is noticed again and becomes 憑證.
+	m := &model{t: t, picks: prefers("憑證", "評證"), reads: func(round int, text, _ string) string {
+		if round > 1 && strings.HasPrefix(text, "我們") {
+			return strings.Replace(text, "評證", "憑證", 1)
+		}
+		return strings.Replace(text, "平正", "評證", 1)
+	}}
+	result := mustRun(t, cuesOf("上週的平正過期。", "中間還有別的事。", "我們會自動更新平正。"), Options{Rounds: 7}, m.tools())
+	want := map[int64]string{1: "上週的憑證過期。", 3: "我們會自動更新憑證。"}
+	if !reflect.DeepEqual(result.Texts, want) {
+		t.Fatalf("texts = %v", result.Texts)
+	}
+}
+
+func TestSingleCharacterRepairSpreadsWithItsNeighbour(t *testing.T) {
+	m := &model{t: t, picks: prefers("訓練集", "年級", "做得好", "我做的"), reads: func(_ int, text, _ string) string {
+		if strings.HasPrefix(text, "先看") {
+			return strings.NewReplacer("訓練級", "訓練集", "做的好", "做得好").Replace(text)
+		}
+		return ""
+	}}
+	asked := 0
+	picks := m.picks
+	m.picks = func(a, b, heard string) string {
+		if strings.Contains(a, "我做") {
+			asked++ // 的 and 得 depend on the sentence they stand in
+		}
+		return picks(a, b, heard)
+	}
+	result := mustRun(t, cuesOf("先看訓練級的誤差，做的好不好。", "他們是同年級的學生。", "訓練級的資料要夠多。", "這是我做的投影片。"), Options{Rounds: 7}, m.tools())
+	want := map[int64]string{1: "先看訓練集的誤差，做得好不好。", 3: "訓練集的資料要夠多。"}
+	if !reflect.DeepEqual(result.Texts, want) || asked != 0 {
+		t.Fatalf("texts = %v, %d questions about 我做的", result.Texts, asked)
+	}
+}
+
+func TestLaterRoundsLeaveThePunctuationAlone(t *testing.T) {
+	// Somebody moves a comma in every round, and drops the full stop.
+	m := &model{t: t, picks: prefers("過度"), reads: func(round int, text, _ string) string {
+		if strings.HasPrefix(text, "這") {
+			return []string{"這，就是過度擬合", "這就是，過度擬合", "這就是過度，擬合"}[min(round, 3)-1]
+		}
+		if round == 2 {
+			return strings.Replace(text, "雜訓", "雜訊", 1)
+		}
+		return ""
+	}}
+	m.picks = prefers("過度", "雜訊")
+	result := mustRun(t, cuesOf("這就是過渡擬合。", "模型把雜訓記住了。"), Options{Rounds: 7}, m.tools())
+	if got := result.Texts[1]; got != "這就是，過度擬合。" || len(result.Rounds) != 3 || result.Rounds[2].Tidied != 0 {
+		t.Fatalf("cue 1 = %q, rounds %+v", got, result.Rounds)
+	}
+}
+
+func TestClosed(t *testing.T) {
+	for _, c := range [][3]string{
+		{"謝謝大家。", "謝謝大家", "謝謝大家。"}, {"謝謝大家。", "謝謝大家，", "謝謝大家，"}, {"謝謝大家", "謝謝各位", "謝謝各位"},
+		{"成長 12%。", "成長了 12%", "成長了 12%。"}, {"So we...", "So we", "So we"}, {"Why?", "Why", "Why?"}, {"嗯。", "", ""},
+	} {
+		if got := closed(c[0], c[1]); got != c[2] {
+			t.Errorf("closed(%q, %q) = %q, want %q", c[0], c[1], got, c[2])
+		}
 	}
 }
 

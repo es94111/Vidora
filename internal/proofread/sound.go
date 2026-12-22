@@ -211,8 +211,9 @@ func splitSyllable(s string) (string, string) {
 
 // soundMatch finds the stretch of heard that sounds most like text and returns
 // how close it is. The clip usually carries words from neighbouring cues, so
-// everything around the best stretch is ignored.
-func soundMatch(text, heard string) float64 {
+// everything around the best stretch is ignored, unless the stretch has to begin
+// where heard begins or end where it ends.
+func soundMatch(text, heard string, first, last bool) float64 {
 	want, have := pronounce(text), pronounce(heard)
 	if len(want) == 0 || len(have) == 0 {
 		return 0
@@ -221,6 +222,11 @@ func soundMatch(text, heard string) float64 {
 		want, have = spell(want), spell(have)
 	}
 	row := make([]float64, len(have)+1) // zero: a match may start anywhere
+	for j := range row {
+		if first {
+			row[j] = float64(j)
+		}
+	}
 	for i, left := range want {
 		previous := row[0]
 		row[0] = float64(i + 1)
@@ -229,5 +235,9 @@ func soundMatch(text, heard string) float64 {
 			previous, row[j+1] = row[j+1], best
 		}
 	}
-	return max(0, 1-slices.Min(row)/float64(len(want)))
+	cost := slices.Min(row)
+	if last {
+		cost = row[len(have)]
+	}
+	return max(0, 1-cost/float64(len(want)))
 }

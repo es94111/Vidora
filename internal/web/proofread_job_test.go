@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -307,9 +308,9 @@ func TestProofreadingSkips(t *testing.T) {
 	}
 }
 
-// The reader finds nothing odd in "雜訊" where the speaker said "雜音"; only a
-// second recogniser notices, and the judge settles which one is right.
-func TestProofreadingHearsTheRecordingWithTheBackupModel(t *testing.T) {
+// The reader finds nothing odd in "雜訊" where the speaker said "雜音"; only
+// another recogniser notices, and the judge settles which one is right.
+func TestProofreadingHearsTheRecordingWithAnotherModel(t *testing.T) {
 	if !speech.HasFFmpeg() {
 		t.Skip("listening again requires ffmpeg")
 	}
@@ -321,14 +322,34 @@ func TestProofreadingHearsTheRecordingWithTheBackupModel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	for name, tc := range map[string]struct {
+		backup, chosen string
+		heardBy        string // who heard the clips, or "" when no other model could
+		mentions       []string
+	}{
+		"a backup service":             {backup: "second-model", heardBy: "second-model", mentions: []string{"另一個辨識模型 second-model 重聽核對"}},
+		"a model the deployment chose": {chosen: "chosen-model", heardBy: "chosen-model", mentions: []string{"另一個辨識模型 chosen-model 重聽核對"}},
+		"a chosen model is refused": {backup: "second-model", chosen: "refused-model", heardBy: "second-model",
+			mentions: []string{"辨識模型 refused-model 試聽失敗", "另一個辨識模型 second-model 重聽核對"}},
+		"nobody else can listen": {chosen: "refused-model", mentions: []string{"辨識模型 refused-model 試聽失敗", "同一個辨識模型重聽"}},
+	} {
+		t.Run(name, func(t *testing.T) { hearWithAnotherModel(t, data, tc.backup, tc.chosen, tc.heardBy, tc.mentions) })
+	}
+}
+
+func hearWithAnotherModel(t *testing.T, recording []byte, backup, chosen, heardBy string, mentions []string) {
 	var hearing sync.Mutex
-	heardBy := []string{}
+	heard := []string{}
 	speechService := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if err := r.ParseMultipartForm(1 << 22); err != nil {
 			t.Errorf("read clip: %v", err)
 		}
+		if r.FormValue("model") == "refused-model" {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
 		hearing.Lock()
-		heardBy = append(heardBy, r.FormValue("model")+"/"+r.FormValue("language"))
+		heard = append(heard, r.FormValue("model")+"/"+r.FormValue("language"))
 		hearing.Unlock()
 		writeJSON(w, http.StatusOK, map[string]any{"text": "今天要談音響的保養方式。喇叭一直有雜音。所以先檢查線材。"})
 	}))
@@ -353,7 +374,7 @@ func TestProofreadingHearsTheRecordingWithTheBackupModel(t *testing.T) {
 	if _, err := server.store.ReplaceSegments(t.Context(), f.videoID, segments, &f.owner, nil); err != nil {
 		t.Fatal(err)
 	}
-	setAudioExportSource(t, server, f.videoID, data)
+	setAudioExportSource(t, server, f.videoID, recording)
 	if _, err := server.db.ExecContext(t.Context(), "UPDATE videos SET duration_ms = 12000 WHERE id = ?", f.videoID); err != nil {
 		t.Fatal(err)
 	}
@@ -373,55 +394,77 @@ func TestProofreadingHearsTheRecordingWithTheBackupModel(t *testing.T) {
 		}
 		return textOf(saved["id"])
 	}
-	backup := service("second-model", nil)
-	service("first-model", map[string]any{"backup_id": backup, "is_default": true})
+	main := map[string]any{"is_default": true}
+	if backup != "" {
+		main["backup_id"] = service(backup, nil)
+	}
+	service("first-model", main)
 
 	model := &listener{said: map[string]string{"喇叭一直有雜訊。": "喇叭一直有雜音。"}, unnoticed: []string{"喇叭一直有雜訊。"}}
 	f.useChat(model.serve(t))
+	server.environment[correctionListenerEnv] = chosen
 	finished, messages := f.run("ai_correct", map[string]any{"language": map[string]any{"mode": "fixed", "ids": []any{"zh"}}}, f.server.jobStepAICorrect)
 	if finished["status"] != "completed" {
 		t.Fatalf("job = %v (%v)", finished["status"], finished["error"])
 	}
-	if got := f.sources()[1]; got != "喇叭一直有雜音。" {
-		t.Fatalf("cue = %q, want what the second model heard\n%s", got, strings.Join(messages, "\n"))
-	}
-	if slices.ContainsFunc(heardBy, func(by string) bool { return by != "second-model/zh" }) || len(heardBy) == 0 {
-		t.Fatalf("clips went to %v, want only the backup model", heardBy)
-	}
-	report := f.report()
-	if !report.Independent || report.Clips != len(heardBy) || report.HeardMS == 0 || report.HeardMS > 12000 ||
-		len(report.Items) != 1 || !report.Items[0].Edits[0].Heard {
-		t.Fatalf("report = %+v", report)
-	}
-	if !containsMessage(messages, "另一個辨識模型 second-model 重聽核對") {
-		t.Errorf("the job log does not name the second model:\n%s", strings.Join(messages, "\n"))
+	for _, fragment := range mentions {
+		if !containsMessage(messages, fragment) {
+			t.Errorf("the job log does not mention %q:\n%s", fragment, strings.Join(messages, "\n"))
+		}
 	}
 	if left, _ := filepath.Glob(filepath.Join(server.dataDir, "vidora-job-proofread-*")); len(left) != 0 {
 		t.Errorf("the recording was left behind: %v", left)
 	}
+	report := f.report()
+	if heardBy == "" {
+		if got := f.sources()[1]; got != "喇叭一直有雜訊。" || report.Independent || report.Clips != 0 || len(heard) != 0 {
+			t.Fatalf("cue = %q, heard by %v, report %+v", got, heard, report)
+		}
+		return
+	}
+	if got := f.sources()[1]; got != "喇叭一直有雜音。" {
+		t.Fatalf("cue = %q, want what %s heard\n%s", got, heardBy, strings.Join(messages, "\n"))
+	}
+	if slices.ContainsFunc(heard, func(by string) bool { return by != heardBy+"/zh" }) {
+		t.Fatalf("clips went to %v, want only %s", heard, heardBy)
+	}
+	// One more request than clips: the model is tried before the run counts on it.
+	if !report.Independent || report.Clips == 0 || report.Clips != len(heard)-1 || report.HeardMS == 0 || report.HeardMS > 12000 ||
+		len(report.Items) != 1 || !report.Items[0].Edits[0].Heard {
+		t.Fatalf("%d requests, report = %+v", len(heard), report)
+	}
 }
 
-func TestSecondRecogniserIsAnotherModel(t *testing.T) {
+func TestOtherRecognisers(t *testing.T) {
 	keyed := func(model string) ai.Provider {
-		return ai.Provider{APIKey: "key", BaseURL: "https://" + model + ".example.test", Model: model}
+		return ai.Provider{APIKey: "key", BaseURL: "https://" + path.Base(model) + ".example.test", Model: model}
 	}
-	main := keyed("openai/whisper-large-v3")
-	unusable := ai.Provider{BaseURL: "https://example.test", Model: "gpt-transcribe"}
+	openai := ai.Provider{APIKey: "key", BaseURL: ai.DefaultBaseURL, Model: ai.DefaultTranscriptionModel}
+	keyless := ai.Provider{BaseURL: ai.DefaultBaseURL, Model: ai.DefaultTranscriptionModel}
 	for name, tc := range map[string]struct {
-		fallbacks   []ai.Provider
-		want        string
-		independent bool
+		main      ai.Provider
+		chosen    string
+		fallbacks []ai.Provider
+		want      []string
 	}{
-		"no backup":             {nil, main.Model, false},
-		"same model elsewhere":  {[]ai.Provider{keyed("Whisper-Large-v3")}, main.Model, false},
-		"another model":         {[]ai.Provider{keyed("whisper-large-v3"), keyed("gemini-3-flash"), keyed("third")}, "gemini-3-flash", true},
-		"another without a key": {[]ai.Provider{unusable}, main.Model, false},
+		"nothing else is known":     {keyed("openai/whisper-large-v3"), "", nil, nil},
+		"same model elsewhere":      {keyed("openai/whisper-large-v3"), "Whisper-Large-v3", []ai.Provider{keyed("Whisper-Large-v3")}, nil},
+		"backups in order":          {keyed("openai/whisper-large-v3"), "", []ai.Provider{keyed("whisper-large-v3"), keyed("gemini-3-flash"), keyed("third")}, []string{"gemini-3-flash", "third"}},
+		"a backup without a key":    {keyed("openai/whisper-large-v3"), "", []ai.Provider{{BaseURL: "https://example.test", Model: "other"}}, nil},
+		"the service has another":   {openai, "", nil, []string{"gpt-transcribe"}},
+		"the deployment chose one":  {openai, " my-model ", []ai.Provider{keyed("backup")}, []string{"my-model", "backup", "gpt-transcribe"}},
+		"only the backup has a key": {keyless, "my-model", []ai.Provider{keyed("backup")}, []string{"backup"}},
 	} {
-		provider := main
-		provider.Fallbacks = tc.fallbacks
-		got, independent := secondRecogniser(provider)
-		if got.Model != tc.want || independent != tc.independent || independent && got.Fallbacks != nil {
-			t.Errorf("%s: %q, independent %v, fallbacks %v", name, got.Model, independent, got.Fallbacks)
+		tc.main.Fallbacks = tc.fallbacks
+		got := []string(nil)
+		for _, candidate := range otherRecognisers(tc.main, tc.chosen) {
+			got = append(got, candidate.Model)
+			if candidate.Fallbacks != nil {
+				t.Errorf("%s: %s would fall back to another model", name, candidate.Model)
+			}
+		}
+		if !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: %q, want %q", name, got, tc.want)
 		}
 	}
 }

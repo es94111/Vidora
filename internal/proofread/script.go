@@ -87,6 +87,42 @@ func hasSimplified(text string) bool {
 	})
 }
 
+// fullWidth gives the marks recognisers leave in Chinese their usual form.
+var fullWidth = map[rune]rune{',': '，', '?': '？', '!': '！', ':': '：', ';': '；', '.': '。'}
+
+// Punctuate writes the marks of a Chinese sentence full-width. Those inside
+// numbers, times, addresses and foreign phrases stay as they are.
+func Punctuate(text string) string {
+	if !strings.ContainsAny(text, ",?!:;.") || !strings.ContainsFunc(text, isHan) {
+		return text
+	}
+	runes := []rune(text)
+	out := make([]rune, 0, len(runes))
+	for i := 0; i < len(runes); i++ {
+		next := i + 1
+		for next < len(runes) && runes[next] == ' ' {
+			next++
+		}
+		mark, known := fullWidth[runes[i]]
+		if known {
+			afterHan := len(out) > 0 && (isHan(out[len(out)-1]) || out[len(out)-1] > unicode.MaxLatin1 && unicode.IsPunct(out[len(out)-1]))
+			closing := next == len(runes) || isHan(runes[next])
+			if runes[i] == '.' {
+				known = afterHan && closing // not 2.0, a.m. or an ellipsis
+			} else {
+				known = afterHan || closing
+			}
+		}
+		if !known {
+			out = append(out, runes[i])
+			continue
+		}
+		out = append(out, mark)
+		i = next - 1 // the full-width form brings its own space
+	}
+	return string(out)
+}
+
 // Traditional writes Simplified Chinese the way Taiwan does. Text without a
 // Simplified-only character is returned as it is, so 皇后 and 公里 survive.
 func Traditional(text string) string {

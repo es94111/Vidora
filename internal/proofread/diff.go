@@ -270,6 +270,39 @@ func (c *comparison) joins(last, next hunk) bool {
 		!strings.ContainsFunc(joinTokens(c.a[last.a1:next.a0]), unicode.IsPunct)
 }
 
+// place is one side of a hunk: where its words stand, or would stand, and how
+// far the marks around them reach.
+type place struct{ start, first, last, end int }
+
+// places locates a hunk in both versions. Words that only one version has take
+// the marks around them along, so a comma never lands on the wrong side of them.
+func (c comparison) places(h hunk) (old, proposal place) {
+	marked := func(tokens []token, i int) bool { return i >= 0 && i < len(tokens) && tokens[i].kind == gap }
+	locate := func(tokens []token, first, last int, behind bool) place {
+		p := place{start: first, first: first, last: last, end: last}
+		if marked(tokens, first-1) {
+			p.start--
+		}
+		if marked(tokens, last) {
+			p.end++
+		}
+		if first == last && !behind {
+			p.first, p.last = p.start, p.start
+		}
+		return p
+	}
+	return locate(c.a, h.a0, h.a1, marked(c.b, h.b0-1)), locate(c.b, h.b0, h.b1, marked(c.a, h.a0-1))
+}
+
+// written returns tokens exactly as they stand in the text.
+func written(tokens []token) string {
+	var out strings.Builder
+	for _, item := range tokens {
+		out.WriteString(item.text)
+	}
+	return out.String()
+}
+
 func joinKeys(tokens []token) string {
 	var out strings.Builder
 	for _, item := range tokens {
@@ -278,17 +311,12 @@ func joinKeys(tokens []token) string {
 	return out.String()
 }
 
-func joinTokens(tokens []token) string {
-	var out strings.Builder
-	for _, item := range tokens {
-		out.WriteString(item.text)
-	}
-	return strings.TrimFunc(out.String(), func(r rune) bool { return unicode.IsSpace(r) })
-}
+func joinTokens(tokens []token) string { return strings.TrimFunc(written(tokens), unicode.IsSpace) }
 
 // apply writes the newer version, keeping only the wording changes keep admits.
-// Formatting always follows the newer version; a value both versions agree on
-// keeps the notation the transcript already had.
+// Formatting follows the newer version, except around words that it dropped or
+// added in vain; a value both versions agree on keeps the notation the
+// transcript already had.
 func (c comparison) apply(keep func(index int) bool) string {
 	convert := func(text string) string { return text }
 	if !hasSimplified(joinTokens(c.b)) {
@@ -300,8 +328,7 @@ func (c comparison) apply(keep func(index int) bool) string {
 		if text == "" {
 			return
 		}
-		// Words the newer version dropped come back without the space that
-		// used to separate them.
+		// Words that come back do so without the space that used to separate them.
 		first, _ := utf8.DecodeRuneInString(text)
 		if (back || restored) && isWordRune(first) && isWordRune(last) {
 			out.WriteByte(' ')
@@ -310,51 +337,48 @@ func (c comparison) apply(keep func(index int) bool) string {
 		last, _ = utf8.DecodeLastRuneInString(text)
 		restored = back
 	}
-	next := 0
-	for i := 0; i <= len(c.b); i++ {
-		for next < len(c.hunks) && c.hunks[next].b0 == i {
-			current := c.hunks[next]
-			next++
-			if !keep(next - 1) {
-				write(convert(current.from), true)
-			} else if current.b1 > current.b0 {
-				for _, item := range c.b[current.b0:current.b1] {
-					write(item.text, false)
-				}
+	at := 0
+	agreed := func(end int) {
+		for ; at < end; at++ {
+			item := c.b[at]
+			if i, ok := c.same[at]; ok && (item.kind == number || c.a[i].kind == number) {
+				item.text = c.a[i].text
 			}
-			i = current.b1
+			write(item.text, false)
 		}
-		if i >= len(c.b) {
-			break
-		}
-		item := c.b[i]
-		if at, ok := c.same[i]; ok && item.text != c.a[at].text && (item.kind == number || c.a[at].kind == number) {
-			item.text = c.a[at].text
-		}
-		write(item.text, false)
 	}
+	for i, h := range c.hunks {
+		old, proposal := c.places(h)
+		switch {
+		case keep(i):
+			agreed(h.b0)
+			write(written(c.b[h.b0:h.b1]), false)
+			at = h.b1
+		case h.from == "" || h.to == "":
+			agreed(proposal.start)
+			write(convert(written(c.a[old.start:old.end])), false)
+			at = proposal.end
+		default:
+			agreed(h.b0)
+			write(convert(h.from), true)
+			at = h.b1
+		}
+	}
+	agreed(len(c.b))
 	return strings.TrimSpace(out.String())
 }
 
 // graft writes the wording changes take admits into the older version and leaves
 // everything else there as it was, punctuation included.
 func (c comparison) graft(take func(h hunk) bool) string {
-	var out strings.Builder
-	at := 0
-	write := func(end int) {
-		for _, item := range c.a[at:end] {
-			out.WriteString(item.text)
-		}
-	}
+	text, at := "", 0
 	for _, h := range c.hunks {
 		if take(h) {
-			write(h.a0)
-			out.WriteString(h.to)
+			text += written(c.a[at:h.a0]) + h.to
 			at = h.a1
 		}
 	}
-	write(len(c.a))
-	return out.String()
+	return text + written(c.a[at:])
 }
 
 // values lists the quantities a piece of text states, sorted for comparison.

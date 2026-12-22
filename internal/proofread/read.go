@@ -379,7 +379,7 @@ func (r *run) readWindow(window []int) (findings, error) {
 			continue
 		}
 		open[id] = false // a repeated id only counts once
-		before, after := r.text(r.at[id]), strings.Join(strings.Fields(fix.Text), " ")
+		before, after := r.text(r.at[id]), r.typeset(strings.Join(strings.Fields(fix.Text), " "))
 		if after != "" && after != before && ai.CorrectionUsable(before, after) && !r.leaks(r.at[id], before, after) {
 			found.ideas = append(found.ideas, idea{Cue: id, Before: before, After: after, Why: clipText(fix.Why, reasonRunes)})
 		}
@@ -401,21 +401,65 @@ func (r *run) leaks(at int, before, after string) bool {
 // one term reads the same through the whole recording. The words may be right
 // elsewhere, so it is a proposal like any other.
 func (r *run) echo() {
-	taken := r.proposed()
+	taken, repairs := r.proposed(), r.repairs()
 	for i, cue := range r.cues {
 		if taken[cue.ID] || r.options.Decided[cue.ID] {
 			continue
 		}
 		text, heard := r.text(i), squash(r.state.Heard[cue.ID])
-		for _, change := range r.state.Changes {
-			if change.Cue == cue.ID || !strings.Contains(text, change.From) || !repeatable(change.From) || !repeatable(change.To) || strings.Contains(heard, squash(change.From)) {
-				continue
+		next := text
+		for _, repair := range repairs {
+			if repair.Cue != cue.ID && !strings.Contains(heard, squash(repair.From)) {
+				next = strings.ReplaceAll(next, repair.From, repair.To)
 			}
-			next := strings.ReplaceAll(text, change.From, change.To)
+		}
+		if next != text {
 			r.state.Ideas = append(r.state.Ideas, idea{Cue: cue.ID, Source: fromEcho, Before: text, After: next, Why: "全片用詞一致"})
-			break
 		}
 	}
+}
+
+// particles are characters whose spelling depends on the grammar around them, so
+// a repair in one sentence says nothing about the next.
+const particles = "的得地在再做作他她它牠祂你妳"
+
+// repairs lists the wordings found to be wrong, as words long enough to look for
+// elsewhere. A repair that was itself repaired later leads to its final wording.
+// A single character brings a neighbour along: 級 says little on its own, 練級
+// for 練集 says enough.
+func (r *run) repairs() []Change {
+	final, plain := []Change{}, []Change{}
+	for i, first := range r.state.Changes {
+		plain = append(plain, first)
+		for _, later := range r.state.Changes[i+1:] {
+			if later.Cue == first.Cue && later.From != "" && strings.Contains(first.To, later.From) {
+				to := strings.Replace(first.To, later.From, later.To, 1)
+				final = append(final, Change{Cue: first.Cue, From: first.From, To: to}, Change{Cue: first.Cue, From: first.To, To: to})
+			}
+		}
+	}
+	for i, cue := range r.cues {
+		if !r.repaired(cue.ID) {
+			continue
+		}
+		c := compare(r.original(i), r.text(i))
+		for _, h := range c.hunks {
+			if h.from == "" || h.to == "" || strings.Trim(h.from+h.to, particles) == "" {
+				continue
+			}
+			if h.a0 > 0 && c.a[h.a0-1].kind == han {
+				before := c.a[h.a0-1].text
+				plain = append(plain, Change{Cue: cue.ID, From: before + h.from, To: before + h.to})
+			}
+			if h.a1 < len(c.a) && c.a[h.a1].kind == han {
+				after := c.a[h.a1].text
+				plain = append(plain, Change{Cue: cue.ID, From: h.from + after, To: h.to + after})
+			}
+		}
+	}
+	return slices.DeleteFunc(append(final, plain...), func(c Change) bool {
+		return c.From == c.To || !repeatable(c.From) || !repeatable(c.To)
+	})
 }
 
 func (r *run) proposed() map[int64]bool {
@@ -428,15 +472,16 @@ func (r *run) proposed() map[int64]bool {
 
 // compareHearings puts the two hearings to the judge where they differ and the
 // reader proposed nothing. Two recognisers rarely make the same mistake, so one
-// of the two wordings is often right even when neither looks wrong.
+// of the two wordings is often right even when neither looks wrong. The same
+// recogniser only gets a second say where the first one is in doubt.
 func (r *run) compareHearings() {
-	if !r.state.Studying || !r.tools.Independent {
+	if !r.state.Studying {
 		return
 	}
 	taken := r.proposed()
 	for _, id := range r.state.Open {
 		at := r.at[id]
-		if taken[id] || r.heard(at) == "" {
+		if taken[id] || r.heard(at) == "" || !r.tools.Independent && r.doubtAbout(id) == "" {
 			continue
 		}
 		text := r.text(at)

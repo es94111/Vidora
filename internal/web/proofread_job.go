@@ -29,7 +29,10 @@ import (
 const correctionStep = "AI 轉錄校正"
 
 // correctionWorkersEnv caps the requests one proofreading run has in flight.
+// correctionListenerEnv names another model of the transcription service that
+// hears doubtful places again.
 const (
+	correctionListenerEnv    = "VIDORA_AI_CORRECTION_LISTEN_MODEL"
 	correctionWorkersEnv     = "VIDORA_AI_CORRECTION_CONCURRENCY"
 	defaultCorrectionWorkers = 4
 	maxCorrectionWorkers     = 16
@@ -249,9 +252,9 @@ func savedProofreading(job *jobs.Context) (*proofread.State, error) {
 	return state, nil
 }
 
-// addSecondHearing lets the run listen to doubtful places again. A backup
-// transcription service with another model makes different mistakes, so its
-// answer is evidence; the main model would mostly repeat its own.
+// addSecondHearing lets the run listen to doubtful places again. Another model
+// makes different mistakes, so its answer is evidence; the one that wrote the
+// transcript would mostly repeat its own.
 func (s *Server) addSecondHearing(ctx context.Context, job *jobs.Context, video map[string]any, tools *proofread.Tools) (func(), error) {
 	idle := func() {}
 	if textValue(video["media_key"]) == "" || s.mediaStorage() == nil || !speech.HasFFmpeg() {
@@ -261,15 +264,10 @@ func (s *Server) addSecondHearing(ctx context.Context, job *jobs.Context, video 
 	if err != nil {
 		return idle, err
 	}
-	if !ai.HasAPIKey(provider) {
+	duration, language := numberOf(video["duration_ms"]), hearingLanguage(video, job)
+	if !ai.HasAPIKey(provider) || duration <= 0 {
 		return idle, nil
 	}
-	provider, tools.Independent = secondRecogniser(provider)
-	if tools.Independent {
-		note(ctx, job, fmt.Sprintf("可疑的地方會用另一個辨識模型 %s 重聽核對。", safeModelLabel(provider.Model)))
-	}
-	tools.ListenMS = listeningBudget(numberOf(video["duration_ms"]))
-	language := hearingLanguage(video, job)
 	cleanup := idle
 	recording := sync.OnceValues(func() (string, error) {
 		mediaPath, remove, err := s.jobMedia("vidora-job-proofread-", video)
@@ -279,7 +277,7 @@ func (s *Server) addSecondHearing(ctx context.Context, job *jobs.Context, video 
 		return mediaPath, err
 	})
 	slots := make(chan struct{}, speech.ClipWorkers(s.getenv, tools.Workers))
-	tools.Listen = func(clip proofread.Clip) (string, error) {
+	hear := func(provider ai.Provider, clip proofread.Clip) (string, error) {
 		slots <- struct{}{}
 		defer func() { <-slots }()
 		mediaPath, err := recording()
@@ -298,21 +296,51 @@ func (s *Server) addSecondHearing(ctx context.Context, job *jobs.Context, video 
 		}
 		return heardText(reply), nil
 	}
+	listener := provider
+	for _, other := range otherRecognisers(provider, s.getenv(correctionListenerEnv)) {
+		// Nobody may have called this model before, and the key may not cover it.
+		_, err := hear(other, proofread.Clip{EndMS: min(duration, 6000)})
+		if stopped := job.Check(ctx); stopped != nil {
+			cleanup()
+			return idle, stopped
+		}
+		if err == nil {
+			listener, tools.Independent = other, true
+			note(ctx, job, fmt.Sprintf("可疑的地方會用另一個辨識模型 %s 重聽核對。", safeModelLabel(other.Model)))
+			break
+		}
+		note(ctx, job, fmt.Sprintf("辨識模型 %s 試聽失敗，不用它核對。%v", safeModelLabel(other.Model), err))
+	}
+	if !tools.Independent {
+		note(ctx, job, "可疑的地方會用同一個辨識模型重聽。替轉錄服務加上不同模型的備援，就能互相核對，找出更多聽錯的字。")
+	}
+	tools.ListenMS = listeningBudget(duration)
+	tools.Listen = func(clip proofread.Clip) (string, error) { return hear(listener, clip) }
 	return func() { cleanup() }, nil
 }
 
-// secondRecogniser is the first backup that runs another model, on its own so a
-// failure never falls back to the model that wrote the transcript. Without one
-// the main service listens again.
-func secondRecogniser(provider ai.Provider) (ai.Provider, bool) {
-	name := func(candidate ai.Provider) string { return strings.ToLower(path.Base(candidate.Model)) }
-	for _, candidate := range provider.Fallbacks {
-		if ai.HasAPIKey(candidate) && name(candidate) != name(provider) {
+// otherRecognisers lists the models that can check what the main one heard, best
+// first: the one the deployment chose, the backup services, and one the main
+// service is known to have. Each stands on its own, so a failure never falls back
+// to the model that wrote the transcript.
+func otherRecognisers(provider ai.Provider, chosen string) []ai.Provider {
+	name := func(candidate ai.Provider) string {
+		return strings.ToLower(path.Base(strings.TrimSpace(candidate.Model)))
+	}
+	sibling := func(model string) ai.Provider {
+		next := provider
+		next.Model, next.ModelIsExplicit = strings.TrimSpace(model), true
+		return next
+	}
+	candidates := append([]ai.Provider{sibling(chosen)}, provider.Fallbacks...)
+	list := []ai.Provider{}
+	for _, candidate := range append(candidates, sibling(ai.SecondTranscriptionModel(provider))) {
+		if candidate.APIKey != "" && strings.TrimSpace(candidate.Model) != "" && name(candidate) != name(provider) {
 			candidate.Fallbacks = nil
-			return candidate, true
+			list = append(list, candidate)
 		}
 	}
-	return provider, false
+	return list
 }
 
 // listeningBudget is how much audio one run may send again: a short recording in
