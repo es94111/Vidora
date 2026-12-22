@@ -24,7 +24,7 @@ const (
 	levelFrameSeconds = float64(levelFrame) / levelRate
 	// ContextSeconds is the audio a request carries on each side of the part it
 	// answers for, so that a word next to a cut is heard whole on both sides.
-	ContextSeconds = 2.0
+	ContextSeconds = 5.0
 	// cutQuietSeconds is the pause a cut looks for. cutCalmSeconds around it
 	// tells the middle of a long pause from its edge.
 	cutQuietSeconds = 1.0
@@ -47,7 +47,7 @@ func PlanClips(levels []float64, duration, limit float64) []Clip {
 	if duration <= 0 || limit <= 0 || !audible(levels) {
 		return nil
 	}
-	margin := min(ContextSeconds, limit/10)
+	margin := min(ContextSeconds, limit/8)
 	longest := limit - 2*margin
 	cuts := []float64{0}
 	for {
