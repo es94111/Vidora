@@ -2,8 +2,11 @@ package web
 
 import (
 	"maps"
+	"math"
+	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/es94111/vidora/internal/ai"
 	"github.com/es94111/vidora/internal/captions"
@@ -12,7 +15,15 @@ import (
 	"github.com/es94111/vidora/internal/store"
 )
 
-const translationGroupGapMS = 500
+// A translation unit is one spoken sentence. A speaker often rests in the middle
+// of one, so only a long pause ends it. Where the recognizer writes no sentence
+// marks, a pause is the only sign of an end and has to be short.
+const (
+	sentencePauseMS  = 3000
+	unmarkedPauseMS  = 500
+	maxTranslationMS = 20_000 // the transcript shows a translation under its last row
+	shortUnitMS      = 2000
+)
 
 // translationUnit carries the original rows alongside the prompt input. The
 // input's id is the first source id, so recovery can retry a sentence intact.
@@ -103,56 +114,47 @@ func subtitleTranslationUnits(segments []map[string]any, language string, missin
 	if language == "auto" {
 		language = ""
 	}
+	wanted := func(row map[string]any) bool { return missing == nil || missing[numberOf(row["id"])] }
+	whole := func(row map[string]any) bool {
+		source := strings.TrimSpace(textValue(row["source_text"]))
+		return chineseTranslationSource(language, source) || englishTranslationSource(language, source)
+	}
+	pause := sentencePause(segments)
 	units := make([]translationUnit, 0, len(segments))
 	for first := 0; first < len(segments); {
 		segment := segments[first]
-		target := missing == nil || missing[numberOf(segment["id"])]
-		source := strings.TrimSpace(textValue(segment["source_text"]))
-		end := first + 1
-		input := segment
-		chinese := chineseTranslationSource(language, source)
-		if chinese || englishTranslationSource(language, source) {
-			parts := []string{source}
-			startMS := numberOf(segment["start_ms"])
-			last := segment
-			for end < len(segments) && end-first < transcriptBatchSize {
-				next := segments[end]
-				nextSource := strings.TrimSpace(textValue(next["source_text"]))
-				nextChinese := chineseTranslationSource(language, nextSource)
-				if target != (missing == nil || missing[numberOf(next["id"])]) ||
-					(!nextChinese && !englishTranslationSource(language, nextSource)) ||
-					!canJoinTranslationSource(last, next, startMS, parts[len(parts)-1], chinese || nextChinese) {
-					break
-				}
-				chinese = chinese || nextChinese
-				parts = append(parts, nextSource)
-				last = next
-				end++
+		if !whole(segment) {
+			input := segment
+			if strings.TrimSpace(textValue(segment["source_text"])) != "" && !hasTimedWords(segment["word_timings"]) {
+				// Other languages keep the recognizer's boundaries. The marker
+				// allows the reviewer to check each whole cue in its own language.
+				input = maps.Clone(segment)
+				input[ai.TranslationContextKey] = map[string]string{}
 			}
-			if !chinese && end < len(segments) && len(parts) > 1 {
-				next := segments[end]
-				if target == (missing == nil || missing[numberOf(next["id"])]) &&
-					englishTranslationSource(language, strings.TrimSpace(textValue(next["source_text"]))) &&
-					canJoinTranslationSource(last, next, numberOf(last["start_ms"]), parts[len(parts)-1], false) {
-					end = first + englishClauseRowsToKeep(segments[first:end], numberOf(next["end_ms"]))
-					parts, last = parts[:end-first], segments[end-1]
-				}
-			}
-			input = map[string]any{
-				"id":                     segment["id"],
-				"source_text":            captions.JoinSourceWords(parts),
-				"start_ms":               segment["start_ms"],
-				"end_ms":                 last["end_ms"],
-				ai.TranslationContextKey: map[string]string{},
-			}
-		} else if source != "" && !hasTimedWords(segment["word_timings"]) {
-			// Other languages keep the recognizer's boundaries. The marker
-			// allows the reviewer to check each whole cue in its own language.
-			input = maps.Clone(segment)
-			input[ai.TranslationContextKey] = map[string]string{}
+			units = append(units, translationUnit{sources: segments[first : first+1], input: input, offset: first, target: wanted(segment)})
+			first++
+			continue
 		}
-		units = append(units, translationUnit{sources: segments[first:end], input: input, offset: first, target: target})
-		first = end
+		end := first + 1
+		for end < len(segments) && wanted(segments[end]) == wanted(segment) && whole(segments[end]) &&
+			sameSentence(segments[end-1], segments[end], pause) {
+			end++
+		}
+		for _, size := range readableParts(segments[first:end]) {
+			rows := segments[first : first+size]
+			parts := make([]string, size)
+			for i, row := range rows {
+				parts[i] = strings.TrimSpace(textValue(row["source_text"]))
+			}
+			units = append(units, translationUnit{sources: rows, offset: first, target: wanted(segment), input: map[string]any{
+				"id":                     rows[0]["id"],
+				"source_text":            captions.JoinSourceWords(parts),
+				"start_ms":               rows[0]["start_ms"],
+				"end_ms":                 rows[size-1]["end_ms"],
+				ai.TranslationContextKey: map[string]string{},
+			}})
+			first += size
+		}
 	}
 
 	requested := make([]translationUnit, 0, len(units))
@@ -173,39 +175,74 @@ func subtitleTranslationUnits(segments []map[string]any, language string, missin
 	return requested
 }
 
-// If the time limit would cut an English clause, save it for the next
-// translation unit. Only backtrack when the clause and next row fit together.
-func englishClauseRowsToKeep(rows []map[string]any, nextEnd int64) int {
-	start := numberOf(rows[0]["start_ms"])
-	keep := len(rows)
-	weakTail := segmentation.WeakEnglishEnding(textValue(rows[len(rows)-1]["source_text"]))
-	for n := len(rows) - 1; n > 0; n-- {
-		text := strings.TrimSpace(textValue(rows[n-1]["source_text"]))
-		if numberOf(rows[n-1]["end_ms"])-start < 1500 || nextEnd-numberOf(rows[n]["start_ms"]) > segmentation.DefaultMaxSeconds*1000 {
-			break
-		}
-		if strings.HasSuffix(text, ",") || strings.HasSuffix(text, ":") {
-			return n
-		}
-		if weakTail && keep == len(rows) && !segmentation.WeakEnglishEnding(text) {
-			keep = n
+// sentencePause is the longest pause that may lie inside a sentence of this
+// transcript.
+func sentencePause(segments []map[string]any) int64 {
+	marked := 0
+	for _, row := range segments {
+		if segmentation.EndsSentence(textValue(row["source_text"])) {
+			marked++
 		}
 	}
-	return keep
+	if marked*10 >= len(segments) {
+		return sentencePauseMS
+	}
+	return unmarkedPauseMS
 }
 
-func canJoinTranslationSource(last, next map[string]any, firstStart int64, lastText string, chinese bool) bool {
-	boundary := segmentation.HasSentenceBoundary
-	if chinese {
-		boundary = segmentation.EndsSentence
-	}
+func sameSentence(last, next map[string]any, pause int64) bool {
 	lastStart, lastEnd := numberOf(last["start_ms"]), numberOf(last["end_ms"])
 	nextStart, nextEnd := numberOf(next["start_ms"]), numberOf(next["end_ms"])
 	return lastStart >= 0 && lastEnd > lastStart && nextEnd > nextStart &&
-		nextStart >= lastEnd && nextStart-lastEnd <= translationGroupGapMS &&
-		nextEnd-firstStart <= int64(segmentation.DefaultMaxSeconds*1000) &&
+		nextStart >= lastEnd && nextStart-lastEnd <= pause &&
 		strings.TrimSpace(textValue(last["speaker"])) == strings.TrimSpace(textValue(next["speaker"])) &&
-		!boundary(lastText)
+		!segmentation.EndsSentence(textValue(last["source_text"]))
+}
+
+// readableParts cuts the rows of one sentence into as few units as the time
+// limit allows. It prefers to cut after a clause and at a pause, never after a
+// word that needs the next one, and leaves no scrap of a unit behind.
+func readableParts(rows []map[string]any) []int {
+	best := make([]float64, len(rows)+1)
+	from := make([]int, len(rows)+1)
+	for end := 1; end <= len(rows); end++ {
+		best[end] = math.Inf(1)
+		for start := end - 1; start >= 0; start-- {
+			length := numberOf(rows[end-1]["end_ms"]) - numberOf(rows[start]["start_ms"])
+			if length > maxTranslationMS && start < end-1 {
+				break
+			}
+			cost := best[start] + 4
+			if length < shortUnitMS {
+				cost += 2
+			}
+			if start > 0 {
+				cost += cutCost(rows[start-1], rows[start])
+			}
+			if cost < best[end] {
+				best[end], from[end] = cost, start
+			}
+		}
+	}
+	var sizes []int
+	for end := len(rows); end > 0; end = from[end] {
+		sizes = append(sizes, end-from[end])
+	}
+	slices.Reverse(sizes)
+	return sizes
+}
+
+func cutCost(last, next map[string]any) float64 {
+	pause := float64(numberOf(next["start_ms"])-numberOf(last["end_ms"])) / sentencePauseMS
+	text := strings.TrimSpace(textValue(last["source_text"]))
+	mark, _ := utf8.DecodeLastRuneInString(text)
+	switch {
+	case strings.ContainsRune(",:;，：；、", mark):
+		return -pause
+	case segmentation.WeakEnglishEnding(text):
+		return 4 - pause
+	}
+	return 2 - pause
 }
 
 func translationInputs(units []translationUnit, segments []map[string]any) ([]map[string]any, string) {

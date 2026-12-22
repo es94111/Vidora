@@ -2,6 +2,7 @@ package ai
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -202,7 +203,7 @@ func collectUnifyRenderings(complete CompleteFunc, items []UnifyItem, glossary [
 	rows := unifyItemRows(items)
 	prompt := unifyInventoryPrefix +
 		taiwanHints(promptTexts(rows), "", glossary) +
-		"術語表：\n" + glossaryDictionary(glossary) + "\n" +
+		"術語表：\n" + glossaryDictionary(termsFor(glossary, promptTexts(rows))) + "\n" +
 		"待檢查片段：\n" + pyJSONValue(rows)
 	raw, err := complete([]Message{
 		{Role: "system", Content: translateSystemPrompt},
@@ -231,6 +232,18 @@ func collectUnifyRenderings(complete CompleteFunc, items []UnifyItem, glossary [
 	return renderings, nil
 }
 
+// wordListHints looks up every word on its own. In a list of words nothing is
+// near anything else, so only a word with one established sense may be offered.
+func wordListHints(words []string, glossary []GlossaryTerm) string {
+	header, lines := "", []string{}
+	for _, word := range words {
+		if parts := strings.SplitAfterN(taiwanHints([]string{word}, "", glossary), "\n", 3); len(parts) == 3 && len(lines) < maxTaiwanHints {
+			header, lines = parts[0]+parts[1], append(lines, parts[2])
+		}
+	}
+	return header + strings.Join(lines, "")
+}
+
 // analyseUnifyTerms is the single whole-video verdict over the merged
 // inventory.
 func analyseUnifyTerms(complete CompleteFunc, inventory []unifyInventoryEntry, glossary []GlossaryTerm) ([]UnifyTerm, error) {
@@ -239,7 +252,7 @@ func analyseUnifyTerms(complete CompleteFunc, inventory []unifyInventoryEntry, g
 		rows = append(rows, orderedObject{{"source", entry.source}, {"renderings", entry.renderings}})
 	}
 	prompt := unifyMinePrefix +
-		taiwanHints(promptTexts(rows), "", glossary) +
+		wordListHints(promptTexts(rows), glossary) +
 		"術語表：\n" + glossaryDictionary(glossary) + "\n" +
 		"譯法清單：\n" + pyJSONValue(rows)
 	raw, err := complete([]Message{
@@ -276,13 +289,40 @@ func analyseUnifyTerms(complete CompleteFunc, inventory []unifyInventoryEntry, g
 		}
 		key := strings.ToLower(source)
 		// A single global replacement cannot express multiple valid senses.
-		if seen[key] || protected[key] || taiwanUsage.ambiguous(source) {
+		if seen[key] || protected[key] || taiwanUsage.ambiguous(source) ||
+			slices.ContainsFunc(glossary, func(term GlossaryTerm) bool { return term.Kind != "" && mentions(source, term.Source) }) {
+			continue
+		}
+		// Another Latin word is not a translation: that is how 精靈 became GenAI.
+		if hanCount(unified) == 0 && !strings.EqualFold(source, unified) {
 			continue
 		}
 		seen[key] = true
 		terms = append(terms, UnifyTerm{Source: source, Unified: unified})
 	}
 	return terms, nil
+}
+
+// spokenTerms keeps the terms a chunk contains. A term offered beside rows that
+// never say it invites a replacement of something else.
+func spokenTerms(terms []GlossaryTerm, texts []string) []GlossaryTerm {
+	return slices.DeleteFunc(terms, func(term GlossaryTerm) bool {
+		return !slices.ContainsFunc(texts, func(text string) bool { return containsFold(text, term.Source) })
+	})
+}
+
+// UnifyFixIssue says why a corrected text must not replace the present one.
+func UnifyFixIssue(item UnifyItem, next string, terms []GlossaryTerm) string {
+	if losesWording(item.Source, item.Text, next, terms) {
+		return issueWording
+	}
+	// Small models mark the words they replaced.
+	for _, mark := range "[]【】「」『』" {
+		if strings.Count(next, string(mark)) > strings.Count(item.Text, string(mark)) {
+			return "多餘標記"
+		}
+	}
+	return TranslationIssue(item.Source, item.Text, next, terms)
 }
 
 // fixUnifyChunk returns corrected texts for one chunk of items.
@@ -292,6 +332,7 @@ func fixUnifyChunk(complete CompleteFunc, items []UnifyItem, terms []UnifyTerm, 
 		termGlossary = append(termGlossary, GlossaryTerm{Source: term.Source, Target: term.Unified})
 	}
 	rows := unifyItemRows(items)
+	glossary, termGlossary = termsFor(glossary, promptTexts(rows)), spokenTerms(termGlossary, promptTexts(rows))
 	prompt := unifyFixPrefix +
 		taiwanHints(promptTexts(rows), "", glossary, termGlossary) +
 		"術語表：\n" + glossaryDictionary(glossary) + "\n" +

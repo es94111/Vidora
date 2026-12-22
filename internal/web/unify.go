@@ -49,7 +49,101 @@ func (s *Server) jobStepUnifyTerms(ctx context.Context, job *jobs.Context) error
 		// 併入翻譯工作時，進度條由該工作的進度窗口管理，這裡只發布訊息。
 		progressFor = func(int) *int { return nil }
 	}
+	if job.Kind != "unify_terms" {
+		if err := s.repairMisplacedRows(ctx, job); err != nil {
+			return err
+		}
+	}
 	return s.unifyTermsPass(ctx, job, progressFor)
+}
+
+// repairMisplacedRows looks at the finished translation as a whole. Only here
+// are the neighbours across two batches visible, and only the whole talk shows
+// how its words are usually translated. A track that changed since this job
+// wrote it holds a person's work and is left alone.
+func (s *Server) repairMisplacedRows(ctx context.Context, job *jobs.Context) error {
+	if checkpointBool(job, "placement_checked") {
+		return nil
+	}
+	provider, err := s.requireAI(ctx, "核對譯文位置")
+	if err != nil {
+		return err
+	}
+	video, segments, cues, err := s.subtitleTrack(ctx, job)
+	if err != nil {
+		return err
+	}
+	if numberOf(video["current_subtitle_revision"]) != numberOf(job.Checkpoint["subtitle_revision"]) {
+		return nil
+	}
+	items := unifyItems(segments, cues)
+	rows, drafts := make([]map[string]any, len(items)), make([]map[string]any, len(items))
+	for i, item := range items {
+		rows[i] = map[string]any{"id": item.ID, "source_text": item.Source}
+		drafts[i] = map[string]any{"id": item.ID, "text": item.Text}
+	}
+	terms, err := s.videoTerms(ctx, job, provider, segments)
+	if err != nil {
+		return err
+	}
+	complete := s.jobCompleteForJob(ctx, provider, job, "translate")
+	repaired, stats, repairErr := ai.RepairTranslations(complete, rows, nil, drafts, terms, 8+len(items)/10)
+	if repairErr != nil && jobStopError(ctx, repairErr) {
+		return repairErr
+	}
+	if stats.Flagged > 0 {
+		job.Note(ctx, fmt.Sprintf("核對全片譯文位置，單獨重譯 %d 段，採用 %d 段。原因 %v。", stats.Flagged, stats.Repaired, stats.Reasons))
+	}
+	fixes := map[int64]string{}
+	for i, row := range repaired {
+		if text := textValue(row["text"]); text != items[i].Text {
+			fixes[items[i].ID] = text
+		}
+	}
+	if len(fixes) > 0 {
+		if err := s.writeFixes(ctx, job, video, segments, cues, items, fixes); err != nil {
+			return err
+		}
+	}
+	_, err = job.SaveCheckpoint(ctx, map[string]any{"placement_checked": true})
+	return err
+}
+
+// subtitleTrack reads the live subtitles of the video of a job.
+func (s *Server) subtitleTrack(ctx context.Context, job *jobs.Context) (video map[string]any, segments, cues []map[string]any, err error) {
+	if video, err = s.jobVideo(ctx, job, false); err != nil {
+		return nil, nil, nil, err
+	}
+	if video == nil {
+		return nil, nil, nil, errors.New("影片已不存在。")
+	}
+	if segments, err = s.store.ListSegments(ctx, job.VideoID, jobOwner(job)); err != nil {
+		return nil, nil, nil, err
+	}
+	if len(segments) == 0 {
+		return nil, nil, nil, errors.New(messageTranslateNoSubtitles)
+	}
+	cues, err = s.store.ListTranslationCues(ctx, job.VideoID, jobOwner(job))
+	return video, segments, cues, err
+}
+
+// writeFixes replaces the text of whole units as one subtitle revision.
+func (s *Server) writeFixes(ctx context.Context, job *jobs.Context, video map[string]any, segments, cues []map[string]any, items []ai.UnifyItem, fixes map[int64]string) error {
+	plan := unifyWrites(segments, cues, items, fixes)
+	base := int64(numberOf(video["current_subtitle_revision"]))
+	saved, err := s.store.UpdateJobTranslations(ctx, job.JobID, job.LeaseOwner, job.VideoID,
+		plan.translations, jobOwner(job), plan.expected, plan.cues, &base)
+	switch {
+	case errors.Is(err, store.ErrTranslationJobLeaseLost):
+		return jobs.ErrLeaseLost
+	case errors.Is(err, store.ErrTranslationJobCancelled):
+		return jobs.ErrCancelled
+	case err != nil:
+		return err
+	case saved == nil:
+		return errors.New("影片已不存在，修正結果未寫入。")
+	}
+	return nil
 }
 
 // unifyTermsPass runs the whole consistency pass and writes one subtitle
@@ -60,21 +154,7 @@ func (s *Server) unifyTermsPass(ctx context.Context, job *jobs.Context, progress
 	if err != nil {
 		return err
 	}
-	video, err := s.jobVideo(ctx, job, false)
-	if err != nil {
-		return err
-	}
-	if video == nil {
-		return errors.New("影片已不存在。")
-	}
-	segments, err := s.store.ListSegments(ctx, job.VideoID, jobOwner(job))
-	if err != nil {
-		return err
-	}
-	if len(segments) == 0 {
-		return errors.New(messageTranslateNoSubtitles)
-	}
-	cues, err := s.store.ListTranslationCues(ctx, job.VideoID, jobOwner(job))
+	video, segments, cues, err := s.subtitleTrack(ctx, job)
 	if err != nil {
 		return err
 	}
@@ -92,8 +172,11 @@ func (s *Server) unifyTermsPass(ctx context.Context, job *jobs.Context, progress
 		fmt.Sprintf("開始檢查 %d 段譯文的譯法一致性。", len(items))); err != nil {
 		return err
 	}
+	terms, err := s.videoTerms(ctx, job, provider, segments)
+	if err != nil {
+		return err
+	}
 	complete := s.jobCompleteForJob(ctx, provider, job, "unify_terms")
-	terms := ai.VideoTerms(segments, ai.GlossaryTerms(job.Glossary))
 	fixes, err := ai.UnifyCueTexts(complete, items, terms,
 		func(stage string, done, total int) error {
 			if err := job.Check(ctx); err != nil {
@@ -115,7 +198,7 @@ func (s *Server) unifyTermsPass(ctx context.Context, job *jobs.Context, progress
 	rejected := map[string]int{}
 	for _, item := range items {
 		if text, ok := fixes[item.ID]; ok {
-			if reason := ai.TranslationIssue(item.Source, item.Text, text, terms); reason != "" {
+			if reason := ai.UnifyFixIssue(item, text, terms); reason != "" {
 				delete(fixes, item.ID)
 				rejected[reason]++
 			}
@@ -127,21 +210,8 @@ func (s *Server) unifyTermsPass(ctx context.Context, job *jobs.Context, progress
 	if len(fixes) == 0 {
 		return unifyNothing("譯法已一致，沒有需要修正的段落。")
 	}
-	plan := unifyWrites(segments, cues, items, fixes)
-	base := int64(numberOf(video["current_subtitle_revision"]))
-	saved, err := s.store.UpdateJobTranslations(ctx, job.JobID, job.LeaseOwner, job.VideoID,
-		plan.translations, jobOwner(job), plan.expected, plan.cues, &base)
-	if err != nil {
-		if errors.Is(err, store.ErrTranslationJobLeaseLost) {
-			return jobs.ErrLeaseLost
-		}
-		if errors.Is(err, store.ErrTranslationJobCancelled) {
-			return jobs.ErrCancelled
-		}
+	if err := s.writeFixes(ctx, job, video, segments, cues, items, fixes); err != nil {
 		return err
-	}
-	if saved == nil {
-		return errors.New("影片已不存在，統一結果未寫入。")
 	}
 	if _, err := job.SaveCheckpoint(ctx, map[string]any{"unify_terms": true, "unified_count": len(fixes)}); err != nil {
 		return err

@@ -187,7 +187,7 @@ func TestTaiwanHintSelection(t *testing.T) {
 			t.Errorf("%q: %s", input, got)
 		}
 	}
-	if got := taiwanHints([]string{"JavaScript and a class, CLASS or Class with a subclass"}, "", []GlossaryTerm{{"Class", "自訂"}, {"JavaScript", "JS"}}); got != "" {
+	if got := taiwanHints([]string{"JavaScript and a class, CLASS or Class with a subclass"}, "", []GlossaryTerm{{Source: "Class", Target: "自訂"}, {Source: "JavaScript", Target: "JS"}}); got != "" {
 		t.Fatal(got)
 	}
 }
@@ -240,7 +240,7 @@ func TestTaiwanTranslationRequests(t *testing.T) {
 			return `{"translations":[{"id":12,"text":"測試用譯文"}]}`, nil
 		}
 		rows := []map[string]any{{"id": 12, "source_text": "OpenAI Machine Learning 算法 Cloud Storage", "start_ms": 0, "end_ms": 3000, TranslationContextKey: map[string]string{}}}
-		custom := []GlossaryTerm{{"Cloud Storage", "私有雲"}}
+		custom := []GlossaryTerm{{Source: "Cloud Storage", Target: "私有雲"}}
 		var err error
 		if mode == strictCues {
 			_, err = TranslateCueBatch(complete, rows, custom, "")
@@ -352,8 +352,8 @@ func TestTaiwanBatchContext(t *testing.T) {
 	item := translationItem(1, "Please fold the paper.")
 	context := "This is a stationery exercise with JavaScript."
 	for _, prompt := range []string{
-		translatePromptContext(nil, context, []orderedObject{item}),
-		translatePromptContext(nil, "", []orderedObject{append(item, orderedField{"before", context})}),
+		translatePromptContext(nil, speechAround{before: context}, []orderedObject{item}),
+		translatePromptContext(nil, speechAround{after: context}, []orderedObject{item}),
 	} {
 		if !strings.Contains(prompt, "Paper → 紙") || strings.Contains(prompt, "JavaScript（保留原文拼法）") {
 			t.Error("use context to select meanings only")

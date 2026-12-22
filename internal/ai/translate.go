@@ -4,15 +4,19 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 )
 
-// GlossaryTerm is one source → target pair of the per-video glossary.
+// GlossaryTerm is one source → target pair of the per-video glossary. Kind is
+// set when the brief of the video decided the pair (see DecideWording); such a
+// pair is only offered where its word is spoken.
 type GlossaryTerm struct {
-	Source string
-	Target string
+	Source string `json:"source"`
+	Target string `json:"target"`
+	Kind   string `json:"kind,omitempty"`
 }
 
 // GlossaryTerms reads the glossary shape the API and the fixtures use.
@@ -56,7 +60,11 @@ func glossaryDictionary(glossary []GlossaryTerm) string {
 			continue
 		}
 		seenPair[key] = true
-		lines = append(lines, "- "+term.Source+" → "+term.Target)
+		line := "- " + term.Source + " → " + term.Target
+		if note := briefKinds[term.Kind]; note != "" {
+			line += "（" + note + "）"
+		}
+		lines = append(lines, line)
 	}
 	if len(lines) == 0 && len(keeps) == 0 {
 		return "（未提供）"
@@ -253,7 +261,7 @@ const backgroundCueRule = "每個非空白原文都必須回傳非空白的 text
 const subtitlePhrasing = "先理解整句、講者意圖與語境，用自然的台灣口語表達，逐句朗讀，調整直譯的語序。保留因果、限制、約數與時間範圍，上個月不能改成每個月。原文數字保持阿拉伯數字，百分比、程式識別字及版本需完整。自訂術語優先，跨領域同形詞依語境辨義。轉折、因果或兩個完整意群之間用全形逗號。保留否定、數量與單位，勿拆開專有名詞，勿提前翻譯下一段或重複上一段的資訊。改口時以講者最後的說法為準，不逐字翻譯放棄的半句。保留幽默、比喻和保留語氣；軟體介面採台灣用語（如中繼資料、工作階段），完整產品名稱不局部翻譯。遇到簡短回應如 Okay? 只譯該回應，不能借用下一句補足字數。送出前依序核對每組 id、原文、譯文。"
 
 const compactCuePrompt = subtitlePhrasing + "把每個 id 的 text 翻成自然的台灣繁體中文字幕。每個 id 回傳一次，保留原 id。" +
-	"before、after 與前文僅供參考。中文原文轉為台灣繁體，保留完整原意與專有名詞，不逐字拆開或自行換行。只回傳 JSON：{\"translations\":[{\"id\":1,\"text\":\"譯文\"}]}。" +
+	"前文與後文僅供參考。中文原文轉為台灣繁體，保留完整原意與專有名詞，不逐字拆開或自行換行。只回傳 JSON：{\"translations\":[{\"id\":1,\"text\":\"譯文\"}]}。" +
 	backgroundCueRule
 
 type cueRequestMode uint8
@@ -291,26 +299,24 @@ const cuePromptPrefix = "將影片字幕翻譯成台灣繁體中文。保留當�
 // Its before and after values are the adjacent source sentences.
 const TranslationContextKey = "translation_context"
 
-const wholeCueContextRules = subtitlePhrasing + "before 和 after 只用來理解語境、語氣和指涉。每個 id 只翻譯自己的 text，" +
+const wholeCueContextRules = subtitlePhrasing + "前文和後文只用來理解語境、語氣和指涉，不要翻譯。每個 id 只翻譯自己的 text，相鄰 id 的內容各自留在原位，" +
+	"較長的句子完整譯出，不受字數目標限制。" +
 	"保留品牌和型號的原文拼法。習慣用語按整體意思翻譯，例如 a game for the ages 是「一場經典比賽」。" +
 	"省略英語冗長的開場句型。用簡潔的主動句，保留原文的比喻及對比。術語依領域判斷，若詞庫未指定，終端機或開發工具內的軟體用「AI 代理程式」，自主規劃並執行任務的 AI agent 可譯為「AI 代理人」，與經紀人區分。" +
 	"用台灣人說話時會用的短句和詞彙，如筆電、螢幕、軟體。原文沒指定的數量、單位或品項不得補寫。" +
 	"保留比較、程度、頻率和主觀語氣，即使整句因此較長也交給字幕排版處理。避免把前後的意思提前帶入或翻兩次。" +
 	"原文為中文時，將簡體字轉為台灣繁體，保留人名、數字、否定、條件和語氣。只調整有必要的用字與語序，不把完整句子縮成關鍵字。中文詞組不插入空白，不逐字拆開或自行換行。" +
-	"有 before 或 after 的項目只回傳完整 text。\n"
+	"沒有 words 的項目只回傳完整 text。\n"
+
+// speechAround is what was said just before and after a request. It is given
+// once: repeated beside every row, a neighbour looks like part of the row.
+type speechAround struct{ before, after string }
 
 // translatePromptContext is the glossary、context and payload tail both
 // translation prompts share.
-func translatePromptContext(glossary []GlossaryTerm, precedingContext string, items []orderedObject) string {
-	precedingContext = tailRunes(precedingContext, 1200)
-	nearby := []string{precedingContext}
-	for _, item := range items {
-		for _, field := range item {
-			if field.key == "before" || field.key == "after" {
-				nearby = append(nearby, textOf(field.value))
-			}
-		}
-	}
+func translatePromptContext(glossary []GlossaryTerm, around speechAround, items []orderedObject) string {
+	before, after := tailRunes(around.before, 1200), headRunes(around.after, 300)
+	glossary = termsFor(glossary, promptTexts(items))
 	var domain string
 	topic := termKey(strings.Join(promptTexts(items), " "))
 	for _, cue := range []string{"microscopy", "fluorophore", "numerical aperture", "diffraction", "顯微鏡", "光學", "繞射"} {
@@ -319,9 +325,12 @@ func translatePromptContext(glossary []GlossaryTerm, precedingContext string, it
 			break
 		}
 	}
+	if after != "" {
+		after = "後文（用於語境）：\n" + after + "\n"
+	}
 	return domain + "術語表：\n" + glossaryDictionary(glossary) + "\n" +
-		taiwanHints(promptTexts(items), strings.Join(nearby, " "), glossary) +
-		"前文（用於語境）：\n" + precedingContext + "\n" +
+		taiwanHints(promptTexts(items), before+" "+around.after, glossary) +
+		"前文（用於語境）：\n" + before + "\n" + after +
 		"待翻譯片段：\n" + pyJSONValue(items)
 }
 
@@ -358,12 +367,6 @@ func translateReply(raw string, items []orderedObject) ([]translationPair, error
 		return nil, translationReplyError(items, raw, "AttributeError",
 			fmt.Sprintf("'%s' object has no attribute 'get'", pythonTypeName(parsed)))
 	}
-	whole := map[int]bool{}
-	for _, item := range items {
-		if isWholeCueItem(item) {
-			whole[intOf(item[0].value)] = true
-		}
-	}
 	returned := []translationPair{}
 	for _, entry := range listOf(fields["translations"]) {
 		item, ok := entry.(map[string]any)
@@ -380,21 +383,13 @@ func translateReply(raw string, items []orderedObject) ([]translationPair, error
 			return nil, translationReplyError(items, raw, "ValueError",
 				pythonIntErrorMessage(pyTextOrEmpty(rawID)))
 		}
-		text := pyStrip(textOf(rawText))
-		if whole[id] {
-			text = wholeCueText(rawText)
-		}
-		returned = append(returned, translationPair{id: id, text: text})
+		returned = append(returned, translationPair{id: id, text: pyStrip(textOf(rawText))})
 	}
 	return returned, nil
 }
 
-func requestTranslations(complete CompleteFunc, items []orderedObject, glossary []GlossaryTerm, precedingContext string) (string, []translationPair, error) {
-	prefix := translatePromptPrefix
-	if countWholeCueItems(items) > 0 {
-		prefix += wholeCueContextRules
-	}
-	prompt := prefix + translatePromptContext(glossary, precedingContext, items)
+func requestTranslations(complete CompleteFunc, items []orderedObject, glossary []GlossaryTerm, around speechAround, rules string) (string, []translationPair, error) {
+	prompt := translatePromptPrefix + rules + translatePromptContext(glossary, around, items)
 	raw, err := complete([]Message{
 		{Role: "system", Content: translateSystemPrompt},
 		{Role: "user", Content: prompt},
@@ -415,7 +410,8 @@ func TranslateBatch(complete CompleteFunc, segments []map[string]any, glossary [
 	for index, segment := range segments {
 		items = append(items, translationItem(index, textOf(segment["source_text"])))
 	}
-	raw, returned, err := requestTranslations(complete, items, glossary, precedingContext)
+	around := speechAround{before: precedingContext}
+	raw, returned, err := requestTranslations(complete, items, glossary, around, "")
 	if err != nil {
 		return nil, err
 	}
@@ -462,7 +458,7 @@ func TranslateBatch(complete CompleteFunc, segments []map[string]any, glossary [
 		}
 		recovered := map[int]string{}
 		if len(missing) > 0 && len(unexpected) == 0 && len(byID) == len(returned) {
-			recovered, err = recoverShortReply(complete, items, returned, missing, glossary, precedingContext)
+			recovered, err = recoverShortReply(complete, items, returned, missing, glossary, around)
 			if err != nil {
 				return nil, err
 			}
@@ -491,7 +487,7 @@ func TranslateBatch(complete CompleteFunc, segments []map[string]any, glossary [
 
 // recoverShortReply re-requests the subtitles a short reply left out; it
 // returns whatever was recovered.
-func recoverShortReply(complete CompleteFunc, items []orderedObject, returned []translationPair, missing []int, glossary []GlossaryTerm, precedingContext string) (map[int]string, error) {
+func recoverShortReply(complete CompleteFunc, items []orderedObject, returned []translationPair, missing []int, glossary []GlossaryTerm, around speechAround) (map[int]string, error) {
 	needed := map[int]bool{}
 	wanted := map[int]bool{}
 	for _, id := range missing {
@@ -506,7 +502,7 @@ func recoverShortReply(complete CompleteFunc, items []orderedObject, returned []
 	recovered := map[int]string{}
 	for attempt := 0; attempt < TranslationRetryLimit; attempt++ {
 		pending := itemsWhere(items, wanted)
-		_, extra, err := requestTranslations(complete, pending, glossary, precedingContext)
+		_, extra, err := requestTranslations(complete, pending, glossary, around, "")
 		if err != nil {
 			if _, ok := err.(*TranslationFormatError); ok {
 				break
@@ -580,11 +576,17 @@ type cueReply struct {
 
 // requestCueTranslations asks the model for cue translations and returns its
 // raw reply with the entries keyed by id.
-func requestCueTranslations(complete CompleteFunc, items []orderedObject, glossary []GlossaryTerm, precedingContext string, mode cueRequestMode) (string, cueReply, error) {
+func requestCueTranslations(complete CompleteFunc, items []orderedObject, glossary []GlossaryTerm, around speechAround, mode cueRequestMode) (string, cueReply, error) {
 	reply := cueReply{byID: map[int]map[string]any{}}
 	prefix := cuePromptPrefix
-	if whole := countWholeCueItems(items); whole > 0 {
-		if whole == len(items) {
+	timed := 0
+	for _, item := range items {
+		if len(item) > 2 && item[2].key == "words" {
+			timed++
+		}
+	}
+	if timed < len(items) {
+		if timed == 0 {
 			prefix = translatePromptPrefix
 		}
 		prefix += wholeCueContextRules
@@ -594,9 +596,9 @@ func requestCueTranslations(complete CompleteFunc, items []orderedObject, glossa
 		prefix += backgroundCueRule
 	case compactCues:
 		prefix = compactCuePrompt
-		precedingContext = tailRunes(precedingContext, 300)
+		around.before = tailRunes(around.before, 300)
 	}
-	prompt := prefix + translatePromptContext(glossary, precedingContext, items)
+	prompt := prefix + translatePromptContext(glossary, around, items)
 	raw, err := complete([]Message{
 		{Role: "system", Content: translateSystemPrompt},
 		{Role: "user", Content: prompt},
@@ -719,7 +721,7 @@ func backgroundCueID(raw any) (int, bool) {
 // without its translation. Times that do not strictly increase fall back to
 // the whole-cue mapping as well.
 func cueTranslation(segment, entry map[string]any) (string, []map[string]any) {
-	if _, whole := segment[TranslationContextKey].(map[string]string); whole {
+	if isWholeCue(segment) {
 		return wholeCueText(entry["text"]), nil
 	}
 	segmentID := intOf(segment["id"])
@@ -814,23 +816,11 @@ func minInt(left, right int) int {
 	return right
 }
 
-// A short answer can pick up a neighbouring sentence from the batch
-// prefix or any other item's context. Preserve word alignment on other rows.
-func withoutCueContext(items []orderedObject) []orderedObject {
-	plain := append([]orderedObject(nil), items...)
-	for i, item := range plain {
-		if isWholeCueItem(item) {
-			plain[i] = translationItem(intOf(item[0].value), textOf(item[1].value))
-		}
-	}
-	return plain
-}
-
 // recoverCueReply asks again for the cues the model left out or answered with
 // an empty translation. A reply that skipped an id may also have cut off its
 // last cue, which is asked for again in the first round. Cues still unusable
 // after those retries get one simpler text-only request.
-func recoverCueReply(complete CompleteFunc, sourceByID map[int]map[string]any, reply cueReply, items []orderedObject, glossary []GlossaryTerm, precedingContext, raw string) (cueReply, string, error) {
+func recoverCueReply(complete CompleteFunc, sourceByID map[int]map[string]any, reply cueReply, items []orderedObject, glossary []GlossaryTerm, around speechAround, raw string) (cueReply, string, error) {
 	needed := map[int]bool{}
 	detached := false
 	for _, item := range items {
@@ -844,17 +834,15 @@ func recoverCueReply(complete CompleteFunc, sourceByID map[int]map[string]any, r
 			}
 		}
 		needed[id] = true
-		if isWholeCueItem(item) && shortSpokenLine(textOf(source["source_text"])) {
-			detached = true
-		}
+		// A short answer can pick up a neighbouring sentence from the context.
+		detached = detached || isWholeCue(source) && shortSpokenLine(textOf(source["source_text"]))
 	}
 	wanted := map[int]bool{}
 	for id := range needed {
 		wanted[id] = true
 	}
 	if detached {
-		precedingContext = ""
-		items = withoutCueContext(items)
+		around = speechAround{}
 	} else if len(reply.order) > 0 && len(reply.order) < len(items) {
 		wanted[reply.order[len(reply.order)-1]] = true
 	}
@@ -862,7 +850,7 @@ func recoverCueReply(complete CompleteFunc, sourceByID map[int]map[string]any, r
 		if len(needed) == 0 {
 			break
 		}
-		retriedRaw, extra, err := requestCueTranslations(complete, itemsWhere(items, wanted), glossary, precedingContext, strictCues)
+		retriedRaw, extra, err := requestCueTranslations(complete, itemsWhere(items, wanted), glossary, around, strictCues)
 		if err != nil {
 			if _, ok := err.(*TranslationFormatError); ok {
 				break
@@ -893,18 +881,17 @@ func recoverCueReply(complete CompleteFunc, sourceByID map[int]map[string]any, r
 		return reply, raw, nil
 	}
 	// The simpler fallback prompt takes plain text only, so the word timings go.
-	fallbackItems := []orderedObject{}
+	fallbackItems, rules := []orderedObject{}, ""
 	for _, item := range items {
 		id := intOf(item[0].value)
 		if needed[id] {
-			if isWholeCueItem(item) {
-				fallbackItems = append(fallbackItems, item)
-			} else {
-				fallbackItems = append(fallbackItems, translationItem(id, textOf(item[1].value)))
+			fallbackItems = append(fallbackItems, translationItem(id, textOf(item[1].value)))
+			if isWholeCue(sourceByID[id]) {
+				rules = wholeCueContextRules
 			}
 		}
 	}
-	fallbackRaw, fallback, err := requestTranslations(complete, fallbackItems, glossary, precedingContext)
+	fallbackRaw, fallback, err := requestTranslations(complete, fallbackItems, glossary, around, rules)
 	if err != nil {
 		if _, ok := err.(*TranslationFormatError); ok {
 			return reply, raw, nil
@@ -928,16 +915,16 @@ func recoverCueReply(complete CompleteFunc, sourceByID map[int]map[string]any, r
 // TranslateCueBatch translates source cues into target-language cues with
 // validated source-time mappings.
 func TranslateCueBatch(complete CompleteFunc, segments []map[string]any, glossary []GlossaryTerm, precedingContext string) ([]map[string]any, error) {
-	batch := buildCueBatch(segments, strictCues)
+	batch := buildCueBatch(segments, strictCues, precedingContext)
 	raw := ""
 	reply := cueReply{}
 	var err error
 	if len(batch.items) > 0 {
-		raw, reply, err = requestCueTranslations(complete, batch.items, glossary, precedingContext, strictCues)
+		raw, reply, err = requestCueTranslations(complete, batch.items, glossary, batch.around, strictCues)
 		if err != nil {
 			return nil, err
 		}
-		reply, raw, err = recoverCueReply(complete, batch.sources, reply, batch.items, glossary, precedingContext, raw)
+		reply, raw, err = recoverCueReply(complete, batch.sources, reply, batch.items, glossary, batch.around, raw)
 		if err != nil {
 			return nil, err
 		}
@@ -957,20 +944,16 @@ func TranslateCueBatchOnce(complete CompleteFunc, segments []map[string]any, glo
 	if textOnly {
 		mode = compactCues
 	}
-	batch := buildCueBatch(segments, mode)
-	if textOnly {
-		for _, item := range batch.items {
-			if isWholeCueItem(item) && shortSpokenLine(textOf(item[1].value)) {
-				precedingContext = ""
-				batch.items = withoutCueContext(batch.items)
-				break
-			}
-		}
+	batch := buildCueBatch(segments, mode, precedingContext)
+	if textOnly && slices.ContainsFunc(segments, func(segment map[string]any) bool {
+		return isWholeCue(segment) && shortSpokenLine(textOf(segment["source_text"]))
+	}) {
+		batch.around = speechAround{}
 	}
 	if len(batch.items) == 0 {
 		return batch.results(cueReply{}, "")
 	}
-	raw, reply, err := requestCueTranslations(complete, batch.items, glossary, precedingContext, mode)
+	raw, reply, err := requestCueTranslations(complete, batch.items, glossary, batch.around, mode)
 	if err != nil {
 		return nil, err
 	}
@@ -982,10 +965,21 @@ type cueBatchInput struct {
 	sources      map[int]map[string]any
 	order        []int
 	untranslated map[int]bool
+	around       speechAround
 }
 
-func buildCueBatch(segments []map[string]any, mode cueRequestMode) cueBatchInput {
-	batch := cueBatchInput{sources: map[int]map[string]any{}, untranslated: map[int]bool{}}
+// buildCueBatch uses the neighbours of the first and last row as context when
+// the caller has no longer one.
+func buildCueBatch(segments []map[string]any, mode cueRequestMode, precedingContext string) cueBatchInput {
+	batch := cueBatchInput{sources: map[int]map[string]any{}, untranslated: map[int]bool{}, around: speechAround{before: precedingContext}}
+	if len(segments) > 0 {
+		first, _ := segments[0][TranslationContextKey].(map[string]string)
+		last, _ := segments[len(segments)-1][TranslationContextKey].(map[string]string)
+		batch.around.after = last["after"]
+		if precedingContext == "" {
+			batch.around.before = first["before"]
+		}
+	}
 	for _, segment := range segments {
 		segmentID := intOf(segment["id"])
 		source := textOf(segment["source_text"])
@@ -997,17 +991,7 @@ func buildCueBatch(segments []map[string]any, mode cueRequestMode) cueBatchInput
 			batch.untranslated[segmentID] = true
 			continue
 		}
-		if context, whole := segment[TranslationContextKey].(map[string]string); whole {
-			limit := 1200
-			if mode == compactCues {
-				limit = 300
-			}
-			item := translationItem(segmentID, source)
-			batch.items = append(batch.items, append(item, orderedField{"before", tailRunes(context["before"], limit)},
-				orderedField{"after", headRunes(context["after"], limit)}))
-			continue
-		}
-		if mode == compactCues {
+		if mode == compactCues || isWholeCue(segment) {
 			// Compact repair requests have no word timings to align against.
 			batch.items = append(batch.items, translationItem(segmentID, source))
 			continue
@@ -1087,23 +1071,14 @@ func (batch cueBatchInput) results(reply cueReply, raw string) ([]map[string]any
 	return results, nil
 }
 
-func isWholeCueItem(item orderedObject) bool {
-	return len(item) > 2 && item[2].key == "before"
+func isWholeCue(segment map[string]any) bool {
+	_, whole := segment[TranslationContextKey].(map[string]string)
+	return whole
 }
 
 func wholeCueText(raw any) string {
 	text, _ := raw.(string)
 	return pyStrip(strings.TrimRight(pyStrip(text), "。．，、；："))
-}
-
-func countWholeCueItems(items []orderedObject) int {
-	count := 0
-	for _, item := range items {
-		if isWholeCueItem(item) {
-			count++
-		}
-	}
-	return count
 }
 
 // numberOrNull keeps a decoded JSON number as it arrived so a re-serialised
