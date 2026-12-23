@@ -290,6 +290,69 @@ func TestTranslateJobMissingScopeKeepsExistingTranslations(t *testing.T) {
 	}
 }
 
+// A check that is not satisfied must not leave a cue without a translation,
+// neither in a full run nor in the fill pass that used to repeat the refusal.
+func TestTranslateJobKeepsTextTheChecksDoubt(t *testing.T) {
+	const doubted, changed = "We waited 45 minutes there.", "It cost 50 dollars."
+	for _, params := range []map[string]any{
+		{"review_rounds": 2}, {"review_rounds": 0}, {"review_rounds": 2, "scope": translateScopeMissing}, nil,
+	} {
+		stub, chat := newTranslationStub(t)
+		stub.answers = map[string]string{doubted: "我們在那裡等了很久", changed: "花了 80 美元"}
+		f := newTranslateJobFixture(t, plainSegments(doubted, changed))
+		f.useChat(chat)
+		finished, messages := f.run("translate", params, f.server.runVideoJob)
+		if got := f.translations(); finished["status"] != "completed" || !reflect.DeepEqual(got, stub.answers) {
+			t.Fatalf("%v: %v %v, log = %v", params, finished["status"], got, messages)
+		}
+		if !containsMessage(messages, "其中 1 段可能改變原意") {
+			t.Errorf("%v: log = %v", params, messages)
+		}
+	}
+}
+
+// A retranslation the checks doubt does not replace text that is already there.
+// A cue shared with another sentence stays complete.
+func TestTranslateJobKeepsExistingTextOverDoubtedDraft(t *testing.T) {
+	stub, chat := newTranslationStub(t)
+	stub.answers = map[string]string{"It cost 50 dollars.": "花了 80 美元"}
+	f := newTranslateJobFixture(t, plainSegments("It cost 50 dollars.", "Shared one.", "Alone."))
+	f.useChat(chat)
+	ctx := context.Background()
+	segments, err := f.server.store.ListSegments(ctx, f.videoID, &f.owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := []any{segments[0]["id"], segments[1]["id"]}
+	if _, err := f.server.store.UpdateTranslations(ctx, f.videoID, []store.TranslationText{
+		{ID: numberOf(segments[0]["id"]), Text: "人工修訂"}, {ID: numberOf(segments[1]["id"])}, {ID: numberOf(segments[2]["id"]), Text: "舊譯文"},
+	}, &f.owner, nil, []any{
+		map[string]any{"text": "人工修訂", "start_ms": 0, "end_ms": 2750, "source_segment_ids": ids},
+		map[string]any{"text": "舊譯文", "start_ms": 3500, "end_ms": 4500, "source_segment_ids": []any{segments[2]["id"]}},
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	finished, messages := f.run("translate", map[string]any{"review_rounds": 1}, f.server.runVideoJob)
+	want := map[string]string{"It cost 50 dollars.": "人工修訂", "Shared one.": "", "Alone.": "譯文：Alone."}
+	if got := f.translations(); finished["status"] != "completed" || !reflect.DeepEqual(got, want) {
+		t.Fatalf("%v %v, log = %v", finished["status"], got, messages)
+	}
+	if !containsMessage(messages, "保留 2 段原有字幕") {
+		t.Errorf("log = %v", messages)
+	}
+}
+
+func TestTranslationPreviewKeepsDoubtedDraft(t *testing.T) {
+	stub, chat := newTranslationStub(t)
+	stub.answers = map[string]string{"It cost 50 dollars.": "花了 80 美元"}
+	f := newTranslateJobFixture(t, plainSegments("It cost 50 dollars.", "Keep it."))
+	f.useChat(chat)
+	finished, messages := f.run("translate_preview", map[string]any{"review_rounds": 1}, f.server.runVideoJob)
+	if finished["status"] != "completed" || !containsMessage(messages, "可能改變原意") {
+		t.Fatalf("%v (%v), log = %v", finished["status"], finished["error"], messages)
+	}
+}
+
 func TestTranslateJobKeepsFirstBatchWithSeveralBlankReplies(t *testing.T) {
 	stub, chat := newTranslationStub(t)
 	sources := []string{"stubborn a", "stubborn b", "stubborn c", "stubborn d"}

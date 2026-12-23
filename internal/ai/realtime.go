@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -182,12 +183,6 @@ func maiRealtimeSession(ctx context.Context, endpoint, apiKey, model, code, lang
 	if err != nil {
 		return nil, err
 	}
-	if len(utterances) == 0 {
-		if observer != nil {
-			observer(LiveTranscript(utterances, duration))
-		}
-		return nil, runtimeErrorf("MAI 串流轉錄服務沒有回傳文字，請稍後重試。")
-	}
 	// The API reports no detected language, so a fixed choice is echoed and
 	// detection stays empty instead of being invented.
 	echo := LanguageFromTag(language)
@@ -237,6 +232,7 @@ func maiSendPCM(ctx context.Context, conn *websocket.Conn, committed chan<- maiI
 	voicedEnd := 0.0
 	silentBytes := 0
 	silenceBytes := int(MAICommitSilenceSeconds * livePCMRate * 2)
+	silence := maiSilencePeak(pcm)
 	for offset := 0; offset < len(pcm); offset += MAIChunkBytes {
 		end := min(offset+MAIChunkBytes, len(pcm))
 		chunk := pcm[offset:end]
@@ -252,7 +248,7 @@ func maiSendPCM(ctx context.Context, conn *websocket.Conn, committed chan<- maiI
 		}
 		start := float64(offset) / (livePCMRate * 2)
 		finish := float64(end) / (livePCMRate * 2)
-		if maiChunkVoiced(chunk) {
+		if maiPeak(chunk) > silence {
 			if voicedStart < 0 {
 				voicedStart = start
 			}
@@ -277,16 +273,28 @@ func maiSendPCM(ctx context.Context, conn *websocket.Conn, committed chan<- maiI
 	return nil
 }
 
-// maiChunkVoiced reports whether a frame carries speech: a peak over the
-// silence floor of the pipeline's silencedetect filter.
-func maiChunkVoiced(chunk []byte) bool {
+// maiPeak is the loudest sample of a frame.
+func maiPeak(chunk []byte) int {
+	peak := 0
 	for index := 0; index+1 < len(chunk); index += 2 {
-		sample := int(binary.LittleEndian.Uint16(chunk[index : index+2]))
-		if sample > MAISilencePeak || sample < -MAISilencePeak {
-			return true
-		}
+		sample := int(int16(binary.LittleEndian.Uint16(chunk[index : index+2])))
+		peak = max(peak, sample, -sample)
 	}
-	return false
+	return peak
+}
+
+// maiSilencePeak is the peak below which a frame of this clip is a pause: twice
+// the peak of its room, so that a quiet recording has pauses and speech too.
+func maiSilencePeak(pcm []byte) int {
+	peaks := []int{}
+	for offset := 0; offset < len(pcm); offset += MAIChunkBytes {
+		peaks = append(peaks, maiPeak(pcm[offset:min(offset+MAIChunkBytes, len(pcm))]))
+	}
+	if len(peaks) == 0 {
+		return MAISilencePeak
+	}
+	slices.Sort(peaks)
+	return max(MAIQuietestPeak, min(MAISilencePeak, 2*peaks[len(peaks)/10]))
 }
 
 // maiCommit records the span before the commit hits the wire, so the collector

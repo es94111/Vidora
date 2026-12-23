@@ -571,8 +571,17 @@ func Generate(segments any, durationMs any, complete ai.CompleteFunc,
 		if index > 0 {
 			start = starts[draft.StartSegmentID]
 		}
-		result = append(result, Chapter{ID: newID(), Title: draft.Title, Points: draft.Points,
-			StartMs: start, EndMs: end})
+		var said strings.Builder
+		for _, cue := range cues {
+			if cue.StartMs >= start && cue.StartMs < end {
+				said.WriteString(cue.Text + " ")
+			}
+		}
+		chapter := Chapter{ID: newID(), Title: ai.Taiwanese(said.String(), draft.Title, nil), StartMs: start, EndMs: end}
+		for _, point := range draft.Points {
+			chapter.Points = append(chapter.Points, ai.Taiwanese(said.String(), point, nil))
+		}
+		result = append(result, chapter)
 	}
 	if err := runCheck(check); err != nil {
 		return nil, err

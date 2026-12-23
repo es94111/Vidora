@@ -1,678 +1,684 @@
-domain,source,target,tgt_lng,aliases
-法律,Constitution,憲法,zh-TW,宪法
-法律,Regulation,法規,zh-TW,法规
-法律,Statute,法令,zh-TW,
-法律,Ordinance,條例,zh-TW,条例
-法律,Code,法典,zh-TW,
-法律,Amendment,修正案,zh-TW,
-法律,Clause,條款,zh-TW,条款
-法律,Subsection,小節,zh-TW,小节
-法律,Proviso,但書,zh-TW,但书
-法律,Schedule,附表,zh-TW,
-法律,Jurisdiction,管轄權,zh-TW,管辖权
-法律,Supreme Court,最高法院,zh-TW,
-法律,High Court,高等法院,zh-TW,
-法律,District Court,地方法院,zh-TW,
-法律,Magistrate Court,治安法院,zh-TW,
-法律,Appeal Court,上訴法院,zh-TW,上诉法院
-法律,Circuit Court,巡迴法院,zh-TW,巡回法院
-法律,Tribunal,法庭,zh-TW,
-法律,Justice,大法官,zh-TW,
-法律,Magistrate,治安法官,zh-TW,
-法律,Prosecutor,檢察官,zh-TW,检察官
-法律,Attorney,律師,zh-TW,律师
-法律,Counsel,法律顧問,zh-TW,法律顾问
-法律,Solicitor,事務律師,zh-TW,事务律师
-法律,Barrister,大律師,zh-TW,大律师
-法律,Plaintiff,原告,zh-TW,
-法律,Defendant,被告,zh-TW,
-法律,Appellant,上訴人,zh-TW,上诉人
-法律,Respondent,被上訴人,zh-TW,被上诉人
-法律,Expert witness,證人,zh-TW,证人
-法律,Jury,陪審團,zh-TW,陪审团
-法律,Juror,陪審員,zh-TW,陪审员
-法律,Bailiff,法警,zh-TW,
-法律,Clerk,書記官,zh-TW,书记官
-法律,Court reporter,法庭記錄員,zh-TW,法庭记录员
-法律,Civil case,民事案件,zh-TW,
-法律,Criminal case,刑事案件,zh-TW,
-法律,Administrative case,行政案件,zh-TW,
-法律,Appeal,上訴,zh-TW,上诉
-法律,Hearing,聽證,zh-TW,听证
-法律,Trial,審判,zh-TW,审判
-法律,Verdict,判決,zh-TW,判决
-法律,Judgment,判決,zh-TW,判决
-法律,Order,命令,zh-TW,
-法律,Decree,法令,zh-TW,
-法律,Ruling,裁定,zh-TW,
-法律,Dissenting opinion,異議意見,zh-TW,异议意见
-法律,Concurring opinion,附議意見,zh-TW,附议意见
-法律,Majority opinion,多數意見,zh-TW,多数意见
-法律,Minority opinion,少數意見,zh-TW,少数意见
-法律,Precedent,先例,zh-TW,
-法律,Binding precedent,有拘束力的先例,zh-TW,
-法律,Persuasive precedent,有說服力的先例,zh-TW,有说服力的先例
-法律,Stare decisis,遵循先例,zh-TW,
-法律,Common law,普通法,zh-TW,
-法律,Statute law,成文法,zh-TW,
-法律,Equity,衡平法,zh-TW,
-法律,Customary law,習慣法,zh-TW,习惯法
-法律,International law,國際法,zh-TW,国际法
-法律,Domestic law,國內法,zh-TW,国内法
-法律,Public law,公法,zh-TW,
-法律,Private law,私法,zh-TW,
-法律,Criminal law,刑法,zh-TW,
-法律,Civil law,民法,zh-TW,
-法律,Administrative law,行政法,zh-TW,
-法律,Constitutional law,憲法,zh-TW,宪法
-法律,Contract law,契約法,zh-TW,契约法
-法律,Property law,財產法,zh-TW,财产法
-法律,Family law,家事法,zh-TW,
-法律,Labor law,勞動法,zh-TW,劳动法
-法律,Commercial law,商法,zh-TW,
-法律,Bankruptcy law,破產法,zh-TW,破产法
-法律,Tax law,稅法,zh-TW,税法
-法律,Environmental law,環境法,zh-TW,环境法
-法律,Intellectual property law,智慧財產權法,zh-TW,智慧财产权法|知识产权法|知識產權法
-法律,Deed,契據,zh-TW,契据
-法律,Will,遺囑,zh-TW,遗嘱
-法律,Trust,信託,zh-TW,信托
-法律,Lease,租約,zh-TW,租约
-法律,License,許可證,zh-TW,许可证
-法律,Patent,專利,zh-TW,专利
-法律,Copyright,著作權,zh-TW,著作权|版权|版權
-法律,Trademark,商標,zh-TW,商标
-法律,Infringement,侵權,zh-TW,侵权
-法律,Breach,違約,zh-TW,违约
-法律,Liability,責任,zh-TW,责任
-法律,Negligence,過失,zh-TW,过失
-法律,Fraud,詐欺,zh-TW,诈欺
-法律,Theft,竊盜,zh-TW,窃盗
-法律,Assault,攻擊,zh-TW,攻击
-法律,Battery,傷害,zh-TW,伤害
-法律,Murder,謀殺,zh-TW,谋杀
-法律,Manslaughter,過失致死,zh-TW,过失致死
-法律,Robbery,強盜,zh-TW,强盗
-法律,Burglary,侵入住宅竊盜,zh-TW,侵入住宅窃盗
-法律,Arson,縱火,zh-TW,纵火
-法律,Forgery,偽造,zh-TW,伪造
-法律,Perjury,偽證,zh-TW,伪证
-法律,Contempt of court,藐視法庭,zh-TW,藐视法庭
-科技,GPT,,auto,
-科技,Claude,,auto,
-科技,Gemini,,auto,
-科技,LLaMA,,auto,
-科技,Mistral,,auto,
-科技,OpenAI,,auto,
-科技,Anthropic,,auto,
-科技,Google,,auto,
-科技,DeepMind,,auto,
-科技,Meta,,auto,
-科技,Microsoft,,auto,
-科技,Amazon,,auto,
-科技,Apple,,auto,
-科技,NVIDIA,,auto,
-科技,Intel,,auto,
-科技,AMD,,auto,
-科技,IBM,,auto,
-科技,Oracle,,auto,
-科技,Salesforce,,auto,
-科技,Adobe,,auto,
-科技,Autodesk,,auto,
-科技,Algorithm,演算法,zh-TW,算法
-科技,Avatar,頭像,zh-TW,头像
-科技,IP Address,IP 位址,zh-TW,
-科技,Cloud Computing,雲端運算,zh-TW,云端运算|云计算|雲計算
-科技,Big Data,大數據,zh-TW,大数据
-科技,Machine Learning,機器學習,zh-TW,机器学习
-科技,Deep Learning,深度學習,zh-TW,深度学习
-科技,Neural Network,神經網路,zh-TW,神经网路|神经网络|神經網絡
-科技,Operating System,作業系統,zh-TW,作业系统|操作系统|操作系統
-科技,Virtual Machine,虛擬機器,zh-TW,虚拟机器
-科技,Domain Name,網域名稱,zh-TW,网域名称|域名
-科技,Cloud Storage,雲端儲存,zh-TW,云端储存|云存储|雲存儲
-科技,Hard Drive,硬碟,zh-TW,硬盘|硬盤
-科技,Solid State Drive,固態硬碟,zh-TW,固态硬碟
-科技,User Interface,使用者介面,zh-TW,用户界面|用戶界面
-科技,User Experience,使用者體驗,zh-TW,使用者体验|用户体验|用戶體驗
-科技,Firmware,韌體,zh-TW,韧体|固件
-科技,Ethernet,乙太網路,zh-TW,乙太网路
-科技、程式設計,Database,資料庫,zh-TW,资料库|数据库|數據庫
-科技,Malware,惡意軟體,zh-TW,恶意软体
-科技,Firewall,防火牆,zh-TW,防火墙
-科技,Pixel,像素,zh-TW,
-科技,Resolution,解析度,zh-TW,分辨率
-音樂,Melody,旋律,zh-TW,
-音樂,Harmony,和聲,zh-TW,和声
-音樂,Chord,和弦,zh-TW,
-音樂,Scale,音階,zh-TW,音阶
-音樂,Sharp,升號,zh-TW,升号
-音樂,Flat,降號,zh-TW,降号
-音樂,Natural,還原號,zh-TW,还原号
-音樂,Time signature,拍號,zh-TW,拍号
-音樂,Staff,五線譜,zh-TW,五线谱
-音樂,Clef,譜號,zh-TW,谱号
-音樂,Treble clef,高音譜號,zh-TW,高音谱号
-音樂,Bass clef,低音譜號,zh-TW,低音谱号
-音樂,Piano,鋼琴,zh-TW,钢琴
-音樂,Guitar,吉他,zh-TW,
-音樂,Bass,貝斯,zh-TW,贝斯
-音樂,Drums,鼓,zh-TW,
-音樂,Violin,小提琴,zh-TW,
-音樂,Cello,大提琴,zh-TW,
-音樂,Flute,長笛,zh-TW,长笛
-音樂,Saxophone,薩克斯風,zh-TW,萨克斯风
-音樂,Trumpet,小號,zh-TW,小号
-音樂,Trombone,長號,zh-TW,长号
-音樂,Clarinet,單簧管,zh-TW,单簧管
-音樂,Oboe,雙簧管,zh-TW,双簧管
-音樂,Harp,豎琴,zh-TW,竖琴
-音樂,Accordion,手風琴,zh-TW,手风琴
-音樂,Harmonica,口琴,zh-TW,
-音樂,Ukulele,烏克麗麗,zh-TW,乌克丽丽
-音樂,Banjo,班卓琴,zh-TW,
-音樂,Mandolin,曼陀林,zh-TW,
-音樂,Sitar,西塔琴,zh-TW,
-音樂,Erhu,二胡,zh-TW,
-音樂,Guzheng,古箏,zh-TW,古筝
-音樂,Pipa,琵琶,zh-TW,
-音樂,Dizi,笛子,zh-TW,
-音樂,Suona,嗩吶,zh-TW,唢呐
-音樂,Percussion,打擊樂,zh-TW,打击乐
-音樂,Strings,弦樂,zh-TW,弦乐
-音樂,Woodwind,木管,zh-TW,
-音樂,Brass,銅管,zh-TW,铜管
-音樂,Bow,琴弓,zh-TW,
-音樂,Reed,簧片,zh-TW,
-音樂,Valve,活塞,zh-TW,
-音樂,Drumstick,鼓棒,zh-TW,
-音樂,Cymbal,鈸,zh-TW,钹
-音樂,Snare,小鼓,zh-TW,
-音樂,Bass drum,大鼓,zh-TW,
-音樂,Tom-tom,通通鼓,zh-TW,
-音樂,Hi-hat,踩鈸,zh-TW,踩钹
-音樂,Composer,作曲家,zh-TW,
-音樂,Arranger,編曲者,zh-TW,编曲者
-音樂,Conductor,指揮,zh-TW,指挥
-音樂,Performer,演奏者,zh-TW,
-音樂,Vocalist,主唱,zh-TW,
-音樂,Backup singer,和聲,zh-TW,和声
-音樂,Session musician,錄音室樂手,zh-TW,录音室乐手
-音樂,Concert hall,音樂廳,zh-TW,音乐厅
-音樂,Orchestra,管弦樂團,zh-TW,管弦乐团
-音樂,Ensemble,合奏團,zh-TW,合奏团
-音樂,Choir,合唱團,zh-TW,合唱团
-音樂,Classical,古典音樂,zh-TW,古典音乐
-音樂,Jazz,爵士樂,zh-TW,爵士乐
-音樂,Rock,搖滾樂,zh-TW,摇滚乐
-音樂,Blues,藍調,zh-TW,蓝调
-音樂,Country,鄉村音樂,zh-TW,乡村音乐
-音樂,Folk,民謠,zh-TW,民谣
-音樂,Hip hop,嘻哈音樂,zh-TW,嘻哈音乐
-音樂,R&B,節奏藍調,zh-TW,节奏蓝调
-音樂,Reggae,雷鬼,zh-TW,
-音樂,Latin,拉丁音樂,zh-TW,拉丁音乐
-音樂,World music,世界音樂,zh-TW,世界音乐
-音樂,Experimental,實驗音樂,zh-TW,实验音乐
-音樂,Avant-garde,前衛音樂,zh-TW,前卫音乐
-旅遊,Tour guide,導遊,zh-TW,导游
-旅遊,Tour operator,旅行社,zh-TW,
-旅遊,Travel agency,旅行社,zh-TW,
-旅遊,Tour package,旅遊套餐,zh-TW,旅游套餐
-旅遊,Itinerary,行程,zh-TW,
-旅遊,Destination,目的地,zh-TW,
-旅遊,Attraction,景點,zh-TW,景点
-旅遊,Scenic spot,景點,zh-TW,景点
-旅遊,Landmark,地標,zh-TW,地标
-旅遊,Monument,紀念碑,zh-TW,纪念碑
-旅遊,Museum,博物館,zh-TW,博物馆
-旅遊,Gallery,美術館,zh-TW,美术馆
-旅遊,Temple,寺廟,zh-TW,寺庙
-旅遊,Church,教堂,zh-TW,
-旅遊,Mosque,清真寺,zh-TW,
-旅遊,Palace,宮殿,zh-TW,宫殿
-旅遊,Castle,城堡,zh-TW,
-旅遊,Fortress,要塞,zh-TW,
-旅遊,Beach,海灘,zh-TW,海滩
-旅遊,Glacier,冰川,zh-TW,
-旅遊,Volcano,火山,zh-TW,
-旅遊,Accommodation,住宿,zh-TW,
-旅遊,Resort,度假村,zh-TW,
-旅遊,Hostel,青年旅舍,zh-TW,
-旅遊,Guesthouse,民宿,zh-TW,
-旅遊,Single room,單人房,zh-TW,单人房
-旅遊,Double room,雙人房,zh-TW,双人房
-旅遊,Twin room,雙床房,zh-TW,双床房
-旅遊,Triple room,三人房,zh-TW,
-旅遊,Family room,家庭房,zh-TW,
-旅遊,Deluxe room,豪華房,zh-TW,豪华房
-旅遊,Standard room,標準房,zh-TW,标准房
-旅遊,Economy room,經濟房,zh-TW,经济房
-旅遊,Airline,航空公司,zh-TW,
-旅遊,Flight,航班,zh-TW,
-旅遊,Metro,捷運,zh-TW,捷运
-旅遊,Subway,地鐵,zh-TW,地铁
-旅遊,Car rental,租車,zh-TW,租车
-旅遊,Ferry,渡輪,zh-TW,渡轮
-旅遊,Cruise,郵輪,zh-TW,邮轮
-旅遊,Customs,海關,zh-TW,海关
-旅遊,Immigration,入境,zh-TW,
-旅遊,Exchange rate,匯率,zh-TW,汇率
-旅遊,Travel insurance,旅遊保險,zh-TW,旅游保险
-旅遊,Guidebook,旅遊指南,zh-TW,旅游指南
-旅遊,Brochure,宣傳冊,zh-TW,宣传册
-旅遊,Souvenir,紀念品,zh-TW,纪念品
-旅遊,Gift shop,禮品店,zh-TW,礼品店
-旅遊,Local food,當地美食,zh-TW,当地美食
-旅遊,Cuisine,菜系,zh-TW,
-旅遊,Dish,菜餚,zh-TW,菜肴
-旅遊,Passport photo,護照照片,zh-TW,护照照片
-旅遊,Travel adapter,旅行轉接器,zh-TW,旅行转接器
-旅遊,First aid kit,急救包,zh-TW,
-旅遊,Sunscreen,防曬乳,zh-TW,防晒乳
-旅遊,Insect repellent,防蚊液,zh-TW,
-教育,Education,教育,zh-TW,
-教育,Teaching,教學,zh-TW,教学
-教育,Learning,學習,zh-TW,学习
-教育,Study,學習,zh-TW,学习
-教育,Research,研究,zh-TW,
-教育,Academic,學術的,zh-TW,学术的
-教育,Scholarly,學術的,zh-TW,学术的
-教育,Pedagogical,教學的,zh-TW,教学的
-教育,Curriculum,課程,zh-TW,课程
-教育,Syllabus,教學大綱,zh-TW,教学大纲
-教育,Program,課程,zh-TW,课程
-教育,Major,主修,zh-TW,
-教育,Minor,輔修,zh-TW,辅修
-教育,Degree,學位,zh-TW,学位
-教育,Bachelor's degree,學士學位,zh-TW,学士学位
-教育,Master's degree,碩士學位,zh-TW,硕士学位
-教育,Doctorate,博士學位,zh-TW,博士学位
-教育,PhD,哲學博士,zh-TW,哲学博士
-教育,Diploma,文憑,zh-TW,文凭
-教育,Certificate,證書,zh-TW,证书
-教育,School,學校,zh-TW,学校
-教育,University,大學,zh-TW,大学
-教育,College,學院,zh-TW,学院
-教育,Institute,研究所,zh-TW,
-教育,Academy,學院,zh-TW,学院
-教育,Kindergarten,幼稚園,zh-TW,幼稚园
-教育,Primary school,小學,zh-TW,小学
-教育,Middle school,中學,zh-TW,中学
-教育,High school,高中,zh-TW,
-教育,Vocational school,職業學校,zh-TW,职业学校
-教育,Technical school,技術學校,zh-TW,技术学校
-教育,Art school,藝術學校,zh-TW,艺术学校
-教育,Music school,音樂學校,zh-TW,音乐学校
-教育,Language school,語言學校,zh-TW,语言学校
-教育,Online school,線上學校,zh-TW,线上学校
-教育,Distance learning,遠距教育,zh-TW,远距教育
-教育,E-learning,線上學習,zh-TW,线上学习
-教育,Blended learning,混合式學習,zh-TW,混合式学习
-教育,Teacher,教師,zh-TW,教师
-教育,Professor,教授,zh-TW,
-教育,Lecturer,講師,zh-TW,讲师
-教育,Instructor,講師,zh-TW,讲师
-教育,Tutor,導師,zh-TW,导师
-教育,Student,學生,zh-TW,学生
-教育,Pupil,小學生,zh-TW,小学生
-教育,Graduate student,研究生,zh-TW,
-教育,Undergraduate,大學生,zh-TW,大学生
-教育,Freshman,大一學生,zh-TW,大一学生
-教育,Sophomore,大二學生,zh-TW,大二学生
-教育,Junior,大三學生,zh-TW,大三学生
-教育,Senior,大四學生,zh-TW,大四学生
-教育,Class,班級,zh-TW,班级
-教育,Grade,年級,zh-TW,年级
-教育,Classroom,教室,zh-TW,
-教育,Lecture hall,講堂,zh-TW,讲堂
-教育,Laboratory,實驗室,zh-TW,实验室
-教育,Library,圖書館,zh-TW,图书馆
-教育,Campus,校園,zh-TW,校园
-教育,Dormitory,宿舍,zh-TW,
-教育,Cafeteria,餐廳,zh-TW,餐厅
-教育,Gymnasium,體育館,zh-TW,体育馆
-教育,Auditorium,禮堂,zh-TW,礼堂
-教育,Subject,學科,zh-TW,学科
-教育,Course,課程,zh-TW,课程
-教育,Lecture,講座,zh-TW,讲座
-教育,Seminar,研討會,zh-TW,研讨会
-教育,Workshop,工作坊,zh-TW,
-教育,Tutorial,輔導課,zh-TW,辅导课
-教育,Assignment,作業,zh-TW,作业
-教育,Homework,家庭作業,zh-TW,家庭作业
-教育,Project,專案,zh-TW,专案
-教育,Thesis,論文,zh-TW,论文
-教育,Dissertation,學位論文,zh-TW,学位论文
-教育,Research paper,研究論文,zh-TW,研究论文
-教育,Presentation,簡報,zh-TW,简报|演示文稿
-教育,Exam,考試,zh-TW,考试
-教育,Test,測驗,zh-TW,测验
-教育,Quiz,小考,zh-TW,
-教育,Midterm,期中考,zh-TW,
-教育,Final,期末考,zh-TW,
-教育,Grade,成績,zh-TW,成绩
-教育,Score,分數,zh-TW,分数
-教育,Mark,分數,zh-TW,分数
-教育,Pass,及格,zh-TW,
-教育,Fail,不及格,zh-TW,
-教育,Credit,學分,zh-TW,学分
-教育,GPA,平均成績,zh-TW,平均成绩
-教育,Transcript,成績單,zh-TW,成绩单
-教育,Scholarship,獎學金,zh-TW,奖学金
-教育,Grant,助學金,zh-TW,助学金
-教育,Fellowship,研究金,zh-TW,
-教育,Tuition,學費,zh-TW,学费
-教育,Fee,費用,zh-TW,费用
-教育,Textbook,教科書,zh-TW,教科书
-教育,Workbook,習作簿,zh-TW,习作簿
-教育,Notebook,筆記本,zh-TW,笔记本
-教育,Stationery,文具,zh-TW,
-教育,Pen,鋼筆,zh-TW,钢笔
-教育,Pencil,鉛筆,zh-TW,铅笔
-教育,Paper,紙,zh-TW,纸
-教育,Desk,課桌椅,zh-TW,课桌椅
-教育,Chair,椅子,zh-TW,
-教育,Blackboard,黑板,zh-TW,
-教育,Whiteboard,白板,zh-TW,
-教育,Projector,投影機,zh-TW,投影机
-教育,Computer,電腦,zh-TW,电脑
-教育,Tablet,平板電腦,zh-TW,平板电脑
-教育,Smartphone,智慧型手機,zh-TW,智慧型手机|智能手机|智能手機
-教育,Internet,網際網路,zh-TW,网际网路|互联网|互聯網
-教育,Wi-Fi,無線網路,zh-TW,无线网路
-教育,Email,電子郵件,zh-TW,电子邮件
-教育,Website,網站,zh-TW,网站
-教育,Platform,平台,zh-TW,
-教育,Software,軟體,zh-TW,软体|软件|軟件
-教育,Application,應用程式,zh-TW,应用程式|应用程序|應用程序
-程式設計,Python,,auto,
-程式設計,JavaScript,,auto,
-程式設計,TypeScript,,auto,
-程式設計,Java,,auto,
-程式設計,Rust,,auto,
-程式設計,Swift,,auto,
-程式設計,Kotlin,,auto,
-程式設計,Ruby,,auto,
-程式設計,PHP,,auto,
-程式設計,MATLAB,,auto,
-程式設計,SQL,,auto,
-程式設計,HTML,,auto,
-程式設計,CSS,,auto,
-程式設計,Shell,,auto,
-程式設計,stub,,auto,
-程式設計,Cache,快取,zh-TW,缓存|緩存
-程式設計,Debug,除錯,zh-TW,除错|调试|調試
-程式設計,Framework,框架,zh-TW,
-程式設計,Repository,程式碼儲存庫,zh-TW,程式码储存库|代码仓库|代碼倉庫
-程式設計,Middleware,中介軟體,zh-TW,中介软体
-程式設計,Protocol,通訊協定,zh-TW,通讯协定|通信协议|通信協議
-程式設計,Query,查詢,zh-TW,查询
-程式設計,Response,回應,zh-TW,回应
-程式設計,Request,請求,zh-TW,请求
-程式設計,Session,工作階段,zh-TW,工作阶段
-程式設計,Variable,變數,zh-TW,变数|变量|變量
-程式設計,Class,類別,zh-TW,类别
-程式設計,Object,物件,zh-TW,
-程式設計,Method,方法,zh-TW,
-程式設計,Property,屬性,zh-TW,属性
-程式設計,Parameter,參數,zh-TW,参数
-程式設計,Exception,例外,zh-TW,
-程式設計,Console,控制台,zh-TW,
-程式設計,Terminal,終端機,zh-TW,终端机
-程式設計,Script,腳本,zh-TW,脚本
-程式設計,Module,模組,zh-TW,模组|模块|模塊
-程式設計,Package,套件,zh-TW,
-程式設計,Dependency,相依性,zh-TW,依赖项|依賴項
-程式設計,Release,釋出,zh-TW,释出
-程式設計,Build,建置,zh-TW,
-程式設計,Deploy,部署,zh-TW,
-程式設計,Config,設定,zh-TW,设定
-程式設計,Setting,設定,zh-TW,设定
-程式設計,Plugin,外掛,zh-TW,外挂|插件
-程式設計,Extension,擴充功能,zh-TW,扩充功能
-程式設計,Layout,版面配置,zh-TW,
-程式設計,Component,元件,zh-TW,
-程式設計,Widget,小工具,zh-TW,
-程式設計,Template,範本,zh-TW,范本
-程式設計,Encode,編碼,zh-TW,编码
-程式設計,Decode,解碼,zh-TW,解码
-程式設計,Parse,解析,zh-TW,
-程式設計,Render,渲染,zh-TW,
-程式設計,Compile,編譯,zh-TW,编译
-程式設計,Encryption,加密,zh-TW,
-程式設計,Decryption,解密,zh-TW,
-程式設計,Authentication,驗證,zh-TW,验证
-程式設計,Authorization,授權,zh-TW,授权
-程式設計,Permission,權限,zh-TW,权限
-程式設計競賽,programming competition,程式設計競賽,zh-TW,程式设计竞赛
-程式設計競賽,Regional Contest,區域賽,zh-TW,区域赛
-程式設計競賽,National Invitational Programming Contest,全國邀請賽,zh-TW,全国邀请赛
-程式設計競賽,Provincial Programming Contest,省賽,zh-TW,省赛
-程式設計競賽,World Finals,全球總決賽,zh-TW,全球总决赛
-程式設計競賽,rated contest,計分賽,zh-TW,计分赛
-程式設計競賽,unrated contest,不計分賽,zh-TW,不计分赛
-程式設計競賽,practice,練習模式,zh-TW,练习模式
-程式設計競賽,virtual participation,虛擬參賽,zh-TW,虚拟参赛
-程式設計競賽,Official,正式隊伍,zh-TW,正式队伍
-程式設計競賽,Unofficial,打星選手,zh-TW,打星选手
-程式設計競賽,Unofficially,打星參與,zh-TW,打星参与
-程式設計競賽,workstation,比賽用電腦,zh-TW,比赛用电脑
-程式設計競賽,Advocates,支持者,zh-TW,
-程式設計競賽,Problem setter,出題人,zh-TW,出题人
-程式設計競賽,the jury,出題方,zh-TW,出题方
-程式設計競賽,jury's answer,標準答案,zh-TW,标准答案
-程式設計競賽,jury's solution,標準程式,zh-TW,标准程式
-程式設計競賽,Task,題目,zh-TW,题目
-程式設計競賽,problem statement,題面,zh-TW,题面
-程式設計競賽,Constraints,資料範圍,zh-TW,资料范围
-程式設計競賽,sample,範例,zh-TW,范例
-程式設計競賽,test case,測試案例,zh-TW,测试案例
-程式設計競賽,query,詢問,zh-TW,询问
-程式設計競賽,distinct,互不相同的,zh-TW,
-程式設計競賽,inclusive,包含端點,zh-TW,包含端点
-程式設計競賽,modulo,取模,zh-TW,
-程式設計競賽,proper prefix,真前綴,zh-TW,真前缀
-程式設計競賽,proper subset,真子集,zh-TW,
-程式設計競賽,proper divisor,真因數,zh-TW,真因数
-程式設計競賽,floor,向下取整,zh-TW,
-程式設計競賽,ceil,向上取整,zh-TW,
-程式設計競賽,Solve,解出,zh-TW,
-程式設計競賽,upsolve,賽後補題,zh-TW,赛后补题
-程式設計競賽,Editorial,題解,zh-TW,题解
-程式設計競賽,implementation,實作,zh-TW,实作
-程式設計競賽,greedy,貪心,zh-TW,贪心
-程式設計競賽,brute force,暴力,zh-TW,
-程式設計競賽,Online judge,線上評測系統,zh-TW,线上评测系统
-程式設計競賽,submission,提交記錄,zh-TW,提交记录
-程式設計競賽,Accepted,通過,zh-TW,通过
-程式設計競賽,Accepte,通過,zh-TW,通过
-程式設計競賽,rejected,未通過,zh-TW,未通过
-程式設計競賽,reject,未通過,zh-TW,未通过
-程式設計競賽,accepted run,通過的提交,zh-TW,通过的提交
-程式設計競賽,rejected run,未通過的提交,zh-TW,未通过的提交
-程式設計競賽,verdict,判定結果,zh-TW,判定结果
-程式設計競賽,Judging Status,評測狀態,zh-TW,评测状态
-程式設計競賽,pretests,預測試,zh-TW,预测试
-程式設計競賽,system testing,系統測試,zh-TW,系统测试
-程式設計競賽,rejudge,重新評測,zh-TW,重新评测
-程式設計競賽,checker,特殊評測器,zh-TW,特殊评测器
-程式設計競賽,interactor,互動器,zh-TW,互动器
-程式設計競賽,interactive,互動題,zh-TW,互动题
-程式設計競賽,judge's response,互動器的回應,zh-TW,互动器的回应
-程式設計競賽,hack,Hack,zh-TW,
-程式設計競賽,stress testing,對拍,zh-TW,对拍
-程式設計競賽,generator,資料產生器,zh-TW,资料产生器
-程式設計競賽,clarification,題意澄清,zh-TW,题意澄清
-程式設計競賽,Compilation Error,編譯錯誤,zh-TW,编译错误
-程式設計競賽,Wrong Answer,答案錯誤,zh-TW,答案错误
-程式設計競賽,Time Limit Exceeded,超出時間限制,zh-TW,超出时间限制
-程式設計競賽,Memory Limit Exceeded,超出記憶體限制,zh-TW,超出记忆体限制
-程式設計競賽,Runtime Error,執行階段錯誤,zh-TW,执行阶段错误
-程式設計競賽,Output Limit Exceeded,超出輸出限制,zh-TW,超出输出限制
-程式設計競賽,Presentation Error,輸出格式錯誤,zh-TW,输出格式错误
-程式設計競賽,scoreboard,榜單,zh-TW,榜单
-程式設計競賽,standings,榜單,zh-TW,榜单
-程式設計競賽,Live standings,即時榜,zh-TW,即时榜
-程式設計競賽,Frozen standings,封榜,zh-TW,
-程式設計競賽,standings freeze,封榜,zh-TW,
-程式設計競賽,Virtual Standings,虛擬榜單,zh-TW,虚拟榜单
-程式設計競賽,Alternative standings,歪榜,zh-TW,
-程式設計競賽,Unofficial standings,打星榜單,zh-TW,打星榜单
-程式設計競賽,Follow the standings,跟榜,zh-TW,
-程式設計競賽,Resolver,滾榜,zh-TW,滚榜
-程式設計競賽,Rating,等級分,zh-TW,等级分
-程式設計競賽,Rated Range,計分範圍,zh-TW,计分范围
-程式設計競賽,Penalty,罰時,zh-TW,罚时
-程式設計競賽,penalty time,罰時,zh-TW,罚时
-程式設計競賽,Dirt,已解題目的平均提交數,zh-TW,已解题目的平均提交数
-程式設計競賽,problems solved,解題數,zh-TW,解题数
-程式設計競賽,First to solve,一血,zh-TW,
-程式設計競賽,Standard Edition,平均難度,zh-TW,平均难度
-程式設計競賽,Last Solution,最後通過題目的罰時,zh-TW,最后通过题目的罚时
-程式設計競賽,Citation,獎項,zh-TW,奖项
-新聞媒體,Lead,導語,zh-TW,导语
-新聞媒體,Press conference,記者會,zh-TW,记者会
-新聞媒體,Press release,新聞稿,zh-TW,新闻稿
-新聞媒體,Breaking news,突發新聞,zh-TW,突发新闻
-新聞媒體,Exclusive,獨家,zh-TW,独家
-新聞媒體,Scoop,獨家新聞,zh-TW,独家新闻
-新聞媒體,Journalist,記者,zh-TW,记者
-新聞媒體,Reporter,記者,zh-TW,记者
-新聞媒體,Correspondent,通訊員,zh-TW,通讯员
-新聞媒體,Columnist,專欄作家,zh-TW,专栏作家
-新聞媒體,Commentator,評論員,zh-TW,评论员
-新聞媒體,Anchor,主播,zh-TW,
-新聞媒體,Fact check,事實查核,zh-TW,事实查核
-程式設計,Code Review,程式碼審查,zh-TW,代码审查
-科技,Screenshot,截圖,zh-TW,Screenshots|截图
-程式設計,Verification,驗證,zh-TW,验证
-程式設計,Runtime Verification,執行階段驗證,zh-TW,运行时验证
-程式設計,Verification Artifacts,驗證結果,zh-TW,验证产物
-程式設計,Formal Verification,形式化驗證,zh-TW,形式化验证
-新聞媒體,Verification,查證,zh-TW,查证
-新聞媒體,Censorship,審查,zh-TW,审查
-新聞媒體,Freedom of press,新聞自由,zh-TW,新闻自由
-網球,Court,球場,zh-TW,球场
-網球,Baseline,底線,zh-TW,底线
-網球,Service box,發球區,zh-TW,发球区
-網球,Net,球網,zh-TW,球网
-網球,Singles,單打,zh-TW,单打
-網球,Doubles,雙打,zh-TW,双打
-網球,Serve,發球,zh-TW,发球
-網球,First serve,一發,zh-TW,一发
-網球,Second serve,二發,zh-TW,二发
-網球,1st serve,一發,zh-TW,一发
-網球,2nd serve,二發,zh-TW,二发
-網球,Ace,Ace球,zh-TW,
-網球,Aces,Ace球數,zh-TW,Ace球数
-網球,Service Winner,發球致勝分,zh-TW,发球致胜分
-網球,Double fault,雙誤,zh-TW,双误
-網球,Let,擦網,zh-TW,擦网
-網球,Deuce,平分,zh-TW,
-網球,Advantage,佔先,zh-TW,占先
-網球,Break point,破發點,zh-TW,破发点
-網球,Break of serve,破發,zh-TW,破发
-網球,Hold serve,保發,zh-TW,保发
-網球,Tiebreak,搶七,zh-TW,抢七
-網球,Set,盤,zh-TW,盘
-網球,Game point,局點,zh-TW,局点
-網球,Set point,盤點,zh-TW,盘点
-網球,Match point,賽點,zh-TW,赛点
-網球,Game Set and Match,勝負已分,zh-TW,胜负已分
-網球,Forehand,正手,zh-TW,
-網球,Backhand,反手,zh-TW,
-網球,Volley,截擊,zh-TW,截击
-網球,Overhead,高遠球,zh-TW,高远球
-網球,Smash,高壓球,zh-TW,高压球
-網球,Slice,切削球,zh-TW,
-網球,Topspin,上旋球,zh-TW,
-網球,Underspin,下旋,zh-TW,
-網球,Drop shot,放短球,zh-TW,
-網球,Lob,挑高球,zh-TW,
-網球,Rally,多拍回合,zh-TW,
-網球,Footwork,腳步技術,zh-TW,脚步技术
-網球,Grip,握拍方式,zh-TW,
-網球,Overhead smash,高遠球擊球,zh-TW,高远球击球
-網球,Passing shot,過人球,zh-TW,过人球
-網球,Let cord,平球網線,zh-TW,平球网线
-網球,Foot fault,腳錯,zh-TW,脚错
-網球,Unforced error,非受迫性失誤,zh-TW,非受迫性失误
-網球,Winner,致勝分,zh-TW,致胜分
-網球,Love,零分,zh-TW,
-網球,Grand Slam,大滿貫,zh-TW,大满贯
-網球,H2H,交手紀錄,zh-TW,交手纪录
-網球,Head to head,交手紀錄,zh-TW,交手纪录
-網球,Player,選手,zh-TW,选手
-網球,Ranking,排名,zh-TW,
-網球,Pressure,關鍵球,zh-TW,关键球
-網球,Return,接發球,zh-TW,接发球
-網球,Challenger,挑戰賽,zh-TW,挑战赛
-攝影,Body,機身,zh-TW,机身
-攝影,Sensor,感光元件,zh-TW,传感器|傳感器
-攝影,Viewfinder,觀景窗,zh-TW,观景窗
-攝影,LCD,液晶螢幕,zh-TW,液晶荧幕|液晶屏幕
-攝影,Metering,測光,zh-TW,测光
-攝影,Focus,對焦,zh-TW,对焦
-攝影,Autofocus,自動對焦,zh-TW,自动对焦
-攝影,Manual focus,手動對焦,zh-TW,手动对焦
-攝影,SD card,SD卡,zh-TW,
-攝影,CF card,CF卡,zh-TW,
-攝影,RAW,原始檔,zh-TW,原始档
-攝影,JPEG,JPEG格式,zh-TW,
-攝影,Megapixel,百萬畫素,zh-TW,百万画素
-攝影,Full frame,全片幅,zh-TW,全画幅|全畫幅
-攝影,APS-C,APS-C片幅,zh-TW,
-攝影,Micro Four Thirds,微單,zh-TW,微单
-攝影,Focal length,焦距,zh-TW,
-攝影,Zoom,變焦,zh-TW,变焦
-攝影,Prime,定焦,zh-TW,
-攝影,Wide angle,廣角,zh-TW,广角
-攝影,Telephoto,長焦,zh-TW,长焦
-攝影,Macro,微距,zh-TW,
-攝影,Street,街拍,zh-TW,
-攝影,Wildlife,野生動物,zh-TW,野生动物
-攝影,Natural light,自然光,zh-TW,
-攝影,Artificial light,人造光,zh-TW,
-攝影,Flash light,閃光,zh-TW,闪光
-攝影,Continuous light,持續光,zh-TW,持续光
-攝影,Soft light,柔光,zh-TW,
-攝影,Hard light,硬光,zh-TW,
-攝影,Backlight,逆光,zh-TW,
-攝影,Side light,側光,zh-TW,侧光
-攝影,Front light,順光,zh-TW,顺光
-攝影,Composition,構圖,zh-TW,构图
-攝影,Rule of thirds,三分法,zh-TW,
-攝影,Leading lines,引導線,zh-TW,引导线
-攝影,Framing,框架,zh-TW,
-攝影,Symmetry,對稱,zh-TW,对称
-攝影,Balance,平衡,zh-TW,
-攝影,Depth,深度,zh-TW,
-攝影,Perspective,透視,zh-TW,透视
-攝影,Angle,角度,zh-TW,
-攝影,Viewpoint,視點,zh-TW,视点
-攝影,Enlargement,放大,zh-TW,
-體育,Sports,運動,zh-TW,运动
-體育,Athlete,運動員,zh-TW,运动员
-體育,Coach,教練,zh-TW,教练
-體育,Referee,裁判,zh-TW,
-體育,Umpire,裁判員,zh-TW,裁判员
-體育,Championship,冠軍賽,zh-TW,冠军赛
-體育,League,聯賽,zh-TW,联赛
-體育,Goal,進球,zh-TW,进球
-體育,Touchdown,達陣,zh-TW,达阵
-體育,Try,達陣,zh-TW,达阵
-體育,Conversion,轉換得分,zh-TW,转换得分
-體育,Offside,越位,zh-TW,
-體育,Out of bounds,界外,zh-TW,
-體育,Track,跑道,zh-TW,
-體育,Rink,冰場,zh-TW,冰场
-體育,Cleats,釘鞋,zh-TW,钉鞋
-體育,Helmet,頭盔,zh-TW,头盔
-體育,Bat,球棒,zh-TW,
-體育,Racket,球拍,zh-TW,
-體育,Stick,球桿,zh-TW,球杆
-體育,Goal post,球門,zh-TW,球门
-體育,Basket,籃框,zh-TW,篮框
-體育,Base,壘,zh-TW,垒
-體育,Formation,陣型,zh-TW,阵型
+domain,source,target,tgt_lng,aliases,evidence,cues,not,case
+法律,,,,,topic,lawsuit|plaintiff|defendant|courtroom|litigation|attorney|prosecutor|law school|legal system|appellate court|訴訟|诉讼|法院|法官|律師|律师|檢察官|检察官,,
+科技,,,,,topic,software|computer|laptop|server|smartphone|silicon valley|cloud computing|軟體|软体|電腦|电脑|伺服器|晶片|手機|手机,,
+音樂,,,,,topic,musician|melody|sheet music|orchestra|symphony|concerto|jazz|music theory|composer|樂譜|乐谱|演奏|樂團|乐团|樂器|乐器|旋律,,
+旅遊,,,,,topic,tourist|tourism|sightseeing|itinerary|tour guide|travel agency|guidebook|觀光|观光|旅客|遊客|游客|導遊|导游|旅行社,,
+教育,,,,,topic,semester|tuition|undergraduate|enrollment|syllabus|homework|midterm|學期|学期|選課|选课|學費|学费|期中考|期末考,,
+程式設計,,,,,topic,source code|compiler|codebase|refactor|refactoring|pull request|programmer|programming language|software developer|software engineer|javascript|typescript|程式碼|程式码|編譯|编译|函式|程式語言|程式语言,,
+程式設計競賽,,,,,topic,competitive programming|programming contest|programming competition|icpc|codeforces|leetcode|atcoder|online judge|競程|竞程|程式競賽|程式竞赛|程式設計競賽|程式设计竞赛|測資|测资,,
+新聞媒體,,,,,topic,journalism|newsroom|newspaper|journalist|editor-in-chief|news anchor|新聞|新闻|報社|报社|報導|报导,,
+網球,,,,,topic,tennis|forehand|wimbledon|roland garros|網球|网球|搶七|抢七|溫網|温网,,
+攝影,,,,,topic,photography|photographer|aperture|shutter|dslr|mirrorless|攝影|摄影|快門|快门|光圈|單眼相機|单眼相机,,
+體育,,,,,topic,stadium|athlete|playoffs|quarterback|goalkeeper|球賽|球赛|球隊|球队|球員|球员|球季,,
+法律,Constitution,憲法,zh-TW,,domain,constitutional|amendment|congress|founding fathers|ratify|ratified|supreme court|修憲|修宪|違憲|违宪,,
+法律,Regulation,法規,zh-TW,,nearby,comply with|rules and regulations|federal regulation|environmental regulation|safety regulation|gdpr|lawsuit|法遵|主管機關|主管机关,regulation of|self-regulation|emotion regulation|emotional regulation|gene regulation|temperature regulation|financial regulation,
+法律,Statute,法規,zh-TW,法规,safe,,statute of limitations,
+法律,Ordinance,條例,zh-TW,条例,safe,,,
+法律,Code,法典,zh-TW,,nearby,penal code|civil code|criminal code|legal code|code of law|napoleonic code|法條|法条|刑法|民法,,
+法律,Amendment,修正案,zh-TW,,domain,first amendment|constitutional amendment|constitution|ratified|修憲|修宪|法案,,
+法律,Clause,條款,zh-TW,,nearby,contract|lawsuit|legal agreement|合約|合约|契約|契约|條文|条文,where clause|select clause|relative clause|subordinate clause|santa clause,
+教育,Subsection,小節,zh-TW,,nearby,chapter|in this paper|manual|thesis|論文|论文|章節|章节,,
+法律,Proviso,但書,zh-TW,但书,safe,,,
+法律,Schedule,附表,zh-TW,,nearby,schedule to the act|annexed schedule|schedule a of the agreement|契約附件|契约附件,,
+法律,Jurisdiction,管轄權,zh-TW,,domain,federal court|district court|supreme court|judge,,
+法律,Supreme Court,最高法院,zh-TW,,safe,,,
+法律,High Court,高等法院,zh-TW,,safe,,,
+法律,District Court,地方法院,zh-TW,,safe,,,
+法律,Magistrate Court,治安法院,zh-TW,,safe,,,
+法律,Appeal Court,上訴法院,zh-TW,上诉法院,safe,,,
+法律,Circuit Court,巡迴法院,zh-TW,巡回法院,safe,,,
+法律,Tribunal,法庭,zh-TW,,safe,,,
+法律,Justice,大法官,zh-TW,,nearby,chief justice|associate justice|supreme court justice|justice scalia|justice ginsburg|justice roberts|最高法院,department of justice|justice department|justice system|criminal justice|social justice|bring to justice|equal justice,exact
+法律,Magistrate,治安法官,zh-TW,,safe,,,
+法律,Prosecutor,檢察官,zh-TW,检察官,safe,,,
+法律,Attorney,律師,zh-TW,律师,safe,,power of attorney|attorney general|district attorney,
+法律,Counsel,法律顧問,zh-TW,,nearby,legal counsel|outside counsel|in-house counsel|法務|法务,general counsel|defense counsel|special counsel,
+法律,Solicitor,事務律師,zh-TW,事务律师,safe,,solicitor general,
+法律,Barrister,大律師,zh-TW,大律师,safe,,,
+法律,Plaintiff,原告,zh-TW,,safe,,,
+法律,Defendant,被告,zh-TW,,safe,,,
+法律,Appellant,上訴人,zh-TW,上诉人,safe,,,
+法律,Respondent,被上訴人,zh-TW,,nearby,appellant|petitioner|appellate|上訴|上诉,,
+法律,Expert witness,專家證人,zh-TW,专家证人,safe,,,
+法律,Jury,陪審團,zh-TW,,domain,verdict|judge|trial|guilty|審判|审判,jury is still out|festival jury|prize jury,
+法律,Juror,陪審員,zh-TW,,domain,verdict|judge|trial|jury|審判|审判,,
+法律,Bailiff,法警,zh-TW,,safe,,,
+法律,Clerk,書記官,zh-TW,,nearby,court clerk|clerk of the court|法院,law clerk|store clerk,
+法律,Court reporter,法庭記錄員,zh-TW,法庭记录员,safe,,,
+法律,Civil case,民事案件,zh-TW,,safe,,,
+法律,Criminal case,刑事案件,zh-TW,,safe,,,
+法律,Administrative case,行政案件,zh-TW,,safe,,,
+法律,Appeal,上訴,zh-TW,,nearby,court of appeals|appellate|file an appeal|appealed the|appeal the ruling|appeal the decision|二審|二审,appeal to|mass appeal|broad appeal|sex appeal|appeal of,
+法律,Hearing,聽證,zh-TW,,nearby,congressional hearing|senate hearing|public hearing|committee hearing|hearing before congress|立法院,court hearing|hearing aid|hard of hearing|hearing loss|hearing about|hearing from,
+法律,Trial,審判,zh-TW,,nearby,murder trial|on trial|stand trial|jury trial|courtroom|defendant|prosecutor|jury|被告|法庭,clinical trial|free trial|trial and error|trial run|trial period|controlled trial|randomized trial,
+法律,Verdict,裁決,zh-TW,,domain,jury|guilty|courtroom|defendant|陪審|陪审|有罪,,
+法律,Judgment,判決,zh-TW,,nearby,court judgment|summary judgment|plaintiff|defendant|lawsuit|原告,judgment call|value judgment|good judgment|bad judgment|your judgment|moral judgment,
+法律,Order,命令,zh-TW,,nearby,court order|executive order|court ordered|禁制令,in order|order of|out of order|order to|first-order|higher-order|restraining order,
+法律,Decree,法令,zh-TW,,domain,emperor|royal|king|president,,
+法律,Ruling,裁定,zh-TW,,nearby,court|judge|appeal|lawsuit|法院|法官,ruling class|ruling party|ruling elite|ruling out,
+法律,Dissenting opinion,不同意見書,zh-TW,不同意见书,safe,,,
+法律,Concurring opinion,協同意見書,zh-TW,协同意见书,safe,,,
+法律,Majority opinion,多數意見,zh-TW,,domain,justice|supreme court|dissent|大法官,,
+法律,Minority opinion,少數意見,zh-TW,,domain,justice|supreme court|dissent|大法官,,
+法律,Precedent,先例,zh-TW,,safe,,,
+法律,Binding precedent,有拘束力的先例,zh-TW,,safe,,,
+法律,Persuasive precedent,有說服力的先例,zh-TW,有说服力的先例,safe,,,
+法律,Stare decisis,遵循先例,zh-TW,,safe,,,
+法律,Common law,普通法,zh-TW,,safe,,common law marriage|common law wife|common law husband,
+法律,Statute law,成文法,zh-TW,,safe,,,
+法律,Equity,衡平法,zh-TW,,nearby,court of equity|equitable relief|law and equity|普通法,,
+法律,Customary law,習慣法,zh-TW,习惯法,safe,,,
+法律,International law,國際法,zh-TW,国际法,safe,,,
+法律,Domestic law,國內法,zh-TW,国内法,safe,,,
+法律,Public law,公法,zh-TW,,safe,,,
+法律,Private law,私法,zh-TW,,safe,,,
+法律,Criminal law,刑法,zh-TW,,safe,,,
+法律,Civil law,民法,zh-TW,,nearby,tort|civil code|contract law|private law|契約|契约|侵權|侵权,civil law system|civil law country|civil law countries|civil law tradition,
+法律,Administrative law,行政法,zh-TW,,safe,,,
+法律,Constitutional law,憲法,zh-TW,宪法,safe,,,
+法律,Contract law,契約法,zh-TW,契约法,safe,,,
+法律,Property law,財產法,zh-TW,财产法,safe,,,
+法律,Family law,家事法,zh-TW,,safe,,,
+法律,Labor law,勞動法,zh-TW,劳动法,safe,,,
+法律,Commercial law,商法,zh-TW,,safe,,,
+法律,Bankruptcy law,破產法,zh-TW,破产法,safe,,,
+法律,Tax law,稅法,zh-TW,税法,safe,,,
+法律,Environmental law,環境法,zh-TW,环境法,safe,,,
+法律,Intellectual property law,智慧財產權法,zh-TW,智慧财产权法|知识产权法|知識產權法,safe,,,
+法律,Deed,契據,zh-TW,,nearby,title deed|property deed|deed of trust|real estate|地契|不動產|不动产,good deed,
+法律,Last will and testament,遺囑,zh-TW,will and testament|遗嘱,safe,,,
+法律,Trust,信託,zh-TW,,nearby,trustee|trust fund|living trust|beneficiary|受益人|受託人|受托人,trust me|trust in|trust that|trust you|i trust|we trust|trust the,
+法律,Lease,租約,zh-TW,,nearby,landlord|tenant|rent|apartment|房東|房东|租金,new lease on life,
+法律,License,許可證,zh-TW,,nearby,business license|licensing authority|liquor license|執照|执照|building permit,driver's license|drivers license|open source license|software license|license plate|license agreement|mit license|apache license|creative commons license,
+法律,Patent,專利,zh-TW,专利,safe,,patent leather,
+法律,Copyright,著作權,zh-TW,著作权|版权|版權,safe,,,
+法律,Trademark,商標,zh-TW,,nearby,copyright|patent|registered|infringement|brand name|logo|註冊|注册|智慧財產|智慧财产,,
+法律,Infringement,侵權,zh-TW,侵权,safe,,,
+法律,Breach,違約,zh-TW,,nearby,breach of contract|material breach|contract|契約|契约|合約|合约,data breach|security breach,
+法律,Liability,責任,zh-TW,,nearby,product liability|legal liability|limited liability|tort|negligence|lawsuit|賠償|赔偿,liability side,
+法律,Negligence,過失,zh-TW,,domain,tort|liability|malpractice|duty of care,,
+法律,Fraud,詐欺,zh-TW,诈欺,safe,,,
+法律,Theft,竊盜,zh-TW,,nearby,larceny|stolen property|burglary|police|刑法,identity theft|theft of ideas,
+法律,Assault,攻擊,zh-TW,,nearby,assault and battery|criminal charge|felony|傷害罪|伤害罪|刑法,sexual assault|assault rifle|assault on,
+法律,Battery,傷害,zh-TW,,nearby,assault and battery|tort of battery|tort law,battery life|battery pack|lithium battery,
+法律,Murder,謀殺,zh-TW,谋杀,safe,,,
+法律,Manslaughter,過失致死,zh-TW,过失致死,safe,,voluntary manslaughter,
+法律,Robbery,強盜,zh-TW,,nearby,burglary|felony|criminal charge|prosecutor|defendant|刑法,bank robbery,
+法律,Burglary,入室竊盜,zh-TW,入室窃盗,safe,,,
+法律,Arson,縱火,zh-TW,纵火,safe,,,
+法律,Forgery,偽造,zh-TW,,nearby,fraud|perjury|felony|criminal charge|criminal law|詐欺|诈欺|刑法,,
+法律,Perjury,偽證,zh-TW,伪证,safe,,,
+法律,Contempt of court,藐視法庭,zh-TW,藐视法庭,safe,,,
+科技,GPT,,auto,,safe,,,
+科技,Claude,,auto,,nearby,anthropic|sonnet|opus|claude code|chatgpt|openai|chatbot|language model|語言模型|语言模型,claude shannon|claude monet|jean-claude|claude debussy,exact
+科技,Gemini,,auto,,nearby,google|chatgpt|openai|chatbot|language model|語言模型|语言模型,project gemini|gemini program,exact
+科技,LLaMA,,auto,,safe,,,exact
+科技,Mistral,,auto,,nearby,mixtral|openai|open weights|language model|語言模型|语言模型,,exact
+科技,OpenAI,,auto,,safe,,,
+科技,Anthropic,,auto,,safe,,anthropic principle,exact
+科技,Google,,auto,,safe,,,
+科技,DeepMind,,auto,,safe,,,
+科技,Meta,,auto,,nearby,facebook|zuckerberg|instagram|whatsapp|openai|臉書|脸书|祖克柏,,exact
+科技,Microsoft,,auto,,safe,,,
+科技,Amazon,,auto,,nearby,aws|bezos|alexa|e-commerce|google|microsoft|cloud|電商|电商|雲端|云端,amazon river|amazon rainforest|amazon basin|amazon jungle,exact
+科技,Apple,,auto,,nearby,iphone|ipad|macbook|ios|steve jobs|tim cook|google|microsoft|蘋果公司|苹果公司|賈伯斯|贾伯斯,apple pie|apple tree|apple juice,exact
+科技,NVIDIA,,auto,,safe,,,
+科技,Intel,,auto,,nearby,x86|cpu|processor|amd|nvidia|semiconductor|處理器|处理器|晶片,,exact
+科技,AMD,,auto,,nearby,ryzen|gpu|cpu|intel|nvidia|processor|處理器|处理器|晶片,,
+科技,IBM,,auto,,safe,,,
+科技,Oracle,,auto,,nearby,larry ellison|oracle database|java|mysql|sun microsystems|甲骨文,,exact
+科技,Salesforce,,auto,,safe,,,
+科技,Adobe,,auto,,nearby,photoshop|acrobat|illustrator|premiere|pdf|修圖|修图,adobe house|adobe brick,exact
+科技,Autodesk,,auto,,safe,,,
+科技,Algorithm,演算法,zh-TW,算法,safe,,,
+科技,Avatar,頭像,zh-TW,,nearby,profile picture|user profile|username|upload|個人檔案|个人档案|大頭貼|大头贴,,
+科技,IP Address,IP 位址,zh-TW,,safe,,,
+科技,Cloud Computing,雲端運算,zh-TW,云端运算|云计算|雲計算,safe,,,
+科技,Big Data,大數據,zh-TW,大数据,safe,,,
+科技,Machine Learning,機器學習,zh-TW,机器学习,safe,,,
+科技,Deep Learning,深度學習,zh-TW,深度学习,safe,,,
+科技,Neural Network,神經網路,zh-TW,神经网路|神经网络|神經網絡,safe,,,
+科技,Operating System,作業系統,zh-TW,作业系统|操作系统|操作系統,safe,,,
+科技,Virtual Machine,虛擬機器,zh-TW,虚拟机器,safe,,,
+科技,Domain Name,網域名稱,zh-TW,网域名称|域名,safe,,,
+科技,Cloud Storage,雲端儲存,zh-TW,云端储存|云存储|雲存儲,safe,,,
+科技,Hard Drive,硬碟,zh-TW,硬盘|硬盤,safe,,,
+科技,Solid State Drive,固態硬碟,zh-TW,固态硬碟,safe,,,
+科技,User Interface,使用者介面,zh-TW,用户界面|用戶界面,safe,,,
+科技,User Experience,使用者體驗,zh-TW,使用者体验|用户体验|用戶體驗,safe,,,
+科技,Firmware,韌體,zh-TW,韧体|固件,safe,,,
+科技,Ethernet,乙太網路,zh-TW,乙太网路,safe,,,
+科技、程式設計,Database,資料庫,zh-TW,资料库|数据库|數據庫,safe,,,
+科技,Malware,惡意軟體,zh-TW,恶意软体,safe,,,
+科技,Firewall,防火牆,zh-TW,防火墙,safe,,,
+科技,pixel,像素,zh-TW,,safe,,,exact
+科技,Resolution,解析度,zh-TW,分辨率,nearby,image resolution|screen resolution|pixel|4k|dpi|megapixel|microscope|telescope|像素|畫質|画质,conflict resolution|name resolution|dispute resolution|new year's resolution|resolution of,
+音樂,Melody,旋律,zh-TW,,safe,,,
+音樂,Harmony,和聲,zh-TW,,nearby,chord|melody|melodies|counterpoint|vocal harmony|和弦|旋律,in harmony with|social harmony|live in harmony,
+音樂,Chord,和弦,zh-TW,,domain,guitar|piano|harmony|major|吉他|鋼琴|钢琴,chord length|struck a chord|strike a chord,
+音樂,Scale,音階,zh-TW,,nearby,major scale|minor scale|pentatonic|octave|diatonic|chromatic scale|八度,large scale|large-scale|small-scale|full-scale|scale of|time scale|at scale|on a scale|scale up|scale down|economies of scale,
+音樂,Sharp,升號,zh-TW,,nearby,f sharp|c sharp|g sharp|key signature|semitone|升記號|升记号|半音,,
+音樂,Flat,降號,zh-TW,,nearby,b flat|e flat|key signature|semitone|降記號|降记号|半音,flat tire|flat out,
+音樂,Natural,還原號,zh-TW,,nearby,natural sign|b natural|key signature|臨時記號|临时记号,,
+音樂,Time signature,拍號,zh-TW,拍号,safe,,,
+音樂,Staff,五線譜,zh-TW,,nearby,treble|clef|musical staff|grand staff|musical notation|譜號|谱号|樂譜|乐谱,staff member|staff members,
+音樂,Clef,譜號,zh-TW,谱号,safe,,,
+音樂,Treble clef,高音譜號,zh-TW,高音谱号,safe,,,
+音樂,Bass clef,低音譜號,zh-TW,低音谱号,safe,,,
+音樂,Piano,鋼琴,zh-TW,钢琴,safe,,player piano,
+音樂,Guitar,吉他,zh-TW,,safe,,,
+音樂,Bass,貝斯,zh-TW,,nearby,bass guitar|bassist|bass player|drummer|electric guitar|吉他|鼓手,bass line|bass lines|bass note|bass notes|double bass|upright bass|string bass|bass voice,
+音樂,Drums,鼓,zh-TW,,safe,,drums up,
+音樂,Violin,小提琴,zh-TW,,safe,,,
+音樂,Cello,大提琴,zh-TW,,safe,,,
+音樂,Flute,長笛,zh-TW,长笛,safe,,champagne flute,
+音樂,Saxophone,薩克斯風,zh-TW,萨克斯风,safe,,,
+音樂,Trumpet,小號,zh-TW,小号,safe,,,
+音樂,Trombone,長號,zh-TW,长号,safe,,,
+音樂,Clarinet,單簧管,zh-TW,单簧管,safe,,,
+音樂,Oboe,雙簧管,zh-TW,双簧管,safe,,,
+音樂,harp,豎琴,zh-TW,竖琴,safe,,harp on,exact
+音樂,Accordion,手風琴,zh-TW,,domain,polka|accordionist|squeezebox,accordion menu|accordion fold,
+音樂,Harmonica,口琴,zh-TW,,safe,,,
+音樂,Ukulele,烏克麗麗,zh-TW,乌克丽丽,safe,,,
+音樂,Banjo,班卓琴,zh-TW,,safe,,,
+音樂,Mandolin,曼陀林,zh-TW,,safe,,,
+音樂,Sitar,西塔琴,zh-TW,,safe,,,
+音樂,Erhu,二胡,zh-TW,,safe,,,
+音樂,Guzheng,古箏,zh-TW,古筝,safe,,,
+音樂,Pipa,琵琶,zh-TW,,safe,,,
+音樂,Dizi,笛子,zh-TW,,safe,,,
+音樂,Suona,嗩吶,zh-TW,唢呐,safe,,,
+音樂,Percussion,打擊樂,zh-TW,,domain,drummer|drums|percussionist|cymbal|鼓,percussion drilling,
+音樂,Strings,弦樂,zh-TW,,nearby,string section|string quartet|violin|cello|woodwind|小提琴|大提琴,strings attached|no strings,
+音樂,Woodwind,木管,zh-TW,,safe,,,
+音樂,Brass,銅管,zh-TW,,nearby,brass section|brass band|trumpet|trombone|woodwind|小號|小号|長號|长号,top brass|brass tacks|brass key|made of brass,
+音樂,Bow,琴弓,zh-TW,,nearby,violin bow|violin|cello|bowing technique|小提琴|大提琴,bow and arrow|bow down|bow tie|take a bow,
+音樂,reed,簧片,zh-TW,,nearby,clarinet|oboe|saxophone|bassoon|mouthpiece|單簧管|单簧管|薩克斯風|萨克斯风,,exact
+音樂,Valve,活塞,zh-TW,,nearby,trumpet|tuba|french horn|flugelhorn|小號|小号|法國號|法国号,heart valve|safety valve,
+音樂,Drumstick,鼓棒,zh-TW,,nearby,drummer|snare|drum kit|drum set|鼓手|小鼓,chicken drumstick,
+音樂,Cymbal,鈸,zh-TW,钹,safe,,,
+音樂,Snare,小鼓,zh-TW,,nearby,snare drum|hi-hat|drum kit|drum set|drummer|鼓組|鼓组|鼓手,,
+音樂,Bass drum,大鼓,zh-TW,,safe,,,
+音樂,Tom-tom,通通鼓,zh-TW,,domain,drum kit|drum set|snare|drummer|鼓組|鼓组|鼓手,,
+音樂,Hi-hat,踩鈸,zh-TW,踩钹,safe,,,
+音樂,Composer,作曲家,zh-TW,,domain,symphony|symphonies|mozart|beethoven|bach|opera|concerto|piece of music|交響曲|交响曲|樂曲|乐曲,composer.json,
+音樂,Arranger,編曲者,zh-TW,,domain,orchestration|songwriter|band|歌曲,flower arranger,
+音樂,Conductor,指揮,zh-TW,,nearby,orchestra|baton|symphony|maestro|樂團|乐团|交響樂|交响乐,electrical conductor|train conductor|conductor of electricity,
+音樂,Performer,演奏者,zh-TW,,nearby,recital|soloist|concerto|獨奏|独奏|musical instrument|violinist|composer,top performer|high performer|best performer,
+音樂,Vocalist,歌手,zh-TW,,safe,,,
+音樂,Backup singer,和聲歌手,zh-TW,和声歌手,safe,,,
+音樂,Session musician,錄音室樂手,zh-TW,录音室乐手,safe,,,
+音樂,Concert hall,音樂廳,zh-TW,音乐厅,safe,,,
+音樂,Orchestra,管弦樂團,zh-TW,管弦乐团,safe,,,
+音樂,Ensemble,合奏團,zh-TW,,nearby,string ensemble|chamber music|wind ensemble|室內樂|室内乐,,
+音樂,Choir,合唱團,zh-TW,合唱团,safe,,preaching to the choir|preach to the choir,
+音樂,Classical,古典音樂,zh-TW,,nearby,classical music|mozart|beethoven|symphony|symphonies|交響曲|交响曲,classical physics|classical mechanics|classical conditioning|classical period|classical antiquity|neo-classical,
+音樂,Jazz,爵士樂,zh-TW,爵士乐,safe,,all that jazz|jazz hands|jazz up,
+音樂,Rock,搖滾樂,zh-TW,,nearby,rock band|rock and roll|rock music|punk rock|rock 'n' roll|guitarist|hip-hop|jazz|blues,rock bottom|rock solid|piece of rock|on the rock,
+音樂,Blues,藍調,zh-TW,,domain,blues guitar|delta blues|b.b. king|jazz|rock and roll|guitar|吉他,the winter blues|baby blues,
+音樂,Country,鄉村音樂,zh-TW,,nearby,country music|nashville|country singer|country song|country western|納許維爾|纳许维尔,this country|our country|the country|in the country|your country|my country|their country|country of|every country|another country|other country|each country,
+音樂,Folk,民謠,zh-TW,,nearby,folk song|folk music|folk singer|bob dylan|民歌,folk tale|folk wisdom|folk psychology|folk medicine,
+音樂,Hip hop,嘻哈音樂,zh-TW,,domain,rapper|beats|rap music|dj|饒舌|饶舌,hip hop dance,
+音樂,R&B,節奏藍調,zh-TW,节奏蓝调,safe,,,
+音樂,Reggae,雷鬼,zh-TW,,safe,,,
+音樂,Latin music,拉丁音樂,zh-TW,拉丁音乐,safe,,,
+音樂,World music,世界音樂,zh-TW,世界音乐,safe,,,
+音樂,Experimental music,實驗音樂,zh-TW,实验音乐,safe,,,
+音樂,Avant-garde music,前衛音樂,zh-TW,前卫音乐,safe,,,
+旅遊,Tour guide,導遊,zh-TW,导游,safe,,,
+旅遊,Tour operator,旅行社,zh-TW,,safe,,,
+旅遊,Travel agency,旅行社,zh-TW,,safe,,,
+旅遊,Tour package,套裝行程,zh-TW,套装行程,safe,,,
+旅遊,Itinerary,行程,zh-TW,,safe,,,
+旅遊,Destination,目的地,zh-TW,,nearby,tourist|tourism|vacation|holiday|觀光|观光|旅遊|旅游,destination address|destination port|destination server|destination register,
+旅遊,Attraction,景點,zh-TW,,nearby,tourist attraction|sightseeing|tourist|theme park|觀光|观光|遊客|游客,gravitational attraction|attraction between|law of attraction,
+旅遊,Scenic spot,景點,zh-TW,景点,safe,,,
+旅遊,Landmark,地標,zh-TW,,domain,sightseeing|tourist|skyline|tower|觀光|观光,landmark study|landmark case|landmark decision|landmark paper|facial landmark,
+旅遊,Monument,紀念碑,zh-TW,,domain,memorial|statue|monument to|紀念|纪念,national monument|ancient monument,
+旅遊,Museum,博物館,zh-TW,博物馆,safe,,art museum|palace museum,
+旅遊,Gallery,美術館,zh-TW,,domain,art gallery|exhibition|paintings|museum|artwork|展覽|展览|畫作|画作,image gallery|photo gallery|commercial gallery,
+旅遊,temple,寺廟,zh-TW,,nearby,shrine|buddhist|hindu|worship|佛教|拜拜|神明,,exact
+旅遊,church,教堂,zh-TW,,nearby,cathedral|chapel|steeple|stained glass|sightseeing,church and state|the catholic church|catholic church|alonzo church|church encoding|church numeral|church numerals|church of,exact
+旅遊,Mosque,清真寺,zh-TW,,safe,,,
+旅遊,palace,宮殿,zh-TW,,nearby,emperor|king|queen|royal|tourist|皇帝|國王|国王|觀光|观光,,exact
+旅遊,castle,城堡,zh-TW,,safe,,,exact
+旅遊,fortress,要塞,zh-TW,,safe,,,exact
+旅遊,beach,海灘,zh-TW,海滩,safe,,beach ball|beach boys,exact
+旅遊,Glacier,冰河,zh-TW,,safe,,,
+旅遊,Volcano,火山,zh-TW,,safe,,,
+旅遊,Accommodation,住宿,zh-TW,,nearby,hotel|lodging|hostel|booking|飯店|饭店|訂房|订房,make accommodation|reasonable accommodation,
+旅遊,Resort,度假村,zh-TW,,nearby,beach resort|ski resort|hotel|spa|vacation|飯店|饭店|度假,last resort|resort to|first resort,
+旅遊,Hostel,青年旅舍,zh-TW,,safe,,,
+旅遊,Guesthouse,民宿,zh-TW,,safe,,,
+旅遊,Single room,單人房,zh-TW,,domain,hotel|booking|per night|double room|飯店|饭店|訂房|订房,every single room,
+旅遊,Double room,雙人房,zh-TW,双人房,safe,,,
+旅遊,Twin room,雙床房,zh-TW,双床房,safe,,,
+旅遊,Triple room,三人房,zh-TW,,safe,,,
+旅遊,Family room,家庭房,zh-TW,,domain,hotel|booking|per night|飯店|饭店|訂房|订房,,
+旅遊,Deluxe room,豪華房,zh-TW,豪华房,safe,,,
+旅遊,Standard room,標準房,zh-TW,标准房,safe,,standard room temperature,
+旅遊,Economy room,經濟房,zh-TW,经济房,safe,,,
+旅遊,Airline,航空公司,zh-TW,,safe,,,
+旅遊,Flight,航班,zh-TW,,nearby,airport|boarding pass|airline|layover|flight number|機場|机场|登機|登机,fight or flight|flight of stairs|space flight|flight simulator|test flight|first flight|flight path|in flight,
+旅遊,Metro,捷運,zh-TW,,nearby,taipei metro|mrt|台北|臺北,metro area,
+旅遊,Subway,地鐵,zh-TW,,domain,subway station|subway train|commute|new york|車站|车站|通勤,subway sandwich,
+旅遊,Car rental,租車,zh-TW,租车,safe,,,
+旅遊,Ferry,渡輪,zh-TW,渡轮,safe,,,
+旅遊,Cruise,郵輪,zh-TW,,nearby,cruise ship|cruise line|port of call|caribbean|遊輪|游轮,cruise control|cruise missile|tom cruise|cruise altitude,
+旅遊,Customs,海關,zh-TW,,nearby,customs officer|customs declaration|import duty|import duties|passport|報關|报关|護照|护照,customs and traditions|local customs|social customs,
+旅遊,Immigration,入境,zh-TW,,nearby,immigration counter|passport control|arrival hall|landing card|boarding pass|護照|护照,immigration policy|immigration reform|illegal immigration|immigration law,
+旅遊,Exchange rate,匯率,zh-TW,汇率,safe,,,
+旅遊,Travel insurance,旅遊保險,zh-TW,旅游保险,safe,,,
+旅遊,Guidebook,旅遊指南,zh-TW,旅游指南,safe,,,
+旅遊,Brochure,宣傳冊,zh-TW,宣传册,safe,,,
+旅遊,Souvenir,紀念品,zh-TW,纪念品,safe,,,
+旅遊,Gift shop,禮品店,zh-TW,礼品店,safe,,,
+旅遊,Local food,當地美食,zh-TW,,nearby,tourist|restaurant|street food|night market|夜市|觀光|观光|餐廳|餐厅,local food movement,
+旅遊,Cuisine,料理,zh-TW,,safe,,,
+旅遊,Dish,菜餚,zh-TW,,nearby,restaurant|chef|recipe|menu|signature dish|ingredient|餐廳|餐厅|菜單|菜单,petri dish|satellite dish|dish washer|dish out,
+旅遊,Passport photo,護照照片,zh-TW,护照照片,safe,,,
+旅遊,Travel adapter,旅行轉接器,zh-TW,旅行转接器,safe,,,
+旅遊,First aid kit,急救包,zh-TW,,safe,,,
+旅遊,Sunscreen,防曬乳,zh-TW,防晒乳,safe,,,
+旅遊,Insect repellent,防蚊液,zh-TW,,safe,,,
+教育,Education,教育,zh-TW,,safe,,,
+教育,Teaching,教學,zh-TW,教学,safe,,teaching me|teaching you|teaching him|teaching her|teaching them|teaching us|teaching assistant|teaching assistants,
+教育,Learning,學習,zh-TW,,nearby,students|classroom|learner|teaching|teacher|learning outcomes|教學|教学|老師|老师,learning rate|learning that|learning about|reinforcement learning|supervised learning|unsupervised learning|transfer learning|representation learning|learning algorithm,
+教育,Study,讀書,zh-TW,,nearby,study habits|study for the exam|study for the test|study hard|study group|考試|考试,a study|the study|this study|that study|case study|study of|study shows|study found|another study|one study|our study|study was,
+教育,Research,研究,zh-TW,,safe,,,
+教育,Academic,學術的,zh-TW,,nearby,university|journal|scholar|academic research|大學|大学|期刊,academic year|an academic who|as an academic,
+教育,Scholarly,學術的,zh-TW,学术的,safe,,,
+教育,Pedagogical,教學的,zh-TW,教学的,safe,,,
+教育,Curriculum,課程,zh-TW,课程,safe,,curriculum vitae,
+教育,Syllabus,教學大綱,zh-TW,教学大纲,safe,,,
+教育,Program,學程,zh-TW,,nearby,degree program|graduate program|master's program|phd program|doctoral program|admissions|招生,computer program|program counter|the program runs|tv program|space program|nuclear program|program that|write a program|program synthesis,
+教育,Major,主修,zh-TW,,nearby,a major in|double major|declare a major|your major|my major|college major|majoring|科系,major version|major problem|major issue|major part|major topic|major league|major chord|major scale|major key|major reason,
+教育,Minor,輔修,zh-TW,,nearby,a minor in|declare a minor|minoring|科系,minor version|minor scale|minor chord|minor key|minor issue|minor detail|minor change|minor league|asia minor,
+教育,Degree,學位,zh-TW,,nearby,bachelor's|master's|college degree|graduate degree|law degree|degree program|diploma|畢業|毕业,degree of|to a degree|some degree|certain degree|high degree|the degree to which|degree angle|degree celsius|degree fahrenheit|degree turn|first degree|second degree|third degree|a degree or two,
+教育,Bachelor's degree,學士學位,zh-TW,学士学位,safe,,,
+教育,Master's degree,碩士學位,zh-TW,硕士学位,safe,,,
+教育,Doctorate,博士學位,zh-TW,博士学位,safe,,,
+教育,PhD,博士,zh-TW,,safe,,,
+教育,Diploma,文憑,zh-TW,文凭,safe,,,
+教育,Certificate,證書,zh-TW,,nearby,course certificate|certificate of completion|diploma|graduation|結業|结业|證照|证照,ssl certificate|tls certificate|certificate authority|gift certificate|birth certificate|certificate of deposit,
+教育,School,學校,zh-TW,,nearby,teacher|principal|classroom|kids|pupils|after school|elementary|middle school|high school|老師|老师,law school|medical school|med school|business school|grade school|grad school|graduate school|divinity school|school of|old school|old-school|school year|summer school|school board,
+教育,University,大學,zh-TW,大学,safe,,,
+教育,College,大學,zh-TW,,nearby,in college|to college|college student|college students|college degree|college campus|college education|undergraduate,electoral college|community college|college of|dartmouth college|boston college|yale college|college station,
+教育,Institute,研究所,zh-TW,,nearby,graduate institute|research institute|所長|所长,institute a|institute of|institute for|massachusetts institute|art institute,
+教育,Academy,學院,zh-TW,,nearby,military academy|police academy|naval academy|cadet|學員|学员,academy award|academy awards|academy of sciences|khan academy|academy of,
+教育,Kindergarten,幼稚園,zh-TW,幼稚园,safe,,,
+教育,Primary school,小學,zh-TW,小学,safe,,,
+教育,Middle school,國中,zh-TW,国中,safe,,,
+教育,High school,高中,zh-TW,,safe,,,
+教育,Vocational school,職業學校,zh-TW,职业学校,safe,,,
+教育,Technical school,技術學校,zh-TW,技术学校,safe,,,
+教育,Art school,藝術學校,zh-TW,艺术学校,safe,,,
+教育,Music school,音樂學校,zh-TW,音乐学校,safe,,,
+教育,Language school,語言學校,zh-TW,语言学校,safe,,,
+教育,Online school,線上學校,zh-TW,线上学校,safe,,,
+教育,Distance learning,遠距教學,zh-TW,远距教学,safe,,,
+教育,E-learning,線上學習,zh-TW,线上学习,safe,,,
+教育,Blended learning,混合式學習,zh-TW,混合式学习,safe,,,
+教育,Teacher,教師,zh-TW,教师,safe,,teacher forcing|teacher model,
+教育,Professor,教授,zh-TW,,safe,,,
+教育,Lecturer,講師,zh-TW,讲师,safe,,,
+教育,Instructor,講師,zh-TW,,nearby,course|class|semester|lecture|workshop|課程|课程|學員|学员,flight instructor|driving instructor|flying instructor|ski instructor,
+教育,Tutor,家教,zh-TW,,nearby,private tutor|math tutor|tutoring|hire a tutor|after school|補習|补习,,
+教育,Student,學生,zh-TW,学生,safe,,student model,
+教育,Pupil,小學生,zh-TW,,nearby,primary school|elementary|teacher|classroom|國小|国小|老師|老师,pupil dilation|pupil size|pupil of the eye,
+教育,Graduate student,研究生,zh-TW,,safe,,,
+教育,Undergraduate,大學生,zh-TW,,safe,,,
+教育,Freshman,大一學生,zh-TW,,domain,college|university|dorm|大學|大学,high school freshman|freshman congressman|freshman senator,
+教育,Sophomore,大二學生,zh-TW,,domain,college|university|dorm|大學|大学,high school sophomore|sophomore album|sophomore slump,
+教育,Junior,大三學生,zh-TW,,nearby,junior year|college junior|sophomore|junior in college,junior high|junior high school|junior developer|junior engineer|junior varsity,
+教育,Senior,大四學生,zh-TW,,nearby,senior year|college senior|graduating senior|senior in college|sophomore|畢業班|毕业班,senior vice president|senior engineer|senior developer|senior citizen|senior management|senior leadership|senior director|senior high|senior center,
+教育,Class,班級,zh-TW,,nearby,class size|class roster|class monitor|homeroom|班上|班導|班导|全班,first-class|second-class|working class|middle class|upper class|lower class|ruling class|social class|world-class|world class|business class|economy class|class action|class of|class struggle|class president|asset class|math class|history class|english class|physics class|algebra class|calculus class|science class|biology class|chemistry class|art class|music class|language class|first class,
+教育,Grade,年級,zh-TW,,nearby,first grade|second grade|third grade|fourth grade|fifth grade|sixth grade|seventh grade|eighth grade|ninth grade|tenth grade|tenth-grade|grader|kindergarten|國小|国小,grade school|enterprise-grade|production-grade|high-grade|military-grade|consumer-grade|weapons-grade|investment grade,
+教育,Classroom,教室,zh-TW,,safe,,,
+教育,Lecture hall,講堂,zh-TW,讲堂,safe,,,
+教育,Laboratory,實驗室,zh-TW,实验室,safe,,,
+教育,Library,圖書館,zh-TW,,nearby,librarian|borrow books|public library|library card|library books|university library|reading room|借書|借书|館藏|馆藏,standard library|library of congress|library function|code library|software library|shared library|this library|library author|library authors,
+教育,Campus,校園,zh-TW,,nearby,university|college|dorm|students|yale|harvard|大學|大学|宿舍,corporate campus|apple campus|google campus|tech campus,
+教育,Dormitory,宿舍,zh-TW,,safe,,,
+教育,Cafeteria,自助餐廳,zh-TW,自助餐厅,safe,,,
+教育,Gymnasium,體育館,zh-TW,体育馆,safe,,,
+教育,Auditorium,禮堂,zh-TW,礼堂,safe,,,
+教育,Subject,學科,zh-TW,,nearby,school subject|favorite subject|academic subject|subjects like math|curriculum|科目,subject to|subject matter|subject line|human subject|subject of|change the subject,
+教育,Course,課程,zh-TW,,nearby,online course|take a course|take this course|taking this course|the course will|this course|our course|the course is|course material|course materials|course requirements|introductory course|physics course|music course|prerequisite|syllabus|lecture|professor|semester|修課|修课|選課|选课,of course|course of|in due course|due course|golf course|main course|obstacle course|race course|crash course|collision course|course correct|course correction|course-correct|off course|on course|on a course|run its course|runs its course|ran its course|stay the course|stayed the course|change course|changed course|par for the course|matter of course|reverse course|let nature take its course,
+教育,Lecture,講座,zh-TW,,nearby,public lecture|lecture series|guest lecture|invited lecture|memorial lecture|lecture tour|演講|演讲,lecture notes|this lecture|next lecture|last lecture,
+教育,Seminar,研討會,zh-TW,,nearby,conference|symposium|webinar|registration|host a seminar|keynote|主辦|主办|報名|报名,freshman seminar|graduate seminar|seminar room,
+教育,Workshop,工作坊,zh-TW,,nearby,participants|hands-on|facilitator|conference|tutorial|registration|學員|学员|報名|报名,workshop floor|carpenter's workshop,
+教育,Tutorial,教學,zh-TW,,nearby,youtube|video|step by step|step-by-step|online|blog|documentation|follow along|website|影片|線上|线上,tutorial group|tutorial section,
+教育,Assignment,作業,zh-TW,,nearby,homework|due date|hand in|turn in|grading|semester|problem set|繳交|缴交,variable assignment|assignment operator|assignment statement|assignment to|job assignment|work assignment,
+教育,Homework,作業,zh-TW,作业,safe,,do your homework|did your homework|doing your homework|done your homework|do my homework|done their homework|did their homework,
+科技,Project,專案,zh-TW,,domain,project manager|project management|milestone|deadline|open source|open-source|codebase|repository|github|stakeholder|期限,manhattan project|research project|science project|housing project|project onto|project the|project into|project a|project itself|project out,
+教育,Thesis,論文,zh-TW,,nearby,master's thesis|phd thesis|doctoral thesis|senior thesis|thesis defense|dissertation|thesis advisor|口試|口试,thesis is that|the thesis that|my thesis is|investment thesis|central thesis|main thesis,
+教育,Dissertation,學位論文,zh-TW,学位论文,safe,,,
+教育,Research paper,研究論文,zh-TW,研究论文,safe,,,
+教育,Presentation,簡報,zh-TW,演示文稿,nearby,slides|powerpoint|keynote|audience|conference call|投影片|上台,presentation layer|clinical presentation|presentation of,
+教育,Exam,考試,zh-TW,考试,safe,,medical exam|physical exam|eye exam,
+教育,Test,測驗,zh-TW,,nearby,test score|test scores|standardized test|take a test|took the test|take the test|pop quiz|exam|考卷,unit test|test suite|blood test|test drive|test pilot|to test|test the|test it|test this|test that|test of|test for|turing test|stress test|a/b test|test set|test data|integration test|regression test|test-driven|test driven|dna test,
+教育,Quiz,小考,zh-TW,,nearby,pop quiz|classroom|teacher|professor|homework|midterm|grading|老師|老师|考試|考试,quiz show|online quiz|personality quiz,
+教育,Midterm,期中考,zh-TW,,nearby,exam|final|syllabus|grade|quiz|problem set|semester|考試|考试,midterm election|midterm elections,
+教育,Final,期末考,zh-TW,,nearby,final exam|finals week|midterm|take-home final,final product|final result|final version|final thing|final point|final answer|final question|final step|final word|final paper|final project|final decision|final analysis|final section|final stage|final grade|final part|final form|final cause|final note|final say,
+教育,Grade,成績,zh-TW,,nearby,good grade|bad grade|grading|gpa|letter grade|final grade|your grade|course grade|grade point|grade inflation|期末考,enterprise-grade|production-grade,
+教育,Score,分數,zh-TW,,nearby,test score|exam|quiz|grading|scored|考試|考试|得分|sat score,score a goal|film score|musical score|the score to|full score|orchestral score|score settling,
+教育,mark,分數,zh-TW,,nearby,full marks|exam marks|marking scheme|mark on the exam|評分|评分,mark my words|question mark|check mark|mark up|mark down,exact
+教育,Pass,及格,zh-TW,,nearby,pass the exam|pass or fail|passing grade|pass the test|pass the course|pass the class|pass/fail|考試|考试,pass on|pass by|pass away|pass out|pass through|pass around|pass along|pass it|pass in|pass a|pass that|pass this|pass these,
+教育,Fail,不及格,zh-TW,,nearby,fail the class|fail the exam|fail the course|failing grade|flunk|pass/fail|pass or fail|被當|被当|考試|考试,fail to|without fail|fail at|fail fast|fail in|fail because,
+教育,Credit,學分,zh-TW,,nearby,credit hour|credit hours|course credit|three-credit|transfer credit|transfer credits|graduation requirement|graduation requirements|修課|修课|選修|选修,credit card|credit cards|credit score|credit rating|credit default|credit crisis|credit market|credit markets|line of credit|extra credit|tax credit|letter of credit|give credit|take credit|takes credit|deserves credit|deserves the credit|deserve credit|deserve the credit|give me credit|give them credit|give him credit|give her credit|to his credit|to her credit|to their credit|credit for|credit to|credit where,
+教育,GPA,,auto,,safe,,,
+教育,Transcript,成績單,zh-TW,,nearby,official transcript|high school transcript|college application|registrar|college transcript|gpa|註冊組|注册组,transcript of|video transcript|interview transcript,
+教育,Scholarship,獎學金,zh-TW,,nearby,tuition|financial aid|applicant|full scholarship|awarded a scholarship|athletic scholarship|學費|学费,scholarship on|scholarship about|recent scholarship,
+教育,grant,助學金,zh-TW,,nearby,pell grant|student grant|financial aid|grant for tuition|學費|学费,grant me|grant you|grant them|grant access|research grant|grant writing,exact
+教育,Fellowship,獎助金,zh-TW,,nearby,research fellowship|postdoctoral|postdoc|stipend|graduate fellowship|博士後|博士后,fellowship of the ring|christian fellowship,
+教育,Tuition,學費,zh-TW,学费,safe,,,
+教育,Fee,費用,zh-TW,费用,safe,,,
+教育,Textbook,教科書,zh-TW,教科书,safe,,textbook example|textbook case|textbook definition|textbook examples,
+教育,Workbook,習作,zh-TW,,nearby,exercises|pupils|textbook|worksheet|國小|国小|課本|课本,excel workbook,
+教育,Notebook,筆記本,zh-TW,,nearby,write in a notebook|pen|pencil|handwriting|handwritten|stationery|手寫|手写|文具,jupyter notebook|notebook computer|the notebook interface|colab notebook,
+教育,Stationery,文具,zh-TW,,safe,,,
+教育,Pen,筆,zh-TW,,nearby,pen and paper|ballpoint|pencil|ink|write it down|handwriting|寫字|写字,pen test|pig pen|play pen,
+教育,Pencil,鉛筆,zh-TW,铅笔,safe,,,
+教育,Paper,紙,zh-TW,,nearby,sheet of paper|piece of paper|pen and paper|pencil and paper|paper size|stationery|origami|文具,term paper|white paper|position paper|final paper|paper money|toilet paper|the paper by|a paper on|paper published,
+教育,Desk,課桌,zh-TW,,nearby,school desk|classroom|pupils|blackboard|教室,help desk|front desk|trading desk|news desk|office desk,
+教育,Chair,椅子,zh-TW,,nearby,armchair|rocking chair|furniture|家具|sofa|wooden chair,chair of|chair the|department chair|committee chair|vice chair|endowed chair,
+教育,blackboard,黑板,zh-TW,,safe,,,exact
+教育,Whiteboard,白板,zh-TW,,safe,,,
+教育,Projector,投影機,zh-TW,投影机,safe,,,
+科技,Computer,電腦,zh-TW,电脑,safe,,computer science|computer scientist|computer scientists,
+科技,Tablet,平板電腦,zh-TW,,nearby,ipad|touchscreen|touch screen|android|stylus|smartphone|laptop|觸控|触控,clay tablet|stone tablet|sleeping tablet|tablet of,
+科技,Smartphone,智慧型手機,zh-TW,智慧型手机|智能手机|智能手機,safe,,,
+科技,Internet,網路,zh-TW,互联网|互聯網|网路,safe,,,
+科技,Wi-Fi,,auto,,safe,,,
+科技,Email,電子郵件,zh-TW,电子邮件,safe,,,
+科技,Website,網站,zh-TW,网站,safe,,,
+科技,Platform,平台,zh-TW,,domain,users|app|apps|developers|social media|使用者,platform shoes|train platform|railway platform|station platform|party platform|political platform|platform 9,
+科技,Software,軟體,zh-TW,软体|软件|軟件,safe,,software engineer,
+科技,Application,應用程式,zh-TW,应用程序|應用程序,nearby,desktop application|mobile application|mobile app|web application|web app|app store|install|user interface|browser|安裝|安装|瀏覽器|浏览器,application of|application to|application for|job application|college application|application form|application process|function application,
+程式設計,Python,,auto,,domain,pip|django|numpy|pytorch|java|javascript|c++|script|programming|library|程式碼|程式码|套件|程式語言|程式语言,monty python|python snake|burmese python,exact
+程式設計,JavaScript,,auto,,safe,,,
+程式設計,TypeScript,,auto,,safe,,,
+程式設計,Java,,auto,,domain,jvm|spring|kotlin|maven|javascript|c++|python|scala|clojure|programming|object-oriented|程式碼|程式码|物件導向|物件导向|程式語言|程式语言,island of java|java sea|cup of java,exact
+程式設計,Rust,,auto,,nearby,cargo|borrow checker|memory safety|c++|golang|programming language|compiler|程式語言|程式语言|編譯|编译,rust belt,exact
+程式設計,Swift,,auto,,nearby,xcode|ios|swiftui|objective-c|kotlin|程式語言|程式语言,taylor swift|jonathan swift|swift network|swift code|swift payment,exact
+程式設計,Kotlin,,auto,,safe,,,
+程式設計,Ruby,,auto,,domain,rails|ruby gem|python|perl|smalltalk|programming language|程式語言|程式语言,ruby red|ruby ring|jack ruby,exact
+程式設計,PHP,,auto,,safe,,,
+程式設計,MATLAB,,auto,,safe,,,
+程式設計,SQL,,auto,,safe,,,
+程式設計,HTML,,auto,,safe,,,
+程式設計,CSS,,auto,,safe,,,
+程式設計,Shell,,auto,,nearby,bash|zsh|command line|shell script|unix|命令列,shell company|shell of|shell shock|royal dutch shell|electron shell,
+程式設計,stub,,auto,,nearby,mock|unit test|stub out|test double|單元測試|单元测试,,
+程式設計,Cache,快取,zh-TW,缓存|緩存,safe,,cache of weapons,
+程式設計,Debug,除錯,zh-TW,除错|调试|調試,safe,,,
+程式設計,Framework,框架,zh-TW,,safe,,,
+程式設計,Repository,儲存庫,zh-TW,代码仓库|代碼倉庫,domain,git|github|gitlab|maven|clone|pull request|commit|程式碼|程式码|版本控制,,
+程式設計,Middleware,中介軟體,zh-TW,中介软体,safe,,,
+程式設計,Protocol,通訊協定,zh-TW,通信协议|通信協議,nearby,tcp|http|packet|handshake|network protocol|internet protocol|封包|連線|连线,kyoto protocol|montreal protocol|treatment protocol|experimental protocol|protocol officer,
+程式設計,Query,查詢,zh-TW,,domain,database|sql|search engine|datomic|datalog|index|elasticsearch|資料庫|资料库|搜尋|搜寻,query letter,
+程式設計,Response,回應,zh-TW,,nearby,http response|api|status code|http request|endpoint|伺服器|狀態碼|状态码,in response|response to|immune response|emotional response|response from|response of|first response|conditioned response|unconditioned response|response time,
+程式設計,Request,請求,zh-TW,,nearby,http request|api|client and server|endpoint|web server|http|伺服器|端點|端点,pull request|request that|by request|upon request|at the request|feature request|request for,
+程式設計,Session,工作階段,zh-TW,,nearby,session cookie|log in|login|session id|session token|cookie|登入|伺服器,next session|training session|therapy session|jam session|recording session|session of|a session on|repl session,
+程式設計,Variable,變數,zh-TW,变量|變量,nearby,declare a variable|local variable|global variable|variable name|assigned to a variable|random variable|mutable|variables|equation|宣告|函式|方程式,variable rate|variable cost|variable star|variable stars|highly variable|variable speed|variable length|variable-length,
+程式設計,Class,類別,zh-TW,,nearby,subclass|superclass|constructor|object-oriented|object oriented|inheritance|instance of|物件導向|物件导向|繼承|继承|java class|abstract class|concrete class|base class|class hierarchy|class method,,
+程式設計,Object,物件,zh-TW,,nearby,object-oriented|object oriented|object instance|json object|constructor|immutable object|mutable object,object to|object that i|physical object|object of|object lesson|object permanence|inanimate object|solid object,
+程式設計,Method,方法,zh-TW,,safe,,method acting|method actor,
+程式設計,Property,屬性,zh-TW,,nearby,object property|getter|setter|attribute|css property|data property|欄位|栏位|物件,property tax|property rights|private property|intellectual property|property owner|property owners|real property|property of|property values,
+程式設計,Parameter,參數,zh-TW,参数,safe,,,
+程式設計,Exception,例外,zh-TW,,safe,,exception of|exception to|take exception|without exception,
+程式設計,Console,主控台,zh-TW,,nearby,console.log|developer tools|admin console|aws console|command line|stdout|指令,game console|console him|console her|console them,
+程式設計,Terminal,終端機,zh-TW,,nearby,command line|shell|bash|terminal window|emacs|vim|命令列|指令,terminal illness|terminal cancer|airport terminal|terminal velocity|terminal value|terminal 1|terminal 2,
+程式設計,Script,腳本,zh-TW,,nearby,shell script|python script|run the script|bash|automate|build script|自動化|自动化,movie script|film script|script writer,
+程式設計,Module,模組,zh-TW,模块|模塊,domain,import|npm|python module|namespace|node.js|匯入|汇入|程式碼|程式码,lunar module|command module|course module,
+程式設計,Package,套件,zh-TW,,nearby,npm|pip|package manager|install the package|maven|apt-get|package.json,package deal|stimulus package|benefits package|salary package|whole package|package tour|vacation package,
+程式設計,Dependency,相依性,zh-TW,依赖项|依賴項,nearby,npm|maven|dependency injection|transitive|package manager|library|套件|函式庫|函式库,chemical dependency|alcohol dependency|dependency on|drug dependency,
+程式設計,Release,釋出,zh-TW,,nearby,release note|release notes|changelog|github release|new release|semantic versioning|alpha|beta|版本,release of energy|news release|album release,
+程式設計,Build,建置,zh-TW,,nearby,nightly build|build pipeline|build script|build tool|ci/cd|continuous integration|failed build|持續整合|持续整合,build a|build the|build an|build up|build on|build it|build this|build that|build your|build our|build systems|build something|build things|build out|to build,
+程式設計,Deploy,部署,zh-TW,,safe,,,
+程式設計,Config,設定,zh-TW,设定,safe,,,
+程式設計,Setting,設定,zh-TW,,nearby,settings page|toggle|preferences|configure|config|checkbox|選項|选项|偏好,setting up|setting the|setting a|in a setting|social setting|clinical setting|setting out|setting aside|setting in|setting of|goal setting,
+程式設計,Plugin,外掛,zh-TW,外挂|插件,safe,,,
+程式設計,Extension,擴充功能,zh-TW,,nearby,browser extension|chrome|vs code|firefox|add-on|瀏覽器|浏览器,extension of|extension cord|by extension|file extension|extension to|natural extension,
+程式設計,Layout,版面配置,zh-TW,,domain,css|flexbox|web page|ui|ux|頁面|页面|介面,floor layout|layout of the house,
+程式設計,Component,元件,zh-TW,,nearby,ui component|props|reusable component|vue|software component|codebase|前端|react component|jsx|virtual dom|frontend|front-end,component of|key component|major component|component to|component in,
+程式設計,Widget,小工具,zh-TW,,domain,home screen|dashboard|ui|gui|主畫面|主画面|介面,widget factory,
+程式設計,Template,範本,zh-TW,,domain,html|email template|generic|document template|c++|表單|表单|文件,dna template|template strand,
+程式設計,Encode,編碼,zh-TW,编码,safe,,,
+程式設計,Decode,解碼,zh-TW,,domain,bytes|decoder|encoder|utf-8|encoded|codec|位元組|位元组|編碼器|编码器,,
+程式設計,Parse,解析,zh-TW,,domain,json|parser|parsing|syntax tree|xml|語法|语法|字串,,
+程式設計,Render,渲染,zh-TW,,nearby,gpu|browser|frame rate|html|3d|opengl|瀏覽器|浏览器|virtual dom|canvas,render useless|render it useless|render a service|render assistance|render unto,
+程式設計,Compile,編譯,zh-TW,,domain,compiler|source code|binary|binaries|bytecode|原始碼|原始码,compile a list|compile statistics|compile information,
+程式設計,Encryption,加密,zh-TW,,safe,,,
+程式設計,Decryption,解密,zh-TW,,safe,,,
+程式設計,Authentication,身分驗證,zh-TW,,domain,login|log in|password|oauth|token|encryption|登入|密碼|密码,authentication of,
+程式設計,Authorization,授權,zh-TW,授权,safe,,,
+程式設計,Permission,權限,zh-TW,,nearby,file permission|access control|admin|user role|read-only|存取|管理員|管理员,ask permission|ask for permission|asking permission|your permission|my permission|with permission|without permission|permission to,
+程式設計競賽,programming competition,程式設計競賽,zh-TW,程式设计竞赛,safe,,,
+程式設計競賽,Regional Contest,區域賽,zh-TW,,domain,icpc|programming contest|competitive programming|競程|竞程|程式競賽|程式竞赛,,
+程式設計競賽,National Invitational Programming Contest,全國邀請賽,zh-TW,全国邀请赛,safe,,,
+程式設計競賽,Provincial Programming Contest,省賽,zh-TW,省赛,safe,,,
+程式設計競賽,World Finals,全球總決賽,zh-TW,,domain,icpc|programming contest|competitive programming|競程|竞程|程式競賽|程式竞赛,,
+程式設計競賽,rated contest,計分賽,zh-TW,计分赛,safe,,,
+程式設計競賽,unrated contest,不計分賽,zh-TW,不计分赛,safe,,,
+程式設計競賽,practice,練習模式,zh-TW,,nearby,practice mode|upsolve|virtual contest|codeforces|競程|竞程,in practice|best practice|practice of,
+程式設計競賽,virtual participation,虛擬參賽,zh-TW,,domain,codeforces|programming contest|standings|競程|竞程,,
+程式設計競賽,Official,正式隊伍,zh-TW,,nearby,official participants|official standings|icpc|競程|竞程,official language|public official|government official,
+程式設計競賽,Unofficial,打星選手,zh-TW,,nearby,unofficial participants|codeforces|icpc|競程|竞程,,
+程式設計競賽,Unofficially,打星參與,zh-TW,,nearby,participate unofficially|codeforces|icpc|競程|竞程,,
+程式設計競賽,workstation,比賽用電腦,zh-TW,,nearby,contest floor|team workstation|icpc|競程|竞程|參賽隊伍|参赛队伍,,
+程式設計競賽,Problem setter,出題人,zh-TW,出题人,safe,,,
+程式設計競賽,the jury,出題方,zh-TW,,nearby,jury solution|jury's solution|problem setter|icpc|testlib|競程|竞程|測資|测资,the jury is still out|the jury's still out,
+程式設計競賽,jury's answer,標準答案,zh-TW,,domain,checker|codeforces|icpc|testlib|測資|测资,,
+程式設計競賽,jury's solution,標準程式,zh-TW,,domain,checker|codeforces|icpc|testlib|測資|测资,,
+程式設計競賽,Task,題目,zh-TW,,nearby,ioi|subtask|atcoder|contest task|informatics olympiad|競程|竞程|測資|测资,,
+程式設計競賽,problem statement,題面,zh-TW,,nearby,input format|sample input|codeforces|leetcode|icpc|atcoder|競程|竞程|測資|测资,,
+程式設計競賽,Constraints,資料範圍,zh-TW,,nearby,n up to|10^5|time limit|memory limit|sample input|input constraints|codeforces|leetcode|icpc|atcoder|competitive programming|競程|竞程|測資|测资,design constraints|under these constraints|resource constraints|time constraints|budget constraints|type constraints|constraints on|constraints of,
+程式設計競賽,sample,範例,zh-TW,,nearby,sample input|sample output|codeforces|leetcode|atcoder|測資|测资,sample size|random sample|blood sample|sample of,
+程式設計競賽,test case,測試案例,zh-TW,测试案例,safe,,,
+程式設計競賽,query,詢問,zh-TW,,nearby,range query|segment tree|fenwick|offline queries|sparse table|codeforces|線段樹|线段树|區間|区间,,
+程式設計競賽,distinct,互不相同的,zh-TW,,nearby,distinct integers|pairwise distinct|distinct elements|distinct values|codeforces|測資|测资,distinct from|as distinct|distinct possibility,
+程式設計競賽,inclusive,包含端點,zh-TW,,nearby,inclusive range|r inclusive|endpoints|both ends inclusive|codeforces|區間|区间|端點|端点,all inclusive|all-inclusive|more inclusive|inclusive of,
+程式設計競賽,modulo,取模,zh-TW,,nearby,remainder|integer|arithmetic|prime|codeforces|餘數|余数|質數|质数,modulo some,
+程式設計競賽,proper prefix,真前綴,zh-TW,真前缀,safe,,,
+程式設計競賽,proper subset,真子集,zh-TW,,safe,,,
+程式設計競賽,proper divisor,真因數,zh-TW,真因数,safe,,,
+程式設計競賽,floor,無條件捨去,zh-TW,,nearby,floor function|ceiling function|floor division|rounded down|round down|整數除法|整数除法,the floor|first floor|second floor|third floor|ground floor|floor plan|trading floor|on the floor|factory floor,
+程式設計競賽,ceil,無條件進位,zh-TW,,safe,,,
+程式設計競賽,Solve,解出,zh-TW,,nearby,solve count|solved in contest|codeforces|icpc|atcoder|競程|竞程,,
+程式設計競賽,upsolve,賽後補題,zh-TW,赛后补题,safe,,,
+程式設計競賽,Editorial,題解,zh-TW,,nearby,codeforces|contest editorial|atcoder|icpc|leetcode|競程|竞程,editorial board|editorial page|new york times editorial|editorial staff,
+程式設計,implementation,實作,zh-TW,,domain,algorithm|interface|code|codebase|compiler|api|library|程式碼|程式码|演算法,policy implementation|implementation of the policy|implementation of the law,
+程式設計競賽,greedy,貪心,zh-TW,,nearby,greedy algorithm|dynamic programming|exchange argument|optimal substructure|動態規劃|动态规划,greedy people|greedy bankers,
+程式設計競賽,brute force,暴力法,zh-TW,,domain,time complexity|o(n^2)|algorithm|dynamic programming|quadratic|optimize|複雜度|复杂度|演算法,brute force attack|brute force attacks,
+程式設計競賽,Online judge,線上評測系統,zh-TW,线上评测系统,safe,,,
+程式設計競賽,submission,提交記錄,zh-TW,,nearby,wrong answer|runtime error|codeforces|leetcode|online judge|競程|竞程,paper submission|submission deadline|grant submission,
+程式設計競賽,Accepted,通過,zh-TW,,nearby,wrong answer|accepted solution|online judge|codeforces|leetcode|競程|竞程,accepted that|accepted the|accepted by|generally accepted|widely accepted|accepted wisdom|accepted practice,
+程式設計競賽,rejected,未通過,zh-TW,,nearby,wrong answer|rejected submission|online judge|codeforces|競程|竞程,rejected the|rejected by,
+程式設計競賽,reject,未通過,zh-TW,,nearby,wrong answer|rejected submission|online judge|codeforces|競程|竞程,reject the|reject that,
+程式設計競賽,accepted run,通過的提交,zh-TW,通过的提交,safe,,,
+程式設計競賽,rejected run,未通過的提交,zh-TW,未通过的提交,safe,,,
+程式設計競賽,verdict,判定結果,zh-TW,,nearby,wrong answer|time limit exceeded|online judge|codeforces|競程|竞程,,
+程式設計競賽,Judging Status,評測狀態,zh-TW,评测状态,safe,,,
+程式設計競賽,pretests,預測試,zh-TW,,nearby,system tests|codeforces|競程|竞程,,
+程式設計競賽,system testing,系統測試,zh-TW,系统测试,safe,,,
+程式設計競賽,rejudge,重新評測,zh-TW,重新评测,safe,,,
+程式設計競賽,checker,特殊評測器,zh-TW,,nearby,special judge|jury's answer|testlib|codeforces|測資|测资,type checker|fact checker|spell checker|borrow checker|model checker,
+程式設計競賽,interactor,互動器,zh-TW,,nearby,interactive problem|testlib|codeforces|競程|竞程,,
+程式設計競賽,interactive,互動題,zh-TW,,nearby,interactive problem|flush output|codeforces|testlib|競程|竞程,interactive development|interactive proof,
+程式設計競賽,judge's response,互動器的回應,zh-TW,,domain,interactive problem|codeforces|testlib|競程|竞程,,
+程式設計競賽,stress testing,對拍,zh-TW,,nearby,brute-force solution|brute force solution|codeforces|testlib|競程|竞程,,
+程式設計競賽,generator,資料產生器,zh-TW,,nearby,test generator|testlib|random test data|test data generator|codeforces|競程|竞程,power generator|diesel generator|random number generator|python generator,
+程式設計競賽,clarification,題意澄清,zh-TW,,nearby,clarification request|icpc|codeforces|programming contest|競程|竞程,point of clarification|clarification on,
+程式設計競賽,Compilation Error,編譯錯誤,zh-TW,编译错误,safe,,,
+程式設計競賽,Wrong Answer,答案錯誤,zh-TW,,nearby,time limit exceeded|online judge|codeforces|leetcode|runtime error|競程|竞程,a wrong answer|the wrong answer|no wrong answer|right or wrong answer,
+程式設計競賽,Time Limit Exceeded,超出時間限制,zh-TW,超出时间限制,safe,,,
+程式設計競賽,Memory Limit Exceeded,超出記憶體限制,zh-TW,超出记忆体限制,safe,,,
+程式設計競賽,Runtime Error,執行階段錯誤,zh-TW,执行阶段错误,safe,,,
+程式設計競賽,Output Limit Exceeded,超出輸出限制,zh-TW,超出输出限制,safe,,,
+程式設計競賽,Presentation Error,輸出格式錯誤,zh-TW,,domain,online judge|wrong answer|icpc|uva|競程|竞程,,
+程式設計競賽,scoreboard,榜單,zh-TW,,nearby,frozen|icpc|penalty time|programming contest|競程|竞程,,
+程式設計競賽,standings,榜單,zh-TW,,nearby,contest standings|codeforces|icpc|penalty time|競程|竞程,,
+程式設計競賽,Live standings,即時榜,zh-TW,,domain,icpc|codeforces|programming contest|競程|竞程,,
+程式設計競賽,Frozen standings,封榜,zh-TW,,safe,,,
+程式設計競賽,standings freeze,封榜,zh-TW,,safe,,,
+程式設計競賽,Virtual Standings,虛擬榜單,zh-TW,虚拟榜单,safe,,,
+程式設計競賽,Unofficial standings,打星榜單,zh-TW,,domain,codeforces|icpc|programming contest|競程|竞程,,
+程式設計競賽,Follow the standings,跟榜,zh-TW,,domain,codeforces|icpc|programming contest|競程|竞程,,
+程式設計競賽,Resolver,滾榜,zh-TW,,nearby,icpc|award ceremony|frozen scoreboard|封榜,dns resolver|graphql resolver|name resolver,
+程式設計競賽,Rating,等級分,zh-TW,,nearby,codeforces|rated contest|atcoder|elo|競程|竞程,credit rating|rating agency|rating agencies|approval rating|bond rating,
+程式設計競賽,Rated Range,計分範圍,zh-TW,,domain,codeforces|atcoder|rated contest|競程|竞程,,
+程式設計競賽,Penalty,罰時,zh-TW,,nearby,penalty time|wrong submission|icpc|競程|竞程,death penalty|penalty kick|penalty for|performance penalty|penalty of|penalty box,
+程式設計競賽,penalty time,罰時,zh-TW,,domain,icpc|codeforces|scoreboard|wrong submission|競程|竞程,,
+程式設計競賽,Dirt,已解題目的平均提交數,zh-TW,,nearby,dirt ratio|icpc|average submissions|競程|竞程,dirt road|dirt cheap,
+程式設計競賽,problems solved,解題數,zh-TW,,nearby,scoreboard|icpc|codeforces|atcoder|競程|竞程,,
+程式設計競賽,First to solve,一血,zh-TW,,nearby,icpc|scoreboard|codeforces|balloon|競程|竞程,the first to solve,
+科技,Standard Edition,標準版,zh-TW,标准版,safe,,,
+程式設計競賽,Last Solution,最後通過題目的罰時,zh-TW,,nearby,icpc|scoreboard|penalty time|競程|竞程,,
+程式設計競賽,Citation,獎項,zh-TW,,nearby,award citation|icpc|競程|竞程,citation needed|citation index,
+新聞媒體,Lead,導言,zh-TW,,nearby,lead paragraph|bury the lede|lede|news story|inverted pyramid|倒金字塔,lead to|lead the|lead a|lead singer|lead us|lead me|lead you|take the lead|lead time|lead up|lead generation|tech lead|lead pipe|lead poisoning|to lead|will lead|can lead|in the lead,
+新聞媒體,Press conference,記者會,zh-TW,记者会,safe,,,
+新聞媒體,Press release,新聞稿,zh-TW,新闻稿,safe,,,
+新聞媒體,Breaking news,突發新聞,zh-TW,突发新闻,safe,,,
+新聞媒體,Exclusive,獨家,zh-TW,,nearby,exclusive interview|scoop|newsroom|journalist|reporter|採訪|采访,mutually exclusive|exclusive or|exclusive to|exclusive of|exclusive club|exclusive rights,
+新聞媒體,Scoop,獨家新聞,zh-TW,,nearby,newsroom|reporter|exclusive story|journalist|記者|记者,ice cream scoop|scoop of|scoop up|scoop out|scoop it,
+新聞媒體,Journalist,記者,zh-TW,记者,safe,,,
+新聞媒體,Reporter,記者,zh-TW,,domain,newsroom|newspaper|correspondent|journalism|interview|new york times|採訪|采访,reporter gene|bug reporter,
+新聞媒體,Correspondent,特派員,zh-TW,,nearby,foreign correspondent|white house correspondent|war correspondent|news|bureau|新聞|新闻,correspondent bank,
+新聞媒體,Columnist,專欄作家,zh-TW,专栏作家,safe,,,
+新聞媒體,Commentator,評論員,zh-TW,,nearby,pundit|political commentator|news|newspaper|時事|时事|新聞|新闻,sports commentator,
+新聞媒體,Anchor,主播,zh-TW,,nearby,news anchor|anchorman|anchorwoman|evening news|cable news|播報|播报,anchor tag|anchor link|anchor point|anchor text|anchor the|anchor in,
+新聞媒體,Fact check,事實查核,zh-TW,事实查核,safe,,,
+程式設計,Code Review,程式碼審查,zh-TW,代码审查,safe,,,
+科技,Screenshot,截圖,zh-TW,Screenshots|截图,safe,,,
+程式設計,Verification,驗證,zh-TW,,nearby,formal verification|model checking|test suite|verifier|software|unit test|pull request|測試|测试|形式化,identity verification|age verification|source verification,
+程式設計,Runtime Verification,執行階段驗證,zh-TW,运行时验证,safe,,,
+程式設計,Verification Artifacts,驗證結果,zh-TW,验证产物,safe,,,
+程式設計,Formal Verification,形式化驗證,zh-TW,形式化验证,safe,,,
+新聞媒體,Verification,查證,zh-TW,,nearby,fact-checking|newsroom|misinformation|source verification|journalist|journalism|reporter|假訊息|假讯息|記者|记者,,
+新聞媒體,Censorship,審查,zh-TW,审查,safe,,,
+新聞媒體,Freedom of press,新聞自由,zh-TW,新闻自由,safe,,,
+網球,Court,球場,zh-TW,,nearby,tennis|clay court|grass court|hard court|basketball court|wimbledon|badminton|forehand|紅土|红土|網球|网球,court of|court case|in court|to court|the supreme court|court order|court ruling|out of court|royal court|king's court,
+網球,Baseline,底線,zh-TW,,nearby,tennis|behind the baseline|baseline rally|forehand|網球|网球,a baseline for|baseline performance|baseline model|baseline data|as a baseline,
+網球,Service box,發球區,zh-TW,发球区,safe,,,
+網球,Net,球網,zh-TW,,nearby,approach the net|net play|volley|over the net|at the net|tennis|網前|网前,net worth|net income|net profit|net present value|safety net|net effect|net gain|neural net|the .net|net result|net loss|net neutrality,
+網球,Singles,單打,zh-TW,,domain,tennis|men's singles|women's singles|badminton|網球|网球|羽球,,
+網球,Doubles,雙打,zh-TW,,nearby,men's doubles|mixed doubles|doubles partner|doubles match|網球|网球|羽球,doubles every|doubles the|doubles in|doubles as,
+網球,Serve,發球,zh-TW,,nearby,first serve|ace|service game|hold serve|tennis|second serve|網球|网球,serve as|serve the|serve a purpose|serve up|serve you|serve our|serve us|serve them,
+網球,First serve,一發,zh-TW,,domain,tennis|ace|double fault|second serve|wimbledon|網球|网球,,
+網球,Second serve,二發,zh-TW,,domain,tennis|ace|double fault|first serve|wimbledon|網球|网球,,
+網球,1st serve,一發,zh-TW,一发,safe,,,
+網球,2nd serve,二發,zh-TW,二发,safe,,,
+網球,Ace,Ace球,zh-TW,,nearby,tennis|first serve|unforced error|wimbledon|double fault|網球|网球,ace the|ace of|ace in the hole,
+網球,Aces,Ace球,zh-TW,,nearby,tennis|double fault|first serve|wimbledon|網球|网球,pocket aces|aces the,
+網球,Service Winner,發球致勝分,zh-TW,发球致胜分,safe,,,
+網球,Double fault,雙誤,zh-TW,双误,safe,,,
+網球,Let,擦網,zh-TW,,nearby,let serve|net cord|play a let|played a let|called a let,let's|let me|let us|let him|let her|let them|let you|let it|let go|let alone|let the|let this|let that|let there|let my|let your|let our|let their|let people|let in|let out|let down|let off|let up|let x|let i,
+網球,Deuce,平分,zh-TW,,safe,,what the deuce|deuce coupe,
+網球,Advantage,佔先,zh-TW,,nearby,deuce|advantage federer|advantage nadal|advantage djokovic|ad court,take advantage|advantage of|an advantage|competitive advantage|the advantage|big advantage|advantage to|advantage over,
+網球,Break point,破發點,zh-TW,,domain,tennis|deuce|service game|wimbledon|forehand|網球|网球,,
+網球,Break of serve,破發,zh-TW,破发,safe,,,
+網球,Hold serve,保發,zh-TW,保发,safe,,,
+網球,Tiebreak,搶七,zh-TW,,domain,tennis|set point|wimbledon|forehand|second set|third set|網球|网球,,
+網球,Set,盤,zh-TW,,nearby,straight sets|won the set|tiebreak|set point|tennis|直落二|網球|网球,set up|set of|set out|set off|set aside|set it|set the|set theory|set a|data set|is set|mind set|set them|set foot|set about|tv set,
+網球,Game point,局點,zh-TW,,domain,tennis|deuce|badminton|volleyball|網球|网球|羽球,,
+網球,Set point,盤點,zh-TW,,nearby,tennis|tiebreak|wimbledon|forehand|網球|网球,set point temperature|body weight set point,
+網球,Match point,賽點,zh-TW,,domain,tennis|championship point|wimbledon|badminton|volleyball|網球|网球|羽球,,
+網球,Game Set and Match,勝負已分,zh-TW,胜负已分,safe,,,
+網球,Forehand,正拍,zh-TW,,safe,,,
+網球,Backhand,反拍,zh-TW,,domain,tennis|forehand|racket|wimbledon|網球|网球|正手拍,,
+網球,Volley,截擊,zh-TW,,domain,tennis|net play|half volley|forehand|wimbledon|網球|网球,volley of,
+網球,Overhead,高壓球,zh-TW,,nearby,tennis|smash|volley|lob|forehand|網球|网球,overhead of|overhead projector|overhead costs|overhead cost|overhead bin|low overhead|memory overhead|runtime overhead,
+網球,Smash,高壓球,zh-TW,,nearby,overhead smash|tennis|badminton|forehand|網球|网球|羽球,smash the|smash hit|smash it|smash together|atom smash,
+網球,Slice,切削球,zh-TW,,nearby,slice backhand|topspin|forehand|backhand|tennis|網球|网球|反手拍,slice of|slice and dice|time slice|slice up|slice through,
+網球,Topspin,上旋球,zh-TW,,safe,,,
+網球,Underspin,下旋,zh-TW,,safe,,,
+網球,Drop shot,放短球,zh-TW,,safe,,,
+網球,Lob,挑高球,zh-TW,,domain,tennis|volley|baseline|forehand|網球|网球,,
+網球,Rally,多拍回合,zh-TW,,nearby,baseline rally|long rally|tennis|forehand|badminton|網球|网球,market rally|rally around|stock rally|campaign rally|political rally|rally behind|rally the|pep rally|rally racing,
+網球,Footwork,步法,zh-TW,,safe,,,
+網球,Grip,握拍方式,zh-TW,,nearby,eastern grip|western grip|continental grip|racket|forehand grip|網球|网球,get a grip|grip on|grip of|in the grip,
+網球,Overhead smash,高壓球,zh-TW,高压球,safe,,,
+網球,Passing shot,穿越球,zh-TW,,safe,,,
+網球,Let cord,擦網,zh-TW,擦网,safe,,,
+網球,Foot fault,腳錯,zh-TW,脚错,safe,,,
+網球,Unforced error,非受迫性失誤,zh-TW,,domain,tennis|forehand|wimbledon|backhand|double fault|網球|网球,,
+網球,Winner,致勝球,zh-TW,,nearby,forehand winner|backhand winner|hit a winner|unforced error|hit winners|正手拍,the winner|winner of|nobel prize winner|prize winner|winner takes|winner-take-all|a winner in,
+網球,Love,零分,zh-TW,,nearby,forty-love|love game|fifteen-love|thirty-love|40-love|love all,i love|love to|in love|love you|love it|love the|love that|we love|true love|love story|love of|my love|love for,
+網球,Grand Slam,大滿貫,zh-TW,,domain,tennis|wimbledon|roland garros|us open|french open|australian open|網球|网球|溫網|温网,hit a grand slam|grand slam home run,
+網球,H2H,交手紀錄,zh-TW,交手纪录,safe,,,
+網球,Head to head,交手紀錄,zh-TW,,nearby,head to head record|head-to-head record|tennis|federer|nadal|djokovic|網球|网球,,
+網球,Player,選手,zh-TW,,nearby,tennis|tennis player|seeded|wimbledon|grand slam|網球|网球|種子|种子,media player|music player|video player|record player|dvd player|team player|key player|guitar player|piano player|chess player|bass player|player piano,
+網球,Ranking,排名,zh-TW,,safe,,,
+網球,Return,接發球,zh-TW,,nearby,return of serve|returner|second serve return|return game|serve and return|發球局|发球局,return the|return a|return to|return on|return value|return from|in return|return it|return address|return them,
+網球,Challenger,挑戰賽,zh-TW,,nearby,atp challenger|challenger tour|itf|atp|巡迴賽|巡回赛,space shuttle challenger|challenger disaster|challenger explosion,
+攝影,Body,機身,zh-TW,,nearby,camera body|mirrorless|dslr|body and lens|interchangeable lens|單眼相機|单眼相机,human body|body language|your body|my body|his body|her body|body weight|body part|body parts|black body,
+攝影,Sensor,感光元件,zh-TW,,nearby,image sensor|full frame|aps-c|cmos|megapixel|camera|photography|相機|相机|片幅,,
+科技,Sensor,感測器,zh-TW,传感器|傳感器,nearby,temperature|motion|iot|robot|lidar|radar|arduino|accelerometer|smartwatch|溫度|温度|機器人|机器人|物聯網|物联网,,
+攝影,Viewfinder,觀景窗,zh-TW,观景窗,safe,,,
+科技,LCD,,auto,,safe,,,
+攝影,Metering,測光,zh-TW,,domain,exposure|spot metering|camera|aperture|曝光|相機|相机,electricity metering|water metering,
+攝影,Focus,對焦,zh-TW,,nearby,focus ring|out of focus|depth of field|autofocus|鏡頭|镜头|景深|manual focus|camera lens,focus group|focus is on|focus our|focus your|focus more|main focus|focus their|focus on,
+攝影,Autofocus,自動對焦,zh-TW,自动对焦,safe,,,
+攝影,Manual focus,手動對焦,zh-TW,手动对焦,safe,,,
+攝影,SD card,SD卡,zh-TW,,safe,,,
+攝影,CF card,CF卡,zh-TW,,safe,,,
+攝影,RAW,原始檔,zh-TW,,nearby,raw file|shoot in raw|shooting raw|lightroom|jpeg|white balance|camera|修圖|修图|相機|相机,raw data|raw material|raw materials|raw image data,exact
+科技,JPEG,,auto,,safe,,,
+攝影,Megapixel,百萬畫素,zh-TW,百万画素,safe,,,
+攝影,Full frame,全片幅,zh-TW,全画幅|全畫幅,domain,camera|lens|aps-c|mirrorless|相機|相机|鏡頭|镜头,full frame rate,
+攝影,APS-C,APS-C片幅,zh-TW,,safe,,,
+攝影,Focal length,焦距,zh-TW,,safe,,,
+攝影,Zoom,變焦,zh-TW,,nearby,zoom lens|optical zoom|digital zoom|focal length|telephoto|camera lens|鏡頭|镜头,zoom in|zoom out|zoom call|zoom meeting|on zoom|over zoom|zoom link,
+攝影,Prime,定焦,zh-TW,,nearby,prime lens|prime lenses|50mm|35mm|f/1.4|f/1.8|focal length|zoom lens|鏡頭|镜头,prime number|prime numbers|prime minister|amazon prime|prime time|prime factor|prime factors|prime example|in its prime|sub-prime|prime rate|prime suspect,
+攝影,Wide angle,廣角,zh-TW,广角,safe,,,
+攝影,Telephoto,長焦,zh-TW,长焦,safe,,,
+攝影,Macro,微距,zh-TW,,nearby,macro lens|macro photography|close-up|magnification|近拍,macro economy|macro level|excel macro,
+攝影,street,街拍,zh-TW,,nearby,street photography|candid|leica|cartier-bresson|快拍,wall street|street corner|main street|sesame street|the street|street address|street food|street name,exact
+攝影,Wildlife,野生動物,zh-TW,野生动物,safe,,,
+攝影,Natural light,自然光,zh-TW,,safe,,,
+攝影,Artificial light,人造光,zh-TW,,safe,,,
+攝影,Flash light,閃光,zh-TW,,domain,camera|speedlight|strobe|exposure|曝光|相機|相机,,
+攝影,Continuous light,持續光,zh-TW,持续光,safe,,,
+攝影,Soft light,柔光,zh-TW,,domain,softbox|diffuser|portrait|photography|photographer|人像|攝影|摄影,,
+攝影,Hard light,硬光,zh-TW,,domain,portrait|studio lighting|softbox|photography|photographer|棚拍|人像|攝影|摄影,,
+攝影,Backlight,逆光,zh-TW,,nearby,silhouette|exposure|portrait|photography|剪影|曝光,keyboard backlight|screen backlight|lcd backlight,
+攝影,Side light,側光,zh-TW,,domain,portrait|key light|studio lighting|photography|棚拍|人像,,
+攝影,Front light,順光,zh-TW,,domain,portrait|key light|studio lighting|photography|棚拍|人像,,
+攝影,Composition,構圖,zh-TW,,nearby,rule of thirds|framing the shot|photographer|photography|viewfinder|取景|攝影|摄影,function composition|musical composition|chemical composition|composition of|composition over inheritance,
+攝影,Rule of thirds,三分法,zh-TW,,safe,,,
+攝影,Leading lines,引導線,zh-TW,引导线,safe,,,
+攝影,Framing,取景,zh-TW,,nearby,frame the shot|viewfinder|rule of thirds|photographer|photography|攝影|摄影|鏡頭|镜头,framing effect|framing of|framing the,
+攝影,Symmetry,對稱,zh-TW,对称,safe,,,
+攝影,Balance,平衡,zh-TW,,nearby,visual balance|rule of thirds|photography|photographer|構圖|构图|攝影|摄影,balance sheet|bank balance|account balance|white balance|work-life balance|checks and balance|balance of|balance between|balance due,
+攝影,Depth,深度,zh-TW,,nearby,photography|photographer|foreground|rule of thirds|構圖|构图|攝影|摄影,depth of|in depth|in-depth|depth-first|depth first,
+攝影,Perspective,透視,zh-TW,,nearby,vanishing point|perspective distortion|linear perspective|perspective drawing|one-point perspective|two-point perspective|perspective in painting|消失點|消失点,different perspective|historical perspective|in perspective|into perspective|perspective on|from my perspective|from your perspective|from his perspective|from her perspective|from our perspective|from their perspective|from this perspective|from that perspective|from the perspective of|from a different perspective,
+攝影,Angle,角度,zh-TW,,nearby,camera angle|low angle|high angle|photographer|鏡頭|镜头|拍攝|拍摄,right angle|angle of attack|an angle on|what's the angle|angle between,
+攝影,Viewpoint,視點,zh-TW,,nearby,camera position|vantage point|photographer|photography|取景|拍攝|拍摄,viewpoint of|my viewpoint|their viewpoint|viewpoint that,
+攝影,Enlargement,放大,zh-TW,,domain,darkroom|negatives|photographic|沖洗|冲洗|相片,enlargement of|heart enlargement|eu enlargement,
+體育,Sports,運動,zh-TW,运动,safe,,sports car|sports cars|sports jacket|sports bar|sports bra,
+體育,Athlete,運動員,zh-TW,运动员,safe,,,
+體育,Coach,教練,zh-TW,,nearby,head coach|coaching staff|locker room|playoffs|football|basketball|baseball|球隊|球队|球員|球员,life coach|coach class|career coach|executive coach|agile coach|stage coach,
+體育,Referee,裁判,zh-TW,,nearby,whistle|foul|football|soccer|basketball|boxing|球賽|球赛|犯規|犯规,referee report|journal referee,
+體育,Umpire,裁判員,zh-TW,裁判员,safe,,,
+體育,Championship,冠軍賽,zh-TW,,nearby,championship game|championship match|playoffs|tournament|錦標賽|锦标赛|決賽|决赛,won the championship|win the championship,
+體育,League,聯賽,zh-TW,,nearby,premier league|football league|baseball league|playoffs|nba|nfl|球季|球隊|球队,ivy league|out of my league|league of legends|league of nations|out of their league|little league|major league|bush league,
+體育,Goal,進球,zh-TW,,nearby,scored a goal|score a goal|goalkeeper|penalty kick|soccer|hockey|射門|射门|足球,goal of|the goal is|goal is to|my goal|our goal|goal-oriented|end goal|ultimate goal|your goal|main goal,
+體育,Touchdown,達陣,zh-TW,,domain,quarterback|end zone|nfl|football|美式足球|四分衛|四分卫,touchdown on mars,
+體育,Try,達陣,zh-TW,,nearby,scored a try|try line|score a try|penalty try|converted try,try to|try and|try it|try this|try again|try out|to try|try a|try that|try the|let's try|i try|we try|you try,
+體育,Conversion,轉換得分,zh-TW,,nearby,conversion kick|rugby|after the try|touchdown|橄欖球|橄榄球|美式足球,conversion rate|unit conversion|type conversion|conversion to|conversion from|conversion of,
+體育,Offside,越位,zh-TW,,safe,,,
+體育,Out of bounds,界外,zh-TW,,nearby,ball|sideline|referee|basketball|football|球賽|球赛|邊線|边线,array index out of bounds|index out of bounds,
+體育,Track,跑道,zh-TW,,nearby,track and field|running track|sprinter|400 meters|100 meters|田徑|田径|短跑,track of|on track|off track|keep track|track record|track down|back on track|fast track|train track|track changes,
+體育,Rink,冰場,zh-TW,冰场,safe,,,
+體育,Cleats,釘鞋,zh-TW,钉鞋,safe,,,
+體育,Helmet,頭盔,zh-TW,头盔,safe,,,
+體育,bat,球棒,zh-TW,,nearby,baseball|baseball bat|batter|pitcher|cricket|棒球|打者,vampire bat|fruit bat|bat an eye|right off the bat|off the bat|bat signal,exact
+體育,Racket,球拍,zh-TW,,nearby,tennis|badminton|squash|wimbledon|網球|网球|羽球,making a racket|protection racket,
+體育,Stick,球桿,zh-TW,,nearby,hockey stick|lacrosse|puck|ice hockey|曲棍球|冰球,stick to|stick with|memory stick|stick around|stick it|stick in|stick out|stick figure|stick together|carrot and stick|stick them,
+體育,Goal post,球門,zh-TW,,nearby,soccer|hit the post|goalkeeper|football|足球|射門|射门,move the goal post|moving the goal post,
+體育,Basket,籃框,zh-TW,,nearby,basketball|layup|slam dunk|rebound|籃球|篮球|投籃|投篮,basket case|shopping basket|basket of|in one basket,
+體育,Base,壘,zh-TW,,nearby,first base|second base|home plate|stolen base|baseball|棒球|跑者,base case|base class|base of|knowledge base|customer base|base rate|fan base|base pair|base layer,
+體育,Formation,陣型,zh-TW,,nearby,4-3-3|4-4-2|midfielder|defender|soccer|football formation|足球|中場|中场,formation of|star formation|rock formation|planet formation|galaxy formation|capital formation|concept formation,

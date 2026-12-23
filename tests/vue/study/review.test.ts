@@ -10,7 +10,7 @@ import { useCaptionsStore } from "@/stores/captions";
 import { useLibraryStore } from "@/stores/library";
 import { PROOFREADING_STALE_MESSAGE, useProofreadingStore } from "@/stores/proofreading";
 import { fakeClient, httpFailure } from "../captions/helpers";
-import { item, lesson, nameItem, segmentsWith, stateOf } from "./fixtures";
+import { item, lesson, nameItem, segmentsWith, spelledItem, spelledTexts, stateOf } from "./fixtures";
 
 type Decide = WorkspaceProofreadingApi["decideProofreading"];
 
@@ -19,6 +19,7 @@ let wrapper: VueWrapper | null = null;
 let served: ProofreadingStateInfo;
 const decide = vi.fn<Decide>();
 const saveCorrectionLexicon = vi.fn();
+const putSubtitles = vi.fn();
 let lexicon: { source: string; target: string }[] = [];
 
 /** 伺服器的回應：決定過的項目離開清單，文字有改就換成新的字幕與版本。 */
@@ -40,6 +41,7 @@ beforeEach(() => {
   window.localStorage.clear();
   decide.mockReset();
   saveCorrectionLexicon.mockReset();
+  putSubtitles.mockReset();
   lexicon = [];
   served = stateOf([item(), nameItem]);
   const client: WorkspaceTransferClient = {
@@ -49,6 +51,7 @@ beforeEach(() => {
     decideProofreading: decide,
     getCorrectionLexicon: async () => ({ entries: lexicon, revision: 3, limit: 200, maxFieldLength: 120 }),
     saveCorrectionLexicon,
+    putSubtitles,
   };
   useCaptionsStore().setClient(client);
   useCaptionsStore().attach(lesson());
@@ -97,6 +100,38 @@ describe("ReviewWizard", () => {
     expect(decide).toHaveBeenCalledWith("video", "n1", { action: "edit", text: "李坦", everywhere: false, remember: true, baseRevision: 7 });
     expect(page.get(".rv-notice").text()).toBe("已改寫，共改了 2 句，之後的影片也會用這個寫法");
     expect(page.text()).toContain("都確認完了");
+  });
+
+  it("lets one tap settle a name that was written in several ways", async () => {
+    useCaptionsStore().attach(lesson(spelledTexts));
+    served = stateOf([spelledItem]);
+    const page = await openWizard();
+    expect(page.get(".rv-question").text()).toBe("這個名字哪一種寫法才對？");
+    expect(page.findAll("[data-spelling]").map((button) => button.text())).toEqual(["REM", "Realm", "RE-M"]);
+    // 每一種寫法各有一句可以聽，而且只標名字，不標 remove。
+    expect(page.findAll(".rv-places p").map((line) => line.text())).toEqual([spelledTexts[0], spelledTexts[2], spelledTexts[3]]);
+    expect(page.findAll(".rv-places .proof-mark").map((mark) => mark.text())).toEqual(["REM", "REM", "Realm", "RE-M"]);
+    expect(page.find("[data-testid=review-confirm]").exists()).toBe(false);
+    await page.trigger("keydown", { key: "a" });
+    expect(decide).not.toHaveBeenCalled();
+
+    const unified = { s0: "Realm reads it first", s2: "then Realm answers and Realm", s3: "so Realm wins" };
+    decide.mockResolvedValueOnce({ ...answer([]), changed: 3, subtitles: { applied: true, segments: segmentsWith(lesson(spelledTexts), unified), translationCues: null, summary: "", revision: 8 } });
+    await page.trigger("keydown", { key: "2" });
+    await flushPromises();
+    expect(decide).toHaveBeenCalledWith("video", "n2", { action: "edit", text: "Realm", everywhere: false, remember: false, baseRevision: 7 });
+    expect(page.get(".rv-notice").text()).toBe("已改寫，共改了 3 句");
+  });
+
+  it("says what happened when the usual spelling is the right one", async () => {
+    useCaptionsStore().attach(lesson(spelledTexts));
+    served = stateOf([spelledItem]);
+    const page = await openWizard();
+    decide.mockResolvedValueOnce({ ...answer([]), changed: 2 });
+    await page.get("[data-spelling=REM]").trigger("click");
+    await flushPromises();
+    expect(decide).toHaveBeenCalledWith("video", "n2", { action: "keep", remember: false, baseRevision: 7 });
+    expect(page.get(".rv-notice").text()).toBe("已統一寫法，共改了 2 句");
   });
 
   it("refuses an empty rewrite and treats an unchanged one as correct", async () => {
@@ -170,15 +205,85 @@ describe("proofreading store", () => {
   it("forgets a remembered spelling when the rename is undone", async () => {
     const store = useProofreadingStore();
     await store.load();
-    lexicon = [{ source: "李炭", target: "李坦" }, { source: "甲", target: "乙" }];
-    decide.mockResolvedValueOnce(answer([item()], { s1: "請李坦老師說明", s2: "李坦老師會示範" }, 1));
+    // 記住時蓋掉了同一個詞原本的規則，復原要放回去。
+    lexicon = [{ source: "李炭", target: "李歎" }, { source: "甲", target: "乙" }];
+    decide.mockImplementationOnce(async () => {
+      lexicon = [{ source: "李炭", target: "李坦" }, { source: "甲", target: "乙" }];
+      return answer([item()], { s1: "請李坦老師說明", s2: "李坦老師會示範" }, 1);
+    });
     await store.decide(nameItem, { action: "edit", text: "李坦", remember: true });
+    lexicon = [...lexicon, { source: "丙", target: "丁" }];
     decide.mockResolvedValueOnce(answer([item(), nameItem], { s1: "請李炭老師說明", s2: "李炭老師會示範" }));
     decide.mockResolvedValueOnce(answer([item(), nameItem]));
     await store.undo();
     expect(decide.mock.calls.slice(1).map((call) => call[2].action)).toEqual(["edit", "reopen"]);
     expect(decide.mock.calls[1][2].text).toBe("李炭");
-    expect(saveCorrectionLexicon).toHaveBeenCalledWith({ entries: [{ source: "甲", target: "乙" }], revision: 3 });
+    expect(saveCorrectionLexicon).toHaveBeenCalledWith({ revision: 3, entries: [
+      { source: "甲", target: "乙" }, { source: "丙", target: "丁" }, { source: "李炭", target: "李歎" },
+    ] });
+  });
+
+  it("forgets a remembered suggestion when it is undone", async () => {
+    const store = useProofreadingStore();
+    await store.load();
+    decide.mockImplementationOnce(async () => {
+      lexicon = [{ source: "正則化", target: "正規化" }];
+      return answer([nameItem], { s0: "今天談正規化" }, 1);
+    });
+    await store.decide(item(), { action: "accept", remember: true });
+    putSubtitles.mockResolvedValueOnce(answer([item(), nameItem], { s0: "今天談正則化" }).subtitles);
+    decide.mockResolvedValueOnce(answer([item(), nameItem]));
+    await store.undo();
+    expect(saveCorrectionLexicon).toHaveBeenCalledWith({ entries: [], revision: 3 });
+  });
+
+  it("forgets every spelling that was remembered with a name", async () => {
+    const store = useProofreadingStore();
+    useCaptionsStore().attach(lesson(spelledTexts));
+    served = stateOf([spelledItem]);
+    await store.load();
+    lexicon = [{ source: "realm", target: "領域" }];
+    decide.mockImplementationOnce(async () => {
+      lexicon = [...lexicon, { source: "Realm", target: "REM" }, { source: "RE-M", target: "REM" }];
+      return { ...answer([]), remembered: 2 };
+    });
+    await store.decide(spelledItem, { action: "keep", remember: true });
+    decide.mockResolvedValueOnce(answer([spelledItem]));
+    await store.undo();
+    expect(decide.mock.calls.map((call) => call[2].action)).toEqual(["keep", "reopen"]);
+    expect(saveCorrectionLexicon).toHaveBeenCalledWith({ entries: [{ source: "realm", target: "領域" }], revision: 3 });
+  });
+
+  it("brings back every line when a name is undone, also those that were right before", async () => {
+    const before = ["REM reads", "Realm answers", "RE-M wins", "Realm again"];
+    const chosen = ["Realm reads", "Realm answers", "Realm wins", "Realm again"];
+    const page = lesson(before);
+    const question = item({ id: "n2", kind: "name", segmentIds: ["s0", "s1", "s2", "s3"], quote: "REM", spellings: ["Realm", "RE-M"], suggestion: "", parts: [] });
+    const replied = (texts: readonly string[], revision: number, open: boolean): ProofreadingDecisionInfo => ({
+      state: stateOf(open ? [question] : [], revision), changed: 1, remembered: 0,
+      subtitles: { applied: true, translationCues: null, summary: "", revision, segments: segmentsWith(page, Object.fromEntries(texts.map((text, at) => [`s${at}`, text]))) },
+    });
+    const store = useProofreadingStore();
+    const captions = useCaptionsStore();
+    captions.attach(page);
+    served = stateOf([question]);
+    await store.load();
+    decide.mockResolvedValueOnce(replied(chosen, 8, false));
+    await store.decide(question, { action: "edit", text: "Realm" });
+    // 之後有人手動改了一句，復原不能把它蓋掉。
+    captions.applyBatchResult(replied([chosen[0], chosen[1], "Realm wins again", chosen[3]], 9, false).subtitles!);
+
+    // 伺服器把 Realm 全部換回 REM，本來就是 Realm 的句子也被換掉。
+    decide.mockResolvedValueOnce(replied(["REM reads", "REM answers", "REM wins again", "REM again"], 10, false));
+    decide.mockResolvedValueOnce(replied(["REM reads", "Realm answers", "Realm wins again", "Realm again"], 11, true));
+    putSubtitles.mockResolvedValueOnce(replied(["REM reads", "Realm answers", "Realm wins again", "Realm again"], 11, true).subtitles);
+    await store.undo();
+    expect(putSubtitles).toHaveBeenCalledWith("video", { baseRevision: 10, operations: [
+      { type: "set_text", id: "s1", sourceText: "Realm answers" },
+      { type: "set_text", id: "s2", sourceText: "Realm wins again" },
+      { type: "set_text", id: "s3", sourceText: "Realm again" },
+    ] });
+    expect(decide.mock.calls.map((call) => call[2].action)).toEqual(["edit", "edit", "reopen"]);
   });
 
   it("drops an answer that arrives after another video was opened", async () => {
@@ -206,6 +311,30 @@ describe("proofreading store", () => {
 });
 
 describe("ProofreadingReport", () => {
+  it("lets whoever wants to look go through the minor doubts", async () => {
+    const small = item({ id: "m1", status: "minor", quote: "談" });
+    served = stateOf([item(), small]);
+    wrapper = mount(TranscriptPane, { props: { active: true, stacked: false }, attachTo: document.body, global: { plugins: [pinia], stubs: { teleport: true } } });
+    await useProofreadingStore().load();
+    await flushPromises();
+    expect(useProofreadingStore().open).toBe(1);
+    await wrapper.get("[data-testid=open-report]").trigger("click");
+    expect(wrapper.text()).toContain("另有 1 處小疑問沒有其他證據");
+    await wrapper.get("[data-testid=report-minor]").trigger("click");
+    await flushPromises();
+    expect(wrapper.get(".rv-count").text()).toBe("第 1 處，共 1 處");
+    decide.mockResolvedValueOnce(answer([item(), { ...small, status: "kept" }]));
+    await wrapper.get("[data-testid=review-keep]").trigger("click");
+    await flushPromises();
+    expect(decide).toHaveBeenCalledWith("video", "m1", { action: "keep", baseRevision: 7 });
+    expect(wrapper.text()).toContain("小疑問都看完了");
+    // 從逐字稿再進去，問的是等待確認的項目。
+    await wrapper.get(".study-back").trigger("click");
+    await wrapper.get("[data-testid=start-review]").trigger("click");
+    expect(wrapper.get(".rv-count").text()).toBe("第 1 處，共 1 處");
+    expect(wrapper.get(".rv-suggestion").text()).toContain("正規化");
+  });
+
   it("lists every round and lets one repair be taken back", async () => {
     const change = item({ id: "c1", kind: "change", status: "applied", text: "今天談正規化" });
     served = stateOf([change]);

@@ -161,7 +161,7 @@ struct ReadingView: View {
             case .idle, .failed: Label("開始朗讀", systemImage: "play.fill")
             }
         }
-        .buttonStyle(.borderedProminent)
+        .prominentButton()
         .disabled(speech.isWaiting || isLoading || !enabled)
         .accessibilityIdentifier("reading-play")
     }

@@ -118,8 +118,8 @@ func TestVideoCaptionsDownloadSplitsParagraphCues(t *testing.T) {
 		t.Fatalf("vtt cues = %d, want 2:\n%s", got, text)
 	}
 	for _, want := range []string{
-		"00:00:00.000 --> 00:00:10.000\n第一句原文在這裡。\n第一句翻譯在這裡。",
-		"00:00:10.000 --> 00:00:20.000\n第二句原文在這裡。\n第二句翻譯在這裡。",
+		"00:00:00.000 --> 00:00:10.000\n第一句原文在這裡。\n第一句翻譯在這裡\n",
+		"00:00:10.000 --> 00:00:20.000\n第二句原文在這裡。\n第二句翻譯在這裡\n",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("vtt misses %q:\n%s", want, text)
@@ -361,7 +361,7 @@ func TestPhrasePlaybackAndDownload(t *testing.T) {
 		pages := mapsOf(view["translation_cues"].([]any))
 		if len(pages) != 2 || numberOf(pages[0]["end_ms"]) != 3600 || numberOf(pages[1]["start_ms"]) != 3600 ||
 			numberOf(pages[0]["id"]) != numberOf(original[0]["id"]) || numberOf(pages[1]["id"]) >= 0 ||
-			textValue(pages[0]["text"])+textValue(pages[1]["text"]) != translation {
+			textValue(pages[0]["text"])+"，"+textValue(pages[1]["text"]) != translation {
 			t.Fatalf("playback: %+v", pages)
 		}
 	}

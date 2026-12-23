@@ -113,7 +113,7 @@ struct SubtitleRow: View {
                         if isDoubtful {
                             Text("\(Image(systemName: "questionmark.circle")) 等你確認")
                                 .font(.caption)
-                                .foregroundStyle(.orange)
+                                .foregroundStyle(.attention)
                         }
                         if let secondary = line.secondary {
                             Text(secondary)
@@ -212,7 +212,7 @@ struct SegmentEditor: View {
                 if sourceChanged && (hasCues || translation == segment.translatedText) && !segment.translatedText.isEmpty {
                     Section {
                         Label("修改原文會清除這段的舊譯文。", systemImage: "exclamationmark.triangle")
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(.attention)
                     }
                 }
                 Section {

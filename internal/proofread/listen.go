@@ -21,7 +21,8 @@ const (
 	openingShare = 0.6
 )
 
-// planClips chooses what to hear again. Doubts come first. With an independent
+// planClips chooses what to hear again. Doubts come first, then the words that
+// only listening can tell apart. With an independent
 // recogniser the budget also covers unconfirmed repairs, then the kinds of words
 // recognisers get wrong without anyone noticing (names, foreign words, numbers),
 // then everything else, so a short recording is heard twice in full. A round goes
@@ -35,15 +36,18 @@ func (r *run) planClips() []Clip {
 	for _, doubt := range s.Doubts {
 		doubted[doubt.Cue] = true
 	}
+	contested := r.contested()
 	type choice struct{ rank, at int }
 	choices := []choice{}
 	for i, cue := range r.cues {
 		tries := s.Listened[cue.ID]
-		if s.Heard[cue.ID] != "" || tries >= clipTries || tries == 0 && s.Hearings > 0 || r.options.Decided[cue.ID] {
+		if s.Heard[cue.ID] != "" || tries >= clipTries || cue.EndMS-cue.StartMS > clipMaxMS || tries == 0 && s.Hearings > 0 || r.options.Decided[cue.ID] {
 			continue
 		}
 		if doubted[cue.ID] {
 			choices = append(choices, choice{0, i})
+		} else if contested[cue.ID] {
+			choices = append(choices, choice{1, i})
 		} else if r.tools.Independent {
 			choices = append(choices, choice{r.risk(i), i})
 		}
@@ -95,7 +99,7 @@ func (r *run) risk(i int) int {
 
 func (r *run) clipFor(i int) Clip {
 	cue := r.cues[i]
-	pad := int64(clipPadMS * (1 + 3*r.state.Listened[cue.ID]))
+	pad := min(int64(clipPadMS*(1+3*r.state.Listened[cue.ID])), (clipMaxMS-cue.EndMS+cue.StartMS)/2)
 	next := Clip{StartMS: cue.StartMS - pad, EndMS: cue.EndMS + pad}
 	if short := clipMinMS - (next.EndMS - next.StartMS); short > 0 {
 		next.StartMS -= short / 2
@@ -151,6 +155,11 @@ func (r *run) listen() error {
 			clip := s.Clips[s.Cursor-len(heard)+i]
 			if item.failed != nil {
 				s.Misses++
+				for _, cue := range r.cues {
+					if cue.StartMS >= clip.StartMS && cue.EndMS <= clip.EndMS {
+						s.Listened[cue.ID]++
+					}
+				}
 				r.note("第 %d 輪有一段錄音無法重聽（%.1f–%.1f 秒）：%v", s.Round,
 					float64(clip.StartMS)/1000, float64(clip.EndMS)/1000, item.failed)
 				continue
@@ -177,7 +186,7 @@ func (r *run) listen() error {
 // often missing or too coarse for that.
 func (r *run) assign(clip Clip, heard string) {
 	s := r.state
-	spoken := tokenize(r.typeset(heard))
+	spoken := tokenize(r.typeset(unmarked(heard, "")))
 	at := content(spoken)
 	units, owner := []token{}, []int{}
 	first, last := -1, -1

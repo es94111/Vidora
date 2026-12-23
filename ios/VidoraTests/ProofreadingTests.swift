@@ -19,6 +19,7 @@ struct ProofreadingTests {
       {"id":"d","kind":"doubt","status":"open","segment_ids":[1],"quote":"正則化","suggestion":"今天談正規化",
        "parts":[{"text":"今天談","was":"","changed":false},{"text":"正規化","was":"正則化","changed":true}],"elsewhere":1},
       {"id":"k","kind":"doubt","status":"kept","segment_ids":[4],"quote":"好"},
+      {"id":"m","kind":"doubt","status":"minor","segment_ids":[4],"quote":"嗯"},
       {"id":"c","kind":"change","status":"applied","segment_ids":[5]},
       {"id":"r","kind":"change","status":"reverted","segment_ids":[6]}]}
     """
@@ -29,12 +30,16 @@ struct ProofreadingTests {
         #expect(state.waiting.first?.segmentIds == ["2", "3"])
         #expect(state.waiting.map(\.question) == ["「李炭」這個名字寫對了嗎？", "這裡要改成建議的寫法嗎？"])
         #expect(state.changes.map(\.id) == ["c", "r"])
+        #expect(try decode(ProofreadingItem.self, #"{"id":"w","kind":"doubt","status":"minor","segment_ids":[1],"quote":""}"#).question == "這句話聽起來對嗎？")
         #expect(state.headline == "修正 1 句，還有 2 處等你確認")
+        // A minor doubt can be looked at, but waits for nobody.
+        #expect(state.minor.map(\.id) == ["m"])
+        #expect(state.minorNote == "另有 1 處小疑問沒有其他證據，先保留目前的寫法。")
     }
 
     @Test func explainsTheEarlyStopAndNeverRoundsUp() throws {
         let report = try #require(try decode(ProofreadingState.self, state).report)
-        #expect(report.ending == "第 2 輪找不到可再改的地方，提早停止（上限 7 輪）。")
+        #expect(report.ending == "第 2 輪之後沒有新的線索，提早停止（上限 7 輪）。")
         #expect(ProofreadingReport.percent(99.9) == "99%")
     }
 
@@ -42,6 +47,7 @@ struct ProofreadingTests {
         let state = try decode(ProofreadingState.self, #"{"report":null,"open":0,"revision":3,"items":[]}"#)
         #expect(state.report == nil)
         #expect(state.waiting.isEmpty)
+        #expect(state.minorNote == nil)
     }
 
     @Test func decisionsSendOnlyWhatWasChosen() throws {
@@ -60,11 +66,35 @@ struct ProofreadingTests {
         #expect(try object(CorrectionRequest(passes: 7)) == ["passes": 7])
     }
 
+    @Test func marksWholeWordsFirst() {
+        func words(_ marked: AttributedString) -> [String] {
+            marked.runs.filter { $0.underlineStyle != nil }.map { String(marked[$0.range].characters) }
+        }
+        #expect(ReviewText.places(of: ["form"], in: "The information came form there").count == 1)
+        #expect(words(ReviewText.marked("The information came form there", words: ["form"])) == ["form"])
+        #expect(words(ReviewText.marked("The information came", words: ["form"])) == ["form"])
+    }
+
     @Test func marksEveryPlaceTheWordOccurs() {
-        let marked = ReviewText.marked("李炭說李炭", quote: "李炭")
+        let marked = ReviewText.marked("李炭說李炭", words: ["李炭"])
         #expect(marked.runs.filter { $0.underlineStyle != nil }.count == 2)
         #expect(String(marked.characters) == "李炭說李炭")
-        #expect(ReviewText.marked("字", quote: "").runs.allSatisfy { $0.underlineStyle == nil })
+        #expect(ReviewText.marked("字", words: [""]).runs.allSatisfy { $0.underlineStyle == nil })
+    }
+
+    /// One name, heard as three. The choice is a single tap, and the lines to
+    /// listen to show each spelling, not every word that contains it.
+    @Test func aNameWithSeveralSpellingsIsAChoice() throws {
+        let item = try decode(ProofreadingItem.self, #"{"id":"n","kind":"name","status":"open","segment_ids":[1,2],"quote":"REM","spellings":["Realm","RE-M"]}"#)
+        #expect(item.choices == ["REM", "Realm", "RE-M"])
+        #expect(item.question == "這個名字哪一種寫法才對？")
+        #expect(try decode(ProofreadingState.self, state).waiting.first?.choices == [])
+        let line = "We remove RE-M, then REM and Realm's team open a new realm"
+        let marked = ReviewText.marked(line, words: item.choices)
+        #expect(marked.runs.filter { $0.underlineStyle != nil }.map { String(marked[$0.range].characters) } == ["RE-M", "REM", "Realm"])
+        #expect(ReviewText.places(of: ["REM"], in: "We remove it").isEmpty)
+        #expect(ReviewText.places(of: ["Realm"], in: "Realmé remains").isEmpty)
+        #expect(ReviewText.places(of: ["李炭"], in: "請李炭老師").count == 1)
     }
 
     @Test func offersOnlyVideosWorthResuming() throws {

@@ -156,10 +156,49 @@ export function markMatches(text: string, needle: string, mark: "doubt" | "hit",
   return pieces.length > 0 ? pieces : [plain(text)];
 }
 
+/** 這種文字的詞與詞之間有空格；中文沒有，任何位置都可能是一個詞的開頭。 */
+const spelledOut = (character: string | undefined): boolean => character !== undefined
+  && /[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{Nd}]/u.test(character);
+
+interface Place { start: number; end: number }
+
+/** 幾個詞在一段文字裡的位置。英文要整個字符合，REM 不是 remove 的一部分。 */
+function wordPlaces(text: string, words: readonly string[]): Place[] {
+  const wanted = words.filter(Boolean).sort((left, right) => right.length - left.length)
+    .map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  if (wanted.length === 0) return [];
+  return [...text.matchAll(new RegExp(wanted.join("|"), "g"))]
+    .map((match) => ({ start: match.index, end: match.index + match[0].length }))
+    .filter(({ start, end }) => !(spelledOut(text[start - 1]) && spelledOut(text[start])) && !(spelledOut(text[end - 1]) && spelledOut(text[end])));
+}
+
+function markDoubts(text: string, places: readonly Place[]): TextPiece[] {
+  const pieces: TextPiece[] = [];
+  let from = 0;
+  for (const { start, end } of places) {
+    if (start > from) pieces.push(plain(text.slice(from, start)));
+    pieces.push({ text: text.slice(start, end), mark: "doubt", was: "" });
+    from = end;
+  }
+  if (from < text.length || pieces.length === 0) pieces.push(plain(text.slice(from)));
+  return pieces;
+}
+
+/** 每一種寫法先各列一處，聽過就能比較；其餘照原本的順序。 */
+export function placesByName<T extends { sourceText: string }>(places: readonly T[], names: readonly string[]): T[] {
+  const first = names.map((name) => places.find((place) => wordPlaces(place.sourceText, [name]).length > 0));
+  return [...new Set([...first.filter((place) => place !== undefined), ...places])];
+}
+
 /** 一段原文加上它的校對記號。字幕後來又改過、對不上時只顯示文字。 */
 export function proofreadPieces(text: string, item: ProofreadingItemInfo | undefined): TextPiece[] {
   if (!item) return [plain(text)];
-  if (item.kind !== "change") return markMatches(text, item.quote, "doubt", item.kind === "doubt");
+  if (item.kind === "name") return markDoubts(text, wordPlaces(text, [item.quote, ...item.spellings]));
+  if (item.kind === "doubt") {
+    const [place] = wordPlaces(text, [item.quote]);
+    // 模型照抄的疑點偶爾只有半個字，找不到整個字時才標字面相同的地方。
+    return place ? markDoubts(text, [place]) : markMatches(text, item.quote, "doubt", true);
+  }
   if (item.parts.map((part) => part.text).join("") !== text) return [plain(text)];
   return item.parts
     .filter((part) => part.text !== "" || part.changed)

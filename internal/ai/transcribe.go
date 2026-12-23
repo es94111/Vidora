@@ -140,8 +140,12 @@ func openAITranscribe(ctx context.Context, client Doer, provider Provider, baseU
 		{"response_format", "verbose_json"},
 		{"timestamp_granularities[]", "segment"},
 	}
-	if textOnlyModel(provider.Model) {
+	switch {
+	case textOnlyModel(provider.Model):
 		fields = [][2]string{{"model", provider.Model}, {"response_format", "json"}}
+	case speakerModel(provider.Model):
+		// It has a format of its own, and needs a rule for cutting longer audio.
+		fields = [][2]string{{"model", provider.Model}, {"response_format", "diarized_json"}, {"chunking_strategy", "auto"}}
 	}
 	// NormalizeClip already consumes per-word timestamps. Keep other
 	// compatible gateways on their existing segment-only request.
@@ -197,7 +201,24 @@ func openAITranscribe(ctx context.Context, client Doer, provider Provider, baseU
 // answer with text and refuse a request for timing.
 func textOnlyModel(model string) bool {
 	name := strings.ToLower(path.Base(strings.TrimSpace(model)))
-	return strings.HasPrefix(name, "gpt-") && strings.Contains(name, "transcribe") && !strings.Contains(name, "diarize")
+	return strings.HasPrefix(name, "gpt-") && strings.Contains(name, "transcribe") && !speakerModel(name)
+}
+
+// speakerModel reports OpenAI's model that tells speakers apart.
+func speakerModel(model string) bool {
+	name := strings.ToLower(path.Base(strings.TrimSpace(model)))
+	return strings.HasPrefix(name, "gpt-") && strings.Contains(name, "transcribe") && strings.Contains(name, "diarize")
+}
+
+// ReportsTimes tells whether a service says when its words or phrases were
+// spoken. Without that, only the edges of a request place its text. Gemini Live
+// may leave the times out.
+func ReportsTimes(provider Provider) bool {
+	if TranscriptionProtocol(provider) == "gemini" {
+		model := GeminiTranscriptionProvider(provider).Model
+		return strings.Contains(strings.ToLower(model), "transcribe") && !IsLiveModel(model)
+	}
+	return !textOnlyModel(provider.Model)
 }
 
 // languageField names the spoken language the way a model expects it:
@@ -235,7 +256,7 @@ func geminiTranscribe(ctx context.Context, client Doer, provider Provider, audio
 		// text, so the clip becomes a single subtitle.
 		parts = append([]any{map[string]any{
 			"type": "text",
-			"text": "逐字轉錄這段音訊，只回傳逐字稿文字。保留原語言、否定詞、數字與單位，不翻譯、不摘要、不臆測。先聽完整個子句再加標點，猶豫或換氣不代表句子結束，別拆開姓名、術語或片語。保留口語縮寫與改口後的說法，別把示範中的指令、錯誤訊息或版本號改寫成一般敘述。中文使用台灣繁體中文，依語意加標點，保留英文專有名詞與縮寫，不要在詞組中間換行。只轉錄本段可聽到的內容，保留刻意重複、自我修正、程式識別字、百分比與時間範圍，勿提前補寫或重複鄰段。",
+			"text": "逐字轉錄這段音訊，只回傳逐字稿文字。保留原語言、否定詞、數字與單位，不翻譯、不摘要、不臆測。先聽完整個子句再加標點，猶豫或換氣不代表句子結束，別拆開姓名、術語或片語。保留口語縮寫與改口後的說法，別把示範中的指令、錯誤訊息或版本號改寫成一般敘述。中文使用台灣繁體中文，依語意加標點，保留英文專有名詞與縮寫，不要在詞組中間換行。只轉錄本段可聽到的內容，保留刻意重複、自我修正、程式識別字、百分比與時間範圍，勿提前補寫或重複鄰段。整段都沒有人說話時，只回傳「[無語音]」。",
 		}}, content)
 	}
 	payload := map[string]any{

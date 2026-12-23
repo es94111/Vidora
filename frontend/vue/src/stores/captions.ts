@@ -54,6 +54,7 @@ import {
   type SubtitleRevisionInfo,
   type SubtitleSegmentInfo,
   type TranslationCueInfo,
+  type TranslationCueResultInfo,
   type VideoDetailInfo,
   type VideoSettingsInfo,
 } from "../api/types";
@@ -558,11 +559,13 @@ export const useCaptionsStore = defineStore("captions", () => {
   /* ── subtitle mutations (app.ts:2879-3095, :4598-4638) ─────────────── */
 
   /** app.ts:1042-1052 `setTranslationCues`. */
-  function setTranslationCues(cues: readonly TranslationCueInfo[] | null, revision: number | null, updatedSegments?: SubtitleSegmentInfo[]): void {
-    if (!Array.isArray(cues)) return;
-    if (updatedSegments) segments.value = updatedSegments;
-    translationCues.value = cues;
-    if (typeof revision === "number") baseRevision.value = revision;
+  function setTranslationCues(result: TranslationCueResultInfo): void {
+    loadCaptionTracks({
+      segments: result.segments ?? segments.value,
+      translationCues: result.translationCues ?? [],
+      captionTimeline: result.captionTimeline,
+    });
+    if (typeof result.revision === "number") baseRevision.value = result.revision;
     clearLayoutPreview();
   }
 
@@ -609,17 +612,11 @@ export const useCaptionsStore = defineStore("captions", () => {
       || translationCues.value.some((cue) => cue.sourceSegmentIds.some((id) => id === segmentId));
     const result = await api().saveTranscriptSegment(forVideoId, segmentId, input);
     if (!isCurrent(token, forVideoId)) return { translationCleared: false };
-    if (result.segments) {
-      segments.value = result.segments;
-    } else {
-      const position = segments.value.findIndex((item) => item.id === segmentId);
-      if (position >= 0) {
-        const next = [...segments.value];
-        next[position] = result.segment;
-        segments.value = next;
-      }
-    }
-    if (Array.isArray(result.translationCues)) translationCues.value = result.translationCues;
+    loadCaptionTracks({
+      segments: result.segments ?? segments.value.map((item) => item.id === segmentId ? result.segment : item),
+      translationCues: result.translationCues ?? translationCues.value,
+      captionTimeline: result.captionTimeline,
+    });
     if (typeof result.revision === "number") baseRevision.value = result.revision;
     clearLayoutPreview();
     return { translationCleared: hadTranslation && !result.segment.translatedText };
@@ -631,7 +628,7 @@ export const useCaptionsStore = defineStore("captions", () => {
     const token = generation;
     const result = await api().mergeTranslationCues(forVideoId, cueIds);
     if (!isCurrent(token, forVideoId)) return;
-    setTranslationCues(result.translationCues ?? [], result.revision, result.segments);
+    setTranslationCues(result);
   }
 
   async function updateTranslationCue(
@@ -642,7 +639,7 @@ export const useCaptionsStore = defineStore("captions", () => {
     const token = generation;
     const result = await api().updateTranslationCue(forVideoId, cueId, input);
     if (!isCurrent(token, forVideoId)) return;
-    setTranslationCues(result.translationCues ?? [], result.revision, result.segments);
+    setTranslationCues(result);
   }
 
   async function splitTranslationCue(
@@ -653,7 +650,7 @@ export const useCaptionsStore = defineStore("captions", () => {
     const token = generation;
     const result = await api().splitTranslationCue(forVideoId, cueId, input);
     if (!isCurrent(token, forVideoId)) return;
-    setTranslationCues(result.translationCues ?? [], result.revision, result.segments);
+    setTranslationCues(result);
   }
 
   /** app.ts:2838-2855 `importTranscript` (C10: errors never break subtitles). */

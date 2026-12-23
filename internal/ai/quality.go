@@ -8,10 +8,10 @@ import (
 	"unicode"
 )
 
-const QualityPromptVersion = "bilingual-v2"
+const QualityPromptVersion = "bilingual-v3"
 
-// Only compare numeric literals. Written numbers and dates need context
-// from the reviewer. Keep percentages distinct from absolute quantities.
+// The reading evidence compares numeric literals. Translations are compared by
+// value in numbers.go. Keep percentages distinct from absolute quantities.
 var (
 	quantityPattern   = regexp.MustCompile("(?i)[−-]?[0-9]+(?:[,，][0-9]{3})*(?:\\.[0-9]+)?(?:[ \\t]*(?:[%％]|percent\\b|million\\b|thousand\\b|billion\\b|[千萬万億亿]))?")
 	monthlyPattern    = regexp.MustCompile("(?i)\\b(?:each month|every month|per month|monthly|a month)\\b|每(?:個|个)?月|逐月|月均")
@@ -113,15 +113,6 @@ func measurementKeys(text string) []string {
 	return keys
 }
 
-// Reordering a sentence is allowed. Dropping, adding or duplicating a
-// measured quantity is not. Sort the fresh keys to compare both multisets.
-func changedMeasurement(source, next string) bool {
-	original, revised := measurementKeys(source), measurementKeys(next)
-	slices.Sort(original)
-	slices.Sort(revised)
-	return !slices.Equal(original, revised)
-}
-
 func changedFrequency(source, next string) bool {
 	return previousMonth.MatchString(source) && !monthlyPattern.MatchString(source) && monthlyPattern.MatchString(next)
 }
@@ -138,56 +129,56 @@ func isIdentifier(token string) bool {
 	return strings.ContainsRune(token, '_') || (strings.ContainsAny(token, "abcdefghijklmnopqrstuvwxyz") && strings.ContainsAny(token[1:], "ABCDEFGHIJKLMNOPQRSTUVWXYZ"))
 }
 
+const (
+	issueNegation       = "否定語意"
+	issueMonth          = "月份變動"
+	issueFrequency      = "時間範圍"
+	issueIdentifier     = "識別字"
+	issueIdentifierLost = "識別字缺漏"
+)
+
+// MeaningChanged tells an issue that shows a changed fact from a mere doubt,
+// such as a number that is missing or a line that looks long.
+func MeaningChanged(issue string) bool {
+	switch issue {
+	case issueNegation, issueMonth, issueFrequency, issueQuantity, issueMeasure, issueIdentifier:
+		return true
+	}
+	return false
+}
+
 // TranslationIssue returns only a fixed reason suitable for job logs.
 func TranslationIssue(source, prior, next string, glossary []GlossaryTerm) string {
 	if possibleNegationChange(source, prior, next) {
-		return "否定語意"
+		return issueNegation
 	}
 	if a, b := monthIn(source), monthIn(next); a != 0 && b != 0 && a != b {
-		return "月份變動"
+		return issueMonth
 	}
 	if changedFrequency(source, next) {
-		return "時間範圍"
-	}
-	if changedMeasurement(source, next) {
-		return "計量單位"
-	}
-	src, got := quantities(source), quantities(next)
-	for key, count := range src {
-		if got[key] != count {
-			return "數量或單位"
-		}
-	}
-	for key := range got {
-		if src[key] == 0 && (len(src) > 0 || strings.Contains(key, "%") || len(key) >= 3) {
-			return "無依據的數字"
-		}
+		return issueFrequency
 	}
 	tokens := identifierPattern.FindAllString(source, -1)
-	identifiers := map[string]int{}
+	identifiers := map[string]bool{}
 	onlyCode := len(tokens) > 0
 	for _, id := range tokens {
 		if isIdentifier(id) {
-			identifiers[id]++
+			identifiers[id] = true
 		} else if id != "and" && id != "or" {
 			onlyCode = false
 		}
 	}
-	if len(identifiers) > 0 {
-		actual := map[string]int{}
-		for _, token := range identifierPattern.FindAllString(next, -1) {
-			actual[token]++
+	for _, term := range glossary {
+		if term.Source != term.Target && term.Target != "" && strings.Contains(next, term.Target) {
+			delete(identifiers, term.Source)
 		}
-		for _, term := range glossary {
-			if term.Source != term.Target && term.Target != "" && strings.Contains(next, term.Target) {
-				delete(identifiers, term.Source)
-			}
-		}
-		for id, count := range identifiers {
-			if actual[id] != count {
-				return "識別字"
-			}
-		}
+	}
+	issue := amountIssue(source, next)
+	if name := identifierIssue(source, next, identifiers); issue == "" || MeaningChanged(name) && !MeaningChanged(issue) {
+		issue = name
+	}
+	if issue != "" {
+		return issue
 	}
 	if !strings.ContainsFunc(source, func(r rune) bool { return unicode.Is(unicode.Han, r) }) {
 		han := 0
@@ -205,6 +196,66 @@ func TranslationIssue(source, prior, next string, glossary []GlossaryTerm) strin
 	}
 
 	return ""
+}
+
+// modelName is a name with a version: GPT-4, H100. The number is the part that
+// must not change.
+var (
+	modelName       = regexp.MustCompile(`\b([A-Z][A-Za-z]*)-?([0-9]+(?:\.[0-9]+)*)`)
+	translatedModel = regexp.MustCompile(`([A-Za-z]+)[- ]?([0-9]+(?:\.[0-9]+)*)`)
+	codeName        = regexp.MustCompile(`_|^[a-z]{2,}[A-Z]`)
+)
+
+// identifierIssue looks for names that were damaged on the way. A brand may
+// have a Chinese name (McDonald's, 麥當勞), so only code has to be present.
+func identifierIssue(source, next string, identifiers map[string]bool) string {
+	versions := map[string][]string{}
+	for _, m := range translatedModel.FindAllStringSubmatch(next, -1) {
+		name := strings.ToLower(m[1])
+		versions[name] = append(versions[name], m[2])
+	}
+	for _, m := range modelName.FindAllStringSubmatch(source, -1) {
+		if found := versions[strings.ToLower(m[1])]; len(found) > 0 && !slices.Contains(found, m[2]) {
+			return issueIdentifier
+		}
+	}
+	actual := identifierPattern.FindAllString(next, -1)
+	joined := strings.ToLower(strings.Join(strings.Fields(next), ""))
+	lost := ""
+	for id := range identifiers {
+		code := codeName.MatchString(id)
+		if slices.ContainsFunc(actual, func(token string) bool { return sameName(id, token, code) }) {
+			continue
+		}
+		split := strings.Contains(joined, strings.ToLower(id))
+		if split && code || !split && slices.ContainsFunc(actual, func(token string) bool {
+			return oneEditApart(strings.ToLower(id), strings.ToLower(token))
+		}) {
+			return issueIdentifier
+		}
+		if code {
+			lost = issueIdentifierLost
+		}
+	}
+	return lost
+}
+
+// Chinese has no plural, so GenAIs and iPhones lose their s. Code never does.
+func sameName(id, token string, code bool) bool {
+	if code {
+		return id == token
+	}
+	return strings.EqualFold(strings.TrimSuffix(id, "s"), strings.TrimSuffix(token, "s"))
+}
+
+func oneEditApart(a, b string) bool {
+	for a != "" && b != "" && a[0] == b[0] {
+		a, b = a[1:], b[1:]
+	}
+	for a != "" && b != "" && a[len(a)-1] == b[len(b)-1] {
+		a, b = a[:len(a)-1], b[:len(b)-1]
+	}
+	return len(a) <= 1 && len(b) <= 1
 }
 
 func speechKey(s string) string {

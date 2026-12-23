@@ -177,10 +177,10 @@ func TestLiveTranscriptionStreamsClip(t *testing.T) {
 	first := map[string]any{
 		"text":         "第一句。",
 		"startOffset":  "0s",
-		"endOffset":    "1.5s",
+		"endOffset":    "0.2s",
 		"languageCode": "cmn-Hans-CN",
 	}
-	second := map[string]any{"text": "第二句。", "languageCode": "cmn-Hans-CN"}
+	second := map[string]any{"text": "第二句。", "startOffset": "0.2s", "endOffset": "0.4s", "languageCode": "cmn-Hans-CN"}
 	server, record := startLiveServer(t, liveScript(first, second))
 
 	// 6400 samples is 12.8 kB, exactly four 3200-byte chunks.
@@ -315,9 +315,9 @@ func TestLiveTranscriptionHandshakeStatus(t *testing.T) {
 // text, which is what a silent clip looks like.
 func TestLiveTranscriptionEmptySession(t *testing.T) {
 	server, _ := startLiveServer(t, liveScript())
-	_, err := TranscribeAudio(context.Background(), http.DefaultClient, liveProvider(server.URL), liveWAV(t, 3200), "")
-	if err == nil || !strings.Contains(err.Error(), "沒有回傳文字") {
-		t.Fatalf("err = %v", err)
+	reply, err := TranscribeAudio(context.Background(), http.DefaultClient, liveProvider(server.URL), liveWAV(t, 3200), "")
+	if err != nil || textOf(reply["text"]) != "" {
+		t.Fatalf("a clip of silence must be an empty transcript, got %v, %v", reply, err)
 	}
 }
 

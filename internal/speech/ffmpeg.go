@@ -9,9 +9,6 @@ import (
 	"time"
 )
 
-// SilenceFilter is the ffmpeg silencedetect argument speech spans are cut from.
-const SilenceFilter = "silencedetect=noise=-36dB:d=0.45"
-
 // DurationSeconds reports the recording length, falling back to the duration
 // already known when ffprobe is absent or cannot read the file.
 func DurationSeconds(ctx context.Context, path string, fallbackMS int64) float64 {
@@ -53,30 +50,11 @@ func ProbeDurationMS(ctx context.Context, path string) (int64, bool) {
 	return int64(value * 1000), true
 }
 
-// SpeechRanges reports the clips to transcribe for a recording. Silence is
-// detected with ffmpeg, cut out, and the remaining speech is grouped into
-// provider requests.
-func SpeechRanges(ctx context.Context, path string, duration float64, getenv func(string) string) ([]Range, error) {
-	ffmpeg, err := exec.LookPath("ffmpeg")
-	if err != nil {
-		return nil, ErrMissingFFmpeg
-	}
-	timeout := max(120, int(duration*4))
-	runCtx, cancel := context.WithTimeout(ctx, time.Duration(timeout)*time.Second)
-	defer cancel()
-	command := exec.CommandContext(runCtx, ffmpeg, "-hide_banner", "-nostats", "-i", path,
-		"-vn", "-af", SilenceFilter, "-f", "null", "-")
-	output, runErr := command.CombinedOutput()
-	log := string(output)
-	ranges, err := SilenceRanges(log, duration)
-	if err != nil {
-		return nil, err
-	}
-	if runErr != nil && len(ranges) == 0 {
-		return nil, fmt.Errorf("FFmpeg 無法讀取影片音訊。%s", truncateRunes(strings.TrimSpace(tailOf(log, 700)), 700))
-	}
-	return ClipRanges(SpeechSpans(ranges, duration), float64(ClipSeconds(getenv))), nil
-}
+// fileClock keeps decoded audio on the clock of the file. A missing packet, as
+// after a failed fragment of a stream, or an audio track that starts late would
+// otherwise move everything behind it: loudness is counted in samples, while a
+// clip is cut by time.
+const fileClock = "aresample=async=1:first_pts=0"
 
 // ExtractClip cuts one speech range out of the recording. The seek stays on the
 // input side so the container index is used instead of decoding and discarding
@@ -91,7 +69,7 @@ func ExtractClip(ctx context.Context, videoPath, audioPath string, start, end fl
 	command := exec.CommandContext(runCtx, ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
 		"-ss", fmt.Sprintf("%.3f", start), "-i", videoPath,
 		"-t", fmt.Sprintf("%.3f", end-start),
-		"-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", audioPath)
+		"-vn", "-af", fileClock, "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", audioPath)
 	output, runErr := command.CombinedOutput()
 	if runErr != nil {
 		return fmt.Errorf("FFmpeg 音訊切片失敗：%s", tailOf(string(output), 500))

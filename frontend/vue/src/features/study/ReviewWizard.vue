@@ -17,9 +17,9 @@ import { useProofreadingStore } from "../../stores/proofreading";
 import { failureMessage } from "../captions/conflict";
 import { decisionNotice, questionFor } from "./proofreadingText";
 import { clockLabel } from "../../core/format";
-import { proofreadPieces } from "./transcript";
+import { placesByName, proofreadPieces } from "./transcript";
 
-const props = defineProps<{ startId: string }>();
+const props = defineProps<{ startId: string; minor?: boolean }>();
 const emit = defineEmits<{ close: []; report: [] }>();
 
 const CLIP_MARGIN_MS = 400;
@@ -34,7 +34,7 @@ const toast = useToast();
 
 const index = ref(0);
 const decided = ref(0);
-const waiting = computed(() => proofreading.waiting);
+const waiting = computed(() => props.minor ? proofreading.minor : proofreading.waiting);
 const item = computed<ProofreadingItemInfo | null>(() => waiting.value[index.value] ?? null);
 const total = computed(() => decided.value + waiting.value.length);
 
@@ -52,6 +52,8 @@ const root = ref<HTMLElement | null>(null);
 const question = ref<HTMLElement | null>(null);
 
 const isName = computed(() => item.value?.kind === "name");
+/** 同一個名字出現過的每一種寫法；只有一種時為空，沒有得選。 */
+const spellings = computed(() => item.value?.spellings.length ? [item.value.quote, ...item.value.spellings] : []);
 const draftBase = computed(() => !item.value ? "" : isName.value ? item.value.quote : item.value.text);
 const dirty = computed(() => editing.value && draft.value.trim() !== draftBase.value.trim());
 
@@ -66,9 +68,9 @@ const after = computed(() => position.value >= 0 ? captions.segments[position.va
 const currentPieces = computed(() => item.value ? proofreadPieces(item.value.text, item.value) : []);
 const places = computed(() => {
   if (!item.value || !isName.value) return [];
-  return item.value.segmentIds
+  return placesByName(item.value.segmentIds
     .map((id) => captions.segmentById.get(id))
-    .filter((segment) => segment !== undefined);
+    .filter((segment) => segment !== undefined), spellings.value);
 });
 const shownPlaces = computed(() => allPlaces.value ? places.value : places.value.slice(0, PLACES_SHOWN));
 
@@ -93,7 +95,8 @@ function resetCard(): void {
   error.value = "";
   allPlaces.value = false;
   everywhere.value = true;
-  remember.value = isName.value;
+  // 名字的另一種寫法在別的影片可能是普通的字，不預設套用到之後的影片。
+  remember.value = isName.value && spellings.value.length === 0;
   draft.value = draftBase.value;
 }
 
@@ -171,6 +174,13 @@ function keep(): void {
   void decide({ action: "keep" });
 }
 
+/** 選定名字的一種寫法，其他寫法全片一起改。 */
+function choose(name: string): void {
+  void decide(name === item.value?.quote
+    ? { action: "keep", remember: remember.value }
+    : { action: "edit", text: name, everywhere: false, remember: remember.value });
+}
+
 function submitDraft(): void {
   const text = draft.value.trim();
   if (!text) {
@@ -178,7 +188,8 @@ function submitDraft(): void {
     return;
   }
   if (text === draftBase.value.trim()) {
-    keep();
+    if (spellings.value.length > 0) choose(text);
+    else keep();
     return;
   }
   void decide({ action: "edit", text, everywhere: !isName.value && everywhere.value, remember: remember.value });
@@ -222,7 +233,15 @@ function onKeydown(event: KeyboardEvent): void {
   }
   if (typing) return;
   const key = event.key.toLowerCase();
-  if (!(key in SHORTCUTS) || (key === "k" && !item.value?.suggestion) || (key === "z" && !proofreading.canUndo)) return;
+  const chosen = spellings.value[Number(key) - 1];
+  if (chosen && !editing.value) {
+    event.preventDefault();
+    event.stopPropagation();
+    choose(chosen);
+    return;
+  }
+  if (!(key in SHORTCUTS) || (key === "k" && !item.value?.suggestion) || (key === "z" && !proofreading.canUndo)
+    || (key === "a" && spellings.value.length > 0)) return;
   event.preventDefault();
   // 播放器也用單鍵快捷鍵，在這裡處理過就不要再觸發一次。
   event.stopPropagation();
@@ -286,7 +305,8 @@ async function updateTranslations(): Promise<void> {
           <template v-if="item.heard"><dt>重聽結果</dt><dd>{{ item.heard }}</dd></template>
         </dl>
       </template>
-      <p v-if="isName && item.reason" class="study-note">{{ item.reason }}</p>
+      <p v-if="spellings.length" class="study-note">讀音分不出哪個才對。選一個，全片會一起改。</p>
+      <p v-else-if="isName && item.reason" class="study-note">{{ item.reason }}</p>
 
       <form v-if="editing" class="rv-edit" @submit.prevent="submitDraft">
         <label>
@@ -301,6 +321,16 @@ async function updateTranslations(): Promise<void> {
           <button class="outline-button" type="button" :disabled="saving" @click="cancelEdit">取消</button>
         </div>
       </form>
+
+      <template v-else-if="spellings.length">
+        <div class="rv-actions" role="group" aria-label="選擇正確的寫法">
+          <button v-for="(name, at) in spellings" :key="name" class="outline-button rv-spelling" type="button" :data-spelling="name" :title="`快捷鍵 ${at + 1}`" :disabled="saving" @click="choose(name)">{{ name }}</button>
+        </div>
+        <div class="rv-options">
+          <label class="study-check"><input v-model="remember" type="checkbox" :disabled="saving"><span>之後的影片也用這個寫法</span></label>
+        </div>
+        <button class="text-button" type="button" data-testid="review-edit" title="快捷鍵 E" :disabled="saving" @click="startEdit">都不對，自己改</button>
+      </template>
 
       <template v-else>
         <div v-if="item.suggestion" class="rv-options">
@@ -317,7 +347,7 @@ async function updateTranslations(): Promise<void> {
     </div>
 
     <div v-else class="study-empty">
-      <h3 ref="question" tabindex="-1">{{ waiting.length ? `還有 ${waiting.length} 處沒有確認` : "都確認完了" }}</h3>
+      <h3 ref="question" tabindex="-1">{{ waiting.length ? `還有 ${waiting.length} 處沒有${minor ? "看" : "確認"}` : minor ? "小疑問都看完了" : "都確認完了" }}</h3>
       <p v-if="waiting.length">略過的地方會留著，之後再回來看也可以。</p>
       <p v-else-if="missing">改過的句子有 {{ missing }} 段需要重新翻譯。</p>
       <p v-else>逐字稿已經是你確認過的版本。</p>

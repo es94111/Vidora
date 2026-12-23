@@ -156,7 +156,7 @@ func (s *Server) proofreadTranscript(ctx context.Context, job *jobs.Context, pro
 		saved = nil
 	}
 	if saved == nil {
-		start := fmt.Sprintf("開始 AI 轉錄校正：最多 %d 輪，每輪都要有改善才會繼續。", rounds)
+		start := fmt.Sprintf("開始 AI 轉錄校正：最多 %d 輪，前兩輪通讀全片，之後修得少就只看有新線索的地方，沒有就提早結束。", rounds)
 		if rounds == 1 {
 			start = "開始 AI 轉錄校正：通讀一輪，不重聽錄音。"
 		}
@@ -396,7 +396,7 @@ func (s *Server) correctionWorkers() int {
 func correctionShare(p proofread.Progress) float64 {
 	const decay = 0.55
 	part := map[string][2]float64{
-		"brief": {0, 0.1}, "read": {0.1, 0.5}, "judge": {0.5, 0.6}, "listen": {0.6, 0.85}, "study": {0.85, 1},
+		"brief": {0, 0.1}, "read": {0.1, 0.5}, "judge": {0.5, 0.6}, "listen": {0.6, 0.85}, "study": {0.85, 0.97}, "check": {0.97, 1},
 	}[p.Step]
 	within := part[0] + (part[1]-part[0])*float64(p.Done)/float64(max(p.Total, 1))
 	return (1 - math.Pow(decay, float64(p.Round-1)+within)) / (1 - math.Pow(decay, float64(p.Limit)))
@@ -406,7 +406,7 @@ func correctionShare(p proofread.Progress) float64 {
 func correctionStepText(p proofread.Progress) string {
 	step := map[string]string{
 		"brief": "通讀全片整理主題與術語", "read": "逐段找聽錯的字", "judge": "盲審每處修改",
-		"listen": "重聽可疑片段", "study": "比對重聽結果",
+		"listen": "重聽可疑片段", "study": "比對重聽結果", "check": "回頭核對本輪修改",
 	}[p.Step]
 	return fmt.Sprintf("%s：第 %d／%d 輪，%s %d／%d", correctionStep, p.Round, p.Limit, step, min(p.Done+1, p.Total), p.Total)
 }
@@ -415,7 +415,7 @@ func correctionStepText(p proofread.Progress) string {
 func correctionSummary(result *proofread.Result, open int, changed, revision int64) string {
 	text := fmt.Sprintf("%s完成，共 %d 輪", correctionStep, len(result.Rounds))
 	if result.Stopped == proofread.StoppedClean && len(result.Rounds) > 1 {
-		text += "，最後一輪已找不到可改的地方"
+		text += "，已沒有新的線索可查"
 	}
 	if changed == 0 {
 		text += "。沒有需要修改的原文。"
@@ -424,6 +424,9 @@ func correctionSummary(result *proofread.Result, open int, changed, revision int
 	}
 	if open > 0 {
 		text += fmt.Sprintf("還有 %d 處需要你聽一下再決定。", open)
+	}
+	if len(result.Minor) > 0 {
+		text += fmt.Sprintf("另有 %d 處小疑問沒有其他證據，已保留目前寫法，有空再到校正報告看就好。", len(result.Minor))
 	}
 	return text
 }

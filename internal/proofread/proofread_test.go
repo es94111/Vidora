@@ -24,13 +24,17 @@ type model struct {
 	// picks chooses between two versions of a sentence: the better one, "?" or
 	// "X".
 	picks func(a, b, heard string) string
+	// sorts tells what two words that sound alike are: pickOne, pickForm or pickTwo.
+	sorts func(a, b string) string
 	// broken makes a reply unreadable.
 	broken func(prompt string) bool
 	people []string
+	terms  []string
 
-	calls   int
-	round   int
-	prompts []string
+	calls    int
+	round    int
+	checking bool // the round's repairs are being compared again
+	prompts  []string
 }
 
 type promptLine struct {
@@ -60,7 +64,11 @@ func (m *model) complete(messages []ai.Message, _ bool) (string, error) {
 	}
 	switch system {
 	case briefSystem:
-		reply, err := json.Marshal(map[string]any{"topic": "測試影片", "terms": []any{}, "people": m.people})
+		terms := []map[string]string{}
+		for _, name := range m.terms {
+			terms = append(terms, map[string]string{"term": name})
+		}
+		reply, err := json.Marshal(map[string]any{"topic": "測試影片", "terms": terms, "people": m.people})
 		return string(reply), err
 	case readSystem:
 		type item map[string]any
@@ -81,6 +89,17 @@ func (m *model) complete(messages []ai.Message, _ bool) (string, error) {
 			}
 		}
 		reply, err := json.Marshal(item{"fixes": fixes, "doubts": doubts})
+		return string(reply), err
+	case pairSystem:
+		answers := []map[string]any{}
+		for _, row := range rows {
+			pick := pickTwo
+			if m.sorts != nil {
+				pick = m.sorts(row.A, row.B)
+			}
+			answers = append(answers, map[string]any{"n": row.N, "pick": pick})
+		}
+		reply, err := json.Marshal(map[string]any{"answers": answers})
 		return string(reply), err
 	case judgeSystem:
 		answers := []map[string]any{}
@@ -140,7 +159,7 @@ func cuesOf(texts ...string) []Cue {
 }
 
 func (m *model) tools() Tools {
-	return Tools{Complete: m.complete, Progress: func(p Progress) { m.round = p.Round }}
+	return Tools{Complete: m.complete, Progress: func(p Progress) { m.round, m.checking = p.Round, p.Step == "check" }}
 }
 
 func mustRun(t *testing.T, cues []Cue, options Options, tools Tools) *Result {
@@ -243,7 +262,7 @@ func TestBlindJudgeCanTurnAProposalDown(t *testing.T) {
 func TestNonsenseIsNotReplacedByNonsense(t *testing.T) {
 	m := &model{t: t, reads: replaces("死被打案", "此被打按"), picks: func(string, string, string) string { return "X" }}
 	result := mustRun(t, cuesOf("因為模型不在死被打案。", "謝謝大家。"), Options{Rounds: 7}, m.tools())
-	if len(result.Texts) != 0 || len(result.Doubts) != 1 {
+	if len(result.Texts) != 0 || len(result.Doubts) != 1 || result.Doubts[0].Quote != "死被打案" || result.Doubts[0].Suggestion != "" {
 		t.Fatalf("texts %v, doubts %+v", result.Texts, result.Doubts)
 	}
 }
@@ -266,8 +285,8 @@ func TestTally(t *testing.T) {
 func TestJudgeWhoAlwaysPicksTheFirstSideDecidesNothing(t *testing.T) {
 	m := &model{t: t, reads: replaces("過渡擬合", "過度擬合"), picks: func(a, _, _ string) string { return a }}
 	result := mustRun(t, cuesOf(lecture...), Options{Rounds: 7}, m.tools())
-	if len(result.Texts) != 0 || len(result.Doubts) != 1 || result.Doubts[0].Suggestion != "這就是過度擬合的典型症狀。" {
-		t.Fatalf("texts %v, doubts %+v", result.Texts, result.Doubts)
+	if len(result.Texts) != 0 || len(result.Doubts) != 0 || len(result.Minor) != 1 {
+		t.Fatalf("texts %v, doubts %+v, %+v settled", result.Texts, result.Doubts, result.Minor)
 	}
 }
 
@@ -338,6 +357,23 @@ func TestNamesAreLeftForAPersonToConfirm(t *testing.T) {
 	}
 }
 
+// Models like to mark what they changed. The marks are not part of the speech.
+func TestMarksOfAModelAreNotWritten(t *testing.T) {
+	m := &model{t: t, reads: replaces("過渡擬合", "**過度擬合**", "In most cases", "**In most cases**,", "`x` 是", "**`x`** 是"), picks: prefers("過度")}
+	result := mustRun(t, cuesOf("這就是過渡擬合的症狀。", "In most cases it works.", "`x` 是變數。", "2 ** 3 是八。", "謝謝大家。"), Options{Rounds: 7}, m.tools())
+	if result.Texts[1] != "這就是過度擬合的症狀。" {
+		t.Errorf("the repair reads %q", result.Texts[1])
+	}
+	for id, text := range result.Texts {
+		if strings.Contains(text, "**") {
+			t.Errorf("cue %d reads %q", id, text)
+		}
+	}
+	if text, changed := result.Texts[3]; changed && text != "`x` 是變數。" {
+		t.Errorf("marks that were there are gone: %q", text)
+	}
+}
+
 func TestRewordingIsNeverWritten(t *testing.T) {
 	// The judge likes it, but the words do not sound alike.
 	m := &model{t: t, reads: replaces("論壇", "討論區"), picks: prefers("討論區")}
@@ -392,8 +428,9 @@ func TestOneRecogniserCannotSettleANumber(t *testing.T) {
 
 func TestNumberHeardTwiceOutweighsAGuess(t *testing.T) {
 	for _, independent := range []bool{true, false} {
-		for rounds, asked := range map[int]int{1: 0, 7: 1} {
+		for _, rounds := range []int{1, 7} {
 			// The reader has the idea in the first round only, or in every round.
+			// Insisting adds nothing to it.
 			m := &model{t: t, picks: prefers("40"), reads: func(round int, text, _ string) string {
 				if round > rounds {
 					return ""
@@ -403,7 +440,7 @@ func TestNumberHeardTwiceOutweighsAGuess(t *testing.T) {
 			tools := m.listening("同一个查询只花了4毫秒,谢谢大家")
 			tools.Independent = independent
 			result := mustRun(t, cuesOf("同一個查詢只花了4毫秒。", "謝謝大家。"), Options{Rounds: 7}, tools)
-			if len(result.Texts) != 0 || len(result.Doubts) != asked {
+			if len(result.Texts) != 0 || len(result.Doubts) != 0 {
 				t.Errorf("independent %v, idea in %d rounds: texts %v, doubts %+v", independent, rounds, result.Texts, result.Doubts)
 			}
 		}
@@ -436,8 +473,8 @@ func TestDroppedWordsMustBeMissingFromTheRecording(t *testing.T) {
 	}
 }
 
-func TestWordsHeardTwiceAreQuestionedOnlyWhenTheyComeUpAgain(t *testing.T) {
-	for rounds, asked := range map[int]int{1: 0, 7: 1} {
+func TestWordsHeardTwiceAreNotQuestioned(t *testing.T) {
+	for _, rounds := range []int{1, 7} {
 		m := &model{t: t}
 		m.doubts = func(text string) string {
 			if m.round <= rounds && strings.Contains(text, "尾牙") {
@@ -448,7 +485,7 @@ func TestWordsHeardTwiceAreQuestionedOnlyWhenTheyComeUpAgain(t *testing.T) {
 		tools := m.listening("下週五是公司尾牙,謝謝大家")
 		tools.Independent = false
 		result := mustRun(t, cuesOf("下週五是公司尾牙。", "謝謝大家。"), Options{Rounds: 7}, tools)
-		if result.Clips == 0 || len(result.Doubts) != asked {
+		if result.Clips == 0 || len(result.Doubts) != 0 || len(result.Minor) != 1 {
 			t.Errorf("flagged in %d rounds: %d clips, doubts %+v", rounds, result.Clips, result.Doubts)
 		}
 	}

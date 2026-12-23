@@ -1,7 +1,11 @@
 package proofread
 
 import (
+	"encoding/json"
+	"maps"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -63,6 +67,21 @@ func TestReportFollowsTheTranscript(t *testing.T) {
 
 	delete(texts, 1)
 	check("after deleting the cue", map[string]string{KindChange: ""}, 0)
+}
+
+func TestReportOfAnEarlierReleaseStaysReadable(t *testing.T) {
+	stored := `{"limit":7,"stopped":"limit","start_sound":90.5,"rounds":[{"round":1,"fixed":2,"tidied":0,"refused":1,"listened":3,"studied":2,"doubts":1,"sound":99}],
+		"heard_ms":9000,"clips":3,"independent":true,"cues":{"1":"` + digestOf("這就是過度擬合。") + `","2":"` + digestOf("請國漢說明。") + `"},"settled":[],"names":["雅婷"],
+		"items":[{"id":"a","kind":"change","cue":1,"before":"這就是過渡擬合。","after":"這就是過度擬合。","edits":[{"round":1,"from":"渡","to":"度","reason":"同音","heard":true}]},
+			{"id":"b","kind":"doubt","cue":2,"before":"請國漢說明。","quote":"說明","suggestion":"請國漢說話。"}]}`
+	report := &Report{}
+	if err := json.Unmarshal([]byte(stored), report); err != nil {
+		t.Fatal(err)
+	}
+	texts := map[int64]string{1: "這就是過度擬合。", 2: "請國漢說明。"}
+	if report.Open(texts) != 1 || report.Status(report.Items[0], texts) != StatusApplied || report.Items[1].Minor || report.Items[1].Apart {
+		t.Fatalf("report = %+v", report)
+	}
 }
 
 func TestRepairsKeepsWordsWorthRepeating(t *testing.T) {
@@ -146,6 +165,126 @@ func TestDecisionsRewriteTheTranscript(t *testing.T) {
 	replaced := map[int64]string{901: "請國漢說明 secure learn。"}
 	if report.Live(replaced) || report.Open(replaced) != 0 {
 		t.Fatal("a new transcription makes the report obsolete")
+	}
+}
+
+// A correction made everywhere must not reach into other words.
+func TestCorrectionsKeepToWholeWords(t *testing.T) {
+	texts := map[int64]string{1: "It came form the model.", 2: "The information came form there.", 3: "We perform well.",
+		4: "Mark is here.", 5: "Marketing is hard.", 6: "Ask Mark's team.", 7: "請Mark說明", 8: "這是渡女和。", 9: "過渡女和很常見。"}
+	report := &Report{Cues: map[int64]string{}}
+	for _, c := range []struct {
+		item   Item
+		d      Decision
+		places []int64
+		want   map[int64]string
+	}{
+		{Item{Kind: KindDoubt, Cue: 1, Before: texts[1], Quote: "form", Suggestion: "It came from the model."}, Decision{Action: ActionAccept, Everywhere: true},
+			[]int64{1}, map[int64]string{1: "It came from the model.", 2: "The information came from there."}},
+		{Item{Kind: KindName, Cue: 4, Quote: "Mark"}, Decision{Action: ActionEdit, Text: "Marc"},
+			[]int64{4, 6, 7}, map[int64]string{4: "Marc is here.", 6: "Ask Marc's team.", 7: "請Marc說明"}},
+		{Item{Kind: KindDoubt, Cue: 8, Before: texts[8], Quote: "渡女和", Suggestion: "這是度擬合。"}, Decision{Action: ActionAccept, Everywhere: true},
+			[]int64{8}, map[int64]string{8: "這是度擬合。", 9: "過度擬合很常見。"}},
+	} {
+		changed, _, err := report.Rewrite(c.item, c.d, texts)
+		if places := c.item.Places(texts); err != nil || !reflect.DeepEqual(changed, c.want) || !reflect.DeepEqual(places, c.places) {
+			t.Errorf("%s: %v in %v (%v)", c.item.Quote, changed, places, err)
+		}
+	}
+	// The words of a repair may be gone, and the same letters stand elsewhere.
+	if got := carry("It came from there.", "It came form there.", "The from-scratch model came fromage."); got != "The form-scratch model came fromage." {
+		t.Errorf("carried to %q", got)
+	}
+	if got := carry("It came form there.", "It came from there.", "The information came."); got != "" {
+		t.Errorf("carried to %q", got)
+	}
+	for _, c := range [][4]string{
+		{"MTDN and MTDNN", "MTDN", "MTDNN", "MTDNN and MTDNN"},
+		{"MTDN and MTDNN", "MTDNN", "MTDN", "MTDN and MTDN"},
+		{"陳國漢說，國漢會來。", "陳國漢", "國漢", "國漢說，國漢會來。"},
+		{"雅婷婷說", "雅婷婷", "雅婷", "雅婷說"},
+		{"先看規則，再看規則化", "規則", "規則化", "先看規則化，再看規則化"},
+		{"過度擬合", "度擬", "過度", "過度擬合"},
+		{"um the form um", "um", "", " the form "},
+		{"unchanged", "", "x", "unchanged"},
+	} {
+		if got := respell(c[0], c[1], c[2]); got != c[3] {
+			t.Errorf("%s with %s for %s: %s", c[0], c[2], c[1], got)
+		}
+	}
+}
+
+func TestOneAnswerSettlesAllSpellingsOfAName(t *testing.T) {
+	cues := cuesOf(modelTalk...)
+	for label, c := range map[string]struct {
+		d    Decision
+		want string
+	}{
+		"the usual one is right": {Decision{Action: ActionKeep}, "MTDNN"},
+		"another one is":         {Decision{Action: ActionEdit, Text: "MTDN"}, "MTDN"},
+		"none is":                {Decision{Action: ActionEdit, Text: "MT-DNN"}, "MT-DNN"},
+	} {
+		report := NewReport(cues, Options{Rounds: 7}, true, nil, &Result{Names: []Name{{Text: "MTDNN", Spellings: []string{"MTDN"}, Cues: []int64{1, 3, 5}}}})
+		texts := textsOf(cues, nil)
+		item := report.Items[0]
+		if places := item.Places(texts); !reflect.DeepEqual(places, []int64{1, 3, 5}) || !strings.Contains(item.Reason, "「MTDN」") {
+			t.Fatalf("places %v, reason %q", places, item.Reason)
+		}
+		changed, pairs, err := report.Rewrite(item, c.d, texts)
+		if err != nil || len(pairs) == 0 {
+			t.Fatalf("%s: pairs %v (%v)", label, pairs, err)
+		}
+		for id, text := range changed {
+			texts[id] = text
+		}
+		report.Record(item.ID, c.d)
+		if texts[1] != "We call it "+c.want+" here." || texts[3] != "The "+c.want+" is trained first." || texts[5] != "Then "+c.want+" is tuned." ||
+			report.Status(report.Items[0], texts) != StatusKept || !reflect.DeepEqual(report.Names, []string{c.want}) {
+			t.Errorf("%s: %v, names %v, status %q", label, texts, report.Names, report.Status(report.Items[0], texts))
+		}
+	}
+}
+
+// Taking an answer back has to bring the whole question back, not only the words.
+func TestTakenBackAnswerAsksForTheSpellingAgain(t *testing.T) {
+	texts := map[int64]string{1: "The REM model answers.", 2: "Realm’s reader takes a passage.", 3: "Then RE-M's writer starts.", 4: "We remove noise."}
+	before := maps.Clone(texts)
+	cues := []Cue{{ID: 1, Text: texts[1]}, {ID: 2, Text: texts[2]}, {ID: 3, Text: texts[3]}, {ID: 4, Text: texts[4]}}
+	for _, answer := range []string{"REM", "Realm", "REALM"} {
+		report := NewReport(cues, Options{Rounds: 7}, true, nil, &Result{Names: []Name{{Text: "REM", Spellings: []string{"Realm", "RE-M"}, Cues: []int64{1, 2, 3}}}})
+		id, now := report.Items[0].ID, maps.Clone(before)
+		if rivals, places := report.Items[0].Rivals(now), report.Items[0].Places(now); !reflect.DeepEqual(rivals, []string{"Realm", "RE-M"}) || !reflect.DeepEqual(places, []int64{1, 2, 3}) {
+			t.Fatalf("rivals %v in %v", rivals, places)
+		}
+		decide := func(d Decision) {
+			t.Helper()
+			changed, _, err := report.Rewrite(report.Items[0], d, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			maps.Copy(now, changed)
+			report.Record(id, d)
+		}
+		if answer == "REM" {
+			decide(Decision{Action: ActionKeep})
+		} else {
+			decide(Decision{Action: ActionEdit, Text: answer})
+		}
+		if now[1] != "The "+answer+" model answers." || now[2] != answer+"’s reader takes a passage." || now[3] != "Then "+answer+"'s writer starts." || now[4] != before[4] || len(report.Items[0].Rivals(now)) != 0 || report.Open(now) != 0 {
+			t.Fatalf("%s: %v, rivals %v, %d open", answer, now, report.Items[0].Rivals(now), report.Open(now))
+		}
+		// The website takes the spelling back, restores the lines and reopens.
+		if answer != "REM" {
+			decide(Decision{Action: ActionEdit, Text: "REM"})
+		}
+		maps.Copy(now, before)
+		decide(Decision{Action: ActionReopen})
+		item := report.Items[0]
+		rivals := item.Rivals(now)
+		slices.Sort(rivals)
+		if item.Quote != "REM" || !reflect.DeepEqual(rivals, []string{"RE-M", "Realm"}) || report.Open(now) != 1 || len(report.Names) != 0 {
+			t.Errorf("%s: asked again about %q or %v, %d open, names %v", answer, item.Quote, rivals, report.Open(now), report.Names)
+		}
 	}
 }
 

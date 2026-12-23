@@ -17,6 +17,27 @@ import (
 // retried by the provider layer. Every segment must be translated: a segment
 // that still fails fails the whole batch.
 func translateCueBatch(ctx context.Context, complete ai.CompleteFunc, segments []map[string]any, terms []ai.GlossaryTerm, preceding string, onRetry func(attempt, replyRunes int, err error), onSplit func(leftSize, rightSize int)) ([]map[string]any, error) {
+	drafts, err := translateWholeBatch(ctx, complete, segments, terms, preceding, onRetry, onSplit)
+	if err != nil {
+		return nil, err
+	}
+	return repairDrafts(ctx, complete, segments, drafts, terms, draftRepairLimit)
+}
+
+// draftRepairLimit bounds the extra requests for rows of one batch that say
+// what a neighbour says. Later checks see whatever is left.
+const draftRepairLimit = 4
+
+// repairDrafts never fails for the sake of a repair: the draft is still there.
+func repairDrafts(ctx context.Context, complete ai.CompleteFunc, segments, drafts []map[string]any, terms []ai.GlossaryTerm, limit int) ([]map[string]any, error) {
+	repaired, _, err := ai.RepairTranslations(complete, segments, drafts, terms, limit)
+	if err != nil && jobStopError(ctx, err) {
+		return nil, err
+	}
+	return repaired, nil
+}
+
+func translateWholeBatch(ctx context.Context, complete ai.CompleteFunc, segments []map[string]any, terms []ai.GlossaryTerm, preceding string, onRetry func(attempt, replyRunes int, err error), onSplit func(leftSize, rightSize int)) ([]map[string]any, error) {
 	for attempt := 0; ; attempt++ {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, ctxErr
@@ -47,7 +68,7 @@ func translateCueBatch(ctx context.Context, complete ai.CompleteFunc, segments [
 			if onSplit != nil {
 				onSplit(middle, len(segments)-middle)
 			}
-			left, err := translateCueBatch(ctx, complete, segments[:middle], terms, preceding, onRetry, onSplit)
+			left, err := translateWholeBatch(ctx, complete, segments[:middle], terms, preceding, onRetry, onSplit)
 			if err != nil {
 				return nil, err
 			}
@@ -65,7 +86,7 @@ func translateCueBatch(ctx context.Context, complete ai.CompleteFunc, segments [
 					contextParts = append(contextParts, text)
 				}
 			}
-			right, err := translateCueBatch(ctx, complete, segments[middle:], terms, strings.Join(contextParts, " "), onRetry, onSplit)
+			right, err := translateWholeBatch(ctx, complete, segments[middle:], terms, strings.Join(contextParts, " "), onRetry, onSplit)
 			if err != nil {
 				return nil, err
 			}
@@ -122,7 +143,11 @@ func translateCueBatchTolerant(ctx context.Context, complete ai.CompleteFunc, se
 				calls++
 				return complete(messages, jsonMode)
 			}
-			replies, err := ai.TranslateCueBatchOnce(counted, next.segments, terms, preceding, next.textOnly)
+			before := preceding
+			if numberOf(next.segments[0]["id"]) != numberOf(segments[0]["id"]) {
+				before = "" // the batch context belongs to its first row
+			}
+			replies, err := ai.TranslateCueBatchOnce(counted, next.segments, terms, before, next.textOnly)
 			for _, result := range replies {
 				if strings.TrimSpace(textValue(result["text"])) != "" {
 					byID[numberOf(result["id"])] = result
@@ -171,6 +196,10 @@ func translateCueBatchTolerant(ctx context.Context, complete ai.CompleteFunc, se
 		if result := byID[numberOf(segment["id"])]; result != nil {
 			outcome.translated = append(outcome.translated, result)
 		}
+	}
+	if err == nil && len(outcome.translated) > 0 {
+		limit := min(draftRepairLimit, backgroundTranslationCallLimit-calls)
+		outcome.translated, err = repairDrafts(ctx, complete, segments, outcome.translated, terms, limit)
 	}
 	if err != nil && !jobStopError(ctx, err) {
 		// The provider already handled transport retries. Replaying the job

@@ -15,7 +15,7 @@ struct ChaptersView: View {
                     Text("AI 會依字幕主題轉折整理小節名稱、重點與時間。")
                 } actions: {
                     Button("產生小節") { Task { await model.generateChapters(app: app) } }
-                        .buttonStyle(.borderedProminent)
+                        .prominentButton()
                         .disabled(!canGenerate || model.jobActionMessage != nil)
                 }
             } else {
@@ -82,7 +82,7 @@ struct TranslationPreviewView: View {
             List {
                 if preview.stale {
                     Label("字幕在產生候選翻譯後已變更，套用前請重新產生。", systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(.attention)
                 }
                 ForEach(preview.items) { item in
                     VStack(alignment: .leading, spacing: 6) {

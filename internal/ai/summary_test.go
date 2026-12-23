@@ -1,6 +1,7 @@
 package ai_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/es94111/vidora/internal/ai"
@@ -177,4 +178,32 @@ func TestSummaryGolden(t *testing.T) {
 		expectOutcome(t, summary["keywords_without_key"],
 			func() any { return query }, func() error { return nil })
 	})
+}
+
+// Some models escape a line break twice, which JSON reads as the characters \n.
+func TestReadingBreaksLinesEscapedTwice(t *testing.T) {
+	full := "## Core conclusion\nIt works.\\n\\n## Chapter highlights\n### [00:00:00] Start\n" +
+		"- **Goal**: Say $a \\neq b$.\\n- **Code**: Print `\\n` or \"a\\n\", or end with \\n\n- **Sum**: Add $x$.\\n\n" +
+		"## Key quotes\nNo verifiable direct quote was provided.\\n\n## Action items\n- None.\\n"
+	want := "## Core conclusion\nIt works.\n\n## Chapter highlights\n### [00:00:00] Start\n" +
+		"- **Goal**: Say $a \\neq b$.\n- **Code**: Print `\\n` or \"a\\n\", or end with \\n\n- **Sum**: Add $x$.\n\n" +
+		"## Key quotes\nNo verifiable direct quote was provided.\n\n## Action items\n- None."
+	if got, ok := ai.NormalizeReadingAsset("summary_full_original", full, false); !ok || got != want {
+		t.Errorf("complete summary, usable %v:\n%q\nwant\n%q", ok, got, want)
+	}
+	// Rows from before Markdown hold a Python dict, in which \n is an ordinary escape.
+	old := `{'core_conclusion': 'It works.\n- Twice.', 'chapter_highlights': ['Start'], 'key_quotes': [], 'action_items': ['None']}`
+	if got, ok := ai.NormalizeReadingAsset("summary_full_original", old, true); !ok || !strings.Contains(got, "It works.\n- Twice.") {
+		t.Errorf("a row from before Markdown: usable %v, got %q", ok, got)
+	}
+	for text, want := range map[string]string{
+		"第一點。\\n- 第二點。\\n":                            "第一點。\n- 第二點。",
+		"One.\\n\\n**Two**":                           "One.\n\n**Two**",
+		"Steps:\\n1. Read.\\n2. Write.":               "Steps:\n1. Read.\n2. Write.",
+		"$\\nabla f \\ne 0$, $\\nu$ and $a\\\\n - 1$": "$\\nabla f \\ne 0$, $\\nu$ and $a\\\\n - 1$",
+	} {
+		if got, ok := ai.NormalizeReadingAsset("summary_original", text, false); !ok || got != want {
+			t.Errorf("%q: usable %v, got %q, want %q", text, ok, got, want)
+		}
+	}
 }

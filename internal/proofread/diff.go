@@ -59,7 +59,7 @@ func nextToken(runes []rune, i int) (int, token) {
 		for end < len(runes) && (runes[end] == '+' || runes[end] == '#') {
 			end++ // C++, C#
 		}
-		key := strings.NewReplacer("’", "'", "-", "").Replace(fold(string(runes[i:end])))
+		key := plainMarks.Replace(fold(string(runes[i:end])))
 		if name, ok := greek[key]; ok {
 			key = name
 		}
@@ -67,6 +67,8 @@ func nextToken(runes []rune, i int) (int, token) {
 	}
 	return i + 1, token{kind: gap}
 }
+
+var plainMarks = strings.NewReplacer("’", "'", "-", "")
 
 // greek spells the letters a lecture names, so α and alpha are the same word.
 var greek = map[string]string{
@@ -188,7 +190,63 @@ func compare(before, after string) comparison {
 		}
 		i, j = pair[0]+1, pair[1]+1
 	}
+	whole := c.hunks
+	c.hunks = nil
+	for _, h := range whole {
+		c.hunks = append(c.hunks, c.split(h)...)
+	}
 	return c
+}
+
+// split divides a change that is more than one, so that each is judged by itself:
+// several words that were each misheard for their counterpart, or a foreign word
+// repaired while Chinese slips in or out beside it.
+func (c comparison) split(h hunk) []hunk {
+	between := func(a0, a1, b0, b1 int) []hunk {
+		if a0 == a1 && b0 == b1 {
+			return nil
+		}
+		return []hunk{{joinTokens(c.a[a0:a1]), joinTokens(c.b[b0:b1]), a0, a1, b0, b1}}
+	}
+	a0, a1 := foreign(c.a, h.a0, h.a1)
+	b0, b1 := foreign(c.b, h.b0, h.b1)
+	if a0 == a1 || b0 == b1 || (a0 > h.a0 || a1 < h.a1) && (b0 > h.b0 || b1 < h.b1) || soundAlike(joinTokens(c.a[a0:a1]), joinTokens(c.b[b0:b1])) < alike {
+		return []hunk{h}
+	}
+	parts := between(h.a0, a0, h.b0, b0)
+	left, right := content(c.a[a0:a1]), content(c.b[b0:b1])
+	each := len(left) == len(right)
+	for i := 0; each && i < len(left); i++ {
+		each = soundAlike(c.a[a0+left[i]].text, c.b[b0+right[i]].text) >= alike
+	}
+	if !each {
+		parts = append(parts, between(a0, a1, b0, b1)...)
+	} else {
+		for i := range left {
+			parts = append(parts, between(a0+left[i], a0+left[i]+1, b0+right[i], b0+right[i]+1)...)
+		}
+	}
+	return append(parts, between(a1, h.a1, b1, h.b1)...)
+}
+
+// foreign finds the words in another script among tokens: from the first to the last,
+// or nothing when Chinese stands between them.
+func foreign(tokens []token, start, end int) (int, int) {
+	first, last := end, end
+	for i := start; i < end; i++ {
+		if tokens[i].kind == word {
+			if first == end {
+				first = i
+			}
+			last = i + 1
+		}
+	}
+	for i := first; i < last; i++ {
+		if tokens[i].kind == han || tokens[i].kind == number {
+			return end, end
+		}
+	}
+	return first, last
 }
 
 func content(tokens []token) []int {
@@ -199,6 +257,17 @@ func content(tokens []token) []int {
 		}
 	}
 	return at
+}
+
+// keysOf lists the words of a text as comparison sees them.
+func keysOf(text string) []string {
+	keys := []string{}
+	for _, item := range tokenize(text) {
+		if item.kind != gap {
+			keys = append(keys, item.key)
+		}
+	}
+	return keys
 }
 
 // commonPairs aligns two token lists on their longest common subsequence.
@@ -244,8 +313,9 @@ func (c *comparison) addHunk(left, right []int, i0, i1, j0, j1 int) {
 		next.b1 = right[j1-1] + 1
 	}
 	if last := len(c.hunks) - 1; last >= 0 && c.joins(c.hunks[last], next) {
-		// One matching character between two misheard ones is a coincidence;
-		// the reader has to judge the whole word.
+		// One matching character between two misheard ones is a coincidence; the
+		// reader has to judge the whole word. A word dropped after a repair is a
+		// change of its own, though: it must not slip through with the repair.
 		next.a0, next.b0 = c.hunks[last].a0, c.hunks[last].b0
 		next.a1, next.b1 = max(next.a1, next.a0), max(next.b1, next.b0)
 		c.hunks = c.hunks[:last]
@@ -265,6 +335,9 @@ func edge(at []int, i, end int) int {
 }
 
 func (c *comparison) joins(last, next hunk) bool {
+	if next.b0 == next.b1 && last.a0 < last.a1 && last.b0 < last.b1 {
+		return false
+	}
 	between := content(c.a[last.a1:next.a0])
 	return len(between) == 1 && c.a[last.a1+between[0]].kind == han &&
 		!strings.ContainsFunc(joinTokens(c.a[last.a1:next.a0]), unicode.IsPunct)
@@ -316,7 +389,8 @@ func joinTokens(tokens []token) string { return strings.TrimFunc(written(tokens)
 // apply writes the newer version, keeping only the wording changes keep admits.
 // Formatting follows the newer version, except around words that it dropped or
 // added in vain; a value both versions agree on keeps the notation the
-// transcript already had.
+// transcript already had, and a name its hyphens: MT-DNN is another spelling of
+// MTDNN, not another layout.
 func (c comparison) apply(keep func(index int) bool) string {
 	convert := func(text string) string { return text }
 	if !hasSimplified(joinTokens(c.b)) {
@@ -341,7 +415,8 @@ func (c comparison) apply(keep func(index int) bool) string {
 	agreed := func(end int) {
 		for ; at < end; at++ {
 			item := c.b[at]
-			if i, ok := c.same[at]; ok && (item.kind == number || c.a[i].kind == number) {
+			if i, ok := c.same[at]; ok && (item.kind == number || c.a[i].kind == number ||
+				strings.Count(item.text, "-") != strings.Count(c.a[i].text, "-") && innerCapital.MatchString(item.text+" "+c.a[i].text)) {
 				item.text = c.a[i].text
 			}
 			write(item.text, false)
@@ -371,14 +446,35 @@ func (c comparison) apply(keep func(index int) bool) string {
 // graft writes the wording changes take admits into the older version and leaves
 // everything else there as it was, punctuation included.
 func (c comparison) graft(take func(h hunk) bool) string {
-	text, at := "", 0
+	text, at, taken := "", 0, false
 	for _, h := range c.hunks {
-		if take(h) {
-			text += written(c.a[at:h.a0]) + h.to
-			at = h.a1
+		if !take(h) {
+			continue
 		}
+		if last := len(c.a) - 1; h.from == "" && h.a0 > last && last >= 0 && c.a[last].kind == gap && h.b1 < len(c.b) {
+			h.a0, h.a1 = last, last // before the full stop, not after it
+		}
+		text = attach(attach(text, written(c.a[at:h.a0])), h.to)
+		at, taken = h.a1, true
 	}
-	return text + written(c.a[at:])
+	if !taken {
+		return written(c.a)
+	}
+	return attach(text, written(c.a[at:]))
+}
+
+// attach puts two pieces of a sentence together. Words that come back do so without
+// the space that used to separate them, words that go leave one too many.
+func attach(left, right string) string {
+	last, _ := utf8.DecodeLastRuneInString(left)
+	first, _ := utf8.DecodeRuneInString(right)
+	switch {
+	case left == "" || unicode.IsSpace(last):
+		return left + strings.TrimLeftFunc(right, unicode.IsSpace)
+	case isWordRune(last) && isWordRune(first):
+		return left + " " + right
+	}
+	return left + right
 }
 
 // values lists the quantities a piece of text states, sorted for comparison.

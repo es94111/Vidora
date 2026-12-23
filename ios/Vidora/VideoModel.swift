@@ -20,7 +20,9 @@ final class VideoModel {
     private(set) var pendingFrame: Data?
     private(set) var capturingFrame = false
     private(set) var isLoading = true
+    /// The subtitles to read and edit, and the ones to show while playing.
     private(set) var captionLines: [SubtitleLine] = []
+    private(set) var playingLines: [SubtitleLine] = []
     private(set) var jobActionMessage: String?
     private(set) var proofreading: ProofreadingState?
     /// The report item whose answer is being saved.
@@ -237,7 +239,9 @@ final class VideoModel {
     private func syncCaptions() {
         captionLines = SubtitleLines.build(
             segments: detail?.segments ?? [], cues: detail?.translationCues ?? [], mode: captionMode)
-        player.setCaptions(CaptionTrack.cues(lines: captionLines))
+        playingLines = SubtitleLines.build(
+            segments: detail?.shownSegments ?? [], cues: detail?.shownCues ?? [], mode: captionMode)
+        player.setCaptions(CaptionTrack.cues(lines: playingLines))
     }
 
     // MARK: Jobs
@@ -456,7 +460,7 @@ final class VideoModel {
             proofreading = result.state
             if result.changed > 0 { await reloadDetail(app: app) }
             switch decision.action {
-            case .keep: return "已確認，維持原文"
+            case .keep: return result.changed > 0 ? "已統一寫法，共 \(result.changed) 句" : "已確認，維持原文"
             case .reopen: return "已復原"
             case .revert: return "已改回原文"
             case .accept, .edit: return result.changed > 1 ? "已修改，共 \(result.changed) 句" : "已修改"

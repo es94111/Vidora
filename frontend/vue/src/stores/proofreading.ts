@@ -9,6 +9,7 @@ import { computed, ref, shallowRef, type ShallowRef } from "vue";
 import { defineStore } from "pinia";
 import { createWorkspaceClient, type WorkspaceProofreadingApi, type WorkspaceTransferClient } from "../api/clients/workspace";
 import { isApiError, isCancelled } from "../api/errors";
+import type { LexiconEntryInfo } from "../api/types";
 import type {
   ProofreadingDecisionInfo,
   ProofreadingDecisionInput,
@@ -22,15 +23,15 @@ import { useLibraryStore } from "./library";
 type ProofreadingClient = WorkspaceProofreadingApi
   & Pick<WorkspaceTransferClient, "getCorrectionLexicon" | "saveCorrectionLexicon">;
 
-/** 復原一次決定所需的資料：改之前每一段的文字，以及記進詞庫的寫法。 */
+/** 復原一次決定所需的資料：這次改到的每一段原本是什麼、改成什麼，以及詞庫的變化。 */
 interface UndoRecord {
   itemId: string;
   kind: ProofreadingItemInfo["kind"];
   action: ProofreadingDecisionInput["action"];
   quote: string;
-  newText: string;
-  texts: Map<string, string>;
-  remembered: boolean;
+  texts: Map<string, { before: string; after: string }>;
+  /** 記住寫法時新增的規則，以及被蓋掉的舊規則。 */
+  rules: Promise<{ added: LexiconEntryInfo[]; lost: LexiconEntryInfo[] }> | null;
 }
 
 export const PROOFREADING_STALE_MESSAGE = "字幕剛剛在別處更新，已載入最新內容，請再確認一次。";
@@ -64,6 +65,8 @@ export const useProofreadingStore = defineStore("proofreading", () => {
   const open = computed(() => state.value?.open ?? 0);
   /** 等人確認的項目：人名在前，再依時間。 */
   const waiting = computed(() => items.value.filter((item) => item.status === "open" && item.kind !== "change"));
+  /** 沒有其他證據的小疑問：不主動問，想看的人從報告進去。 */
+  const minor = computed(() => items.value.filter((item) => item.status === "minor"));
   const changes = computed(() => items.value.filter((item) => item.kind === "change"));
   const canUndo = computed(() => undoRecord.value !== null && savingId.value === "");
 
@@ -148,6 +151,7 @@ export const useProofreadingStore = defineStore("proofreading", () => {
     const texts = new Map(captions.segments.map((segment) => [segment.id, segment.sourceText]));
     savingId.value = item.id;
     try {
+      const known = input.remember ? await dictionary().catch(() => null) : null;
       const result = await api().decideProofreading(forVideoId, item.id, {
         ...input,
         baseRevision: captions.baseRevision,
@@ -159,11 +163,13 @@ export const useProofreadingStore = defineStore("proofreading", () => {
         kind: item.kind,
         action: input.action,
         quote: item.quote,
-        newText: input.text?.trim() ?? "",
-        texts: new Map(captions.segments
-          .filter((segment) => texts.get(segment.id) !== undefined && texts.get(segment.id) !== segment.sourceText)
-          .map((segment) => [segment.id, texts.get(segment.id) ?? ""])),
-        remembered: result.remembered > 0,
+        texts: new Map(captions.segments.flatMap((segment) => {
+          const before = texts.get(segment.id);
+          return before === undefined || before === segment.sourceText ? [] : [[segment.id, { before, after: segment.sourceText }]];
+        })),
+        rules: known && result.remembered > 0
+          ? dictionary().then((now) => ({ added: without(now, known), lost: without(known, now) }), () => ({ added: [], lost: [] }))
+          : null,
       };
       return result;
     } catch (cause) {
@@ -174,15 +180,22 @@ export const useProofreadingStore = defineStore("proofreading", () => {
     }
   }
 
-  /** 把剛記進詞庫的寫法拿掉，復原才算完整。 */
+  async function dictionary(): Promise<LexiconEntryInfo[]> {
+    return (await api().getCorrectionLexicon()).entries;
+  }
+
+  function without(rules: readonly LexiconEntryInfo[], others: readonly LexiconEntryInfo[]): LexiconEntryInfo[] {
+    return rules.filter((rule) => !others.some((other) => other.source === rule.source && other.target === rule.target));
+  }
+
+  /** 詞庫也要復原：拿掉剛記住的寫法，放回被它蓋掉的規則。 */
   async function forget(record: UndoRecord): Promise<void> {
-    if (!record.remembered || !record.newText) return;
+    const change = await record.rules;
+    if (!change || change.added.length === 0) return;
     const lexicon = await api().getCorrectionLexicon();
-    const entries = lexicon.entries.filter((entry) =>
-      !(entry.source === record.quote && entry.target === record.newText));
-    if (entries.length !== lexicon.entries.length) {
-      await api().saveCorrectionLexicon({ entries, revision: lexicon.revision });
-    }
+    const kept = without(lexicon.entries, change.added);
+    const lost = change.lost.filter((rule) => !kept.some((other) => other.source === rule.source));
+    await api().saveCorrectionLexicon({ entries: [...kept, ...lost], revision: lexicon.revision });
   }
 
   /** 復原上一個決定：文字改回原樣，項目回到待確認。 */
@@ -202,16 +215,20 @@ export const useProofreadingStore = defineStore("proofreading", () => {
         });
         if (isCurrent(token, forVideoId)) take(result, forVideoId);
       };
-      // 人名改寫會改掉項目本身的寫法，先用同一條路改回來，再逐段還原。
+      // 這次改到、之後沒有再動過的句子改回原本的文字，其他句子維持現在的樣子。
+      const wanted = new Map(captions.segments.map((segment) => {
+        const change = record.texts.get(segment.id);
+        return [segment.id, change?.after === segment.sourceText ? change.before : segment.sourceText];
+      }));
+      // 人名改寫會改掉項目本身的寫法，先用同一條路改回來。原本就是新寫法的句子
+      // 也會跟著被改，所以每一句都要對過。
       if (record.kind === "name" && record.action === "edit") await send({ action: "edit", text: record.quote });
-      const changed = captions.segments.filter((segment) => {
-        const before = record.texts.get(segment.id);
-        return before !== undefined && before !== segment.sourceText;
+      const changed = captions.segments.flatMap(({ id, sourceText }) => {
+        const text = wanted.get(id) ?? sourceText;
+        return text === sourceText ? [] : [{ type: "set_text" as const, id, sourceText: text }];
       });
       for (let start = 0; start < changed.length; start += 200) {
-        await captions.putSubtitles(changed.slice(start, start + 200).map((segment) => ({
-          type: "set_text" as const, id: segment.id, sourceText: record.texts.get(segment.id) ?? segment.sourceText,
-        })));
+        await captions.putSubtitles(changed.slice(start, start + 200));
       }
       if (record.kind !== "change") await send({ action: "reopen" });
       else if (isCurrent(token, forVideoId)) await load();
@@ -230,6 +247,7 @@ export const useProofreadingStore = defineStore("proofreading", () => {
     items,
     open,
     waiting,
+    minor,
     changes,
     marks,
     loading,

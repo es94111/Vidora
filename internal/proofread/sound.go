@@ -4,6 +4,7 @@ import (
 	_ "embed"
 	"slices"
 	"strings"
+	"unicode"
 )
 
 // pinyin.txt lists toneless readings, one syllable per line followed by the
@@ -58,13 +59,14 @@ func pronounce(text string) []spoken {
 	return units
 }
 
+var letterPairs = strings.NewReplacer("ph", "f", "ck", "k", "qu", "kw", "x", "ks", "wh", "w", "gh", "g")
+
 // letterKey keeps the consonant frame of a word written in Latin letters:
 // recognisers mishear vowels far more often than consonants.
 func letterKey(word string) string {
-	word = strings.NewReplacer("ph", "f", "ck", "k", "qu", "kw", "x", "ks", "wh", "w", "gh", "g").Replace(word)
 	var out strings.Builder
 	last := rune(0)
-	for _, r := range word {
+	for _, r := range letterPairs.Replace(word) {
 		switch r {
 		case 'c', 'q':
 			r = 'k'
@@ -75,7 +77,7 @@ func letterKey(word string) string {
 		case 'v':
 			r = 'f'
 		}
-		if r != last {
+		if r != last || unicode.IsDigit(r) { // 100 is not 10
 			out.WriteRune(r)
 		}
 		last = r

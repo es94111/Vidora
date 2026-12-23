@@ -350,7 +350,7 @@ describe("cue 編輯驗證（E01）", () => {
     const { store } = await mountBatch();
     const ids = store.translationCues.map((cue) => cue.id);
     expect(ids).toEqual(fixtures.translationCues.map((cue) => cue.id));
-    store.setTranslationCues([...store.translationCues], 8);
+    store.setTranslationCues({ translationCues: [...store.translationCues], revision: 8 });
     expect(store.translationCues.map((cue) => cue.id)).toEqual(ids);
     expect(store.baseRevision).toBe(8);
   });

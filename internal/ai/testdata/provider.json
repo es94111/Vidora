@@ -5848,9 +5848,10 @@
         },
         {
           "outcome": {
-            "error": {
-              "message": "Gemini 轉錄服務沒有回傳文字，請稍後重試。",
-              "type": "RuntimeError"
+            "value": {
+              "language": "",
+              "segments": [],
+              "text": ""
             }
           },
           "response": {
@@ -5859,9 +5860,10 @@
         },
         {
           "outcome": {
-            "error": {
-              "message": "Gemini 轉錄服務沒有回傳文字，請稍後重試。",
-              "type": "RuntimeError"
+            "value": {
+              "language": "",
+              "segments": [],
+              "text": ""
             }
           },
           "response": {
@@ -5870,9 +5872,10 @@
         },
         {
           "outcome": {
-            "error": {
-              "message": "Gemini 轉錄服務沒有回傳文字，請稍後重試。",
-              "type": "RuntimeError"
+            "value": {
+              "language": "",
+              "segments": [],
+              "text": ""
             }
           },
           "response": {
@@ -6466,18 +6469,7 @@
           "outcome": {
             "value": {
               "language": "pt",
-              "segments": [
-                {
-                  "end": 6.667,
-                  "start": 0.0,
-                  "text": "aaaa"
-                },
-                {
-                  "end": 10.0,
-                  "start": 6.667,
-                  "text": "bb"
-                }
-              ],
+              "segments": [],
               "text": "aaaa\nbb"
             }
           },
@@ -6501,18 +6493,7 @@
           "outcome": {
             "value": {
               "language": "",
-              "segments": [
-                {
-                  "end": 6.667,
-                  "start": 0.0,
-                  "text": "aaaa"
-                },
-                {
-                  "end": 10.0,
-                  "start": 6.667,
-                  "text": "bb"
-                }
-              ],
+              "segments": [],
               "text": "aaaa\nbb"
             }
           },
@@ -6560,13 +6541,7 @@
           "outcome": {
             "value": {
               "language": "",
-              "segments": [
-                {
-                  "end": 10.0,
-                  "start": 0.0,
-                  "text": "reversed"
-                }
-              ],
+              "segments": [],
               "text": "reversed"
             }
           },
@@ -6793,9 +6768,10 @@
         },
         {
           "outcome": {
-            "error": {
-              "message": "Meta 轉錄服務沒有回傳文字，請稍後重試。",
-              "type": "RuntimeError"
+            "value": {
+              "language": "",
+              "segments": [],
+              "text": ""
             }
           },
           "response": {

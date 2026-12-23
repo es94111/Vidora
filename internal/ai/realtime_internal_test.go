@@ -486,10 +486,10 @@ func TestMAIRealtimeHandshakeStatus(t *testing.T) {
 func TestMAIRealtimeEmptySession(t *testing.T) {
 	server, _ := startMAIServer(t, maiScript())
 	var observed map[string]any
-	_, err := TranscribeAudioWithObserver(context.Background(), http.DefaultClient, maiProvider(server.URL),
+	reply, err := TranscribeAudioWithObserver(context.Background(), http.DefaultClient, maiProvider(server.URL),
 		maiWAV(t, maiFrames(2, true)), "", func(response map[string]any) { observed = response })
-	if err == nil || !strings.Contains(err.Error(), "沒有回傳文字") {
-		t.Fatalf("err = %v", err)
+	if err != nil || textOf(reply["text"]) != "" {
+		t.Fatalf("a clip of silence must be an empty transcript, got %v, %v", reply, err)
 	}
 	if observed == nil || pyTextOrEmpty(observed["text"]) != "" || len(observed) == 0 {
 		t.Fatalf("observed empty-session response = %#v, want an explicit empty transcript", observed)
@@ -563,5 +563,53 @@ func TestMAIRealtimeUnsupportedLanguage(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "xx") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// maiTone is 16-bit audio in which every tenth of a second has its own peak.
+func maiTone(peaks ...int) []byte {
+	pcm := make([]byte, 0, len(peaks)*MAIChunkBytes)
+	for _, peak := range peaks {
+		for index := 0; index < MAIChunkBytes/2; index++ {
+			sample := int16(peak)
+			if index%2 == 1 {
+				sample = -sample
+			}
+			pcm = binary.LittleEndian.AppendUint16(pcm, uint16(sample))
+		}
+	}
+	return pcm
+}
+
+// The room noise has negative samples too, and a quiet recording has pauses and
+// speech like a loud one.
+func TestMAIPausesFollowTheRecording(t *testing.T) {
+	for name, tc := range map[string]struct{ room, voice int }{
+		"loud":            {room: 60, voice: 9000},
+		"quiet":           {room: 12, voice: 300},
+		"noisy":           {room: 500, voice: 9000},
+		"digital silence": {room: 0, voice: 120},
+	} {
+		peaks := []int{}
+		for second := range 12 {
+			for range 10 {
+				if second%3 == 2 {
+					peaks = append(peaks, tc.room)
+				} else {
+					peaks = append(peaks, tc.voice)
+				}
+			}
+		}
+		pcm := maiTone(peaks...)
+		silence := maiSilencePeak(pcm)
+		if maiPeak(maiTone(tc.room)) > silence {
+			t.Errorf("%s: a pause at %d counts as a voice above %d", name, tc.room, silence)
+		}
+		if maiPeak(maiTone(tc.voice)) <= silence {
+			t.Errorf("%s: a voice at %d counts as a pause below %d", name, tc.voice, silence)
+		}
+	}
+	if silence := maiSilencePeak(maiTone(9000, 9000, 9000)); silence != MAISilencePeak {
+		t.Errorf("without a pause the limit is %d", silence)
 	}
 }

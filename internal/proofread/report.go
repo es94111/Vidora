@@ -2,9 +2,12 @@ package proofread
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Kinds of report items.
@@ -17,6 +20,7 @@ const (
 // Where an item stands in the transcript as it is now.
 const (
 	StatusOpen     = "open"     // waits for a person
+	StatusMinor    = "minor"    // may be looked at
 	StatusApplied  = "applied"  // the repair is in the transcript
 	StatusReverted = "reverted" // a person put the original words back
 	StatusKept     = "kept"     // a person confirmed the words
@@ -59,6 +63,13 @@ type Item struct {
 	Heard      string `json:"heard,omitempty"`      // what the second hearing made of it
 	Reason     string `json:"reason,omitempty"`
 	Kept       bool   `json:"kept,omitempty"`
+	// Spellings are other ways the same name is written. One answer replaces them.
+	Spellings []string `json:"spellings,omitempty"`
+	// Minor marks a doubt nothing else supports. It waits for nobody.
+	Minor bool `json:"minor,omitempty"`
+	// Apart marks a choice between two words that both belong in the video: the
+	// answer holds for this place only.
+	Apart bool `json:"apart,omitempty"`
 }
 
 // Edit is one repair inside a changed cue.
@@ -98,11 +109,16 @@ func NewReport(cues []Cue, options Options, independent bool, names []string, re
 		}
 	}
 	for _, name := range result.Names {
-		add(Item{Kind: KindName, Cue: name.Cues[0], Quote: name.Text, Reason: "只聽得到讀音，請確認用字"})
+		reason := "只聽得到讀音，請確認用字"
+		if len(name.Spellings) > 0 {
+			reason = fmt.Sprintf("同一個名字也寫成「%s」，讀音分不出來。確認「%s」寫對了，其他寫法會一起改；都不對就自己改。",
+				strings.Join(name.Spellings, "」「"), name.Text)
+		}
+		add(Item{Kind: KindName, Cue: name.Cues[0], Quote: name.Text, Spellings: name.Spellings, Reason: reason})
 	}
-	for _, doubt := range result.Doubts {
-		add(Item{Kind: KindDoubt, Cue: doubt.Cue, Quote: doubt.Quote, Before: left[doubt.Cue],
-			Suggestion: carry(doubt.Before, doubt.Suggestion, left[doubt.Cue]), Heard: doubt.Heard, Reason: doubt.Reason})
+	for i, doubt := range slices.Concat(result.Doubts, result.Minor) {
+		add(Item{Kind: KindDoubt, Cue: doubt.Cue, Quote: doubt.Quote, Before: left[doubt.Cue], Minor: i >= len(result.Doubts),
+			Suggestion: carry(doubt.Before, doubt.Suggestion, left[doubt.Cue]), Heard: doubt.Heard, Reason: doubt.Reason, Apart: doubt.Apart})
 	}
 	return report
 }
@@ -117,10 +133,10 @@ func carry(before, after, text string) string {
 		return after
 	}
 	for _, h := range compare(before, after).hunks {
-		if h.from == "" || strings.Count(text, h.from) != 1 {
+		if h.from == "" || standing(text, h.from) != 1 {
 			return ""
 		}
-		text = strings.Replace(text, h.from, h.to, 1)
+		text = respell(text, h.from, h.to)
 	}
 	return text
 }
@@ -170,17 +186,36 @@ func (r *Report) Status(item Item, texts map[int64]string) string {
 		return StatusApplied
 	case questioned && item.Kept:
 		return StatusKept
+	case questioned && item.Minor:
+		return StatusMinor
 	case questioned:
 		return StatusOpen
 	}
 	return StatusEdited
 }
 
+// Rivals lists the other spellings of a name that the transcript still has, to
+// the letter: REM and RE-M are two.
+func (item Item) Rivals(texts map[int64]string) []string {
+	return slices.DeleteFunc(slices.Clone(item.Spellings), func(name string) bool {
+		for _, text := range texts {
+			if standing(text, name) > 0 {
+				return false
+			}
+		}
+		return true
+	})
+}
+
+// forms are all the ways a name is written.
+func (item Item) forms() []string { return append([]string{item.Quote}, item.Spellings...) }
+
 // Places lists the cues an item is about, in transcript order of their ids.
 func (item Item) Places(texts map[int64]string) []int64 {
 	places := []int64{}
 	for id, text := range texts {
-		if id == item.Cue && item.Kind != KindName || item.Kind == KindName && strings.Contains(text, item.Quote) {
+		here := func(name string) bool { return standing(text, name) > 0 }
+		if id == item.Cue && item.Kind != KindName || item.Kind == KindName && slices.ContainsFunc(item.forms(), here) {
 			places = append(places, id)
 		}
 	}
@@ -233,7 +268,7 @@ func Repairs(before, after string) []Pair {
 	pairs := []Pair{}
 	for _, h := range compare(before, after).hunks {
 		pair := Pair{From: h.from, To: h.to}
-		if repeatable(h.from) && h.to != "" && !slices.Contains(pairs, pair) {
+		if sameElsewhere(h.from) && h.to != "" && !slices.Contains(pairs, pair) {
 			pairs = append(pairs, pair)
 		}
 	}
@@ -269,16 +304,31 @@ var (
 func (r *Report) Rewrite(item Item, d Decision, texts map[int64]string) (map[int64]string, []Pair, error) {
 	changed := map[int64]string{}
 	text, next := texts[item.Cue], strings.Join(strings.Fields(d.Text), " ")
+	if d.Action == ActionKeep && len(item.Spellings) > 0 {
+		d.Action, next = ActionEdit, item.Quote
+	}
 	switch {
 	case (d.Action == ActionKeep || d.Action == ActionReopen) && item.Kind != KindChange:
 		return changed, nil, nil
 	case d.Action == ActionEdit && next == "":
 		return nil, nil, ErrNoText
 	case d.Action == ActionEdit && item.Kind == KindName:
-		for _, id := range item.Places(texts) {
-			changed[id] = respell(texts[id], item.Quote, next)
+		pairs := []Pair{}
+		for _, name := range item.forms() {
+			if name != next {
+				pairs = append(pairs, Pair{name, next})
+			}
 		}
-		return changed, []Pair{{item.Quote, next}}, nil
+		for _, id := range item.Places(texts) {
+			text := texts[id]
+			for _, pair := range pairs {
+				text = respell(text, pair.From, pair.To)
+			}
+			if text != texts[id] {
+				changed[id] = text
+			}
+		}
+		return changed, pairs, nil
 	case d.Action == ActionEdit:
 	case d.Action == ActionAccept && item.Kind == KindDoubt:
 		next = item.Suggested(text)
@@ -305,9 +355,13 @@ func (r *Report) Rewrite(item Item, d Decision, texts map[int64]string) (map[int
 }
 
 // Elsewhere repeats word corrections in the other cues that contain the same
-// words and returns those cues as they would read.
+// words and returns those cues as they would read. Words that both belong in the
+// video are never replaced all at once.
 func (r *Report) Elsewhere(item Item, pairs []Pair, texts map[int64]string) map[int64]string {
 	changed := map[int64]string{}
+	if item.Apart {
+		return changed
+	}
 	for id, text := range texts {
 		next := text
 		for _, pair := range pairs {
@@ -320,14 +374,56 @@ func (r *Report) Elsewhere(item Item, pairs []Pair, texts map[int64]string) map[
 	return changed
 }
 
-// respell replaces a word and leaves the places that already read right alone,
-// when the right spelling contains the wrong one.
+// respell replaces words and leaves the places that already read right alone, when
+// the right spelling contains the wrong one.
 func respell(text, from, to string) string {
-	parts := strings.Split(text, to)
-	for i, part := range parts {
-		parts[i] = strings.ReplaceAll(part, from, to)
+	var out strings.Builder
+	for i := 0; i < len(text); {
+		_, size := utf8.DecodeRuneInString(text[i:])
+		next := text[i : i+size]
+		at := func(words string) bool {
+			return words != "" && strings.HasPrefix(text[i:], words) && standsAlone(text, i, i+len(words))
+		}
+		if right := at(to); at(from) && !(right && len(to) > len(from)) {
+			next, size = to, len(from)
+		} else if right {
+			next, size = to, len(to)
+		}
+		out.WriteString(next)
+		i += size
 	}
-	return strings.Join(parts, to)
+	return out.String()
+}
+
+// standing counts the places where words stand on their own: there is no Mark in
+// Marketing.
+func standing(text, words string) int {
+	count := 0
+	for start := 0; words != ""; start += len(words) {
+		at := strings.Index(text[start:], words)
+		if at < 0 {
+			break
+		}
+		if start += at; standsAlone(text, start, start+len(words)) {
+			count++
+		}
+	}
+	return count
+}
+
+// standsAlone reports that no letter goes on where the words begin or end. Chinese
+// has no spaces, so there any place will do.
+func standsAlone(text string, start, end int) bool {
+	before, _ := utf8.DecodeLastRuneInString(text[:start])
+	first, _ := utf8.DecodeRuneInString(text[start:end])
+	last, _ := utf8.DecodeLastRuneInString(text[start:end])
+	after, _ := utf8.DecodeRuneInString(text[end:])
+	return !(spelledOut(before) && spelledOut(first)) && !(spelledOut(last) && spelledOut(after))
+}
+
+// spelledOut reports a character of a script that puts spaces between words.
+func spelledOut(r rune) bool {
+	return unicode.In(r, unicode.Latin, unicode.Greek, unicode.Cyrillic) || unicode.IsDigit(r)
 }
 
 // Record keeps the part of a decision that the transcript itself does not show:
@@ -340,6 +436,9 @@ func (r *Report) Record(id string, d Decision) {
 	if item.Kind == KindName {
 		r.Names = slices.DeleteFunc(r.Names, func(name string) bool { return name == item.Quote })
 		if next := strings.Join(strings.Fields(d.Text), " "); d.Action == ActionEdit && next != "" {
+			if len(item.Spellings) > 0 { // for the question to come back with, should the answer be taken back
+				item.Spellings = slices.DeleteFunc(item.forms(), func(name string) bool { return name == next })
+			}
 			item.Quote = next
 		}
 		if d.Action != ActionReopen {

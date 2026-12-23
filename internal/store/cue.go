@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"slices"
 	"strings"
 
 	"github.com/es94111/vidora/internal/captions"
@@ -109,7 +110,8 @@ func refreshSegmentTranslationText(tx *sql.Tx, videoID string, sourceIDs []int64
 // UpdateSegment saves one edited transcript segment.
 //
 // A new source text drops the old translation unless the client sent a
-// different one, so an edit never leaves a translation of the wrong words.
+// different one, so an edit never leaves a translation of the wrong words. New
+// times leave the words alone, so the translation stays and moves with them.
 func (s *Store) UpdateSegment(ctx context.Context, videoID string, segmentID int64, values map[string]any, owner *string) (map[string]any, error) {
 	if _, present := values["start_ms"]; !present {
 		if _, present := values["end_ms"]; !present {
@@ -130,11 +132,11 @@ func (s *Store) UpdateSegment(ctx context.Context, videoID string, segmentID int
 			return nil
 		}
 		var currentStart, currentEnd int64
-		var currentSource, currentTranslated string
+		var currentSource, currentTranslated, timings string
 		err = tx.QueryRow(
-			"SELECT start_ms, end_ms, source_text, translated_text FROM transcript_segments "+
+			"SELECT start_ms, end_ms, source_text, translated_text, word_timings_json FROM transcript_segments "+
 				"WHERE id = ? AND video_id = ?", segmentID, videoID).Scan(
-			&currentStart, &currentEnd, &currentSource, &currentTranslated)
+			&currentStart, &currentEnd, &currentSource, &currentTranslated, &timings)
 		if err == sql.ErrNoRows {
 			return nil
 		}
@@ -185,7 +187,14 @@ func (s *Store) UpdateSegment(ctx context.Context, videoID string, segmentID int
 		if err := bumpSubtitleRevision(tx, videoID); err != nil {
 			return err
 		}
-		if sourceChanged || timeChanged || translationChanged {
+		var moving []movingCue
+		if timeChanged && !sourceChanged && !translationChanged {
+			if moving, err = cuesMovingWith(tx, videoID, segmentID); err != nil {
+				return err
+			}
+		}
+		replaced := (sourceChanged || timeChanged || translationChanged) && len(moving) == 0
+		if replaced {
 			grouped, err := dropCuesCovering(tx, videoID, segmentID)
 			if err != nil {
 				return err
@@ -202,16 +211,26 @@ func (s *Store) UpdateSegment(ctx context.Context, videoID string, segmentID int
 		if translated != nil {
 			translatedArg = *translated
 		}
+		switch {
+		case timeChanged:
+			timings = "[]" // edges set by hand are meant exactly
+		case sourceChanged:
+			timings = correctedTimings(map[string]any{"source_text": currentSource, "word_timings_json": timings,
+				"start_ms": currentStart, "end_ms": currentEnd}, *source)
+		}
 		if _, err := tx.Exec(
 			"UPDATE transcript_segments SET start_ms = ?, end_ms = ?, "+
 				"source_text = COALESCE(?, source_text), translated_text = COALESCE(?, translated_text), "+
-				"word_timings_json = CASE WHEN ? <> 0 OR ? <> 0 THEN '[]' ELSE word_timings_json END "+
-				"WHERE id = ? AND video_id = ?",
-			start, end, sourceArg, translatedArg, boolInt(sourceChanged), boolInt(timeChanged),
-			segmentID, videoID); err != nil {
+				"word_timings_json = ? WHERE id = ? AND video_id = ?",
+			start, end, sourceArg, translatedArg, timings, segmentID, videoID); err != nil {
 			return err
 		}
-		if sourceChanged || timeChanged || translationChanged {
+		for _, cue := range moving {
+			if err := cue.follow(tx, videoID); err != nil {
+				return err
+			}
+		}
+		if replaced {
 			newText := currentTranslated
 			if translated != nil {
 				newText = *translated
@@ -239,8 +258,56 @@ func (s *Store) UpdateSegment(ctx context.Context, videoID string, segmentID int
 	return saved, nil
 }
 
-// dropCuesCovering removes the cues that translated a segment whose text or
-// timing just changed.
+// movingCue is a cue with the edges of its source rows before one of them moved.
+type movingCue struct {
+	id, start, end, lower, upper int64
+	sources                      []int64
+}
+
+// cuesMovingWith lists the cues that translate a row, alone or with others.
+func cuesMovingWith(tx *sql.Tx, videoID string, segmentID int64) ([]movingCue, error) {
+	cues, err := translationCuesTx(tx, videoID)
+	if err != nil {
+		return nil, err
+	}
+	var moving []movingCue
+	for _, cue := range cues {
+		ids := cueIDsOf(cue)
+		if !slices.Contains(ids, segmentID) {
+			continue
+		}
+		lower, upper, found, err := sourceBounds(tx, videoID, ids)
+		if err != nil {
+			return nil, err
+		}
+		if found {
+			moving = append(moving, movingCue{toInt(cue["id"]), toInt(cue["start_ms"]), toInt(cue["end_ms"]), lower, upper, ids})
+		}
+	}
+	return moving, nil
+}
+
+// follow moves the edges a cue shared with its rows to where these are now. Times
+// of its own only change as far as the rows no longer reach them.
+func (c movingCue) follow(tx *sql.Tx, videoID string) error {
+	lower, upper, _, err := sourceBounds(tx, videoID, c.sources)
+	if err != nil {
+		return err
+	}
+	start, end := max(c.start, lower), min(c.end, upper)
+	if c.start == c.lower {
+		start = lower
+	}
+	if c.end == c.upper {
+		end = upper
+	}
+	start = min(start, upper-1)
+	_, err = tx.Exec("UPDATE translation_cues SET start_ms = ?, end_ms = ? WHERE id = ?", start, max(end, start+1), c.id)
+	return err
+}
+
+// dropCuesCovering removes the cues that translated a segment whose text just
+// changed.
 func dropCuesCovering(tx *sql.Tx, videoID string, segmentID int64) (bool, error) {
 	cues, err := translationCuesTx(tx, videoID)
 	if err != nil {

@@ -14,14 +14,16 @@ import {
   changeNote,
   decisionNotice,
   percentLabel,
+  questionFor,
   reportEnding,
+  reportMinor,
   reportHeadline,
   reportListening,
   reportNames,
   reportTidying,
   roundRows,
 } from "@/features/study/proofreadingText";
-import { item, lesson, nameItem, report } from "./fixtures";
+import { item, lesson, nameItem, report, spelledItem } from "./fixtures";
 
 function sourceOf(texts: readonly string[], cues: ReadonlyArray<{ text: string; ids: string[] }> = []): TranscriptSource {
   return {
@@ -72,11 +74,38 @@ describe("transcript rows", () => {
     ]);
     expect(proofreadPieces("今天改談別的", change)).toEqual([{ text: "今天改談別的", mark: "", was: "" }]);
   });
+
+  it("marks the word in doubt, not the same letters inside another word", () => {
+    const marked = (text: string, quote: string) => {
+      const pieces = proofreadPieces(text, item({ kind: "doubt", quote }));
+      expect(pieces.map((piece) => piece.text).join("")).toBe(text);
+      return pieces.flatMap((piece, at) => piece.mark === "doubt" ? [`${at}:${piece.text}`] : []);
+    };
+    expect(marked("The information came form there.", "form")).toEqual(["1:form"]);
+    expect(proofreadPieces("The information came form there.", item({ kind: "doubt", quote: "form" }))[0]?.text).toBe("The information came ");
+    expect(marked("The information came.", "form")).toEqual(["1:form"]);
+    expect(marked("這是歸律", "歸律")).toEqual(["1:歸律"]);
+    expect(marked("缺了一個字", "")).toEqual([]);
+  });
+
+  it("asks about the whole sentence when no word is singled out", () => {
+    expect(questionFor(item({ quote: "", suggestion: "" }))).toBe("這句話聽起來對嗎？");
+    expect(questionFor(item({ quote: "正則化", suggestion: "" }))).toBe("「正則化」聽起來對嗎？");
+  });
+
+  it("marks a name as it is written, not the ordinary word", () => {
+    const marked = (text: string) => proofreadPieces(text, spelledItem).filter((piece) => piece.mark).map((piece) => piece.text);
+    expect(marked("Realm's authors open a new realm, pre-REM or RE-M")).toEqual(["Realm", "REM", "RE-M"]);
+    expect(marked("Realmé remains")).toEqual([]);
+    expect(marked("請REM說明")).toEqual(["REM"]);
+  });
 });
 
 describe("proofreading wording", () => {
   it("says why it stopped and never rounds an unfinished result up to 100%", () => {
-    expect(reportEnding(report())).toBe("第 2 輪找不到可再改的地方，提早停止（上限 7 輪）。");
+    expect(reportEnding(report())).toBe("第 2 輪之後沒有新的線索，提早停止（上限 7 輪）。");
+    expect(reportMinor(0)).toBe("");
+    expect(reportMinor(4)).toContain("另有 4 處小疑問");
     expect(reportEnding(report({ stopped: "limit" }))).toContain("最後一輪仍有修正");
     expect(percentLabel(99.9)).toBe("99%");
     expect(roundRows(report()).map((row) => row.sound)).toEqual([60.9, 95, 99.9]);

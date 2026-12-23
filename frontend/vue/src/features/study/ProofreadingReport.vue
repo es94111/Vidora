@@ -21,6 +21,7 @@ import {
   reportEnding,
   reportHeadline,
   reportListening,
+  reportMinor,
   reportNames,
   reportTidying,
   roundRows,
@@ -28,7 +29,7 @@ import {
 import { clockLabel } from "../../core/format";
 
 const props = defineProps<{ focusId: string }>();
-const emit = defineEmits<{ close: []; review: []; correct: [] }>();
+const emit = defineEmits<{ close: []; review: [minor: boolean]; correct: [] }>();
 
 const CLIP_MARGIN_MS = 400;
 
@@ -51,6 +52,7 @@ const extras = computed(() => report.value
   ? [reportListening(report.value), reportTidying(report.value)].filter(Boolean).join("；")
   : "");
 const names = computed(() => reportNames(proofreading.waiting));
+const minor = computed(() => reportMinor(proofreading.minor.length));
 /** 只有管理員能加第二個轉錄模型，也只在這次真的重聽過時才提。 */
 const suggestSecondModel = computed(() => session.info?.adminRole === true
   && report.value !== null && report.value.clips > 0 && !report.value.independent);
@@ -106,8 +108,12 @@ onMounted(async () => {
         <p v-if="ending">{{ ending }}</p>
         <p v-if="extras">{{ extras }}。</p>
         <p v-if="names">{{ names }}</p>
+        <p v-if="minor">{{ minor }}</p>
         <p v-if="suggestSecondModel" class="study-note">這次重聽用的是同一個辨識模型。在<a href="/admin#services">管理後台</a>替轉錄服務加上不同模型的備援，兩個模型互相核對，能找出更多聽錯的字。</p>
-        <button v-if="proofreading.open" class="small-primary" type="button" data-testid="report-review" @click="emit('review')">開始確認</button>
+        <div v-if="proofreading.open || minor" class="rv-actions">
+          <button v-if="proofreading.open" class="small-primary" type="button" data-testid="report-review" @click="emit('review', false)">開始確認</button>
+          <button v-if="minor" class="outline-button" type="button" data-testid="report-minor" @click="emit('review', true)">看小疑問</button>
+        </div>
       </div>
 
       <table v-if="rounds.length > 1" class="rp-rounds">

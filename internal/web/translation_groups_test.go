@@ -83,12 +83,20 @@ func TestSubtitleTranslationGroupsRespectSourceAndMissingBoundaries(t *testing.T
 		if before := units[0].input[ai.TranslationContextKey].(map[string]string)["before"]; before != "I have" {
 			t.Fatalf("before = %q", before)
 		}
-		other := subtitleTranslationUnits(rows, "fr", nil)
+		// Without spaces between its words a joined text cannot be cut again.
+		rows = []map[string]any{englishSource(1, 0, 500, "結局のところ誰も"), englishSource(2, 500, 1200, "その仕組みを"), englishSource(3, 1200, 1800, "説明できなかった。")}
+		other := subtitleTranslationUnits(rows, "ja", nil)
 		if len(other) != len(rows) || other[0].input[ai.TranslationContextKey] == nil || rows[0][ai.TranslationContextKey] != nil {
-			t.Fatal("non-English review must keep source boundaries and leave the editor untouched")
+			t.Fatal("a Japanese review must keep source boundaries and leave the editor untouched")
 		}
-		rows[0]["word_timings"] = []any{map[string]any{"text": "I"}}
-		if timed := subtitleTranslationUnits(rows, "fr", nil); timed[0].input[ai.TranslationContextKey] != nil {
+		for language, lines := range map[string][]string{"fr": {"Nous avons décidé", "de tout", "recommencer."}, "ru": {"Мы решили", "начать всё", "сначала."}, "": {"I met", "王小明 yesterday", "at noon."}, "en": {"The answer", "is", "42."}} {
+			sentence := []map[string]any{englishSource(1, 0, 500, lines[0]), englishSource(2, 500, 1200, lines[1]), englishSource(3, 1200, 1800, lines[2])}
+			if units := subtitleTranslationUnits(sentence, language, nil); len(units) != 1 || units[0].input["source_text"] != strings.Join(lines, " ") {
+				t.Errorf("%q: %+v", language, units)
+			}
+		}
+		rows[0]["word_timings"] = []any{map[string]any{"text": "結局"}}
+		if timed := subtitleTranslationUnits(rows, "ja", nil); timed[0].input[ai.TranslationContextKey] != nil {
 			t.Fatal("timed fragments must retain their word mapping")
 		}
 	})
@@ -235,6 +243,46 @@ func TestOriginalCaptionTrackDoesNotSplitAtTranslationBoundaries(t *testing.T) {
 	}
 }
 
+// A job that an older version left behind stopped at a row that may now lie
+// inside a sentence. That sentence is translated as a whole, and nothing before
+// it is paid for again.
+func TestInterruptedJobWithOlderUnits(t *testing.T) {
+	stub, chat := newTranslationStub(t)
+	fixture := newTranslateJobFixture(t, []map[string]any{
+		{"start_ms": 0, "end_ms": 1000, "source_text": "First one.", "translated_text": "第一句"},
+		{"start_ms": 1000, "end_ms": 2000, "source_text": "How could you", "translated_text": "你怎麼能"},
+		englishSource(3, 4000, 5000, "stop it?"),
+	})
+	fixture.useChat(chat)
+	finished, logs := fixture.run("translate", nil, func(ctx context.Context, job *jobs.Context) error {
+		segments, err := fixture.server.store.ListSegments(ctx, fixture.videoID, &fixture.owner)
+		if err != nil {
+			return err
+		}
+		revision, err := fixture.server.store.SubtitleRevision(ctx, fixture.videoID, &fixture.owner)
+		if err != nil {
+			return err
+		}
+		if _, err := job.SaveCheckpoint(ctx, map[string]any{
+			"translated_through_id": segments[1]["id"], "subtitle_revision": revision,
+			"segments_digest": segmentsDigest(segments), "translation_language": "",
+		}); err != nil {
+			return err
+		}
+		return fixture.server.runVideoJob(ctx, job)
+	})
+	if textValue(finished["status"]) != "completed" || !containsMessage(logs, "雙語排版") {
+		t.Fatalf("job: %v (%v)", finished["error"], logs)
+	}
+	if got := stub.sources(); !reflect.DeepEqual(got, []string{"How could you stop it?"}) {
+		t.Fatalf("the sentence was not translated as a whole and alone: %v", got)
+	}
+	cues, err := fixture.server.store.ListTranslationCues(context.Background(), fixture.videoID, &fixture.owner)
+	if err != nil || len(cues) != 2 || cues[1]["text"] != "譯文：How could you stop it?" {
+		t.Fatalf("cues = %v, %v", cues, err)
+	}
+}
+
 func TestGroupedTranslationResumesAfterSourceCursor(t *testing.T) {
 	stub, chat := newTranslationStub(t)
 	fixture := newTranslateJobFixture(t, []map[string]any{
@@ -272,12 +320,6 @@ func TestGroupedTranslationResumesAfterSourceCursor(t *testing.T) {
 }
 
 func TestChineseWholePhraseTranslation(t *testing.T) {
-	english := []map[string]any{englishSource(1, 0, 2000, "It ended. Then we"), englishSource(2, 2000, 3000, "went home.")}
-	for _, lang := range []string{"en", ""} {
-		if len(subtitleTranslationUnits(english, lang, nil)) != 2 {
-			t.Fatalf("changed %q English alignment", lang)
-		}
-	}
 	for _, text := range []string{"如果下雨，", "先做完。接下來我們"} {
 		parts := []map[string]any{englishSource(1, 0, 900, text), englishSource(2, 900, 1700, "就改期。")}
 		if len(subtitleTranslationUnits(parts, "zh", nil)) != 1 {
@@ -309,19 +351,56 @@ func TestChineseWholePhraseTranslation(t *testing.T) {
 	}
 }
 
-func TestLongEnglishClauseKeepsQuantity(t *testing.T) {
-	rows := []map[string]any{
-		englishSource(1, 0, 3000, "We saw a change,"),
-		englishSource(2, 3000, 5900, "but the project still took five"),
-		englishSource(3, 5900, 8200, "years to complete."),
+func unitTexts(units []translationUnit) []string {
+	texts := make([]string, len(units))
+	for i, unit := range units {
+		texts[i] = textValue(unit.input["source_text"])
 	}
-	units := subtitleTranslationUnits(rows, "en", nil)
-	if len(units) != 2 || len(units[0].sources) != 1 || units[1].input["source_text"] != "but the project still took five years to complete." {
-		t.Fatalf("quantity split across translation units: %+v", units)
+	return texts
+}
+
+// Half of a sentence invites the model to finish it from the next row. A pause
+// for thought, a sentence that starts inside a row and seven seconds of speech
+// used to end a unit.
+func TestTranslationUnitIsTheSpokenSentence(t *testing.T) {
+	for name, tc := range map[string]struct {
+		rows []map[string]any
+		want []string
+	}{
+		"a rest inside the sentence": {[]map[string]any{
+			englishSource(1, 0, 2000, "How could you destroy"),
+			englishSource(2, 4500, 6000, "the thing you made?"),
+			englishSource(3, 6100, 7000, "I went home."),
+		}, []string{"How could you destroy the thing you made?", "I went home."}},
+		"the sentence starts inside a row": {[]map[string]any{
+			englishSource(1, 0, 2000, "It ended. Then we"), englishSource(2, 2000, 3000, "went home."),
+		}, []string{"It ended. Then we went home."}},
+		"longer than seven seconds": {[]map[string]any{
+			englishSource(1, 0, 3000, "We saw a change,"),
+			englishSource(2, 3000, 5900, "but the project still took five"),
+			englishSource(3, 5900, 8200, "years to complete."),
+		}, []string{"We saw a change, but the project still took five years to complete."}},
+		"too long to read is cut after a clause": {[]map[string]any{
+			englishSource(1, 0, 6000, "When we finally saw that change,"),
+			englishSource(2, 6000, 12000, "which nobody had expected, the project still took five"),
+			englishSource(3, 12000, 17000, "years to complete"),
+			englishSource(4, 17000, 22000, "in every country."),
+		}, []string{"When we finally saw that change,", "which nobody had expected, the project still took five years to complete in every country."}},
+		"a long pause ends it": {[]map[string]any{
+			englishSource(1, 0, 2000, "And then the"), englishSource(2, 5500, 7000, "Next slide."),
+		}, []string{"And then the", "Next slide."}},
+		"without sentence marks only the pause counts": {[]map[string]any{
+			englishSource(1, 0, 900, "we went home"), englishSource(2, 1500, 2400, "it was late"), englishSource(3, 2500, 3400, "and cold"),
+		}, []string{"we went home", "it was late and cold"}},
+	} {
+		if got := unitTexts(subtitleTranslationUnits(tc.rows, "en", nil)); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: %q, want %q", name, got, tc.want)
+		}
 	}
-	rows[2]["speaker"] = "other"
-	if units = subtitleTranslationUnits(rows, "en", nil); len(units) != 2 || len(units[0].sources) != 2 {
-		t.Fatal("unexpected shift across speaker")
+	rows := []map[string]any{englishSource(1, 0, 2000, "How could you"), englishSource(2, 2100, 3000, "stop it?")}
+	rows[1]["speaker"] = "other"
+	if units := subtitleTranslationUnits(rows, "en", nil); len(units) != 2 {
+		t.Fatal("two speakers in one unit")
 	}
 }
 
@@ -353,7 +432,8 @@ func TestShortSourceUsesPlaybackGapWithoutEditing(t *testing.T) {
 	}
 	for _, key := range []string{"segments", "translation_cues"} {
 		track := timeline[key].([]map[string]any)
-		if numberOf(track[0]["end_ms"]) != 1200 {
+		// 1200 ms would leave a gap of 300 ms, too short to look like a pause.
+		if numberOf(track[0]["end_ms"]) != 1500 {
 			t.Fatal(key, track)
 		}
 	}

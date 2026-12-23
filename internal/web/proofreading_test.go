@@ -149,6 +149,42 @@ func TestProofreadingReportAPI(t *testing.T) {
 	}
 }
 
+// Two words that both belong in a video are chosen between place by place, and
+// the report's order of questions reaches the reader.
+func TestProofreadingQuestionsKeepTheirOrderAndPlace(t *testing.T) {
+	texts := []string{"Ask the genie first.", "The genie is out.", "It took 15 days."}
+	f := proofreadingFixtureOf(t, texts...)
+	cues := []proofread.Cue{}
+	for i, id := range f.ids {
+		cues = append(cues, proofread.Cue{ID: id, Text: texts[i]})
+	}
+	report := proofread.NewReport(cues, proofread.Options{Rounds: 7}, false, nil, &proofread.Result{Doubts: []proofread.Doubt{
+		{Cue: f.ids[2], Quote: "15", Before: texts[2], Suggestion: "It took 50 days."},
+		{Cue: f.ids[0], Quote: "genie", Before: texts[0], Suggestion: "Ask the GenAI first.", Apart: true},
+	}, Minor: []proofread.Doubt{{Cue: f.ids[1], Quote: "out", Before: texts[1], Suggestion: "The genie is in."}}})
+	if err := f.server.store.SaveProofreading(t.Context(), f.videoID, 2, report); err != nil {
+		t.Fatal(err)
+	}
+	view, _ := f.call(http.MethodGet, "", nil, http.StatusOK)
+	if len(view.Items) != 3 || view.Items[0].Quote != "15" || view.Items[1].Quote != "genie" || view.Items[1].Elsewhere != 0 {
+		t.Fatalf("items = %+v", view.Items)
+	}
+	// A minor doubt waits for nobody, but whoever wants to look finds it.
+	minor := view.Items[2]
+	if view.Open != 2 || f.waiting() != 2 || minor.Status != proofread.StatusMinor || minor.Suggestion != "The genie is in." {
+		t.Fatalf("%d open, minor %+v", view.Open, minor)
+	}
+	for _, step := range [][2]string{{"keep", proofread.StatusKept}, {"reopen", proofread.StatusMinor}} {
+		if view, _ = f.call(http.MethodPost, "/"+minor.ID, map[string]any{"action": step[0]}, http.StatusOK); view.Items[2].Status != step[1] || view.Open != 2 {
+			t.Fatalf("after %s: %+v, %d open", step[0], view.Items[2], view.Open)
+		}
+	}
+	view, _ = f.call(http.MethodPost, "/"+view.Items[1].ID, map[string]any{"action": "accept", "everywhere": true}, http.StatusOK)
+	if got := f.sources(); view.Changed != 1 || got[0] != "Ask the GenAI first." || got[1] != texts[1] {
+		t.Fatalf("one answer changed %d cues: %v", view.Changed, got)
+	}
+}
+
 func TestProofreadingReportIsAbsentUntilARunAndAfterANewTranscript(t *testing.T) {
 	empty := proofreadingFixtureOf(t, "one")
 	if view, _ := empty.call(http.MethodGet, "", nil, http.StatusOK); view.Report != nil || view.Open != 0 || len(view.Items) != 0 {
@@ -237,6 +273,29 @@ func TestProofreadingDecisions(t *testing.T) {
 	}
 	if f.sources()[0] != "今天要談過度擬合。" {
 		t.Fatalf("a refused decision changed the transcript: %v", f.sources())
+	}
+}
+
+// Phone and laptop show the same question. The laptop answers Realm, then the phone
+// taps REM, which "keep" says because REM is the first choice on its screen.
+func TestAnswerToAnOutdatedQuestionIsRefused(t *testing.T) {
+	texts := []string{"The REM model answers.", "Realm takes a passage.", "REM again."}
+	f := proofreadingFixtureOf(t, texts...)
+	cues := []proofread.Cue{}
+	for i, id := range f.ids {
+		cues = append(cues, proofread.Cue{ID: id, Text: texts[i]})
+	}
+	report := proofread.NewReport(cues, proofread.Options{Rounds: 7}, true, nil, &proofread.Result{
+		Names: []proofread.Name{{Text: "REM", Spellings: []string{"Realm"}, Cues: f.ids}}})
+	if err := f.server.store.SaveProofreading(t.Context(), f.videoID, 1, report); err != nil {
+		t.Fatal(err)
+	}
+	seen, _ := f.call(http.MethodGet, "", nil, http.StatusOK)
+	path := "/" + seen.item(proofread.KindName).ID
+	f.call(http.MethodPost, path, map[string]any{"action": "edit", "text": "Realm", "base_revision": seen.Revision}, http.StatusOK)
+	f.call(http.MethodPost, path, map[string]any{"action": "keep", "base_revision": seen.Revision}, http.StatusConflict)
+	if names := f.report().Names; !reflect.DeepEqual(names, []string{"Realm"}) || f.sources()[0] != "The Realm model answers." {
+		t.Errorf("names %v, transcript %v", names, f.sources())
 	}
 }
 

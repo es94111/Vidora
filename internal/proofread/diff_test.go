@@ -2,6 +2,7 @@ package proofread
 
 import (
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -37,6 +38,28 @@ func TestCompareSeparatesWordingFromFormatting(t *testing.T) {
 	for _, c := range cases {
 		if got := hunksOf(c.before, c.after); !slices.Equal(got, c.want) && (len(got) > 0 || len(c.want) > 0) {
 			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// Chinese that slips in or out beside a foreign word is a change of its own.
+func TestWordsBesideARepairAreJudgedApart(t *testing.T) {
+	for _, c := range []struct {
+		before, after string
+		hunks         [][2]string
+		repaired      string // with nothing but the foreign word repaired
+	}{
+		{"你看incoder這邊", "你看其實Encoder這邊", [][2]string{{"", "其實"}, {"incoder", "Encoder"}}, "你看Encoder這邊"},
+		{"incoder跟decoder一樣", "其實 Encoder 跟 Decoder 一樣", [][2]string{{"", "其實"}, {"incoder", "Encoder"}}, "Encoder 跟 Decoder 一樣"},
+		{"這是 incoder 的輸出", "這是 Encoder 那邊的輸出", [][2]string{{"incoder", "Encoder"}, {"", "那邊"}}, "這是 Encoder 的輸出"},
+		{"就是呢 incoder 了", "就是 Encoder 了", [][2]string{{"呢", ""}, {"incoder", "Encoder"}}, "就是呢 Encoder 了"},
+		{"用引扣的輸出", "用 Encoder 的輸出", [][2]string{{"引扣", "Encoder"}}, "用 Encoder 的輸出"},
+		{"用Docker部署", "用容器部署", [][2]string{{"Docker", "容器"}}, "用Docker部署"},
+	} {
+		diff, found := compare(c.before, c.after), hunksOf(c.before, c.after)
+		got := diff.apply(func(i int) bool { return strings.Contains(diff.hunks[i].to, "Encoder") })
+		if !slices.Equal(found, c.hunks) || got != c.repaired {
+			t.Errorf("%q → %q: %q, repaired %q", c.before, c.after, found, got)
 		}
 	}
 }
@@ -91,6 +114,24 @@ func TestWordsOnlyOneVersionHasKeepTheirMarks(t *testing.T) {
 		if old, proposal := change.marked(0); old != c.old || proposal != c.proposal {
 			t.Errorf("%s, as a question: %q against %q, want %q against %q", c.name, old, proposal, c.old, c.proposal)
 		}
+	}
+}
+
+func TestGraftKeepsWordsApart(t *testing.T) {
+	for _, c := range [][3]string{
+		{"Use the now.", "Use the model now.", "Use the model now."},
+		{"Use the", "Use the model", "Use the model"},
+		{"Use the big model.", "Use the model.", "Use the model."},
+		{"Big models win.", "Models win.", "models win."},
+		{"She lives in Austin.", "She lives in Austin Texas.", "She lives in Austin Texas."},
+		{"我們部署服務。", "我們用Docker部署服務。", "我們用Docker部署服務。"},
+	} {
+		if got := compare(c[0], c[1]).graft(func(hunk) bool { return true }); got != c[2] {
+			t.Errorf("%q with the words of %q reads %q", c[0], c[1], got)
+		}
+	}
+	if got := compare(" The genie.", "The GenAI.").graft(func(hunk) bool { return false }); got != " The genie." {
+		t.Errorf("nothing was taken, yet it reads %q", got)
 	}
 }
 

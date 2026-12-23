@@ -347,12 +347,18 @@ struct VideoDetail: Decodable, Sendable {
     let lastPlayedMs: Int
     let sourceUrl: String?
     let folderId: String?
+    /// The stored subtitles, which are what can be edited.
     let segments: [Segment]
     let translationCues: [TranslationCue]
+    /// The same subtitles as every player of the server shows them: a few seconds
+    /// at a time, each translation next to its own words.
+    let shownSegments: [Segment]
+    let shownCues: [TranslationCue]
     let playback: Playback?
 
     private enum CodingKeys: String, CodingKey {
-        case id, title, translatedTitle, hasMedia, mediaKey, durationMs, lastPlayedMs, sourceUrl, folderId, segments, translationCues, playback
+        case id, title, translatedTitle, hasMedia, mediaKey, durationMs, lastPlayedMs, sourceUrl, folderId, segments, translationCues
+        case captionTimeline, playback
     }
 
     init(from decoder: Decoder) throws {
@@ -368,6 +374,15 @@ struct VideoDetail: Decodable, Sendable {
         folderId = container.flexibleString(.folderId)
         segments = ((try? container.decodeIfPresent([Segment].self, forKey: .segments)) ?? nil) ?? []
         translationCues = ((try? container.decodeIfPresent([TranslationCue].self, forKey: .translationCues)) ?? nil) ?? []
+        // The server leaves the timeline out when it equals the stored rows.
+        if let timeline = try? container.nestedContainer(keyedBy: CodingKeys.self, forKey: .captionTimeline),
+           let rows = try? timeline.decode([Segment].self, forKey: .segments) {
+            shownSegments = rows
+            shownCues = (try? timeline.decode([TranslationCue].self, forKey: .translationCues)) ?? []
+        } else {
+            shownSegments = segments
+            shownCues = translationCues
+        }
         playback = try? container.decodeIfPresent(Playback.self, forKey: .playback)
     }
 

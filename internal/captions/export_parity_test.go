@@ -24,7 +24,7 @@ type parityCase struct {
 // of 10 ms so Python's truncated centiseconds and the documented round-half-up
 // quantisation agree exactly; rounding itself is covered by TestAssTime, and
 // the WebVTT escape rules by TestExportVttEscapes. Set UPDATE_FIXTURES=1 to
-// refresh the intentional ASS output changes.
+// refresh them after an intentional change and review every changed line.
 func TestExportParity(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("testdata", "ass_parity.json"))
 	if err != nil {
@@ -50,11 +50,15 @@ func TestExportParity(t *testing.T) {
 				}
 			}
 			if got := Export(testCase.Segments, "vtt", testCase.Language,
-				testCase.TranslationCues, testCase.Style); got != testCase.ExpectedVtt {
+				testCase.TranslationCues, testCase.Style); updateFixtures {
+				testCase.ExpectedVtt = got
+			} else if got != testCase.ExpectedVtt {
 				t.Errorf("vtt mismatch\n--- got ---\n%s\n--- want ---\n%s", got, testCase.ExpectedVtt)
 			}
 			if got := Export(testCase.Segments, "srt", testCase.Language,
-				testCase.TranslationCues, testCase.Style); got != testCase.ExpectedSrt {
+				testCase.TranslationCues, testCase.Style); updateFixtures {
+				testCase.ExpectedSrt = got
+			} else if got != testCase.ExpectedSrt {
 				t.Errorf("srt mismatch\n--- got ---\n%s\n--- want ---\n%s", got, testCase.ExpectedSrt)
 			}
 		})

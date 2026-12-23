@@ -3,6 +3,7 @@ package ai
 import (
 	"errors"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -32,7 +33,7 @@ func shortSpokenLine(source string) bool {
 
 func translationSpill(segment map[string]any, text string) bool {
 	source := textOf(segment["source_text"])
-	if _, whole := segment[TranslationContextKey]; !whole || !shortSpokenLine(source) {
+	if !isWholeCue(segment) || !shortSpokenLine(source) {
 		return false
 	}
 	count := 0
@@ -143,8 +144,30 @@ type ReviewStats struct {
 	Reasons, Unresolved        map[string]int
 }
 
+// maxBatchRepairs bounds the extra requests for the misplaced rows of one batch.
+const maxBatchRepairs = 6
+
+// ReviewTranslationBatch is one review round. Whatever the reviewer left in or
+// brought in from a neighbouring row is translated again on its own at the end.
 func ReviewTranslationBatch(complete CompleteFunc, input, drafts []map[string]any, terms []GlossaryTerm, round int, stats *ReviewStats) ([]map[string]any, error) {
 	*stats = ReviewStats{Reasons: map[string]int{}, Unresolved: map[string]int{}}
+	out, err := reviewBatch(complete, input, drafts, terms, round, stats)
+	if err != nil || stats.Checked == 0 {
+		return out, err
+	}
+	out, repair, err := RepairTranslations(complete, input, out, terms, maxBatchRepairs)
+	stats.Flagged += repair.Flagged
+	stats.Repaired += repair.Repaired
+	for issue, count := range repair.Reasons {
+		stats.Reasons[issue] += count
+	}
+	if repair.Flagged > repair.Repaired {
+		stats.Unresolved["錯位或譯法"] += repair.Flagged - repair.Repaired
+	}
+	return out, err
+}
+
+func reviewBatch(complete CompleteFunc, input, drafts []map[string]any, terms []GlossaryTerm, round int, stats *ReviewStats) ([]map[string]any, error) {
 	sources := make(map[int]map[string]any, len(input))
 	for _, row := range input {
 		sources[intOf(row["id"])] = row
@@ -152,8 +175,7 @@ func ReviewTranslationBatch(complete CompleteFunc, input, drafts []map[string]an
 	var eligible []reviewCue
 	for i, draft := range drafts {
 		row := sources[intOf(draft["id"])]
-		_, whole := row[TranslationContextKey].(map[string]string)
-		if (!whole && len(mapList(row["word_timings"])) == 0) || pyStrip(textOf(row["source_text"])) == "" || pyStrip(textOf(draft["text"])) == "" {
+		if (!isWholeCue(row) && len(mapList(row["word_timings"])) == 0) || pyStrip(textOf(row["source_text"])) == "" || pyStrip(textOf(draft["text"])) == "" {
 			continue
 		}
 		eligible = append(eligible, reviewCue{source: row, draftIndex: i})
@@ -196,17 +218,11 @@ func ReviewTranslationBatch(complete CompleteFunc, input, drafts []map[string]an
 			prior, next := textOf(drafts[idx]["text"]), textOf(result["text"])
 			source := strings.TrimSpace(textOf(cue.source["source_text"]))
 			issue := TranslationCueIssue(cue.source, prior, next, terms)
-			// A reviewer may copy an entire neighbouring translation or append
-			// it to this one. Match only distinct source lines and substantial text.
-			for _, other := range []int{idx - 1, idx + 1} {
-				if other < 0 || other >= len(drafts) || issue != "" {
-					continue
-				}
-				neighbor := textOf(drafts[other]["text"])
-				original := textOf(sources[intOf(drafts[other]["id"])]["source_text"])
-				if utf8.RuneCountInString(neighbor) >= 6 && original != "" && !strings.Contains(speechKey(source), speechKey(original)) && strings.Contains(next, neighbor) && !strings.Contains(prior, neighbor) {
-					issue = "跨段重複"
-				}
+			if issue == "" && prior != next && takesFromAnother(sources, drafts, eligible, idx, next) {
+				issue = issueRepeated
+			}
+			if issue == "" && losesWording(source, prior, next, terms) {
+				issue = issueWording
 			}
 			if result == nil {
 				issue = "回覆缺漏"
@@ -251,6 +267,22 @@ func ReviewTranslationBatch(complete CompleteFunc, input, drafts []map[string]an
 	return out, nil
 }
 
+// takesFromAnother reports that a revised row now says what the row before or
+// after it says, or another row of the same request, and did not do so before.
+func takesFromAnother(sources map[int]map[string]any, drafts []map[string]any, asked []reviewCue, at int, next string) bool {
+	others := []int{at - 1, at + 1}
+	for _, cue := range asked {
+		others = append(others, cue.draftIndex)
+	}
+	says := func(text string, other int) bool {
+		rows := []map[string]any{sources[intOf(drafts[at]["id"])], sources[intOf(drafts[other]["id"])]}
+		return newAlignment(rows, []map[string]any{{"id": drafts[at]["id"], "text": text}, drafts[other]}).repeats(0, 1)
+	}
+	return slices.ContainsFunc(others, func(other int) bool {
+		return other >= 0 && other < len(drafts) && other != at && says(next, other) && !says(textOf(drafts[at]["text"]), other)
+	})
+}
+
 func preservesWordRanges(prior, next map[string]any) bool {
 	old, revised := mapList(prior["cues"]), mapList(next["cues"])
 	for i, cue := range old {
@@ -279,9 +311,9 @@ func requestTranslationReview(complete CompleteFunc, eligible []reviewCue, draft
 	for i, cue := range eligible {
 		rows[i] = cue.source
 	}
-	batch := buildCueBatch(rows, backgroundCues)
+	batch := buildCueBatch(rows, backgroundCues, "")
 	if retry {
-		batch.items = withoutCueContext(batch.items)
+		batch.around = speechAround{}
 	}
 	mode := compactCues
 	for i, cue := range eligible {
@@ -306,7 +338,7 @@ func requestTranslationReview(complete CompleteFunc, eligible []reviewCue, draft
 	if mode == backgroundCues {
 		focus += "有逐字時間時，逐一核對 draft_cues 的文字。原有 source_word_ranges 必須原樣沿用，修改時回傳相同 word_start 與 word_end 的 fragments。"
 	}
-	raw, reply, err := requestCueTranslations(check, batch.items, terms, "", mode)
+	raw, reply, err := requestCueTranslations(check, batch.items, terms, batch.around, mode)
 	if err != nil {
 		return nil, err
 	}
@@ -351,11 +383,16 @@ func TranslationCueIssue(row map[string]any, prior, next string, terms []Glossar
 	return ""
 }
 
+const formatFailure = "回覆格式無效"
+
+// IsFormatFailure reports an answer that came but could not be used.
+func IsFormatFailure(err error) bool { return TranslationFailureReason(err) == formatFailure }
+
 // TranslationFailureReason returns a safe job-log label without model content.
 func TranslationFailureReason(err error) string {
 	var format *TranslationFormatError
 	if errors.As(err, &format) {
-		return "回覆格式無效"
+		return formatFailure
 	}
 	return "模型呼叫失敗"
 }

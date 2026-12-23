@@ -23,7 +23,7 @@ import {
 } from "./types";
 
 export type ProofreadingKind = "change" | "doubt" | "name";
-export type ProofreadingStatus = "open" | "applied" | "reverted" | "kept" | "edited";
+export type ProofreadingStatus = "open" | "minor" | "applied" | "reverted" | "kept" | "edited";
 export type ProofreadingAction = "accept" | "revert" | "keep" | "edit" | "reopen";
 
 export interface ProofreadingPartInfo {
@@ -52,6 +52,8 @@ export interface ProofreadingItemInfo {
   text: string;
   /** 有疑問的那幾個字。 */
   quote: string;
+  /** 同一個名字的其他寫法。讀音分不出哪個才對，選定一個後全片一起改。 */
+  spellings: string[];
   reason: string;
   /** 另一個辨識器聽到的內容；沒有重聽時為空。 */
   heard: string;
@@ -83,6 +85,7 @@ export interface ProofreadingReportInfo {
   rounds: ProofreadingRoundInfo[];
   heardMs: number;
   clips: number;
+  /** 沒有其他證據、不必問人的小疑問有幾處。 */
   /** 有另一個模型的辨識器參與比對。 */
   independent: boolean;
   updatedAt: string | null;
@@ -116,7 +119,7 @@ export interface ProofreadingDecisionInfo {
 }
 
 const KINDS: readonly ProofreadingKind[] = ["change", "doubt", "name"];
-const STATUSES: readonly ProofreadingStatus[] = ["open", "applied", "reverted", "kept", "edited"];
+const STATUSES: readonly ProofreadingStatus[] = ["open", "minor", "applied", "reverted", "kept", "edited"];
 
 function decodePart(value: unknown): ProofreadingPartInfo | null {
   if (!isRecord(value)) return null;
@@ -151,6 +154,9 @@ export function decodeProofreadingItem(value: unknown): ProofreadingItemInfo | n
     endMs: readMillis(value.end_ms),
     text: readString(value.text),
     quote: readString(value.quote),
+    spellings: Array.isArray(value.spellings)
+      ? value.spellings.filter((name): name is string => typeof name === "string" && name !== "")
+      : [],
     reason: readString(value.reason),
     heard: readString(value.heard),
     before: readString(value.before),

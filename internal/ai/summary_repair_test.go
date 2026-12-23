@@ -16,7 +16,7 @@ const (
 		"## Action items\n- Write tests"
 	repairValidChinese = "## 核心結論\n這場演講談測試。\n\n" +
 		"## 章節重點\n- 設定\n\n" +
-		"## 關鍵引述\n「盡早測試。」\n\n" +
+		"## 關鍵引述\n" + repairNoQuoteZH + "\n\n" +
 		"## 行動項目\n- 撰寫測試"
 
 	repairTranscript = "[00:00:00] hello / 你好\n[01:01:01] world"

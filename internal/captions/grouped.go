@@ -15,10 +15,6 @@ type TranslationGroup struct {
 }
 
 func TranslationGroups(segments, cues []map[string]any) []TranslationGroup {
-	return translationSpans(segments, cues, 2)
-}
-
-func translationSpans(segments, cues []map[string]any, minimum int) []TranslationGroup {
 	if len(segments) < 2 || len(cues) == 0 {
 		return nil
 	}
@@ -34,7 +30,7 @@ func translationSpans(segments, cues []map[string]any, minimum int) []Translatio
 	for cueIndex, cue := range cues {
 		ids, _ := cue["source_segment_ids"].([]any)
 		ranges, _ := cue["source_word_ranges"].([]any)
-		if len(ids) < minimum || len(ranges) != 0 || strings.TrimSpace(stringOf(cue["text"])) == "" {
+		if len(ids) < 2 || len(ranges) != 0 || strings.TrimSpace(stringOf(cue["text"])) == "" {
 			continue
 		}
 		first, found := positions[stringOf(ids[0])]
@@ -89,87 +85,33 @@ func WithGroupedSourceText(segments, cues []map[string]any) []map[string]any {
 
 // GroupedTranscript gives the reading view one row per translated sentence.
 func GroupedTranscript(segments, cues []map[string]any) []map[string]any {
-	grouped, _ := mergeTranslationGroups(segments, cues, nil)
-	return grouped
-}
-
-// mergeTranslationGroups prepares a separate presentation timeline. A group
-// can then be laid out as one pair, with both languages paged as needed.
-func mergeTranslationGroups(segments, cues []map[string]any, budget *SplitBudget) ([]map[string]any, []map[string]any) {
-	if budget != nil {
-		cues, _ = foldLayoutCuts(segments, cues)
-	}
-	groups := presentationGroups(segments, cues, budget)
-	if budget != nil {
-		cues, _ = holdShortLines(segments, cues, false)
-	}
+	groups := TranslationGroups(segments, cues)
 	if len(groups) == 0 {
-		return segments, cues
+		return segments
 	}
-	byFirst := make(map[int]presentationGroup, len(groups))
-	used := make(map[int]bool, len(groups))
+	byFirst := make(map[int]TranslationGroup, len(groups))
 	for _, group := range groups {
 		byFirst[group.SourceStart] = group
-		used[group.CueIndex] = true
-		if group.joined {
-			used[group.CueIndex+1] = true
-		}
 	}
-	outSegments := make([]map[string]any, 0, len(segments))
-	outCues := make([]map[string]any, 0, len(cues))
-	for index, cue := range cues {
-		if !used[index] {
-			outCues = append(outCues, cue)
-		}
-	}
-	for index := 0; index < len(segments); {
+	rows := make([]map[string]any, 0, len(segments))
+	for index := 0; index < len(segments); index++ {
 		group, found := byFirst[index]
 		if !found {
-			outSegments = append(outSegments, segments[index])
-			index++
+			rows = append(rows, segments[index])
 			continue
 		}
-		if pages, translations := group.pages, group.translations; len(pages) > 0 {
-			// Each exported page uses its own merged source row.
-			for i, page := range translations {
-				page["source_segment_ids"] = []any{pages[i]["id"]}
-			}
-			outSegments = append(outSegments, pages...)
-			outCues = append(outCues, translations...)
-			index = group.SourceEnd
-			continue
-		}
-		source := cloneMap(segments[index])
-		cue := cloneMap(cues[group.CueIndex])
+		row := cloneMap(segments[index])
 		var words []any
 		for _, member := range segments[group.SourceStart:group.SourceEnd] {
 			timings, _ := member["word_timings"].([]any)
 			words = append(words, timings...)
 		}
-		source["end_ms"] = segments[group.SourceEnd-1]["end_ms"]
-		source["source_text"] = group.SourceText
-		source["translated_text"] = cue["text"]
-		source["word_timings"] = words
-		cue["source_segment_ids"] = []any{source["id"]}
-		parts, translations := []map[string]any{source}, []map[string]any{cue}
-		if budget != nil {
-			source["start_ms"], source["end_ms"] = cue["start_ms"], cue["end_ms"]
-			start, end := boundsOf(cue)
-			if !keepReadingPair(group.SourceText, stringOf(cue["text"]), start, end) {
-				parts, translations = SentenceSplit(parts, translations, *budget)
-			}
-			positions := segmentIndex(parts)
-			for _, page := range translations {
-				var sourceLines []string
-				for _, position := range mappedSegments(parts, positions, page) {
-					sourceLines = append(sourceLines, stringOf(parts[position]["source_text"]))
-				}
-				page["source_text"] = strings.Join(sourceLines, "\n")
-			}
-		}
-		outSegments = append(outSegments, parts...)
-		outCues = append(outCues, translations...)
-		index = group.SourceEnd
+		row["end_ms"] = segments[group.SourceEnd-1]["end_ms"]
+		row["source_text"] = group.SourceText
+		row["translated_text"] = cues[group.CueIndex]["text"]
+		row["word_timings"] = words
+		rows = append(rows, row)
+		index = group.SourceEnd - 1
 	}
-	return outSegments, outCues
+	return rows
 }

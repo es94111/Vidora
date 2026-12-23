@@ -1,0 +1,400 @@
+# How words that Taiwan does not use are written in Taiwan: word, replacement and,
+# after a tab, the start of the English words the source must have. Without them a
+# word that also means something else in Taiwan, or that can arise where two words
+# meet (熟悉|尼采), is left alone. A line with one word protects that phrase.
+# The first line that fits wins, longer words before shorter ones.
+
+# 影音與裝置
+視頻道
+視頻率
+視頻譜
+視頻繁
+視頻會議	視訊會議
+視頻通話	視訊通話
+視頻聊天	視訊聊天
+視頻電話	視訊電話
+視頻遊戲	電玩遊戲
+短視頻	短影音
+視頻	影片
+音頻道
+音頻率
+音頻譜
+音頻	音訊	audio
+屏幕	螢幕
+顯示屏蔽
+顯示屏	顯示器
+觸摸屏	觸控螢幕
+觸屏	觸控螢幕
+攝像頭	攝影機
+攝像機	攝影機
+話筒	麥克風	mics?\b|microphone
+幻燈片	投影片
+智能手機	智慧型手機
+智能障礙
+智能不足
+多元智能
+人工智能	人工智慧
+智能	智慧	smart|artificial intelligence|ai\b
+筆記本電腦	筆記型電腦
+台式電腦	桌上型電腦
+台式機	桌上型電腦	desktop
+計算機率
+計算機會
+計算機構
+計算機制
+計算機器
+計算機	計算機	calculat
+計算機	電腦	comput
+老鼠
+松鼠
+小鼠
+大鼠
+田鼠
+鼠標本
+鼠標	滑鼠
+打印度
+打印尼
+打印機	印表機
+打印	列印
+重複
+複印機	影印機
+複印件	影本
+複印	影印
+硬盤	硬碟
+磁盤	磁碟
+光盤	光碟	disc|disk|cd|dvd
+U盤	隨身碟
+優盤	隨身碟
+數碼	數位	digital
+數字化	數位化	digital|digiti
+數字時代	數位時代	digital
+數字技術	數位技術	digital
+數字世界	數位世界	digital
+數字媒體	數位媒體	digital
+數字貨幣	數位貨幣	digital
+數字經濟	數位經濟	digital
+數字革命	數位革命	digital
+數字信號	數位訊號	digital
+數字相機	數位相機	digital
+模擬信號	類比訊號	analog
+模擬電路	類比電路	analog
+信噪比	訊噪比
+
+# 網路與軟體
+軟件	軟體
+硬件	硬體
+緊固件
+固件	韌體	firmware
+插件	外掛	plug-?in
+互聯網絡	網際網路
+互聯網	網路
+網絡	網路
+服務器材
+服務器	伺服器
+帶寬度
+帶寬	頻寬	bandwidth
+緩存	快取	cach
+雲計算	雲端運算
+雲存儲	雲端儲存
+雲服務	雲端服務	cloud
+存儲備
+內存儲	內儲存
+內存款
+內存留
+存儲	儲存	stor
+內存在
+內存有
+內存活
+內存放
+內存	記憶體	memory|ram\b
+默認	預設	default
+在線上
+在線下
+在線性
+在線段
+在線路
+在線條
+在線	線上	online
+供應鏈
+產業鏈
+區塊鏈
+食物鏈
+鏈接	連結	link
+搜索引擎	搜尋引擎
+博客來
+博客	部落格	blog
+二維碼	QR Code
+點贊成
+點贊同
+點贊助
+點贊	按讚
+黑客帝國	駭客任務
+黑客松
+黑客	駭客	hack
+簡短
+縮短
+短信息	簡訊	text|sms|messag
+短信	簡訊	text|sms|messag
+粘貼在	貼在
+粘貼	貼上	past
+卸載	解除安裝	uninstall
+登錄	登入	log(?:ged|ging)?[ -]?in|sign(?:ed|ing)?[ -]?in
+用戶名單
+用戶名稱	使用者名稱
+用戶名	使用者名稱	user ?name
+用戶界面	使用者介面
+用戶體驗	使用者體驗
+操作系統	作業系統	operating system
+應用程序	應用程式
+程序員工
+程序員	程式設計師
+填寫程序
+寫程序	寫程式
+程序	程式	computer program
+文檔案
+文檔	文件	document
+兼容	相容	compatib
+賬	帳
+
+# 程式與數學
+編程語言	程式語言
+線性編程	線性規劃
+動態編程	動態規劃
+可編程	可程式化	programmab
+極限編程
+編程設計	程式設計
+編程	程式設計	program|cod(?:e|ing)\b
+源代碼	原始碼	source code
+面向對象	物件導向	object
+演算法
+計算法
+運算法
+算法	演算法	algorithm
+數據庫	資料庫
+數據集	資料集
+數據結構	資料結構
+數據類型	資料型別	data type
+大數據中心
+數據中心	資料中心
+大數據科學
+數據科學	資料科學
+數據挖掘	資料探勘
+數據增強	資料增強
+數據擴充	資料擴充
+數據擴增	資料擴增
+訓練數據	訓練資料
+測試數據	測試資料
+元數據	中繼資料	metadata
+字符串	字串
+字符號
+字符合
+字符	字元	character
+數組成
+數組合
+數組織
+數組	陣列	array
+改變量
+變量	變數	variable
+布爾	布林	boolean
+遞歸	遞迴	recurs
+哈希	雜湊	hash
+正則表達式	正規表示式
+多線程	多執行緒
+異步	非同步	async
+調試	偵錯	debug
+返回值班
+返回值	回傳值	return
+連接口
+直接口
+接口	介面	interface|api\b
+交互式	互動式
+人機交互	人機互動
+可視化	視覺化	visuali
+規模塊
+模塊	模組
+過擬合	過度擬合	overfit
+欠擬合	擬合不足	underfit
+魯棒性	穩健性
+魯棒	穩健
+刺激
+感激
+激活函數	激勵函數	activat
+激活	啟動	activat
+反饋	回饋	feedback
+大概率先
+大概率領
+概率	機率
+矢量	向量	vector
+標量	純量	scalar
+蒙特卡洛	蒙地卡羅
+蒙特卡羅	蒙地卡羅
+傅里葉	傅立葉
+馬爾可夫	馬可夫
+香農	夏農	shannon
+
+# 科學與醫學
+激光	雷射	laser
+納米	奈米	nano
+芯片	晶片
+晶體管	電晶體
+二極管	二極體
+集成電路	積體電路
+傳感器	感測器
+等離子體	電漿	plasma
+等離子	電漿	plasma
+量子比特	量子位元
+比特幣
+比特別
+比特定
+比特殊
+比特犬
+比特朗普	比川普
+丘比特
+朱比特
+霍比特
+比特	位元	bits?\b
+超聲波	超音波	ultraso
+超聲速	超音速
+硅	矽
+鈈	鈽
+塑料	塑膠
+克隆	複製	clon
+艾滋	愛滋
+抑鬱症	憂鬱症
+老年癡呆症	失智症	dementia
+老年癡呆	失智症	dementia
+癡呆症	失智症	dementia
+阿爾茨海默	阿茲海默
+全球變暖	全球暖化
+氣候變化	氣候變遷	climate change
+國家航空航天局	太空總署
+航空航天局	太空總署
+航天局	太空總署
+航空航天	航太
+航天飛機	太空梭
+航天員	太空人
+航天器	太空船	space
+宇航員	太空人
+宇宙飛船	太空船
+
+# 生活與工作
+經營銷售
+市場營銷	市場行銷
+營銷	行銷	market
+首席執行官	執行長
+首席財務官	財務長
+首席技術官	技術長
+首席運營官	營運長
+風投	創投	venture|vc
+初創公司	新創公司
+初創企業	新創企業
+通脹	通膨	inflation
+知識產權	智慧財產權
+品質量測
+品質量表
+品質量化
+品質量產
+水質量測
+質量	品質	quality|qualities
+項目前
+項目標
+專案項目
+項目	專案	project
+信息	訊息	messag|texted|texting
+相信息
+信息	資訊
+出租車	計程車	taxi|cab|uber
+公交車	公車
+衛生間	洗手間	toilet|bathroom|restroom|washroom|lavator
+葡萄酒店
+啤酒店
+酒店	飯店	hotel
+快餐	速食	fast[ -]food
+方便麵	泡麵
+冰激凌	冰淇淋
+土豆	馬鈴薯	potato
+西紅柿	番茄
+菠蘿麵包
+菠蘿包
+菠蘿	鳳梨	pineapple
+酸奶油
+酸奶	優格	yog
+三文魚	鮭魚	salmon
+圓珠筆	原子筆
+當初
+最初
+起初
+初中	國中	middle school|junior high|secondary school
+本科生	大學生
+早上好	早安	good morning
+下午好	午安	good afternoon
+晚上好	晚安	good evening
+
+# 人名與地名
+特朗普	川普
+奧巴馬	歐巴馬
+克林頓	柯林頓
+里根	雷根	reagan
+肯尼迪	甘迺迪
+布什麼
+布什爾
+布什	布希	bush
+撒切爾	柴契爾
+丘吉爾	邱吉爾
+普京	普丁	putin
+默克爾	梅克爾	merkel
+斯大林	史達林	stalin
+扎克伯格	祖克柏
+喬布斯	賈伯斯
+蜘蛛俠	蜘蛛人
+鋼鐵俠	鋼鐵人
+梵高	梵谷
+達芬奇	達文西
+迪斯尼	迪士尼
+巴基斯坦
+斯坦福	史丹佛
+伯克利	柏克萊	berkeley
+悉尼	雪梨	sydney
+佛羅倫薩	佛羅倫斯
+新西蘭	紐西蘭
+生意大利多
+意大利	義大利
+朝鮮半島
+朝鮮戰爭
+朝鮮族
+朝鮮王朝
+朝鮮	北韓	north korea
+老撾	寮國
+沙特阿拉伯	沙烏地阿拉伯
+沙特	沙烏地	saudi
+也門	葉門	yemen
+卡塔爾	卡達	qatar
+迪拜	杜拜	dubai
+克羅地亞	克羅埃西亞
+格魯吉亞	喬治亞
+阿塞拜疆	亞塞拜然
+哈薩克斯坦	哈薩克
+烏茲別克斯坦	烏茲別克
+塔吉克斯坦	塔吉克
+吉爾吉斯斯坦	吉爾吉斯
+馬爾代夫	馬爾地夫
+埃塞俄比亞	衣索比亞
+肯尼亞	肯亞
+尼日利亞	奈及利亞
+坦桑尼亞	坦尚尼亞
+贊比亞	尚比亞	zambia
+津巴布韋	辛巴威
+莫桑比克	莫三比克
+博茨瓦納	波札那
+加納	迦納	ghana
+盧旺達	盧安達
+索馬里蘭	索馬利蘭
+索馬里	索馬利亞	somali
+塞拉利昂	獅子山	sierra leone
+利比里亞	賴比瑞亞
+科特迪瓦	象牙海岸
+毛里求斯	模里西斯
+哥斯達黎加	哥斯大黎加
+危地馬拉	瓜地馬拉
+洪都拉斯	宏都拉斯
+厄瓜多爾	厄瓜多

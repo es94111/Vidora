@@ -57,7 +57,7 @@ func ExportTrack(segments []map[string]any, format, language string, translation
 		}
 		segments, translationCues = source, nil
 	}
-	segments, translationCues = SentenceSplit(segments, translationCues, BudgetFromSettings(style))
+	segments, translationCues = cutForDisplay(segments, translationCues, BudgetFromSettings(style))
 	if language == "original" {
 		segments = joinEnglishRows(segments, BudgetFromSettings(style))
 		segments, _ = PlaybackSources(segments)
@@ -78,7 +78,7 @@ func Export(segments []map[string]any, format, language string, translationCues 
 // and bilingual files in a download. Original-only files use ExportTrack.
 func PrepareTranslatedExport(segments, translationCues []map[string]any, style map[string]any) func(format, language string) string {
 	budget := BudgetFromSettings(style)
-	segments, translationCues = mergeTranslationGroups(segments, translationCues, &budget)
+	segments, translationCues = displayTrack(segments, translationCues, budget)
 	return func(format, language string) string {
 		return renderExport(segments, format, language, translationCues, style)
 	}
@@ -140,7 +140,7 @@ func buildCues(segments []map[string]any, language string, translationCues []map
 	var cues []Cue
 	for _, segment := range segments {
 		source := strings.TrimSpace(stringOf(segment["source_text"]))
-		translated := strings.TrimSpace(stringOf(segment["translated_text"]))
+		translated := trimFinalMarks(strings.TrimSpace(stringOf(segment["translated_text"])))
 		var content string
 		switch language {
 		case "original":

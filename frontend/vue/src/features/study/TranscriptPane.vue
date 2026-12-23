@@ -50,6 +50,8 @@ type PaneView = "transcript" | "review" | "report";
 const view = ref<PaneView>("transcript");
 /** 從逐字稿的記號點進來時，直接落在那一處。 */
 const focusItem = ref("");
+/** 從報告進去看小疑問時，確認精靈只列那些。 */
+const minorOnly = ref(false);
 const correcting = ref(false);
 
 /* ── 內容 ───────────────────────────────────────────────────────────── */
@@ -242,8 +244,9 @@ function openMark(row: TranscriptRow): void {
   if (item) show(item.kind === "change" ? "report" : "review", item);
 }
 
-function show(next: PaneView, item?: ProofreadingItemInfo): void {
+function show(next: PaneView, item?: ProofreadingItemInfo, minor = false): void {
   focusItem.value = item?.id ?? "";
+  minorOnly.value = minor;
   view.value = next;
 }
 
@@ -342,8 +345,8 @@ watch(() => captions.videoId !== "" && proofreading.reviewRequest === captions.v
         <button class="outline-button" type="button" @click="emit('open-panel', 'jobs')">查看處理工作</button>
       </div>
     </div>
-    <ReviewWizard v-if="view === 'review'" :start-id="focusItem" @close="backToTranscript" @report="show('report')" />
-    <ProofreadingReport v-else-if="view === 'report'" :focus-id="focusItem" @close="backToTranscript" @review="show('review')" @correct="correcting = true" />
+    <ReviewWizard v-if="view === 'review'" :start-id="focusItem" :minor="minorOnly" @close="backToTranscript" @report="show('report')" />
+    <ProofreadingReport v-else-if="view === 'report'" :focus-id="focusItem" @close="backToTranscript" @review="show('review', undefined, $event)" @correct="correcting = true" />
     <CorrectionStartDialog :open="correcting" @close="correcting = false" />
   </div>
 </template>

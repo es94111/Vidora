@@ -45,7 +45,11 @@ func (r *run) judge() error {
 	s := r.state
 	questions := r.questions()
 	groups := slices.Collect(slices.Chunk(questions, judgeBatch))
-	if s.Cursor < len(groups) {
+	if s.Cursor >= len(groups) {
+		if pairs := r.unsorted(questions); len(pairs) > 0 {
+			return r.sortPairs(pairs)
+		}
+	} else {
 		answers, err := batch(r, r.step("judge"), len(groups), func(i int) ([]string, error) { return r.vote(groups[i]) })
 		if err != nil {
 			return err
@@ -57,7 +61,13 @@ func (r *run) judge() error {
 			}
 		}
 	}
-	if s.Cursor >= len(groups) {
+	switch {
+	case s.Cursor < len(groups) || len(r.unsorted(questions)) > 0: // saved before the next request
+	case s.Checking:
+		r.takeBack()
+		s.Cursor, s.Ideas = 0, nil
+		r.finishRound()
+	default:
 		r.settle()
 		r.advance()
 	}
@@ -236,56 +246,45 @@ func (c comparison) marked(index int) (string, string) {
 func (r *run) settle() {
 	s := r.state
 	r.mark = len(s.Changes)
-	wanted := map[int64]Doubt{}
+	judged := map[int64]string{}
 	for _, item := range s.Ideas {
-		r.settleIdea(item, wanted)
+		judged[item.Cue] = r.judgedIn(item.Cue, item.After)
+	}
+	wanted := []Doubt{}
+	for _, item := range s.Ideas {
+		wanted = append(wanted, r.settleIdea(item)...)
+	}
+	for _, change := range s.Changes[r.mark:] {
+		s.Judged[change.Cue] = judged[change.Cue]
 	}
 	for _, item := range s.Flags {
-		quoted := strings.Contains(squash(r.text(r.at[item.Cue])), squash(item.Quote))
-		if _, open := wanted[item.Cue]; !open && quoted && !r.changedNow(item.Cue) {
-			doubt := Doubt{Cue: item.Cue, Round: s.Round, Quote: item.Quote, Reason: item.Why}
-			doubt.Minor = r.confirmed(item.Cue, item.Quote) && r.firstTime(item.Cue)
-			wanted[item.Cue] = doubt
+		doubt := Doubt{Cue: item.Cue, Round: s.Round, Quote: item.Quote, Reason: item.Why, Minor: true}
+		known := slices.ContainsFunc(wanted, func(d Doubt) bool { return touches(d, doubt.Cue, doubt.Quote) })
+		if !known && strings.Contains(squash(r.text(r.at[item.Cue])), squash(item.Quote)) {
+			wanted = append(wanted, doubt)
 		}
 	}
 	r.mergeDoubts(wanted)
 }
 
-// firstTime reports a minor concern that only one complete reading has raised.
-// One reader wondering about a word is noise; a second one stumbling over the
-// same place is not. Studies do not count: they were told where to look.
-func (r *run) firstTime(cue int64) bool {
-	round, seen := r.state.Raised[cue]
-	if !seen && !r.state.Studying {
-		r.state.Raised[cue] = r.state.Round
-	}
-	return !seen || r.state.Studying || round == r.state.Round
+// judgedIn identifies the passage a judge saw when a cue was to read text.
+func (r *run) judgedIn(cue int64, text string) string {
+	before, after := r.surroundings(r.at[cue])
+	return digestOf(squash(before), squash(text), squash(after))
 }
 
-// changedNow reports a cue the settling in progress has repaired.
-func (r *run) changedNow(cue int64) bool {
-	return slices.ContainsFunc(r.state.Changes[r.mark:], func(c Change) bool { return c.Cue == cue })
-}
-
-// settleIdea writes the admitted part of one proposal.
-func (r *run) settleIdea(item idea, wanted map[int64]Doubt) {
+// settleIdea writes the admitted part of one proposal and returns what stays in
+// doubt.
+func (r *run) settleIdea(item idea) []Doubt {
 	s := r.state
 	if r.text(r.at[item.Cue]) != item.Before {
-		return // another proposal already moved this cue
+		return nil // another proposal already moved this cue
 	}
 	c := compare(item.Before, item.After)
 	keep := make([]bool, len(c.hunks))
-	raised, minor := -1, true
-	raise := func(i int, light bool) {
-		if raised < 0 || minor && !light {
-			raised, minor = i, light
-		}
-	}
+	open := map[int]outcome{}
 	for i, h := range c.hunks {
 		if r.refused(item.Cue, h) {
-			if item.Source == "" && nagging(h) && !r.firstTime(item.Cue) {
-				raise(i, false) // turned down before, and the reader still stumbles
-			}
 			continue
 		}
 		verdict := pickUnsure
@@ -293,29 +292,171 @@ func (r *run) settleIdea(item idea, wanted map[int64]Doubt) {
 			verdict = item.Verdicts[i]
 		}
 		outcome, supported := r.decide(item, c, i, verdict)
+		if outcome == admit && verdict != pickRule && r.fragment(item.Cue, c, h) {
+			outcome = refuse
+		}
+		if one, other, respelled := r.twoSpellings(h); respelled && verdict != pickRule && r.stands(other) > 0 {
+			r.addSpellings(one, other)
+		}
+		returns := s.Refused[replaced(item.Cue, h.from, h.to)]
 		switch outcome {
 		case admit:
 			keep[i] = true
+			s.Refused[replaced(item.Cue, h.to, h.from)] = true
+			if returns && r.forget(item.Cue, h.from, h.to) {
+				continue // back to earlier words: that is no repair of its own
+			}
 			s.Changes = append(s.Changes, Change{Cue: item.Cue, Round: s.Round, From: h.from, To: h.to, Reason: item.Why, Heard: supported})
 			s.Current.Fixed++
 		case refuse:
 			s.Current.Refused++
 			s.Refused[r.refusal(item.Cue, h)] = true
-			if item.Source == "" && nagging(h) {
-				r.firstTime(item.Cue)
-			}
 		case doubtful:
-			raise(i, false)
+			open[i] = outcome
 			s.Refused[r.refusal(item.Cue, h)] = true
 		case unproven:
-			raise(i, r.firstTime(item.Cue))
+			open[i] = outcome
 		}
 	}
 	text := r.rewrite(item, c, keep)
-	if raised >= 0 {
-		wanted[item.Cue] = Doubt{Cue: item.Cue, Round: s.Round, Quote: c.hunks[raised].from, Before: text,
-			Suggestion: c.apply(func(i int) bool { return keep[i] || i == raised }), Reason: item.Why, Minor: minor}
+	doubts, garbled := []Doubt{}, hunk{a0: -1}
+	for i, h := range c.hunks {
+		outcome, ok := open[i]
+		switch {
+		case !ok:
+		case item.Verdicts[i] == pickNeither:
+			// Nonsense is no choice to offer. The whole stretch is one question.
+			if garbled.a0 < 0 {
+				garbled.a0 = h.a0
+			}
+			garbled.a1 = h.a1
+		default:
+			doubts = append(doubts, Doubt{Cue: item.Cue, Round: s.Round, Quote: h.from, Before: text, Reason: item.Why,
+				Suggestion: c.apply(func(k int) bool { return keep[k] || k == i }), Minor: outcome == unproven, Apart: r.rivals(h.from, h.to)})
+		}
 	}
+	if garbled.a0 >= 0 {
+		doubts = append(doubts, Doubt{Cue: item.Cue, Round: s.Round, Quote: joinTokens(c.a[garbled.a0:garbled.a1]), Before: text, Reason: item.Why})
+	}
+	return doubts
+}
+
+// fragment reports a change that reaches into a stretch in question without
+// covering half of it, or a small one right beside it. It would not answer the
+// question, only make it look answered.
+func (r *run) fragment(cue int64, c comparison, h hunk) bool {
+	const beside = 2
+	said, first, size := keysOf(written(c.a)), len(content(c.a[:h.a0])), len(content(c.a[h.a0:h.a1]))
+	return size > 0 && slices.ContainsFunc(r.state.Doubts, func(doubt Doubt) bool {
+		quote := keysOf(doubt.Quote)
+		if doubt.Cue != cue || doubt.Minor {
+			return false
+		}
+		for from := range max(0, len(said)-len(quote)+1) {
+			if !slices.Equal(said[from:from+len(quote)], quote) {
+				continue
+			}
+			covered := min(from+len(quote), first+size) - max(from, first)
+			if covered <= 0 {
+				return -covered <= beside && size*2 < len(quote)
+			}
+			return covered*2 < len(quote)
+		}
+		return false
+	})
+}
+
+// recheck lists this round's repairs that rest on context alone and whose context
+// has changed since they were judged: a neighbour was repaired in the same round,
+// or the cue took more than one step. The question is whether the words the
+// recogniser wrote fit the finished passage better after all.
+func (r *run) recheck() []idea {
+	ideas := []idea{}
+	for i, cue := range r.cues {
+		text := r.text(i)
+		if judged, repaired := r.state.Judged[cue.ID]; !repaired || judged == r.judgedIn(cue.ID, text) {
+			continue
+		}
+		first := compare(text, r.original(i)).graft(func(h hunk) bool {
+			vouched := slices.ContainsFunc(r.state.Changes, func(c Change) bool {
+				return c.Cue == cue.ID && c.Heard && strings.Contains(squash(h.from), squash(c.To))
+			})
+			return !vouched && !r.ruled(hunk{from: h.to, to: h.from})
+		})
+		if first != text {
+			ideas = append(ideas, idea{Cue: cue.ID, Source: fromRecord, Before: text, After: first})
+		}
+	}
+	return ideas
+}
+
+// takeBack undoes the repairs that lost against the first wording, so no round
+// leaves the transcript worse than it found it. They are not tried again unless
+// another recogniser hears them. What was changed in one step may look like two by
+// now; a part of a step is only undone together with everything else in the cue.
+func (r *run) takeBack() {
+	s := r.state
+	for _, item := range s.Ideas {
+		at, all := -1, !slices.ContainsFunc(item.Verdicts, func(verdict string) bool { return verdict != pickNew })
+		text := compare(item.Before, item.After).graft(func(h hunk) bool {
+			at++
+			if item.Verdicts[at] != pickNew || !all && r.steps(item.Cue, h.from, h.to) == nil {
+				return false
+			}
+			s.Current.Refused++
+			s.Refused[replaced(item.Cue, h.to, h.from)] = true
+			r.forget(item.Cue, h.from, h.to)
+			return true
+		})
+		if text != item.Before {
+			s.Texts[item.Cue] = text
+		}
+		if len(compare(text, r.original(r.at[item.Cue])).hunks) == 0 {
+			// Nothing is left of the repairs of this cue, however they were cut.
+			s.Changes = slices.DeleteFunc(s.Changes, func(c Change) bool {
+				if c.Cue != item.Cue {
+					return false
+				}
+				if c.Round == s.Round {
+					s.Current.Fixed--
+				}
+				s.Refused[replaced(c.Cue, c.From, c.To)] = true
+				return true
+			})
+		}
+	}
+}
+
+// steps finds the changes that led from the earlier words to these, the last one
+// first, or nil.
+func (r *run) steps(cue int64, words, earlier string) []int {
+	found := []int{}
+	for i := len(r.state.Changes) - 1; i >= 0; i-- {
+		if change := r.state.Changes[i]; change.Cue == cue && fold(change.To) == fold(words) {
+			found, words = append(found, i), change.From
+			if fold(words) == fold(earlier) {
+				return found
+			}
+		}
+	}
+	return nil
+}
+
+// forget drops the changes that led from the earlier words to the ones that no
+// longer stand. It reports whether there were any.
+func (r *run) forget(cue int64, words, earlier string) bool {
+	s := r.state
+	steps := r.steps(cue, words, earlier)
+	for _, i := range steps {
+		if s.Changes[i].Round == s.Round {
+			s.Current.Fixed--
+		}
+		if i < r.mark {
+			r.mark--
+		}
+		s.Changes = slices.Delete(s.Changes, i, i+1)
+	}
+	return len(steps) > 0
 }
 
 // rewrite stores the admitted wording together with the proposal's punctuation
@@ -356,7 +497,7 @@ const (
 	refuse   outcome = iota
 	admit            // write it
 	doubtful         // a person should look at it
-	unproven         // worth another look; a person is asked only if it comes up again
+	unproven         // worth another look, and a person's time only with more behind it
 )
 
 // decide weighs the independent signals: who proposed the change, the blind
@@ -367,12 +508,52 @@ func (r *run) decide(item idea, c comparison, index int, verdict string) (outcom
 	twin := h.from != "" && h.to != "" && soundAlike(h.from, h.to) >= homophone
 	facts := changesFacts(h.from, h.to)
 	favour := c.favours(index, r.state.Heard[item.Cue])
-	if favour < 0 && !r.tools.Independent && !facts {
+	_, name, respelled := r.twoSpellings(h)
+	rival := r.rivals(h.from, h.to)
+	if rival {
+		favour = tells(h, r.state.Heard[item.Cue])
+	}
+	if favour < 0 && !r.tools.Independent && !facts && !rival {
 		favour = 0 // the same recogniser repeating itself proves nothing
 	}
 	switch {
 	case verdict == pickRule:
 		return admit, false
+	case r.tools.Independent && favour > 0 && r.state.Refused[replaced(item.Cue, h.from, h.to)] && phrase(h.to) && soundAlike(h.from, h.to) < near:
+		// Two recognisers may mishear one word alike, but not a whole phrase. The
+		// words the run put in its place were a guess.
+		return admit, true
+	case r.state.Refused[replaced(item.Cue, h.from, h.to)] && !(r.tools.Independent && favour > 0),
+		r.ruled(hunk{from: h.to, to: h.from}):
+		// The run has moved away from these words before. Context alone would go
+		// back and forth; it takes another recogniser to bring them back.
+		return refuse, false
+	case respelled && (twin || !r.tools.Independent || favour <= 0):
+		// Which spelling of a name is right cannot be told from how often each one
+		// was written. A person is asked once, for all places. One that nobody wrote
+		// is not among the choices, so it is a question of its own.
+		if verdict == pickNew && r.stands(name) == 0 {
+			return doubtful, false
+		}
+		return refuse, false
+	case rival && favour <= 0:
+		// Both words fit this video, so the judge would take either of them. Only
+		// the sound of this very place can tell, and one recogniser hearing the
+		// same thing twice has not told. It hardly confuses two ordinary words that
+		// sound as different as input and output, and two forms of one word are not
+		// worth a person's time.
+		switch {
+		case verdict != pickNew || favour < 0 && r.tools.Independent:
+			return refuse, false
+		case r.pair(h.from, h.to) == pickForm || soundAlike(h.from, h.to) < near && !r.isName(h.from) && !r.isName(h.to):
+			return unproven, false
+		}
+		return doubtful, false
+	case favour <= 0 && r.steady(h.from) && h.to != "":
+		if verdict == pickOld || verdict == pickUnsure {
+			return refuse, false
+		}
+		return unproven, false
 	case item.Source == fromEcho:
 		// Nobody questioned these words; only a clear answer may change them.
 		if verdict == pickNew && favour >= 0 {
@@ -393,7 +574,7 @@ func (r *run) decide(item idea, c comparison, index int, verdict string) (outcom
 			return doubtful, true
 		case verdict == pickNew && !(twin && r.repaired(item.Cue)):
 			return admit, true
-		case verdict != pickOld && !twin && r.tools.Independent:
+		case verdict != pickOld && !twin && (r.tools.Independent || rival):
 			return doubtful, true
 		}
 		return refuse, false
@@ -404,32 +585,31 @@ func (r *run) decide(item idea, c comparison, index int, verdict string) (outcom
 	case favour > 0 && h.to == "" && verdict == pickUnsure:
 		// A recogniser skips words as easily as it invents them. Unless the judge
 		// finds them out of place, a person decides whether they were spoken.
-		if r.tools.Independent {
-			return doubtful, true
+		if filler.MatchString(h.from) {
+			return unproven, true
 		}
-		return unproven, true
+		return doubtful, true
 	case favour > 0:
 		return admit, true
 	case favour < 0 && facts && verdict != pickAmiss:
 		// The same number was heard twice. Against that a guess from context counts
-		// for little; if later readings insist, a person is asked.
+		// for little.
 		return refuse, false
 	case verdict == pickOld:
 		return refuse, false
+	case h.to == "" && (verdict == pickNew || verdict == pickAmiss) && !filler.MatchString(h.from):
+		return doubtful, false // the judge never found the words in place
 	case h.from == "" || h.to == "":
 		// Added or dropped words need to be heard; context cannot vouch for them.
 		return unproven, false
 	}
-	misheard := h.misheard()
 	switch {
-	case misheard && favour == 0 && (verdict != pickUnsure || r.repairedElsewhere(h)):
+	case h.misheard() && favour == 0 && !r.fromTitle(h) && (verdict != pickUnsure || r.repairedElsewhere(h)):
 		return admit, false
 	case verdict == pickNew || verdict == pickAmiss:
-		return doubtful, false
-	case misheard || verdict == pickLean:
-		return unproven, false
+		return doubtful, false // it hardly sounds like this, but it reads wrong
 	}
-	return refuse, false
+	return unproven, false // the judge is of two minds
 }
 
 // spelling reports whether a homophone may replace h in its cue. How a name is
@@ -488,13 +668,7 @@ func (h hunk) misheard() bool {
 	return soundAlike(h.from, h.to) >= alike
 }
 
-// nagging reports a change that points at a real problem even when it is not the
-// answer: a similar-sounding word, a number that makes no sense, or a word that
-// has no business being there.
-func nagging(h hunk) bool {
-	return h.misheard() || changesFacts(h.from, h.to) || h.to == "" && !filler.MatchString(h.from)
-}
-
+// filler matches words whose absence nobody would notice.
 var filler = regexp.MustCompile(`(?i)^(?:[嗯呃啊哦喔欸誒唉哎吧呢嘛啦囉的了就是那個這個然後]|um+|uh+|er+|ah+|oh|like|you know|so|well|\s)+$`)
 
 // favours compares both wordings with the second hearing: positive when it
@@ -558,15 +732,27 @@ func (c comparison) around(index int, proposal bool) string {
 // squash keeps only what is spoken, for literal containment.
 func squash(text string) string { return joinKeys(tokenize(text)) }
 
+// quantity matches English number words, which one recogniser writes as digits
+// and the next one confuses with each other: fifteen, fifty.
+var quantity = regexp.MustCompile(`(?i)\b(?:(?:thir|four|fif|six|seven|eigh|nine)teen|(?:twen|thir|for|fif|six|seven|eigh|nine)ty|hundred|thousand|million|billion)\b`)
+
+// counted matches the other ways a number is written: 17th, 10x, 1990s, nine,
+// seventh. Such a word may have been misheard for another word, but one of them does
+// not become another unheard.
+var counted = regexp.MustCompile(`(?i)\b(?:[a-z]*\d[\w.,]*|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|first|second|third|(?:four|fif|six|seven|eigh|nin|ten|eleven|twelf)th)\b`)
+
 var negation = regexp.MustCompile(`(?i)[不沒没無无非別别未勿莫]|\b(?:not|no|never|without|cannot|none|nor)\b|n['’]t\b`)
 
 // changesFacts reports a change to what is claimed rather than to how it is
 // spelled: a quantity, or whether something is denied.
 func changesFacts(from, to string) bool {
-	if !slices.Equal(values(from), values(to)) {
+	words := func(text string) []string { return quantity.FindAllString(strings.ToLower(text), -1) }
+	if !slices.Equal(values(from), values(to)) || !slices.Equal(words(from), words(to)) {
 		return true
 	}
-	return len(negation.FindAllString(from, -1)) != len(negation.FindAllString(to, -1))
+	old, next := counted.FindAllString(strings.ToLower(from), -1), counted.FindAllString(strings.ToLower(to), -1)
+	return len(old) > 0 && len(next) > 0 && !slices.Equal(old, next) ||
+		len(negation.FindAllString(from, -1)) != len(negation.FindAllString(to, -1))
 }
 
 // ruled reports a change the owner's dictionary asks for.
@@ -581,6 +767,12 @@ func (r *run) ruled(h hunk) bool {
 // the question opens again once the place has been heard a second time.
 func (r *run) refusal(cue int64, h hunk) string {
 	return fmt.Sprintf("%d|%s|%s|%t", cue, fold(h.from), fold(h.to), r.state.Heard[cue] != "")
+}
+
+// replaced names a wording the run has given up for another one. Unlike a refusal
+// it does not open again with new evidence, only with evidence that backs it.
+func replaced(cue int64, from, to string) string {
+	return fmt.Sprintf("%d|%s|%s", cue, fold(from), fold(to))
 }
 
 func (r *run) refused(cue int64, h hunk) bool { return r.state.Refused[r.refusal(cue, h)] }
@@ -602,35 +794,57 @@ func (r *run) answered(doubt Doubt) bool {
 	return r.confirmed(doubt.Cue, doubt.Quote) && (r.tools.Independent || doubt.Suggestion == "" || len(values(doubt.Quote)) > 0)
 }
 
+// touches reports a doubt about these words of a cue, or some of them. Two
+// readings of one garbled stretch rarely begin and end at the same word, so two
+// words in common are enough. A doubt without words is about the whole cue, or
+// about words that are missing.
+func touches(doubt Doubt, cue int64, words string) bool {
+	if doubt.Cue != cue {
+		return false
+	}
+	quote, other := keysOf(doubt.Quote), keysOf(words)
+	if len(quote) == 0 || len(other) == 0 {
+		return len(quote) == len(other) || len(quote) == 0 && doubt.Suggestion == ""
+	}
+	size := min(len(quote), len(other), 2)
+	for i := 0; i+size <= len(quote); i++ {
+		for k := 0; k+size <= len(other); k++ {
+			if slices.Equal(quote[i:i+size], other[k:k+size]) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // mergeDoubts replaces what was unsure where the latest reading looked again,
 // and drops doubts whose words are gone.
-func (r *run) mergeDoubts(wanted map[int64]Doubt) {
+func (r *run) mergeDoubts(wanted []Doubt) {
 	s := r.state
 	kept := []Doubt{}
 	for _, doubt := range s.Doubts {
-		newer, asked := wanted[doubt.Cue]
-		stronger := asked && (!newer.Minor || doubt.Minor)
-		switch {
-		case r.changedNow(doubt.Cue), !strings.Contains(squash(r.text(r.at[doubt.Cue])), squash(doubt.Quote)):
-			continue
-		case stronger && (newer.Suggestion != "" || doubt.Suggestion == ""):
-			continue
-		case !stronger && s.Raised[doubt.Cue] == 0 && slices.Contains(s.Open, doubt.Cue) && r.answered(doubt):
-			// It counts as raised once, so a later reading that stumbles over the
-			// same place again brings it up for good.
-			s.Raised[doubt.Cue] = doubt.Round
+		repaired := slices.ContainsFunc(s.Changes[r.mark:], func(c Change) bool { return touches(doubt, c.Cue, c.From) })
+		if repaired || !strings.Contains(squash(r.text(r.at[doubt.Cue])), squash(doubt.Quote)) {
 			continue
 		}
-		// An earlier idea beats a later complaint that has none.
-		doubt.Minor = doubt.Minor && (!asked || newer.Minor)
-		delete(wanted, doubt.Cue)
-		kept = append(kept, doubt)
+		at := slices.IndexFunc(wanted, func(newer Doubt) bool { return touches(newer, doubt.Cue, doubt.Quote) })
+		if at < 0 {
+			doubt.Minor = doubt.Minor || slices.Contains(s.Open, doubt.Cue) && r.answered(doubt)
+			kept = append(kept, doubt)
+			continue
+		}
+		newer := wanted[at]
+		if newer.Minor && !doubt.Minor || newer.Suggestion == "" && doubt.Suggestion != "" {
+			// An earlier idea beats a later complaint that has none.
+			doubt.Minor = doubt.Minor && newer.Minor
+			wanted[at] = doubt
+		}
 	}
 	for _, doubt := range wanted {
 		if !r.options.Decided[doubt.Cue] {
 			kept = append(kept, doubt)
 		}
 	}
-	slices.SortFunc(kept, func(a, b Doubt) int { return r.at[a.Cue] - r.at[b.Cue] })
+	slices.SortStableFunc(kept, func(a, b Doubt) int { return r.at[a.Cue] - r.at[b.Cue] })
 	s.Doubts = kept
 }

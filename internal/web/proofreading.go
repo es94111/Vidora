@@ -43,6 +43,8 @@ type proofreadingItem struct {
 	// Parts is the proposal, or the repair, with its wording marked.
 	Parts []proofread.Part `json:"parts"`
 	Edits []proofread.Edit `json:"edits"`
+	// Spellings are other ways the same name is written; one answer replaces them.
+	Spellings []string `json:"spellings,omitempty"`
 	// Elsewhere counts the other cues the same correction would change.
 	Elsewhere int `json:"elsewhere"`
 }
@@ -101,7 +103,7 @@ func (state *proofreadingState) payload() map[string]any {
 			continue
 		}
 		view := proofreadingItem{ID: item.ID, Kind: item.Kind, Status: status, SegmentIDs: item.Places(state.texts),
-			Quote: item.Quote, Reason: item.Reason, Heard: item.Heard, Before: item.Before, Edits: item.Edits, Parts: []proofread.Part{}}
+			Quote: item.Quote, Reason: item.Reason, Heard: item.Heard, Before: item.Before, Edits: item.Edits, Spellings: item.Rivals(state.texts), Parts: []proofread.Part{}}
 		if view.Edits == nil {
 			view.Edits = []proofread.Edit{}
 		}
@@ -115,7 +117,7 @@ func (state *proofreadingState) payload() map[string]any {
 		switch {
 		case item.Kind == proofread.KindChange:
 			view.Parts = proofread.Parts(item.Before, item.After)
-		case status == proofread.StatusOpen && item.Kind == proofread.KindDoubt:
+		case (status == proofread.StatusOpen || status == proofread.StatusMinor) && item.Kind == proofread.KindDoubt:
 			if view.Suggestion = item.Suggested(view.Text); view.Suggestion != "" {
 				view.Parts = proofread.Parts(view.Text, view.Suggestion)
 				view.Elsewhere = len(report.Elsewhere(item, proofread.Repairs(view.Text, view.Suggestion), state.texts))
@@ -125,7 +127,14 @@ func (state *proofreadingState) payload() map[string]any {
 	}
 	rank := map[string]int{proofread.KindName: 0, proofread.KindDoubt: 1, proofread.KindChange: 2}
 	slices.SortStableFunc(items, func(a, b proofreadingItem) int {
-		return cmp.Or(cmp.Compare(rank[a.Kind], rank[b.Kind]), cmp.Compare(a.StartMS, b.StartMS))
+		order := cmp.Compare(rank[a.Kind], rank[b.Kind])
+		switch a.Kind {
+		case proofread.KindDoubt:
+			return order // the report lists the most useful question first
+		case proofread.KindName:
+			order = cmp.Or(order, cmp.Compare(len(b.SegmentIDs), len(a.SegmentIDs)))
+		}
+		return cmp.Or(order, cmp.Compare(a.StartMS, b.StartMS))
 	})
 	payload["items"], payload["open"] = items, report.Open(state.texts)
 	payload["report"] = map[string]any{
@@ -179,6 +188,10 @@ func (s *Server) apiDecideProofreading(w http.ResponseWriter, r *http.Request, v
 		s.storeFailure(w, err)
 		return
 	}
+	if base != nil && *base != state.revision { // the question may be another one by now
+		writeJSON(w, http.StatusConflict, map[string]any{"error": messageProofreadingStale, "current_revision": state.revision})
+		return
+	}
 	var item *proofread.Item
 	if state.report != nil {
 		item = state.report.Find(itemID)
@@ -197,10 +210,7 @@ func (s *Server) apiDecideProofreading(w http.ResponseWriter, r *http.Request, v
 		s.writeError(w, http.StatusBadRequest, messageProofreadingAction)
 		return
 	}
-	if base == nil {
-		base = &state.revision
-	}
-	current, err := s.rewriteCues(ctx, videoID, owner, changed, *base)
+	current, err := s.rewriteCues(ctx, videoID, owner, changed, state.revision)
 	if err != nil {
 		s.storeFailure(w, err)
 		return

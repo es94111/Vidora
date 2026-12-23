@@ -17,32 +17,6 @@ func fixture(t *testing.T) map[string]any {
 	return testsupport.MustMap(t, testsupport.Load(t, "testdata/speech.json")["speech"])
 }
 
-// rangesOf reads recorded second ranges.
-func rangesOf(t *testing.T, value any) []speech.Range {
-	t.Helper()
-	result := []speech.Range{}
-	for _, pair := range testsupport.MustSlice(t, value) {
-		values := testsupport.MustSlice(t, pair)
-		if len(values) != 2 {
-			t.Fatalf("range needs two bounds: %v", values)
-		}
-		result = append(result, speech.Range{
-			Start: testsupport.Number(t, values[0]),
-			End:   testsupport.Number(t, values[1]),
-		})
-	}
-	return result
-}
-
-// rangesToAny renders second ranges in the fixture's shape.
-func rangesToAny(values []speech.Range) []any {
-	result := make([]any, 0, len(values))
-	for _, value := range values {
-		result = append(result, []any{value.Start, value.End})
-	}
-	return result
-}
-
 // segmentsOf reads the placed segments a normalize case records.
 func segmentsOf(value any) []any {
 	segments, _ := value.([]any)
@@ -58,8 +32,6 @@ func TestSpeechGolden(t *testing.T) {
 	t.Run("constants", func(t *testing.T) {
 		fields := testsupport.MustMap(t, recorded["constants"])
 		want := map[string]float64{
-			"bridge_seconds":       speech.BridgeSeconds,
-			"min_speech_seconds":   speech.MinSpeechSeconds,
 			"default_clip_seconds": float64(speech.DefaultClipSeconds),
 			"max_clip_seconds":     float64(speech.MaxClipSeconds),
 			"min_clip_seconds":     float64(speech.MinClipSeconds),
@@ -67,39 +39,6 @@ func TestSpeechGolden(t *testing.T) {
 		}
 		for name, got := range want {
 			testsupport.CompareJSON(t, fields[name], got)
-		}
-	})
-	t.Run("silence", func(t *testing.T) {
-		for index, item := range testsupport.MustSlice(t, recorded["silence"]) {
-			fields := testsupport.MustMap(t, item)
-			log := testsupport.Field(t, fields, "log")
-			duration := testsupport.Number(t, fields["duration"])
-			t.Run(fmt.Sprintf("case_%d", index), func(t *testing.T) {
-				ranges, err := speech.SilenceRanges(log, duration)
-				testsupport.ExpectOutcome(t, fields["outcome"], func() any { return rangesToAny(ranges) },
-					func() error { return err })
-			})
-		}
-	})
-	t.Run("spans", func(t *testing.T) {
-		for index, item := range testsupport.MustSlice(t, recorded["spans"]) {
-			fields := testsupport.MustMap(t, item)
-			ranges := rangesOf(t, fields["ranges"])
-			duration := testsupport.Number(t, fields["duration"])
-			spans := speech.SpeechSpans(ranges, duration)
-			testsupport.ExpectOutcome(t, fields["outcome"], func() any { return rangesToAny(spans) },
-				func() error { return nil })
-			_ = index
-		}
-	})
-	t.Run("clips", func(t *testing.T) {
-		for _, item := range testsupport.MustSlice(t, recorded["clips"]) {
-			fields := testsupport.MustMap(t, item)
-			speechRuns := rangesOf(t, fields["speech"])
-			limit := testsupport.Number(t, fields["limit"])
-			clips := speech.ClipRanges(speechRuns, limit)
-			testsupport.ExpectOutcome(t, fields["outcome"], func() any { return rangesToAny(clips) },
-				func() error { return nil })
 		}
 	})
 	t.Run("settings", func(t *testing.T) {
@@ -225,11 +164,15 @@ func TestNormalizeClipShapedWords(t *testing.T) {
 // TestTranscribeVideo covers the orchestration seams the baseline has no
 // fixture for: it needs ffmpeg, so the behaviour is asserted here instead.
 func TestTranscribeVideo(t *testing.T) {
-	clips := []speech.Range{{Start: 0, End: 10}, {Start: 10, End: 20}, {Start: 20, End: 30}}
+	clips := []speech.Clip{}
+	for start := 0.0; start < 30; start += 10 {
+		whole := speech.Range{Start: start, End: start + 10}
+		clips = append(clips, speech.Clip{Own: whole, Audio: whole})
+	}
 	deps := func(transcribe func(path, language string) (any, error)) speech.TranscribeDeps {
 		return speech.TranscribeDeps{
 			Duration:   func() (float64, error) { return 60, nil },
-			Ranges:     func(duration float64) ([]speech.Range, error) { return clips, nil },
+			Plan:       func(duration float64) (speech.Plan, error) { return speech.Plan{Clips: clips}, nil },
 			Extract:    func(index int, start, end float64) (string, error) { return fmt.Sprintf("clip-%d", index), nil },
 			Transcribe: transcribe,
 			Getenv:     func(string) string { return "" },
@@ -275,7 +218,7 @@ func TestTranscribeVideo(t *testing.T) {
 	t.Run("resumes completed clips", func(t *testing.T) {
 		var calls atomic.Int32
 		completed := map[int]speech.ClipResult{
-			1: {Segments: []any{map[string]any{"start_ms": 10000}}, Detected: "zh-tw"},
+			1: {Segments: []any{map[string]any{"start_ms": 10000, "end_ms": 11000, "source_text": "kept"}}, Detected: "zh-tw"},
 		}
 		segments, detected, err := speech.TranscribeVideo(
 			deps(func(path, _ string) (any, error) {
@@ -305,7 +248,7 @@ func TestTranscribeVideo(t *testing.T) {
 			attempts++
 			return map[string]any{"text": "", "language": "", "segments": []map[string]any{}}, nil
 		})
-		single.Ranges = func(float64) ([]speech.Range, error) { return clips[:1], nil }
+		single.Plan = func(float64) (speech.Plan, error) { return speech.Plan{Clips: clips[:1]}, nil }
 		segments, detected, err := speech.TranscribeVideo(single, speech.TranscribeOptions{
 			MaxRetries:     2,
 			OnClipComplete: func(_ int, _, _ float64, _ speech.ClipResult) { completed++ },
@@ -328,7 +271,7 @@ func TestTranscribeVideo(t *testing.T) {
 		})
 		// One clip keeps the retry count deterministic: a second failing clip
 		// would be abandoned as soon as the first one gives up.
-		single.Ranges = func(float64) ([]speech.Range, error) { return clips[:1], nil }
+		single.Plan = func(float64) (speech.Plan, error) { return speech.Plan{Clips: clips[:1]}, nil }
 		_, _, err := speech.TranscribeVideo(single,
 			speech.TranscribeOptions{MaxRetries: 2,
 				OnClipRetry: func(_ int, _, _ float64, _ int, failure error, _ time.Duration) { retries++ }})
@@ -360,7 +303,7 @@ func TestTranscribeVideo(t *testing.T) {
 
 	t.Run("no clips means no transcription", func(t *testing.T) {
 		empty := deps(func(path, _ string) (any, error) { return reply(0), nil })
-		empty.Ranges = func(float64) ([]speech.Range, error) { return []speech.Range{}, nil }
+		empty.Plan = func(float64) (speech.Plan, error) { return speech.Plan{}, nil }
 		segments, detected, err := speech.TranscribeVideo(empty, speech.TranscribeOptions{})
 		if err != nil || len(segments) != 0 || detected != "" {
 			t.Fatalf("segments = %v, detected = %q, err = %v", segments, detected, err)

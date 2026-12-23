@@ -153,7 +153,7 @@ struct VideoStatusText: View {
             parts.append(quiet("看到 \(TimeFormat.clock(video.lastPlayedMs))"))
         }
         if video.proofreadingOpen > 0 {
-            parts.append(Text("\(video.proofreadingOpen) 處待確認").foregroundStyle(.orange))
+            parts.append(Text("\(video.proofreadingOpen) 處待確認").foregroundStyle(.attention))
         }
         if parts.isEmpty {
             parts.append(quiet((video.segmentCount ?? 0) > 0 ? "\(video.segmentCount ?? 0) 段字幕" : "尚無逐字稿"))

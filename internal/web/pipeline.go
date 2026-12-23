@@ -13,8 +13,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -552,6 +554,7 @@ func (s *Server) jobStepTranscribe(ctx context.Context, job *jobs.Context) error
 		"candidates":         request.CandidateCodes,
 		"verify":             request.Verify,
 		"provider_signature": signature,
+		"clip_plan":          fmt.Sprintf("%s/%d", speech.PlanVersion, speech.ClipSeconds(s.getenv)),
 	}
 	partial, _ := job.Checkpoint["transcription_partial"].(map[string]any)
 	clips := map[string]any{}
@@ -561,7 +564,7 @@ func (s *Server) jobStepTranscribe(ctx context.Context, job *jobs.Context) error
 		}
 	} else if previous, ok := partial["clips"].(map[string]any); ok && len(previous) > 0 {
 		warn(ctx, job, fmt.Sprintf(
-			"影片來源版本或轉錄語言／服務設定已變更，捨棄 %d 段舊片段並重新轉錄。", len(previous)))
+			"影片來源、轉錄設定或切段方式已變更，捨棄 %d 段舊片段並重新轉錄。", len(previous)))
 	}
 	if len(clips) == 0 {
 		if _, err := job.SaveCheckpoint(ctx, map[string]any{
@@ -583,7 +586,10 @@ func (s *Server) jobStepTranscribe(ctx context.Context, job *jobs.Context) error
 		segments, _ := entry["segments"].([]any)
 		completed[index] = speech.ClipResult{Segments: segments, Detected: textValue(entry["detected"])}
 	}
+	var saving sync.Mutex // clips finish side by side
 	saveClip := func(index int, start, end float64, result speech.ClipResult) {
+		saving.Lock()
+		defer saving.Unlock()
 		clips[strconv.Itoa(index)] = map[string]any{
 			"segments": result.Segments, "detected": result.Detected,
 		}
@@ -608,13 +614,14 @@ func (s *Server) jobStepTranscribe(ctx context.Context, job *jobs.Context) error
 	if err := job.Check(ctx); err != nil {
 		return err
 	}
+	joins := map[speech.JoinResult][]float64{}
 	retryCount, retryDelay := s.transcriptionRetrySettings()
 	segments, detected, err := speech.TranscribeVideo(speech.TranscribeDeps{
 		Duration: func() (float64, error) {
 			return float64(numberOf(video["duration_ms"])) / 1000, nil
 		},
-		Ranges: func(duration float64) ([]speech.Range, error) {
-			return speech.SpeechRanges(ctx, mediaPath, duration, s.getenv)
+		Plan: func(duration float64) (speech.Plan, error) {
+			return speech.PlanRecording(ctx, mediaPath, duration, ai.ReportsTimes(provider), s.getenv)
 		},
 		Extract: func(index int, start, end float64) (string, error) {
 			path := filepath.Join(filepath.Dir(mediaPath), fmt.Sprintf("clip-%d.wav", index))
@@ -634,6 +641,7 @@ func (s *Server) jobStepTranscribe(ctx context.Context, job *jobs.Context) error
 			})
 		},
 		Getenv: s.getenv,
+		Fold:   proofread.FoldRune,
 	}, speech.TranscribeOptions{
 		Language:       request.Code,
 		Candidates:     len(request.CandidateCodes) > 0,
@@ -643,11 +651,14 @@ func (s *Server) jobStepTranscribe(ctx context.Context, job *jobs.Context) error
 		OnProgress:     reportProgress,
 		OnClipComplete: saveClip,
 		OnClipRetry:    logRetry,
+		OnJoin:         func(at float64, result speech.JoinResult) { joins[result] = append(joins[result], at) },
+		OnRepair:       func(found speech.RepairReport) { logRepair(ctx, job, found) },
 		CheckCancelled: func() error { return job.Check(ctx) },
 	})
 	if err != nil {
 		return err
 	}
+	logJoins(ctx, job, joins)
 	if len(segments) == 0 {
 		return errors.New("沒有偵測到可轉錄的語音。")
 	}
@@ -698,6 +709,51 @@ func (s *Server) jobStepTranscribe(ctx context.Context, job *jobs.Context) error
 		return err
 	}
 	return report(ctx, job, "轉錄完成", progressOf(high-1), fmt.Sprintf("已產生 %d 段字幕。", len(saved)))
+}
+
+// logRepair says what the comparison of the words with the sound changed.
+func logRepair(ctx context.Context, job *jobs.Context, found speech.RepairReport) {
+	places := func(spans []speech.Range) string {
+		starts := make([]float64, len(spans))
+		for i, span := range spans {
+			starts[i] = span.Start
+		}
+		return clockList(starts)
+	}
+	if len(found.Restored) > 0 {
+		note(ctx, job, fmt.Sprintf("有 %d 處有人說話卻沒有文字（%s），重聽兩次結果一致，已補上。",
+			len(found.Restored), places(found.Restored)))
+	}
+	if len(found.Invented) > 0 {
+		note(ctx, job, fmt.Sprintf("移除 %d 句辨識模型憑空寫出的文字（%s）。", len(found.Invented), places(found.Invented)))
+	}
+	if len(found.Open) > 0 {
+		warn(ctx, job, fmt.Sprintf("有 %d 處聽起來有人說話，但沒有可靠的文字（%s），建議聽一下。",
+			len(found.Open), places(found.Open)))
+	}
+}
+
+// clockList names the first few places of a list.
+func clockList(seconds []float64) string {
+	names := make([]string, 0, 5)
+	for _, at := range seconds[:min(len(seconds), 5)] {
+		names = append(names, clockText(int64(at*1000)))
+	}
+	if len(seconds) > len(names) {
+		return strings.Join(names, "、") + " 等"
+	}
+	return strings.Join(names, "、")
+}
+
+// logJoins says where the transcripts of two requests could not be lined up by
+// their words, because that is where a word may be missing or appear twice.
+func logJoins(ctx context.Context, job *jobs.Context, joins map[speech.JoinResult][]float64) {
+	doubtful := append(slices.Clone(joins[speech.JoinByTime]), joins[speech.JoinUncertain]...)
+	if len(doubtful) == 0 {
+		return
+	}
+	slices.Sort(doubtful)
+	warn(ctx, job, fmt.Sprintf("有 %d 處片段接合時兩邊的文字對不上（%s），建議聽一下前後幾秒。", len(doubtful), clockList(doubtful)))
 }
 
 // metadataMatches reports whether a saved partial transcription describes the
@@ -881,7 +937,8 @@ func (s *Server) jobStepTranslate(ctx context.Context, job *jobs.Context) error 
 		if cues, cueErr := s.store.ListTranslationCues(ctx, job.VideoID, jobOwner(job)); cueErr == nil {
 			video, _ := s.jobVideo(ctx, job, false)
 			stats := captions.MeasureReading(rows, cues, captions.BudgetFromSettings(settingsOf(video)))
-			job.Note(ctx, fmt.Sprintf("雙語排版共 %d 段，短於一秒 %d 段，超過七秒 %d 段，超出閱讀速度 %d 段。短答及快速語音保留原音同步。", stats.Total, stats.Short, stats.Long, stats.Fast))
+			job.Note(ctx, fmt.Sprintf("雙語排版共 %d 段，短於一秒 %d 段，超過七秒 %d 段。超出閱讀速度的有中文 %d 段、英文 %d 段，說話快的地方以跟上聲音為先。",
+				stats.Total, stats.Short, stats.Long, stats.FastChinese, stats.FastEnglish))
 		}
 	}
 	_, err = job.SaveCheckpoint(ctx, map[string]any{"translate": true})
@@ -919,8 +976,13 @@ func (s *Server) translateAllBatches(ctx context.Context, job *jobs.Context, pro
 		numberOf(job.Checkpoint["subtitle_revision"]) == revision &&
 		textValue(job.Checkpoint["translation_language"]) == language {
 		for i, unit := range units {
-			if last := unit.sources[len(unit.sources)-1]; numberOf(last["id"]) == cursor {
+			at := slices.IndexFunc(unit.sources, func(row map[string]any) bool { return numberOf(row["id"]) == cursor })
+			if at == len(unit.sources)-1 {
 				resumeFrom = i + 1
+				break
+			}
+			if at >= 0 { // an earlier version translated in shorter units
+				resumeFrom = i
 				break
 			}
 		}
@@ -949,7 +1011,10 @@ func (s *Server) translateAllBatches(ctx context.Context, job *jobs.Context, pro
 	remaining := units[resumeFrom:]
 	boundaries := translationBatchBoundaries(remaining, existing)
 	complete := s.jobCompleteForJob(ctx, provider, job, "translate")
-	terms := ai.VideoTerms(segments, ai.GlossaryTerms(job.Glossary))
+	terms, err := s.videoTerms(ctx, job, provider, segments)
+	if err != nil {
+		return err
+	}
 	start := 0
 	var progress translationBatchProgress
 	for index, end := range boundaries {
@@ -1058,9 +1123,11 @@ func (s *Server) jobStepTranslatePreview(ctx context.Context, job *jobs.Context)
 	units := subtitleTranslationUnits(segments, translationLanguage(video, job), nil)
 	total := (len(units) + transcriptBatchSize - 1) / transcriptBatchSize
 	complete := s.jobCompleteForJob(ctx, provider, job, "translate_preview")
-	terms := ai.VideoTerms(segments, ai.GlossaryTerms(job.Glossary))
-	translations := []store.TranslationText{}
-	cues := []any{}
+	terms, err := s.videoTerms(ctx, job, provider, segments)
+	if err != nil {
+		return err
+	}
+	var inputs, candidate []map[string]any
 	if err := report(ctx, job, "產生候選翻譯", progressOf(1), "開始產生候選譯文；目前字幕不會變更。"); err != nil {
 		return err
 	}
@@ -1086,9 +1153,7 @@ func (s *Server) jobStepTranslatePreview(ctx context.Context, job *jobs.Context)
 		if len(translated) != len(batch) {
 			return errors.New("翻譯結果不完整，候選譯文未套用。")
 		}
-		batchTranslations, batchCues, _ := translationWrites(batch, translated)
-		translations = append(translations, batchTranslations...)
-		cues = append(cues, batchCues...)
+		inputs, candidate = append(inputs, input...), append(candidate, translated...)
 		if err := report(ctx, job, "產生候選翻譯", progressOf(85*(index+1)/total),
 			fmt.Sprintf("已完成第 %d／%d 批；目前字幕仍保持不變。", index+1, total)); err != nil {
 			return err
@@ -1097,6 +1162,11 @@ func (s *Server) jobStepTranslatePreview(ctx context.Context, job *jobs.Context)
 	if err := job.Check(ctx); err != nil {
 		return err
 	}
+	candidate, err = repairDrafts(ctx, complete, inputs, candidate, terms, trackRepairLimit(len(units)))
+	if err != nil {
+		return err
+	}
+	translations, cues, _ := translationWrites(units, candidate)
 	preview, err := s.store.SaveTranslationPreview(ctx, job.VideoID, translations, cues, jobOwner(job), revision, digest)
 	if err != nil {
 		return err
@@ -1178,7 +1248,7 @@ func (s *Server) jobStepAssets(ctx context.Context, job *jobs.Context) error {
 		if assets == nil || jobStopError(ctx, err) {
 			return err
 		}
-		job.Warn(ctx, "摘要複審未完成，未通過的欄位沿用先前已核對的版本。")
+		job.Warn(ctx, "摘要複審未完成，未通過的欄位沿用先前已核對的版本，沒有舊版本的欄位先留空。")
 	}
 	if err := job.Check(ctx); err != nil {
 		return err

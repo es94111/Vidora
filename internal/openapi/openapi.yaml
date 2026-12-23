@@ -4817,9 +4817,10 @@ paths:
                   clips: 2
                   independent: true
                   updated_at: "2026-12-22T10:00:00Z"
-                open: 1
+                open: 2
                 revision: 2
                 items:
+                  - { id: "c27f9784d04c484d", kind: name, status: open, segment_ids: [1, 5], start_ms: 0, end_ms: 1800, text: "My name is Priya Ramon.", quote: "Ramon", spellings: ["Raman"], reason: "辨識結果還有「Raman」，聽起來是同一個名字", heard: "", before: "", suggestion: "", parts: [], edits: [], elsewhere: 0 }
                   - { id: "9f2c0d5e7a11b3c4", kind: doubt, status: open, segment_ids: [3], start_ms: 3500, end_ms: 4500, text: "打開卓比特筆記本。", quote: "卓比特", reason: "像是軟體名稱", heard: "打開朱彼特筆記本", before: "打開卓比特筆記本。", suggestion: "打開 Jupyter 筆記本。", parts: [{ text: "打開 " }, { text: "Jupyter", was: "卓比特", changed: true }, { text: " 筆記本。" }], edits: [], elsewhere: 1 }
               schema: { $ref: "#/components/schemas/ProofreadingState" }
         "4XX":
@@ -4835,7 +4836,7 @@ paths:
 
         - `accept`：採用建議，或重新套用改回去的修正。適用 doubt、change。
         - `revert`：把修正改回原文。適用 change。
-        - `keep`：目前的文字正確，不用改。適用 doubt、name。
+        - `keep`：目前的文字正確，不用改。適用 doubt、name。名字有其他寫法 `spellings` 時，全片改成 `quote`。
         - `edit`：改成 `text` 的內容。人名填正確寫法，全片一起更新；其他項目填整段文字。
         - `reopen`：取消確認，恢復成等待確認。適用 doubt、name。
       tags: [captions]
@@ -11278,7 +11279,7 @@ components:
       type: integer
       minimum: 0
       maximum: 7
-      description: AI 轉錄校正最多幾輪。每一輪都要有改善才會繼續，沒有可改的地方就提早停止。1 只通讀一次、不重聽錄音，0 不校正。未提供時使用伺服器預設，值不合法回應 400。
+      description: AI 轉錄校正最多幾輪。從第三輪起，要有新的線索才會繼續，沒有就提早停止。1 只通讀一次、不重聽錄音，0 不校正。未提供時使用伺服器預設，值不合法回應 400。
     ProofreadingPart:
       type: object
       required: [text]
@@ -11292,12 +11293,16 @@ components:
       properties:
         id: { type: string, description: 校正項目 ID。 }
         kind: { type: string, enum: [change, doubt, name], description: change 是已修正的字句，doubt 是 AI 無法確定的字句，name 是只聽得到讀音、需要確認寫法的人名。 }
-        status: { type: string, enum: [open, applied, reverted, kept, edited], description: open 等待確認，applied 修正已寫入字幕，reverted 已改回原文，kept 已確認目前的文字正確，edited 已由人改成其他文字。 }
+        status: { type: string, enum: [open, minor, applied, reverted, kept, edited], description: open 等待確認，minor 是沒有其他證據的小疑問，不計入等待確認，applied 修正已寫入字幕，reverted 已改回原文，kept 已確認目前的文字正確，edited 已由人改成其他文字。 }
         segment_ids: { type: array, items: { type: integer }, description: 相關字幕段落。人名會列出所有出現的段落。 }
         start_ms: { type: integer, description: 段落開始時間。 }
         end_ms: { type: integer, description: 段落結束時間。 }
         text: { type: string, description: 段落目前的文字。 }
         quote: { type: string, description: 有疑問的字詞或人名。 }
+        spellings:
+          type: array
+          items: { type: string }
+          description: 同一個英文名字在逐字稿裡的其他寫法，讀音分不出哪個才對。keep 選定 quote，edit 帶 text 選定另一種寫法，其餘寫法會一起改。只有一種寫法時不提供。
         reason: { type: string, description: 判斷依據。 }
         heard: { type: string, description: 重聽錄音時另一次辨識的結果。 }
         before: { type: string, description: 修正前的文字。疑點則是校正結束時的文字。 }
@@ -11321,7 +11326,7 @@ components:
       required: [limit, stopped, start_sound, rounds, heard_ms, clips, independent, updated_at]
       properties:
         limit: { type: integer, minimum: 1, maximum: 7, description: 這次校正最多幾輪。 }
-        stopped: { type: string, enum: [clean, limit], description: clean 表示最後一輪已找不到可改的地方而提早停止，limit 表示做滿輪數。 }
+        stopped: { type: string, enum: [clean, limit], description: clean 表示沒有新的線索而提早停止，limit 表示做滿輪數。 }
         start_sound: { type: number, description: 校正前沒有問題的段落比例（百分比，依後續各輪的結果回推）。 }
         rounds:
           type: array

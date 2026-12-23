@@ -19,7 +19,7 @@ export function lesson(texts: readonly string[] = ["今天談正則化", "請李
 export function item(overrides: Partial<ProofreadingItemInfo> = {}): ProofreadingItemInfo {
   return {
     id: "d1", kind: "doubt", status: "open", segmentIds: ["s0"], startMs: 0, endMs: 4_000, text: "今天談正則化",
-    quote: "正則化", reason: "重聽不一致", heard: "", before: "", suggestion: "今天談正規化",
+    quote: "正則化", spellings: [], reason: "重聽不一致", heard: "", before: "", suggestion: "今天談正規化",
     parts: [{ text: "今天談", was: "", changed: false }, { text: "正規化", was: "正則化", changed: true }],
     edits: [], elsewhere: 0, ...overrides,
   };
@@ -28,6 +28,13 @@ export function item(overrides: Partial<ProofreadingItemInfo> = {}): Proofreadin
 export const nameItem = item({
   id: "n1", kind: "name", segmentIds: ["s1", "s2"], startMs: 5_000, endMs: 9_000, text: "請李炭老師說明",
   quote: "李炭", suggestion: "", parts: [], reason: "",
+});
+
+/** 同一個模型名稱被辨識成三種寫法，沒有證據能分出哪個才對。 */
+export const spelledTexts = ["REM reads it first", "We remove the noise", "then REM answers and Realm", "so RE-M wins"];
+export const spelledItem = item({
+  id: "n2", kind: "name", segmentIds: ["s0", "s2", "s3"], text: spelledTexts[0], quote: "REM", spellings: ["Realm", "RE-M"],
+  suggestion: "", parts: [], reason: "同一個名字也寫成「Realm」「RE-M」，讀音分不出來。",
 });
 
 export function report(overrides: Partial<ProofreadingReportInfo> = {}): ProofreadingReportInfo {

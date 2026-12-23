@@ -329,6 +329,7 @@ interface AppTranslationCueMutation {
 interface AppTranslationCueResponse {
   segments?: AppSegment[];
   translation_cues?: AppTranslationCue[];
+  caption_timeline?: AppVideo["caption_timeline"];
   revision?: number;
 }
 
@@ -340,6 +341,7 @@ interface AppTranscriptSaveResponse {
   segment: AppSegment;
   segments?: AppSegment[];
   translation_cues?: AppTranslationCue[];
+  caption_timeline?: AppVideo["caption_timeline"];
   revision?: number;
 }
 
@@ -1225,9 +1227,9 @@ function playbackCueLookup(video: AppVideo | null) {
   return (cue: AppTranslationCue) => playbackByOriginalId.get(String(cue.id)) ?? cue;
 }
 
-function setTranslationCues(cues: AppTranslationCue[] | null | undefined, revision: number | null | undefined = null, segments?: AppSegment[]) {
-  if (!state.video || !Array.isArray(cues)) return;
-  replaceSubtitleTracks(state.video, segments ?? state.video.segments, cues, revision);
+function setTranslationCues(result: AppTranslationCueResponse) {
+  if (!state.video) return;
+  replaceSubtitleTracks(state.video, result.segments ?? state.video.segments, result.translation_cues ?? [], result.revision, result.caption_timeline);
   renderTranscript();
   renderCurrentCaption();
 }
@@ -3503,7 +3505,7 @@ function subtitleCueMutation(path: string, body: AppTranslationCueMutation, mess
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   }).then((result) => {
     if (state.video?.id !== videoId) return;
-    setTranslationCues(result.translation_cues || [], result.revision, result.segments);
+    setTranslationCues(result);
     notify(message);
   }).catch((error: unknown) => notify((error as Error).message));
 }
@@ -3658,7 +3660,7 @@ function renderTranslationCues(query = "") {
           });
           if (state.video?.id !== videoId) return;
           state.editingTranslationCueId = null;
-          setTranslationCues(result.translation_cues || [], result.revision, result.segments);
+          setTranslationCues(result);
           notify("譯文字幕已儲存");
         } catch (error: unknown) { notify((error as Error).message); save.disabled = false; }
       });
@@ -3858,7 +3860,7 @@ function renderTranscript() {
           });
           if (state.video?.id !== videoId) return;
           const updated = result.segments ?? state.video.segments.map((item) => item.id === segment.id ? result.segment : item);
-          replaceSubtitleTracks(state.video, updated, result.translation_cues, result.revision);
+          replaceSubtitleTracks(state.video, updated, result.translation_cues, result.revision, result.caption_timeline);
           state.editingSegmentId = null;
           renderTranscript();
           renderCurrentCaption();
