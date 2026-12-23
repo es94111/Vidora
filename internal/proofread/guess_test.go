@@ -120,6 +120,27 @@ func TestAPossessiveSoundsLikeNothing(t *testing.T) {
 	}
 }
 
+// A doubt about two undecided words is part of their question, or listed by itself when
+// nobody has put the two to the judge.
+func TestADoubtIsNeverLost(t *testing.T) {
+	r := &run{options: english, at: map[int64]int{}, cues: cuesOf(wishes...)}
+	for i, cue := range r.cues {
+		r.at[cue.ID] = i
+	}
+	r.index()
+	doubt := Doubt{Cue: 1, Quote: "genie", Before: wishes[0], Suggestion: "You ask the GenAI for a program.", Minor: true, Apart: true}
+	for name, voted := range map[string]map[string]votes{"voted on": {pairKey("genie", "GenAI"): {1: pickNew}}, "not voted on": {}} {
+		r.state = &State{Doubts: []Doubt{doubt}, Votes: voted}
+		if len(voted) > 0 {
+			r.state.Guesses = []Pair{{"genie", "GenAI"}}
+		}
+		r.prepare()
+		if listed, asked := slices.Concat(r.open(), r.minor()), r.names(); len(listed)+len(asked) != 1 || len(asked) != len(voted) {
+			t.Errorf("%s: listed %+v, asked %+v", name, listed, asked)
+		}
+	}
+}
+
 func TestTwoGuessesAboutOneWord(t *testing.T) {
 	cues := cuesOf(wishes...)
 	report := NewReport(cues, english, false, nil, &Result{Names: []Name{

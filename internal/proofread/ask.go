@@ -539,7 +539,7 @@ func (r *run) guesses() []Name {
 func (r *run) swaps(doubt Doubt) (hunk, bool) {
 	if doubt.Suggestion != "" {
 		for _, h := range compare(doubt.Before, doubt.Suggestion).hunks {
-			if r.undecided(h.from, h.to) {
+			if len(r.state.Votes[pairKey(h.from, h.to)]) > 0 && r.undecided(h.from, h.to) {
 				return h, true
 			}
 		}
