@@ -268,7 +268,7 @@ func Repairs(before, after string) []Pair {
 	pairs := []Pair{}
 	for _, h := range compare(before, after).hunks {
 		pair := Pair{From: h.from, To: h.to}
-		if repeatable(h.from) && h.to != "" && !slices.Contains(pairs, pair) {
+		if sameElsewhere(h.from) && h.to != "" && !slices.Contains(pairs, pair) {
 			pairs = append(pairs, pair)
 		}
 	}

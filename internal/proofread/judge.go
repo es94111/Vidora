@@ -538,11 +538,20 @@ func (r *run) decide(item idea, c comparison, index int, verdict string) (outcom
 	case rival && favour <= 0:
 		// Both words fit this video, so the judge would take either of them. Only
 		// the sound of this very place can tell, and one recogniser hearing the
-		// same thing twice has not told.
-		if verdict == pickNew && (favour == 0 || !r.tools.Independent) {
-			return doubtful, false
+		// same thing twice has not told. It hardly confuses two ordinary words that
+		// sound as different as input and output.
+		switch {
+		case verdict != pickNew || favour < 0 && r.tools.Independent:
+			return refuse, false
+		case soundAlike(h.from, h.to) < near && !r.isName(h.from) && !r.isName(h.to):
+			return unproven, false
 		}
-		return refuse, false
+		return doubtful, false
+	case favour <= 0 && r.steady(h.from) && h.to != "":
+		if verdict == pickOld || verdict == pickUnsure {
+			return refuse, false
+		}
+		return unproven, false
 	case item.Source == fromEcho:
 		// Nobody questioned these words; only a clear answer may change them.
 		if verdict == pickNew && favour >= 0 {

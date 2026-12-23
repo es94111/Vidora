@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -378,6 +379,48 @@ func TestMisheardTermIsNoSecondWord(t *testing.T) {
 	m.oneWord, m.broken = nil, func(prompt string) bool { return strings.Contains(prompt, "in_A") }
 	if result = mustRun(t, cuesOf(texts...), Options{Rounds: 7}, m.tools()); len(result.Texts) != 0 || len(result.Doubts) != 2 {
 		t.Fatalf("no readable answer: texts %v, doubts %+v", result.Texts, result.Doubts)
+	}
+}
+
+// Two words the recogniser knows and that sound clearly different are not swapped
+// because the other one makes more sense, unless they are the same word misheard.
+func TestKnownWordsAreNotSwappedByContext(t *testing.T) {
+	texts := []string{"The input goes first.", "Here is the output.", "It takes the input again.", "Then the output is ready.", "Thank you."}
+	reads := func(_ int, text, _ string) string {
+		return replaces("takes the input", "takes the output")(0, text, "")
+	}
+	m := &model{t: t, reads: reads, picks: prefers("takes the output")}
+	cues := cuesOf(texts...)
+	result := mustRun(t, cues, english, m.tools())
+	if len(result.Texts) != 0 || len(result.Doubts) != 0 || len(result.Minor) != 1 || result.Minor[0].Cue != 3 {
+		t.Errorf("by context alone: texts %v, doubts %+v, minor %+v", result.Texts, result.Doubts, result.Minor)
+	}
+	// The recording may still have it.
+	if result = mustRun(t, cues, english, m.listening("It takes the output again.")); result.Texts[3] != "It takes the output again." {
+		t.Errorf("heard: texts %v, doubts %+v", result.Texts, result.Doubts)
+	}
+	m = &model{t: t, reads: replaces("possess", "process"), picks: prefers("process"), oneWord: func(_, _ string) bool { return true }}
+	result = mustRun(t, cuesOf("The possess can run for months.", "A process has memory.", "How do we stop the possess?", "Each process ends."), english, m.tools())
+	if result.Texts[1] != "The process can run for months." || result.Texts[3] != "How do we stop the process?" {
+		t.Errorf("one word misheard: texts %v, doubts %+v", result.Texts, result.Doubts)
+	}
+}
+
+// Letters are spoken one by one. An abbreviation written the same way again and again
+// was heard, however much better known another one is.
+func TestSteadyAbbreviationStands(t *testing.T) {
+	m := &model{t: t, reads: replaces("成 AT", "成 AR", "個 AT", "個 AR", "比 AT", "比 AR", "RJF", "RGF"), picks: prefers(" AR", "RGF")}
+	cues := cuesOf("也縮寫成 AT。", "這個 AT 的 decoder。", "NAT 比 AT 快。", "RJF 只出現一次。", "謝謝大家。")
+	result := mustRun(t, cues, Options{Rounds: 7}, m.tools())
+	if want := map[int64]string{4: "RGF 只出現一次。"}; !reflect.DeepEqual(result.Texts, want) || len(result.Doubts) != 0 || len(result.Minor) != 1 {
+		t.Fatalf("texts %v, doubts %+v, minor %+v", result.Texts, result.Doubts, result.Minor)
+	}
+	// Whoever looks at the doubt settles every place with one answer.
+	report, texts := NewReport(cues, Options{Rounds: 7}, false, nil, result), textsOf(cues, result.Texts)
+	at := slices.IndexFunc(report.Items, func(item Item) bool { return item.Minor })
+	texts = answered(t, report, report.Items[at].ID, Decision{Action: ActionAccept, Everywhere: true}, texts)
+	if texts[1] != "也縮寫成 AR。" || texts[2] != "這個 AR 的 decoder。" || texts[3] != "NAT 比 AR 快。" {
+		t.Errorf("after one answer: %v", texts)
 	}
 }
 

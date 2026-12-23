@@ -40,19 +40,26 @@ func (r *run) unsupported(doubt Doubt) bool {
 // minor lists the other doubts. Half of them are real mistakes, so whoever has the
 // time can look at them, but nobody is made to.
 func (r *run) minor() []Doubt {
-	return slices.DeleteFunc(slices.Clone(r.state.Doubts), func(doubt Doubt) bool { return !r.unsupported(doubt) })
+	list, _ := once(slices.DeleteFunc(slices.Clone(r.state.Doubts), func(doubt Doubt) bool { return !r.unsupported(doubt) }))
+	return list
 }
 
-// doubts are the open doubts as a person gets to see them: the same correction is
-// asked about once, and the most useful question comes first.
-func (r *run) doubts() []Doubt {
+// once keeps the first of the doubts that one answer settles, and counts the places.
+func once(doubts []Doubt) ([]Doubt, map[string]int) {
 	list, places := []Doubt{}, map[string]int{}
-	for _, doubt := range r.open() {
+	for _, doubt := range doubts {
 		key := correctionIn(doubt)
 		if places[key]++; key == "" || places[key] == 1 {
 			list = append(list, doubt)
 		}
 	}
+	return list, places
+}
+
+// doubts are the open doubts as a person gets to see them: the same correction is
+// asked about once, and the most useful question comes first.
+func (r *run) doubts() []Doubt {
+	list, places := once(r.open())
 	weight := func(doubt Doubt) int {
 		c, kind := compare(doubt.Before, doubt.Suggestion), 0
 		_, differs := r.heardInstead(doubt)
@@ -73,7 +80,7 @@ func (r *run) doubts() []Doubt {
 // correctionIn identifies a correction that can be made everywhere at once, or is "".
 func correctionIn(doubt Doubt) string {
 	c := compare(doubt.Before, doubt.Suggestion)
-	if doubt.Apart || doubt.Suggestion == "" || len(c.hunks) != 1 || c.hunks[0].to == "" || !repeatable(c.hunks[0].from) {
+	if doubt.Apart || doubt.Suggestion == "" || len(c.hunks) != 1 || c.hunks[0].to == "" || !sameElsewhere(c.hunks[0].from) {
 		return ""
 	}
 	return c.hunks[0].from + "|" + c.hunks[0].to // to the letter: that is how it is replaced
@@ -109,9 +116,24 @@ func (r *run) naming(doubt Doubt) bool {
 		return false
 	}
 	return slices.ContainsFunc(compare(doubt.Before, doubt.Suggestion).hunks, func(h hunk) bool {
-		return h.misheard() && (r.isName(h.from) || r.isName(h.to))
+		return h.misheard() && !r.steady(h.from) && (r.isName(h.from) || r.isName(h.to))
 	})
 }
+
+var abbreviation = regexp.MustCompile(`^[A-Z]{2,3}$`)
+
+// steady reports a short abbreviation the recogniser wrote more than once. It is
+// spoken letter by letter, so it was heard, however much better known another one is.
+func (r *run) steady(words string) bool {
+	count := 0
+	for _, cue := range r.cues {
+		count += standing(cue.Text, words)
+	}
+	return count > 1 && abbreviation.MatchString(words)
+}
+
+// sameElsewhere reports words that mean the same wherever they stand.
+func sameElsewhere(words string) bool { return repeatable(words) || abbreviation.MatchString(words) }
 
 // isName reports words the overview listed as a term or a person, or that are
 // written the way only names are: PostgreSQL, GenAI.
@@ -213,8 +235,8 @@ func phrase(words string) bool {
 
 var innerCapital = regexp.MustCompile(`[A-Za-z][A-Z]`)
 
-// rivals reports two words in Latin letters that a recogniser confuses, although
-// both belong in this video: it wrote each of them more than once. A talk about AI
+// rivals reports two words in Latin letters that both seem to belong in this video:
+// the recogniser wrote each of them more than once. A talk about AI
 // can be about a genie as well as about GenAI, unless they turned out to be one word
 // (see sortPairs). Two forms of one word are left to the judge, who knows the
 // grammar, and so is Chinese, whose near homophones hardly
@@ -224,11 +246,8 @@ func (r *run) rivals(from, to string) bool {
 	if !repeatable(from) || !repeatable(to) || strings.ContainsFunc(from+to, isHan) || stem(from) == stem(to) || r.state.OneWord[pairKey(from, to)] {
 		return false
 	}
-	least, alikeness := near, soundAlike(from, to)
-	if r.isName(from) || r.isName(to) {
-		least = alike
-	}
-	return alikeness >= least && alikeness < homophone && r.stands(from) > 1 && r.stands(to) > 1
+	alikeness := soundAlike(from, to)
+	return alikeness >= alike && alikeness < homophone && r.stands(from) > 1 && r.stands(to) > 1
 }
 
 const pairSystem = "你是影片聽寫的審稿員。"
