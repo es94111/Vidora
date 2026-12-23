@@ -201,3 +201,26 @@ func TestQuoteHasOneSpeaker(t *testing.T) {
 		t.Error("a sentence over two rows of one speaker was refused")
 	}
 }
+
+// Nobody speaks LaTeX: the -1 of an inverse matrix is not a figure to look up.
+func TestFormulasAreNoFigures(t *testing.T) {
+	proof := indexReadingProof([]map[string]any{
+		{"start_ms": 0, "end_ms": 4000, "source_text": "The first Lambda is 3, and we want the exponential of A t."},
+		{"start_ms": 4000, "end_ms": 8000, "source_text": "So we multiply S by it and by S inverse."},
+	}, "")
+	for text, wrong := range map[string]bool{
+		`Use $e^{At} = S e^{\Lambda t} S^{-1}$ to find it.`: false,
+		`將矩陣 $S$ 乘以 $e^{\Lambda t}$ 和逆矩陣 $S^{-1}$。`:         false,
+		`The answer is \(S e^{\Lambda t} S^{-1}\).`:         false,
+		`Multiply S by the exponential of Lambda and S^-1.`: false,
+		`用 Lambda 的指數乘上 S⁻¹。`:                               false,
+		`The first Lambda is 5.`:                            true,
+		`The first $\lambda$ is 3, and Lambda is 5.`:        true,
+		`The course costs $45 to $60.`:                      true,
+		`The course costs $45-$60.`:                         true,
+	} {
+		if faults := proof.fieldFaults("summary_original", text); (len(faults) > 0) != wrong {
+			t.Errorf("%s: %+v", text, faults)
+		}
+	}
+}

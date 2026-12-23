@@ -180,11 +180,19 @@ func indexReadingProof(rows []map[string]any, chapters string) readingProof {
 	return p
 }
 
+// A formula is written the way nobody speaks, so its digits cannot be looked up in
+// the transcript. A dollar sign before a digit ends no formula: $45-$60.
+var (
+	formula  = regexp.MustCompile(`(?s)\$\$.+?\$\$|\\\(.+?\\\)|\\\[.+?\\\]|\$[^\s$](?:[^$\n]*[^\s$])?\$([^0-9]|$)`)
+	exponent = regexp.MustCompile(`\^(?:\{[^}]*\}|\([^)]*\)|[-+−]?\w+)|[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻]+|[₀-₉]+`)
+)
+
 // Headings, list ordinals and seek points are structure, not claims.
 // A literal single-digit count in the prose is still a fact to check.
 func readingProse(body string) string {
 	body = quoteTime.ReplaceAllString(body, "")
-	return listOrdinal.ReplaceAllString(assetTime.ReplaceAllString(body, ""), "")
+	body = listOrdinal.ReplaceAllString(assetTime.ReplaceAllString(body, ""), "")
+	return exponent.ReplaceAllString(formula.ReplaceAllString(body, "$1"), "")
 }
 
 // A source and a summary can contain the same numbers with the subjects
