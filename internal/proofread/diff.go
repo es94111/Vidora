@@ -411,14 +411,16 @@ func (c comparison) apply(keep func(index int) bool) string {
 		last, _ = utf8.DecodeLastRuneInString(text)
 		restored = back
 	}
-	at := 0
+	at, behind := 0, false
 	agreed := func(end int) {
 		for ; at < end; at++ {
 			item := c.b[at]
-			if i, ok := c.same[at]; ok && (item.kind == number || c.a[i].kind == number ||
+			// Behind words that stay or stay out, a sentence begins where it did.
+			if i, ok := c.same[at]; ok && (item.kind == number || c.a[i].kind == number || behind && strings.EqualFold(item.text, c.a[i].text) ||
 				strings.Count(item.text, "-") != strings.Count(c.a[i].text, "-") && innerCapital.MatchString(item.text+" "+c.a[i].text)) {
 				item.text = c.a[i].text
 			}
+			behind = behind && item.kind == gap
 			write(item.text, false)
 		}
 	}
@@ -432,7 +434,7 @@ func (c comparison) apply(keep func(index int) bool) string {
 		case h.from == "" || h.to == "":
 			agreed(proposal.start)
 			write(convert(written(c.a[old.start:old.end])), false)
-			at = proposal.end
+			at, behind = proposal.end, true
 		default:
 			agreed(h.b0)
 			write(convert(h.from), true)

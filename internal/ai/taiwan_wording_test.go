@@ -68,6 +68,28 @@ func TestTaiwanWordingIsConsistent(t *testing.T) {
 			t.Errorf("%s becomes %s and then %s", rule.word, rule.taiwan, got)
 		}
 	}
+	// The sections of a summary are found by the words of their headings, whatever
+	// the talk is about.
+	for _, names := range summaryHeadingAliases {
+		for _, name := range names {
+			if got := all.Replace(name); got != name {
+				t.Errorf("the heading %s becomes %s", name, got)
+			}
+		}
+	}
+}
+
+// A summary whose headings are not recognised is not shown at all.
+func TestASummaryAboutAProjectKeepsItsHeadings(t *testing.T) {
+	talk := []map[string]any{{"source_text": "The project was a success."}}
+	body := taiwaneseReading(map[string]string{
+		"summary_full_original": "## Core conclusion\nThe project was a success.",
+		"summary_full_zh":       "## 核心結論\n這個項目成功了。\n\n## 章節重點\n- 開始。\n\n## 關鍵引述\n未提供可核對的直接引述。\n\n## 行動項目\n- 完成項目。",
+	}, talk)["summary_full_zh"]
+	shown, ok := NormalizeReadingAsset("summary_full_zh", body, true)
+	if want := "## 核心結論\n這個專案成功了。\n\n## 章節重點\n- 開始。\n\n## 關鍵引述\n未提供可核對的直接引述。\n\n## 行動項目\n- 完成專案。"; !ok || shown != want {
+		t.Errorf("usable %v, got %q", ok, shown)
+	}
 }
 
 // Every way a translation reaches the viewer writes the words of Taiwan.

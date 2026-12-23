@@ -376,6 +376,27 @@ describe("features/library/LibraryToolbar", () => {
 });
 
 describe("features/library/LibrarySidebar", () => {
+  it("does not call the library empty before it is there", async () => {
+    const answers = [
+      () => Promise.reject(createHttpError(503, { message: "忙碌中" })),
+      () => Promise.resolve({ folders: [] }),
+    ];
+    const store = useLibraryStore();
+    store.setClient(clientDouble({ listFolders: (archived) => (archived ? Promise.resolve({ folders: [] }) : answers.shift()!()) }));
+    const wrapper = mountWith(LibrarySidebar);
+    expect(wrapper.get(".library-empty-note").text()).toBe("載入中…");
+    expect(wrapper.get("#videoCount").text()).toBe("");
+
+    await store.refresh(null).catch(() => undefined);
+    await flushPromises();
+    expect(wrapper.get(".library-empty-note").text()).toBe("無法載入");
+
+    await store.refresh(null);
+    await flushPromises();
+    expect(wrapper.get(".library-empty-note").text()).toBe("目前沒有資料夾");
+    expect(wrapper.get("#videoCount").text()).toBe("0");
+  });
+
   it("renders the bulk-move bar, undo strip and reorder hint (L05)", async () => {
     const moves: string[][] = [];
     const undos: MoveUndoInfo[] = [{

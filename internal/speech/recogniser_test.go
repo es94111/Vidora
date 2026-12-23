@@ -208,3 +208,51 @@ func TestNoSecondListenWithoutTimes(t *testing.T) {
 		t.Errorf("err = %v, %d requests, report %+v", err, len(s.asked), report)
 	}
 }
+
+// Some services answer a whole request with a single phrase, however long it is,
+// and time only its words. Joined at every cut, such phrases ran through the
+// entire recording.
+func TestOnePhraseForAWholeRequestIsOpened(t *testing.T) {
+	sound := spoken(3000, Range{0, 1800}, Range{1812, 3000})
+	for _, c := range []struct {
+		name    string
+		stop    int // a full stop after every so many words
+		longest float64
+	}{{"sentences", 9, 9}, {"no punctuation", 0, 2 * untimedSeconds}} {
+		s := &service{answer: func(_ int, _ Range, words []any) (any, error) {
+			text := []string{}
+			for _, item := range words {
+				word := item.(map[string]any)
+				if at := 0; c.stop > 0 {
+					if _, err := fmt.Sscanf(word["text"].(string), "w%d", &at); err == nil && at%c.stop == 0 {
+						word["text"] = word["text"].(string) + "."
+					}
+				}
+				text = append(text, word["text"].(string))
+			}
+			first, last := words[0].(map[string]any), words[len(words)-1].(map[string]any)
+			return map[string]any{"segments": []any{map[string]any{"start": first["start"], "end": last["end"], "text": strings.Join(text, " "), "words": words}}}, nil
+		}}
+		segments, err := s.transcribe(t, sound, true, TranscribeOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertWords(t, segments, sound, 0.5)
+		assertOrdered(t, segments)
+		for _, item := range segments {
+			p, _ := pieceOf(item)
+			if seconds := float64(p.end-p.start) / 1000; seconds > c.longest {
+				t.Errorf("%s: one phrase lasts %.0f s with %d words", c.name, seconds, len(p.words))
+			}
+			if p.start < 1_800_000 && p.end > 1_812_000 {
+				t.Errorf("%s: a phrase runs across the pause: %d–%d ms", c.name, p.start, p.end)
+			}
+			if last := p.words[len(p.words)-1]; p.end != last.end {
+				t.Errorf("%s: the phrase at %d ms ends %d ms after its last word", c.name, p.start, p.end-last.end)
+			}
+			if c.stop > 0 && strings.Contains(strings.TrimSuffix(p.text, "."), ".") {
+				t.Errorf("two sentences in one phrase: %q", p.text)
+			}
+		}
+	}
+}

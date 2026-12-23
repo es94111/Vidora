@@ -478,9 +478,6 @@ func splitSpan(layout *textLayout, span [2]int, limit int) [][2]int {
 	}
 	pieces := make([][2]int, 0, 4)
 	for layout.width(start, end) > limit {
-		if len(pieces) >= MaxPiecesPerCue {
-			break
-		}
 		startIndex := layout.index(start)
 		endIndex := layout.index(end)
 		allowed := layout.widths[startIndex] + limit
@@ -543,8 +540,10 @@ func splitSpan(layout *textLayout, span [2]int, limit int) [][2]int {
 	return pieces
 }
 
+// capSpans keeps every piece long enough to be read. What is over the limit stays in
+// the last piece, so a cue of many minutes gets one more for every second.
 func capSpans(spans [][2]int, durationMS int) [][2]int {
-	maximum := maxInt(1, minInt(MaxPiecesPerCue, maxInt(1, durationMS)/MinPieceMS))
+	maximum := maxInt(1, minInt(maxInt(MaxPiecesPerCue, durationMS/1000), durationMS/MinPieceMS))
 	if len(spans) <= maximum {
 		return spans
 	}

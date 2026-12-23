@@ -330,3 +330,58 @@ func TestJoinClipsKeepsLetteredSpeakersApart(t *testing.T) {
 		t.Errorf("speakers = %v, %v", a, b)
 	}
 }
+
+// A long phrase is opened by its own word times. Some words are written another
+// way than they are timed, and there may be nothing to say after the last stop.
+func TestOpenedKeepsEveryWordAtItsTime(t *testing.T) {
+	text, words := "", []spokenWord{}
+	for i := range 120 {
+		shown, timed := fmt.Sprintf("w%d", i), fmt.Sprintf("w%d", i)
+		if i%8 == 3 {
+			shown, timed = fmt.Sprint(i), "number"
+		}
+		if i%6 == 5 {
+			shown += "."
+		}
+		text += shown + " "
+		at := i * 1000
+		if i >= 60 {
+			at += 20_000 // a long pause in the middle
+		}
+		words = append(words, spokenWord{timed, at, at + 800})
+	}
+	parts := opened(piece{start: 0, end: 139_800, text: strings.TrimSpace(text) + " …”", words: words})
+	if len(parts) != 20 {
+		t.Fatalf("%d parts", len(parts))
+	}
+	said := 0
+	for i, p := range parts {
+		first := i * 6000
+		if i >= 10 {
+			first += 20_000
+		}
+		if p.start != first || p.end != first+5800 || len(p.words) != 6 {
+			t.Errorf("sentence %d %q runs %d–%d with %d words, want %d–%d with 6", i, p.text, p.start, p.end, len(p.words), first, first+5800)
+		}
+		said += len(p.words)
+	}
+	if said != len(words) {
+		t.Errorf("%d of %d words left", said, len(words))
+	}
+
+	// Without a full stop, or with nothing but one at the very end.
+	for _, tail := range []string{"", ".", ". )", "。」 ♪"} {
+		plain := strings.TrimSpace(strings.ReplaceAll(text, ".", "")) + tail
+		parts := opened(piece{start: 0, end: 139_800, text: plain, words: words})
+		said = 0
+		for _, p := range parts {
+			said += len(p.words)
+			if p.end-p.start > untimedSeconds*1000 {
+				t.Errorf("%q: a part of %d ms", tail, p.end-p.start)
+			}
+		}
+		if got := strings.Join(strings.Fields(texts(segmentsOf(parts))), " "); said != len(words) || strings.Join(strings.Fields(strings.ReplaceAll(got, " | ", " ")), " ") != strings.Join(strings.Fields(plain), " ") {
+			t.Errorf("%q: %d of %d words left, or the text changed", tail, said, len(words))
+		}
+	}
+}

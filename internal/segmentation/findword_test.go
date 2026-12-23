@@ -1,6 +1,10 @@
 package segmentation
 
-import "testing"
+import (
+	"fmt"
+	"strings"
+	"testing"
+)
 
 // TestFindWordUsesRuneOffsets pins the mixed-script fix: callers place words
 // against rune-indexed spans, so findWord must report rune offsets. The old
@@ -91,5 +95,39 @@ func TestShortAlignedBoundary(t *testing.T) {
 	}}, 7, 68)
 	if err != nil || len(rows) != 2 || rows[0]["end_ms"] != 100 || len(rows[1]["word_timings"].([]any)) != 1 {
 		t.Fatalf("lost short aligned word: %v %v", err, rows)
+	}
+}
+
+// A cue of forty minutes is cut to its end. The rest used to stay in one piece
+// after the two hundredth, which left a single line on screen for minutes.
+func TestALongCueIsCutToItsEnd(t *testing.T) {
+	for name, stop := range map[string]int{"sentences": 8, "no punctuation": 0} {
+		text, words := []string{}, []any{}
+		for i := range 4000 {
+			word := fmt.Sprintf("word%d", i)
+			if stop > 0 && i%stop == stop-1 {
+				word += "."
+			}
+			text = append(text, word)
+			words = append(words, map[string]any{"text": word, "start_ms": i * 600, "end_ms": i*600 + 500})
+		}
+		pieces, err := SplitCue(map[string]any{"start_ms": 0, "end_ms": 2_400_000, "source_text": strings.Join(text, " "), "word_timings": words},
+			DefaultMaxSeconds, DefaultMaxWidth)
+		if err != nil {
+			t.Fatal(err)
+		}
+		timed, said := 0, []string{}
+		for _, piece := range pieces {
+			start, end := piece["start_ms"].(int), piece["end_ms"].(int)
+			if line := piece["source_text"].(string); end-start > 8000 || DisplayWidth(line) > DefaultMaxWidth {
+				t.Errorf("%s: %d–%d ms, %d wide", name, start, end, DisplayWidth(line))
+			} else {
+				said = append(said, line)
+			}
+			timed += len(piece["word_timings"].([]any))
+		}
+		if timed != 4000 || strings.Join(said, " ") != strings.Join(text, " ") {
+			t.Errorf("%s: %d words kept their time in %d pieces, or the text changed", name, timed, len(pieces))
+		}
 	}
 }

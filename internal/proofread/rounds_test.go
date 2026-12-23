@@ -564,3 +564,61 @@ func TestEnglishNumbersNeedToBeHeard(t *testing.T) {
 		t.Fatalf("texts %v, doubts %+v", result.Texts, result.Doubts)
 	}
 }
+
+// Some recognisers write down every uh and say gonna where others tidy up. Neither is
+// a mistake, and nobody wants to be asked.
+func TestTriflesAreNeitherChangedNorAsked(t *testing.T) {
+	for _, c := range []struct{ said, heard, other string }{
+		{"Uh, so we shipped it on Friday.", "So we shipped it on Friday.", "uh"},
+		{"And, um, the tests were green.", "And the tests were green.", "um"},
+		{"We shipped it anyway.", "Ah, we shipped it anyway.", ""},
+		{"I'm gonna tell you a story.", "I'm going to tell you a story.", "gonna"},
+		{"They want to leave early.", "They wanna leave early.", "want to"},
+		{"There were 3 teams that year.", "There were three teams that year.", "3"},
+		{"It has um three parts.", "It has 3 parts.", "um three"},
+		{"嗯，我們上週就上線了。", "我們上週就上線了。", "嗯"},
+	} {
+		for _, pick := range []string{"first", "heard", "?", "X"} {
+			for _, independent := range []bool{true, false} {
+				m := &model{t: t, reads: func(_ int, text, _ string) string {
+					if text == c.said {
+						return c.heard
+					}
+					return ""
+				}, doubts: func(text string) string {
+					if text == c.said {
+						return c.other
+					}
+					return ""
+				}, picks: func(a, b, _ string) string {
+					switch {
+					case pick == "first":
+						return a
+					case pick == "heard" && unmark(b) == c.heard:
+						return b
+					case pick == "heard":
+						return a
+					}
+					return pick
+				}}
+				tools := m.listening(c.heard + " Thank you.")
+				tools.Independent = independent
+				result := mustRun(t, cuesOf(c.said, "Thank you."), Options{Rounds: 7}, tools)
+				if len(result.Texts) != 0 || len(result.Changes) != 0 || len(result.Doubts) != 0 {
+					t.Errorf("%q, judge %s, independent %v: texts %v, doubts %+v", c.said, pick, independent, result.Texts, result.Doubts)
+				}
+			}
+		}
+	}
+	// What is said besides still counts.
+	for said, heard := range map[string]string{
+		"Uh, it took us fifty weeks.": "It took us fifteen weeks.",
+		"Um, we can ship it today.":   "We can't ship it today.",
+	} {
+		m := &model{t: t, picks: func(_, _, _ string) string { return "?" }}
+		result := mustRun(t, cuesOf(said, "Thank you."), Options{Rounds: 7}, m.listening(heard+" Thank you."))
+		if len(result.Texts) != 0 || len(result.Doubts) != 1 {
+			t.Errorf("%q against %q: texts %v, doubts %+v", said, heard, result.Texts, result.Doubts)
+		}
+	}
+}
