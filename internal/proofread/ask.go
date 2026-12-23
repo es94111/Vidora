@@ -264,11 +264,11 @@ func phrase(words string) bool {
 var innerCapital = regexp.MustCompile(`[A-Za-z][A-Z]`)
 
 // rivals reports two words in Latin letters that both seem to belong in this video:
-// the recogniser wrote each of them more than once. A talk about AI
-// can be about a genie as well as about GenAI. When they turn out to be one word (see
-// sortPairs) the judge may repair it, but not a name, whose spelling the judge does
-// not know either. Regular endings are left to the judge as well, and so is Chinese, whose near homophones hardly
-// ever fit the same sentence.
+// the recogniser wrote each of them more than once. A talk about AI can be about a
+// genie as well as about GenAI. When they turn out to be one word (see sortPairs) the
+// judge may repair it, but not a name, whose spelling the judge does not know either.
+// Regular endings are left to the judge as well, and so is Chinese, whose near
+// homophones hardly ever fit the same sentence.
 func (r *run) rivals(from, to string) bool {
 	from, to = bare(from), bare(to)
 	if !repeatable(from) || !repeatable(to) || strings.ContainsFunc(from+to, isHan) || stem(from) == stem(to) ||
