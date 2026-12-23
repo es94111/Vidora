@@ -24,6 +24,8 @@ type model struct {
 	// picks chooses between two versions of a sentence: the better one, "?" or
 	// "X".
 	picks func(a, b, heard string) string
+	// oneWord reports that two words that sound alike are the same one, misheard.
+	oneWord func(a, b string) bool
 	// broken makes a reply unreadable.
 	broken func(prompt string) bool
 	people []string
@@ -87,6 +89,17 @@ func (m *model) complete(messages []ai.Message, _ bool) (string, error) {
 			}
 		}
 		reply, err := json.Marshal(item{"fixes": fixes, "doubts": doubts})
+		return string(reply), err
+	case pairSystem:
+		answers := []map[string]any{}
+		for _, row := range rows {
+			pick := pickTwo
+			if m.oneWord != nil && m.oneWord(row.A, row.B) {
+				pick = pickOne
+			}
+			answers = append(answers, map[string]any{"n": row.N, "pick": pick})
+		}
+		reply, err := json.Marshal(map[string]any{"answers": answers})
 		return string(reply), err
 	case judgeSystem:
 		answers := []map[string]any{}

@@ -355,6 +355,32 @@ func TestWordsThatBothBelongAreDecidedByEar(t *testing.T) {
 	}
 }
 
+// The recogniser writes a term rightly here and wrongly there. That makes the wrong
+// form no second word: it is repaired, not asked about place by place.
+func TestMisheardTermIsNoSecondWord(t *testing.T) {
+	texts := []string{"先看 Encoder 的架構。", "你看 incoder 這邊。", "Encoder 有很多層。", "所以 incoder 跟 Decoder 不同。", "這就是 Encoder。", "謝謝大家。"}
+	asked := 0
+	m := &model{t: t, terms: []string{"Encoder"}, reads: replaces("incoder", "Encoder"), picks: prefers("Encoder"), oneWord: func(a, b string) bool {
+		if asked++; !strings.EqualFold(a+b, "incoderencoder") && !strings.EqualFold(b+a, "incoderencoder") {
+			t.Errorf("asked about %s and %s", a, b)
+		}
+		return true
+	}}
+	result := mustRun(t, cuesOf(texts...), Options{Rounds: 7}, m.tools())
+	if want := map[int64]string{2: "你看 Encoder 這邊。", 4: "所以 Encoder 跟 Decoder 不同。"}; !reflect.DeepEqual(result.Texts, want) || len(result.Doubts) != 0 || asked != 2 {
+		t.Fatalf("texts %v, doubts %+v, asked %d times", result.Texts, result.Doubts, asked)
+	}
+	// One answer each way is no answer: the words stay as they are, and a person decides.
+	m.oneWord = func(a, b string) bool { return a == "incoder" }
+	if result = mustRun(t, cuesOf(texts...), Options{Rounds: 7}, m.tools()); len(result.Texts) != 0 || len(result.Doubts) != 2 || !result.Doubts[0].Apart {
+		t.Fatalf("undecided: texts %v, doubts %+v", result.Texts, result.Doubts)
+	}
+	m.oneWord, m.broken = nil, func(prompt string) bool { return strings.Contains(prompt, "in_A") }
+	if result = mustRun(t, cuesOf(texts...), Options{Rounds: 7}, m.tools()); len(result.Texts) != 0 || len(result.Doubts) != 2 {
+		t.Fatalf("no readable answer: texts %v, doubts %+v", result.Texts, result.Doubts)
+	}
+}
+
 func TestOrdinaryWordsCanBothBelongToo(t *testing.T) {
 	m := &model{t: t, reads: replaces("comment", "commit"), picks: prefers("commit")}
 	result := mustRun(t, cuesOf("Leave a comment there.", "Then commit the file.", "The comment explains why.", "Every commit is small."), Options{Rounds: 7, Language: "en"}, m.tools())

@@ -212,6 +212,7 @@ type State struct {
 	Terms      []term           `json:"terms"`
 	People     []string         `json:"people"`
 	Spellings  [][]string       `json:"spellings"` // names the recogniser wrote in several ways
+	OneWord    map[string]bool  `json:"one_word"`  // whether two words that sound alike are the same one
 	Texts      map[int64]string `json:"texts"`
 	Studying   bool             `json:"studying"` // the second half of a round
 	Checking   bool             `json:"checking"` // the round's repairs are compared again
@@ -348,6 +349,9 @@ func (r *run) prepare() {
 	}
 	if s.Tried == nil {
 		s.Tried = map[int64]string{}
+	}
+	if s.OneWord == nil {
+		s.OneWord = map[string]bool{}
 	}
 	if s.Read == nil {
 		s.Read = map[int64]string{}

@@ -45,6 +45,9 @@ func (r *run) judge() error {
 	s := r.state
 	questions := r.questions()
 	groups := slices.Collect(slices.Chunk(questions, judgeBatch))
+	if pairs := r.unsorted(questions); s.Cursor >= len(groups) && len(pairs) > 0 {
+		return r.sortPairs(pairs)
+	}
 	if s.Cursor < len(groups) {
 		answers, err := batch(r, r.step("judge"), len(groups), func(i int) ([]string, error) { return r.vote(groups[i]) })
 		if err != nil {
@@ -58,7 +61,7 @@ func (r *run) judge() error {
 		}
 	}
 	switch {
-	case s.Cursor < len(groups):
+	case s.Cursor < len(groups) || len(r.unsorted(questions)) > 0: // saved before the next request
 	case s.Checking:
 		r.takeBack()
 		s.Cursor, s.Ideas = 0, nil

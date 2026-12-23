@@ -56,6 +56,10 @@ func (c *chance) complete(messages []ai.Message, _ bool) (string, error) {
 	}
 	fixes, doubts, answers := []any{}, []any{}, []any{}
 	for _, row := range rows {
+		if system == pairSystem {
+			answers = append(answers, map[string]any{"n": row.N, "pick": []string{pickOne, pickTwo}[c.dice(2, min(row.A, row.B))]})
+			continue
+		}
 		if system == judgeSystem {
 			a, b := c.dice(1000, row.A), c.dice(1000, row.B) // the better version, whichever side it is on
 			pick := []string{"?", "X", "A"}[min(c.dice(8, min(a, b)), 2)]

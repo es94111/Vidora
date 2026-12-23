@@ -198,21 +198,55 @@ func compare(before, after string) comparison {
 	return c
 }
 
-// split divides a change of several words that were each misheard for their
-// counterpart, so that a name does not change unnoticed with the word beside it.
+// split divides a change that is more than one, so that each is judged by itself:
+// several words that were each misheard for their counterpart, or a foreign word
+// repaired while Chinese slips in or out beside it.
 func (c comparison) split(h hunk) []hunk {
-	left, right, parts := content(c.a[h.a0:h.a1]), content(c.b[h.b0:h.b1]), []hunk{}
-	if len(left) != len(right) {
+	between := func(a0, a1, b0, b1 int) []hunk {
+		if a0 == a1 && b0 == b1 {
+			return nil
+		}
+		return []hunk{{joinTokens(c.a[a0:a1]), joinTokens(c.b[b0:b1]), a0, a1, b0, b1}}
+	}
+	a0, a1 := foreign(c.a, h.a0, h.a1)
+	b0, b1 := foreign(c.b, h.b0, h.b1)
+	if a0 == a1 || b0 == b1 || (a0 > h.a0 || a1 < h.a1) && (b0 > h.b0 || b1 < h.b1) || soundAlike(joinTokens(c.a[a0:a1]), joinTokens(c.b[b0:b1])) < alike {
 		return []hunk{h}
 	}
-	for i := range left {
-		a, b := h.a0+left[i], h.b0+right[i]
-		if c.a[a].kind != word || c.b[b].kind != word || soundAlike(c.a[a].text, c.b[b].text) < alike {
-			return []hunk{h}
-		}
-		parts = append(parts, hunk{c.a[a].text, c.b[b].text, a, a + 1, b, b + 1})
+	parts := between(h.a0, a0, h.b0, b0)
+	left, right := content(c.a[a0:a1]), content(c.b[b0:b1])
+	each := len(left) == len(right)
+	for i := 0; each && i < len(left); i++ {
+		each = soundAlike(c.a[a0+left[i]].text, c.b[b0+right[i]].text) >= alike
 	}
-	return parts
+	if !each {
+		parts = append(parts, between(a0, a1, b0, b1)...)
+	} else {
+		for i := range left {
+			parts = append(parts, between(a0+left[i], a0+left[i]+1, b0+right[i], b0+right[i]+1)...)
+		}
+	}
+	return append(parts, between(a1, h.a1, b1, h.b1)...)
+}
+
+// foreign finds the words in another script among tokens: from the first to the last,
+// or nothing when Chinese stands between them.
+func foreign(tokens []token, start, end int) (int, int) {
+	first, last := end, end
+	for i := start; i < end; i++ {
+		if tokens[i].kind == word {
+			if first == end {
+				first = i
+			}
+			last = i + 1
+		}
+	}
+	for i := first; i < last; i++ {
+		if tokens[i].kind == han || tokens[i].kind == number {
+			return end, end
+		}
+	}
+	return first, last
 }
 
 func content(tokens []token) []int {
