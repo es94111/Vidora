@@ -258,6 +258,9 @@ func (r *run) settle() {
 		s.Judged[change.Cue] = judged[change.Cue]
 	}
 	for _, item := range s.Flags {
+		if item.Quote != "" && inFull(item.Quote) == "" {
+			continue
+		}
 		doubt := Doubt{Cue: item.Cue, Round: s.Round, Quote: item.Quote, Reason: item.Why, Minor: true}
 		known := slices.ContainsFunc(wanted, func(d Doubt) bool { return touches(d, doubt.Cue, doubt.Quote) })
 		if !known && strings.Contains(squash(r.text(r.at[item.Cue])), squash(item.Quote)) {
@@ -519,6 +522,8 @@ func (r *run) decide(item idea, c comparison, index int, verdict string) (outcom
 	switch {
 	case verdict == pickRule:
 		return admit, false
+	case h.trifling():
+		return refuse, false
 	case r.tools.Independent && favour > 0 && r.state.Refused[replaced(item.Cue, h.from, h.to)] && phrase(h.to) && soundAlike(h.from, h.to) < near:
 		// Two recognisers may mishear one word alike, but not a whole phrase. The
 		// words the run put in its place were a guess.
@@ -668,6 +673,37 @@ func (h hunk) misheard() bool {
 	return soundAlike(h.from, h.to) >= alike
 }
 
+// trifling reports two wordings that are no mistake of either recogniser: one writes
+// down an uh, the casual form of the same words or a small number in letters, and the
+// other tidies up.
+func (h hunk) trifling() bool { return inFull(h.from) == inFull(h.to) }
+
+// inFull is what a careful writer makes of the words.
+func inFull(text string) string {
+	words := []string{}
+	for _, item := range tokenize(text) {
+		if item.kind == gap || hesitation.MatchString(item.key) {
+			continue
+		}
+		if full, ok := casual[item.key]; ok {
+			item.key = full
+		}
+		words = append(words, item.key)
+	}
+	return strings.Join(words, " ")
+}
+
+var hesitation = regexp.MustCompile(`^(?:u+h*m+|u+h+|e+rm*|a+h+|h+m+|[嗯呃])$`)
+
+var casual = map[string]string{
+	"gonna": "going to", "wanna": "want to", "gotta": "got to", "kinda": "kind of", "sorta": "sort of", "dunno": "don't know",
+	"lemme": "let me", "gimme": "give me", "cause": "because", "cuz": "because", "ok": "okay", "alright": "all right",
+	"zero": "0", "one": "1", "two": "2", "three": "3", "four": "4", "five": "5", "six": "6", "seven": "7", "eight": "8", "nine": "9",
+	"ten": "10", "eleven": "11", "twelve": "12", "thirteen": "13", "fourteen": "14", "fifteen": "15", "sixteen": "16", "seventeen": "17",
+	"eighteen": "18", "nineteen": "19", "twenty": "20", "thirty": "30", "forty": "40", "fifty": "50", "sixty": "60", "seventy": "70",
+	"eighty": "80", "ninety": "90",
+}
+
 // filler matches words whose absence nobody would notice.
 var filler = regexp.MustCompile(`(?i)^(?:[嗯呃啊哦喔欸誒唉哎吧呢嘛啦囉的了就是那個這個然後]|um+|uh+|er+|ah+|oh|like|you know|so|well|\s)+$`)
 
@@ -784,7 +820,12 @@ func (r *run) confirmed(cue int64, quote string) bool {
 	if stated := values(quote); len(stated) == 1 && stated[0] == words {
 		return slices.Contains(values(heard), words) // 4 is not part of 40
 	}
-	return heard != "" && utf8.RuneCountInString(words) >= 2 && strings.Contains(squash(heard), words)
+	if heard == "" || utf8.RuneCountInString(words) < 2 || !strings.Contains(squash(heard), words) {
+		return false
+	}
+	return !slices.ContainsFunc(compare(r.text(r.at[cue]), heard).hunks, func(h hunk) bool {
+		return h.from != "" && !h.trifling() && touches(Doubt{Cue: cue, Quote: quote}, cue, h.from) // can't does not confirm can
+	})
 }
 
 // answered reports a doubt the second hearing settles for now: the recording

@@ -35,7 +35,7 @@ func (r *run) open() []Doubt {
 
 func (r *run) unsupported(doubt Doubt) bool {
 	_, differs := r.heardInstead(doubt)
-	return doubt.Minor && !differs && !r.naming(doubt)
+	return doubt.Minor && (!differs || filler.MatchString(doubt.Quote)) && !r.naming(doubt)
 }
 
 // minor lists the other doubts. Half of them are real mistakes, so whoever has the
@@ -97,7 +97,7 @@ func (r *run) heardInstead(doubt Doubt) (string, bool) {
 	}
 	c, differs := compare(r.text(at), r.state.Heard[doubt.Cue]), false
 	text := c.graft(func(h hunk) bool {
-		if h.from == "" || !touches(doubt, doubt.Cue, h.from) || r.refused(doubt.Cue, h) {
+		if h.from == "" || h.trifling() || !touches(doubt, doubt.Cue, h.from) || r.refused(doubt.Cue, h) {
 			return false
 		}
 		differs = true
