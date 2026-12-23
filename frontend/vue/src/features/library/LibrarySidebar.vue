@@ -99,7 +99,7 @@ watch(() => currentFolder.value?.id, (id) => {
     <FolderList @manage-folder="emit('manage-folder', $event)" />
     <section class="library-section videos-section" aria-label="影片">
       <div class="sidebar-heading">
-        <span class="heading-text">影片 <span id="videoCount">{{ store.visibleVideos.length }}</span></span>
+        <span class="heading-text">影片 <span id="videoCount">{{ store.loaded ? store.visibleVideos.length : '' }}</span></span>
         <span class="sidebar-heading-actions">
           <button
             id="shareFolderButton"

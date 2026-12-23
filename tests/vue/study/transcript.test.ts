@@ -51,6 +51,17 @@ describe("transcript rows", () => {
     expect(buildTranscriptRows("bilingual", same)[0].translation).toBe("");
   });
 
+  it("numbers the people who talk, and names nobody when there is only one", () => {
+    const talk = (...speakers: string[]) => {
+      const source = sourceOf(speakers.map((_, at) => `第 ${at} 句`));
+      return buildTranscriptRows("original", { ...source, segments: source.segments.map((segment, at) => ({ ...segment, speaker: speakers[at] })) })
+        .map((row) => row.speaker);
+    };
+    expect(talk("0", "0", "0")).toEqual(["", "", ""]);
+    expect(talk("0", "2", "0", "")).toEqual(["講者 1", "講者 2", "講者 1", ""]);
+    expect(talk("Kent", "Kent")).toEqual(["Kent", "Kent"]);
+  });
+
   it("stays on the last sentence through a pause", () => {
     const rows = buildTranscriptRows("original", sourceOf(["一", "二", "三"]));
     expect(currentRowIndex(rows, 4_500)).toBe(0);

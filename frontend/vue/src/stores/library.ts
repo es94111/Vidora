@@ -169,6 +169,8 @@ export const useLibraryStore = defineStore("library", () => {
   const savingOrder = computed(() => savingOrderFolderId.value !== null && savingOrderFolderId.value === currentFolderId.value);
   const mutating: Ref<boolean> = ref(false);
   const status: Ref<LibraryStatus> = ref("idle");
+  /** 清單至少載入過一次；在那之前「沒有資料夾」還不是事實。 */
+  const loaded = ref(false);
   const errorMessage: Ref<string> = ref("");
   /** One-shot flow notices/errors (legacy notify() copy); views toast them. */
   const lastNotice: Ref<string> = ref("");
@@ -421,6 +423,7 @@ export const useLibraryStore = defineStore("library", () => {
         return edit ? { ...video, ...edit } : video;
       });
       loadedQuery = JSON.stringify(query);
+      loaded.value = true;
       updateAvailableTags(query, videos.value);
       libraryTotal.value = videoPayload.total;
       if (!folders.value.some((folder) => folder.id === currentFolderId.value)) {
@@ -1133,6 +1136,7 @@ export const useLibraryStore = defineStore("library", () => {
     savingOrder,
     mutating,
     status,
+    loaded,
     errorMessage,
     lastNotice,
     lastError,

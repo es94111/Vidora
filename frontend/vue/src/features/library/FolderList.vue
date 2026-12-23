@@ -111,7 +111,7 @@ function metaTitle(folder: FolderListItem): string {
         ><UiIcon name="more" /></button>
       </div>
       <p v-if="filteredFolders.length === 0" class="library-empty-note">
-        {{ store.search.trim() ? '沒有符合的資料夾' : '目前沒有資料夾' }}
+        {{ store.search.trim() ? '沒有符合的資料夾' : store.loaded ? '目前沒有資料夾' : store.status === 'error' ? '無法載入' : '載入中…' }}
       </p>
     </nav>
     <CreateFolderDialog :open="creatingFolder" @close="creatingFolder = false" />

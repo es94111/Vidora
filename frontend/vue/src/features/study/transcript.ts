@@ -48,6 +48,14 @@ function cueDiffers(source: TranscriptSource): (cue: TranslationCueInfo) => bool
   return (cue) => differs(cue.text, cue.sourceSegmentIds.map((id) => texts.get(id) ?? "").join(" "));
 }
 
+/** 辨識服務多半只給編號（0、1…）。一個人從頭說到尾就不標，好幾個人才照出場順序寫成「講者 1」。 */
+function speakerNames(segments: readonly SubtitleSegmentInfo[]): (speaker: string) => string {
+  const labels = [...new Set(segments.map((segment) => segment.speaker ?? ""))].filter(Boolean);
+  return (speaker) => /^\d+$/.test(speaker)
+    ? labels.length > 1 ? `講者 ${labels.indexOf(speaker) + 1}` : ""
+    : speaker;
+}
+
 export function hasTranslations(source: TranscriptSource): boolean {
   return source.cues.length > 0
     ? source.cues.some(cueDiffers(source))
@@ -75,6 +83,7 @@ export function buildTranscriptRows(mode: TranscriptMode, source: TranscriptSour
     }
   }
   const worthShowing = cueDiffers(source);
+  const nameOf = speakerNames(source.segments);
   return source.segments.map((segment) => {
     const own = translations.get(segment.id) ?? [];
     const translated = source.cues.length > 0
@@ -85,7 +94,7 @@ export function buildTranscriptRows(mode: TranscriptMode, source: TranscriptSour
       segmentId: segment.id,
       cueId: own.length === 1 ? own[0].id : "",
       ...clock(source.segmentClock(segment)),
-      speaker: segment.speaker ?? "",
+      speaker: nameOf(segment.speaker ?? ""),
       source: mode === "translated" ? "" : segment.sourceText,
       translation: mode === "translated"
         ? segment.translatedText || segment.sourceText
