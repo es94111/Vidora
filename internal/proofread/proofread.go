@@ -276,7 +276,9 @@ type run struct {
 	tools   Tools
 	state   *State
 	chinese bool
-	mark    int // changes made before the settling in progress
+	wrote   []string        // the cues as the recogniser wrote them, see spaced
+	forms   map[string]form // every word it wrote
+	mark    int             // changes made before the settling in progress
 	noting  sync.Mutex
 }
 
@@ -295,6 +297,7 @@ func Run(cues []Cue, options Options, tools Tools, saved *State) (*Result, error
 		r.at[cue.ID] = len(r.cues)
 		r.cues = append(r.cues, cue)
 	}
+	r.index()
 	r.chinese = r.isChinese()
 	digest := Digest(cues, options)
 	r.state = saved

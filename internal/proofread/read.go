@@ -452,15 +452,20 @@ func (r *run) leaks(at int, before, after string) bool {
 func (r *run) echo() {
 	taken := r.proposed()
 	repairs := slices.DeleteFunc(r.repairs(), func(c Change) bool { return r.rivals(c.From, c.To) })
+	wrong := make([]string, len(repairs))
+	for k, repair := range repairs {
+		wrong[k] = spaced(repair.From)
+	}
 	for i, cue := range r.cues {
 		if taken[cue.ID] || r.options.Decided[cue.ID] {
 			continue
 		}
 		text, heard := r.text(i), squash(r.state.Heard[cue.ID])
-		next := text
-		for _, repair := range repairs {
-			if repair.Cue != cue.ID && within(repair.From, next) && !strings.Contains(heard, squash(repair.From)) {
+		next, line := text, spaced(text)
+		for k, repair := range repairs {
+			if repair.Cue != cue.ID && strings.Contains(line, wrong[k]) && !strings.Contains(heard, squash(repair.From)) {
 				next = respell(next, repair.From, repair.To)
+				line = spaced(next)
 			}
 		}
 		if next != text {

@@ -45,10 +45,11 @@ func (r *run) judge() error {
 	s := r.state
 	questions := r.questions()
 	groups := slices.Collect(slices.Chunk(questions, judgeBatch))
-	if pairs := r.unsorted(questions); s.Cursor >= len(groups) && len(pairs) > 0 {
-		return r.sortPairs(pairs)
-	}
-	if s.Cursor < len(groups) {
+	if s.Cursor >= len(groups) {
+		if pairs := r.unsorted(questions); len(pairs) > 0 {
+			return r.sortPairs(pairs)
+		}
+	} else {
 		answers, err := batch(r, r.step("judge"), len(groups), func(i int) ([]string, error) { return r.vote(groups[i]) })
 		if err != nil {
 			return err
@@ -797,10 +798,10 @@ func (r *run) answered(doubt Doubt) bool {
 // words in common are enough. A doubt without words is about the whole cue, or
 // about words that are missing.
 func touches(doubt Doubt, cue int64, words string) bool {
-	quote, other := keysOf(doubt.Quote), keysOf(words)
 	if doubt.Cue != cue {
 		return false
 	}
+	quote, other := keysOf(doubt.Quote), keysOf(words)
 	if len(quote) == 0 || len(other) == 0 {
 		return len(quote) == len(other) || len(quote) == 0 && doubt.Suggestion == ""
 	}

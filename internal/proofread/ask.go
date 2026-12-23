@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/es94111/vidora/internal/ai"
 )
@@ -125,11 +126,14 @@ var abbreviation = regexp.MustCompile(`^[A-Z]{2,3}$`)
 // steady reports a short abbreviation the recogniser wrote more than once. It is
 // spoken letter by letter, so it was heard, however much better known another one is.
 func (r *run) steady(words string) bool {
+	if !abbreviation.MatchString(words) {
+		return false
+	}
 	count := 0
 	for _, cue := range r.cues {
 		count += standing(cue.Text, words)
 	}
-	return count > 1 && abbreviation.MatchString(words)
+	return count > 1
 }
 
 // sameElsewhere reports words that mean the same wherever they stand.
@@ -169,22 +173,43 @@ func (r *run) respells(from, to string) bool {
 	if r.stands(to) > 0 {
 		return r.capitalised(to)
 	}
-	return slices.ContainsFunc(r.cues, func(cue Cue) bool {
-		return slices.ContainsFunc(tokenize(cue.Text), func(item token) bool {
-			return item.kind == word && item.key != fold(from) && innerCapital.MatchString(item.text) && soundAlike(item.text, from) >= near && r.capitalised(item.text)
-		})
-	})
+	for text, other := range r.forms {
+		if other.key != fold(from) && innerCapital.MatchString(text) && soundAlike(text, from) >= near && r.capitalised(text) {
+			return true
+		}
+	}
+	return false
+}
+
+// form is a word the recogniser wrote: how comparison sees it, and how often it
+// stands like this.
+type form struct {
+	key   string
+	count int
+}
+
+// index reads the recogniser's transcript once. It never changes during a run, and
+// every question about a word goes through all of it.
+func (r *run) index() {
+	r.wrote, r.forms = make([]string, len(r.cues)), map[string]form{}
+	for i, cue := range r.cues {
+		r.wrote[i] = spaced(cue.Text)
+		for _, item := range tokenize(cue.Text) {
+			if item.kind == word {
+				r.forms[item.text] = form{item.key, r.forms[item.text].count + 1}
+			}
+		}
+	}
 }
 
 // capitalised reports a word the recogniser mostly wrote like a name.
 func (r *run) capitalised(name string) bool {
-	small, all := 0, 0
-	for _, cue := range r.cues {
-		for _, item := range tokenize(cue.Text) {
-			if slices.Equal(keysOf(item.text), keysOf(name)) {
-				if all++; unicode.IsLower([]rune(item.text)[0]) {
-					small++
-				}
+	small, all, key := 0, 0, squash(name)
+	for text, item := range r.forms {
+		if item.key == key {
+			all += item.count
+			if first, _ := utf8.DecodeRuneInString(text); unicode.IsLower(first) {
+				small += item.count
 			}
 		}
 	}
@@ -365,9 +390,9 @@ func tells(h hunk, heard string) int {
 
 // stands counts the cues in which the recogniser wrote the words, or a name with 's.
 func (r *run) stands(words string) int {
-	count := 0
-	for _, cue := range r.cues {
-		if within(words, cue.Text) || within(words+"'s", cue.Text) {
+	count, plain, owning := 0, spaced(words), spaced(words+"'s")
+	for _, line := range r.wrote {
+		if strings.Contains(line, plain) || strings.Contains(line, owning) {
 			count++
 		}
 	}
@@ -393,10 +418,10 @@ func apart(from, to string) (string, string) {
 }
 
 // within reports whole words, so that an app is not found in an apple.
-func within(words, text string) bool {
-	spaced := func(text string) string { return " " + strings.Join(keysOf(text), " ") + " " }
-	return strings.Contains(spaced(text), spaced(words))
-}
+func within(words, text string) bool { return strings.Contains(spaced(text), spaced(words)) }
+
+// spaced writes the words the way comparison sees them, with a space on both sides.
+func spaced(text string) string { return " " + strings.Join(keysOf(text), " ") + " " }
 
 // near is how close two ordinary words must sound to be taken for each other.
 const near = 0.75
