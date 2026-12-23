@@ -317,7 +317,7 @@ async function updateTranslations(): Promise<void> {
         <label v-if="!isName" class="study-check"><input v-model="everywhere" type="checkbox" :disabled="saving"><span>這支影片其他同樣的寫法也一起改</span></label>
         <label v-if="!item.guess" class="study-check"><input v-model="remember" type="checkbox" :disabled="saving"><span>之後的影片也用這個寫法</span></label>
         <div class="rv-actions">
-          <button class="small-primary" type="submit" :disabled="saving">{{ isName ? "全片改成這個寫法" : "儲存" }}</button>
+          <button class="small-primary" type="submit" :disabled="saving">{{ item.guess ? "改成這個詞" : isName ? "全片改成這個寫法" : "儲存" }}</button>
           <button class="outline-button" type="button" :disabled="saving" @click="cancelEdit">取消</button>
         </div>
       </form>

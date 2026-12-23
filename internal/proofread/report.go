@@ -67,6 +67,8 @@ type Item struct {
 	Spellings []string `json:"spellings,omitempty"`
 	// Guess marks a word of which nobody but a model thinks that it is another one.
 	Guess bool `json:"guess,omitempty"`
+	// Only lists the cues in question when the words may be right in others.
+	Only []int64 `json:"only,omitempty"`
 	// Minor marks a doubt nothing else supports. It waits for nobody.
 	Minor bool `json:"minor,omitempty"`
 	// Apart marks a choice between two words that both belong in the video: the
@@ -90,7 +92,7 @@ func NewReport(cues []Cue, options Options, independent bool, names []string, re
 		HeardMS: result.HeardMS, Clips: result.Clips, Independent: independent, Items: []Item{},
 		Cues: map[int64]string{}, Settled: []int64{}, Names: names}
 	add := func(item Item) {
-		item.ID = digestOf(item.Kind, strconv.FormatInt(item.Cue, 10), item.Quote, item.Before, item.After, item.Suggestion)
+		item.ID = digestOf(item.Kind, strconv.FormatInt(item.Cue, 10), item.Quote, item.Before, item.After, item.Suggestion, strings.Join(item.Spellings, "|"))
 		report.Items = append(report.Items, item)
 	}
 	edits, left := map[int64][]Edit{}, map[int64]string{}
@@ -116,11 +118,19 @@ func NewReport(cues []Cue, options Options, independent bool, names []string, re
 			reason = fmt.Sprintf("同一個名字也寫成「%s」，讀音分不出來。確認「%s」寫對了，其他寫法會一起改；都不對就自己改。",
 				strings.Join(name.Spellings, "」「"), name.Text)
 		}
+		only := []int64{}
 		if name.Guess {
-			reason = fmt.Sprintf("辨識時有 %d 處都寫成「%s」。AI 依前後文猜是「%s」，但沒有在錄音裡聽到。聽一下再選，全片會一起改。",
-				len(name.Cues), name.Text, strings.Join(name.Spellings, "」「"))
+			where, change := fmt.Sprintf("辨識時有 %d 處都", len(name.Cues)), "全片會一起改"
+			if name.Only {
+				only, where, change = name.Cues, fmt.Sprintf("辨識時這 %d 處", len(name.Cues)), "這幾處會一起改"
+			}
+			if len(only) == 1 {
+				where, change = "辨識時這一處", "只改這一處"
+			}
+			reason = fmt.Sprintf("%s寫成「%s」。AI 依前後文猜是「%s」，但沒有在錄音裡聽到。聽一下再選，%s。",
+				where, name.Text, strings.Join(name.Spellings, "」「"), change)
 		}
-		add(Item{Kind: KindName, Cue: name.Cues[0], Quote: name.Text, Spellings: name.Spellings, Guess: name.Guess, Reason: reason})
+		add(Item{Kind: KindName, Cue: name.Cues[0], Quote: name.Text, Spellings: name.Spellings, Guess: name.Guess, Only: only, Reason: reason})
 	}
 	for i, doubt := range slices.Concat(result.Doubts, result.Minor) {
 		add(Item{Kind: KindDoubt, Cue: doubt.Cue, Quote: doubt.Quote, Before: left[doubt.Cue], Minor: i >= len(result.Doubts),
@@ -243,7 +253,8 @@ func (item Item) Places(texts map[int64]string) []int64 {
 	places := []int64{}
 	for id, text := range texts {
 		here := func(name string) bool { return standing(text, name) > 0 }
-		if id == item.Cue && item.Kind != KindName || item.Kind == KindName && slices.ContainsFunc(item.forms(), here) {
+		asked := len(item.Only) == 0 || slices.Contains(item.Only, id)
+		if id == item.Cue && item.Kind != KindName || item.Kind == KindName && asked && slices.ContainsFunc(item.forms(), here) {
 			places = append(places, id)
 		}
 	}

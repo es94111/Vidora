@@ -20,8 +20,8 @@ import (
 func (r *run) open() []Doubt {
 	list := []Doubt{}
 	for _, doubt := range r.state.Doubts {
-		if h, ok := r.swaps(doubt); r.unsupported(doubt) || ok && r.throughout(h.from, h.to) {
-			continue
+		if _, ok := r.swaps(doubt); ok && doubt.Minor || r.unsupported(doubt) {
+			continue // the first are guesses
 		}
 		other, _ := r.heardInstead(doubt)
 		if doubt.Suggestion == "" && other != "" {
@@ -481,21 +481,58 @@ func (r *run) agreed(cue int64, h hunk) bool {
 		stem(from) != stem(to) && soundAlike(from, to) < homophone && r.stands(to) < kept && spells(from, heard) && !spells(to, heard)
 }
 
-// votes counts the places in which the judge took one of two such words for the other,
-// those in which it did not, and those in which it took the side shown first.
-type votes struct {
-	For     int `json:"for"`
-	Against int `json:"against"`
-	Unsure  int `json:"unsure"`
+// votes are the cues in which the judge has looked at two such words, and what it said:
+// it takes one for the other, it does not, or it took the side shown first.
+type votes map[int64]string
+
+func (v votes) count(verdict string) int {
+	count := 0
+	for _, said := range v {
+		if said == verdict {
+			count++
+		}
+	}
+	return count
 }
 
-// throughout reports that one question covers the recording: the judge would change the
-// word nearly everywhere, or it cannot tell the two apart. Otherwise both words may well
-// be in it.
+// throughout reports that the question is about the whole recording: the judge has seen
+// a few places and would change the word nearly everywhere, or it cannot tell the two
+// apart. Otherwise both words may well be in it.
 func (r *run) throughout(from, to string) bool {
 	seen := r.state.Votes[pairKey(from, to)]
-	nearlyAll, cannotTell := (seen.Against+seen.Unsure)*3 <= seen.For, seen.Unsure*4 >= seen.For+seen.Against+seen.Unsure
-	return seen.For > 0 && (nearlyAll || cannotTell) && r.undecided(from, to)
+	yes, all := seen.count(pickNew), len(seen)
+	return yes > 0 && all >= min(kept, r.stands(bare(from))) && ((all-yes)*3 <= yes || seen.count(pickUnsure)*4 >= all) && r.undecided(from, to)
+}
+
+// guesses asks once about every two words that are undecided, however many places there
+// are.
+func (r *run) guesses() []Name {
+	list := []Name{}
+	for _, guess := range r.state.Guesses {
+		if !r.undecided(guess.From, guess.To) {
+			continue
+		}
+		found := Name{Text: guess.From, Spellings: []string{guess.To}, Cues: []int64{}, Guess: true, Only: !r.throughout(guess.From, guess.To)}
+		if !found.Only {
+			for _, i := range r.places(guess.From) {
+				if spells(guess.From, r.text(i)) {
+					found.Cues = append(found.Cues, r.cues[i].ID)
+				}
+			}
+		}
+		for _, doubt := range r.state.Doubts {
+			h, ok := r.swaps(doubt)
+			if found.Only && ok && doubt.Minor && pairKey(h.from, h.to) == pairKey(guess.From, guess.To) && !r.unsupported(doubt) && !slices.Contains(found.Cues, doubt.Cue) {
+				found.Cues = append(found.Cues, doubt.Cue)
+			}
+		}
+		found.Cues = slices.DeleteFunc(found.Cues, func(cue int64) bool { return r.options.Decided[cue] })
+		slices.SortFunc(found.Cues, func(a, b int64) int { return cmp.Compare(r.at[a], r.at[b]) })
+		if len(found.Cues) > 0 {
+			list = append(list, found)
+		}
+	}
+	return list
 }
 
 // swaps returns the change of a doubt that waits for such a decision.

@@ -136,6 +136,7 @@ describe("ReviewWizard", () => {
     expect(page.find("input[type=checkbox]").exists()).toBe(false);
     await page.get("[data-testid=review-edit]").trigger("click");
     expect(page.find("input[type=checkbox]").exists()).toBe(false);
+    expect(page.get("button[type=submit]").text()).toBe("改成這個詞");
   });
 
   it("says what happened when the usual spelling is the right one", async () => {

@@ -90,7 +90,7 @@ struct ReviewView: View {
                     .accessibilityLabel("聽這句：\(segment.sourceText)")
                 }
                 if item.segmentIds.count > 3 && item.isName {
-                    Text("這個\(item.guess ? "詞" : "名字")共出現 \(item.segmentIds.count) 處").font(.footnote).foregroundStyle(.secondary)
+                    Text(item.guess ? "這一題包含 \(item.segmentIds.count) 處" : "這個名字共出現 \(item.segmentIds.count) 處").font(.footnote).foregroundStyle(.secondary)
                 }
             } footer: {
                 if !item.choices.isEmpty {
@@ -132,7 +132,7 @@ struct ReviewView: View {
     private func actions(_ item: ProofreadingItem) -> some View {
         VStack(spacing: 10) {
             if editing {
-                wide(item.isName ? "全片改成這個寫法" : "儲存", prominent: true) { submit(item) }
+                wide(item.guess ? "改成這個詞" : item.isName ? "全片改成這個寫法" : "儲存", prominent: true) { submit(item) }
                     .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 wide("取消") { reset() }
             } else if !item.choices.isEmpty {

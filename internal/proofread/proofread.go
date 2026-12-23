@@ -149,6 +149,8 @@ type Name struct {
 	// Guess says that only a model takes the word for the other one: nothing in the
 	// recording speaks for that.
 	Guess bool `json:"guess,omitempty"`
+	// Only says that the question is about these cues, and the word may be right in others.
+	Only bool `json:"only,omitempty"`
 }
 
 // Round summarises one completed round.
@@ -217,7 +219,7 @@ type State struct {
 	Spellings  [][]string        `json:"spellings"` // names the recogniser wrote in several ways
 	Pairs      map[string]string `json:"pairs"`     // what two words that sound alike are: pickOne, pickForm or pickTwo
 	Guesses    []Pair            `json:"guesses"`   // words the recogniser wrote, and what a model takes them for
-	Votes      map[string]votes  `json:"votes"`     // how often it does, for each pair somebody has looked at
+	Votes      map[string]votes  `json:"votes"`     // what it says in which cue, for each pair somebody has looked at
 	Texts      map[int64]string  `json:"texts"`
 	Studying   bool              `json:"studying"` // the second half of a round
 	Checking   bool              `json:"checking"` // the round's repairs are compared again
@@ -636,6 +638,11 @@ func (r *run) soundAfter(round int) float64 {
 	}
 	for _, doubt := range r.open() {
 		wrong[doubt.Cue] = true
+	}
+	for _, name := range r.names() {
+		for _, cue := range name.Cues {
+			wrong[cue] = wrong[cue] || name.Only
+		}
 	}
 	return float64(len(r.cues)-len(wrong)) / float64(len(r.cues)) * 100
 }

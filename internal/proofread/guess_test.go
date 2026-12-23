@@ -72,15 +72,14 @@ func TestAWordTheSpeakerRepeatsIsOneQuestion(t *testing.T) {
 }
 
 // A judge that takes now one word and now the other cannot tell them apart, so the
-// places it happens to be sure about are no questions of their own.
-func TestAWaveringJudgeLeadsToOneQuestion(t *testing.T) {
+// question is about the whole recording. One that is sure asks about its places.
+func TestAWaveringJudgeAsksAboutEveryPlace(t *testing.T) {
 	for name, c := range map[string]struct {
 		pick  func(a, b string) string // for two of the five places
 		asked []Name
-		apart int
 	}{
-		"wavers":  {func(a, _ string) string { return a }, []Name{{Text: "genie", Spellings: []string{"GenAI"}, Cues: wishful, Guess: true}}, 0},
-		"is sure": {func(a, b string) string { return prefers("genie", "Genie")(a, b, "") }, []Name{}, 3},
+		"wavers":  {func(a, _ string) string { return a }, []Name{{Text: "genie", Spellings: []string{"GenAI"}, Cues: wishful, Guess: true}}},
+		"is sure": {func(a, b string) string { return prefers("genie", "Genie")(a, b, "") }, []Name{{Text: "genie", Spellings: []string{"GenAI"}, Cues: []int64{1, 6, 8}, Guess: true, Only: true}}},
 	} {
 		m := &model{t: t, misheard: map[string][]string{"GenAI": {"genie"}}, picks: func(a, b, _ string) string {
 			if strings.Contains(a, "does") || strings.Contains(a, "answers") {
@@ -88,9 +87,45 @@ func TestAWaveringJudgeLeadsToOneQuestion(t *testing.T) {
 			}
 			return prefers("GenAI")(a, b, "")
 		}}
-		if result := mustRun(t, cuesOf(wishes...), english, m.tools()); len(result.Texts) != 0 || !reflect.DeepEqual(result.Names, c.asked) || len(result.Doubts) != c.apart {
+		if result := mustRun(t, cuesOf(wishes...), english, m.tools()); len(result.Texts)+len(result.Doubts) != 0 || !reflect.DeepEqual(result.Names, c.asked) {
 			t.Errorf("%s: texts %v, names %+v, doubts %+v", name, result.Texts, result.Names, result.Doubts)
 		}
+	}
+}
+
+// One odd place says nothing about the others.
+func TestAGuessAboutOnePlaceIsAskedAboutThere(t *testing.T) {
+	lines := []string{"It is about time.", "We talked about it.", "This is about done now.", "Think about that.", "What about you?"}
+	m := &model{t: t, reads: replaces("about done", "almost done"), picks: prefers("almost")}
+	result := mustRun(t, cuesOf(lines...), english, m.tools())
+	want := []Name{{Text: "about", Spellings: []string{"almost"}, Cues: []int64{3}, Guess: true, Only: true}}
+	if len(result.Texts)+len(result.Doubts) != 0 || !reflect.DeepEqual(result.Names, want) {
+		t.Fatalf("texts %v, names %+v, doubts %+v", result.Texts, result.Names, result.Doubts)
+	}
+	report, texts := NewReport(cuesOf(lines...), english, false, nil, result), textsOf(cuesOf(lines...), nil)
+	if item := report.Items[0]; !reflect.DeepEqual(item.Places(texts), []int64{3}) || !strings.Contains(item.Reason, "這一處") {
+		t.Errorf("the question %+v is about %v", item, item.Places(texts))
+	}
+	after := answered(t, report, report.Items[0].ID, Decision{Action: ActionEdit, Text: "almost"}, texts)
+	if want := textsOf(cuesOf(lines[0], lines[1], "This is almost done now.", lines[3], lines[4]), nil); !reflect.DeepEqual(after, want) || report.Open(after) != 0 {
+		t.Errorf("answered: %v, %d open", after, report.Open(after))
+	}
+}
+
+// What two words share, an 's, does not make them sound alike.
+func TestAPossessiveSoundsLikeNothing(t *testing.T) {
+	m := &model{t: t, reads: replaces("Genie's", "AI's"), picks: prefers("AI's")}
+	if result := mustRun(t, cuesOf(wishes...), english, m.tools()); len(result.Texts) != 0 || len(result.Doubts) != 1 {
+		t.Errorf("texts %v, doubts %+v", result.Texts, result.Doubts)
+	}
+}
+
+func TestTwoGuessesAboutOneWord(t *testing.T) {
+	cues := cuesOf(wishes...)
+	report := NewReport(cues, english, false, nil, &Result{Names: []Name{
+		{Text: "genie", Spellings: []string{"GenAI"}, Cues: wishful, Guess: true}, {Text: "genie", Spellings: []string{"Gemini"}, Cues: wishful, Guess: true}}})
+	if report.Items[0].ID == report.Items[1].ID {
+		t.Error("two questions cannot be told apart")
 	}
 }
 
@@ -221,17 +256,22 @@ func TestWordsOftenTakenForOthers(t *testing.T) {
 		}
 		return "?"
 	}
-	// Both words may be in it, so each place is a question of its own.
+	// Both words may be in it, so the question is about the places that look wrong.
 	m := &model{t: t, picks: claude}
 	result := mustRun(t, cuesOf(lines...), english, m.tools())
-	asked := []int64{}
-	for _, doubt := range result.Doubts {
-		if asked = append(asked, doubt.Cue); !doubt.Apart || !strings.Contains(doubt.Suggestion, "Claude") {
-			t.Errorf("doubt %+v", doubt)
-		}
+	if want := []Name{{Text: "cloud", Spellings: []string{"Claude"}, Cues: []int64{1, 4}, Guess: true, Only: true}}; len(result.Texts)+len(result.Doubts) != 0 || !reflect.DeepEqual(result.Names, want) {
+		t.Errorf("texts %v, names %+v, doubts %+v", result.Texts, result.Names, result.Doubts)
 	}
-	if len(result.Texts) != 0 || len(result.Names) != 0 || !slices.Equal(asked, []int64{1, 4}) {
-		t.Errorf("texts %v, asked %v, names %+v", result.Texts, asked, result.Names)
+	// Where a second recogniser hears the word as well, nobody has to.
+	m = &model{t: t, picks: claude}
+	if result = mustRun(t, cuesOf(lines...), english, hearing(m, lines, true)); len(result.Texts)+len(result.Doubts)+len(result.Names) != 0 || len(result.Minor) != 2 {
+		t.Errorf("heard twice: %+v", result)
+	}
+	// One that hears a third word has a question of its own.
+	m = &model{t: t, picks: func(_, _, _ string) string { return "?" }}
+	result = mustRun(t, cuesOf(lines...), english, hearing(m, lines, true, "cloud explained", "Clyde explained"))
+	if len(result.Texts)+len(result.Names) != 0 || len(result.Doubts) != 1 || result.Doubts[0].Suggestion != "Then Clyde explained the bug." {
+		t.Errorf("a third word: texts %v, names %+v, doubts %+v", result.Texts, result.Names, result.Doubts)
 	}
 	// What another recogniser hears settles its place.
 	m = &model{t: t, picks: claude}

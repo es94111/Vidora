@@ -296,7 +296,7 @@ func (r *run) settleIdea(item idea) []Doubt {
 		}
 		outcome, supported := r.decide(item, c, i, verdict)
 		if r.undecided(h.from, h.to) {
-			r.ballot(h, outcome, verdict)
+			r.ballot(item.Cue, h, outcome, verdict)
 		}
 		if outcome == admit && verdict != pickRule && r.fragment(item.Cue, c, h) {
 			outcome = refuse
@@ -378,20 +378,21 @@ func (r *run) overrule() {
 	}
 }
 
-// ballot counts what the judge made of one place where two words are undecided.
-func (r *run) ballot(h hunk, came outcome, verdict string) {
+// ballot keeps what the judge made of one place where two words are undecided. A place
+// that the recording settles speaks against changing them all.
+func (r *run) ballot(cue int64, h hunk, came outcome, verdict string) {
 	s, key := r.state, pairKey(h.from, h.to)
-	seen := s.Votes[key]
+	if len(s.Votes[key]) == 0 {
+		s.Votes[key] = votes{}
+		s.Guesses = append(s.Guesses, Pair{From: r.formsOf(h.from)[0], To: bare(h.to)})
+	}
 	switch {
 	case came == unproven:
-		seen.For++
+		s.Votes[key][cue] = pickNew
 	case verdict == pickUnsure:
-		seen.Unsure++
+		s.Votes[key][cue] = pickUnsure
 	default:
-		seen.Against++
-	}
-	if s.Votes[key] = seen; seen.For+seen.Against+seen.Unsure == 1 {
-		s.Guesses = append(s.Guesses, Pair{From: r.formsOf(h.from)[0], To: bare(h.to)})
+		s.Votes[key][cue] = pickOld
 	}
 }
 
@@ -733,10 +734,14 @@ func (r *run) repairedElsewhere(h hunk) bool {
 // misheard reports that the two wordings sound alike enough for one to have been
 // written for the other. A change of facts has to be a true homophone.
 func (h hunk) misheard() bool {
-	if changesFacts(h.from, h.to) {
-		return soundAlike(h.from, h.to) >= homophone
+	alikeness := soundAlike(h.from, h.to)
+	if possessive.MatchString(h.from) && possessive.MatchString(h.to) {
+		alikeness = soundAlike(bare(h.from), bare(h.to)) // what they share tells nothing
 	}
-	return soundAlike(h.from, h.to) >= alike
+	if changesFacts(h.from, h.to) {
+		return alikeness >= homophone
+	}
+	return alikeness >= alike
 }
 
 // trifling reports two wordings that are no mistake of either recogniser: one writes

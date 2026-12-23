@@ -243,20 +243,8 @@ func (r *run) names() []Name {
 		list = append(list, Name{Text: names[0], Spellings: names[1:], Cues: places})
 		spelled = append(spelled, names...)
 	}
-	for _, guess := range r.state.Guesses {
-		if !r.throughout(guess.From, guess.To) {
-			continue
-		}
-		found := Name{Text: guess.From, Spellings: []string{guess.To}, Guess: true}
-		for _, i := range r.places(guess.From) {
-			if cue := r.cues[i].ID; !r.options.Decided[cue] && spells(guess.From, r.text(i)) {
-				found.Cues = append(found.Cues, cue)
-			}
-		}
-		if len(found.Cues) > 0 {
-			list = append(list, found)
-			spelled = append(spelled, guess.From, guess.To)
-		}
+	for _, guess := range r.guesses() {
+		list, spelled = append(list, guess), append(append(spelled, guess.Text), guess.Spellings...)
 	}
 	for _, name := range r.state.People {
 		if containsFold(spelled, name) {
