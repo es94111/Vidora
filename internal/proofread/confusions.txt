@@ -7,7 +7,8 @@
 # Without a mark the wrong words are put right wherever they stand, so they must mean
 # nothing in any field: pmpm is a price per member per month. Each, or its singular, was
 # seen in at least two published lists, in three real videos or in our own recognition
-# tests, and never in 6.9 million words of talks.
+# tests, and never in 6.9 million words of talks. The lists are syntaxfm/website,
+# joewongjc/type4me, DragonKingIO/Cadenza-voice, w20labs/reed and 14 more on GitHub.
 Anthropic	an tropic|anthrapic
 ChatGPT	chat gbt
 Claude Code	clawed code|clod code

@@ -74,7 +74,7 @@ func (r *run) foreign() bool {
 			}
 		}
 	}
-	return latin > other && latin >= 100 && english*100 < latin
+	return latin > other && latin >= 50 && english*100 < latin
 }
 
 // known writes words that are no English the way they were meant, and lists what it
