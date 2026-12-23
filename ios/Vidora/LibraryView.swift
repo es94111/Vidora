@@ -113,7 +113,7 @@ struct LibraryView: View {
                     NavigationLink(value: LibraryRoute.video(
                         VideoRoute(id: video.id, title: video.displayTitle, review: true))) {
                         LabeledContent(video.displayTitle) {
-                            Text("\(video.proofreadingOpen) 處").foregroundStyle(.orange)
+                            Text("\(video.proofreadingOpen) 處").foregroundStyle(.attention)
                         }
                     }
                 }
@@ -414,7 +414,7 @@ struct FolderVideosView: View {
             } label: {
                 Label("移動（\(selection.count)）", systemImage: "folder")
             }
-            .buttonStyle(.borderedProminent)
+            .prominentButton()
             .disabled(selection.isEmpty || library.activeFolders.isEmpty)
         }
         .padding(.horizontal)

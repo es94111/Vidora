@@ -97,7 +97,7 @@ struct LoginView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 6)
                 }
-                .buttonStyle(.borderedProminent)
+                .prominentButton()
                 .disabled(!app.canSignIn)
 
                 Button("伺服器：\(ServerAddress.display(app.serverURL))") { showServer = true }
@@ -207,7 +207,7 @@ struct ProblemView: View {
         } actions: {
             if let retry {
                 Button("重試") { Task { await retry() } }
-                    .buttonStyle(.borderedProminent)
+                    .prominentButton()
             }
             if showReviews { AskPromptReviewEntry() }
             if app.authEnabled && app.session != nil {
@@ -311,5 +311,12 @@ struct MainTabs: View {
         SharedDefaults.pendingImportURL = nil
         tab = .library
         importPresentation = ImportPresentation(initialURL: pending)
+    }
+}
+
+extension View {
+    /// The main action of a screen. White on the lighter accent of dark mode is hard to read.
+    func prominentButton() -> some View {
+        buttonStyle(.borderedProminent).tint(.accentFill)
     }
 }

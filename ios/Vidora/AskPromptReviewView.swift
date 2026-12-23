@@ -247,7 +247,7 @@ private struct AskPromptReviewQuestion: View {
                     }
                 }
             }
-            .buttonStyle(.borderedProminent)
+            .prominentButton()
             .disabled(choice == nil || sending || reason.unicodeScalars.count > 1000)
             if reason.unicodeScalars.count > 1000 {
                 Text("理由最多 1000 字。").foregroundStyle(.secondary)

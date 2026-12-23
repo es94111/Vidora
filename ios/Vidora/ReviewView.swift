@@ -11,13 +11,13 @@ struct ProofreadingBanner: View {
         HStack(spacing: 12) {
             Label(state.open > 0 ? "還有 \(state.open) 處等你確認" : "AI 校正完成",
                   systemImage: state.open > 0 ? "questionmark.circle" : "checkmark.circle")
-                .foregroundStyle(state.open > 0 ? .orange : .secondary)
+                .foregroundStyle(state.open > 0 ? Color.attention : .secondary)
             Spacer(minLength: 0)
             Button("報告", action: onReport)
                 .buttonStyle(.borderless)
             if state.open > 0 {
                 Button("開始確認", action: onReview)
-                    .buttonStyle(.borderedProminent)
+                    .prominentButton()
                     .controlSize(.small)
             }
         }
@@ -160,7 +160,7 @@ struct ReviewView: View {
     private func wide(_ title: String, prominent: Bool = false, action: @escaping () -> Void) -> some View {
         let label = Text(title).frame(maxWidth: .infinity, minHeight: 32)
         if prominent {
-            Button(action: action) { label }.buttonStyle(.borderedProminent)
+            Button(action: action) { label }.prominentButton()
         } else {
             Button(action: action) { label }.buttonStyle(.bordered)
         }
@@ -174,7 +174,7 @@ struct ReviewView: View {
             Text(waiting.isEmpty ? "逐字稿已經是你確認過的版本。" : "略過的地方會留著，之後再回來看也可以。")
         } actions: {
             if !waiting.isEmpty { Button("從頭再看一次") { index = 0 } }
-            Button("回到逐字稿") { dismiss() }.buttonStyle(.borderedProminent)
+            Button("回到逐字稿") { dismiss() }.prominentButton()
         }
     }
 
@@ -291,8 +291,9 @@ enum ReviewText {
         var result = AttributedString(text)
         for place in places(of: words, in: text, whole: whole) {
             guard let range = Range(place, in: result) else { continue }
-            result[range].underlineStyle = .single
-            result[range].foregroundColor = .orange
+            result[range].underlineStyle = Text.LineStyle(pattern: .solid, color: .attention)
+            result[range].foregroundColor = .primary
+            result[range].inlinePresentationIntent = .stronglyEmphasized
         }
         return result
     }
