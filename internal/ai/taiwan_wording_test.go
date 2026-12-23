@@ -23,6 +23,10 @@ func TestTaiwaneseWritesTheWordsOfTaiwan(t *testing.T) {
 		{"重視|頻率", "They care about frequency, not video.", "他們重視頻率，不是視頻。", "他們重視頻率，不是影片。"},
 		{"一項|目前", "The largest project so far.", "這是一項目前最大的項目。", "這是一項目前最大的專案。"},
 		{"相|信息息相關", "I believe they are closely related.", "我相信息息相關。", "我相信息息相關。"},
+		{"品質|量測", "Air quality measurement and quality control.", "空氣品質量測與質量控制。", "空氣品質量測與品質控制。"},
+		{"比|特朗普", "He is a bit older than Trump.", "他比特朗普大一點。", "他比川普大一點。"},
+		{"丘比特", "A bit of love from Cupid.", "丘比特的愛。", "丘比特的愛。"},
+		{"a fixed name", "Extreme programming is programming in pairs.", "極限編程就是兩個人一起編程。", "極限編程就是兩個人一起程式設計。"},
 		{"what the viewer hears", "這個概率很高。", "這個概率很高。", "這個概率很高。"},
 		{"already right", "The network is fast.", "網路很快。", "網路很快。"},
 	} {

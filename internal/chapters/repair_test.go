@@ -38,6 +38,21 @@ func cue(id, start, end int, text string) map[string]any {
 	return map[string]any{"id": id, "start_ms": start, "end_ms": end, "source_text": text}
 }
 
+// The words of Taiwan depend on what is said in the chapter, and a Chinese speaker
+// keeps his own.
+func TestGenerateWritesTheWordsOfTaiwan(t *testing.T) {
+	reply := `{"chapters":[{"title":"編程的質量","start_segment_id":1,"end_segment_id":1,"points":[{"text":"軟件的質量","segment_ids":[1]}]},
+		{"title":"恆星的質量","start_segment_id":2,"end_segment_id":2,"points":[]}]}`
+	values, _ := generateWith(t, []map[string]any{cue(1, 0, 10000, "Programming is about quality."), cue(2, 10000, 20000, "Now the mass of a star.")}, 20000, reply)
+	if values[0].Title != "程式設計的品質" || values[0].Points[0] != "軟體的品質" || values[1].Title != "恆星的質量" {
+		t.Errorf("chapters = %+v", values)
+	}
+	values, _ = generateWith(t, []map[string]any{cue(1, 0, 10000, "今天談編程。"), cue(2, 10000, 20000, "再談軟件的質量。")}, 20000, reply)
+	if values[0].Title != "編程的質量" || values[0].Points[0] != "軟件的質量" {
+		t.Errorf("a Chinese talk: %+v", values)
+	}
+}
+
 // TestGenerateRepairsModelPartitions pins the unattended salvage: a reply that
 // misses only the mechanical rules is snapped into a complete partition
 // instead of failing the job, and still passes the strict parser afterwards.
