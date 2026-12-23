@@ -285,6 +285,8 @@ type run struct {
 	forms   map[string]form // every word it wrote
 	mark    int             // changes made before the settling in progress
 	noting  sync.Mutex
+
+	confusions []confusion // see table
 }
 
 // Run proofreads the cues. A state from an interrupted run of the same
@@ -303,7 +305,7 @@ func Run(cues []Cue, options Options, tools Tools, saved *State) (*Result, error
 		r.cues = append(r.cues, cue)
 	}
 	r.index()
-	r.chinese = r.isChinese()
+	r.chinese, r.confusions = r.isChinese(), r.table()
 	digest := Digest(cues, options)
 	r.state = saved
 	if saved == nil || saved.Digest != digest {
@@ -379,7 +381,7 @@ func (r *run) prepare() {
 	}
 	s.Texts = map[int64]string{}
 	for i, cue := range r.cues {
-		text, changed := known(r.original(i))
+		text, changed := known(r.confusions, r.original(i))
 		if text == cue.Text || r.options.Decided[cue.ID] {
 			continue
 		}

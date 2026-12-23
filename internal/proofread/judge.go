@@ -570,7 +570,7 @@ func (r *run) decide(item idea, c comparison, index int, verdict string) (outcom
 	case h.trifling():
 		return refuse, false
 	case favour <= 0 && r.undecided(h.from, h.to):
-		if leansNew(verdict) {
+		if leansNew(verdict) && !r.owned(h.from) {
 			return unproven, false
 		}
 		return refuse, false
@@ -616,7 +616,7 @@ func (r *run) decide(item idea, c comparison, index int, verdict string) (outcom
 		return unproven, false
 	case item.Source == fromEcho:
 		// Nobody questioned these words; only a clear answer may change them.
-		if verdict == pickNew && favour >= 0 {
+		if verdict == pickNew && favour >= 0 && (!twin || r.spelling(c, h)) {
 			return admit, favour > 0
 		}
 		return refuse, false
@@ -857,7 +857,7 @@ func (r *run) ruled(h hunk) bool {
 	return slices.ContainsFunc(r.options.Dictionary, func(t ai.GlossaryTerm) bool {
 		c := compare(t.Source, t.Target)
 		return len(c.hunks) == 1 && fold(c.hunks[0].from) == fold(h.from) && fold(c.hunks[0].to) == fold(h.to)
-	}) || surely(h.from, h.to)
+	}) || r.surely(h.from, h.to)
 }
 
 // refusal names a change together with the evidence it was turned down on, so

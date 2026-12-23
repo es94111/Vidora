@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/es94111/vidora/internal/ai"
 )
 
 // A speaker who calls AI a genie, although the word never fits the topic.
@@ -235,20 +237,58 @@ func TestTermsEveryRecogniserGetsWrong(t *testing.T) {
 	}
 }
 
+// The table is for English terms, and the owner knows better which words there are.
+func TestTheTableDoesNotApplyEverywhere(t *testing.T) {
+	romanian := slices.Repeat([]string{"principiul antropic spune că universul pare făcut pentru noi", "și asta ne place"}, 10)
+	owner := func(term string) Options {
+		return Options{Rounds: 7, Language: "en", Terms: []ai.GlossaryTerm{{Source: term, Target: term}}}
+	}
+	for name, c := range map[string]struct {
+		lines   []string
+		options Options
+		want    string // of the first line, when it changes
+	}{
+		"English":          {[]string{"We asked Antropic about it."}, english, "We asked Anthropic about it."},
+		"another language": {romanian, Options{Rounds: 7}, ""},
+		"Chinese":          {slices.Repeat([]string{"我們問過 Antropic 這件事"}, 20), Options{Rounds: 7, Language: "zh"}, "我們問過 Anthropic 這件事"},
+		"the owner's term": {[]string{"We asked Antropic about it."}, owner("Antropic"), ""},
+		"a real word":      {[]string{"Pay the cash into it.", "I saw it."}, english, "Pay the cache into it."},
+		"the owner's word": {[]string{"Pay the cash into it.", "I saw it."}, owner("Cash"), ""},
+		"one word divided": {[]string{"Era o lama no caminho."}, english, ""},
+		"a phrase joined":  {[]string{"SuperBase has it."}, english, "Supabase has it."},
+	} {
+		m := &model{t: t, picks: prefers("cache", "Supabase")}
+		result := mustRun(t, cuesOf(c.lines...), c.options, m.tools())
+		if result.Texts[1] != c.want || len(result.Doubts)+len(result.Names) != 0 {
+			t.Errorf("%s: texts %v, doubts %+v, names %+v", name, result.Texts, result.Doubts, result.Names)
+		}
+	}
+	// Nor does anybody ask about a word of the owner's that a model takes for another one.
+	m := &model{t: t, reads: replaces("genie", "GenAI", "Genie", "GenAI"), picks: prefers("GenAI")}
+	if result := mustRun(t, cuesOf(wishes...), owner("genie"), m.tools()); len(result.Texts)+len(result.Doubts)+len(result.Names)+len(result.Minor) != 0 {
+		t.Errorf("the owner's genie: %+v", result)
+	}
+	// A person keeps his name.
+	m = &model{t: t, people: []string{"Jason"}, picks: prefers("JSON")}
+	if result := mustRun(t, cuesOf("Jason wrote the parser.", "It took a day.", "Thank you Jason."), english, m.tools()); len(result.Texts) != 0 {
+		t.Errorf("the person: %v", result.Texts)
+	}
+}
+
 func TestConfusionsAreConsistent(t *testing.T) {
 	seen := map[string]string{}
 	for _, c := range confusions {
-		if c.right == "" || len(c.key) < 4 || c.key == squash(c.right) {
+		if c.right == "" || len(c.key) < 3 || c.key == squash(c.right) {
 			t.Errorf("%q for %q is no confusion", c.wrong, c.right)
 		}
 		if other, twice := seen[c.key]; twice {
 			t.Errorf("%q stands for %s and for %s", c.wrong, other, c.right)
 		}
 		seen[c.key] = c.right
-		if text, changed := known(c.right); len(changed) > 0 {
+		if text, changed := known(confusions, c.right); len(changed) > 0 {
 			t.Errorf("%s itself becomes %s", c.right, text)
 		}
-		if _, changed := known(c.wrong); c.kind != noWords && len(changed) > 0 {
+		if _, changed := known(confusions, c.wrong); c.kind != noWords && len(changed) > 0 {
 			t.Errorf("%q may be right, but a part of it is replaced", c.wrong)
 		}
 		if alikeness := soundAlike(c.wrong, c.right); c.kind == bothFit && alikeness >= homophone {

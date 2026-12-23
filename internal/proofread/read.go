@@ -215,10 +215,6 @@ func (r *run) addPerson(name string) {
 // names lists the people whose spelling nothing vouches for. A name is heard but
 // never spelled out, so no amount of proofreading can settle it.
 func (r *run) names() []Name {
-	known := func(name string) bool {
-		same := func(t ai.GlossaryTerm) bool { return fold(t.Source) == fold(name) || fold(t.Target) == fold(name) }
-		return slices.ContainsFunc(r.options.Dictionary, same) || slices.ContainsFunc(r.options.Terms, same)
-	}
 	list, spelled := []Name{}, []string{}
 	for _, group := range r.state.Spellings {
 		// Each form counts as it is written, REM beside RE-M: the answer replaces
@@ -272,7 +268,7 @@ func (r *run) names() []Name {
 				found.Cues = append(found.Cues, cue.ID)
 			}
 		}
-		if len(found.Cues) > 0 && !known(name) {
+		if len(found.Cues) > 0 && !r.owned(name) {
 			list = append(list, found)
 		}
 	}
@@ -487,30 +483,39 @@ func (r *run) suspect() {
 			pairs = append(pairs, Pair{wrong, item.Term})
 		}
 	}
-	for _, c := range confusions {
+	for _, c := range r.confusions {
 		if c.kind != noWords {
 			pairs = append(pairs, Pair{c.wrong, c.right})
 		}
 	}
 	const enough = 12
-	taken := r.proposed()
+	taken, letters := r.proposed(), make([]string, len(r.cues))
+	for i, cue := range r.cues {
+		if !r.options.Decided[cue.ID] {
+			letters[i] = squash(r.text(i))
+		}
+	}
 	for _, pair := range pairs {
 		key := pairKey(pair.From, pair.To)
-		if _, seen := r.state.Votes[key]; seen || r.stands(bare(pair.From)) == 0 || !twins[key] && !r.undecided(pair.From, pair.To) {
+		if _, seen := r.state.Votes[key]; seen || r.owned(pair.From) || !twins[key] && !r.undecided(pair.From, pair.To) {
 			continue
 		}
 		source := ""
 		if twins[key] {
 			source = fromEcho // the reader found nothing odd, so it takes a clear answer
 		}
-		places := slices.DeleteFunc(r.places(bare(pair.From)), func(i int) bool { return taken[r.cues[i].ID] || r.options.Decided[r.cues[i].ID] })
-		for n := range min(enough, len(places)) {
-			i := places[n*len(places)/min(enough, len(places))]
-			text := r.text(i)
-			if next, found := swap(text, pair.From, pair.To); len(found) > 0 {
-				taken[r.cues[i].ID], r.state.Votes[key] = true, votes{}
-				r.state.Ideas = append(r.state.Ideas, idea{Cue: r.cues[i].ID, Source: source, Before: text, After: next, Why: "這兩個詞常常聽錯"})
+		found := []idea{}
+		for i, line := range letters {
+			if cue := r.cues[i].ID; !taken[cue] && strings.Contains(line, squash(pair.From)) {
+				if next, words := swap(r.text(i), pair.From, pair.To); len(words) > 0 {
+					found = append(found, idea{Cue: cue, Source: source, Before: r.text(i), After: next, Why: "這兩個詞常常聽錯"})
+				}
 			}
+		}
+		for n := range min(enough, len(found)) {
+			item := found[n*len(found)/min(enough, len(found))]
+			taken[item.Cue], r.state.Votes[key] = true, votes{}
+			r.state.Ideas = append(r.state.Ideas, item)
 		}
 	}
 }

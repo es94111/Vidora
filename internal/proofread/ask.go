@@ -231,6 +231,13 @@ func (r *run) vouched(name string) bool {
 	return within(name, r.options.Theme) || slices.ContainsFunc(r.options.Dictionary, listed) || slices.ContainsFunc(r.options.Terms, listed)
 }
 
+// owned reports words on one of the owner's lists.
+func (r *run) owned(words string) bool {
+	key := squash(bare(words))
+	same := func(t ai.GlossaryTerm) bool { return squash(t.Source) == key || squash(t.Target) == key }
+	return slices.ContainsFunc(r.options.Dictionary, same) || slices.ContainsFunc(r.options.Terms, same)
+}
+
 // fromTitle reports a change that brings in a word only the title vouches for: it
 // sounds clearly different, and the recogniser never wrote it. The title is on the
 // page of every request, so its words come to mind whether they were said or not.

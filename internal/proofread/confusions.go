@@ -2,7 +2,10 @@ package proofread
 
 import (
 	_ "embed"
+	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 //go:embed confusions.txt
@@ -44,11 +47,41 @@ func readConfusions(file string) ([]confusion, map[string]bool, map[string]bool)
 	return list, pairs[bothFit], pairs[oneFits]
 }
 
+// table lists the confusions this recording can have. A word the owner uses is none, and
+// in another language written in Latin letters the wrong words may be right: antropic is
+// Romanian.
+func (r *run) table() []confusion {
+	if r.foreign() {
+		return nil
+	}
+	return slices.DeleteFunc(slices.Clone(confusions), func(c confusion) bool { return r.owned(c.wrong) })
+}
+
+// foreign reports speech in Latin letters without the words no English does without.
+func (r *run) foreign() bool {
+	latin, english, other := 0, 0, 0
+	for _, cue := range r.cues {
+		for _, item := range tokenize(cue.Text) {
+			switch first, _ := utf8.DecodeRuneInString(item.text); {
+			case item.kind == gap || item.kind == number:
+			case !unicode.Is(unicode.Latin, first):
+				other++
+			case item.key == "the" || item.key == "and":
+				english++
+				latin++
+			default:
+				latin++
+			}
+		}
+	}
+	return latin > other && latin >= 100 && english*100 < latin
+}
+
 // known writes words that are no English the way they were meant, and lists what it
 // changed.
-func known(text string) (string, []Pair) {
+func known(table []confusion, text string) (string, []Pair) {
 	changed, letters := []Pair{}, squash(text)
-	for _, c := range confusions {
+	for _, c := range table {
 		if c.kind != noWords || !strings.Contains(letters, c.key) {
 			continue
 		}
@@ -62,15 +95,15 @@ func known(text string) (string, []Pair) {
 }
 
 // surely reports a correction the table makes on its own.
-func surely(from, to string) bool {
-	next, changed := known(from)
+func (r *run) surely(from, to string) bool {
+	next, changed := known(r.confusions, from)
 	return len(changed) > 0 && squash(next) == squash(to)
 }
 
 // swap writes the right words wherever a text has the wrong ones, however they are
-// capitalised or divided, and lists what stood there.
+// capitalised or a phrase is divided, and lists what stood there.
 func swap(text, wrong, right string) (string, []string) {
-	tokens, want := tokenize(text), squash(wrong)
+	tokens, want, single := tokenize(text), squash(wrong), len(keysOf(wrong)) == 1
 	var out strings.Builder
 	found := []string{}
 	for i := 0; i < len(tokens); {
@@ -82,6 +115,9 @@ func swap(text, wrong, right string) (string, []string) {
 			}
 			joined += bare(item.key)
 			end++
+			if single {
+				break // o lama is no Ollama
+			}
 		}
 		if joined != want {
 			out.WriteString(tokens[i].text)
