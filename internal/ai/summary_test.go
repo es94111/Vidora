@@ -1,6 +1,7 @@
 package ai_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/es94111/vidora/internal/ai"
@@ -189,6 +190,11 @@ func TestReadingBreaksLinesEscapedTwice(t *testing.T) {
 		"## Key quotes\nNo verifiable direct quote was provided.\n\n## Action items\n- None."
 	if got, ok := ai.NormalizeReadingAsset("summary_full_original", full, false); !ok || got != want {
 		t.Errorf("complete summary, usable %v:\n%q\nwant\n%q", ok, got, want)
+	}
+	// Rows from before Markdown hold a Python dict, in which \n is an ordinary escape.
+	old := `{'core_conclusion': 'It works.\n- Twice.', 'chapter_highlights': ['Start'], 'key_quotes': [], 'action_items': ['None']}`
+	if got, ok := ai.NormalizeReadingAsset("summary_full_original", old, true); !ok || !strings.Contains(got, "It works.\n- Twice.") {
+		t.Errorf("a row from before Markdown: usable %v, got %q", ok, got)
 	}
 	for text, want := range map[string]string{
 		"第一點。\\n- 第二點。\\n":                            "第一點。\n- 第二點。",
