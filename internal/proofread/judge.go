@@ -347,6 +347,34 @@ func (r *run) settleIdea(item idea) []Doubt {
 	return doubts
 }
 
+// overrule takes back what was guessed before anybody had listened, where both
+// recognisers turn out to have heard the first words. The guess stays on record as a
+// minor doubt.
+func (r *run) overrule() {
+	s := r.state
+	for i := len(s.Changes) - 1; i >= 0; i-- {
+		change := s.Changes[i]
+		at := r.at[change.Cue]
+		if change.Heard || !r.agreed(change.Cue, hunk{from: change.From, to: change.To}) || r.ruled(hunk{from: change.From, to: change.To}) {
+			continue
+		}
+		text := r.text(at)
+		first := compare(text, r.original(at)).graft(func(h hunk) bool {
+			return squash(h.from) == squash(change.To) && squash(h.to) == squash(change.From)
+		})
+		if first == text {
+			continue // the words have moved on since
+		}
+		s.Texts[change.Cue] = first
+		s.Changes = slices.Delete(s.Changes, i, i+1)
+		if change.Round == s.Round {
+			s.Current.Fixed--
+		}
+		s.Refused[replaced(change.Cue, change.From, change.To)] = true
+		s.Doubts = append(s.Doubts, Doubt{Cue: change.Cue, Round: s.Round, Quote: change.From, Before: first, Suggestion: text, Reason: change.Reason, Minor: true})
+	}
+}
+
 // ballot counts what the judge made of one place where two words are undecided.
 func (r *run) ballot(h hunk, change bool) {
 	s, key := r.state, pairKey(h.from, h.to)
@@ -542,7 +570,7 @@ func (r *run) decide(item idea, c comparison, index int, verdict string) (outcom
 	case h.trifling():
 		return refuse, false
 	case favour <= 0 && r.undecided(h.from, h.to):
-		if verdict == pickNew || verdict == pickLean || verdict == pickAmiss {
+		if leansNew(verdict) {
 			return unproven, false
 		}
 		return refuse, false
@@ -576,6 +604,11 @@ func (r *run) decide(item idea, c comparison, index int, verdict string) (outcom
 			return unproven, false
 		}
 		return doubtful, false
+	case favour <= 0 && r.agreed(item.Cue, h):
+		if leansNew(verdict) {
+			return unproven, false
+		}
+		return refuse, false
 	case favour <= 0 && r.steady(h.from) && h.to != "":
 		if verdict == pickOld || verdict == pickUnsure {
 			return refuse, false
@@ -637,6 +670,11 @@ func (r *run) decide(item idea, c comparison, index int, verdict string) (outcom
 		return doubtful, false // it hardly sounds like this, but it reads wrong
 	}
 	return unproven, false // the judge is of two minds
+}
+
+// leansNew reports a judge that leans towards the proposal.
+func leansNew(verdict string) bool {
+	return verdict == pickNew || verdict == pickLean || verdict == pickAmiss
 }
 
 // spelling reports whether a homophone may replace h in its cue. How a name is

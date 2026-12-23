@@ -113,17 +113,29 @@ func TestAnswerAboutARepeatedWord(t *testing.T) {
 	}
 }
 
-// Where the recording has the other word as well, or the word is rare, one guess does
-// not reach far, and two recognisers do mishear a word alike.
-func TestARareWordIsStillRepairedByContext(t *testing.T) {
-	for _, lines := range [][]string{
-		{"The blows grow every night.", "It was not easy at first.", "We measure the blows again.", "Thank you very much."},
-		{"The blows grow every night.", "Index bloat is not new.", "Then bloat fills the disk.", "And the blows come back.", "I see the blows again.", "So bloat is the word."},
+// A rare word is repaired by context, unless a second recogniser heard it too. Two of
+// them do mishear a term alike, but then the recording usually has it elsewhere.
+func TestAWordBothRecognisersHearIsLeftAlone(t *testing.T) {
+	rare := []string{"The blows grow every night.", "It was not easy at first.", "Thank you very much."}
+	known := append(slices.Clone(rare), "Index bloat is not new.", "Then bloat fills the disk.", "So bloat is the word.")
+	for name, c := range map[string]struct {
+		lines []string
+		tools func(m *model, lines []string) Tools
+		fixed bool
+	}{
+		"nobody else listens":              {rare, func(m *model, _ []string) Tools { return m.tools() }, true},
+		"the same recogniser again":        {rare, func(m *model, lines []string) Tools { return hearing(m, lines, false) }, true},
+		"another one hears it too":         {rare, func(m *model, lines []string) Tools { return hearing(m, lines, true) }, false},
+		"another one hears the proposal":   {rare, func(m *model, lines []string) Tools { return hearing(m, lines, true, "blows", "bloat") }, true},
+		"the recording has the other word": {known, func(m *model, lines []string) Tools { return hearing(m, lines, true) }, true},
 	} {
 		m := &model{t: t, reads: replaces("blows", "bloat"), picks: prefers("bloat"), sorts: func(_, _ string) string { return pickOne }}
-		result := mustRun(t, cuesOf(lines...), english, hearing(m, lines, true))
-		if result.Texts[1] != "The bloat grow every night." || slices.ContainsFunc(result.Names, func(name Name) bool { return name.Guess }) {
-			t.Errorf("texts %v, doubts %+v, names %+v", result.Texts, result.Doubts, result.Names)
+		result := mustRun(t, cuesOf(c.lines...), english, c.tools(m, c.lines))
+		if fixed := result.Texts[1] == "The bloat grow every night."; fixed != c.fixed || len(result.Doubts)+len(result.Names) != 0 {
+			t.Errorf("%s: texts %v, doubts %+v, names %+v", name, result.Texts, result.Doubts, result.Names)
+		}
+		if waiting := len(result.Minor) == 1 && result.Minor[0].Suggestion == "The bloat grow every night."; !c.fixed && (!waiting || len(result.Changes) != 0 || result.Rounds[0].Fixed != 0) {
+			t.Errorf("%s: minor %+v, changes %+v, rounds %+v", name, result.Minor, result.Changes, result.Rounds)
 		}
 	}
 }

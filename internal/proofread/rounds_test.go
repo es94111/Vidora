@@ -527,7 +527,8 @@ func TestPhraseHeardTwiceIsPutBack(t *testing.T) {
 	}{
 		{"retrieve then read", "retriever and reader", true, map[int64]string{}},
 		{"retrieve then read", "retriever and reader", false, map[int64]string{1: "We use a retriever and reader model."}},
-		{"index blows", "index bloat", true, map[int64]string{1: "We use a index bloat model."}}, // two recognisers mishear one word alike
+		{"index blows", "index bloat", true, map[int64]string{}},
+		{"index blows", "index bloat", false, map[int64]string{1: "We use a index bloat model."}}, // one recogniser mishears a word every time
 	} {
 		m := &model{t: t, reads: replaces(c.said, c.guess), picks: prefers(c.guess), doubts: func(text string) string {
 			if strings.Contains(text, "model") {

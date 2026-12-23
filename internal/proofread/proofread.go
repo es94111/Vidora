@@ -522,6 +522,7 @@ func (r *run) startRound(number int) {
 func (r *run) advance() {
 	s := r.state
 	s.Cursor, s.Ideas, s.Flags, s.Clips = 0, nil, nil, nil
+	r.overrule()
 	if !s.Studying {
 		if s.Clips = r.planClips(); len(s.Clips) > 0 {
 			s.Phase = phaseListen

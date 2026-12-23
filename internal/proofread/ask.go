@@ -123,7 +123,7 @@ func (r *run) naming(doubt Doubt) bool {
 		return false
 	}
 	return slices.ContainsFunc(compare(doubt.Before, doubt.Suggestion).hunks, func(h hunk) bool {
-		return h.misheard() && !r.steady(h.from) && r.pair(h.from, h.to) != pickForm && (r.isName(h.from) || r.isName(h.to))
+		return h.misheard() && !r.steady(h.from) && r.pair(h.from, h.to) != pickForm && (r.isName(h.from) || r.isName(h.to)) && !r.agreed(doubt.Cue, h)
 	})
 }
 
@@ -453,6 +453,16 @@ func (r *run) undecided(from, to string) bool {
 		}
 	}
 	return other <= same
+}
+
+// agreed reports a change of a word that both recognisers heard here to one of which
+// the recording has hardly any trace. That is what fits the topic, not what was said:
+// against human transcripts nine such changes were wrong and five right, and all of
+// eleven were right when the recogniser had written the new word three times itself.
+func (r *run) agreed(cue int64, h hunk) bool {
+	from, to, heard := bare(h.from), bare(h.to), r.state.Heard[cue]
+	return r.tools.Independent && heard != "" && from != "" && to != "" && !strings.ContainsFunc(from+to, isHan) && len(values(from+" "+to)) == 0 &&
+		stem(from) != stem(to) && soundAlike(from, to) < homophone && r.stands(to) < kept && spells(from, heard) && !spells(to, heard)
 }
 
 // votes counts the places in which the judge took one of two such words for the other,
