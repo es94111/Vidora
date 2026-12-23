@@ -217,7 +217,7 @@ type State struct {
 	Spellings  [][]string        `json:"spellings"` // names the recogniser wrote in several ways
 	Pairs      map[string]string `json:"pairs"`     // what two words that sound alike are: pickOne, pickForm or pickTwo
 	Guesses    []Pair            `json:"guesses"`   // words the recogniser wrote, and what a model takes them for
-	Votes      map[string]votes  `json:"votes"`     // how often it does, for each of these pairs
+	Votes      map[string]votes  `json:"votes"`     // how often it does, for each pair somebody has looked at
 	Texts      map[int64]string  `json:"texts"`
 	Studying   bool              `json:"studying"` // the second half of a round
 	Checking   bool              `json:"checking"` // the round's repairs are compared again
@@ -262,7 +262,7 @@ type idea struct {
 
 // Where an idea came from, when it was not the reader.
 const (
-	fromEcho    = "echo"  // an accepted repair, tried on the same words elsewhere
+	fromEcho    = "echo"  // words nobody questioned at this place, but elsewhere or in other recordings
 	fromHearing = "heard" // what the second hearing wrote instead
 	fromRecord  = "first" // what the recogniser wrote before the run changed it
 )

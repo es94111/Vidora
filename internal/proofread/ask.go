@@ -167,7 +167,7 @@ func (r *run) respells(from, to string) bool {
 		tokens := tokenize(words)
 		return len(tokens) == 1 && tokens[0].kind == word && !strings.ContainsFunc(words, isHan)
 	}
-	if !one(from) || !one(to) || stem(from) == stem(to) || !repeatable(from) && !repeatable(to) || soundAlike(from, to) < alike {
+	if twins[pairKey(from, to)] || !one(from) || !one(to) || stem(from) == stem(to) || !repeatable(from) && !repeatable(to) || soundAlike(from, to) < alike {
 		return false
 	}
 	person := func(words string) bool {

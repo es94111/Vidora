@@ -474,8 +474,9 @@ func (r *run) leaks(at int, before, after string) bool {
 
 // suspect puts words to the judge that are often taken for others: the ones in the
 // table, and what the overview takes for the same mistake again and again. The reader
-// is not told, because it finds a word wherever it was told to expect it. A few places
-// spread over the recording are enough.
+// is not told, because it finds a word wherever it was told to expect it. One look at a
+// few places spread over the recording is enough: echo goes on where one of them was
+// wrong.
 func (r *run) suspect() {
 	if r.state.Studying {
 		return
@@ -487,23 +488,28 @@ func (r *run) suspect() {
 		}
 	}
 	for _, c := range confusions {
-		if c.either {
+		if c.kind != noWords {
 			pairs = append(pairs, Pair{c.wrong, c.right})
 		}
 	}
 	const enough = 12
 	taken := r.proposed()
 	for _, pair := range pairs {
-		if _, seen := r.state.Votes[pairKey(pair.From, pair.To)]; seen || r.stands(bare(pair.From)) == 0 || !r.undecided(pair.From, pair.To) {
+		key := pairKey(pair.From, pair.To)
+		if _, seen := r.state.Votes[key]; seen || r.stands(bare(pair.From)) == 0 || !twins[key] && !r.undecided(pair.From, pair.To) {
 			continue
+		}
+		source := ""
+		if twins[key] {
+			source = fromEcho // the reader found nothing odd, so it takes a clear answer
 		}
 		places := slices.DeleteFunc(r.places(bare(pair.From)), func(i int) bool { return taken[r.cues[i].ID] || r.options.Decided[r.cues[i].ID] })
 		for n := range min(enough, len(places)) {
 			i := places[n*len(places)/min(enough, len(places))]
 			text := r.text(i)
 			if next, found := swap(text, pair.From, pair.To); len(found) > 0 {
-				taken[r.cues[i].ID] = true
-				r.state.Ideas = append(r.state.Ideas, idea{Cue: r.cues[i].ID, Before: text, After: next, Why: "這兩個詞常常聽錯"})
+				taken[r.cues[i].ID], r.state.Votes[key] = true, votes{}
+				r.state.Ideas = append(r.state.Ideas, idea{Cue: r.cues[i].ID, Source: source, Before: text, After: next, Why: "這兩個詞常常聽錯"})
 			}
 		}
 	}

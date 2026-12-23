@@ -89,8 +89,8 @@ func TestNameIsAskedAboutHoweverItStands(t *testing.T) {
 		t.Errorf("texts %v, doubts %+v", result.Texts, result.Doubts)
 	}
 	// A spelling nobody wrote is not silently turned down.
-	m = &model{t: t, reads: replaces("PostGress", "PostgreSQL", "PosGres", "PostgreSQL"), picks: prefers("PostgreSQL")}
-	result = mustRun(t, cuesOf("We use PostGress here.", "It keeps rows.", "Then PosGres writes them.", "And PostGress wins."), english, m.tools())
+	m = &model{t: t, reads: replaces("PostGras", "PostgreSQL", "PosGres", "PostgreSQL"), picks: prefers("PostgreSQL")}
+	result = mustRun(t, cuesOf("We use PostGras here.", "It keeps rows.", "Then PosGres writes them.", "And PostGras wins."), english, m.tools())
 	if len(result.Texts) != 0 || len(result.Doubts) != 2 || result.Doubts[0].Suggestion != "We use PostgreSQL here." {
 		t.Errorf("texts %v, doubts %+v", result.Texts, result.Doubts)
 	}

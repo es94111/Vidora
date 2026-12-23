@@ -12,28 +12,36 @@ var confusionFile string
 type confusion struct {
 	right, wrong string
 	key          string // wrong, as squash sees it
-	// either says that the other words mean something themselves and may be what was
-	// said: a genie is not always GenAI.
-	either bool
+	kind         string
 }
 
-var confusions, eithers = readConfusions(confusionFile)
+// What the table says about the wrong words.
+const (
+	noWords = ""  // no English, so they are put right at once
+	bothFit = "?" // they fit the same sentences, so the recording has to tell: genie, GenAI
+	oneFits = "=" // the sentence tells, and often nothing else does: cash, cache
+)
 
-func readConfusions(file string) ([]confusion, map[string]bool) {
-	list, either := []confusion{}, map[string]bool{}
+// eithers are the pairs of words that both fit, twins those of which only one does.
+var confusions, eithers, twins = readConfusions(confusionFile)
+
+func readConfusions(file string) ([]confusion, map[string]bool, map[string]bool) {
+	list, pairs := []confusion{}, map[string]map[string]bool{noWords: {}, bothFit: {}, oneFits: {}}
 	for line := range strings.Lines(file) {
 		fields := strings.Split(strings.TrimRight(line, "\r\n"), "\t")
 		if len(fields) < 2 || strings.HasPrefix(line, "#") {
 			continue
 		}
 		for wrong := range strings.SplitSeq(fields[1], "|") {
-			c := confusion{right: fields[0], wrong: wrong, key: squash(wrong), either: len(fields) > 2}
-			if list = append(list, c); c.either {
-				either[pairKey(c.wrong, c.right)] = true
+			c := confusion{right: fields[0], wrong: wrong, key: squash(wrong)}
+			if len(fields) > 2 {
+				c.kind = fields[2]
 			}
+			list = append(list, c)
+			pairs[c.kind][pairKey(c.wrong, c.right)] = true
 		}
 	}
-	return list, either
+	return list, pairs[bothFit], pairs[oneFits]
 }
 
 // known writes words that are no English the way they were meant, and lists what it
@@ -41,7 +49,7 @@ func readConfusions(file string) ([]confusion, map[string]bool) {
 func known(text string) (string, []Pair) {
 	changed, letters := []Pair{}, squash(text)
 	for _, c := range confusions {
-		if c.either || !strings.Contains(letters, c.key) {
+		if c.kind != noWords || !strings.Contains(letters, c.key) {
 			continue
 		}
 		next, found := swap(text, c.wrong, c.right)

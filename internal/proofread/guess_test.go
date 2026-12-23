@@ -176,6 +176,39 @@ func TestWordsOftenTakenForOthers(t *testing.T) {
 	}
 }
 
+// Where only one of two words makes sense, the judge goes by the sentence and nobody is
+// asked, although another recogniser makes the same mistake.
+func TestTheSentenceTellsWhichWordWasSaid(t *testing.T) {
+	lines := []string{"We keep it in the cash.", "It took a minute.", "You can pay in cash.", "Clear the cash first.", "Thank you very much."}
+	money := func(a, b, _ string) string {
+		for _, side := range []string{a, b} {
+			if plain := unmark(side); strings.Contains(plain, "cache") != strings.Contains(plain, "pay") {
+				return side
+			}
+		}
+		return "?"
+	}
+	want := map[int64]string{1: "We keep it in the cache.", 4: "Clear the cache first."}
+	for name, listen := range map[string]func(m *model) Tools{
+		"nobody listens": (*model).tools,
+		"heard the same": func(m *model) Tools { return hearing(m, lines, true) },
+	} {
+		m := &model{t: t, picks: money}
+		result := mustRun(t, cuesOf(lines...), english, listen(m))
+		if !reflect.DeepEqual(result.Texts, want) || len(result.Doubts)+len(result.Names) != 0 {
+			t.Errorf("%s: texts %v, doubts %+v, names %+v", name, result.Texts, result.Doubts, result.Names)
+		}
+		// One look at each place is enough, however many rounds there are.
+		asked := 0
+		for _, prompt := range m.prompts {
+			asked += strings.Count(prompt, "pay in 【cash】")
+		}
+		if asked != 2 {
+			t.Errorf("%s: asked %d times about a word that is right", name, asked)
+		}
+	}
+}
+
 func TestTermsEveryRecogniserGetsWrong(t *testing.T) {
 	lines := []string{"We run it on Cooper Netties.", "And cooper-netties' limits, cooper netties's quirks.", "我們用 cooper netties 部署。", "Thank you, Cooper. Netties are here."}
 	want := map[int64]string{1: "We run it on Kubernetes.", 2: "And Kubernetes' limits, Kubernetes's quirks.", 3: "我們用 Kubernetes 部署。"}
@@ -215,8 +248,11 @@ func TestConfusionsAreConsistent(t *testing.T) {
 		if text, changed := known(c.right); len(changed) > 0 {
 			t.Errorf("%s itself becomes %s", c.right, text)
 		}
-		if _, changed := known(c.wrong); c.either && len(changed) > 0 {
+		if _, changed := known(c.wrong); c.kind != noWords && len(changed) > 0 {
 			t.Errorf("%q may be right, but a part of it is replaced", c.wrong)
+		}
+		if alikeness := soundAlike(c.wrong, c.right); c.kind == bothFit && alikeness >= homophone {
+			t.Errorf("nobody can hear whether it was %q or %s", c.wrong, c.right)
 		}
 	}
 }

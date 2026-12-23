@@ -378,13 +378,13 @@ func (r *run) overrule() {
 // ballot counts what the judge made of one place where two words are undecided.
 func (r *run) ballot(h hunk, change bool) {
 	s, key := r.state, pairKey(h.from, h.to)
-	seen, known := s.Votes[key]
+	seen := s.Votes[key]
 	if change {
 		seen.For++
 	} else {
 		seen.Against++
 	}
-	if s.Votes[key] = seen; !known {
+	if s.Votes[key] = seen; seen.For+seen.Against == 1 {
 		s.Guesses = append(s.Guesses, Pair{From: r.formsOf(h.from)[0], To: bare(h.to)})
 	}
 }

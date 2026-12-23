@@ -1,3 +1,77 @@
-Kubernetes	cooper netties
+# English terms and the ways recognisers write them, one term to a line: the right words, a
+# tab, the wrong ones divided by |, and for wrong ones that are words themselves another
+# tab and a mark. = says that only one of the two makes sense in a sentence, so the
+# sentence tells which was said. ? says that both may, so the recording has to tell. A
+# phrase stands before the words in it.
+#
+# Without a mark the wrong words are put right wherever they stand, so they must be no
+# English at all. Each, or its singular, was seen in at least two published lists, in three
+# real videos or in our own recognition tests, and never in 6.9 million words of talks.
+Anthropic	an tropic|anthrapic
+ChatGPT	chat gbt
+Claude Code	clawed code|clod code
+Claude Haiku	cloud haiku
+Claude Opus	cloud opus
+Claude Sonnet	cloud sonnet
+Cloudflare	cloud flair
+Codex	codeex
+Elasticsearch	elasticsack|elasticsuck
+FastAPI	faust api
+GitHub	get hub
+Grafana	grafanner|grafano
+GraphQL	grafql
+Hugging Face	hugging phase
+IndexedDB	index db
+Jupyter notebook	jupiter notebook
+Jupyter notebooks	jupiter notebooks
+Kubernetes	cooper netties|kuber netties|kubernetis
+LlamaIndex	lama index|lamar index
+Midjourney	majourney
+Neovim	neavim|niavim
+Next.js	next dot js
+Node.js	node dot js
+NumPy	num pie
+OAuth	oh auth|ooth
+Ollama	olama
+Perplexity	proplexity
+Postgres	post grass|post gris|postgress
+PostgreSQL	postgres sequel|postgrisql
+PyTorch	pi torch|pie torch
+QLoRA	qlaura
+Qwen	kwen
+Redis	reddis
+Replit	replet
+SQLite	sequel light|sequel lite|sql light|sql lite
+SvelteKit	spel kit|spell kit|spelt kit
+VS Code	vss code
+Vercel	ver cell|verscell|versel|versell
+idempotency	item potency
+idempotent	edempotent|item potent
+kubectl	cube control|cube ctl|kube control|kube cuddle
+monorepo	mana repo|monor repo
+pnpm	pmpm
+scikit-learn	scikidlearn
+tmux	tee mux
+Claude Code	cloud code	?
 Claude	cloud	?
 GenAI	genie	?
+Anthropic	and tropic|entropic	=
+Claude	clawed|clod	=
+DALL-E	dolly	=
+Deno	dino	=
+Django	jango	=
+JSON	jason	=
+Llama	lama	=
+LoRA	laura	=
+MySQL	my sequel	=
+Nginx	engine x	=
+ONNX	onyx	=
+Qdrant	quadrant	=
+RAG	rack	=
+SQL	sequel	=
+Supabase	super bass|superbase	=
+Svelte	spelt	=
+cache	cash	=
+daemon	demon	=
+inference	interference	=
+kernel	colonel	=
