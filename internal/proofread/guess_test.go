@@ -165,6 +165,21 @@ func TestAWordBothRecognisersHearIsLeftAlone(t *testing.T) {
 	}
 }
 
+func TestAGuessTakenBackLeavesNoTrace(t *testing.T) {
+	lines := []string{"Blows follow other blows to the hole system.", "It was not easy at first.", "Thank you very much."}
+	m := &model{t: t, reads: replaces("blows", "bloat", "Blows", "Bloat", "hole", "whole"), picks: func(a, b, _ string) string {
+		if strings.Contains(a, "【bloat】") || strings.Contains(a, "【Bloat】") || strings.Contains(a, "【whole】") {
+			return a
+		}
+		return b
+	}}
+	result := mustRun(t, cuesOf(lines...), english, hearing(m, lines, true, "hole", "whole"))
+	if want := map[int64]string{1: "Blows follow other blows to the whole system."}; !reflect.DeepEqual(result.Texts, want) ||
+		len(result.Changes) != 1 || result.Changes[0].To != "whole" || result.Rounds[0].Fixed != 1 {
+		t.Errorf("texts %v, changes %+v, rounds %+v", result.Texts, result.Changes, result.Rounds)
+	}
+}
+
 // Nobody has to notice words of the table, and one place is reason enough to look.
 func TestWordsOftenTakenForOthers(t *testing.T) {
 	lines := []string{"I asked cloud to write the test.", "It took a minute.", "Our files are in the cloud.", "Then cloud explained the bug.", "Thank you very much."}

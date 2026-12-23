@@ -352,24 +352,27 @@ func (r *run) settleIdea(item idea) []Doubt {
 // minor doubt.
 func (r *run) overrule() {
 	s := r.state
-	for i := len(s.Changes) - 1; i >= 0; i-- {
-		change := s.Changes[i]
-		at := r.at[change.Cue]
-		if change.Heard || !r.agreed(change.Cue, hunk{from: change.From, to: change.To}) || r.ruled(hunk{from: change.From, to: change.To}) {
+	for _, change := range slices.Clone(s.Changes) {
+		guess := hunk{from: change.From, to: change.To}
+		if change.Heard || !r.agreed(change.Cue, guess) || r.ruled(guess) {
 			continue
 		}
+		at := r.at[change.Cue]
 		text := r.text(at)
 		first := compare(text, r.original(at)).graft(func(h hunk) bool {
 			return squash(h.from) == squash(change.To) && squash(h.to) == squash(change.From)
 		})
 		if first == text {
-			continue // the words have moved on since
+			continue // the words have moved on since, or stood there twice
 		}
 		s.Texts[change.Cue] = first
-		s.Changes = slices.Delete(s.Changes, i, i+1)
-		if change.Round == s.Round {
-			s.Current.Fixed--
-		}
+		s.Changes = slices.DeleteFunc(s.Changes, func(c Change) bool {
+			same := c.Cue == change.Cue && squash(c.From) == squash(change.From) && squash(c.To) == squash(change.To)
+			if same && c.Round == s.Round {
+				s.Current.Fixed--
+			}
+			return same
+		})
 		s.Refused[replaced(change.Cue, change.From, change.To)] = true
 		s.Doubts = append(s.Doubts, Doubt{Cue: change.Cue, Round: s.Round, Quote: change.From, Before: first, Suggestion: text, Reason: change.Reason, Minor: true})
 	}
