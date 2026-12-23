@@ -1,12 +1,15 @@
 package speech
 
 import (
+	"maps"
 	"math"
 	"slices"
 	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/es94111/vidora/internal/segmentation"
 )
 
 // Neighbouring requests hear the same seconds around their join, so both
@@ -26,6 +29,8 @@ const (
 	// where its words are.
 	segmentSlackLimit = 4.0
 	untimedSeconds    = 30.0
+	// silenceSeconds is a pause no line of subtitles should stay up for.
+	silenceSeconds = 3.0
 	// frayedSeconds is how close to the edge of a request its words suffer.
 	frayedSeconds = 1.0
 )
@@ -98,6 +103,43 @@ func (p piece) segment() map[string]any {
 		segment["word_timings"] = words
 	}
 	return segment
+}
+
+// opened cuts a phrase that is too long to be one. Some services answer a whole
+// request with a single phrase, which the joins would let grow until it runs
+// through the entire recording. It ends with each sentence and wherever nobody
+// speaks for a while, or without any of these at the longest pause near its middle.
+func opened(p piece) []piece {
+	if len(p.words) < 2 || p.end-p.start <= untimedSeconds*1000 {
+		return []piece{p}
+	}
+	units := unitsOf([]piece{p}, func(r rune) rune { return r })
+	if len(units) < 2 {
+		return []piece{p}
+	}
+	breaks := segmentation.InternalSentenceBreaks(p.text)
+	maps.DeleteFunc(breaks, func(at int, _ bool) bool { return at < units[0].to || at > units[len(units)-1].from })
+	longest, middle := -1.0, units[1].from
+	for i := range len(units) - 1 {
+		pause := units[i+1].at - units[i].at
+		if pause > silenceSeconds {
+			breaks[units[i+1].from] = true
+		}
+		if i >= len(units)/4 && i < 3*len(units)/4 && pause > longest {
+			longest, middle = pause, units[i+1].from
+		}
+	}
+	if len(breaks) == 0 {
+		breaks[middle] = true
+	}
+	parts, from := []piece{}, 0
+	for _, to := range append(slices.Sorted(maps.Keys(breaks)), len(p.text)) {
+		if part := trimmed(p, from, to); part.text != "" {
+			parts = append(parts, opened(part)...)
+		}
+		from = to
+	}
+	return parts
 }
 
 // singleUnit reports scripts written without spaces between words.
@@ -176,9 +218,47 @@ func unitsOf(pieces []piece, fold func(rune) rune) []unit {
 				}
 			}
 		}
+		if end-start > untimedSeconds && at > 0 {
+			placeRest(units, p.words, start, end)
+		}
 		all = append(all, units...)
 	}
 	return all
+}
+
+// placeRest finds a time for the units whose word is spelled another way: 20 for
+// twenty. The words left over between the same neighbours are the ones that were
+// said there. Their share of the whole phrase says nothing when it is this long.
+func placeRest(units []unit, words []spokenWord, start, end float64) {
+	for i := 0; i < len(units); i++ {
+		if !math.IsInf(units[i].slack, 1) {
+			continue
+		}
+		last, from, to := i, start, end
+		for last+1 < len(units) && math.IsInf(units[last+1].slack, 1) {
+			last++
+		}
+		if i > 0 {
+			from = units[i-1].at
+		}
+		if last+1 < len(units) {
+			to = units[last+1].at
+		}
+		rest := slices.DeleteFunc(slices.Clone(words), func(word spokenWord) bool {
+			middle := float64(word.start+word.end) / 2000
+			return middle <= from+0.001 || middle >= to-0.001
+		})
+		if len(rest) > 0 {
+			from, to = float64(rest[0].start)/1000, float64(rest[len(rest)-1].end)/1000
+		}
+		for k := i; k <= last; k++ {
+			units[k].at = from + (to-from)*(float64(k-i)+0.5)/float64(last-i+1)
+			if to-from <= 2*segmentSlackLimit {
+				units[k].slack = max(wordSlack, (to-from)/2)
+			}
+		}
+		i = last
+	}
 }
 
 type unitPair struct{ left, right int }
@@ -543,7 +623,7 @@ func JoinClips(clips []Clip, transcripts [][]any, fold func(rune) rune, note fun
 		next := []piece{}
 		for _, item := range transcripts[i] {
 			if p, ok := pieceOf(item); ok {
-				next = append(next, p)
+				next = append(next, opened(p)...)
 			}
 		}
 		if i > 0 {
