@@ -108,9 +108,12 @@ onMounted(async () => {
         <p v-if="ending">{{ ending }}</p>
         <p v-if="extras">{{ extras }}。</p>
         <p v-if="names">{{ names }}</p>
-        <p v-if="minor">{{ minor }}<button class="text-button" type="button" data-testid="report-minor" @click="emit('review', true)">逐一看看</button></p>
+        <p v-if="minor">{{ minor }}</p>
         <p v-if="suggestSecondModel" class="study-note">這次重聽用的是同一個辨識模型。在<a href="/admin#services">管理後台</a>替轉錄服務加上不同模型的備援，兩個模型互相核對，能找出更多聽錯的字。</p>
-        <button v-if="proofreading.open" class="small-primary" type="button" data-testid="report-review" @click="emit('review', false)">開始確認</button>
+        <div v-if="proofreading.open || minor" class="rv-actions">
+          <button v-if="proofreading.open" class="small-primary" type="button" data-testid="report-review" @click="emit('review', false)">開始確認</button>
+          <button v-if="minor" class="outline-button" type="button" data-testid="report-minor" @click="emit('review', true)">看小疑問</button>
+        </div>
       </div>
 
       <table v-if="rounds.length > 1" class="rp-rounds">

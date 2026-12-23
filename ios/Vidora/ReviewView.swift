@@ -380,7 +380,7 @@ struct ProofreadingReportView: View {
                     if let minor = state.minorNote {
                         Section {
                             Text(minor).foregroundStyle(.secondary)
-                            Button("逐一看看") { onReview(true) }
+                            Button("看小疑問") { onReview(true) }
                         }
                     }
                     Section("改過的句子（\(state.changes.count)）") {
