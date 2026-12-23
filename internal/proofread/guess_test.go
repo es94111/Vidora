@@ -1,0 +1,224 @@
+package proofread
+
+import (
+	"encoding/json"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// A speaker who calls AI a genie, although the word never fits the topic.
+var wishes = []string{"You ask the genie for a program.", "It took us a week to get started.", "The genie does what you say.", "Genie's answers look right at first.",
+	"Then you read them twice.", "I tell the genie to write a test.", "That part is still hard.", "My genie wants to delete them.", "Thank you very much."}
+
+var wishful = []int64{1, 3, 4, 6, 8}
+
+func hearing(m *model, lines []string, independent bool, as ...string) Tools {
+	tools := m.listening("")
+	tools.Independent = independent
+	tools.Listen = func(clip Clip) (string, error) {
+		said := []string{}
+		for _, cue := range cuesOf(lines...) {
+			if cue.StartMS < clip.EndMS && cue.EndMS > clip.StartMS {
+				said = append(said, strings.NewReplacer(as...).Replace(cue.Text))
+			}
+		}
+		return strings.Join(said, " "), nil
+	}
+	return tools
+}
+
+func TestAWordTheSpeakerRepeatsIsOneQuestion(t *testing.T) {
+	question := []Name{{Text: "genie", Spellings: []string{"GenAI"}, Cues: wishful, Guess: true}}
+	for name, c := range map[string]struct {
+		tools func(m *model) Tools
+		asked []Name
+		fixed bool
+	}{
+		"nobody listens":                    {(*model).tools, question, false},
+		"another recogniser hears the same": {func(m *model) Tools { return hearing(m, wishes, true) }, question, false},
+		"the same recogniser, again":        {func(m *model) Tools { return hearing(m, wishes, false) }, question, false},
+		"another recogniser hears the term": {func(m *model) Tools { return hearing(m, wishes, true, "genie", "GenAI", "Genie", "GenAI") }, []Name{}, true},
+	} {
+		// The reader finds it everywhere, or only the overview does.
+		for label, m := range map[string]*model{
+			"reader":   {t: t, reads: replaces("genie", "GenAI", "Genie", "GenAI"), picks: prefers("GenAI")},
+			"overview": {t: t, misheard: map[string][]string{"GenAI": {"genie"}}, picks: prefers("GenAI")},
+		} {
+			result := mustRun(t, cuesOf(wishes...), english, c.tools(m))
+			if len(result.Doubts) != 0 || len(result.Minor) != 0 || !reflect.DeepEqual(result.Names, c.asked) {
+				t.Errorf("%s, %s: doubts %+v, minor %+v, names %+v", name, label, result.Doubts, result.Minor, result.Names)
+			}
+			for _, id := range wishful {
+				if text := result.Texts[id]; c.fixed != (text != "") || c.fixed && !spells("GenAI", text) {
+					t.Errorf("%s, %s: line %d reads %q", name, label, id, text)
+				}
+			}
+			for _, prompt := range m.prompts {
+				if !c.fixed && strings.Contains(prompt, "曾聽成「genie」") {
+					t.Fatalf("%s, %s: the reader was told what to find", name, label)
+				}
+			}
+		}
+	}
+	// The overview alone is no reason to ask when the word fits where it stands.
+	m := &model{t: t, misheard: map[string][]string{"GenAI": {"genie"}}, picks: prefers("genie", "Genie")}
+	if result := mustRun(t, cuesOf(wishes...), english, m.tools()); len(result.Names)+len(result.Doubts)+len(result.Texts) != 0 {
+		t.Errorf("the word fits: %+v", result)
+	}
+}
+
+func TestAnswerAboutARepeatedWord(t *testing.T) {
+	m := &model{t: t, reads: replaces("genie", "GenAI", "Genie", "GenAI"), picks: prefers("GenAI")}
+	cues := cuesOf(wishes...)
+	result := mustRun(t, cues, english, m.tools())
+	saved, err := json.Marshal(NewReport(cues, english, false, nil, result))
+	if err != nil {
+		t.Fatal(err)
+	}
+	texts := textsOf(cues, result.Texts)
+	swapped := func(to string) []string {
+		lines := slices.Clone(wishes)
+		for i := range lines {
+			lines[i] = strings.NewReplacer("genie", to, "Genie", to).Replace(lines[i])
+		}
+		return lines
+	}
+	for answer, want := range map[string][]string{"": wishes, "genie": wishes, "GenAI": swapped("GenAI"), "Gemini": swapped("Gemini")} {
+		report := &Report{}
+		if err := json.Unmarshal(saved, report); err != nil {
+			t.Fatal(err)
+		}
+		item := report.Items[0]
+		if len(report.Items) != 1 || item.Quote != "genie" || !reflect.DeepEqual(item.Rivals(texts), []string{"GenAI"}) || !reflect.DeepEqual(item.Places(texts), wishful) ||
+			!strings.Contains(item.Reason, "5 處") {
+			t.Fatalf("question %+v, offered %q in %v", report.Items, item.Rivals(texts), item.Places(texts))
+		}
+		d := Decision{Action: ActionEdit, Text: answer}
+		if answer == "" {
+			d = Decision{Action: ActionKeep}
+		}
+		after := answered(t, report, item.ID, d, texts)
+		if !reflect.DeepEqual(after, textsOf(cuesOf(want...), nil)) || report.Open(after) != 0 {
+			t.Errorf("answer %q: %v", answer, after)
+		}
+		// Taken back, the question returns with the same choice.
+		report.Record(item.ID, Decision{Action: ActionReopen})
+		again := report.Items[0]
+		offered := append([]string{again.Quote}, again.Rivals(texts)...)
+		if slices.Sort(offered); answer != "Gemini" && !reflect.DeepEqual(offered, []string{"GenAI", "genie"}) || report.Open(texts) != 1 {
+			t.Errorf("answer %q taken back: offers %q, %d open", answer, offered, report.Open(texts))
+		}
+	}
+}
+
+// Where the recording has the other word as well, or the word is rare, one guess does
+// not reach far, and two recognisers do mishear a word alike.
+func TestARareWordIsStillRepairedByContext(t *testing.T) {
+	for _, lines := range [][]string{
+		{"The blows grow every night.", "It was not easy at first.", "We measure the blows again.", "Thank you very much."},
+		{"The blows grow every night.", "Index bloat is not new.", "Then bloat fills the disk.", "And the blows come back.", "I see the blows again.", "So bloat is the word."},
+	} {
+		m := &model{t: t, reads: replaces("blows", "bloat"), picks: prefers("bloat"), sorts: func(_, _ string) string { return pickOne }}
+		result := mustRun(t, cuesOf(lines...), english, hearing(m, lines, true))
+		if result.Texts[1] != "The bloat grow every night." || slices.ContainsFunc(result.Names, func(name Name) bool { return name.Guess }) {
+			t.Errorf("texts %v, doubts %+v, names %+v", result.Texts, result.Doubts, result.Names)
+		}
+	}
+}
+
+// Nobody has to notice words of the table, and one place is reason enough to look.
+func TestWordsOftenTakenForOthers(t *testing.T) {
+	lines := []string{"I asked cloud to write the test.", "It took a minute.", "Our files are in the cloud.", "Then cloud explained the bug.", "Thank you very much."}
+	claude := func(a, b, _ string) string { // the judge knows a storage from a colleague
+		for _, side := range []string{a, b} {
+			if plain := unmark(side); strings.Contains(plain, "Claude") != strings.Contains(plain, "files") {
+				return side
+			}
+		}
+		return "?"
+	}
+	// Both words may be in it, so each place is a question of its own.
+	m := &model{t: t, picks: claude}
+	result := mustRun(t, cuesOf(lines...), english, m.tools())
+	asked := []int64{}
+	for _, doubt := range result.Doubts {
+		if asked = append(asked, doubt.Cue); !doubt.Apart || !strings.Contains(doubt.Suggestion, "Claude") {
+			t.Errorf("doubt %+v", doubt)
+		}
+	}
+	if len(result.Texts) != 0 || len(result.Names) != 0 || !slices.Equal(asked, []int64{1, 4}) {
+		t.Errorf("texts %v, asked %v, names %+v", result.Texts, asked, result.Names)
+	}
+	// What another recogniser hears settles its place.
+	m = &model{t: t, picks: claude}
+	result = mustRun(t, cuesOf(lines...), english, hearing(m, lines, true, "cloud to", "Claude to", "cloud explained", "Claude explained"))
+	if want := map[int64]string{1: "I asked Claude to write the test.", 4: "Then Claude explained the bug."}; !reflect.DeepEqual(result.Texts, want) || len(result.Doubts) != 0 || len(result.Names) != 0 {
+		t.Errorf("heard: texts %v, doubts %+v, names %+v", result.Texts, result.Doubts, result.Names)
+	}
+	// Where the word fits, nobody is asked.
+	m = &model{t: t, picks: prefers("cloud")}
+	if result = mustRun(t, cuesOf(lines...), english, m.tools()); len(result.Texts)+len(result.Doubts)+len(result.Names)+len(result.Minor) != 0 {
+		t.Errorf("a talk about the cloud: %+v", result)
+	}
+}
+
+func TestTermsEveryRecogniserGetsWrong(t *testing.T) {
+	lines := []string{"We run it on Cooper Netties.", "And cooper-netties' limits, cooper netties's quirks.", "我們用 cooper netties 部署。", "Thank you, Cooper. Netties are here."}
+	want := map[int64]string{1: "We run it on Kubernetes.", 2: "And Kubernetes' limits, Kubernetes's quirks.", 3: "我們用 Kubernetes 部署。"}
+	m := &model{t: t}
+	cues := cuesOf(lines...)
+	result := mustRun(t, cues, english, m.tools())
+	if !reflect.DeepEqual(result.Texts, want) || len(result.Changes) != 4 || result.Rounds[0].Fixed != 4 || len(result.Doubts)+len(result.Names) != 0 {
+		t.Fatalf("texts %v, changes %+v, rounds %+v", result.Texts, result.Changes, result.Rounds)
+	}
+	for _, prompt := range m.prompts {
+		if strings.Contains(strings.ToLower(prompt), "on cooper netties") {
+			t.Fatal("a reader still sees the wrong words")
+		}
+	}
+	// The owner may know better.
+	report := NewReport(cues, english, false, nil, result)
+	texts := textsOf(cues, result.Texts)
+	if after := answered(t, report, report.Items[0].ID, Decision{Action: ActionRevert}, texts); after[1] != lines[0] {
+		t.Errorf("taken back: %v", after)
+	}
+	result = mustRun(t, cues, Options{Rounds: 7, Language: "en", Decided: map[int64]bool{1: true}}, m.tools())
+	if _, changed := result.Texts[1]; changed {
+		t.Errorf("a decided line became %q", result.Texts[1])
+	}
+}
+
+func TestConfusionsAreConsistent(t *testing.T) {
+	seen := map[string]string{}
+	for _, c := range confusions {
+		if c.right == "" || len(c.key) < 4 || c.key == squash(c.right) {
+			t.Errorf("%q for %q is no confusion", c.wrong, c.right)
+		}
+		if other, twice := seen[c.key]; twice {
+			t.Errorf("%q stands for %s and for %s", c.wrong, other, c.right)
+		}
+		seen[c.key] = c.right
+		if text, changed := known(c.right); len(changed) > 0 {
+			t.Errorf("%s itself becomes %s", c.right, text)
+		}
+		if _, changed := known(c.wrong); c.either && len(changed) > 0 {
+			t.Errorf("%q may be right, but a part of it is replaced", c.wrong)
+		}
+	}
+}
+
+func TestSpells(t *testing.T) {
+	for _, c := range []struct {
+		words, text string
+		want        bool
+	}{
+		{"GenAI", "we use Gen AI here", true}, {"Gen AI", "GenAI's tools", true}, {"genie", "The Genie's lamp", true}, {"genie", "all the genies", false},
+		{"multi-head", "a multi head attention", true}, {"pass", "it is passing", false}, {"art", "a new start", false},
+	} {
+		if got := spells(c.words, c.text); got != c.want {
+			t.Errorf("spells(%q, %q) = %v", c.words, c.text, got)
+		}
+	}
+}

@@ -83,18 +83,18 @@ struct ReviewView: View {
                     } label: {
                         HStack(alignment: .firstTextBaseline, spacing: 10) {
                             Image(systemName: "speaker.wave.2").foregroundStyle(.tint)
-                            Text(ReviewText.marked(segment.sourceText, words: [item.quote] + item.spellings))
+                            Text(ReviewText.marked(segment.sourceText, words: item.marked))
                                 .foregroundStyle(.primary)
                         }
                     }
                     .accessibilityLabel("聽這句：\(segment.sourceText)")
                 }
                 if item.segmentIds.count > 3 && item.isName {
-                    Text("這個名字共出現 \(item.segmentIds.count) 處").font(.footnote).foregroundStyle(.secondary)
+                    Text("這個\(item.guess ? "詞" : "名字")共出現 \(item.segmentIds.count) 處").font(.footnote).foregroundStyle(.secondary)
                 }
             } footer: {
                 if !item.choices.isEmpty {
-                    Text("讀音分不出哪個才對。選一個，全片會一起改。")
+                    Text(item.guess ? item.reason : "讀音分不出哪個才對。選一個，全片會一起改。")
                 } else if !item.reason.isEmpty {
                     Text(item.reason)
                 }
@@ -109,7 +109,8 @@ struct ReviewView: View {
                         .focused($typing)
                 }
             }
-            if editing || !item.suggestion.isEmpty || !item.choices.isEmpty {
+            // The next speaker may well say the other word.
+            if !item.guess && (editing || !item.suggestion.isEmpty || !item.choices.isEmpty) {
                 Section {
                     if !item.isName && (editing || item.elsewhere > 0) {
                         Toggle("這支影片同樣的寫法一起改", isOn: $everywhere)

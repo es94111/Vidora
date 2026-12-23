@@ -25,8 +25,9 @@ func translationCuesTx(tx *sql.Tx, videoID string) ([]map[string]any, error) {
 }
 
 // reconcileTranslationGroups carries intact sentences through a bulk source
-// edit and removes the mirrored text of any sentence the edit invalidates.
-func reconcileTranslationGroups(before, after, cues []map[string]any) map[int64]TranslationCueInput {
+// edit and removes the mirrored text of any sentence the edit invalidates. New words
+// do, except in the rows listed as reworded.
+func reconcileTranslationGroups(before, after, cues []map[string]any, reworded map[int64]bool) map[int64]TranslationCueInput {
 	groups := captions.TranslationGroups(before, cues)
 	if len(groups) == 0 {
 		return nil
@@ -54,8 +55,8 @@ func reconcileTranslationGroups(before, after, cues []map[string]any) map[int64]
 			if toInt(updated["id"]) != toInt(member["id"]) ||
 				toInt(updated["start_ms"]) != toInt(member["start_ms"]) ||
 				toInt(updated["end_ms"]) != toInt(member["end_ms"]) ||
-				textOf(updated["source_text"]) != textOf(member["source_text"]) ||
-				textOf(updated["translated_text"]) != textOf(member["translated_text"]) {
+				textOf(updated["source_text"]) != textOf(member["source_text"]) && !reworded[toInt(member["id"])] ||
+				textOf(updated["translated_text"]) != textOf(member["translated_text"]) && !reworded[toInt(member["id"])] {
 				unchanged = false
 				break
 			}
@@ -63,9 +64,13 @@ func reconcileTranslationGroups(before, after, cues []map[string]any) map[int64]
 		}
 		if unchanged {
 			cue := cues[group.CueIndex]
+			text := textOf(cue["text"])
+			if respelled := textOf(after[first]["translated_text"]); respelled != textOf(anchor["translated_text"]) {
+				text = respelled
+			}
 			kept[anchorID] = TranslationCueInput{
 				StartMs: pointerTo(toInt(cue["start_ms"])), EndMs: pointerTo(toInt(cue["end_ms"])),
-				Text: textOf(cue["text"]), SourceSegmentIDs: ids,
+				Text: text, SourceSegmentIDs: ids,
 			}
 		} else if textOf(after[first]["translated_text"]) == textOf(anchor["translated_text"]) {
 			after[first]["translated_text"] = ""

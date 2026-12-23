@@ -135,7 +135,7 @@ func (s *Store) ApplyCorrectionRules(ctx context.Context, videoID string, rules 
 		if err != nil {
 			return err
 		}
-		kept := reconcileTranslationGroups(rows, cues, translations)
+		kept := reconcileTranslationGroups(rows, cues, translations, nil)
 		// Recheck word anchors against the corrected source. Any existing
 		// translation is re-anchored as
 		// one conservative cue per source segment.
@@ -265,7 +265,7 @@ func (s *Store) ApplyAITranscriptCorrection(ctx context.Context, videoID string,
 			}
 			cues = append(cues, cue)
 		}
-		kept := reconcileTranslationGroups(rows, cues, translations)
+		kept := reconcileTranslationGroups(rows, cues, translations, nil)
 		if _, err := tx.ExecContext(ctx, "DELETE FROM translation_cues WHERE video_id = ?", videoID); err != nil {
 			return err
 		}

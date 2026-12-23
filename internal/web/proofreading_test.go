@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/es94111/vidora/internal/proofread"
@@ -296,6 +297,85 @@ func TestAnswerToAnOutdatedQuestionIsRefused(t *testing.T) {
 	f.call(http.MethodPost, path, map[string]any{"action": "keep", "base_revision": seen.Revision}, http.StatusConflict)
 	if names := f.report().Names; !reflect.DeepEqual(names, []string{"Realm"}) || f.sources()[0] != "The Realm model answers." {
 		t.Errorf("names %v, transcript %v", names, f.sources())
+	}
+}
+
+// A correction of a misheard word leaves the translation of the sentence, also when it
+// covers several rows. A number, or another word altogether, does not.
+func TestTranslationAfterADecision(t *testing.T) {
+	texts := []string{"You ask the genie to write", "a test for the hole system.", "It took REM fifty days.", "And Realm reads the genie."}
+	chinese := []string{"你請精靈替整個系統寫一個測試。", "", "REM 花了五十天。", "Realm 會讀精靈的話。"}
+	for name, c := range map[string]struct {
+		item     int
+		decision map[string]any
+		want     []string
+	}{
+		"a misheard word":     {0, map[string]any{"action": "accept"}, []string{chinese[0], chinese[2], chinese[3]}},
+		"a number":            {1, map[string]any{"action": "accept"}, []string{chinese[0], chinese[3]}},
+		"a name":              {2, map[string]any{"action": "edit", "text": "Realm"}, []string{chinese[0], "Realm 花了五十天。", chinese[3]}},
+		"the usual name":      {2, map[string]any{"action": "keep"}, []string{chinese[0], chinese[2], "REM 會讀精靈的話。"}},
+		"another word":        {3, map[string]any{"action": "edit", "text": "GenAI"}, []string{chinese[2]}},
+		"the word as it is":   {3, map[string]any{"action": "keep"}, []string{chinese[0], chinese[2], chinese[3]}},
+		"a sentence reworded": {0, map[string]any{"action": "edit", "text": "nothing at all for me."}, []string{chinese[2], chinese[3]}},
+	} {
+		f := proofreadingFixtureOf(t, texts...)
+		at := func(ms int64) *int64 { return &ms }
+		rows, translated := []map[string]any{}, []store.TranslationCueInput{}
+		for i, text := range texts {
+			rows = append(rows, map[string]any{"id": f.ids[i], "start_ms": int64(i) * 2000, "end_ms": int64(i)*2000 + 1900, "source_text": text, "translated_text": chinese[i]})
+			if i != 1 {
+				translated = append(translated, store.TranslationCueInput{StartMs: at(int64(i) * 2000), EndMs: at(int64(i)*2000 + 1900), Text: chinese[i], SourceSegmentIDs: []string{fmt.Sprint(f.ids[i])}})
+			}
+		}
+		translated[0].EndMs, translated[0].SourceSegmentIDs = at(3900), []string{fmt.Sprint(f.ids[0]), fmt.Sprint(f.ids[1])}
+		if _, err := f.server.store.ReplaceSegments(t.Context(), f.videoID, rows, &f.owner, translated); err != nil {
+			t.Fatal(err)
+		}
+		segments, err := f.server.store.ListSegments(t.Context(), f.videoID, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cues := []proofread.Cue{}
+		for i, segment := range segments {
+			f.ids[i] = numberOf(segment["id"])
+			cues = append(cues, proofread.Cue{ID: f.ids[i], Text: texts[i]})
+		}
+		report := proofread.NewReport(cues, proofread.Options{Rounds: 7}, true, nil, &proofread.Result{
+			Doubts: []proofread.Doubt{
+				{Cue: f.ids[1], Quote: "hole", Before: texts[1], Suggestion: "a test for the whole system."},
+				{Cue: f.ids[2], Quote: "fifty", Before: texts[2], Suggestion: "It took REM fifteen days."},
+			},
+			Names: []proofread.Name{{Text: "REM", Spellings: []string{"Realm"}, Cues: []int64{f.ids[2], f.ids[3]}},
+				{Text: "genie", Spellings: []string{"GenAI"}, Cues: []int64{f.ids[0], f.ids[3]}, Guess: true}},
+		})
+		if err := f.server.store.SaveProofreading(t.Context(), f.videoID, 2, report); err != nil {
+			t.Fatal(err)
+		}
+		_, response := f.call(http.MethodGet, "", nil, http.StatusOK)
+		if body := response.Body.String(); strings.Count(body, `"guess":true`) != 1 || !strings.Contains(body, `"spellings":["GenAI"]`) {
+			t.Fatalf("the questions = %s", body)
+		}
+		item := report.Items[[]int{2, 3, 0, 1}[c.item]]
+		c.decision["remember"] = true
+		f.call(http.MethodPost, "/"+item.ID, c.decision, http.StatusOK)
+		lexicon, err := f.server.store.GetCorrectionLexicon(t.Context(), f.owner)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if entries, _ := lexicon["entries"].([]any); item.Guess && len(entries) > 0 {
+			t.Errorf("%s: later videos get %v", name, entries)
+		}
+		list, err := f.server.store.ListTranslationCues(t.Context(), f.videoID, &f.owner)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := []string{}
+		for _, cue := range list {
+			got = append(got, textValue(cue["text"]))
+		}
+		if !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s (%s): %q", name, item.Quote, got)
+		}
 	}
 }
 

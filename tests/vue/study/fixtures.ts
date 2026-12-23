@@ -19,7 +19,7 @@ export function lesson(texts: readonly string[] = ["今天談正則化", "請李
 export function item(overrides: Partial<ProofreadingItemInfo> = {}): ProofreadingItemInfo {
   return {
     id: "d1", kind: "doubt", status: "open", segmentIds: ["s0"], startMs: 0, endMs: 4_000, text: "今天談正則化",
-    quote: "正則化", spellings: [], reason: "重聽不一致", heard: "", before: "", suggestion: "今天談正規化",
+    quote: "正則化", spellings: [], guess: false, reason: "重聽不一致", heard: "", before: "", suggestion: "今天談正規化",
     parts: [{ text: "今天談", was: "", changed: false }, { text: "正規化", was: "正則化", changed: true }],
     edits: [], elsewhere: 0, ...overrides,
   };
@@ -35,6 +35,13 @@ export const spelledTexts = ["REM reads it first", "We remove the noise", "then 
 export const spelledItem = item({
   id: "n2", kind: "name", segmentIds: ["s0", "s2", "s3"], text: spelledTexts[0], quote: "REM", spellings: ["Realm", "RE-M"],
   suggestion: "", parts: [], reason: "同一個名字也寫成「Realm」「RE-M」，讀音分不出來。",
+});
+
+/** 辨識每次都寫 genie，只有 AI 猜是 GenAI。 */
+export const guessedTexts = ["You ask the genie for a program", "Then you wait", "Genie's answers look right"];
+export const guessedItem = item({
+  id: "n3", kind: "name", segmentIds: ["s0", "s2"], text: guessedTexts[0], quote: "genie", spellings: ["GenAI"], guess: true,
+  suggestion: "", parts: [], reason: "辨識時有 2 處都寫成「genie」。AI 依前後文猜是「GenAI」，但沒有在錄音裡聽到。聽一下再選，全片會一起改。",
 });
 
 export function report(overrides: Partial<ProofreadingReportInfo> = {}): ProofreadingReportInfo {

@@ -8,6 +8,7 @@ import { spokenLength } from "./transcript";
 
 /** 確認卡片上方的問句。 */
 export function questionFor(item: ProofreadingItemInfo): string {
+  if (item.guess) return "講者說的是哪一個詞？";
   if (item.spellings.length > 0) return "這個名字哪一種寫法才對？";
   if (item.kind === "name") return `「${item.quote}」這個名字寫對了嗎？`;
   if (item.suggestion) return "這裡要改成建議的寫法嗎？";
@@ -62,7 +63,7 @@ export function reportListening(report: ProofreadingReportInfo): string {
 
 /** 報告的「存疑」是每一輪的字詞；人名另外請人確認，不說清楚會覺得數字對不上。 */
 export function reportNames(waiting: readonly ProofreadingItemInfo[]): string {
-  const names = waiting.filter((item) => item.kind === "name").length;
+  const names = waiting.filter((item) => item.kind === "name" && !item.guess).length;
   return names > 0 ? `等你確認的包含 ${names} 個人名：聽得到讀音，但無法確定是哪幾個字。` : "";
 }
 

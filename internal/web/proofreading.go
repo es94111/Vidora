@@ -45,6 +45,8 @@ type proofreadingItem struct {
 	Edits []proofread.Edit `json:"edits"`
 	// Spellings are other ways the same name is written; one answer replaces them.
 	Spellings []string `json:"spellings,omitempty"`
+	// Guess says that only a model takes the word for the one in Spellings.
+	Guess bool `json:"guess,omitempty"`
 	// Elsewhere counts the other cues the same correction would change.
 	Elsewhere int `json:"elsewhere"`
 }
@@ -103,7 +105,7 @@ func (state *proofreadingState) payload() map[string]any {
 			continue
 		}
 		view := proofreadingItem{ID: item.ID, Kind: item.Kind, Status: status, SegmentIDs: item.Places(state.texts),
-			Quote: item.Quote, Reason: item.Reason, Heard: item.Heard, Before: item.Before, Edits: item.Edits, Spellings: item.Rivals(state.texts), Parts: []proofread.Part{}}
+			Quote: item.Quote, Reason: item.Reason, Heard: item.Heard, Before: item.Before, Edits: item.Edits, Spellings: item.Rivals(state.texts), Guess: item.Guess, Parts: []proofread.Part{}}
 		if view.Edits == nil {
 			view.Edits = []proofread.Edit{}
 		}
@@ -210,7 +212,7 @@ func (s *Server) apiDecideProofreading(w http.ResponseWriter, r *http.Request, v
 		s.writeError(w, http.StatusBadRequest, messageProofreadingAction)
 		return
 	}
-	current, err := s.rewriteCues(ctx, videoID, owner, changed, state.revision)
+	current, err := s.rewriteCues(ctx, videoID, owner, state.operations(item, changed, learned), state.revision)
 	if err != nil {
 		s.storeFailure(w, err)
 		return
@@ -234,7 +236,7 @@ func (s *Server) apiDecideProofreading(w http.ResponseWriter, r *http.Request, v
 		return
 	}
 	remembered := 0
-	if truthy(body["remember"]) {
+	if truthy(body["remember"]) && !item.Guess { // the next speaker may well say the other word
 		if remembered, err = s.rememberCorrections(ctx, owner, learned); err != nil {
 			s.storeFailure(w, err)
 			return
@@ -258,13 +260,29 @@ func (s *Server) apiDecideProofreading(w http.ResponseWriter, r *http.Request, v
 	writeJSON(w, http.StatusOK, payload)
 }
 
-// rewriteCues saves new wordings as manual edits. It returns the current
-// revision instead when the subtitles moved on since base.
-func (s *Server) rewriteCues(ctx context.Context, videoID, owner string, changed map[int64]string, base int64) (int64, error) {
+// operations writes a decision as subtitle edits. The translation stays where the line
+// still says the same, and a name is spelled there like in the transcript.
+func (state *proofreadingState) operations(item *proofread.Item, changed map[int64]string, learned []proofread.Pair) []any {
 	operations := []any{}
 	for id, text := range changed {
-		operations = append(operations, map[string]any{"type": "set_text", "id": id, "source_text": text})
+		operations = append(operations, map[string]any{"type": "set_text", "id": id, "source_text": text,
+			subtitles.KeepTranslation: !item.Guess && proofread.StillSays(state.texts[id], text)})
 	}
+	if item.Kind != proofread.KindName || item.Guess {
+		return operations
+	}
+	for _, segment := range state.segments {
+		translated := textValue(segment["translated_text"])
+		if next := proofread.Respell(translated, learned); next != translated {
+			operations = append(operations, map[string]any{"type": "set_text", "id": segment["id"], "translated_text": next, subtitles.KeepTranslation: true})
+		}
+	}
+	return operations
+}
+
+// rewriteCues saves new wordings as manual edits. It returns the current
+// revision instead when the subtitles moved on since base.
+func (s *Server) rewriteCues(ctx context.Context, videoID, owner string, operations []any, base int64) (int64, error) {
 	for part := range slices.Chunk(operations, subtitles.MaxOperations) {
 		result, err := s.store.UpdateSubtitles(ctx, videoID, part, &base, &owner, false)
 		if err != nil {

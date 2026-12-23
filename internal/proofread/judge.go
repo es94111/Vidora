@@ -295,6 +295,9 @@ func (r *run) settleIdea(item idea) []Doubt {
 			verdict = item.Verdicts[i]
 		}
 		outcome, supported := r.decide(item, c, i, verdict)
+		if r.undecided(h.from, h.to) {
+			r.ballot(h, outcome == unproven)
+		}
 		if outcome == admit && verdict != pickRule && r.fragment(item.Cue, c, h) {
 			outcome = refuse
 		}
@@ -335,13 +338,27 @@ func (r *run) settleIdea(item idea) []Doubt {
 			garbled.a1 = h.a1
 		default:
 			doubts = append(doubts, Doubt{Cue: item.Cue, Round: s.Round, Quote: h.from, Before: text, Reason: item.Why,
-				Suggestion: c.apply(func(k int) bool { return keep[k] || k == i }), Minor: outcome == unproven, Apart: r.rivals(h.from, h.to)})
+				Suggestion: c.apply(func(k int) bool { return keep[k] || k == i }), Minor: outcome == unproven, Apart: r.rivals(h.from, h.to) || r.undecided(h.from, h.to)})
 		}
 	}
 	if garbled.a0 >= 0 {
 		doubts = append(doubts, Doubt{Cue: item.Cue, Round: s.Round, Quote: joinTokens(c.a[garbled.a0:garbled.a1]), Before: text, Reason: item.Why})
 	}
 	return doubts
+}
+
+// ballot counts what the judge made of one place where two words are undecided.
+func (r *run) ballot(h hunk, change bool) {
+	s, key := r.state, pairKey(h.from, h.to)
+	seen, known := s.Votes[key]
+	if change {
+		seen.For++
+	} else {
+		seen.Against++
+	}
+	if s.Votes[key] = seen; !known {
+		s.Guesses = append(s.Guesses, Pair{From: r.formsOf(h.from)[0], To: bare(h.to)})
+	}
 }
 
 // fragment reports a change that reaches into a stretch in question without
@@ -523,6 +540,11 @@ func (r *run) decide(item idea, c comparison, index int, verdict string) (outcom
 	case verdict == pickRule:
 		return admit, false
 	case h.trifling():
+		return refuse, false
+	case favour <= 0 && r.undecided(h.from, h.to):
+		if verdict == pickNew || verdict == pickLean || verdict == pickAmiss {
+			return unproven, false
+		}
 		return refuse, false
 	case r.tools.Independent && favour > 0 && r.state.Refused[replaced(item.Cue, h.from, h.to)] && phrase(h.to) && soundAlike(h.from, h.to) < near:
 		// Two recognisers may mishear one word alike, but not a whole phrase. The
@@ -791,12 +813,13 @@ func changesFacts(from, to string) bool {
 		len(negation.FindAllString(from, -1)) != len(negation.FindAllString(to, -1))
 }
 
-// ruled reports a change the owner's dictionary asks for.
+// ruled reports a change the owner's dictionary asks for, or the table of terms every
+// recogniser gets wrong.
 func (r *run) ruled(h hunk) bool {
 	return slices.ContainsFunc(r.options.Dictionary, func(t ai.GlossaryTerm) bool {
 		c := compare(t.Source, t.Target)
 		return len(c.hunks) == 1 && fold(c.hunks[0].from) == fold(h.from) && fold(c.hunks[0].to) == fold(h.to)
-	})
+	}) || surely(h.from, h.to)
 }
 
 // refusal names a change together with the evidence it was turned down on, so

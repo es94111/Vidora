@@ -247,6 +247,21 @@ func (r *run) names() []Name {
 		list = append(list, Name{Text: names[0], Spellings: names[1:], Cues: places})
 		spelled = append(spelled, names...)
 	}
+	for _, guess := range r.state.Guesses {
+		if !r.throughout(guess.From, guess.To) {
+			continue
+		}
+		found := Name{Text: guess.From, Spellings: []string{guess.To}, Guess: true}
+		for _, i := range r.places(guess.From) {
+			if cue := r.cues[i].ID; !r.options.Decided[cue] && spells(guess.From, r.text(i)) {
+				found.Cues = append(found.Cues, cue)
+			}
+		}
+		if len(found.Cues) > 0 {
+			list = append(list, found)
+			spelled = append(spelled, guess.From, guess.To)
+		}
+	}
 	for _, name := range r.state.People {
 		if containsFold(spelled, name) {
 			continue
@@ -369,6 +384,7 @@ func (r *run) read() error {
 				s.Tried[id] = r.evidence(r.at[id])
 			}
 		}
+		r.suspect()
 		r.echo()
 		r.compareHearings()
 		s.Phase, s.Cursor = phaseJudge, 0
@@ -456,13 +472,50 @@ func (r *run) leaks(at int, before, after string) bool {
 	})
 }
 
+// suspect puts words to the judge that are often taken for others: the ones in the
+// table, and what the overview takes for the same mistake again and again. The reader
+// is not told, because it finds a word wherever it was told to expect it. A few places
+// spread over the recording are enough.
+func (r *run) suspect() {
+	if r.state.Studying {
+		return
+	}
+	pairs := []Pair{}
+	for _, item := range r.state.Terms {
+		for _, wrong := range item.Heard {
+			pairs = append(pairs, Pair{wrong, item.Term})
+		}
+	}
+	for _, c := range confusions {
+		if c.either {
+			pairs = append(pairs, Pair{c.wrong, c.right})
+		}
+	}
+	const enough = 12
+	taken := r.proposed()
+	for _, pair := range pairs {
+		if _, seen := r.state.Votes[pairKey(pair.From, pair.To)]; seen || r.stands(bare(pair.From)) == 0 || !r.undecided(pair.From, pair.To) {
+			continue
+		}
+		places := slices.DeleteFunc(r.places(bare(pair.From)), func(i int) bool { return taken[r.cues[i].ID] || r.options.Decided[r.cues[i].ID] })
+		for n := range min(enough, len(places)) {
+			i := places[n*len(places)/min(enough, len(places))]
+			text := r.text(i)
+			if next, found := swap(text, pair.From, pair.To); len(found) > 0 {
+				taken[r.cues[i].ID] = true
+				r.state.Ideas = append(r.state.Ideas, idea{Cue: r.cues[i].ID, Before: text, After: next, Why: "這兩個詞常常聽錯"})
+			}
+		}
+	}
+}
+
 // echo tries an accepted repair wherever the same misheard words still stand, so
 // one term reads the same through the whole recording. The words may be right
 // elsewhere, so it is a proposal like any other, and none at all for two words
 // that both belong here.
 func (r *run) echo() {
 	taken := r.proposed()
-	repairs := slices.DeleteFunc(r.repairs(), func(c Change) bool { return r.rivals(c.From, c.To) })
+	repairs := slices.DeleteFunc(r.repairs(), func(c Change) bool { return r.rivals(c.From, c.To) || r.undecided(c.From, c.To) })
 	wrong := make([]string, len(repairs))
 	for k, repair := range repairs {
 		wrong[k] = spaced(repair.From)
@@ -686,8 +739,12 @@ func (r *run) background(guesses bool) []string {
 		if !guesses {
 			break
 		}
-		if len(item.Heard) > 0 {
-			names = append(names, item.Term+"（曾聽成「"+strings.Join(item.Heard, "」「")+"」）")
+		heard := slices.DeleteFunc(slices.Clone(item.Heard), func(wrong string) bool { return r.undecided(wrong, item.Term) })
+		if len(heard) == 0 && len(item.Heard) > 0 {
+			continue // see suspect
+		}
+		if len(heard) > 0 {
+			names = append(names, item.Term+"（曾聽成「"+strings.Join(heard, "」「")+"」）")
 		} else {
 			names = append(names, item.Term)
 		}

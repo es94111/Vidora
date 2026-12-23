@@ -20,7 +20,7 @@ import (
 func (r *run) open() []Doubt {
 	list := []Doubt{}
 	for _, doubt := range r.state.Doubts {
-		if r.unsupported(doubt) {
+		if h, ok := r.swaps(doubt); r.unsupported(doubt) || ok && r.throughout(h.from, h.to) {
 			continue
 		}
 		other, _ := r.heardInstead(doubt)
@@ -34,6 +34,9 @@ func (r *run) open() []Doubt {
 }
 
 func (r *run) unsupported(doubt Doubt) bool {
+	if _, ok := r.swaps(doubt); ok && !(r.tools.Independent && r.confirmed(doubt.Cue, doubt.Quote)) {
+		return false
+	}
 	_, differs := r.heardInstead(doubt)
 	return doubt.Minor && (!differs || filler.MatchString(doubt.Quote)) && !r.naming(doubt)
 }
@@ -41,7 +44,10 @@ func (r *run) unsupported(doubt Doubt) bool {
 // minor lists the other doubts. Half of them are real mistakes, so whoever has the
 // time can look at them, but nobody is made to.
 func (r *run) minor() []Doubt {
-	list, _ := once(slices.DeleteFunc(slices.Clone(r.state.Doubts), func(doubt Doubt) bool { return !r.unsupported(doubt) }))
+	list, _ := once(slices.DeleteFunc(slices.Clone(r.state.Doubts), func(doubt Doubt) bool {
+		h, ok := r.swaps(doubt)
+		return !r.unsupported(doubt) || ok && r.throughout(h.from, h.to)
+	}))
 	return list
 }
 
@@ -402,14 +408,109 @@ func tells(h hunk, heard string) int {
 }
 
 // stands counts the cues in which the recogniser wrote the words, or a name with 's.
-func (r *run) stands(words string) int {
-	count, plain, owning := 0, spaced(words), spaced(words+"'s")
-	for _, line := range r.wrote {
+func (r *run) stands(words string) int { return len(r.places(words)) }
+
+// places lists those cues by their index.
+func (r *run) places(words string) []int {
+	found, plain, owning := []int{}, spaced(words), spaced(words+"'s")
+	for i, line := range r.wrote {
 		if strings.Contains(line, plain) || strings.Contains(line, owning) {
-			count++
+			found = append(found, i)
 		}
 	}
-	return count
+	return found
+}
+
+// kept is how often the recogniser has to write a word before one guess about it is a
+// guess about the whole recording.
+const kept = 3
+
+// habit reports a word the recogniser keeps writing and one that sounds similar.
+func (r *run) habit(from, to string) bool {
+	words := func(text string) bool {
+		return !slices.ContainsFunc(tokenize(text), func(item token) bool { return item.kind == han || item.kind == number })
+	}
+	alikeness := soundAlike(from, to)
+	return alikeness >= alike && alikeness < homophone && repeatable(from) && words(from+" "+to) && stem(from) != stem(to) && r.stands(from) >= kept
+}
+
+// undecided reports a word the recogniser wrote and one it never did, between which no
+// model may choose. A speaker may have a word of his own: in a talk about AI the genie
+// is no GenAI. It may also be Claude, heard as a cloud every time. A model goes by what
+// fits the topic; the second recogniser can tell, or a person.
+func (r *run) undecided(from, to string) bool {
+	from, to = bare(from), bare(to)
+	if r.stands(to) > 0 || !eithers[pairKey(from, to)] && !r.habit(from, to) {
+		return false
+	}
+	same, other := 0, 0
+	for _, i := range r.places(from) {
+		switch heard := r.state.Heard[r.cues[i].ID]; {
+		case spells(to, heard):
+			other++
+		case spells(from, heard):
+			same++
+		}
+	}
+	return other <= same
+}
+
+// votes counts the places in which the judge took one of two such words for the other,
+// and those in which it did not.
+type votes struct {
+	For     int `json:"for"`
+	Against int `json:"against"`
+}
+
+// throughout reports that the judge would change the word nearly everywhere, so one
+// question covers the recording. Otherwise both words may well be in it.
+func (r *run) throughout(from, to string) bool {
+	seen := r.state.Votes[pairKey(from, to)]
+	return seen.For > 0 && seen.Against*3 <= seen.For && r.undecided(from, to)
+}
+
+// swaps returns the change of a doubt that waits for such a decision.
+func (r *run) swaps(doubt Doubt) (hunk, bool) {
+	if doubt.Suggestion != "" {
+		for _, h := range compare(doubt.Before, doubt.Suggestion).hunks {
+			if r.undecided(h.from, h.to) {
+				return h, true
+			}
+		}
+	}
+	return hunk{}, false
+}
+
+// formsOf lists the ways the recogniser wrote a word, the usual one first.
+func (r *run) formsOf(words string) []string {
+	forms, key := []string{}, squash(bare(words))
+	for text, item := range r.forms {
+		if form := bare(text); squash(form) == key && item.count > 0 && !slices.Contains(forms, form) {
+			forms = append(forms, form)
+		}
+	}
+	slices.SortFunc(forms, func(a, b string) int {
+		return cmp.Or(cmp.Compare(r.forms[b].count, r.forms[a].count), strings.Compare(b, a))
+	})
+	if len(forms) == 0 {
+		return []string{bare(words)} // more than one word
+	}
+	return forms
+}
+
+// spells finds words in a text that may divide them differently: Gen AI, GenAI.
+func spells(words, text string) bool {
+	want, keys := squash(words), keysOf(text)
+	for i := range keys {
+		joined := ""
+		for k := i; k < len(keys) && len(joined) < len(want); k++ {
+			joined += bare(keys[k])
+		}
+		if joined == want {
+			return true
+		}
+	}
+	return false
 }
 
 var possessive = regexp.MustCompile(`['’]s$`)

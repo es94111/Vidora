@@ -146,6 +146,9 @@ type Name struct {
 	// name. Nothing tells which one is right.
 	Spellings []string `json:"spellings,omitempty"`
 	Cues      []int64  `json:"cues"`
+	// Guess says that the recogniser never wrote the other spelling: a model takes the
+	// word for another one, and nothing in the recording speaks for that.
+	Guess bool `json:"guess,omitempty"`
 }
 
 // Round summarises one completed round.
@@ -213,6 +216,8 @@ type State struct {
 	People     []string          `json:"people"`
 	Spellings  [][]string        `json:"spellings"` // names the recogniser wrote in several ways
 	Pairs      map[string]string `json:"pairs"`     // what two words that sound alike are: pickOne, pickForm or pickTwo
+	Guesses    []Pair            `json:"guesses"`   // words the recogniser wrote, and what a model takes them for
+	Votes      map[string]votes  `json:"votes"`     // how often it does, for each of these pairs
 	Texts      map[int64]string  `json:"texts"`
 	Studying   bool              `json:"studying"` // the second half of a round
 	Checking   bool              `json:"checking"` // the round's repairs are compared again
@@ -337,8 +342,9 @@ func Run(cues []Cue, options Options, tools Tools, saved *State) (*Result, error
 }
 
 // prepare fills what a new or decoded state lacks. A Chinese transcript is
-// written in Traditional characters and full-width marks from the start: that
-// needs no judgement, and the readings can then concentrate on what was misheard.
+// written in Traditional characters and full-width marks from the start, and terms
+// that every recogniser gets wrong are put right: that needs no judgement, and the
+// readings can then concentrate on what was misheard here.
 func (r *run) prepare() {
 	s := r.state
 	if s.Heard == nil {
@@ -356,6 +362,9 @@ func (r *run) prepare() {
 	if s.Pairs == nil {
 		s.Pairs = map[string]string{}
 	}
+	if s.Votes == nil {
+		s.Votes = map[string]votes{}
+	}
 	if s.Read == nil {
 		s.Read = map[int64]string{}
 	}
@@ -370,8 +379,14 @@ func (r *run) prepare() {
 	}
 	s.Texts = map[int64]string{}
 	for i, cue := range r.cues {
-		if text := r.original(i); text != cue.Text && !r.options.Decided[cue.ID] {
-			s.Texts[cue.ID] = text
+		text, changed := known(r.original(i))
+		if text == cue.Text || r.options.Decided[cue.ID] {
+			continue
+		}
+		s.Texts[cue.ID] = text
+		for _, pair := range changed {
+			s.Changes = append(s.Changes, Change{Cue: cue.ID, Round: s.Round, From: pair.From, To: pair.To, Reason: "辨識時常見的錯"})
+			s.Current.Fixed++
 		}
 	}
 }

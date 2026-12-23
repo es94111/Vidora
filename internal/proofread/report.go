@@ -65,6 +65,8 @@ type Item struct {
 	Kept       bool   `json:"kept,omitempty"`
 	// Spellings are other ways the same name is written. One answer replaces them.
 	Spellings []string `json:"spellings,omitempty"`
+	// Guess marks a word of which nobody but a model thinks that it is another one.
+	Guess bool `json:"guess,omitempty"`
 	// Minor marks a doubt nothing else supports. It waits for nobody.
 	Minor bool `json:"minor,omitempty"`
 	// Apart marks a choice between two words that both belong in the video: the
@@ -114,7 +116,11 @@ func NewReport(cues []Cue, options Options, independent bool, names []string, re
 			reason = fmt.Sprintf("同一個名字也寫成「%s」，讀音分不出來。確認「%s」寫對了，其他寫法會一起改；都不對就自己改。",
 				strings.Join(name.Spellings, "」「"), name.Text)
 		}
-		add(Item{Kind: KindName, Cue: name.Cues[0], Quote: name.Text, Spellings: name.Spellings, Reason: reason})
+		if name.Guess {
+			reason = fmt.Sprintf("辨識時有 %d 處都寫成「%s」。AI 依前後文猜是「%s」，但沒有在錄音裡聽到。聽一下再選，全片會一起改。",
+				len(name.Cues), name.Text, strings.Join(name.Spellings, "」「"))
+		}
+		add(Item{Kind: KindName, Cue: name.Cues[0], Quote: name.Text, Spellings: name.Spellings, Guess: name.Guess, Reason: reason})
 	}
 	for i, doubt := range slices.Concat(result.Doubts, result.Minor) {
 		add(Item{Kind: KindDoubt, Cue: doubt.Cue, Quote: doubt.Quote, Before: left[doubt.Cue], Minor: i >= len(result.Doubts),
@@ -195,9 +201,12 @@ func (r *Report) Status(item Item, texts map[int64]string) string {
 }
 
 // Rivals lists the other spellings of a name that the transcript still has, to
-// the letter: REM and RE-M are two.
+// the letter: REM and RE-M are two. A guess is offered although it has none.
 func (item Item) Rivals(texts map[int64]string) []string {
 	return slices.DeleteFunc(slices.Clone(item.Spellings), func(name string) bool {
+		if item.Guess {
+			return false
+		}
 		for _, text := range texts {
 			if standing(text, name) > 0 {
 				return false
@@ -207,8 +216,27 @@ func (item Item) Rivals(texts map[int64]string) []string {
 	})
 }
 
-// forms are all the ways a name is written.
-func (item Item) forms() []string { return append([]string{item.Quote}, item.Spellings...) }
+// spelled are all the ways a name is written.
+func (item Item) spelled() []string { return append([]string{item.Quote}, item.Spellings...) }
+
+// forms are what to look for in the transcript. A word that is no name begins a
+// sentence with a capital.
+func (item Item) forms() []string {
+	forms := item.spelled()
+	if item.Guess {
+		for _, word := range item.spelled() {
+			if first := capital(word); !slices.Contains(forms, first) {
+				forms = append(forms, first)
+			}
+		}
+	}
+	return forms
+}
+
+func capital(word string) string {
+	first, size := utf8.DecodeRuneInString(word)
+	return string(unicode.ToUpper(first)) + word[size:]
+}
 
 // Places lists the cues an item is about, in transcript order of their ids.
 func (item Item) Places(texts map[int64]string) []int64 {
@@ -275,6 +303,27 @@ func Repairs(before, after string) []Pair {
 	return pairs
 }
 
+// Respell replaces words that stand on their own, one pair after another.
+func Respell(text string, pairs []Pair) string {
+	for _, pair := range pairs {
+		text = respell(text, pair.From, pair.To)
+	}
+	return text
+}
+
+// StillSays reports a correction of a few words, with no number or denial among them:
+// a translation of the old wording can stay.
+func StillSays(before, after string) bool {
+	c, moved := compare(before, after), 0
+	for _, h := range c.hunks {
+		if changesFacts(h.from, h.to) {
+			return false
+		}
+		moved += max(len(content(c.a[h.a0:h.a1])), len(content(c.b[h.b0:h.b1])))
+	}
+	return moved*3 <= max(3, len(content(c.a)))
+}
+
 // What a person can do with an item.
 const (
 	ActionAccept = "accept" // write the proposal, or a repair that was taken back
@@ -315,7 +364,7 @@ func (r *Report) Rewrite(item Item, d Decision, texts map[int64]string) (map[int
 	case d.Action == ActionEdit && item.Kind == KindName:
 		pairs := []Pair{}
 		for _, name := range item.forms() {
-			if name != next {
+			if name != next && !(item.Guess && name == capital(next)) {
 				pairs = append(pairs, Pair{name, next})
 			}
 		}
@@ -437,7 +486,7 @@ func (r *Report) Record(id string, d Decision) {
 		r.Names = slices.DeleteFunc(r.Names, func(name string) bool { return name == item.Quote })
 		if next := strings.Join(strings.Fields(d.Text), " "); d.Action == ActionEdit && next != "" {
 			if len(item.Spellings) > 0 { // for the question to come back with, should the answer be taken back
-				item.Spellings = slices.DeleteFunc(item.forms(), func(name string) bool { return name == next })
+				item.Spellings = slices.DeleteFunc(item.spelled(), func(name string) bool { return name == next })
 			}
 			item.Quote = next
 		}

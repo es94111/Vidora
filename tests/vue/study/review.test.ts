@@ -10,7 +10,7 @@ import { useCaptionsStore } from "@/stores/captions";
 import { useLibraryStore } from "@/stores/library";
 import { PROOFREADING_STALE_MESSAGE, useProofreadingStore } from "@/stores/proofreading";
 import { fakeClient, httpFailure } from "../captions/helpers";
-import { item, lesson, nameItem, segmentsWith, spelledItem, spelledTexts, stateOf } from "./fixtures";
+import { item, lesson, nameItem, segmentsWith, spelledItem, spelledTexts, guessedItem, guessedTexts, stateOf } from "./fixtures";
 
 type Decide = WorkspaceProofreadingApi["decideProofreading"];
 
@@ -121,6 +121,21 @@ describe("ReviewWizard", () => {
     await flushPromises();
     expect(decide).toHaveBeenCalledWith("video", "n2", { action: "edit", text: "Realm", everywhere: false, remember: false, baseRevision: 7 });
     expect(page.get(".rv-notice").text()).toBe("已改寫，共改了 3 句");
+  });
+
+  it("asks once about a word only a model takes for another one", async () => {
+    useCaptionsStore().attach(lesson(guessedTexts));
+    served = stateOf([guessedItem]);
+    const page = await openWizard();
+    expect(page.get(".rv-question").text()).toBe("講者說的是哪一個詞？");
+    expect(page.text()).toContain(guessedItem.reason);
+    expect(page.text()).not.toContain("讀音分不出哪個才對");
+    expect(page.findAll("[data-spelling]").map((button) => button.text())).toEqual(["genie", "GenAI"]);
+    expect(page.findAll(".rv-places .proof-mark").map((mark) => mark.text())).toEqual(["genie", "Genie"]);
+    // 下一位講者說的可能真的是另一個詞，不提供「之後的影片也用這個寫法」。
+    expect(page.find("input[type=checkbox]").exists()).toBe(false);
+    await page.get("[data-testid=review-edit]").trigger("click");
+    expect(page.find("input[type=checkbox]").exists()).toBe(false);
   });
 
   it("says what happened when the usual spelling is the right one", async () => {

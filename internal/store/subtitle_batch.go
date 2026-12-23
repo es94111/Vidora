@@ -75,7 +75,13 @@ func (s *Store) UpdateSubtitles(ctx context.Context, videoID string, operations 
 		if err != nil {
 			return operationFailure(err)
 		}
-		kept := reconcileTranslationGroups(currentCues, cues, translations)
+		reworded := map[int64]bool{}
+		for _, raw := range operations {
+			if operation, ok := raw.(map[string]any); ok && operation[subtitles.KeepTranslation] == true {
+				reworded[toInt(operation["id"])] = true
+			}
+		}
+		kept := reconcileTranslationGroups(currentCues, cues, translations, reworded)
 		result.Segments = cues
 		result.Changes = changes
 		result.Summary = subtitles.Summarise(changes)

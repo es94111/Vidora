@@ -311,6 +311,7 @@ func TestEnglishIsNotReadForChineseHomophones(t *testing.T) {
 	m := &model{t: t, reads: replaces("sentence", "sentience"), picks: prefers("sentience")}
 	mustRun(t, cuesOf(texts...), Options{Rounds: 7, Language: "en"}, m.tools())
 	for _, prompt := range m.prompts {
+		prompt, _, _ = strings.Cut(prompt, "\n{") // what follows is the talk, with the reasons the script gives
 		for _, chinese := range []string{"同音", "的得地", "在再", "量詞", "聲調", "捲舌"} {
 			if strings.Contains(prompt, chinese) {
 				t.Fatalf("an English talk is read for %q", chinese)
