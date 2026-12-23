@@ -156,7 +156,7 @@ func (s *Server) proofreadTranscript(ctx context.Context, job *jobs.Context, pro
 		saved = nil
 	}
 	if saved == nil {
-		start := fmt.Sprintf("開始 AI 轉錄校正：最多 %d 輪，前兩輪通讀全片，之後只看有新線索的地方，沒有就提早結束。", rounds)
+		start := fmt.Sprintf("開始 AI 轉錄校正：最多 %d 輪，前兩輪通讀全片，之後修得少就只看有新線索的地方，沒有就提早結束。", rounds)
 		if rounds == 1 {
 			start = "開始 AI 轉錄校正：通讀一輪，不重聽錄音。"
 		}
