@@ -178,3 +178,26 @@ func TestSummaryGolden(t *testing.T) {
 			func() any { return query }, func() error { return nil })
 	})
 }
+
+// Some models escape a line break twice, which JSON reads as the characters \n.
+func TestReadingBreaksLinesEscapedTwice(t *testing.T) {
+	full := "## Core conclusion\nIt works.\\n\\n## Chapter highlights\n### [00:00:00] Start\n" +
+		"- **Goal**: Say $a \\neq b$.\\n- **Code**: Print `\\n` or \"a\\n\", or end with \\n\n- **Sum**: Add $x$.\\n\n" +
+		"## Key quotes\nNo verifiable direct quote was provided.\\n\n## Action items\n- None.\\n"
+	want := "## Core conclusion\nIt works.\n\n## Chapter highlights\n### [00:00:00] Start\n" +
+		"- **Goal**: Say $a \\neq b$.\n- **Code**: Print `\\n` or \"a\\n\", or end with \\n\n- **Sum**: Add $x$.\n\n" +
+		"## Key quotes\nNo verifiable direct quote was provided.\n\n## Action items\n- None."
+	if got, ok := ai.NormalizeReadingAsset("summary_full_original", full, false); !ok || got != want {
+		t.Errorf("complete summary, usable %v:\n%q\nwant\n%q", ok, got, want)
+	}
+	for text, want := range map[string]string{
+		"第一點。\\n- 第二點。\\n":                            "第一點。\n- 第二點。",
+		"One.\\n\\n**Two**":                           "One.\n\n**Two**",
+		"Steps:\\n1. Read.\\n2. Write.":               "Steps:\n1. Read.\n2. Write.",
+		"$\\nabla f \\ne 0$, $\\nu$ and $a\\\\n - 1$": "$\\nabla f \\ne 0$, $\\nu$ and $a\\\\n - 1$",
+	} {
+		if got, ok := ai.NormalizeReadingAsset("summary_original", text, false); !ok || got != want {
+			t.Errorf("%q: usable %v, got %q, want %q", text, ok, got, want)
+		}
+	}
+}

@@ -648,6 +648,17 @@ func fillEmptyQuotes(text string, headings []summaryHeading, kind string) string
 	return text
 }
 
+// Some models escape a line break twice, which JSON reads as the characters \n.
+// Only one between a word and the end of the line or a Markdown mark is meant:
+// \neq in a formula and a \n in a talk about code are content.
+var doubleEscapedBreak = regexp.MustCompile(`[^\s\\](?:\\n)+[ \t]*(?:$|[\r\n*+>#|-]|\d+\. )`)
+
+func readingText(text string) string {
+	return pyStrip(doubleEscapedBreak.ReplaceAllStringFunc(text, func(match string) string {
+		return strings.ReplaceAll(match, `\n`, "\n")
+	}))
+}
+
 // CompleteSummaryMarkdown validates one complete-summary body, normalising the
 // documented section object to Markdown and checking that the text really has
 // all four sections with content. A key-quotes section left blank is not an
@@ -657,7 +668,7 @@ func CompleteSummaryMarkdown(value any, kind string, allowLegacy bool) (string, 
 	case map[string]any:
 		return RenderStructuredSummary(typed, kind)
 	case string:
-		text := pyStrip(typed)
+		text := readingText(typed)
 		if allowLegacy && strings.HasPrefix(text, "{") && utf8.RuneCountInString(text) <= 200_000 {
 			// Legacy rows stored a Python dict repr; the parser reads literals
 			// only and never evaluates anything.
@@ -696,7 +707,7 @@ func NormalizeReadingAsset(kind string, value any, allowLegacy bool) (string, bo
 		return text, true
 	}
 	if text, ok := value.(string); ok && pyStrip(text) != "" {
-		return pyStrip(text), true
+		return readingText(text), true
 	}
 	return "", false
 }
@@ -1131,7 +1142,7 @@ func inspectSummary(key string, value any) summaryFault {
 	facts := []string{fmt.Sprintf("%s：型別 %s", key, pythonTypeName(value))}
 	switch typed := value.(type) {
 	case string:
-		text := pyStrip(typed)
+		text := readingText(typed)
 		missing, empty := summarySectionGaps(scanSummaryHeadings(text))
 		facts = append(facts,
 			fmt.Sprintf("長度 %d 字", utf8.RuneCountInString(text)),

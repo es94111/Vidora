@@ -26,6 +26,7 @@ func TestTaiwaneseWritesTheWordsOfTaiwan(t *testing.T) {
 		{"品質|量測", "Air quality measurement and quality control.", "空氣品質量測與質量控制。", "空氣品質量測與品質控制。"},
 		{"比|特朗普", "He is a bit older than Trump.", "他比特朗普大一點。", "他比川普大一點。"},
 		{"丘比特", "A bit of love from Cupid.", "丘比特的愛。", "丘比特的愛。"},
+		{"data augmentation", "A data augmentation baseline.", "強大的數據擴充基準。", "強大的資料擴充基準。"},
 		{"a fixed name", "Extreme programming is programming in pairs.", "極限編程就是兩個人一起編程。", "極限編程就是兩個人一起程式設計。"},
 		{"what the viewer hears", "這個概率很高。", "這個概率很高。", "這個概率很高。"},
 		{"already right", "The network is fast.", "網路很快。", "網路很快。"},
