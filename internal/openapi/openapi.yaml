@@ -4815,11 +4815,13 @@ paths:
                   rounds: [{ round: 1, fixed: 1, tidied: 0, refused: 0, listened: 2, studied: 2, doubts: 1, sound: 75 }, { round: 2, fixed: 0, tidied: 0, refused: 0, listened: 0, studied: 0, doubts: 1, sound: 75 }]
                   heard_ms: 18400
                   clips: 2
+                  minor: 4
                   independent: true
                   updated_at: "2026-12-22T10:00:00Z"
-                open: 1
+                open: 2
                 revision: 2
                 items:
+                  - { id: "c27f9784d04c484d", kind: name, status: open, segment_ids: [1, 5], start_ms: 0, end_ms: 1800, text: "My name is Priya Ramon.", quote: "Ramon", spellings: ["Raman"], reason: "辨識結果還有「Raman」，聽起來是同一個名字", heard: "", before: "", suggestion: "", parts: [], edits: [], elsewhere: 0 }
                   - { id: "9f2c0d5e7a11b3c4", kind: doubt, status: open, segment_ids: [3], start_ms: 3500, end_ms: 4500, text: "打開卓比特筆記本。", quote: "卓比特", reason: "像是軟體名稱", heard: "打開朱彼特筆記本", before: "打開卓比特筆記本。", suggestion: "打開 Jupyter 筆記本。", parts: [{ text: "打開 " }, { text: "Jupyter", was: "卓比特", changed: true }, { text: " 筆記本。" }], edits: [], elsewhere: 1 }
               schema: { $ref: "#/components/schemas/ProofreadingState" }
         "4XX":
@@ -4835,7 +4837,7 @@ paths:
 
         - `accept`：採用建議，或重新套用改回去的修正。適用 doubt、change。
         - `revert`：把修正改回原文。適用 change。
-        - `keep`：目前的文字正確，不用改。適用 doubt、name。
+        - `keep`：目前的文字正確，不用改。適用 doubt、name。名字有其他寫法 `spellings` 時，全片改成 `quote`。
         - `edit`：改成 `text` 的內容。人名填正確寫法，全片一起更新；其他項目填整段文字。
         - `reopen`：取消確認，恢復成等待確認。適用 doubt、name。
       tags: [captions]
@@ -11301,7 +11303,7 @@ components:
         spellings:
           type: array
           items: { type: string }
-          description: 同一個英文名字在逐字稿裡的其他寫法，讀音分不出哪個才對。accept、keep 選定 quote，edit 帶 text 選定另一種寫法，其餘寫法會一起改。只有一種寫法時不提供。
+          description: 同一個英文名字在逐字稿裡的其他寫法，讀音分不出哪個才對。keep 選定 quote，edit 帶 text 選定另一種寫法，其餘寫法會一起改。只有一種寫法時不提供。
         reason: { type: string, description: 判斷依據。 }
         heard: { type: string, description: 重聽錄音時另一次辨識的結果。 }
         before: { type: string, description: 修正前的文字。疑點則是校正結束時的文字。 }
