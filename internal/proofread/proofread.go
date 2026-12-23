@@ -204,39 +204,39 @@ const (
 // State is everything needed to resume after a restart. It is saved after each
 // call to a paid service.
 type State struct {
-	Digest     string           `json:"digest"`
-	Round      int              `json:"round"`
-	Phase      string           `json:"phase"`
-	Cursor     int              `json:"cursor"`
-	Topic      string           `json:"topic"`
-	Terms      []term           `json:"terms"`
-	People     []string         `json:"people"`
-	Spellings  [][]string       `json:"spellings"` // names the recogniser wrote in several ways
-	OneWord    map[string]bool  `json:"one_word"`  // whether two words that sound alike are the same one
-	Texts      map[int64]string `json:"texts"`
-	Studying   bool             `json:"studying"` // the second half of a round
-	Checking   bool             `json:"checking"` // the round's repairs are compared again
-	Hearings   int              `json:"hearings"` // times this round went listening
-	Whole      bool             `json:"whole"`    // the round reads the whole transcript
-	Open       []int64          `json:"open"`     // cues the reading in progress covers
-	Ideas      []idea           `json:"ideas"`
-	Flags      []flag           `json:"flags"`
-	Clips      []Clip           `json:"clips"`
-	Heard      map[int64]string `json:"heard"`    // second hearing of a cue
-	Listened   map[int64]int    `json:"listened"` // how often a clip covered the cue
-	Misses     int              `json:"misses"`   // clips that failed in a row
-	HeardMS    int64            `json:"heard_ms"`
-	ClipsHeard int              `json:"clips_heard"`
-	Refused    map[string]bool  `json:"refused"`
-	Tried      map[int64]string `json:"tried"`  // evidence a cue was last studied with
-	Read       map[int64]string `json:"read"`   // passage a cue was last read in
-	Judged     map[int64]string `json:"judged"` // passage this round's repairs were judged in
-	Tidied     map[int64]int    `json:"tidied"`
-	Current    Round            `json:"current"`
-	Rounds     []Round          `json:"rounds"`
-	Changes    []Change         `json:"changes"`
-	Doubts     []Doubt          `json:"doubts"`
-	Stopped    string           `json:"stopped"`
+	Digest     string            `json:"digest"`
+	Round      int               `json:"round"`
+	Phase      string            `json:"phase"`
+	Cursor     int               `json:"cursor"`
+	Topic      string            `json:"topic"`
+	Terms      []term            `json:"terms"`
+	People     []string          `json:"people"`
+	Spellings  [][]string        `json:"spellings"` // names the recogniser wrote in several ways
+	Pairs      map[string]string `json:"pairs"`     // what two words that sound alike are: pickOne, pickForm or pickTwo
+	Texts      map[int64]string  `json:"texts"`
+	Studying   bool              `json:"studying"` // the second half of a round
+	Checking   bool              `json:"checking"` // the round's repairs are compared again
+	Hearings   int               `json:"hearings"` // times this round went listening
+	Whole      bool              `json:"whole"`    // the round reads the whole transcript
+	Open       []int64           `json:"open"`     // cues the reading in progress covers
+	Ideas      []idea            `json:"ideas"`
+	Flags      []flag            `json:"flags"`
+	Clips      []Clip            `json:"clips"`
+	Heard      map[int64]string  `json:"heard"`    // second hearing of a cue
+	Listened   map[int64]int     `json:"listened"` // how often a clip covered the cue
+	Misses     int               `json:"misses"`   // clips that failed in a row
+	HeardMS    int64             `json:"heard_ms"`
+	ClipsHeard int               `json:"clips_heard"`
+	Refused    map[string]bool   `json:"refused"`
+	Tried      map[int64]string  `json:"tried"`  // evidence a cue was last studied with
+	Read       map[int64]string  `json:"read"`   // passage a cue was last read in
+	Judged     map[int64]string  `json:"judged"` // passage this round's repairs were judged in
+	Tidied     map[int64]int     `json:"tidied"`
+	Current    Round             `json:"current"`
+	Rounds     []Round           `json:"rounds"`
+	Changes    []Change          `json:"changes"`
+	Doubts     []Doubt           `json:"doubts"`
+	Stopped    string            `json:"stopped"`
 }
 
 // term is a spelling the overview established, with the ways it was misheard.
@@ -353,8 +353,8 @@ func (r *run) prepare() {
 	if s.Tried == nil {
 		s.Tried = map[int64]string{}
 	}
-	if s.OneWord == nil {
-		s.OneWord = map[string]bool{}
+	if s.Pairs == nil {
+		s.Pairs = map[string]string{}
 	}
 	if s.Read == nil {
 		s.Read = map[int64]string{}

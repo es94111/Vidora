@@ -24,8 +24,8 @@ type model struct {
 	// picks chooses between two versions of a sentence: the better one, "?" or
 	// "X".
 	picks func(a, b, heard string) string
-	// oneWord reports that two words that sound alike are the same one, misheard.
-	oneWord func(a, b string) bool
+	// sorts tells what two words that sound alike are: pickOne, pickForm or pickTwo.
+	sorts func(a, b string) string
 	// broken makes a reply unreadable.
 	broken func(prompt string) bool
 	people []string
@@ -94,8 +94,8 @@ func (m *model) complete(messages []ai.Message, _ bool) (string, error) {
 		answers := []map[string]any{}
 		for _, row := range rows {
 			pick := pickTwo
-			if m.oneWord != nil && m.oneWord(row.A, row.B) {
-				pick = pickOne
+			if m.sorts != nil {
+				pick = m.sorts(row.A, row.B)
 			}
 			answers = append(answers, map[string]any{"n": row.N, "pick": pick})
 		}

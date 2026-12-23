@@ -361,22 +361,22 @@ func TestWordsThatBothBelongAreDecidedByEar(t *testing.T) {
 func TestMisheardTermIsNoSecondWord(t *testing.T) {
 	texts := []string{"先看 Encoder 的架構。", "你看 incoder 這邊。", "Encoder 有很多層。", "所以 incoder 跟 Decoder 不同。", "這就是 Encoder。", "謝謝大家。"}
 	asked := 0
-	m := &model{t: t, terms: []string{"Encoder"}, reads: replaces("incoder", "Encoder"), picks: prefers("Encoder"), oneWord: func(a, b string) bool {
+	m := &model{t: t, terms: []string{"Encoder"}, reads: replaces("incoder", "Encoder"), picks: prefers("Encoder"), sorts: func(a, b string) string {
 		if asked++; !strings.EqualFold(a+b, "incoderencoder") && !strings.EqualFold(b+a, "incoderencoder") {
 			t.Errorf("asked about %s and %s", a, b)
 		}
-		return true
+		return pickOne
 	}}
 	result := mustRun(t, cuesOf(texts...), Options{Rounds: 7}, m.tools())
 	if want := map[int64]string{2: "你看 Encoder 這邊。", 4: "所以 Encoder 跟 Decoder 不同。"}; !reflect.DeepEqual(result.Texts, want) || len(result.Doubts) != 0 || asked != 2 {
 		t.Fatalf("texts %v, doubts %+v, asked %d times", result.Texts, result.Doubts, asked)
 	}
 	// One answer each way is no answer: the words stay as they are, and a person decides.
-	m.oneWord = func(a, b string) bool { return a == "incoder" }
+	m.sorts = func(a, _ string) string { return map[bool]string{true: pickOne, false: pickTwo}[a == "incoder"] }
 	if result = mustRun(t, cuesOf(texts...), Options{Rounds: 7}, m.tools()); len(result.Texts) != 0 || len(result.Doubts) != 2 || !result.Doubts[0].Apart {
 		t.Fatalf("undecided: texts %v, doubts %+v", result.Texts, result.Doubts)
 	}
-	m.oneWord, m.broken = nil, func(prompt string) bool { return strings.Contains(prompt, "in_A") }
+	m.sorts, m.broken = nil, func(prompt string) bool { return strings.Contains(prompt, "in_A") }
 	if result = mustRun(t, cuesOf(texts...), Options{Rounds: 7}, m.tools()); len(result.Texts) != 0 || len(result.Doubts) != 2 {
 		t.Fatalf("no readable answer: texts %v, doubts %+v", result.Texts, result.Doubts)
 	}
@@ -399,10 +399,33 @@ func TestKnownWordsAreNotSwappedByContext(t *testing.T) {
 	if result = mustRun(t, cues, english, m.listening("It takes the output again.")); result.Texts[3] != "It takes the output again." {
 		t.Errorf("heard: texts %v, doubts %+v", result.Texts, result.Doubts)
 	}
-	m = &model{t: t, reads: replaces("possess", "process"), picks: prefers("process"), oneWord: func(_, _ string) bool { return true }}
+	m = &model{t: t, reads: replaces("possess", "process"), picks: prefers("process"), sorts: func(_, _ string) string { return pickOne }}
 	result = mustRun(t, cuesOf("The possess can run for months.", "A process has memory.", "How do we stop the possess?", "Each process ends."), english, m.tools())
 	if result.Texts[1] != "The process can run for months." || result.Texts[3] != "How do we stop the process?" {
 		t.Errorf("one word misheard: texts %v, doubts %+v", result.Texts, result.Doubts)
+	}
+}
+
+// Both are words the speaker may have said, so grammar alone does not decide: the
+// method may well be called Retrieve Generate Filter. It is no question worth
+// interrupting anybody for, either.
+func TestFormsOfOneWordAreNotSwappedByContext(t *testing.T) {
+	m := &model{t: t, terms: []string{"Retrieval"}, reads: replaces("called retrieve", "called retrieval"), picks: prefers("called retrieval"), sorts: func(a, _ string) string {
+		return map[bool]string{true: pickForm, false: pickTwo}[a == "retrieve"]
+	}}
+	result := mustRun(t, cuesOf("It is called retrieve generate filter.", "We retrieve a passage.", "After retrieval we read.", "The retrieval is fast."), english, m.tools())
+	if len(result.Texts) != 0 || len(result.Doubts) != 0 || len(result.Minor) != 1 {
+		t.Fatalf("texts %v, doubts %+v, minor %+v", result.Texts, result.Doubts, result.Minor)
+	}
+}
+
+// That FAST and FIST are the same word does not tell how the name is written.
+func TestOneNameInTwoFormsIsOneQuestion(t *testing.T) {
+	talk := []string{"We call it FIST.", "FAST has three phases.", "The model is fast.", "Then FAST links entities.", "FIST wins, and it is fast.", "How fast is it?"}
+	m := &model{t: t, reads: replaces("FAST", "FIST"), picks: prefers("FIST"), sorts: func(_, _ string) string { return pickOne }}
+	result := mustRun(t, cuesOf(talk...), english, m.tools())
+	if want := []Name{{Text: "FAST", Spellings: []string{"FIST"}, Cues: []int64{1, 2, 4, 5}}}; len(result.Texts) != 0 || len(result.Doubts) != 0 || !reflect.DeepEqual(result.Names, want) {
+		t.Fatalf("texts %v, doubts %+v, names %+v", result.Texts, result.Doubts, result.Names)
 	}
 }
 

@@ -540,11 +540,12 @@ func (r *run) decide(item idea, c comparison, index int, verdict string) (outcom
 		// Both words fit this video, so the judge would take either of them. Only
 		// the sound of this very place can tell, and one recogniser hearing the
 		// same thing twice has not told. It hardly confuses two ordinary words that
-		// sound as different as input and output.
+		// sound as different as input and output, and two forms of one word are not
+		// worth a person's time.
 		switch {
 		case verdict != pickNew || favour < 0 && r.tools.Independent:
 			return refuse, false
-		case soundAlike(h.from, h.to) < near && !r.isName(h.from) && !r.isName(h.to):
+		case r.pair(h.from, h.to) == pickForm || soundAlike(h.from, h.to) < near && !r.isName(h.from) && !r.isName(h.to):
 			return unproven, false
 		}
 		return doubtful, false

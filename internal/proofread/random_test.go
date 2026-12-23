@@ -57,7 +57,7 @@ func (c *chance) complete(messages []ai.Message, _ bool) (string, error) {
 	fixes, doubts, answers := []any{}, []any{}, []any{}
 	for _, row := range rows {
 		if system == pairSystem {
-			answers = append(answers, map[string]any{"n": row.N, "pick": []string{pickOne, pickTwo}[c.dice(2, min(row.A, row.B))]})
+			answers = append(answers, map[string]any{"n": row.N, "pick": []string{pickOne, pickForm, pickTwo}[c.dice(3, min(row.A, row.B))]})
 			continue
 		}
 		if system == judgeSystem {
