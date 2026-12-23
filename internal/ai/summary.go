@@ -724,7 +724,7 @@ func GenerateReviewedAssets(complete CompleteFunc, segments []map[string]any, on
 
 func GenerateReadingWithStats(complete CompleteFunc, segments []map[string]any, onProgress func(done, total int), chapters string, rounds int, stats *ReadingStats) (map[string]string, error) {
 	assets, err := generateReading(complete, segments, onProgress, chapters, rounds, stats, false)
-	return taiwaneseReading(assets), err
+	return taiwaneseReading(assets, segments), err
 }
 
 // GenerateLegacyReading is only for saved jobs that predate a pinned round
@@ -732,12 +732,15 @@ func GenerateReadingWithStats(complete CompleteFunc, segments []map[string]any, 
 // Evidence checks still report warnings without blocking the old job.
 func GenerateLegacyReading(complete CompleteFunc, segments []map[string]any, onProgress func(done, total int), chapters string, stats *ReadingStats) (map[string]string, error) {
 	assets, err := generateReading(complete, segments, onProgress, chapters, 0, stats, true)
-	return taiwaneseReading(assets), err
+	return taiwaneseReading(assets, segments), err
 }
 
 // taiwaneseReading settles the wording of the Chinese half of a summary by the
 // half in the language of the talk.
-func taiwaneseReading(assets map[string]string) map[string]string {
+func taiwaneseReading(assets map[string]string, segments []map[string]any) map[string]string {
+	if chineseTalk(segments) {
+		return assets
+	}
 	for key, text := range assets {
 		if half, chinese := strings.CutSuffix(key, "_zh"); chinese {
 			assets[key] = Taiwanese(assets[half+"_original"], text, nil)

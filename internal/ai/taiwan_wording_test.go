@@ -94,8 +94,12 @@ func TestEveryTranslationIsTaiwanese(t *testing.T) {
 	if terms := groundedWording([]map[string]any{{"source": "robustness", "target": "魯棒性", "kind": "術語"}}, []briefWord{{source: "robustness"}}); len(terms) != 1 || terms[0].Target != "穩健性" {
 		t.Errorf("terms = %v", terms)
 	}
-	assets := taiwaneseReading(map[string]string{"intro_original": "The quality of a network.", "intro_zh": "網絡的質量。", "summary_original": "談網絡。", "summary_zh": "談網絡。"})
-	if assets["intro_zh"] != "網路的品質。" || assets["summary_zh"] != "談網絡。" {
+	assets := taiwaneseReading(map[string]string{"intro_original": "The quality of a network.", "intro_zh": "網絡的質量。", "summary_zh": "談網絡。"}, timed)
+	if assets["intro_zh"] != "網路的品質。" || assets["summary_zh"] != "談網路。" {
 		t.Errorf("assets = %v", assets)
+	}
+	// The other half may be missing, and a quote has to match what was said.
+	if assets := taiwaneseReading(map[string]string{"summary_zh": "談網絡。"}, []map[string]any{{"source_text": "今天談網絡。"}}); assets["summary_zh"] != "談網絡。" {
+		t.Errorf("a Chinese talk: %v", assets)
 	}
 }
