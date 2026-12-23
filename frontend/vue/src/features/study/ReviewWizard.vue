@@ -19,7 +19,7 @@ import { decisionNotice, questionFor } from "./proofreadingText";
 import { clockLabel } from "../../core/format";
 import { placesByName, proofreadPieces } from "./transcript";
 
-const props = defineProps<{ startId: string }>();
+const props = defineProps<{ startId: string; minor?: boolean }>();
 const emit = defineEmits<{ close: []; report: [] }>();
 
 const CLIP_MARGIN_MS = 400;
@@ -34,7 +34,7 @@ const toast = useToast();
 
 const index = ref(0);
 const decided = ref(0);
-const waiting = computed(() => proofreading.waiting);
+const waiting = computed(() => props.minor ? proofreading.minor : proofreading.waiting);
 const item = computed<ProofreadingItemInfo | null>(() => waiting.value[index.value] ?? null);
 const total = computed(() => decided.value + waiting.value.length);
 
@@ -347,7 +347,7 @@ async function updateTranslations(): Promise<void> {
     </div>
 
     <div v-else class="study-empty">
-      <h3 ref="question" tabindex="-1">{{ waiting.length ? `還有 ${waiting.length} 處沒有確認` : "都確認完了" }}</h3>
+      <h3 ref="question" tabindex="-1">{{ waiting.length ? `還有 ${waiting.length} 處沒有${minor ? "看" : "確認"}` : minor ? "小疑問都看完了" : "都確認完了" }}</h3>
       <p v-if="waiting.length">略過的地方會留著，之後再回來看也可以。</p>
       <p v-else-if="missing">改過的句子有 {{ missing }} 段需要重新翻譯。</p>
       <p v-else>逐字稿已經是你確認過的版本。</p>

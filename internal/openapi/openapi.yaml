@@ -4815,7 +4815,6 @@ paths:
                   rounds: [{ round: 1, fixed: 1, tidied: 0, refused: 0, listened: 2, studied: 2, doubts: 1, sound: 75 }, { round: 2, fixed: 0, tidied: 0, refused: 0, listened: 0, studied: 0, doubts: 1, sound: 75 }]
                   heard_ms: 18400
                   clips: 2
-                  minor: 4
                   independent: true
                   updated_at: "2026-12-22T10:00:00Z"
                 open: 2
@@ -11294,7 +11293,7 @@ components:
       properties:
         id: { type: string, description: 校正項目 ID。 }
         kind: { type: string, enum: [change, doubt, name], description: change 是已修正的字句，doubt 是 AI 無法確定的字句，name 是只聽得到讀音、需要確認寫法的人名。 }
-        status: { type: string, enum: [open, applied, reverted, kept, edited], description: open 等待確認，applied 修正已寫入字幕，reverted 已改回原文，kept 已確認目前的文字正確，edited 已由人改成其他文字。 }
+        status: { type: string, enum: [open, minor, applied, reverted, kept, edited], description: open 等待確認，minor 是沒有其他證據的小疑問，不計入等待確認，applied 修正已寫入字幕，reverted 已改回原文，kept 已確認目前的文字正確，edited 已由人改成其他文字。 }
         segment_ids: { type: array, items: { type: integer }, description: 相關字幕段落。人名會列出所有出現的段落。 }
         start_ms: { type: integer, description: 段落開始時間。 }
         end_ms: { type: integer, description: 段落結束時間。 }
@@ -11324,7 +11323,7 @@ components:
         elsewhere: { type: integer, description: 其他段落中，同樣寫法的段落數。 }
     ProofreadingReport:
       type: object
-      required: [limit, stopped, start_sound, rounds, heard_ms, clips, minor, independent, updated_at]
+      required: [limit, stopped, start_sound, rounds, heard_ms, clips, independent, updated_at]
       properties:
         limit: { type: integer, minimum: 1, maximum: 7, description: 這次校正最多幾輪。 }
         stopped: { type: string, enum: [clean, limit], description: clean 表示沒有新的線索而提早停止，limit 表示做滿輪數。 }
@@ -11346,7 +11345,6 @@ components:
               sound: { type: number, description: 這一輪結束時沒有問題的段落比例（百分比）。 }
         heard_ms: { type: integer, description: 重聽的錄音總長度。 }
         clips: { type: integer, description: 重聽的錄音片段總數。 }
-        minor: { type: integer, description: 沒有其他證據支持的小疑問數量，保留目前的寫法，不列為項目。 }
         independent: { type: boolean, description: 重聽時是否使用另一個辨識模型交叉比對。 }
         updated_at: { type: string, description: 校正完成時間。 }
     ProofreadingState:

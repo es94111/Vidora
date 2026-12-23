@@ -311,6 +311,30 @@ describe("proofreading store", () => {
 });
 
 describe("ProofreadingReport", () => {
+  it("lets whoever wants to look go through the minor doubts", async () => {
+    const small = item({ id: "m1", status: "minor", quote: "談" });
+    served = stateOf([item(), small]);
+    wrapper = mount(TranscriptPane, { props: { active: true, stacked: false }, attachTo: document.body, global: { plugins: [pinia], stubs: { teleport: true } } });
+    await useProofreadingStore().load();
+    await flushPromises();
+    expect(useProofreadingStore().open).toBe(1);
+    await wrapper.get("[data-testid=open-report]").trigger("click");
+    expect(wrapper.text()).toContain("另有 1 處小疑問沒有其他證據");
+    await wrapper.get("[data-testid=report-minor]").trigger("click");
+    await flushPromises();
+    expect(wrapper.get(".rv-count").text()).toBe("第 1 處，共 1 處");
+    decide.mockResolvedValueOnce(answer([item(), { ...small, status: "kept" }]));
+    await wrapper.get("[data-testid=review-keep]").trigger("click");
+    await flushPromises();
+    expect(decide).toHaveBeenCalledWith("video", "m1", { action: "keep", baseRevision: 7 });
+    expect(wrapper.text()).toContain("小疑問都看完了");
+    // 從逐字稿再進去，問的是等待確認的項目。
+    await wrapper.get(".study-back").trigger("click");
+    await wrapper.get("[data-testid=start-review]").trigger("click");
+    expect(wrapper.get(".rv-count").text()).toBe("第 1 處，共 1 處");
+    expect(wrapper.get(".rv-suggestion").text()).toContain("正規化");
+  });
+
   it("lists every round and lets one repair be taken back", async () => {
     const change = item({ id: "c1", kind: "change", status: "applied", text: "今天談正規化" });
     served = stateOf([change]);

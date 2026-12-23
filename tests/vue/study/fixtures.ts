@@ -39,7 +39,7 @@ export const spelledItem = item({
 
 export function report(overrides: Partial<ProofreadingReportInfo> = {}): ProofreadingReportInfo {
   return {
-    limit: 7, stopped: "clean", startSound: 60.9, heardMs: 167_000, clips: 12, minor: 0, independent: true, updatedAt: null,
+    limit: 7, stopped: "clean", startSound: 60.9, heardMs: 167_000, clips: 12, independent: true, updatedAt: null,
     rounds: [
       { round: 1, fixed: 20, tidied: 2, refused: 0, listened: 12, studied: 0, doubts: 3, sound: 95 },
       { round: 2, fixed: 0, tidied: 1, refused: 0, listened: 0, studied: 0, doubts: 2, sound: 99.9 },

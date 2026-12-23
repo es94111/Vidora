@@ -20,6 +20,7 @@ const (
 // Where an item stands in the transcript as it is now.
 const (
 	StatusOpen     = "open"     // waits for a person
+	StatusMinor    = "minor"    // may be looked at
 	StatusApplied  = "applied"  // the repair is in the transcript
 	StatusReverted = "reverted" // a person put the original words back
 	StatusKept     = "kept"     // a person confirmed the words
@@ -37,8 +38,6 @@ type Report struct {
 	Clips       int     `json:"clips"`
 	Independent bool    `json:"independent"`
 	Items       []Item  `json:"items"`
-	// Minor counts the doubts that were settled without asking a person.
-	Minor int `json:"minor"`
 	// Cues fingerprints every cue as the run left it. A cue that reads
 	// differently today was edited since.
 	Cues map[int64]string `json:"cues"`
@@ -66,6 +65,8 @@ type Item struct {
 	Kept       bool   `json:"kept,omitempty"`
 	// Spellings are other ways the same name is written. One answer replaces them.
 	Spellings []string `json:"spellings,omitempty"`
+	// Minor marks a doubt nothing else supports. It waits for nobody.
+	Minor bool `json:"minor,omitempty"`
 	// Apart marks a choice between two words that both belong in the video: the
 	// answer holds for this place only.
 	Apart bool `json:"apart,omitempty"`
@@ -84,7 +85,7 @@ type Edit struct {
 // person confirmed earlier are carried along.
 func NewReport(cues []Cue, options Options, independent bool, names []string, result *Result) *Report {
 	report := &Report{Limit: options.Rounds, Stopped: result.Stopped, StartSound: result.StartedAt, Rounds: result.Rounds,
-		HeardMS: result.HeardMS, Clips: result.Clips, Independent: independent, Items: []Item{}, Minor: result.Settled,
+		HeardMS: result.HeardMS, Clips: result.Clips, Independent: independent, Items: []Item{},
 		Cues: map[int64]string{}, Settled: []int64{}, Names: names}
 	add := func(item Item) {
 		item.ID = digestOf(item.Kind, strconv.FormatInt(item.Cue, 10), item.Quote, item.Before, item.After, item.Suggestion)
@@ -115,8 +116,8 @@ func NewReport(cues []Cue, options Options, independent bool, names []string, re
 		}
 		add(Item{Kind: KindName, Cue: name.Cues[0], Quote: name.Text, Spellings: name.Spellings, Reason: reason})
 	}
-	for _, doubt := range result.Doubts {
-		add(Item{Kind: KindDoubt, Cue: doubt.Cue, Quote: doubt.Quote, Before: left[doubt.Cue],
+	for i, doubt := range slices.Concat(result.Doubts, result.Minor) {
+		add(Item{Kind: KindDoubt, Cue: doubt.Cue, Quote: doubt.Quote, Before: left[doubt.Cue], Minor: i >= len(result.Doubts),
 			Suggestion: carry(doubt.Before, doubt.Suggestion, left[doubt.Cue]), Heard: doubt.Heard, Reason: doubt.Reason, Apart: doubt.Apart})
 	}
 	return report
@@ -185,6 +186,8 @@ func (r *Report) Status(item Item, texts map[int64]string) string {
 		return StatusApplied
 	case questioned && item.Kept:
 		return StatusKept
+	case questioned && item.Minor:
+		return StatusMinor
 	case questioned:
 		return StatusOpen
 	}

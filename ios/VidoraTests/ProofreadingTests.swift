@@ -19,6 +19,7 @@ struct ProofreadingTests {
       {"id":"d","kind":"doubt","status":"open","segment_ids":[1],"quote":"正則化","suggestion":"今天談正規化",
        "parts":[{"text":"今天談","was":"","changed":false},{"text":"正規化","was":"正則化","changed":true}],"elsewhere":1},
       {"id":"k","kind":"doubt","status":"kept","segment_ids":[4],"quote":"好"},
+      {"id":"m","kind":"doubt","status":"minor","segment_ids":[4],"quote":"嗯"},
       {"id":"c","kind":"change","status":"applied","segment_ids":[5]},
       {"id":"r","kind":"change","status":"reverted","segment_ids":[6]}]}
     """
@@ -30,13 +31,14 @@ struct ProofreadingTests {
         #expect(state.waiting.map(\.question) == ["「李炭」這個名字寫對了嗎？", "這裡要改成建議的寫法嗎？"])
         #expect(state.changes.map(\.id) == ["c", "r"])
         #expect(state.headline == "修正 1 句，還有 2 處等你確認")
+        // A minor doubt can be looked at, but waits for nobody.
+        #expect(state.minor.map(\.id) == ["m"])
+        #expect(state.minorNote == "另有 1 處小疑問沒有其他證據，先保留目前的寫法。")
     }
 
     @Test func explainsTheEarlyStopAndNeverRoundsUp() throws {
         let report = try #require(try decode(ProofreadingState.self, state).report)
         #expect(report.ending == "第 2 輪之後沒有新的線索，提早停止（上限 7 輪）。")
-        #expect(report.minorNote == nil)
-        #expect(try decode(ProofreadingReport.self, #"{"limit":7,"minor":4}"#).minorNote == "另有 4 處小疑問沒有其他證據，先保留目前的寫法。")
         #expect(ProofreadingReport.percent(99.9) == "99%")
     }
 
@@ -44,6 +46,7 @@ struct ProofreadingTests {
         let state = try decode(ProofreadingState.self, #"{"report":null,"open":0,"revision":3,"items":[]}"#)
         #expect(state.report == nil)
         #expect(state.waiting.isEmpty)
+        #expect(state.minorNote == nil)
     }
 
     @Test func decisionsSendOnlyWhatWasChosen() throws {

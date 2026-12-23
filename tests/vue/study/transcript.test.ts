@@ -98,8 +98,8 @@ describe("transcript rows", () => {
 describe("proofreading wording", () => {
   it("says why it stopped and never rounds an unfinished result up to 100%", () => {
     expect(reportEnding(report())).toBe("第 2 輪之後沒有新的線索，提早停止（上限 7 輪）。");
-    expect(reportMinor(report())).toBe("");
-    expect(reportMinor(report({ minor: 4 }))).toContain("另有 4 處小疑問");
+    expect(reportMinor(0)).toBe("");
+    expect(reportMinor(4)).toContain("另有 4 處小疑問");
     expect(reportEnding(report({ stopped: "limit" }))).toContain("最後一輪仍有修正");
     expect(percentLabel(99.9)).toBe("99%");
     expect(roundRows(report()).map((row) => row.sound)).toEqual([60.9, 95, 99.9]);

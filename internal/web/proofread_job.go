@@ -425,8 +425,8 @@ func correctionSummary(result *proofread.Result, open int, changed, revision int
 	if open > 0 {
 		text += fmt.Sprintf("還有 %d 處需要你聽一下再決定。", open)
 	}
-	if result.Settled > 0 {
-		text += fmt.Sprintf("另有 %d 處小疑問沒有其他證據，已保留目前寫法，不需要你確認。", result.Settled)
+	if len(result.Minor) > 0 {
+		text += fmt.Sprintf("另有 %d 處小疑問沒有其他證據，已保留目前寫法，有空再到校正報告看就好。", len(result.Minor))
 	}
 	return text
 }

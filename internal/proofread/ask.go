@@ -19,10 +19,10 @@ import (
 func (r *run) open() []Doubt {
 	list := []Doubt{}
 	for _, doubt := range r.state.Doubts {
-		other, differs := r.heardInstead(doubt)
-		if doubt.Minor && !differs && !r.naming(doubt) {
+		if r.unsupported(doubt) {
 			continue
 		}
+		other, _ := r.heardInstead(doubt)
 		if doubt.Suggestion == "" && other != "" {
 			doubt.Before, doubt.Suggestion = r.text(r.at[doubt.Cue]), other
 		}
@@ -30,6 +30,17 @@ func (r *run) open() []Doubt {
 		list = append(list, doubt)
 	}
 	return list
+}
+
+func (r *run) unsupported(doubt Doubt) bool {
+	_, differs := r.heardInstead(doubt)
+	return doubt.Minor && !differs && !r.naming(doubt)
+}
+
+// minor lists the other doubts. Half of them are real mistakes, so whoever has the
+// time can look at them, but nobody is made to.
+func (r *run) minor() []Doubt {
+	return slices.DeleteFunc(slices.Clone(r.state.Doubts), func(doubt Doubt) bool { return !r.unsupported(doubt) })
 }
 
 // doubts are the open doubts as a person gets to see them: the same correction is

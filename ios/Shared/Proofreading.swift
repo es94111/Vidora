@@ -125,10 +125,8 @@ struct ProofreadingReport: Decodable, Sendable {
     let stopped: String
     let startSound: Double
     let rounds: [Round]
-    /// Doubts that nothing else supported, so nobody is asked about them.
-    let minor: Int
 
-    private enum CodingKeys: String, CodingKey { case limit, stopped, startSound, rounds, minor }
+    private enum CodingKeys: String, CodingKey { case limit, stopped, startSound, rounds }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -136,11 +134,6 @@ struct ProofreadingReport: Decodable, Sendable {
         stopped = container.flexibleString(.stopped) ?? ""
         startSound = (try? container.decodeIfPresent(Double.self, forKey: .startSound)) ?? 0
         rounds = ((try? container.decodeIfPresent([Round].self, forKey: .rounds)) ?? nil) ?? []
-        minor = container.flexibleInt(.minor) ?? 0
-    }
-
-    var minorNote: String? {
-        minor > 0 ? "另有 \(minor) 處小疑問沒有其他證據，先保留目前的寫法。" : nil
     }
 
     /// Why proofreading ended when it did.
@@ -177,6 +170,12 @@ struct ProofreadingState: Decodable, Sendable {
 
     var waiting: [ProofreadingItem] { items.filter(\.needsAnswer) }
     var changes: [ProofreadingItem] { items.filter(\.isChange) }
+    /// Doubts that nothing else supports. Nobody is asked, but they can be looked at.
+    var minor: [ProofreadingItem] { items.filter { $0.status == "minor" } }
+
+    var minorNote: String? {
+        minor.isEmpty ? nil : "另有 \(minor.count) 處小疑問沒有其他證據，先保留目前的寫法。"
+    }
 
     /// Names are asked about on top of the unclear words each round counts.
     var namesNote: String? {

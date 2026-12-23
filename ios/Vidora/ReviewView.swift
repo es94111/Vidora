@@ -30,6 +30,8 @@ struct ProofreadingBanner: View {
 /// Asks about the places the AI could not settle, one at a time.
 struct ReviewView: View {
     let model: VideoModel
+    /// Go through the minor doubts instead of the open questions.
+    var minor = false
 
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
@@ -45,7 +47,7 @@ struct ReviewView: View {
     @State private var undoable: ProofreadingItem?
     @FocusState private var typing: Bool
 
-    private var waiting: [ProofreadingItem] { model.proofreading?.waiting ?? [] }
+    private var waiting: [ProofreadingItem] { (minor ? model.proofreading?.minor : model.proofreading?.waiting) ?? [] }
     private var item: ProofreadingItem? { index < waiting.count ? waiting[index] : nil }
     private var saving: Bool { model.decidingItemID != nil }
 
@@ -168,7 +170,7 @@ struct ReviewView: View {
 
     private var finished: some View {
         ContentUnavailableView {
-            Label(waiting.isEmpty ? "都確認完了" : "還有 \(waiting.count) 處沒有確認",
+            Label(waiting.isEmpty ? (minor ? "小疑問都看完了" : "都確認完了") : "還有 \(waiting.count) 處沒有\(minor ? "看" : "確認")",
                   systemImage: waiting.isEmpty ? "checkmark.circle" : "questionmark.circle")
         } description: {
             Text(waiting.isEmpty ? "逐字稿已經是你確認過的版本。" : "略過的地方會留著，之後再回來看也可以。")
@@ -342,7 +344,8 @@ enum ReviewText {
 /// What every round improved and each sentence that was changed.
 struct ProofreadingReportView: View {
     let model: VideoModel
-    let onReview: () -> Void
+    /// Starts the questions, or with true the minor doubts.
+    let onReview: (Bool) -> Void
 
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
@@ -356,8 +359,7 @@ struct ProofreadingReportView: View {
                         Text(state.headline).font(.headline)
                         if !report.ending.isEmpty { Text(report.ending).foregroundStyle(.secondary) }
                         if let names = state.namesNote { Text(names).foregroundStyle(.secondary) }
-                        if let minor = report.minorNote { Text(minor).foregroundStyle(.secondary) }
-                        if state.open > 0 { Button("開始確認", action: onReview) }
+                        if state.open > 0 { Button("開始確認") { onReview(false) } }
                         if let error {
                             Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
                         }
@@ -373,6 +375,12 @@ struct ProofreadingReportView: View {
                             Text("沒有問題的句子")
                         } footer: {
                             Text("用校正結束時的結果回頭計算：到最後都不必再改、也沒有存疑的句子佔全片多少。")
+                        }
+                    }
+                    if let minor = state.minorNote {
+                        Section {
+                            Text(minor).foregroundStyle(.secondary)
+                            Button("逐一看看") { onReview(true) }
                         }
                     }
                     Section("改過的句子（\(state.changes.count)）") {

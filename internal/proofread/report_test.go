@@ -79,7 +79,7 @@ func TestReportOfAnEarlierReleaseStaysReadable(t *testing.T) {
 		t.Fatal(err)
 	}
 	texts := map[int64]string{1: "這就是過度擬合。", 2: "請國漢說明。"}
-	if report.Open(texts) != 1 || report.Status(report.Items[0], texts) != StatusApplied || report.Minor != 0 || report.Items[1].Apart {
+	if report.Open(texts) != 1 || report.Status(report.Items[0], texts) != StatusApplied || report.Items[1].Minor || report.Items[1].Apart {
 		t.Fatalf("report = %+v", report)
 	}
 }

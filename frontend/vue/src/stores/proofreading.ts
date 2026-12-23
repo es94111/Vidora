@@ -65,6 +65,8 @@ export const useProofreadingStore = defineStore("proofreading", () => {
   const open = computed(() => state.value?.open ?? 0);
   /** 等人確認的項目：人名在前，再依時間。 */
   const waiting = computed(() => items.value.filter((item) => item.status === "open" && item.kind !== "change"));
+  /** 沒有其他證據的小疑問：不主動問，想看的人從報告進去。 */
+  const minor = computed(() => items.value.filter((item) => item.status === "minor"));
   const changes = computed(() => items.value.filter((item) => item.kind === "change"));
   const canUndo = computed(() => undoRecord.value !== null && savingId.value === "");
 
@@ -245,6 +247,7 @@ export const useProofreadingStore = defineStore("proofreading", () => {
     items,
     open,
     waiting,
+    minor,
     changes,
     marks,
     loading,

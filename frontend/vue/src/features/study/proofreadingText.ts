@@ -48,8 +48,8 @@ export function reportEnding(report: ProofreadingReportInfo): string {
 }
 
 /** 沒有拿去問人的疑問也要交代，不然會以為漏掉了。 */
-export function reportMinor(report: ProofreadingReportInfo): string {
-  return report.minor > 0 ? `另有 ${report.minor} 處小疑問沒有其他證據，先保留目前的寫法。` : "";
+export function reportMinor(count: number): string {
+  return count > 0 ? `另有 ${count} 處小疑問沒有其他證據，先保留目前的寫法。` : "";
 }
 
 /** 重聽錄音的範圍；沒有重聽時為空。 */

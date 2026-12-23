@@ -35,6 +35,7 @@ struct VideoView: View {
     @State private var confirmRetranslate = false
     @State private var moving: MoveRequest?
     @State private var showReview = false
+    @State private var reviewsMinor = false
     @State private var showReport = false
     @State private var showCorrection = false
     @State private var wantsReview: Bool
@@ -84,7 +85,7 @@ struct VideoView: View {
                 switch panel {
                 case .subtitles:
                     SubtitlesView(model: model, mode: $model.captionMode,
-                                  onReview: { showReview = true }, onReport: { showReport = true })
+                                  onReview: { startReview() }, onReport: { showReport = true })
                 case .ask:
                     AskView(model: model)
                 case .chapters:
@@ -170,16 +171,16 @@ struct VideoView: View {
             .presentationDetents([.medium])
         }
         .sheet(isPresented: $showReview) {
-            ReviewView(model: model)
+            ReviewView(model: model, minor: reviewsMinor)
                 // The video stays in sight above the questions.
                 .presentationDetents([.fraction(0.6), .large])
                 .presentationBackgroundInteraction(.enabled(upThrough: .fraction(0.6)))
                 .presentationBackground(Color(.systemGroupedBackground))
         }
         .sheet(isPresented: $showReport) {
-            ProofreadingReportView(model: model) {
+            ProofreadingReportView(model: model) { minor in
                 showReport = false
-                showReview = true
+                startReview(minor: minor)
             }
         }
         .sheet(isPresented: $showBackgrounds) {
@@ -211,7 +212,7 @@ struct VideoView: View {
         }
         .task {
             await model.load(app: app)
-            if wantsReview, model.proofreading?.waiting.isEmpty == false { showReview = true }
+            if wantsReview, model.proofreading?.waiting.isEmpty == false { startReview() }
             wantsReview = false
         }
         .onDisappear {
@@ -228,6 +229,11 @@ struct VideoView: View {
             guard let event, event.route.videoID == model.videoID else { return }
             Task { await model.refreshAfterNotification(app: app) }
         }
+    }
+
+    private func startReview(minor: Bool = false) {
+        reviewsMinor = minor
+        showReview = true
     }
 
     private func downloadOriginal() {

@@ -23,7 +23,7 @@ import {
 } from "./types";
 
 export type ProofreadingKind = "change" | "doubt" | "name";
-export type ProofreadingStatus = "open" | "applied" | "reverted" | "kept" | "edited";
+export type ProofreadingStatus = "open" | "minor" | "applied" | "reverted" | "kept" | "edited";
 export type ProofreadingAction = "accept" | "revert" | "keep" | "edit" | "reopen";
 
 export interface ProofreadingPartInfo {
@@ -86,7 +86,6 @@ export interface ProofreadingReportInfo {
   heardMs: number;
   clips: number;
   /** 沒有其他證據、不必問人的小疑問有幾處。 */
-  minor: number;
   /** 有另一個模型的辨識器參與比對。 */
   independent: boolean;
   updatedAt: string | null;
@@ -120,7 +119,7 @@ export interface ProofreadingDecisionInfo {
 }
 
 const KINDS: readonly ProofreadingKind[] = ["change", "doubt", "name"];
-const STATUSES: readonly ProofreadingStatus[] = ["open", "applied", "reverted", "kept", "edited"];
+const STATUSES: readonly ProofreadingStatus[] = ["open", "minor", "applied", "reverted", "kept", "edited"];
 
 function decodePart(value: unknown): ProofreadingPartInfo | null {
   if (!isRecord(value)) return null;
@@ -197,7 +196,6 @@ function decodeReport(value: unknown): ProofreadingReportInfo | null {
       : [],
     heardMs: readMillis(value.heard_ms),
     clips: readCount(value.clips),
-    minor: readCount(value.minor),
     independent: readBoolean(value.independent),
     updatedAt: readOptionalString(value.updated_at),
   };

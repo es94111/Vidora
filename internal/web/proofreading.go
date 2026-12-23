@@ -117,7 +117,7 @@ func (state *proofreadingState) payload() map[string]any {
 		switch {
 		case item.Kind == proofread.KindChange:
 			view.Parts = proofread.Parts(item.Before, item.After)
-		case status == proofread.StatusOpen && item.Kind == proofread.KindDoubt:
+		case (status == proofread.StatusOpen || status == proofread.StatusMinor) && item.Kind == proofread.KindDoubt:
 			if view.Suggestion = item.Suggested(view.Text); view.Suggestion != "" {
 				view.Parts = proofread.Parts(view.Text, view.Suggestion)
 				view.Elsewhere = len(report.Elsewhere(item, proofread.Repairs(view.Text, view.Suggestion), state.texts))
@@ -139,7 +139,7 @@ func (state *proofreadingState) payload() map[string]any {
 	payload["items"], payload["open"] = items, report.Open(state.texts)
 	payload["report"] = map[string]any{
 		"limit": report.Limit, "stopped": report.Stopped, "start_sound": report.StartSound, "rounds": report.Rounds,
-		"heard_ms": report.HeardMS, "clips": report.Clips, "minor": report.Minor, "independent": report.Independent, "updated_at": state.updatedAt,
+		"heard_ms": report.HeardMS, "clips": report.Clips, "independent": report.Independent, "updated_at": state.updatedAt,
 	}
 	return payload
 }

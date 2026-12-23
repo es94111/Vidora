@@ -7,7 +7,6 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/es94111/vidora/internal/proofread"
@@ -159,19 +158,26 @@ func TestProofreadingQuestionsKeepTheirOrderAndPlace(t *testing.T) {
 	for i, id := range f.ids {
 		cues = append(cues, proofread.Cue{ID: id, Text: texts[i]})
 	}
-	report := proofread.NewReport(cues, proofread.Options{Rounds: 7}, false, nil, &proofread.Result{Settled: 4, Doubts: []proofread.Doubt{
+	report := proofread.NewReport(cues, proofread.Options{Rounds: 7}, false, nil, &proofread.Result{Doubts: []proofread.Doubt{
 		{Cue: f.ids[2], Quote: "15", Before: texts[2], Suggestion: "It took 50 days."},
 		{Cue: f.ids[0], Quote: "genie", Before: texts[0], Suggestion: "Ask the GenAI first.", Apart: true},
-	}})
+	}, Minor: []proofread.Doubt{{Cue: f.ids[1], Quote: "out", Before: texts[1], Suggestion: "The genie is in."}}})
 	if err := f.server.store.SaveProofreading(t.Context(), f.videoID, 2, report); err != nil {
 		t.Fatal(err)
 	}
-	view, response := f.call(http.MethodGet, "", nil, http.StatusOK)
-	if len(view.Items) != 2 || view.Items[0].Quote != "15" || view.Items[1].Quote != "genie" || view.Items[1].Elsewhere != 0 {
+	view, _ := f.call(http.MethodGet, "", nil, http.StatusOK)
+	if len(view.Items) != 3 || view.Items[0].Quote != "15" || view.Items[1].Quote != "genie" || view.Items[1].Elsewhere != 0 {
 		t.Fatalf("items = %+v", view.Items)
 	}
-	if !strings.Contains(response.Body.String(), `"minor":4`) {
-		t.Fatalf("the report hides how many doubts were settled: %s", response.Body)
+	// A minor doubt waits for nobody, but whoever wants to look finds it.
+	minor := view.Items[2]
+	if view.Open != 2 || f.waiting() != 2 || minor.Status != proofread.StatusMinor || minor.Suggestion != "The genie is in." {
+		t.Fatalf("%d open, minor %+v", view.Open, minor)
+	}
+	for _, step := range [][2]string{{"keep", proofread.StatusKept}, {"reopen", proofread.StatusMinor}} {
+		if view, _ = f.call(http.MethodPost, "/"+minor.ID, map[string]any{"action": step[0]}, http.StatusOK); view.Items[2].Status != step[1] || view.Open != 2 {
+			t.Fatalf("after %s: %+v, %d open", step[0], view.Items[2], view.Open)
+		}
 	}
 	view, _ = f.call(http.MethodPost, "/"+view.Items[1].ID, map[string]any{"action": "accept", "everywhere": true}, http.StatusOK)
 	if got := f.sources(); view.Changed != 1 || got[0] != "Ask the GenAI first." || got[1] != texts[1] {

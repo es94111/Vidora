@@ -151,8 +151,8 @@ func TestOneReaderRepeatingItselfIsNotEvidence(t *testing.T) {
 		return prefers("天棄", "天汽")(a, b, "")
 	}}
 	result := mustRun(t, cuesOf("今天天氣很好。", "可以在課程論壇發問。"), Options{Rounds: 7}, m.tools())
-	if len(result.Doubts) != 0 || result.Settled != 1 {
-		t.Fatalf("doubts %+v, %d settled", result.Doubts, result.Settled)
+	if len(result.Doubts) != 0 || len(result.Minor) != 1 {
+		t.Fatalf("doubts %+v, %+v settled", result.Doubts, result.Minor)
 	}
 }
 
@@ -366,8 +366,8 @@ func TestOrdinaryWordsCanBothBelongToo(t *testing.T) {
 func TestWordTheJudgeWouldDropIsAskedAbout(t *testing.T) {
 	m := &model{t: t, reads: replaces("決策樹漢隨機", "決策樹隨機", "我們介紹", "我們現在介紹"), picks: prefers("樹隨機", "現在")}
 	result := mustRun(t, cuesOf("下次介紹決策樹漢隨機森林。", "謝謝我們介紹。"), Options{Rounds: 7}, m.tools())
-	if len(result.Texts) != 0 || len(result.Doubts) != 1 || result.Doubts[0].Quote != "漢" || result.Settled != 1 {
-		t.Fatalf("texts %v, doubts %+v, %d settled", result.Texts, result.Doubts, result.Settled)
+	if len(result.Texts) != 0 || len(result.Doubts) != 1 || result.Doubts[0].Quote != "漢" || len(result.Minor) != 1 {
+		t.Fatalf("texts %v, doubts %+v, %+v settled", result.Texts, result.Doubts, result.Minor)
 	}
 }
 
@@ -375,8 +375,8 @@ func TestSplitJudgeIsAskedAboutWhereTheHearingsDiffer(t *testing.T) {
 	for heard, asked := range map[string]int{"行銷活動請配山根設計團隊,謝謝大家": 1, "行銷活動請配衫跟設計團隊,謝謝大家": 0} {
 		m := &model{t: t, reads: replaces("配衫", "配合"), picks: func(a, _, _ string) string { return a }}
 		result := mustRun(t, cuesOf("行銷活動請配衫跟設計團隊。", "謝謝大家。"), Options{Rounds: 7}, m.listening(heard))
-		if len(result.Texts) != 0 || len(result.Doubts) != asked || result.Settled != 1-asked {
-			t.Errorf("heard %s: texts %v, doubts %+v, %d settled", heard, result.Texts, result.Doubts, result.Settled)
+		if len(result.Texts) != 0 || len(result.Doubts) != asked || len(result.Minor) != 1-asked {
+			t.Errorf("heard %s: texts %v, doubts %+v, %+v settled", heard, result.Texts, result.Doubts, result.Minor)
 		}
 	}
 }
@@ -384,8 +384,8 @@ func TestSplitJudgeIsAskedAboutWhereTheHearingsDiffer(t *testing.T) {
 func TestOtherWordForATermIsNotASpelling(t *testing.T) {
 	m := &model{t: t, terms: []string{"超參數"}, reads: replaces("Alpha", "超參數"), picks: prefers("超參數")}
 	result := mustRun(t, cuesOf("用交叉驗證來挑選 Alpha。", "謝謝大家。"), Options{Rounds: 7}, m.listening("用交叉驗證來挑選alpha,謝謝大家"))
-	if len(result.Texts) != 0 || len(result.Doubts) != 0 || result.Settled != 1 {
-		t.Fatalf("texts %v, doubts %+v, %d settled", result.Texts, result.Doubts, result.Settled)
+	if len(result.Texts) != 0 || len(result.Doubts) != 0 || len(result.Minor) != 1 {
+		t.Fatalf("texts %v, doubts %+v, %+v settled", result.Texts, result.Doubts, result.Minor)
 	}
 }
 

@@ -169,7 +169,7 @@ type Result struct {
 	Changes   []Change
 	Doubts    []Doubt
 	Names     []Name
-	Settled   int // minor doubts nobody is asked about
+	Minor     []Doubt // doubts without anything behind them: nobody is asked
 	Stopped   string
 	StartedAt float64 // share of sound cues before round one
 	HeardMS   int64
@@ -583,7 +583,7 @@ func (r *run) evidence(at int) string {
 func (r *run) result() *Result {
 	s := r.state
 	result := &Result{Texts: map[int64]string{}, Changes: s.Changes, Doubts: r.doubts(), Names: r.names(),
-		Settled: len(s.Doubts) - len(r.open()), Stopped: s.Stopped, HeardMS: s.HeardMS, Clips: s.ClipsHeard}
+		Minor: r.minor(), Stopped: s.Stopped, HeardMS: s.HeardMS, Clips: s.ClipsHeard}
 	for _, cue := range r.cues {
 		if text, ok := s.Texts[cue.ID]; ok && text != cue.Text {
 			result.Texts[cue.ID] = text

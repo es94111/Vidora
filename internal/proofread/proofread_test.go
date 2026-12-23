@@ -272,8 +272,8 @@ func TestTally(t *testing.T) {
 func TestJudgeWhoAlwaysPicksTheFirstSideDecidesNothing(t *testing.T) {
 	m := &model{t: t, reads: replaces("過渡擬合", "過度擬合"), picks: func(a, _, _ string) string { return a }}
 	result := mustRun(t, cuesOf(lecture...), Options{Rounds: 7}, m.tools())
-	if len(result.Texts) != 0 || len(result.Doubts) != 0 || result.Settled != 1 {
-		t.Fatalf("texts %v, doubts %+v, %d settled", result.Texts, result.Doubts, result.Settled)
+	if len(result.Texts) != 0 || len(result.Doubts) != 0 || len(result.Minor) != 1 {
+		t.Fatalf("texts %v, doubts %+v, %+v settled", result.Texts, result.Doubts, result.Minor)
 	}
 }
 
@@ -455,7 +455,7 @@ func TestWordsHeardTwiceAreNotQuestioned(t *testing.T) {
 		tools := m.listening("下週五是公司尾牙,謝謝大家")
 		tools.Independent = false
 		result := mustRun(t, cuesOf("下週五是公司尾牙。", "謝謝大家。"), Options{Rounds: 7}, tools)
-		if result.Clips == 0 || len(result.Doubts) != 0 || result.Settled != 1 {
+		if result.Clips == 0 || len(result.Doubts) != 0 || len(result.Minor) != 1 {
 			t.Errorf("flagged in %d rounds: %d clips, doubts %+v", rounds, result.Clips, result.Doubts)
 		}
 	}
