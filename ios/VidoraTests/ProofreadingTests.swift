@@ -62,6 +62,15 @@ struct ProofreadingTests {
         #expect(try object(CorrectionRequest(passes: 7)) == ["passes": 7])
     }
 
+    @Test func marksWholeWordsFirst() {
+        func words(_ marked: AttributedString) -> [String] {
+            marked.runs.filter { $0.underlineStyle != nil }.map { String(marked[$0.range].characters) }
+        }
+        #expect(ReviewText.places(of: ["form"], in: "The information came form there").count == 1)
+        #expect(words(ReviewText.marked("The information came form there", words: ["form"])) == ["form"])
+        #expect(words(ReviewText.marked("The information came", words: ["form"])) == ["form"])
+    }
+
     @Test func marksEveryPlaceTheWordOccurs() {
         let marked = ReviewText.marked("李炭說李炭", words: ["李炭"])
         #expect(marked.runs.filter { $0.underlineStyle != nil }.count == 2)
@@ -77,10 +86,10 @@ struct ProofreadingTests {
         #expect(item.question == "這個名字哪一種寫法才對？")
         #expect(try decode(ProofreadingState.self, state).waiting.first?.choices == [])
         let line = "We remove RE-M, then REM and realm answer"
-        let marked = ReviewText.marked(line, words: item.choices, whole: true)
+        let marked = ReviewText.marked(line, words: item.choices)
         #expect(marked.runs.filter { $0.underlineStyle != nil }.map { String(marked[$0.range].characters) } == ["RE-M", "REM", "realm"])
-        #expect(ReviewText.places(of: ["REM"], in: "We remove it", whole: true).isEmpty)
-        #expect(ReviewText.places(of: ["李炭"], in: "請李炭老師", whole: true).count == 1)
+        #expect(ReviewText.places(of: ["REM"], in: "We remove it").isEmpty)
+        #expect(ReviewText.places(of: ["李炭"], in: "請李炭老師").count == 1)
     }
 
     @Test func offersOnlyVideosWorthResuming() throws {

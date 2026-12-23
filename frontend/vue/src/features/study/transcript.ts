@@ -158,9 +158,11 @@ export function markMatches(text: string, needle: string, mark: "doubt" | "hit",
 
 const latin = (character: string | undefined): boolean => character !== undefined && /[A-Za-z0-9]/.test(character);
 
-/** 名字在一段文字裡的位置。英文要整個字符合，REM 不是 remove 的一部分。 */
-function namePlaces(text: string, names: readonly string[]): { start: number; end: number }[] {
-  const wanted = names.filter(Boolean).sort((left, right) => right.length - left.length)
+interface Place { start: number; end: number }
+
+/** 幾個詞在一段文字裡的位置。英文要整個字符合，REM 不是 remove 的一部分。 */
+function wordPlaces(text: string, words: readonly string[]): Place[] {
+  const wanted = words.filter(Boolean).sort((left, right) => right.length - left.length)
     .map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
   if (wanted.length === 0) return [];
   return [...text.matchAll(new RegExp(wanted.join("|"), "gi"))]
@@ -168,27 +170,33 @@ function namePlaces(text: string, names: readonly string[]): { start: number; en
     .filter(({ start, end }) => !(latin(text[start - 1]) && latin(text[start])) && !(latin(text[end - 1]) && latin(text[end])));
 }
 
+function markDoubts(text: string, places: readonly Place[]): TextPiece[] {
+  const pieces: TextPiece[] = [];
+  let from = 0;
+  for (const { start, end } of places) {
+    if (start > from) pieces.push(plain(text.slice(from, start)));
+    pieces.push({ text: text.slice(start, end), mark: "doubt", was: "" });
+    from = end;
+  }
+  if (from < text.length || pieces.length === 0) pieces.push(plain(text.slice(from)));
+  return pieces;
+}
+
 /** 每一種寫法先各列一處，聽過就能比較；其餘照原本的順序。 */
 export function placesByName<T extends { sourceText: string }>(places: readonly T[], names: readonly string[]): T[] {
-  const first = names.map((name) => places.find((place) => namePlaces(place.sourceText, [name]).length > 0));
+  const first = names.map((name) => places.find((place) => wordPlaces(place.sourceText, [name]).length > 0));
   return [...new Set([...first.filter((place) => place !== undefined), ...places])];
 }
 
 /** 一段原文加上它的校對記號。字幕後來又改過、對不上時只顯示文字。 */
 export function proofreadPieces(text: string, item: ProofreadingItemInfo | undefined): TextPiece[] {
   if (!item) return [plain(text)];
-  if (item.kind === "name") {
-    const pieces: TextPiece[] = [];
-    let from = 0;
-    for (const { start, end } of namePlaces(text, [item.quote, ...item.spellings])) {
-      if (start > from) pieces.push(plain(text.slice(from, start)));
-      pieces.push({ text: text.slice(start, end), mark: "doubt", was: "" });
-      from = end;
-    }
-    if (from < text.length || pieces.length === 0) pieces.push(plain(text.slice(from)));
-    return pieces;
+  if (item.kind === "name") return markDoubts(text, wordPlaces(text, [item.quote, ...item.spellings]));
+  if (item.kind === "doubt") {
+    const [place] = wordPlaces(text, [item.quote]);
+    // 模型照抄的疑點偶爾只有半個字，找不到整個字時才標字面相同的地方。
+    return place ? markDoubts(text, [place]) : markMatches(text, item.quote, "doubt", true);
   }
-  if (item.kind === "doubt") return markMatches(text, item.quote, "doubt", true);
   if (item.parts.map((part) => part.text).join("") !== text) return [plain(text)];
   return item.parts
     .filter((part) => part.text !== "" || part.changed)

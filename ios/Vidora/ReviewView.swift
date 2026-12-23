@@ -81,7 +81,7 @@ struct ReviewView: View {
                     } label: {
                         HStack(alignment: .firstTextBaseline, spacing: 10) {
                             Image(systemName: "speaker.wave.2").foregroundStyle(.tint)
-                            Text(ReviewText.marked(segment.sourceText, words: item.isName ? [item.quote] + item.spellings : [item.quote], whole: item.isName))
+                            Text(ReviewText.marked(segment.sourceText, words: [item.quote] + item.spellings))
                                 .foregroundStyle(.primary)
                         }
                     }
@@ -200,7 +200,7 @@ struct ReviewView: View {
         let ids = Set(item.segmentIds)
         let all = model.detail?.segments.filter { ids.contains($0.id) } ?? []
         var chosen = item.choices.compactMap { name in
-            all.first { !ReviewText.places(of: [name], in: $0.sourceText, whole: true).isEmpty }?.id
+            all.first { !ReviewText.places(of: [name], in: $0.sourceText).isEmpty }?.id
         }
         chosen += all.map(\.id)
         var shown = Set<String>()
@@ -287,9 +287,11 @@ struct ReviewView: View {
 
 enum ReviewText {
     /// The sentence with the words in question underlined wherever they occur.
-    static func marked(_ text: String, words: [String], whole: Bool = false) -> AttributedString {
+    static func marked(_ text: String, words: [String]) -> AttributedString {
         var result = AttributedString(text)
-        for place in places(of: words, in: text, whole: whole) {
+        let standing = places(of: words, in: text)
+        // A doubt quoted by a model may be half a word.
+        for place in standing.isEmpty ? places(of: words, in: text, whole: false) : standing {
             guard let range = Range(place, in: result) else { continue }
             result[range].underlineStyle = Text.LineStyle(pattern: .solid, color: .attention)
             result[range].foregroundColor = .primary
@@ -298,9 +300,9 @@ enum ReviewText {
         return result
     }
 
-    /// Where the words stand, the longest first. A name in Latin letters has to be
-    /// a word of its own: REM is no part of remove.
-    static func places(of words: [String], in text: String, whole: Bool) -> [Range<String.Index>] {
+    /// Where the words stand, the longest first. In Latin letters each has to be a
+    /// word of its own: REM is no part of remove.
+    static func places(of words: [String], in text: String, whole: Bool = true) -> [Range<String.Index>] {
         func latin(_ character: Character?) -> Bool { character?.isASCII == true && (character!.isLetter || character!.isNumber) }
         var found: [Range<String.Index>] = []
         for word in words.filter({ !$0.isEmpty }).sorted(by: { $0.count > $1.count }) {

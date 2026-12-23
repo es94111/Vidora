@@ -123,6 +123,19 @@ func TestOneLeanReadingDoesNotEndAPoorTranscript(t *testing.T) {
 	}
 }
 
+func TestARepairIsNotRepeatedInsideOtherWords(t *testing.T) {
+	m := &model{t: t, picks: prefers("their"), reads: func(_ int, text, _ string) string {
+		if strings.HasPrefix(text, "It ") {
+			return strings.Replace(text, "there", "their", 1)
+		}
+		return ""
+	}}
+	result := mustRun(t, cuesOf("It is there model.", "And therefore there model wins."), Options{Rounds: 7}, m.tools())
+	if got := result.Texts[2]; got != "And therefore their model wins." {
+		t.Fatalf("the second cue reads %q", got)
+	}
+}
+
 func TestOneReaderRepeatingItselfIsNotEvidence(t *testing.T) {
 	// The reader stumbles over the same words every time, and the judge cannot
 	// decide. Another cue keeps the run going.

@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Kinds of report items.
@@ -131,10 +133,10 @@ func carry(before, after, text string) string {
 		return after
 	}
 	for _, h := range compare(before, after).hunks {
-		if h.from == "" || strings.Count(text, h.from) != 1 {
+		if h.from == "" || standing(text, h.from) != 1 {
 			return ""
 		}
-		text = strings.Replace(text, h.from, h.to, 1)
+		text = respell(text, h.from, h.to)
 	}
 	return text
 }
@@ -212,7 +214,7 @@ func (item Item) Places(texts map[int64]string) []int64 {
 			return slices.ContainsFunc(tokenize(text), func(item token) bool { return isWord(item, name) })
 		}
 		if id == item.Cue && item.Kind != KindName ||
-			item.Kind == KindName && (strings.Contains(text, item.Quote) || slices.ContainsFunc(item.Spellings, spelled)) {
+			item.Kind == KindName && (standing(text, item.Quote) > 0 || slices.ContainsFunc(item.Spellings, spelled)) {
 			places = append(places, id)
 		}
 	}
@@ -372,14 +374,54 @@ func (r *Report) Elsewhere(item Item, pairs []Pair, texts map[int64]string) map[
 	return changed
 }
 
-// respell replaces a word and leaves the places that already read right alone,
-// when the right spelling contains the wrong one.
+// respell replaces words and leaves the places that already read right alone, when
+// the right spelling contains the wrong one.
 func respell(text, from, to string) string {
-	parts := strings.Split(text, to)
-	for i, part := range parts {
-		parts[i] = strings.ReplaceAll(part, from, to)
+	var out strings.Builder
+	for i := 0; i < len(text); {
+		_, size := utf8.DecodeRuneInString(text[i:])
+		next := text[i : i+size]
+		switch {
+		case to != "" && strings.HasPrefix(text[i:], to):
+			next, size = to, len(to)
+		case from != "" && strings.HasPrefix(text[i:], from) && standsAlone(text, i, i+len(from)):
+			next, size = to, len(from)
+		}
+		out.WriteString(next)
+		i += size
 	}
-	return strings.Join(parts, to)
+	return out.String()
+}
+
+// standing counts the places where words stand on their own: there is no Mark in
+// Marketing.
+func standing(text, words string) int {
+	count := 0
+	for start := 0; words != ""; start += len(words) {
+		at := strings.Index(text[start:], words)
+		if at < 0 {
+			break
+		}
+		if start += at; standsAlone(text, start, start+len(words)) {
+			count++
+		}
+	}
+	return count
+}
+
+// standsAlone reports that no letter goes on where the words begin or end. Chinese
+// has no spaces, so there any place will do.
+func standsAlone(text string, start, end int) bool {
+	before, _ := utf8.DecodeLastRuneInString(text[:start])
+	first, _ := utf8.DecodeRuneInString(text[start:end])
+	last, _ := utf8.DecodeLastRuneInString(text[start:end])
+	after, _ := utf8.DecodeRuneInString(text[end:])
+	return !(spelledOut(before) && spelledOut(first)) && !(spelledOut(last) && spelledOut(after))
+}
+
+// spelledOut reports a character of a script that puts spaces between words.
+func spelledOut(r rune) bool {
+	return unicode.In(r, unicode.Latin, unicode.Greek, unicode.Cyrillic) || unicode.IsDigit(r)
 }
 
 // respellWords replaces whole words only: MTDN also begins MTDNN.

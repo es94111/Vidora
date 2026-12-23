@@ -73,6 +73,19 @@ describe("transcript rows", () => {
     ]);
     expect(proofreadPieces("今天改談別的", change)).toEqual([{ text: "今天改談別的", mark: "", was: "" }]);
   });
+
+  it("marks the word in doubt, not the same letters inside another word", () => {
+    const marked = (text: string, quote: string) => {
+      const pieces = proofreadPieces(text, item({ kind: "doubt", quote }));
+      expect(pieces.map((piece) => piece.text).join("")).toBe(text);
+      return pieces.flatMap((piece, at) => piece.mark === "doubt" ? [`${at}:${piece.text}`] : []);
+    };
+    expect(marked("The information came form there.", "form")).toEqual(["1:form"]);
+    expect(proofreadPieces("The information came form there.", item({ kind: "doubt", quote: "form" }))[0]?.text).toBe("The information came ");
+    expect(marked("The information came.", "form")).toEqual(["1:form"]);
+    expect(marked("這是歸律", "歸律")).toEqual(["1:歸律"]);
+    expect(marked("缺了一個字", "")).toEqual([]);
+  });
 });
 
 describe("proofreading wording", () => {

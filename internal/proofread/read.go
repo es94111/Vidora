@@ -247,7 +247,7 @@ func (r *run) names() []Name {
 		}
 		found := Name{Text: name}
 		for i, cue := range r.cues {
-			if strings.Contains(r.text(i), name) && !r.options.Decided[cue.ID] {
+			if standing(r.text(i), name) > 0 && !r.options.Decided[cue.ID] {
 				found.Cues = append(found.Cues, cue.ID)
 			}
 		}
@@ -454,7 +454,7 @@ func (r *run) echo() {
 		next := text
 		for _, repair := range repairs {
 			if repair.Cue != cue.ID && within(repair.From, next) && !strings.Contains(heard, squash(repair.From)) {
-				next = strings.ReplaceAll(next, repair.From, repair.To)
+				next = respell(next, repair.From, repair.To)
 			}
 		}
 		if next != text {
@@ -476,8 +476,8 @@ func (r *run) repairs() []Change {
 	for i, first := range r.state.Changes {
 		plain = append(plain, first)
 		for _, later := range r.state.Changes[i+1:] {
-			if later.Cue == first.Cue && later.From != "" && strings.Contains(first.To, later.From) {
-				to := strings.Replace(first.To, later.From, later.To, 1)
+			if later.Cue == first.Cue && standing(first.To, later.From) > 0 {
+				to := respell(first.To, later.From, later.To)
 				final = append(final, Change{Cue: first.Cue, From: first.From, To: to}, Change{Cue: first.Cue, From: first.To, To: to})
 			}
 		}

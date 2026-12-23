@@ -168,6 +168,49 @@ func TestDecisionsRewriteTheTranscript(t *testing.T) {
 	}
 }
 
+// A correction made everywhere must not reach into other words.
+func TestCorrectionsKeepToWholeWords(t *testing.T) {
+	texts := map[int64]string{1: "It came form the model.", 2: "The information came form there.", 3: "We perform well.",
+		4: "Mark is here.", 5: "Marketing is hard.", 6: "Ask Mark's team.", 7: "請Mark說明", 8: "這是渡女和。", 9: "過渡女和很常見。"}
+	report := &Report{Cues: map[int64]string{}}
+	for _, c := range []struct {
+		item   Item
+		d      Decision
+		places []int64
+		want   map[int64]string
+	}{
+		{Item{Kind: KindDoubt, Cue: 1, Before: texts[1], Quote: "form", Suggestion: "It came from the model."}, Decision{Action: ActionAccept, Everywhere: true},
+			[]int64{1}, map[int64]string{1: "It came from the model.", 2: "The information came from there."}},
+		{Item{Kind: KindName, Cue: 4, Quote: "Mark"}, Decision{Action: ActionEdit, Text: "Marc"},
+			[]int64{4, 6, 7}, map[int64]string{4: "Marc is here.", 6: "Ask Marc's team.", 7: "請Marc說明"}},
+		{Item{Kind: KindDoubt, Cue: 8, Before: texts[8], Quote: "渡女和", Suggestion: "這是度擬合。"}, Decision{Action: ActionAccept, Everywhere: true},
+			[]int64{8}, map[int64]string{8: "這是度擬合。", 9: "過度擬合很常見。"}},
+	} {
+		changed, _, err := report.Rewrite(c.item, c.d, texts)
+		if places := c.item.Places(texts); err != nil || !reflect.DeepEqual(changed, c.want) || !reflect.DeepEqual(places, c.places) {
+			t.Errorf("%s: %v in %v (%v)", c.item.Quote, changed, places, err)
+		}
+	}
+	// The words of a repair may be gone, and the same letters stand elsewhere.
+	if got := carry("It came from there.", "It came form there.", "The from-scratch model came fromage."); got != "The form-scratch model came fromage." {
+		t.Errorf("carried to %q", got)
+	}
+	if got := carry("It came form there.", "It came from there.", "The information came."); got != "" {
+		t.Errorf("carried to %q", got)
+	}
+	for _, c := range [][4]string{
+		{"MTDN and MTDNN", "MTDN", "MTDNN", "MTDNN and MTDNN"},
+		{"先看規則，再看規則化", "規則", "規則化", "先看規則化，再看規則化"},
+		{"過度擬合", "度擬", "過度", "過度擬合"},
+		{"um the form um", "um", "", " the form "},
+		{"unchanged", "", "x", "unchanged"},
+	} {
+		if got := respell(c[0], c[1], c[2]); got != c[3] {
+			t.Errorf("%s with %s for %s: %s", c[0], c[2], c[1], got)
+		}
+	}
+}
+
 func TestOneAnswerSettlesAllSpellingsOfAName(t *testing.T) {
 	cues := cuesOf(modelTalk...)
 	for label, c := range map[string]struct {
