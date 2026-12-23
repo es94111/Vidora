@@ -71,6 +71,29 @@ func TestAWordTheSpeakerRepeatsIsOneQuestion(t *testing.T) {
 	}
 }
 
+// A judge that takes now one word and now the other cannot tell them apart, so the
+// places it happens to be sure about are no questions of their own.
+func TestAWaveringJudgeLeadsToOneQuestion(t *testing.T) {
+	for name, c := range map[string]struct {
+		pick  func(a, b string) string // for two of the five places
+		asked []Name
+		apart int
+	}{
+		"wavers":  {func(a, _ string) string { return a }, []Name{{Text: "genie", Spellings: []string{"GenAI"}, Cues: wishful, Guess: true}}, 0},
+		"is sure": {func(a, b string) string { return prefers("genie", "Genie")(a, b, "") }, []Name{}, 3},
+	} {
+		m := &model{t: t, misheard: map[string][]string{"GenAI": {"genie"}}, picks: func(a, b, _ string) string {
+			if strings.Contains(a, "does") || strings.Contains(a, "answers") {
+				return c.pick(a, b)
+			}
+			return prefers("GenAI")(a, b, "")
+		}}
+		if result := mustRun(t, cuesOf(wishes...), english, m.tools()); len(result.Texts) != 0 || !reflect.DeepEqual(result.Names, c.asked) || len(result.Doubts) != c.apart {
+			t.Errorf("%s: texts %v, names %+v, doubts %+v", name, result.Texts, result.Names, result.Doubts)
+		}
+	}
+}
+
 func TestAnswerAboutARepeatedWord(t *testing.T) {
 	m := &model{t: t, reads: replaces("genie", "GenAI", "Genie", "GenAI"), picks: prefers("GenAI")}
 	cues := cuesOf(wishes...)

@@ -473,17 +473,20 @@ func (r *run) agreed(cue int64, h hunk) bool {
 }
 
 // votes counts the places in which the judge took one of two such words for the other,
-// and those in which it did not.
+// those in which it did not, and those in which it took the side shown first.
 type votes struct {
 	For     int `json:"for"`
 	Against int `json:"against"`
+	Unsure  int `json:"unsure"`
 }
 
-// throughout reports that the judge would change the word nearly everywhere, so one
-// question covers the recording. Otherwise both words may well be in it.
+// throughout reports that one question covers the recording: the judge would change the
+// word nearly everywhere, or it cannot tell the two apart. Otherwise both words may well
+// be in it.
 func (r *run) throughout(from, to string) bool {
 	seen := r.state.Votes[pairKey(from, to)]
-	return seen.For > 0 && seen.Against*3 <= seen.For && r.undecided(from, to)
+	nearlyAll, cannotTell := (seen.Against+seen.Unsure)*3 <= seen.For, seen.Unsure*4 >= seen.For+seen.Against+seen.Unsure
+	return seen.For > 0 && (nearlyAll || cannotTell) && r.undecided(from, to)
 }
 
 // swaps returns the change of a doubt that waits for such a decision.
