@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/es94111/vidora/internal/proofread"
@@ -146,6 +147,35 @@ func TestProofreadingReportAPI(t *testing.T) {
 	stranger := adminRequest(t, f.server, http.MethodGet, "/api/videos/"+f.videoID+"/proofreading", nil, "", nil)
 	if stranger.Code != http.StatusUnauthorized {
 		t.Fatalf("a visitor got %d", stranger.Code)
+	}
+}
+
+// Two words that both belong in a video are chosen between place by place, and
+// the report's order of questions reaches the reader.
+func TestProofreadingQuestionsKeepTheirOrderAndPlace(t *testing.T) {
+	texts := []string{"Ask the genie first.", "The genie is out.", "It took 15 days."}
+	f := proofreadingFixtureOf(t, texts...)
+	cues := []proofread.Cue{}
+	for i, id := range f.ids {
+		cues = append(cues, proofread.Cue{ID: id, Text: texts[i]})
+	}
+	report := proofread.NewReport(cues, proofread.Options{Rounds: 7}, false, nil, &proofread.Result{Settled: 4, Doubts: []proofread.Doubt{
+		{Cue: f.ids[2], Quote: "15", Before: texts[2], Suggestion: "It took 50 days."},
+		{Cue: f.ids[0], Quote: "genie", Before: texts[0], Suggestion: "Ask the GenAI first.", Apart: true},
+	}})
+	if err := f.server.store.SaveProofreading(t.Context(), f.videoID, 2, report); err != nil {
+		t.Fatal(err)
+	}
+	view, response := f.call(http.MethodGet, "", nil, http.StatusOK)
+	if len(view.Items) != 2 || view.Items[0].Quote != "15" || view.Items[1].Quote != "genie" || view.Items[1].Elsewhere != 0 {
+		t.Fatalf("items = %+v", view.Items)
+	}
+	if !strings.Contains(response.Body.String(), `"minor":4`) {
+		t.Fatalf("the report hides how many doubts were settled: %s", response.Body)
+	}
+	view, _ = f.call(http.MethodPost, "/"+view.Items[1].ID, map[string]any{"action": "accept", "everywhere": true}, http.StatusOK)
+	if got := f.sources(); view.Changed != 1 || got[0] != "Ask the GenAI first." || got[1] != texts[1] {
+		t.Fatalf("one answer changed %d cues: %v", view.Changed, got)
 	}
 }
 

@@ -43,6 +43,8 @@ type proofreadingItem struct {
 	// Parts is the proposal, or the repair, with its wording marked.
 	Parts []proofread.Part `json:"parts"`
 	Edits []proofread.Edit `json:"edits"`
+	// Spellings are other ways the same name is written; one answer replaces them.
+	Spellings []string `json:"spellings,omitempty"`
 	// Elsewhere counts the other cues the same correction would change.
 	Elsewhere int `json:"elsewhere"`
 }
@@ -101,7 +103,7 @@ func (state *proofreadingState) payload() map[string]any {
 			continue
 		}
 		view := proofreadingItem{ID: item.ID, Kind: item.Kind, Status: status, SegmentIDs: item.Places(state.texts),
-			Quote: item.Quote, Reason: item.Reason, Heard: item.Heard, Before: item.Before, Edits: item.Edits, Parts: []proofread.Part{}}
+			Quote: item.Quote, Reason: item.Reason, Heard: item.Heard, Before: item.Before, Edits: item.Edits, Spellings: item.Spellings, Parts: []proofread.Part{}}
 		if view.Edits == nil {
 			view.Edits = []proofread.Edit{}
 		}
@@ -125,12 +127,19 @@ func (state *proofreadingState) payload() map[string]any {
 	}
 	rank := map[string]int{proofread.KindName: 0, proofread.KindDoubt: 1, proofread.KindChange: 2}
 	slices.SortStableFunc(items, func(a, b proofreadingItem) int {
-		return cmp.Or(cmp.Compare(rank[a.Kind], rank[b.Kind]), cmp.Compare(a.StartMS, b.StartMS))
+		order := cmp.Compare(rank[a.Kind], rank[b.Kind])
+		switch a.Kind {
+		case proofread.KindDoubt:
+			return order // the report lists the most useful question first
+		case proofread.KindName:
+			order = cmp.Or(order, cmp.Compare(len(b.SegmentIDs), len(a.SegmentIDs)))
+		}
+		return cmp.Or(order, cmp.Compare(a.StartMS, b.StartMS))
 	})
 	payload["items"], payload["open"] = items, report.Open(state.texts)
 	payload["report"] = map[string]any{
 		"limit": report.Limit, "stopped": report.Stopped, "start_sound": report.StartSound, "rounds": report.Rounds,
-		"heard_ms": report.HeardMS, "clips": report.Clips, "independent": report.Independent, "updated_at": state.updatedAt,
+		"heard_ms": report.HeardMS, "clips": report.Clips, "minor": report.Minor, "independent": report.Independent, "updated_at": state.updatedAt,
 	}
 	return payload
 }

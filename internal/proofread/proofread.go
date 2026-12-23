@@ -13,12 +13,18 @@
 //  4. listen: places that stay doubtful are cut from the recording and
 //     transcribed again;
 //  5. study:  what was heard is weighed at once, through steps 1 to 3 again for
-//     those places only.
+//     those places only;
+//  6. check:  repairs that rest on context alone are compared with the first
+//     wording once more when the passage around them has changed since, and taken
+//     back when they lose.
 //
-// The run ends with the first round that repairs nothing, and never exceeds the
-// round limit, so every round but the last has improved the transcript. What
-// could not be settled is reported as a doubt for a person to check instead of
-// being guessed.
+// A model that reads the same text again mostly repeats itself or argues with
+// itself. The whole transcript is therefore read twice, and again only as long as
+// that keeps paying. Other rounds look at the places where something is new: a
+// repair next to them or another hearing. The run ends when there is no such place,
+// and never exceeds the round limit. What could
+// not be settled is reported as a doubt for a person when there is a choice to
+// make, and counted otherwise.
 package proofread
 
 import (
@@ -37,7 +43,7 @@ const MaxRounds = ai.MaxCorrectionPasses
 
 // Reasons a run ended.
 const (
-	StoppedClean = "clean" // a whole round found nothing left to improve
+	StoppedClean = "clean" // nothing new was left to look at
 	StoppedLimit = "limit" // the last allowed round still improved something
 )
 
@@ -96,7 +102,7 @@ type Tools struct {
 type Progress struct {
 	Round  int
 	Limit  int
-	Step   string // brief, read, judge, listen or study
+	Step   string // brief, read, judge, listen, study or check
 	Done   int
 	Total  int
 	Fixed  int
@@ -123,16 +129,23 @@ type Doubt struct {
 	Suggestion string `json:"suggestion"` // the cue as proposed, empty without a proposal
 	Reason     string `json:"reason"`
 	Heard      string `json:"heard"`
-	// Minor doubts have been raised once and only ask for another look. They are
-	// not reported.
+	// Minor doubts are one model's word against the transcript. They ask for
+	// another look, and for a person only when the recording or a name is behind
+	// them.
 	Minor bool `json:"minor,omitempty"`
+	// Apart doubts choose between two words that both belong in the recording, so
+	// the answer for one place says nothing about the next.
+	Apart bool `json:"apart,omitempty"`
 }
 
 // Name is a person's name in the transcript. Its sound was heard, but nothing
 // says how it is written, so a person confirms it once.
 type Name struct {
-	Text string  `json:"text"`
-	Cues []int64 `json:"cues"`
+	Text string `json:"text"`
+	// Spellings are the other ways the recogniser wrote what sounds like the same
+	// name. Nothing tells which one is right.
+	Spellings []string `json:"spellings,omitempty"`
+	Cues      []int64  `json:"cues"`
 }
 
 // Round summarises one completed round.
@@ -156,6 +169,7 @@ type Result struct {
 	Changes   []Change
 	Doubts    []Doubt
 	Names     []Name
+	Settled   int // minor doubts nobody is asked about
 	Stopped   string
 	StartedAt float64 // share of sound cues before round one
 	HeardMS   int64
@@ -170,7 +184,7 @@ func digestOf(parts ...string) string {
 // Digest fingerprints the transcript a state belongs to.
 func Digest(cues []Cue, options Options) string {
 	hash := sha256.New()
-	fmt.Fprintf(hash, "v1\x1f%d\x1f", options.Rounds)
+	fmt.Fprintf(hash, "v2\x1f%d\x1f", options.Rounds)
 	for _, cue := range cues {
 		fmt.Fprintf(hash, "%d\x1f%d\x1f%s\x1e", cue.ID, cue.StartMS, cue.Text)
 	}
@@ -196,9 +210,12 @@ type State struct {
 	Topic      string           `json:"topic"`
 	Terms      []term           `json:"terms"`
 	People     []string         `json:"people"`
+	Spellings  [][]string       `json:"spellings"` // names the recogniser wrote in several ways
 	Texts      map[int64]string `json:"texts"`
 	Studying   bool             `json:"studying"` // the second half of a round
+	Checking   bool             `json:"checking"` // the round's repairs are compared again
 	Hearings   int              `json:"hearings"` // times this round went listening
+	Whole      bool             `json:"whole"`    // the round reads the whole transcript
 	Open       []int64          `json:"open"`     // cues the reading in progress covers
 	Ideas      []idea           `json:"ideas"`
 	Flags      []flag           `json:"flags"`
@@ -210,7 +227,8 @@ type State struct {
 	ClipsHeard int              `json:"clips_heard"`
 	Refused    map[string]bool  `json:"refused"`
 	Tried      map[int64]string `json:"tried"`  // evidence a cue was last studied with
-	Raised     map[int64]int    `json:"raised"` // round a minor concern first came up
+	Read       map[int64]string `json:"read"`   // passage a cue was last read in
+	Judged     map[int64]string `json:"judged"` // passage this round's repairs were judged in
 	Tidied     map[int64]int    `json:"tidied"`
 	Current    Round            `json:"current"`
 	Rounds     []Round          `json:"rounds"`
@@ -239,6 +257,7 @@ type idea struct {
 const (
 	fromEcho    = "echo"  // an accepted repair, tried on the same words elsewhere
 	fromHearing = "heard" // what the second hearing wrote instead
+	fromRecord  = "first" // what the recogniser wrote before the run changed it
 )
 
 // flag is a cue the reader found wrong without knowing the right words.
@@ -329,8 +348,11 @@ func (r *run) prepare() {
 	if s.Tried == nil {
 		s.Tried = map[int64]string{}
 	}
-	if s.Raised == nil {
-		s.Raised = map[int64]int{}
+	if s.Read == nil {
+		s.Read = map[int64]string{}
+	}
+	if s.Judged == nil {
+		s.Judged = map[int64]string{}
 	}
 	if s.Tidied == nil {
 		s.Tidied = map[int64]int{}
@@ -447,12 +469,22 @@ func (r *run) isChinese() bool {
 	return chinese > letters
 }
 
-// startRound begins a pass over the whole transcript.
+// yield is how many cues in a hundred a reading of the whole transcript has to
+// repair to be followed by another one. A poor transcript keeps giving; in a good
+// one the third reading finds next to nothing and raises doubts instead.
+const yield = 4
+
+// startRound begins a pass over the whole transcript, or over the places where
+// something is new.
 func (r *run) startRound(number int) {
 	s := r.state
+	s.Whole = number <= 2 || s.Whole && s.Current.Fixed*100 >= yield*len(r.cues)
 	s.Round, s.Current, s.Cursor = number, Round{Number: number}, 0
-	s.Open, s.Studying, s.Hearings = r.allIDs(), false, 0
-	s.Phase = phaseRead
+	s.Studying, s.Checking, s.Hearings, s.Judged = false, false, 0, map[int64]string{}
+	s.Phase, s.Open = phaseRead, r.fresh()
+	if s.Whole {
+		s.Open = r.allIDs()
+	}
 	if number <= 2 {
 		// The spellings collected from the raw transcript may be wrong
 		// themselves; the second round collects them again with what is known by
@@ -462,7 +494,7 @@ func (r *run) startRound(number int) {
 }
 
 // advance moves on after proposals were settled or clips were heard: listen to
-// what is in doubt, weigh what was heard, close the round.
+// what is in doubt, weigh what was heard, check the repairs, close the round.
 func (r *run) advance() {
 	s := r.state
 	s.Cursor, s.Ideas, s.Flags, s.Clips = 0, nil, nil, nil
@@ -478,27 +510,50 @@ func (r *run) advance() {
 			return
 		}
 	}
+	if s.Ideas = r.recheck(); len(s.Ideas) > 0 {
+		s.Phase, s.Checking = phaseJudge, true
+		return
+	}
 	r.finishRound()
 }
 
-// finishRound closes the round. A round that repaired nothing is the last one:
-// another would see the same text with the same evidence. One reading can miss
-// what a second look finds, though, so the first round never ends the run
-// unless it is the only one.
+// finishRound closes the round. Another one is only worth its cost when it has
+// something new to work with. One reading can miss what a second look finds,
+// though, so the first round never ends the run unless it is the only one.
 func (r *run) finishRound() {
 	s := r.state
 	s.Current.Doubts = len(r.doubts())
 	s.Rounds = append(s.Rounds, s.Current)
 	r.note("第 %d／%d 輪完成：修正 %d 處用字，另調整 %d 段標點，重聽 %d 段錄音，還有 %d 處存疑。",
 		s.Round, r.options.Rounds, s.Current.Fixed, s.Current.Tidied, s.Current.Listened, s.Current.Doubts)
-	switch {
-	case s.Current.Fixed == 0 && (s.Round > 1 || r.options.Rounds == 1):
-		s.Phase, s.Stopped = phaseDone, StoppedClean
-	case s.Round >= r.options.Rounds:
+	s.Hearings = 0
+	switch last := s.Round >= r.options.Rounds; {
+	case !last && (s.Round == 1 || len(r.fresh()) > 0 || len(r.planClips()) > 0):
+		r.startRound(s.Round + 1)
+	case last && s.Current.Fixed > 0:
 		s.Phase, s.Stopped = phaseDone, StoppedLimit
 	default:
-		r.startRound(s.Round + 1)
+		s.Phase, s.Stopped = phaseDone, StoppedClean
 	}
+}
+
+// fresh lists the cues that read differently than when a reader last saw them:
+// they or a neighbour were repaired, or the recording was heard to say something
+// else.
+func (r *run) fresh() []int64 {
+	ids := []int64{}
+	for i, cue := range r.cues {
+		if r.state.Read[cue.ID] != r.passage(i) && !r.options.Decided[cue.ID] {
+			ids = append(ids, cue.ID)
+		}
+	}
+	return ids
+}
+
+// passage identifies the wording of a cue and its neighbours, and what the second
+// hearing has against it.
+func (r *run) passage(at int) string {
+	return digestOf(squash(r.text(at-1)), squash(r.text(at)), squash(r.text(at+1)), r.heard(at))
 }
 
 // unexamined lists the cues with something left to weigh: open doubts, and
@@ -523,22 +578,10 @@ func (r *run) evidence(at int) string {
 	return digestOf(r.text(at), r.state.Heard[r.cues[at].ID])
 }
 
-// doubts lists what a person should look at, with what the second hearing said.
-func (r *run) doubts() []Doubt {
-	list := []Doubt{}
-	for _, doubt := range r.state.Doubts {
-		if !doubt.Minor {
-			doubt.Heard = r.state.Heard[doubt.Cue]
-			list = append(list, doubt)
-		}
-	}
-	return list
-}
-
 func (r *run) result() *Result {
 	s := r.state
 	result := &Result{Texts: map[int64]string{}, Changes: s.Changes, Doubts: r.doubts(), Names: r.names(),
-		Stopped: s.Stopped, HeardMS: s.HeardMS, Clips: s.ClipsHeard}
+		Settled: len(s.Doubts) - len(r.open()), Stopped: s.Stopped, HeardMS: s.HeardMS, Clips: s.ClipsHeard}
 	for _, cue := range r.cues {
 		if text, ok := s.Texts[cue.ID]; ok && text != cue.Text {
 			result.Texts[cue.ID] = text
@@ -564,7 +607,7 @@ func (r *run) soundAfter(round int) float64 {
 			wrong[change.Cue] = true
 		}
 	}
-	for _, doubt := range r.doubts() {
+	for _, doubt := range r.open() {
 		wrong[doubt.Cue] = true
 	}
 	return float64(len(r.cues)-len(wrong)) / float64(len(r.cues)) * 100

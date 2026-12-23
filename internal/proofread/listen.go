@@ -21,7 +21,8 @@ const (
 	openingShare = 0.6
 )
 
-// planClips chooses what to hear again. Doubts come first. With an independent
+// planClips chooses what to hear again. Doubts come first, then the words that
+// only listening can tell apart. With an independent
 // recogniser the budget also covers unconfirmed repairs, then the kinds of words
 // recognisers get wrong without anyone noticing (names, foreign words, numbers),
 // then everything else, so a short recording is heard twice in full. A round goes
@@ -35,6 +36,7 @@ func (r *run) planClips() []Clip {
 	for _, doubt := range s.Doubts {
 		doubted[doubt.Cue] = true
 	}
+	contested := r.contested()
 	type choice struct{ rank, at int }
 	choices := []choice{}
 	for i, cue := range r.cues {
@@ -44,6 +46,8 @@ func (r *run) planClips() []Clip {
 		}
 		if doubted[cue.ID] {
 			choices = append(choices, choice{0, i})
+		} else if contested[cue.ID] {
+			choices = append(choices, choice{1, i})
 		} else if r.tools.Independent {
 			choices = append(choices, choice{r.risk(i), i})
 		}
@@ -151,6 +155,11 @@ func (r *run) listen() error {
 			clip := s.Clips[s.Cursor-len(heard)+i]
 			if item.failed != nil {
 				s.Misses++
+				for _, cue := range r.cues {
+					if cue.StartMS >= clip.StartMS && cue.EndMS <= clip.EndMS {
+						s.Listened[cue.ID]++
+					}
+				}
 				r.note("第 %d 輪有一段錄音無法重聽（%.1f–%.1f 秒）：%v", s.Round,
 					float64(clip.StartMS)/1000, float64(clip.EndMS)/1000, item.failed)
 				continue

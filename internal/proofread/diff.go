@@ -201,6 +201,17 @@ func content(tokens []token) []int {
 	return at
 }
 
+// keysOf lists the words of a text as comparison sees them.
+func keysOf(text string) []string {
+	keys := []string{}
+	for _, item := range tokenize(text) {
+		if item.kind != gap {
+			keys = append(keys, item.key)
+		}
+	}
+	return keys
+}
+
 // commonPairs aligns two token lists on their longest common subsequence.
 func commonPairs(a, b []token, left, right []int) [][2]int {
 	if len(left)*len(right) > 4_000_000 {
@@ -244,8 +255,9 @@ func (c *comparison) addHunk(left, right []int, i0, i1, j0, j1 int) {
 		next.b1 = right[j1-1] + 1
 	}
 	if last := len(c.hunks) - 1; last >= 0 && c.joins(c.hunks[last], next) {
-		// One matching character between two misheard ones is a coincidence;
-		// the reader has to judge the whole word.
+		// One matching character between two misheard ones is a coincidence; the
+		// reader has to judge the whole word. A word dropped after a repair is a
+		// change of its own, though: it must not slip through with the repair.
 		next.a0, next.b0 = c.hunks[last].a0, c.hunks[last].b0
 		next.a1, next.b1 = max(next.a1, next.a0), max(next.b1, next.b0)
 		c.hunks = c.hunks[:last]
@@ -265,6 +277,9 @@ func edge(at []int, i, end int) int {
 }
 
 func (c *comparison) joins(last, next hunk) bool {
+	if next.b0 == next.b1 && last.a0 < last.a1 && last.b0 < last.b1 {
+		return false
+	}
 	between := content(c.a[last.a1:next.a0])
 	return len(between) == 1 && c.a[last.a1+between[0]].kind == han &&
 		!strings.ContainsFunc(joinTokens(c.a[last.a1:next.a0]), unicode.IsPunct)
@@ -316,7 +331,8 @@ func joinTokens(tokens []token) string { return strings.TrimFunc(written(tokens)
 // apply writes the newer version, keeping only the wording changes keep admits.
 // Formatting follows the newer version, except around words that it dropped or
 // added in vain; a value both versions agree on keeps the notation the
-// transcript already had.
+// transcript already had, and a name its hyphens: MT-DNN is another spelling of
+// MTDNN, not another layout.
 func (c comparison) apply(keep func(index int) bool) string {
 	convert := func(text string) string { return text }
 	if !hasSimplified(joinTokens(c.b)) {
@@ -341,7 +357,8 @@ func (c comparison) apply(keep func(index int) bool) string {
 	agreed := func(end int) {
 		for ; at < end; at++ {
 			item := c.b[at]
-			if i, ok := c.same[at]; ok && (item.kind == number || c.a[i].kind == number) {
+			if i, ok := c.same[at]; ok && (item.kind == number || c.a[i].kind == number ||
+				strings.Count(item.text, "-") != strings.Count(c.a[i].text, "-") && innerCapital.MatchString(item.text+" "+c.a[i].text)) {
 				item.text = c.a[i].text
 			}
 			write(item.text, false)

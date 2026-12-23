@@ -1,7 +1,9 @@
 package proofread
 
 import (
+	"encoding/json"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -63,6 +65,21 @@ func TestReportFollowsTheTranscript(t *testing.T) {
 
 	delete(texts, 1)
 	check("after deleting the cue", map[string]string{KindChange: ""}, 0)
+}
+
+func TestReportOfAnEarlierReleaseStaysReadable(t *testing.T) {
+	stored := `{"limit":7,"stopped":"limit","start_sound":90.5,"rounds":[{"round":1,"fixed":2,"tidied":0,"refused":1,"listened":3,"studied":2,"doubts":1,"sound":99}],
+		"heard_ms":9000,"clips":3,"independent":true,"cues":{"1":"` + digestOf("這就是過度擬合。") + `","2":"` + digestOf("請國漢說明。") + `"},"settled":[],"names":["雅婷"],
+		"items":[{"id":"a","kind":"change","cue":1,"before":"這就是過渡擬合。","after":"這就是過度擬合。","edits":[{"round":1,"from":"渡","to":"度","reason":"同音","heard":true}]},
+			{"id":"b","kind":"doubt","cue":2,"before":"請國漢說明。","quote":"說明","suggestion":"請國漢說話。"}]}`
+	report := &Report{}
+	if err := json.Unmarshal([]byte(stored), report); err != nil {
+		t.Fatal(err)
+	}
+	texts := map[int64]string{1: "這就是過度擬合。", 2: "請國漢說明。"}
+	if report.Open(texts) != 1 || report.Status(report.Items[0], texts) != StatusApplied || report.Minor != 0 || report.Items[1].Apart {
+		t.Fatalf("report = %+v", report)
+	}
 }
 
 func TestRepairsKeepsWordsWorthRepeating(t *testing.T) {
@@ -146,6 +163,37 @@ func TestDecisionsRewriteTheTranscript(t *testing.T) {
 	replaced := map[int64]string{901: "請國漢說明 secure learn。"}
 	if report.Live(replaced) || report.Open(replaced) != 0 {
 		t.Fatal("a new transcription makes the report obsolete")
+	}
+}
+
+func TestOneAnswerSettlesAllSpellingsOfAName(t *testing.T) {
+	cues := cuesOf(modelTalk...)
+	for label, c := range map[string]struct {
+		d    Decision
+		want string
+	}{
+		"the usual one is right": {Decision{Action: ActionKeep}, "MTDNN"},
+		"another one is":         {Decision{Action: ActionEdit, Text: "MTDN"}, "MTDN"},
+		"none is":                {Decision{Action: ActionEdit, Text: "MT-DNN"}, "MT-DNN"},
+	} {
+		report := NewReport(cues, Options{Rounds: 7}, true, nil, &Result{Names: []Name{{Text: "MTDNN", Spellings: []string{"MTDN"}, Cues: []int64{1, 3, 5}}}})
+		texts := textsOf(cues, nil)
+		item := report.Items[0]
+		if places := item.Places(texts); !reflect.DeepEqual(places, []int64{1, 3, 5}) || !strings.Contains(item.Reason, "「MTDN」") {
+			t.Fatalf("places %v, reason %q", places, item.Reason)
+		}
+		changed, pairs, err := report.Rewrite(item, c.d, texts)
+		if err != nil || len(pairs) == 0 {
+			t.Fatalf("%s: pairs %v (%v)", label, pairs, err)
+		}
+		for id, text := range changed {
+			texts[id] = text
+		}
+		report.Record(item.ID, c.d)
+		if texts[1] != "We call it "+c.want+" here." || texts[3] != "The "+c.want+" is trained first." || texts[5] != "Then "+c.want+" is tuned." ||
+			report.Status(report.Items[0], texts) != StatusKept || !reflect.DeepEqual(report.Names, []string{c.want}) {
+			t.Errorf("%s: %v, names %v, status %q", label, texts, report.Names, report.Status(report.Items[0], texts))
+		}
 	}
 }
 

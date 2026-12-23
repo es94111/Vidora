@@ -2,6 +2,7 @@ package proofread
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -34,6 +35,8 @@ type Report struct {
 	Clips       int     `json:"clips"`
 	Independent bool    `json:"independent"`
 	Items       []Item  `json:"items"`
+	// Minor counts the doubts that were settled without asking a person.
+	Minor int `json:"minor"`
 	// Cues fingerprints every cue as the run left it. A cue that reads
 	// differently today was edited since.
 	Cues map[int64]string `json:"cues"`
@@ -59,6 +62,11 @@ type Item struct {
 	Heard      string `json:"heard,omitempty"`      // what the second hearing made of it
 	Reason     string `json:"reason,omitempty"`
 	Kept       bool   `json:"kept,omitempty"`
+	// Spellings are other ways the same name is written. One answer replaces them.
+	Spellings []string `json:"spellings,omitempty"`
+	// Apart marks a choice between two words that both belong in the video: the
+	// answer holds for this place only.
+	Apart bool `json:"apart,omitempty"`
 }
 
 // Edit is one repair inside a changed cue.
@@ -74,7 +82,7 @@ type Edit struct {
 // person confirmed earlier are carried along.
 func NewReport(cues []Cue, options Options, independent bool, names []string, result *Result) *Report {
 	report := &Report{Limit: options.Rounds, Stopped: result.Stopped, StartSound: result.StartedAt, Rounds: result.Rounds,
-		HeardMS: result.HeardMS, Clips: result.Clips, Independent: independent, Items: []Item{},
+		HeardMS: result.HeardMS, Clips: result.Clips, Independent: independent, Items: []Item{}, Minor: result.Settled,
 		Cues: map[int64]string{}, Settled: []int64{}, Names: names}
 	add := func(item Item) {
 		item.ID = digestOf(item.Kind, strconv.FormatInt(item.Cue, 10), item.Quote, item.Before, item.After, item.Suggestion)
@@ -98,11 +106,16 @@ func NewReport(cues []Cue, options Options, independent bool, names []string, re
 		}
 	}
 	for _, name := range result.Names {
-		add(Item{Kind: KindName, Cue: name.Cues[0], Quote: name.Text, Reason: "只聽得到讀音，請確認用字"})
+		reason := "只聽得到讀音，請確認用字"
+		if len(name.Spellings) > 0 {
+			reason = fmt.Sprintf("同一個名字也寫成「%s」，讀音分不出來。確認「%s」寫對了，其他寫法會一起改；都不對就自己改。",
+				strings.Join(name.Spellings, "」「"), name.Text)
+		}
+		add(Item{Kind: KindName, Cue: name.Cues[0], Quote: name.Text, Spellings: name.Spellings, Reason: reason})
 	}
 	for _, doubt := range result.Doubts {
 		add(Item{Kind: KindDoubt, Cue: doubt.Cue, Quote: doubt.Quote, Before: left[doubt.Cue],
-			Suggestion: carry(doubt.Before, doubt.Suggestion, left[doubt.Cue]), Heard: doubt.Heard, Reason: doubt.Reason})
+			Suggestion: carry(doubt.Before, doubt.Suggestion, left[doubt.Cue]), Heard: doubt.Heard, Reason: doubt.Reason, Apart: doubt.Apart})
 	}
 	return report
 }
@@ -180,7 +193,9 @@ func (r *Report) Status(item Item, texts map[int64]string) string {
 func (item Item) Places(texts map[int64]string) []int64 {
 	places := []int64{}
 	for id, text := range texts {
-		if id == item.Cue && item.Kind != KindName || item.Kind == KindName && strings.Contains(text, item.Quote) {
+		spelled := func(name string) bool { return within(name, text) }
+		if id == item.Cue && item.Kind != KindName ||
+			item.Kind == KindName && (strings.Contains(text, item.Quote) || slices.ContainsFunc(item.Spellings, spelled)) {
 			places = append(places, id)
 		}
 	}
@@ -269,11 +284,27 @@ var (
 func (r *Report) Rewrite(item Item, d Decision, texts map[int64]string) (map[int64]string, []Pair, error) {
 	changed := map[int64]string{}
 	text, next := texts[item.Cue], strings.Join(strings.Fields(d.Text), " ")
+	if d.Action == ActionKeep && len(item.Spellings) > 0 {
+		d.Action, next = ActionEdit, item.Quote
+	}
 	switch {
 	case (d.Action == ActionKeep || d.Action == ActionReopen) && item.Kind != KindChange:
 		return changed, nil, nil
 	case d.Action == ActionEdit && next == "":
 		return nil, nil, ErrNoText
+	case d.Action == ActionEdit && len(item.Spellings) > 0:
+		pairs := []Pair{}
+		for _, name := range append([]string{item.Quote}, item.Spellings...) {
+			if name != next {
+				pairs = append(pairs, Pair{name, next})
+			}
+		}
+		for _, id := range item.Places(texts) {
+			if text := respellWords(texts[id], pairs); text != texts[id] {
+				changed[id] = text
+			}
+		}
+		return changed, pairs, nil
 	case d.Action == ActionEdit && item.Kind == KindName:
 		for _, id := range item.Places(texts) {
 			changed[id] = respell(texts[id], item.Quote, next)
@@ -305,9 +336,13 @@ func (r *Report) Rewrite(item Item, d Decision, texts map[int64]string) (map[int
 }
 
 // Elsewhere repeats word corrections in the other cues that contain the same
-// words and returns those cues as they would read.
+// words and returns those cues as they would read. Words that both belong in the
+// video are never replaced all at once.
 func (r *Report) Elsewhere(item Item, pairs []Pair, texts map[int64]string) map[int64]string {
 	changed := map[int64]string{}
+	if item.Apart {
+		return changed
+	}
 	for id, text := range texts {
 		next := text
 		for _, pair := range pairs {
@@ -330,6 +365,19 @@ func respell(text, from, to string) string {
 	return strings.Join(parts, to)
 }
 
+// respellWords replaces whole words only: MTDN also begins MTDNN.
+func respellWords(text string, pairs []Pair) string {
+	tokens := tokenize(text)
+	for i, item := range tokens {
+		for _, pair := range pairs {
+			if item.kind == word && slices.Equal(keysOf(item.text), keysOf(pair.From)) {
+				tokens[i].text = pair.To
+			}
+		}
+	}
+	return written(tokens)
+}
+
 // Record keeps the part of a decision that the transcript itself does not show:
 // that a person vouches for the words as they stand.
 func (r *Report) Record(id string, d Decision) {
@@ -343,6 +391,7 @@ func (r *Report) Record(id string, d Decision) {
 			item.Quote = next
 		}
 		if d.Action != ActionReopen {
+			item.Spellings = nil
 			r.Names = append(r.Names, item.Quote)
 		}
 	}

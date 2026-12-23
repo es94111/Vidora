@@ -177,7 +177,7 @@ func TestProofreadingRepairsTheTranscriptAndStopsEarly(t *testing.T) {
 		report.Items[0].Kind != proofread.KindChange || report.Items[0].Before != lectureCues[0] {
 		t.Fatalf("report = %+v", report)
 	}
-	for _, fragment := range []string{"最多 7 輪", "第 1／7 輪完成：修正 1 處用字", "共 2 輪，最後一輪已找不到可改的地方", "校正前的原文已保留為字幕版本 r1"} {
+	for _, fragment := range []string{"最多 7 輪", "第 1／7 輪完成：修正 1 處用字", "共 2 輪，已沒有新的線索可查", "校正前的原文已保留為字幕版本 r1"} {
 		if !containsMessage(messages, fragment) {
 			t.Errorf("the job log does not mention %q:\n%s", fragment, strings.Join(messages, "\n"))
 		}
@@ -519,7 +519,7 @@ func TestHeardTextReadsSegmentsWhenTheReplyHasNoText(t *testing.T) {
 func TestCorrectionShareOnlyMovesForward(t *testing.T) {
 	last := -1.0
 	for round := 1; round <= 7; round++ {
-		for _, step := range []string{"brief", "read", "judge", "listen", "study"} {
+		for _, step := range []string{"brief", "read", "judge", "listen", "study", "check"} {
 			for done := range 4 {
 				got := correctionShare(proofread.Progress{Round: round, Limit: 7, Step: step, Done: done, Total: 3})
 				if got < last-1e-9 || got > 1+1e-9 {
