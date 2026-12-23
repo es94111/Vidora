@@ -94,6 +94,36 @@ func TestAWaveringJudgeLeadsToOneQuestion(t *testing.T) {
 	}
 }
 
+// Once is not enough to show that the recogniser can write the other word.
+func TestAWordWrittenOnceIsStillAGuess(t *testing.T) {
+	lines := append(slices.Clone(wishes), "Some people call it GenAI.")
+	m := &model{t: t, reads: replaces("genie", "GenAI", "Genie", "GenAI"), picks: prefers("GenAI")}
+	result := mustRun(t, cuesOf(lines...), english, m.tools())
+	if want := []Name{{Text: "genie", Spellings: []string{"GenAI"}, Cues: wishful, Guess: true}}; len(result.Texts)+len(result.Doubts) != 0 || !reflect.DeepEqual(result.Names, want) {
+		t.Errorf("texts %v, doubts %+v, names %+v", result.Texts, result.Doubts, result.Names)
+	}
+}
+
+// A recogniser that writes both words in one line tells them apart, whatever the model
+// makes of them.
+func TestWordsWrittenSideBySideAreTwo(t *testing.T) {
+	lines := []string{"You pay for features and futures.", "The futures are what it can still become.", "Features are what it does today.", "I trade futures for features.", "My futures got smaller.", "Thank you very much."}
+	apart := []string{"You pay for features.", "The futures are what it can still become.", "Features are what it does today.", "I trade futures.", "My futures got smaller.", "Thank you very much."}
+	one := func(_, _ string) string { return pickOne }
+	for name, c := range map[string]struct {
+		lines []string
+		want  map[int64]string
+	}{
+		"side by side": {lines, map[int64]string{}},
+		"never":        {apart, map[int64]string{2: "The features are what it can still become.", 4: "I trade features.", 5: "My features got smaller."}},
+	} {
+		m := &model{t: t, reads: replaces("futures", "features"), picks: prefers("features and features", "features"), sorts: one}
+		if result := mustRun(t, cuesOf(c.lines...), english, m.tools()); !reflect.DeepEqual(result.Texts, c.want) || len(result.Doubts)+len(result.Names) != 0 {
+			t.Errorf("%s: texts %v, doubts %+v, names %+v", name, result.Texts, result.Doubts, result.Names)
+		}
+	}
+}
+
 func TestAnswerAboutARepeatedWord(t *testing.T) {
 	m := &model{t: t, reads: replaces("genie", "GenAI", "Genie", "GenAI"), picks: prefers("GenAI")}
 	cues := cuesOf(wishes...)

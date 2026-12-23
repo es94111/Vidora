@@ -285,11 +285,20 @@ var innerCapital = regexp.MustCompile(`[A-Za-z][A-Z]`)
 func (r *run) rivals(from, to string) bool {
 	from, to = bare(from), bare(to)
 	if !repeatable(from) || !repeatable(to) || strings.ContainsFunc(from+to, isHan) || stem(from) == stem(to) ||
-		r.pair(from, to) == pickOne && !innerCapital.MatchString(from+" "+to) {
+		r.pair(from, to) == pickOne && !innerCapital.MatchString(from+" "+to) && !r.sideBySide(from, to) {
 		return false
 	}
 	alikeness := soundAlike(from, to)
 	return alikeness >= alike && alikeness < homophone && r.stands(from) > 1 && r.stands(to) > 1
+}
+
+// sideBySide reports two words the recogniser tells apart, like the features and futures
+// a speaker keeps comparing: it wrote both in one cue more often than would happen to a
+// term that is right one time and misheard the next.
+func (r *run) sideBySide(from, to string) bool {
+	one, other := r.places(from), r.places(to)
+	both := len(slices.DeleteFunc(slices.Clone(one), func(i int) bool { return !slices.Contains(other, i) }))
+	return both > 0 && both*3 >= min(len(one), len(other))
 }
 
 const pairSystem = "你是影片聽寫的審稿員。"
@@ -441,13 +450,13 @@ func (r *run) habit(from, to string) bool {
 	return alikeness >= alike && alikeness < homophone && repeatable(from) && words(from+" "+to) && stem(from) != stem(to) && r.stands(from) >= kept
 }
 
-// undecided reports a word the recogniser wrote and one it never did, between which no
-// model may choose. A speaker may have a word of his own: in a talk about AI the genie
-// is no GenAI. It may also be Claude, heard as a cloud every time. A model goes by what
-// fits the topic; the second recogniser can tell, or a person.
+// undecided reports a word the recogniser wrote and one it wrote once at most, between
+// which no model may choose. A speaker may have a word of his own: in a talk about AI
+// the genie is no GenAI. It may also be Claude, heard as a cloud every time. A model goes
+// by what fits the topic; the second recogniser can tell, or a person.
 func (r *run) undecided(from, to string) bool {
 	from, to = bare(from), bare(to)
-	if r.stands(to) > 0 || !eithers[pairKey(from, to)] && !r.habit(from, to) {
+	if r.stands(to) > 1 || !eithers[pairKey(from, to)] && !r.habit(from, to) {
 		return false
 	}
 	same, other := 0, 0

@@ -11303,7 +11303,7 @@ components:
           type: array
           items: { type: string }
           description: 同一個英文名字在逐字稿裡的其他寫法，讀音分不出哪個才對。keep 選定 quote，edit 帶 text 選定另一種寫法，其餘寫法會一起改。只有一種寫法時不提供。
-        guess: { type: boolean, description: 為 true 時，逐字稿和錄音裡都沒有 `spellings` 那個詞，只有 AI 依前後文認為講者說的是它。選法與其他寫法相同。 }
+        guess: { type: boolean, description: 為 true 時，這些地方都沒有在錄音裡聽到 `spellings` 那個詞，只有 AI 依前後文認為講者說的是它。選法與其他寫法相同。 }
         reason: { type: string, description: 判斷依據。 }
         heard: { type: string, description: 重聽錄音時另一次辨識的結果。 }
         before: { type: string, description: 修正前的文字。疑點則是校正結束時的文字。 }

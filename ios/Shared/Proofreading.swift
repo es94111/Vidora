@@ -58,8 +58,8 @@ struct ProofreadingItem: Decodable, Sendable, Identifiable, Hashable {
     /// Other ways the same name is written. The sound does not tell which one is
     /// right; the one that is chosen replaces them all.
     let spellings: [String]
-    /// Only the AI takes the word for the one in `spellings`. Neither the transcript nor
-    /// the recording has it.
+    /// Only the AI takes the word for the one in `spellings`. Nobody heard that one in the
+    /// recording.
     let guess: Bool
     let reason: String
     let heard: String
