@@ -167,7 +167,7 @@ Go 端 `testsupport.ExpectOutcome` 只比 `message`；`detail` 由 Python 端的
 | 串流轉錄 | `internal/ai/live.go` | `geminiLiveTranscribe`、`geminiLiveSession`、`LiveTranscript` 工作階段：`setup`／`setupComplete`、3200 bytes PCM 影格、`audioStreamEnd`、`liveCollect` 的定稿收集、`readLiveWAV` 快路徑與 FFmpeg 轉檔 |
 | MAI 串流轉錄 | `internal/ai/realtime.go` | `maiRealtimeTranscribe`、`maiRealtimeSession` 的 `session.created`／`session.update`／`session.updated`、100 毫秒 PCM 影格、停頓／秒數上限的 `input_audio_buffer.commit`、`maiCollect` 對 `delta` 累積與 `completed` 的區間對應（未完成時以累積 delta 兜底）、`MAIHTTPMessage` 握手錯誤 |
 | MAI 批次轉錄 | `internal/ai/transcribe.go` | `maiBatchTranscribe` 的 Fast Transcription multipart（`definition`：`enhancedMode.model`＋`modelOptions.timestamps: "word"`＋`diarization`＋`locales`），回應交 `MAITranscript` 保留詞級時間戳記、說話者與偵測語言 |
-| 翻譯 | `internal/ai/translate.go` | `TranslateBatch`、`TranslateTitle`、`TranslateCueBatch`、`GlossaryTerms`、`TranslationDetail`、`CleanTitleTranslation` |
+| 翻譯 | `internal/ai/translate.go`、`internal/ai/taiwan_wording.go` | `TranslateBatch`、`TranslateTitle`、`TranslateCueBatch`、`GlossaryTerms`、`TranslationDetail`、`CleanTitleTranslation`、`Taiwanese`（譯文改用台灣用語） |
 | 校正 | `internal/proofread`、`internal/ai/correct.go` | `proofread.Run`（通讀、盲審、定案、重聽、再判斷，最多 7 輪）、`proofread.NewReport`、`CorrectionUsable`、`CorrectionDictionary` |
 | 摘要 | `internal/ai/summary.go` | `SearchKeywords`、`TranscriptLines`、`SplitTranscript`、`SummariseChunks`、`RenderChunkSummaries`、`RenderStructuredSummary`、`CompleteSummaryMarkdown`、`NormalizeReadingAsset`、`GenerateReadingAssets` |
 | 章節 | `internal/chapters/chapters.go` | `ChapterText`、`Validate`、`TimedSegments`、`TranscriptChunks`、`ParseGeneration`、`MergedPoints`、`MergeDrafts`、`NormalizeGenerated`、`Generate` |

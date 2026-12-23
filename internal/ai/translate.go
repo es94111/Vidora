@@ -401,6 +401,13 @@ func requestTranslations(complete CompleteFunc, items []orderedObject, glossary 
 	if err != nil {
 		return "", nil, err
 	}
+	sources := map[int]string{}
+	for _, item := range items {
+		sources[intOf(item[0].value)] = textOf(item[1].value)
+	}
+	for i, pair := range returned {
+		returned[i].text = Taiwanese(sources[pair.id], pair.text, glossary)
+	}
 	return raw, returned, nil
 }
 
@@ -560,7 +567,7 @@ func TranslateTitle(complete CompleteFunc, title any, glossary []GlossaryTerm) (
 	if err != nil {
 		return "", err
 	}
-	translated := CleanTitleTranslation(raw)
+	translated := Taiwanese(source, CleanTitleTranslation(raw), glossary)
 	if translated == source {
 		return "", nil
 	}
@@ -693,6 +700,14 @@ func requestCueTranslations(complete CompleteFunc, items []orderedObject, glossa
 		}
 		reply.byID[id] = item
 		reply.order = append(reply.order, id)
+	}
+	for _, item := range items {
+		entry := reply.byID[intOf(item[0].value)]
+		for _, part := range append(mapList(entry["fragments"]), entry) {
+			if text, ok := part["text"].(string); ok {
+				part["text"] = Taiwanese(textOf(item[1].value), text, glossary)
+			}
+		}
 	}
 	return raw, reply, nil
 }

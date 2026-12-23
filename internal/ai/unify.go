@@ -284,7 +284,7 @@ func analyseUnifyTerms(complete CompleteFunc, inventory []unifyInventoryEntry, g
 			continue
 		}
 		source := textOf(item["source"])
-		unified := textOf(item["unified"])
+		unified := Taiwanese(source, textOf(item["unified"]), glossary)
 		if source == "" || unified == "" {
 			continue
 		}
@@ -351,9 +351,9 @@ func fixUnifyChunk(complete CompleteFunc, items []UnifyItem, terms []UnifyTerm, 
 	if err != nil {
 		return nil, err
 	}
-	current := map[int64]string{}
+	current := map[int64]UnifyItem{}
 	for _, item := range items {
-		current[item.ID] = item.Text
+		current[item.ID] = item
 	}
 	fixes := map[int64]string{}
 	for _, entry := range listOf(fields["fixes"]) {
@@ -365,10 +365,6 @@ func fixUnifyChunk(complete CompleteFunc, items []UnifyItem, terms []UnifyTerm, 
 		if !ok {
 			continue
 		}
-		text := textOf(item["text"])
-		if text == "" {
-			continue
-		}
 		key := int64(id)
 		wanted, present := current[key]
 		if !present {
@@ -377,7 +373,8 @@ func fixUnifyChunk(complete CompleteFunc, items []UnifyItem, terms []UnifyTerm, 
 		if _, seen := fixes[key]; seen {
 			continue
 		}
-		if text == wanted {
+		text := Taiwanese(wanted.Source, textOf(item["text"]), glossary)
+		if text == "" || text == wanted.Text {
 			continue
 		}
 		fixes[key] = text

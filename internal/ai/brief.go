@@ -221,7 +221,8 @@ func groundedWording(entries []map[string]any, words []briefWord) []GlossaryTerm
 	var terms []GlossaryTerm
 	for _, entry := range entries {
 		key := termKey(textOf(entry["source"]))
-		source, target := offered[key], pyStrip(textOf(entry["target"]))
+		source := offered[key]
+		target := Taiwanese(source, pyStrip(textOf(entry["target"])), nil)
 		kind := textOf(entry["kind"])
 		_, known := briefKinds[kind]
 		if source == "" || !known || len(terms) == briefTerms {
