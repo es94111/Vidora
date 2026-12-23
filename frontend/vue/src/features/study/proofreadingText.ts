@@ -10,7 +10,8 @@ import { spokenLength } from "./transcript";
 export function questionFor(item: ProofreadingItemInfo): string {
   if (item.spellings.length > 0) return "這個名字哪一種寫法才對？";
   if (item.kind === "name") return `「${item.quote}」這個名字寫對了嗎？`;
-  return item.suggestion ? "這裡要改成建議的寫法嗎？" : `「${item.quote}」聽起來對嗎？`;
+  if (item.suggestion) return "這裡要改成建議的寫法嗎？";
+  return item.quote ? `「${item.quote}」聽起來對嗎？` : "這句話聽起來對嗎？";
 }
 
 /** 做完一個決定後的一句話，讓人知道實際改了多少。 */

@@ -427,12 +427,23 @@ func (r *run) readWindow(window []int) (findings, error) {
 			continue
 		}
 		open[id] = false // a repeated id only counts once
-		before, after := r.text(r.at[id]), r.typeset(strings.Join(strings.Fields(fix.Text), " "))
+		before, after := r.text(r.at[id]), r.typeset(unmarked(strings.Join(strings.Fields(fix.Text), " "), r.text(r.at[id])))
 		if after != "" && after != before && ai.CorrectionUsable(before, after) && !r.leaks(r.at[id], before, after) {
 			found.ideas = append(found.ideas, idea{Cue: id, Before: before, After: after, Why: clipText(fix.Why, reasonRunes)})
 		}
 	}
 	return found, nil
+}
+
+// unmarked drops the marks a model puts around what it changed, unless the
+// transcript has such marks itself.
+func unmarked(text, transcript string) string {
+	for _, mark := range []string{"**", "`"} {
+		if !strings.Contains(transcript, mark) {
+			text = strings.ReplaceAll(text, mark, "")
+		}
+	}
+	return text
 }
 
 // leaks reports a proposal that pulls words of a neighbouring cue into this one,

@@ -30,6 +30,7 @@ struct ProofreadingTests {
         #expect(state.waiting.first?.segmentIds == ["2", "3"])
         #expect(state.waiting.map(\.question) == ["「李炭」這個名字寫對了嗎？", "這裡要改成建議的寫法嗎？"])
         #expect(state.changes.map(\.id) == ["c", "r"])
+        #expect(try decode(ProofreadingItem.self, #"{"id":"w","kind":"doubt","status":"minor","segment_ids":[1],"quote":""}"#).question == "這句話聽起來對嗎？")
         #expect(state.headline == "修正 1 句，還有 2 處等你確認")
         // A minor doubt can be looked at, but waits for nobody.
         #expect(state.minor.map(\.id) == ["m"])

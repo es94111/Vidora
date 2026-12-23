@@ -357,6 +357,23 @@ func TestNamesAreLeftForAPersonToConfirm(t *testing.T) {
 	}
 }
 
+// Models like to mark what they changed. The marks are not part of the speech.
+func TestMarksOfAModelAreNotWritten(t *testing.T) {
+	m := &model{t: t, reads: replaces("過渡擬合", "**過度擬合**", "In most cases", "**In most cases**,", "`x` 是", "**`x`** 是"), picks: prefers("過度")}
+	result := mustRun(t, cuesOf("這就是過渡擬合的症狀。", "In most cases it works.", "`x` 是變數。", "2 ** 3 是八。", "謝謝大家。"), Options{Rounds: 7}, m.tools())
+	if result.Texts[1] != "這就是過度擬合的症狀。" {
+		t.Errorf("the repair reads %q", result.Texts[1])
+	}
+	for id, text := range result.Texts {
+		if strings.Contains(text, "**") {
+			t.Errorf("cue %d reads %q", id, text)
+		}
+	}
+	if text, changed := result.Texts[3]; changed && text != "`x` 是變數。" {
+		t.Errorf("marks that were there are gone: %q", text)
+	}
+}
+
 func TestRewordingIsNeverWritten(t *testing.T) {
 	// The judge likes it, but the words do not sound alike.
 	m := &model{t: t, reads: replaces("論壇", "討論區"), picks: prefers("討論區")}

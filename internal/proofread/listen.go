@@ -186,7 +186,7 @@ func (r *run) listen() error {
 // often missing or too coarse for that.
 func (r *run) assign(clip Clip, heard string) {
 	s := r.state
-	spoken := tokenize(r.typeset(heard))
+	spoken := tokenize(r.typeset(unmarked(heard, "")))
 	at := content(spoken)
 	units, owner := []token{}, []int{}
 	first, last := -1, -1

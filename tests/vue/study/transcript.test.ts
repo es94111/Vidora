@@ -14,6 +14,7 @@ import {
   changeNote,
   decisionNotice,
   percentLabel,
+  questionFor,
   reportEnding,
   reportMinor,
   reportHeadline,
@@ -85,6 +86,11 @@ describe("transcript rows", () => {
     expect(marked("The information came.", "form")).toEqual(["1:form"]);
     expect(marked("這是歸律", "歸律")).toEqual(["1:歸律"]);
     expect(marked("缺了一個字", "")).toEqual([]);
+  });
+
+  it("asks about the whole sentence when no word is singled out", () => {
+    expect(questionFor(item({ quote: "", suggestion: "" }))).toBe("這句話聽起來對嗎？");
+    expect(questionFor(item({ quote: "正則化", suggestion: "" }))).toBe("「正則化」聽起來對嗎？");
   });
 
   it("marks a name as it is written, not the ordinary word", () => {

@@ -96,7 +96,8 @@ struct ProofreadingItem: Decodable, Sendable, Identifiable, Hashable {
     var question: String {
         if !choices.isEmpty { return "這個名字哪一種寫法才對？" }
         if isName { return "「\(quote)」這個名字寫對了嗎？" }
-        return suggestion.isEmpty ? "「\(quote)」聽起來對嗎？" : "這裡要改成建議的寫法嗎？"
+        if !suggestion.isEmpty { return "這裡要改成建議的寫法嗎？" }
+        return quote.isEmpty ? "這句話聽起來對嗎？" : "「\(quote)」聽起來對嗎？"
     }
 }
 
