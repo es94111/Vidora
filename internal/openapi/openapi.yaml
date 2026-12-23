@@ -11278,7 +11278,7 @@ components:
       type: integer
       minimum: 0
       maximum: 7
-      description: AI 轉錄校正最多幾輪。每一輪都要有改善才會繼續，沒有可改的地方就提早停止。1 只通讀一次、不重聽錄音，0 不校正。未提供時使用伺服器預設，值不合法回應 400。
+      description: AI 轉錄校正最多幾輪。從第三輪起，要有新的線索才會繼續，沒有就提早停止。1 只通讀一次、不重聽錄音，0 不校正。未提供時使用伺服器預設，值不合法回應 400。
     ProofreadingPart:
       type: object
       required: [text]
@@ -11298,6 +11298,10 @@ components:
         end_ms: { type: integer, description: 段落結束時間。 }
         text: { type: string, description: 段落目前的文字。 }
         quote: { type: string, description: 有疑問的字詞或人名。 }
+        spellings:
+          type: array
+          items: { type: string }
+          description: 同一個英文名字在逐字稿裡的其他寫法，讀音分不出哪個才對。accept、keep 選定 quote，edit 帶 text 選定另一種寫法，其餘寫法會一起改。只有一種寫法時不提供。
         reason: { type: string, description: 判斷依據。 }
         heard: { type: string, description: 重聽錄音時另一次辨識的結果。 }
         before: { type: string, description: 修正前的文字。疑點則是校正結束時的文字。 }
@@ -11318,10 +11322,10 @@ components:
         elsewhere: { type: integer, description: 其他段落中，同樣寫法的段落數。 }
     ProofreadingReport:
       type: object
-      required: [limit, stopped, start_sound, rounds, heard_ms, clips, independent, updated_at]
+      required: [limit, stopped, start_sound, rounds, heard_ms, clips, minor, independent, updated_at]
       properties:
         limit: { type: integer, minimum: 1, maximum: 7, description: 這次校正最多幾輪。 }
-        stopped: { type: string, enum: [clean, limit], description: clean 表示最後一輪已找不到可改的地方而提早停止，limit 表示做滿輪數。 }
+        stopped: { type: string, enum: [clean, limit], description: clean 表示沒有新的線索而提早停止，limit 表示做滿輪數。 }
         start_sound: { type: number, description: 校正前沒有問題的段落比例（百分比，依後續各輪的結果回推）。 }
         rounds:
           type: array
@@ -11340,6 +11344,7 @@ components:
               sound: { type: number, description: 這一輪結束時沒有問題的段落比例（百分比）。 }
         heard_ms: { type: integer, description: 重聽的錄音總長度。 }
         clips: { type: integer, description: 重聽的錄音片段總數。 }
+        minor: { type: integer, description: 沒有其他證據支持的小疑問數量，保留目前的寫法，不列為項目。 }
         independent: { type: boolean, description: 重聽時是否使用另一個辨識模型交叉比對。 }
         updated_at: { type: string, description: 校正完成時間。 }
     ProofreadingState:

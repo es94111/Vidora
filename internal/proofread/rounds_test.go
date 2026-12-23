@@ -96,6 +96,33 @@ func TestWholeTranscriptIsReadAgainWhileThatPays(t *testing.T) {
 	}
 }
 
+func TestOneLeanReadingDoesNotEndAPoorTranscript(t *testing.T) {
+	// Three mistakes show at once, one in the second reading, one in the third.
+	slips := []struct {
+		wrong, right, line string
+		round              int
+	}{
+		{"過渡擬合", "過度擬合", "過渡擬合很常見。", 1}, {"雜訓", "雜訊", "模型把雜訓記住了。", 1}, {"歸律", "規律", "它背下了歸律。", 1},
+		{"參術", "參數", "參術太多。", 2}, {"準確綠", "準確率", "準確綠下降了。", 3},
+	}
+	wrong := map[int]string{}
+	for i, slip := range slips {
+		wrong[5+10*i] = slip.line
+	}
+	m := &model{t: t, picks: prefers("過度", "雜訊", "規律", "參數", "準確率"), reads: func(round int, text, _ string) string {
+		for _, slip := range slips {
+			if round >= slip.round && strings.Contains(text, slip.wrong) {
+				return strings.Replace(text, slip.wrong, slip.right, 1)
+			}
+		}
+		return ""
+	}}
+	result := mustRun(t, numbered(60, wrong), Options{Rounds: 7}, m.tools())
+	if len(result.Changes) != len(slips) || len(result.Rounds) != 4 || result.Stopped != StoppedClean {
+		t.Errorf("%d rounds, changes %+v", len(result.Rounds), result.Changes)
+	}
+}
+
 func TestOneReaderRepeatingItselfIsNotEvidence(t *testing.T) {
 	// The reader stumbles over the same words every time, and the judge cannot
 	// decide. Another cue keeps the run going.

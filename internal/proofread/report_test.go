@@ -2,7 +2,9 @@ package proofread
 
 import (
 	"encoding/json"
+	"maps"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -193,6 +195,49 @@ func TestOneAnswerSettlesAllSpellingsOfAName(t *testing.T) {
 		if texts[1] != "We call it "+c.want+" here." || texts[3] != "The "+c.want+" is trained first." || texts[5] != "Then "+c.want+" is tuned." ||
 			report.Status(report.Items[0], texts) != StatusKept || !reflect.DeepEqual(report.Names, []string{c.want}) {
 			t.Errorf("%s: %v, names %v, status %q", label, texts, report.Names, report.Status(report.Items[0], texts))
+		}
+	}
+}
+
+// Taking an answer back has to bring the whole question back, not only the words.
+func TestTakenBackAnswerAsksForTheSpellingAgain(t *testing.T) {
+	texts := map[int64]string{1: "The REM model answers.", 2: "Realm’s reader takes a passage.", 3: "Then RE-M's writer starts.", 4: "We remove noise."}
+	before := maps.Clone(texts)
+	cues := []Cue{{ID: 1, Text: texts[1]}, {ID: 2, Text: texts[2]}, {ID: 3, Text: texts[3]}, {ID: 4, Text: texts[4]}}
+	for _, answer := range []string{"REM", "Realm", "REALM"} {
+		report := NewReport(cues, Options{Rounds: 7}, true, nil, &Result{Names: []Name{{Text: "REM", Spellings: []string{"Realm", "RE-M"}, Cues: []int64{1, 2, 3}}}})
+		id, now := report.Items[0].ID, maps.Clone(before)
+		if rivals, places := report.Items[0].Rivals(now), report.Items[0].Places(now); !reflect.DeepEqual(rivals, []string{"Realm", "RE-M"}) || !reflect.DeepEqual(places, []int64{1, 2, 3}) {
+			t.Fatalf("rivals %v in %v", rivals, places)
+		}
+		decide := func(d Decision) {
+			t.Helper()
+			changed, _, err := report.Rewrite(report.Items[0], d, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			maps.Copy(now, changed)
+			report.Record(id, d)
+		}
+		if answer == "REM" {
+			decide(Decision{Action: ActionKeep})
+		} else {
+			decide(Decision{Action: ActionEdit, Text: answer})
+		}
+		if now[1] != "The "+answer+" model answers." || now[2] != answer+"’s reader takes a passage." || now[3] != "Then "+answer+"'s writer starts." || now[4] != before[4] || len(report.Items[0].Rivals(now)) != 0 || report.Open(now) != 0 {
+			t.Fatalf("%s: %v, rivals %v, %d open", answer, now, report.Items[0].Rivals(now), report.Open(now))
+		}
+		// The website takes the spelling back, restores the lines and reopens.
+		if answer != "REM" {
+			decide(Decision{Action: ActionEdit, Text: "REM"})
+		}
+		maps.Copy(now, before)
+		decide(Decision{Action: ActionReopen})
+		item := report.Items[0]
+		rivals := item.Rivals(now)
+		slices.Sort(rivals)
+		if item.Quote != "REM" || !reflect.DeepEqual(rivals, []string{"RE-M", "Realm"}) || report.Open(now) != 1 || len(report.Names) != 0 {
+			t.Errorf("%s: asked again about %q or %v, %d open, names %v", answer, item.Quote, rivals, report.Open(now), report.Names)
 		}
 	}
 }

@@ -996,6 +996,13 @@
   gap: var(--sp-2);
 }
 
+.rv-spelling {
+  min-height: 44px;
+  padding: 0 var(--sp-4);
+  color: var(--text);
+  font-size: var(--fs-16);
+}
+
 .rv-footer {
   display: flex;
   flex: none;

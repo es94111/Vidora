@@ -3,6 +3,7 @@ package proofread
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -189,11 +190,27 @@ func (r *Report) Status(item Item, texts map[int64]string) string {
 	return StatusEdited
 }
 
+// Rivals lists the other spellings of a name that the transcript still has, to
+// the letter: REM and RE-M are two.
+func (item Item) Rivals(texts map[int64]string) []string {
+	written := map[string]bool{}
+	if len(item.Spellings) > 0 {
+		for _, text := range texts {
+			for _, word := range tokenize(text) {
+				written[possessive.ReplaceAllString(word.text, "")] = true
+			}
+		}
+	}
+	return slices.DeleteFunc(slices.Clone(item.Spellings), func(name string) bool { return !written[name] })
+}
+
 // Places lists the cues an item is about, in transcript order of their ids.
 func (item Item) Places(texts map[int64]string) []int64 {
 	places := []int64{}
 	for id, text := range texts {
-		spelled := func(name string) bool { return within(name, text) }
+		spelled := func(name string) bool {
+			return slices.ContainsFunc(tokenize(text), func(item token) bool { return isWord(item, name) })
+		}
 		if id == item.Cue && item.Kind != KindName ||
 			item.Kind == KindName && (strings.Contains(text, item.Quote) || slices.ContainsFunc(item.Spellings, spelled)) {
 			places = append(places, id)
@@ -370,12 +387,19 @@ func respellWords(text string, pairs []Pair) string {
 	tokens := tokenize(text)
 	for i, item := range tokens {
 		for _, pair := range pairs {
-			if item.kind == word && slices.Equal(keysOf(item.text), keysOf(pair.From)) {
-				tokens[i].text = pair.To
+			if isWord(item, pair.From) {
+				tokens[i].text = pair.To + possessive.FindString(item.text)
 			}
 		}
 	}
 	return written(tokens)
+}
+
+var possessive = regexp.MustCompile(`['’]s$`)
+
+// isWord recognises a name however it is capitalised or hyphenated, and in Raman's.
+func isWord(item token, name string) bool {
+	return item.kind == word && slices.Equal(keysOf(possessive.ReplaceAllString(item.text, "")), keysOf(name))
 }
 
 // Record keeps the part of a decision that the transcript itself does not show:
@@ -388,10 +412,13 @@ func (r *Report) Record(id string, d Decision) {
 	if item.Kind == KindName {
 		r.Names = slices.DeleteFunc(r.Names, func(name string) bool { return name == item.Quote })
 		if next := strings.Join(strings.Fields(d.Text), " "); d.Action == ActionEdit && next != "" {
+			if len(item.Spellings) > 0 { // for the question to come back with, should the answer be taken back
+				names := append([]string{item.Quote}, item.Spellings...)
+				item.Spellings = slices.DeleteFunc(names, func(name string) bool { return name == next })
+			}
 			item.Quote = next
 		}
 		if d.Action != ActionReopen {
-			item.Spellings = nil
 			r.Names = append(r.Names, item.Quote)
 		}
 	}

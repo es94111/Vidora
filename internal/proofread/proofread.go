@@ -469,16 +469,17 @@ func (r *run) isChinese() bool {
 	return chinese > letters
 }
 
-// yield is how many cues in a hundred a reading of the whole transcript has to
-// repair to be followed by another one. A poor transcript keeps giving; in a good
-// one the third reading finds next to nothing and raises doubts instead.
+// yield is how many cues in a hundred two readings of the whole transcript have
+// to repair to be followed by another one. In a poor transcript a word often makes
+// sense only once its neighbours are right, so one lean reading proves nothing. In
+// a good one the third finds next to nothing and argues with what is right.
 const yield = 4
 
 // startRound begins a pass over the whole transcript, or over the places where
 // something is new.
 func (r *run) startRound(number int) {
 	s := r.state
-	s.Whole = number <= 2 || s.Whole && s.Current.Fixed*100 >= yield*len(r.cues)
+	s.Whole = number <= 2 || s.Whole && (s.Rounds[number-3].Fixed+s.Rounds[number-2].Fixed)*100 >= yield*len(r.cues)
 	s.Round, s.Current, s.Cursor = number, Round{Number: number}, 0
 	s.Studying, s.Checking, s.Hearings, s.Judged = false, false, 0, map[int64]string{}
 	s.Phase, s.Open = phaseRead, r.fresh()

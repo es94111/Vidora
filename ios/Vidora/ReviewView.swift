@@ -81,7 +81,7 @@ struct ReviewView: View {
                     } label: {
                         HStack(alignment: .firstTextBaseline, spacing: 10) {
                             Image(systemName: "speaker.wave.2").foregroundStyle(.tint)
-                            Text(ReviewText.marked(segment.sourceText, quote: item.quote))
+                            Text(ReviewText.marked(segment.sourceText, words: item.isName ? [item.quote] + item.spellings : [item.quote], whole: item.isName))
                                 .foregroundStyle(.primary)
                         }
                     }
@@ -91,7 +91,11 @@ struct ReviewView: View {
                     Text("這個名字共出現 \(item.segmentIds.count) 處").font(.footnote).foregroundStyle(.secondary)
                 }
             } footer: {
-                if !item.reason.isEmpty { Text(item.reason) }
+                if !item.choices.isEmpty {
+                    Text("讀音分不出哪個才對。選一個，全片會一起改。")
+                } else if !item.reason.isEmpty {
+                    Text(item.reason)
+                }
             }
             if !item.suggestion.isEmpty && !editing {
                 Section("建議") { Text(ReviewText.difference(item.parts)) }
@@ -103,7 +107,7 @@ struct ReviewView: View {
                         .focused($typing)
                 }
             }
-            if editing || !item.suggestion.isEmpty {
+            if editing || !item.suggestion.isEmpty || !item.choices.isEmpty {
                 Section {
                     if !item.isName && (editing || item.elsewhere > 0) {
                         Toggle("這支影片同樣的寫法一起改", isOn: $everywhere)
@@ -128,6 +132,13 @@ struct ReviewView: View {
                 wide(item.isName ? "全片改成這個寫法" : "儲存", prominent: true) { submit(item) }
                     .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 wide("取消") { reset() }
+            } else if !item.choices.isEmpty {
+                ForEach(item.choices, id: \.self) { name in
+                    wide(name) { choose(name, for: item) }
+                }
+                Button("都不對，自己改") { edit(item) }
+                    .buttonStyle(.borderless)
+                    .frame(minHeight: 44)
             } else {
                 wide(item.suggestion.isEmpty ? (item.isName ? "寫對了" : "這樣沒錯") : "採用建議", prominent: true) {
                     if item.suggestion.isEmpty {
@@ -140,12 +151,7 @@ struct ReviewView: View {
                 if !item.suggestion.isEmpty {
                     wide("維持原文") { decide(item, ProofreadingDecision(action: .keep)) }
                 }
-                wide(item.isName ? "改寫法" : "自己改") {
-                    editing = true
-                    everywhere = false
-                    draft = item.suggestion.isEmpty ? base(item) : item.suggestion
-                    typing = true
-                }
+                wide(item.isName ? "改寫法" : "自己改") { edit(item) }
             }
         }
     }
@@ -189,9 +195,17 @@ struct ReviewView: View {
         }
     }
 
+    /// The first places to listen to. With several spellings, one of each.
     private func places(_ item: ProofreadingItem) -> [Segment] {
-        let ids = Set(item.segmentIds.prefix(3))
-        return model.detail?.segments.filter { ids.contains($0.id) } ?? []
+        let ids = Set(item.segmentIds)
+        let all = model.detail?.segments.filter { ids.contains($0.id) } ?? []
+        var chosen = item.choices.compactMap { name in
+            all.first { !ReviewText.places(of: [name], in: $0.sourceText, whole: true).isEmpty }?.id
+        }
+        chosen += all.map(\.id)
+        var shown = Set<String>()
+        for id in chosen where shown.count < 3 { shown.insert(id) }
+        return all.filter { shown.contains($0.id) }
     }
 
     private func base(_ item: ProofreadingItem?) -> String {
@@ -204,8 +218,23 @@ struct ReviewView: View {
         typing = false
         error = nil
         everywhere = true
-        remember = item?.isName ?? false
+        // Another spelling of a name can be an ordinary word in the next video.
+        remember = item.map { $0.isName && $0.choices.isEmpty } ?? false
         draft = base(item)
+    }
+
+    private func edit(_ item: ProofreadingItem) {
+        editing = true
+        everywhere = false
+        draft = item.suggestion.isEmpty ? base(item) : item.suggestion
+        typing = true
+    }
+
+    /// Settles a name that was written in several ways.
+    private func choose(_ name: String, for item: ProofreadingItem) {
+        decide(item, name == item.quote
+            ? ProofreadingDecision(action: .keep, remember: remember)
+            : ProofreadingDecision(action: .edit, text: name, remember: remember))
     }
 
     private func move(_ offset: Int) {
@@ -215,7 +244,9 @@ struct ReviewView: View {
 
     private func submit(_ item: ProofreadingItem) {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        if text == base(item) {
+        if !item.choices.isEmpty && text == item.quote {
+            choose(text, for: item)
+        } else if text == base(item) {
             decide(item, ProofreadingDecision(action: .keep))
         } else {
             decide(item, ProofreadingDecision(
@@ -230,7 +261,8 @@ struct ReviewView: View {
                 guard let done = try await model.decide(item, decision, app: app) else { return }
                 notice = done
                 answered += 1
-                undoable = decision.action == .keep ? item : nil
+                // Choosing a spelling rewrote other lines; reopening would not bring them back.
+                undoable = decision.action == .keep && item.choices.isEmpty ? item : nil
             } catch {
                 self.error = app.message(for: error)
             }
@@ -254,17 +286,33 @@ struct ReviewView: View {
 }
 
 enum ReviewText {
-    /// The sentence with the word in question underlined wherever it occurs.
-    static func marked(_ text: String, quote: String) -> AttributedString {
+    /// The sentence with the words in question underlined wherever they occur.
+    static func marked(_ text: String, words: [String], whole: Bool = false) -> AttributedString {
         var result = AttributedString(text)
-        guard !quote.isEmpty else { return result }
-        var from = result.startIndex
-        while from < result.endIndex, let range = result[from...].range(of: quote) {
+        for place in places(of: words, in: text, whole: whole) {
+            guard let range = Range(place, in: result) else { continue }
             result[range].underlineStyle = .single
             result[range].foregroundColor = .orange
-            from = range.upperBound
         }
         return result
+    }
+
+    /// Where the words stand, the longest first. A name in Latin letters has to be
+    /// a word of its own: REM is no part of remove.
+    static func places(of words: [String], in text: String, whole: Bool) -> [Range<String.Index>] {
+        func latin(_ character: Character?) -> Bool { character?.isASCII == true && (character!.isLetter || character!.isNumber) }
+        var found: [Range<String.Index>] = []
+        for word in words.filter({ !$0.isEmpty }).sorted(by: { $0.count > $1.count }) {
+            var from = text.startIndex
+            while from < text.endIndex, let range = text.range(of: word, options: whole ? .caseInsensitive : [], range: from..<text.endIndex) {
+                from = range.upperBound
+                let before = range.lowerBound > text.startIndex ? text[text.index(before: range.lowerBound)] : nil
+                let after = range.upperBound < text.endIndex ? text[range.upperBound] : nil
+                let part = latin(before) && latin(word.first) || latin(after) && latin(word.last)
+                if !(whole && part) && !found.contains(where: { $0.overlaps(range) }) { found.append(range) }
+            }
+        }
+        return found
     }
 
     /// Old wording struck through, new wording emphasised.
@@ -302,6 +350,7 @@ struct ProofreadingReportView: View {
                         Text(state.headline).font(.headline)
                         if !report.ending.isEmpty { Text(report.ending).foregroundStyle(.secondary) }
                         if let names = state.namesNote { Text(names).foregroundStyle(.secondary) }
+                        if let minor = report.minorNote { Text(minor).foregroundStyle(.secondary) }
                         if state.open > 0 { Button("開始確認", action: onReview) }
                         if let error {
                             Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red)

@@ -1,7 +1,7 @@
 import Foundation
 
 /// How many rounds of AI proofreading a new transcript gets. The number is a
-/// limit: the server stops as soon as a round finds nothing left to improve.
+/// limit: the server stops as soon as there is nothing new to go by.
 enum CorrectionQuality: Int, CaseIterable, Identifiable, Sendable {
     case best = 7
     case standard = 3
@@ -21,7 +21,7 @@ enum CorrectionQuality: Int, CaseIterable, Identifiable, Sendable {
 
     var hint: String {
         switch self {
-        case .best: "最多校正 7 輪，找不到可以再改的地方就提早停止。"
+        case .best: "最多校正 7 輪，沒有新的線索就提早停止。"
         case .standard: "最多校正 3 輪，完成得比較快。"
         case .quick: "只校正 1 輪。"
         case .off: "保留語音辨識的原始文字，之後仍可再校正。"
@@ -55,6 +55,9 @@ struct ProofreadingItem: Decodable, Sendable, Identifiable, Hashable {
     let endMs: Int
     let text: String
     let quote: String
+    /// Other ways the same name is written. The sound does not tell which one is
+    /// right; the one that is chosen replaces them all.
+    let spellings: [String]
     let reason: String
     let heard: String
     let suggestion: String
@@ -63,7 +66,7 @@ struct ProofreadingItem: Decodable, Sendable, Identifiable, Hashable {
     let elsewhere: Int
 
     private enum CodingKeys: String, CodingKey {
-        case id, kind, status, segmentIds, startMs, endMs, text, quote, reason, heard, suggestion, parts, elsewhere
+        case id, kind, status, segmentIds, startMs, endMs, text, quote, spellings, reason, heard, suggestion, parts, elsewhere
     }
 
     init(from decoder: Decoder) throws {
@@ -76,6 +79,7 @@ struct ProofreadingItem: Decodable, Sendable, Identifiable, Hashable {
         endMs = container.flexibleInt(.endMs) ?? 0
         text = container.flexibleString(.text) ?? ""
         quote = container.flexibleString(.quote) ?? ""
+        spellings = container.flexibleStrings(.spellings)
         reason = container.flexibleString(.reason) ?? ""
         heard = container.flexibleString(.heard) ?? ""
         suggestion = container.flexibleString(.suggestion) ?? ""
@@ -86,8 +90,11 @@ struct ProofreadingItem: Decodable, Sendable, Identifiable, Hashable {
     var isName: Bool { kind == "name" }
     var isChange: Bool { kind == "change" }
     var needsAnswer: Bool { !isChange && status == "open" }
+    /// What a name may be, when there is more than one way it was written.
+    var choices: [String] { spellings.isEmpty ? [] : [quote] + spellings }
 
     var question: String {
+        if !choices.isEmpty { return "這個名字哪一種寫法才對？" }
         if isName { return "「\(quote)」這個名字寫對了嗎？" }
         return suggestion.isEmpty ? "「\(quote)」聽起來對嗎？" : "這裡要改成建議的寫法嗎？"
     }
@@ -118,8 +125,10 @@ struct ProofreadingReport: Decodable, Sendable {
     let stopped: String
     let startSound: Double
     let rounds: [Round]
+    /// Doubts that nothing else supported, so nobody is asked about them.
+    let minor: Int
 
-    private enum CodingKeys: String, CodingKey { case limit, stopped, startSound, rounds }
+    private enum CodingKeys: String, CodingKey { case limit, stopped, startSound, rounds, minor }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -127,6 +136,11 @@ struct ProofreadingReport: Decodable, Sendable {
         stopped = container.flexibleString(.stopped) ?? ""
         startSound = (try? container.decodeIfPresent(Double.self, forKey: .startSound)) ?? 0
         rounds = ((try? container.decodeIfPresent([Round].self, forKey: .rounds)) ?? nil) ?? []
+        minor = container.flexibleInt(.minor) ?? 0
+    }
+
+    var minorNote: String? {
+        minor > 0 ? "另有 \(minor) 處小疑問沒有其他證據，先保留目前的寫法。" : nil
     }
 
     /// Why proofreading ended when it did.
@@ -135,8 +149,8 @@ struct ProofreadingReport: Decodable, Sendable {
         if count == 0 { return "" }
         if stopped == "limit" { return "做滿 \(count) 輪，最後一輪仍有修正，可以再校正一次。" }
         return count < limit
-            ? "第 \(count) 輪找不到可再改的地方，提早停止（上限 \(limit) 輪）。"
-            : "第 \(count) 輪找不到可再改的地方。"
+            ? "第 \(count) 輪之後沒有新的線索，提早停止（上限 \(limit) 輪）。"
+            : "第 \(count) 輪之後沒有新的線索。"
     }
 
     /// Rounded down: one unclear sentence must never read as 100%.

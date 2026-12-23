@@ -28,6 +28,8 @@ interface UndoRecord {
   kind: ProofreadingItemInfo["kind"];
   action: ProofreadingDecisionInput["action"];
   quote: string;
+  /** 決定前的所有寫法；記進詞庫時每一種都各有一條。 */
+  names: string[];
   newText: string;
   texts: Map<string, string>;
   remembered: boolean;
@@ -159,7 +161,8 @@ export const useProofreadingStore = defineStore("proofreading", () => {
         kind: item.kind,
         action: input.action,
         quote: item.quote,
-        newText: input.text?.trim() ?? "",
+        names: [item.quote, ...item.spellings],
+        newText: input.text?.trim() ?? (input.action === "keep" && item.spellings.length > 0 ? item.quote : ""),
         texts: new Map(captions.segments
           .filter((segment) => texts.get(segment.id) !== undefined && texts.get(segment.id) !== segment.sourceText)
           .map((segment) => [segment.id, texts.get(segment.id) ?? ""])),
@@ -179,7 +182,7 @@ export const useProofreadingStore = defineStore("proofreading", () => {
     if (!record.remembered || !record.newText) return;
     const lexicon = await api().getCorrectionLexicon();
     const entries = lexicon.entries.filter((entry) =>
-      !(entry.source === record.quote && entry.target === record.newText));
+      !(record.names.includes(entry.source) && entry.target === record.newText));
     if (entries.length !== lexicon.entries.length) {
       await api().saveCorrectionLexicon({ entries, revision: lexicon.revision });
     }

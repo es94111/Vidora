@@ -103,7 +103,7 @@ func (state *proofreadingState) payload() map[string]any {
 			continue
 		}
 		view := proofreadingItem{ID: item.ID, Kind: item.Kind, Status: status, SegmentIDs: item.Places(state.texts),
-			Quote: item.Quote, Reason: item.Reason, Heard: item.Heard, Before: item.Before, Edits: item.Edits, Spellings: item.Spellings, Parts: []proofread.Part{}}
+			Quote: item.Quote, Reason: item.Reason, Heard: item.Heard, Before: item.Before, Edits: item.Edits, Spellings: item.Rivals(state.texts), Parts: []proofread.Part{}}
 		if view.Edits == nil {
 			view.Edits = []proofread.Edit{}
 		}

@@ -460,7 +460,7 @@ final class VideoModel {
             proofreading = result.state
             if result.changed > 0 { await reloadDetail(app: app) }
             switch decision.action {
-            case .keep: return "已確認，維持原文"
+            case .keep: return result.changed > 0 ? "已統一寫法，共 \(result.changed) 句" : "已確認，維持原文"
             case .reopen: return "已復原"
             case .revert: return "已改回原文"
             case .accept, .edit: return result.changed > 1 ? "已修改，共 \(result.changed) 句" : "已修改"

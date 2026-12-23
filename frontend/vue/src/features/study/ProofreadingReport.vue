@@ -21,6 +21,7 @@ import {
   reportEnding,
   reportHeadline,
   reportListening,
+  reportMinor,
   reportNames,
   reportTidying,
   roundRows,
@@ -51,6 +52,7 @@ const extras = computed(() => report.value
   ? [reportListening(report.value), reportTidying(report.value)].filter(Boolean).join("；")
   : "");
 const names = computed(() => reportNames(proofreading.waiting));
+const minor = computed(() => report.value ? reportMinor(report.value) : "");
 /** 只有管理員能加第二個轉錄模型，也只在這次真的重聽過時才提。 */
 const suggestSecondModel = computed(() => session.info?.adminRole === true
   && report.value !== null && report.value.clips > 0 && !report.value.independent);
@@ -106,6 +108,7 @@ onMounted(async () => {
         <p v-if="ending">{{ ending }}</p>
         <p v-if="extras">{{ extras }}。</p>
         <p v-if="names">{{ names }}</p>
+        <p v-if="minor">{{ minor }}</p>
         <p v-if="suggestSecondModel" class="study-note">這次重聽用的是同一個辨識模型。在<a href="/admin#services">管理後台</a>替轉錄服務加上不同模型的備援，兩個模型互相核對，能找出更多聽錯的字。</p>
         <button v-if="proofreading.open" class="small-primary" type="button" data-testid="report-review" @click="emit('review')">開始確認</button>
       </div>

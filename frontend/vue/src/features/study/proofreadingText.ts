@@ -8,6 +8,7 @@ import { spokenLength } from "./transcript";
 
 /** 確認卡片上方的問句。 */
 export function questionFor(item: ProofreadingItemInfo): string {
+  if (item.spellings.length > 0) return "這個名字哪一種寫法才對？";
   if (item.kind === "name") return `「${item.quote}」這個名字寫對了嗎？`;
   return item.suggestion ? "這裡要改成建議的寫法嗎？" : `「${item.quote}」聽起來對嗎？`;
 }
@@ -17,11 +18,12 @@ export function decisionNotice(
   action: ProofreadingAction,
   result: { changed: number; remembered: number },
 ): string {
-  if (action === "keep") return "已確認，維持原文";
+  if (action === "keep" && result.changed === 0) return "已確認，維持原文";
   const scope = result.changed > 1 ? `，共改了 ${result.changed} 句` : "";
   const lasting = result.remembered > 0 ? "，之後的影片也會用這個寫法" : "";
   if (action === "revert") return `已改回原文${scope}`;
-  return `${action === "accept" ? "已採用建議" : "已改寫"}${scope}${lasting}`;
+  const done = action === "accept" ? "已採用建議" : action === "keep" ? "已統一寫法" : "已改寫";
+  return `${done}${scope}${lasting}`;
 }
 
 /** 改好的句子，報告裡一句一列；使用者改回原文的不算。 */
@@ -41,8 +43,13 @@ export function reportEnding(report: ProofreadingReportInfo): string {
   if (rounds === 0) return "";
   if (report.stopped === "limit") return `做滿 ${rounds} 輪，最後一輪仍有修正，可以再校正一次。`;
   return rounds < report.limit
-    ? `第 ${rounds} 輪找不到可再改的地方，提早停止（上限 ${report.limit} 輪）。`
-    : `第 ${rounds} 輪找不到可再改的地方。`;
+    ? `第 ${rounds} 輪之後沒有新的線索，提早停止（上限 ${report.limit} 輪）。`
+    : `第 ${rounds} 輪之後沒有新的線索。`;
+}
+
+/** 沒有拿去問人的疑問也要交代，不然會以為漏掉了。 */
+export function reportMinor(report: ProofreadingReportInfo): string {
+  return report.minor > 0 ? `另有 ${report.minor} 處小疑問沒有其他證據，先保留目前的寫法。` : "";
 }
 
 /** 重聽錄音的範圍；沒有重聽時為空。 */
