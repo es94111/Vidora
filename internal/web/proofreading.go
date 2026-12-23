@@ -188,6 +188,10 @@ func (s *Server) apiDecideProofreading(w http.ResponseWriter, r *http.Request, v
 		s.storeFailure(w, err)
 		return
 	}
+	if base != nil && *base != state.revision { // the question may be another one by now
+		writeJSON(w, http.StatusConflict, map[string]any{"error": messageProofreadingStale, "current_revision": state.revision})
+		return
+	}
 	var item *proofread.Item
 	if state.report != nil {
 		item = state.report.Find(itemID)
@@ -206,10 +210,7 @@ func (s *Server) apiDecideProofreading(w http.ResponseWriter, r *http.Request, v
 		s.writeError(w, http.StatusBadRequest, messageProofreadingAction)
 		return
 	}
-	if base == nil {
-		base = &state.revision
-	}
-	current, err := s.rewriteCues(ctx, videoID, owner, changed, *base)
+	current, err := s.rewriteCues(ctx, videoID, owner, changed, state.revision)
 	if err != nil {
 		s.storeFailure(w, err)
 		return

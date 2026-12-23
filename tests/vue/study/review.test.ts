@@ -19,6 +19,7 @@ let wrapper: VueWrapper | null = null;
 let served: ProofreadingStateInfo;
 const decide = vi.fn<Decide>();
 const saveCorrectionLexicon = vi.fn();
+const putSubtitles = vi.fn();
 let lexicon: { source: string; target: string }[] = [];
 
 /** 伺服器的回應：決定過的項目離開清單，文字有改就換成新的字幕與版本。 */
@@ -40,6 +41,7 @@ beforeEach(() => {
   window.localStorage.clear();
   decide.mockReset();
   saveCorrectionLexicon.mockReset();
+  putSubtitles.mockReset();
   lexicon = [];
   served = stateOf([item(), nameItem]);
   const client: WorkspaceTransferClient = {
@@ -49,6 +51,7 @@ beforeEach(() => {
     decideProofreading: decide,
     getCorrectionLexicon: async () => ({ entries: lexicon, revision: 3, limit: 200, maxFieldLength: 120 }),
     saveCorrectionLexicon,
+    putSubtitles,
   };
   useCaptionsStore().setClient(client);
   useCaptionsStore().attach(lesson());
@@ -202,15 +205,36 @@ describe("proofreading store", () => {
   it("forgets a remembered spelling when the rename is undone", async () => {
     const store = useProofreadingStore();
     await store.load();
-    lexicon = [{ source: "李炭", target: "李坦" }, { source: "甲", target: "乙" }];
-    decide.mockResolvedValueOnce(answer([item()], { s1: "請李坦老師說明", s2: "李坦老師會示範" }, 1));
+    // 記住時蓋掉了同一個詞原本的規則，復原要放回去。
+    lexicon = [{ source: "李炭", target: "李歎" }, { source: "甲", target: "乙" }];
+    decide.mockImplementationOnce(async () => {
+      lexicon = [{ source: "李炭", target: "李坦" }, { source: "甲", target: "乙" }];
+      return answer([item()], { s1: "請李坦老師說明", s2: "李坦老師會示範" }, 1);
+    });
     await store.decide(nameItem, { action: "edit", text: "李坦", remember: true });
+    lexicon = [...lexicon, { source: "丙", target: "丁" }];
     decide.mockResolvedValueOnce(answer([item(), nameItem], { s1: "請李炭老師說明", s2: "李炭老師會示範" }));
     decide.mockResolvedValueOnce(answer([item(), nameItem]));
     await store.undo();
     expect(decide.mock.calls.slice(1).map((call) => call[2].action)).toEqual(["edit", "reopen"]);
     expect(decide.mock.calls[1][2].text).toBe("李炭");
-    expect(saveCorrectionLexicon).toHaveBeenCalledWith({ entries: [{ source: "甲", target: "乙" }], revision: 3 });
+    expect(saveCorrectionLexicon).toHaveBeenCalledWith({ revision: 3, entries: [
+      { source: "甲", target: "乙" }, { source: "丙", target: "丁" }, { source: "李炭", target: "李歎" },
+    ] });
+  });
+
+  it("forgets a remembered suggestion when it is undone", async () => {
+    const store = useProofreadingStore();
+    await store.load();
+    decide.mockImplementationOnce(async () => {
+      lexicon = [{ source: "正則化", target: "正規化" }];
+      return answer([nameItem], { s0: "今天談正規化" }, 1);
+    });
+    await store.decide(item(), { action: "accept", remember: true });
+    putSubtitles.mockResolvedValueOnce(answer([item(), nameItem], { s0: "今天談正則化" }).subtitles);
+    decide.mockResolvedValueOnce(answer([item(), nameItem]));
+    await store.undo();
+    expect(saveCorrectionLexicon).toHaveBeenCalledWith({ entries: [], revision: 3 });
   });
 
   it("forgets every spelling that was remembered with a name", async () => {
@@ -218,13 +242,48 @@ describe("proofreading store", () => {
     useCaptionsStore().attach(lesson(spelledTexts));
     served = stateOf([spelledItem]);
     await store.load();
-    lexicon = [{ source: "Realm", target: "REM" }, { source: "RE-M", target: "REM" }, { source: "Realm", target: "領域" }];
-    decide.mockResolvedValueOnce({ ...answer([]), remembered: 2 });
+    lexicon = [{ source: "realm", target: "領域" }];
+    decide.mockImplementationOnce(async () => {
+      lexicon = [...lexicon, { source: "Realm", target: "REM" }, { source: "RE-M", target: "REM" }];
+      return { ...answer([]), remembered: 2 };
+    });
     await store.decide(spelledItem, { action: "keep", remember: true });
     decide.mockResolvedValueOnce(answer([spelledItem]));
     await store.undo();
     expect(decide.mock.calls.map((call) => call[2].action)).toEqual(["keep", "reopen"]);
-    expect(saveCorrectionLexicon).toHaveBeenCalledWith({ entries: [{ source: "Realm", target: "領域" }], revision: 3 });
+    expect(saveCorrectionLexicon).toHaveBeenCalledWith({ entries: [{ source: "realm", target: "領域" }], revision: 3 });
+  });
+
+  it("brings back every line when a name is undone, also those that were right before", async () => {
+    const before = ["REM reads", "Realm answers", "RE-M wins", "Realm again"];
+    const chosen = ["Realm reads", "Realm answers", "Realm wins", "Realm again"];
+    const page = lesson(before);
+    const question = item({ id: "n2", kind: "name", segmentIds: ["s0", "s1", "s2", "s3"], quote: "REM", spellings: ["Realm", "RE-M"], suggestion: "", parts: [] });
+    const replied = (texts: readonly string[], revision: number, open: boolean): ProofreadingDecisionInfo => ({
+      state: stateOf(open ? [question] : [], revision), changed: 1, remembered: 0,
+      subtitles: { applied: true, translationCues: null, summary: "", revision, segments: segmentsWith(page, Object.fromEntries(texts.map((text, at) => [`s${at}`, text]))) },
+    });
+    const store = useProofreadingStore();
+    const captions = useCaptionsStore();
+    captions.attach(page);
+    served = stateOf([question]);
+    await store.load();
+    decide.mockResolvedValueOnce(replied(chosen, 8, false));
+    await store.decide(question, { action: "edit", text: "Realm" });
+    // 之後有人手動改了一句，復原不能把它蓋掉。
+    captions.applyBatchResult(replied([chosen[0], chosen[1], "Realm wins again", chosen[3]], 9, false).subtitles!);
+
+    // 伺服器把 Realm 全部換回 REM，本來就是 Realm 的句子也被換掉。
+    decide.mockResolvedValueOnce(replied(["REM reads", "REM answers", "REM wins again", "REM again"], 10, false));
+    decide.mockResolvedValueOnce(replied(["REM reads", "Realm answers", "Realm wins again", "Realm again"], 11, true));
+    putSubtitles.mockResolvedValueOnce(replied(["REM reads", "Realm answers", "Realm wins again", "Realm again"], 11, true).subtitles);
+    await store.undo();
+    expect(putSubtitles).toHaveBeenCalledWith("video", { baseRevision: 10, operations: [
+      { type: "set_text", id: "s1", sourceText: "Realm answers" },
+      { type: "set_text", id: "s2", sourceText: "Realm wins again" },
+      { type: "set_text", id: "s3", sourceText: "Realm again" },
+    ] });
+    expect(decide.mock.calls.map((call) => call[2].action)).toEqual(["edit", "edit", "reopen"]);
   });
 
   it("drops an answer that arrives after another video was opened", async () => {

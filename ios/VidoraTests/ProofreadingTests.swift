@@ -85,10 +85,11 @@ struct ProofreadingTests {
         #expect(item.choices == ["REM", "Realm", "RE-M"])
         #expect(item.question == "這個名字哪一種寫法才對？")
         #expect(try decode(ProofreadingState.self, state).waiting.first?.choices == [])
-        let line = "We remove RE-M, then REM and realm answer"
+        let line = "We remove RE-M, then REM and Realm's team open a new realm"
         let marked = ReviewText.marked(line, words: item.choices)
-        #expect(marked.runs.filter { $0.underlineStyle != nil }.map { String(marked[$0.range].characters) } == ["RE-M", "REM", "realm"])
+        #expect(marked.runs.filter { $0.underlineStyle != nil }.map { String(marked[$0.range].characters) } == ["RE-M", "REM", "Realm"])
         #expect(ReviewText.places(of: ["REM"], in: "We remove it").isEmpty)
+        #expect(ReviewText.places(of: ["Realm"], in: "Realmé remains").isEmpty)
         #expect(ReviewText.places(of: ["李炭"], in: "請李炭老師").count == 1)
     }
 

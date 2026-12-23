@@ -303,15 +303,18 @@ enum ReviewText {
     /// Where the words stand, the longest first. In Latin letters each has to be a
     /// word of its own: REM is no part of remove.
     static func places(of words: [String], in text: String, whole: Bool = true) -> [Range<String.Index>] {
-        func latin(_ character: Character?) -> Bool { character?.isASCII == true && (character!.isLetter || character!.isNumber) }
+        // Chinese has no spaces, so there any place will do.
+        func spelledOut(_ character: Character?) -> Bool {
+            character.map { String($0).range(of: "[\\p{Latin}\\p{Greek}\\p{Cyrillic}\\p{Nd}]", options: .regularExpression) != nil } ?? false
+        }
         var found: [Range<String.Index>] = []
         for word in words.filter({ !$0.isEmpty }).sorted(by: { $0.count > $1.count }) {
             var from = text.startIndex
-            while from < text.endIndex, let range = text.range(of: word, options: whole ? .caseInsensitive : [], range: from..<text.endIndex) {
+            while from < text.endIndex, let range = text.range(of: word, range: from..<text.endIndex) {
                 from = range.upperBound
                 let before = range.lowerBound > text.startIndex ? text[text.index(before: range.lowerBound)] : nil
                 let after = range.upperBound < text.endIndex ? text[range.upperBound] : nil
-                let part = latin(before) && latin(word.first) || latin(after) && latin(word.last)
+                let part = spelledOut(before) && spelledOut(word.first) || spelledOut(after) && spelledOut(word.last)
                 if !(whole && part) && !found.contains(where: { $0.overlaps(range) }) { found.append(range) }
             }
         }

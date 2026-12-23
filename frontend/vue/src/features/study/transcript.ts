@@ -156,7 +156,9 @@ export function markMatches(text: string, needle: string, mark: "doubt" | "hit",
   return pieces.length > 0 ? pieces : [plain(text)];
 }
 
-const latin = (character: string | undefined): boolean => character !== undefined && /[A-Za-z0-9]/.test(character);
+/** 這種文字的詞與詞之間有空格；中文沒有，任何位置都可能是一個詞的開頭。 */
+const spelledOut = (character: string | undefined): boolean => character !== undefined
+  && /[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{Nd}]/u.test(character);
 
 interface Place { start: number; end: number }
 
@@ -165,9 +167,9 @@ function wordPlaces(text: string, words: readonly string[]): Place[] {
   const wanted = words.filter(Boolean).sort((left, right) => right.length - left.length)
     .map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
   if (wanted.length === 0) return [];
-  return [...text.matchAll(new RegExp(wanted.join("|"), "gi"))]
+  return [...text.matchAll(new RegExp(wanted.join("|"), "g"))]
     .map((match) => ({ start: match.index, end: match.index + match[0].length }))
-    .filter(({ start, end }) => !(latin(text[start - 1]) && latin(text[start])) && !(latin(text[end - 1]) && latin(text[end])));
+    .filter(({ start, end }) => !(spelledOut(text[start - 1]) && spelledOut(text[start])) && !(spelledOut(text[end - 1]) && spelledOut(text[end])));
 }
 
 function markDoubts(text: string, places: readonly Place[]): TextPiece[] {

@@ -270,6 +270,29 @@ func TestProofreadingDecisions(t *testing.T) {
 	}
 }
 
+// Phone and laptop show the same question. The laptop answers Realm, then the phone
+// taps REM, which "keep" says because REM is the first choice on its screen.
+func TestAnswerToAnOutdatedQuestionIsRefused(t *testing.T) {
+	texts := []string{"The REM model answers.", "Realm takes a passage.", "REM again."}
+	f := proofreadingFixtureOf(t, texts...)
+	cues := []proofread.Cue{}
+	for i, id := range f.ids {
+		cues = append(cues, proofread.Cue{ID: id, Text: texts[i]})
+	}
+	report := proofread.NewReport(cues, proofread.Options{Rounds: 7}, true, nil, &proofread.Result{
+		Names: []proofread.Name{{Text: "REM", Spellings: []string{"Realm"}, Cues: f.ids}}})
+	if err := f.server.store.SaveProofreading(t.Context(), f.videoID, 1, report); err != nil {
+		t.Fatal(err)
+	}
+	seen, _ := f.call(http.MethodGet, "", nil, http.StatusOK)
+	path := "/" + seen.item(proofread.KindName).ID
+	f.call(http.MethodPost, path, map[string]any{"action": "edit", "text": "Realm", "base_revision": seen.Revision}, http.StatusOK)
+	f.call(http.MethodPost, path, map[string]any{"action": "keep", "base_revision": seen.Revision}, http.StatusConflict)
+	if names := f.report().Names; !reflect.DeepEqual(names, []string{"Realm"}) || f.sources()[0] != "The Realm model answers." {
+		t.Errorf("names %v, transcript %v", names, f.sources())
+	}
+}
+
 func TestProofreadingDecisionsWaitForRunningWork(t *testing.T) {
 	f := newProofreadingFixture(t)
 	view, _ := f.call(http.MethodGet, "", nil, http.StatusOK)

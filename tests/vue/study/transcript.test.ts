@@ -22,7 +22,7 @@ import {
   reportTidying,
   roundRows,
 } from "@/features/study/proofreadingText";
-import { item, lesson, nameItem, report } from "./fixtures";
+import { item, lesson, nameItem, report, spelledItem } from "./fixtures";
 
 function sourceOf(texts: readonly string[], cues: ReadonlyArray<{ text: string; ids: string[] }> = []): TranscriptSource {
   return {
@@ -85,6 +85,13 @@ describe("transcript rows", () => {
     expect(marked("The information came.", "form")).toEqual(["1:form"]);
     expect(marked("這是歸律", "歸律")).toEqual(["1:歸律"]);
     expect(marked("缺了一個字", "")).toEqual([]);
+  });
+
+  it("marks a name as it is written, not the ordinary word", () => {
+    const marked = (text: string) => proofreadPieces(text, spelledItem).filter((piece) => piece.mark).map((piece) => piece.text);
+    expect(marked("Realm's authors open a new realm, pre-REM or RE-M")).toEqual(["Realm", "REM", "RE-M"]);
+    expect(marked("Realmé remains")).toEqual([]);
+    expect(marked("請REM說明")).toEqual(["REM"]);
   });
 });
 
