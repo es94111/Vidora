@@ -181,12 +181,13 @@ func digestOf(parts ...string) string {
 	return hex.EncodeToString(sum[:8])
 }
 
-// Digest fingerprints the transcript a state belongs to.
+// Digest fingerprints the transcript a state belongs to, and what a person decided
+// about it.
 func Digest(cues []Cue, options Options) string {
 	hash := sha256.New()
 	fmt.Fprintf(hash, "v2\x1f%d\x1f", options.Rounds)
 	for _, cue := range cues {
-		fmt.Fprintf(hash, "%d\x1f%d\x1f%s\x1e", cue.ID, cue.StartMS, cue.Text)
+		fmt.Fprintf(hash, "%d\x1f%d\x1f%s\x1f%t\x1e", cue.ID, cue.StartMS, cue.Text, options.Decided[cue.ID])
 	}
 	return hex.EncodeToString(hash.Sum(nil))[:32]
 }

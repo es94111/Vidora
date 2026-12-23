@@ -3,7 +3,6 @@ package proofread
 import (
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -195,26 +194,25 @@ func (r *Report) Status(item Item, texts map[int64]string) string {
 // Rivals lists the other spellings of a name that the transcript still has, to
 // the letter: REM and RE-M are two.
 func (item Item) Rivals(texts map[int64]string) []string {
-	written := map[string]bool{}
-	if len(item.Spellings) > 0 {
+	return slices.DeleteFunc(slices.Clone(item.Spellings), func(name string) bool {
 		for _, text := range texts {
-			for _, word := range tokenize(text) {
-				written[possessive.ReplaceAllString(word.text, "")] = true
+			if standing(text, name) > 0 {
+				return false
 			}
 		}
-	}
-	return slices.DeleteFunc(slices.Clone(item.Spellings), func(name string) bool { return !written[name] })
+		return true
+	})
 }
+
+// forms are all the ways a name is written.
+func (item Item) forms() []string { return append([]string{item.Quote}, item.Spellings...) }
 
 // Places lists the cues an item is about, in transcript order of their ids.
 func (item Item) Places(texts map[int64]string) []int64 {
 	places := []int64{}
 	for id, text := range texts {
-		spelled := func(name string) bool {
-			return slices.ContainsFunc(tokenize(text), func(item token) bool { return isWord(item, name) })
-		}
-		if id == item.Cue && item.Kind != KindName ||
-			item.Kind == KindName && (standing(text, item.Quote) > 0 || slices.ContainsFunc(item.Spellings, spelled)) {
+		here := func(name string) bool { return standing(text, name) > 0 }
+		if id == item.Cue && item.Kind != KindName || item.Kind == KindName && slices.ContainsFunc(item.forms(), here) {
 			places = append(places, id)
 		}
 	}
@@ -311,24 +309,23 @@ func (r *Report) Rewrite(item Item, d Decision, texts map[int64]string) (map[int
 		return changed, nil, nil
 	case d.Action == ActionEdit && next == "":
 		return nil, nil, ErrNoText
-	case d.Action == ActionEdit && len(item.Spellings) > 0:
+	case d.Action == ActionEdit && item.Kind == KindName:
 		pairs := []Pair{}
-		for _, name := range append([]string{item.Quote}, item.Spellings...) {
+		for _, name := range item.forms() {
 			if name != next {
 				pairs = append(pairs, Pair{name, next})
 			}
 		}
 		for _, id := range item.Places(texts) {
-			if text := respellWords(texts[id], pairs); text != texts[id] {
+			text := texts[id]
+			for _, pair := range pairs {
+				text = respell(text, pair.From, pair.To)
+			}
+			if text != texts[id] {
 				changed[id] = text
 			}
 		}
 		return changed, pairs, nil
-	case d.Action == ActionEdit && item.Kind == KindName:
-		for _, id := range item.Places(texts) {
-			changed[id] = respell(texts[id], item.Quote, next)
-		}
-		return changed, []Pair{{item.Quote, next}}, nil
 	case d.Action == ActionEdit:
 	case d.Action == ActionAccept && item.Kind == KindDoubt:
 		next = item.Suggested(text)
@@ -381,11 +378,13 @@ func respell(text, from, to string) string {
 	for i := 0; i < len(text); {
 		_, size := utf8.DecodeRuneInString(text[i:])
 		next := text[i : i+size]
-		switch {
-		case to != "" && strings.HasPrefix(text[i:], to):
-			next, size = to, len(to)
-		case from != "" && strings.HasPrefix(text[i:], from) && standsAlone(text, i, i+len(from)):
+		at := func(words string) bool {
+			return words != "" && strings.HasPrefix(text[i:], words) && standsAlone(text, i, i+len(words))
+		}
+		if right := at(to); at(from) && !(right && len(to) > len(from)) {
 			next, size = to, len(from)
+		} else if right {
+			next, size = to, len(to)
 		}
 		out.WriteString(next)
 		i += size
@@ -424,26 +423,6 @@ func spelledOut(r rune) bool {
 	return unicode.In(r, unicode.Latin, unicode.Greek, unicode.Cyrillic) || unicode.IsDigit(r)
 }
 
-// respellWords replaces whole words only: MTDN also begins MTDNN.
-func respellWords(text string, pairs []Pair) string {
-	tokens := tokenize(text)
-	for i, item := range tokens {
-		for _, pair := range pairs {
-			if isWord(item, pair.From) {
-				tokens[i].text = pair.To + possessive.FindString(item.text)
-			}
-		}
-	}
-	return written(tokens)
-}
-
-var possessive = regexp.MustCompile(`['’]s$`)
-
-// isWord recognises a name however it is capitalised or hyphenated, and in Raman's.
-func isWord(item token, name string) bool {
-	return item.kind == word && slices.Equal(keysOf(possessive.ReplaceAllString(item.text, "")), keysOf(name))
-}
-
 // Record keeps the part of a decision that the transcript itself does not show:
 // that a person vouches for the words as they stand.
 func (r *Report) Record(id string, d Decision) {
@@ -455,8 +434,7 @@ func (r *Report) Record(id string, d Decision) {
 		r.Names = slices.DeleteFunc(r.Names, func(name string) bool { return name == item.Quote })
 		if next := strings.Join(strings.Fields(d.Text), " "); d.Action == ActionEdit && next != "" {
 			if len(item.Spellings) > 0 { // for the question to come back with, should the answer be taken back
-				names := append([]string{item.Quote}, item.Spellings...)
-				item.Spellings = slices.DeleteFunc(names, func(name string) bool { return name == next })
+				item.Spellings = slices.DeleteFunc(item.forms(), func(name string) bool { return name == next })
 			}
 			item.Quote = next
 		}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -220,24 +221,29 @@ func (r *run) names() []Name {
 	}
 	list, spelled := []Name{}, []string{}
 	for _, group := range r.state.Spellings {
+		// Each form counts as it is written, REM beside RE-M: the answer replaces
+		// them to the letter. A realm in small letters is not the model called Realm.
+		small := !slices.ContainsFunc(group, func(name string) bool { return strings.ToLower(name) != name })
 		count, places := map[string]int{}, []int64{}
 		for i, cue := range r.cues {
 			here := false
-			for _, name := range group {
-				if within(name, r.text(i)) {
+			for _, item := range tokenize(r.text(i)) {
+				form := bare(item.text)
+				if containsFold(group, form) && (small || strings.ToLower(form) != form) {
 					here = true
-					count[name]++
+					count[form]++
 				}
 			}
 			if here && !r.options.Decided[cue.ID] {
 				places = append(places, cue.ID)
 			}
 		}
-		names := slices.DeleteFunc(slices.Clone(group), func(name string) bool { return count[name] == 0 })
+		names := slices.SortedFunc(maps.Keys(count), func(a, b string) int {
+			return cmp.Or(cmp.Compare(count[b], count[a]), strings.Compare(a, b))
+		})
 		if len(names) < 2 || len(places) == 0 {
 			continue
 		}
-		slices.SortStableFunc(names, func(a, b string) int { return cmp.Compare(count[b], count[a]) })
 		list = append(list, Name{Text: names[0], Spellings: names[1:], Cues: places})
 		spelled = append(spelled, names...)
 	}

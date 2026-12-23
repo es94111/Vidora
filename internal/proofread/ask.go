@@ -65,7 +65,7 @@ func correctionIn(doubt Doubt) string {
 	if doubt.Apart || doubt.Suggestion == "" || len(c.hunks) != 1 || c.hunks[0].to == "" || !repeatable(c.hunks[0].from) {
 		return ""
 	}
-	return fold(c.hunks[0].from) + "|" + fold(c.hunks[0].to)
+	return c.hunks[0].from + "|" + c.hunks[0].to // to the letter: that is how it is replaced
 }
 
 // heardInstead reports that the second hearing has other words where the doubt
@@ -110,11 +110,16 @@ func (r *run) isName(words string) bool {
 		slices.ContainsFunc(r.state.People, listed) || innerCapital.MatchString(words)
 }
 
-// twoSpellings reports a change from one spelling of a name to another, although
+// twoSpellings returns the names in a change from one spelling to another, although
 // nothing but the recogniser vouches for either: it wrote both, or it wrote a third
 // one and this is put together from them. A word usually written in small letters
 // is no name, and three letters are too few to compare.
-func (r *run) twoSpellings(from, to string) bool {
+func (r *run) twoSpellings(h hunk) (from, to string, respelled bool) {
+	from, to = apart(bare(h.from), bare(h.to))
+	return from, to, r.respells(from, to)
+}
+
+func (r *run) respells(from, to string) bool {
 	one := func(words string) bool {
 		tokens := tokenize(words)
 		return len(tokens) == 1 && tokens[0].kind == word && !strings.ContainsFunc(words, isHan)
@@ -157,6 +162,15 @@ func (r *run) capitalised(name string) bool {
 func (r *run) vouched(name string) bool {
 	listed := func(t ai.GlossaryTerm) bool { return within(name, t.Source) || within(name, t.Target) }
 	return within(name, r.options.Theme) || slices.ContainsFunc(r.options.Dictionary, listed) || slices.ContainsFunc(r.options.Terms, listed)
+}
+
+// fromTitle reports a change that brings in a word only the title vouches for: it
+// sounds clearly different, and the recogniser never wrote it. The title is on the
+// page of every request, so its words come to mind whether they were said or not.
+func (r *run) fromTitle(h hunk) bool {
+	return soundAlike(h.from, h.to) < near && slices.ContainsFunc(tokenize(h.to), func(item token) bool {
+		return item.kind == word && repeatable(item.text) && within(item.text, r.options.Theme) && r.stands(item.text) == 0
+	})
 }
 
 // addSpellings remembers that the words name the same thing.
@@ -221,15 +235,33 @@ func tells(h hunk, heard string) int {
 	return 0
 }
 
-// stands counts the cues in which the recogniser wrote the words.
+// stands counts the cues in which the recogniser wrote the words, or a name with 's.
 func (r *run) stands(words string) int {
 	count := 0
 	for _, cue := range r.cues {
-		if within(words, cue.Text) {
+		if within(words, cue.Text) || within(words+"'s", cue.Text) {
 			count++
 		}
 	}
 	return count
+}
+
+var possessive = regexp.MustCompile(`['’]s$`)
+
+// bare is the name in Raman's.
+func bare(name string) string { return possessive.ReplaceAllString(name, "") }
+
+// apart drops the words two names share a hyphen with: pre-Realm and pre-REM.
+func apart(from, to string) (string, string) {
+	a, b := strings.Split(from, "-"), strings.Split(to, "-")
+	shared := func(x, y string) bool { return len(x) > 2 && x == y && len(a) > 1 && len(b) > 1 }
+	for shared(a[0], b[0]) {
+		a, b = a[1:], b[1:]
+	}
+	for shared(a[len(a)-1], b[len(b)-1]) {
+		a, b = a[:len(a)-1], b[:len(b)-1]
+	}
+	return strings.Join(a, "-"), strings.Join(b, "-")
 }
 
 // within reports whole words, so that an app is not found in an apple.

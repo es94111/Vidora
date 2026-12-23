@@ -59,7 +59,7 @@ func nextToken(runes []rune, i int) (int, token) {
 		for end < len(runes) && (runes[end] == '+' || runes[end] == '#') {
 			end++ // C++, C#
 		}
-		key := strings.NewReplacer("’", "'", "-", "").Replace(fold(string(runes[i:end])))
+		key := plainMarks.Replace(fold(string(runes[i:end])))
 		if name, ok := greek[key]; ok {
 			key = name
 		}
@@ -67,6 +67,8 @@ func nextToken(runes []rune, i int) (int, token) {
 	}
 	return i + 1, token{kind: gap}
 }
+
+var plainMarks = strings.NewReplacer("’", "'", "-", "")
 
 // greek spells the letters a lecture names, so α and alpha are the same word.
 var greek = map[string]string{
@@ -188,7 +190,29 @@ func compare(before, after string) comparison {
 		}
 		i, j = pair[0]+1, pair[1]+1
 	}
+	whole := c.hunks
+	c.hunks = nil
+	for _, h := range whole {
+		c.hunks = append(c.hunks, c.split(h)...)
+	}
 	return c
+}
+
+// split divides a change of several words that were each misheard for their
+// counterpart, so that a name does not change unnoticed with the word beside it.
+func (c comparison) split(h hunk) []hunk {
+	left, right, parts := content(c.a[h.a0:h.a1]), content(c.b[h.b0:h.b1]), []hunk{}
+	if len(left) != len(right) {
+		return []hunk{h}
+	}
+	for i := range left {
+		a, b := h.a0+left[i], h.b0+right[i]
+		if c.a[a].kind != word || c.b[b].kind != word || soundAlike(c.a[a].text, c.b[b].text) < alike {
+			return []hunk{h}
+		}
+		parts = append(parts, hunk{c.a[a].text, c.b[b].text, a, a + 1, b, b + 1})
+	}
+	return parts
 }
 
 func content(tokens []token) []int {
@@ -388,14 +412,35 @@ func (c comparison) apply(keep func(index int) bool) string {
 // graft writes the wording changes take admits into the older version and leaves
 // everything else there as it was, punctuation included.
 func (c comparison) graft(take func(h hunk) bool) string {
-	text, at := "", 0
+	text, at, taken := "", 0, false
 	for _, h := range c.hunks {
-		if take(h) {
-			text += written(c.a[at:h.a0]) + h.to
-			at = h.a1
+		if !take(h) {
+			continue
 		}
+		if last := len(c.a) - 1; h.from == "" && h.a0 > last && last >= 0 && c.a[last].kind == gap && h.b1 < len(c.b) {
+			h.a0, h.a1 = last, last // before the full stop, not after it
+		}
+		text = attach(attach(text, written(c.a[at:h.a0])), h.to)
+		at, taken = h.a1, true
 	}
-	return text + written(c.a[at:])
+	if !taken {
+		return written(c.a)
+	}
+	return attach(text, written(c.a[at:]))
+}
+
+// attach puts two pieces of a sentence together. Words that come back do so without
+// the space that used to separate them, words that go leave one too many.
+func attach(left, right string) string {
+	last, _ := utf8.DecodeLastRuneInString(left)
+	first, _ := utf8.DecodeRuneInString(right)
+	switch {
+	case left == "" || unicode.IsSpace(last):
+		return left + strings.TrimLeftFunc(right, unicode.IsSpace)
+	case isWordRune(last) && isWordRune(first):
+		return left + " " + right
+	}
+	return left + right
 }
 
 // values lists the quantities a piece of text states, sorted for comparison.

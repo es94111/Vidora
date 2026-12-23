@@ -200,6 +200,9 @@ func TestCorrectionsKeepToWholeWords(t *testing.T) {
 	}
 	for _, c := range [][4]string{
 		{"MTDN and MTDNN", "MTDN", "MTDNN", "MTDNN and MTDNN"},
+		{"MTDN and MTDNN", "MTDNN", "MTDN", "MTDN and MTDN"},
+		{"陳國漢說，國漢會來。", "陳國漢", "國漢", "國漢說，國漢會來。"},
+		{"雅婷婷說", "雅婷婷", "雅婷", "雅婷說"},
 		{"先看規則，再看規則化", "規則", "規則化", "先看規則化，再看規則化"},
 		{"過度擬合", "度擬", "過度", "過度擬合"},
 		{"um the form um", "um", "", " the form "},

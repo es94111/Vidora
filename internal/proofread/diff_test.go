@@ -94,6 +94,24 @@ func TestWordsOnlyOneVersionHasKeepTheirMarks(t *testing.T) {
 	}
 }
 
+func TestGraftKeepsWordsApart(t *testing.T) {
+	for _, c := range [][3]string{
+		{"Use the now.", "Use the model now.", "Use the model now."},
+		{"Use the", "Use the model", "Use the model"},
+		{"Use the big model.", "Use the model.", "Use the model."},
+		{"Big models win.", "Models win.", "models win."},
+		{"She lives in Austin.", "She lives in Austin Texas.", "She lives in Austin Texas."},
+		{"我們部署服務。", "我們用Docker部署服務。", "我們用Docker部署服務。"},
+	} {
+		if got := compare(c[0], c[1]).graft(func(hunk) bool { return true }); got != c[2] {
+			t.Errorf("%q with the words of %q reads %q", c[0], c[1], got)
+		}
+	}
+	if got := compare(" The genie.", "The GenAI.").graft(func(hunk) bool { return false }); got != " The genie." {
+		t.Errorf("nothing was taken, yet it reads %q", got)
+	}
+}
+
 func TestSoundAlike(t *testing.T) {
 	near := [][2]string{
 		{"渡女和", "度擬合"}, {"射程時", "設成10"}, {"射程", "設成"}, {"拆", "參"}, {"篮", "欄"},

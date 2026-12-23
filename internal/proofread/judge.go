@@ -291,8 +291,8 @@ func (r *run) settleIdea(item idea) []Doubt {
 		if outcome == admit && verdict != pickRule && r.fragment(item.Cue, c, h) {
 			outcome = refuse
 		}
-		if verdict != pickRule && r.twoSpellings(h.from, h.to) {
-			r.addSpellings(h.from, h.to)
+		if one, other, respelled := r.twoSpellings(h); respelled && verdict != pickRule && r.stands(other) > 0 {
+			r.addSpellings(one, other)
 		}
 		returns := s.Refused[replaced(item.Cue, h.from, h.to)]
 		switch outcome {
@@ -388,14 +388,15 @@ func (r *run) recheck() []idea {
 
 // takeBack undoes the repairs that lost against the first wording, so no round
 // leaves the transcript worse than it found it. They are not tried again unless
-// another recogniser hears them.
+// another recogniser hears them. What was changed in one step may look like two by
+// now; a part of a step is only undone together with everything else in the cue.
 func (r *run) takeBack() {
 	s := r.state
 	for _, item := range s.Ideas {
-		at := -1
+		at, all := -1, !slices.ContainsFunc(item.Verdicts, func(verdict string) bool { return verdict != pickNew })
 		text := compare(item.Before, item.After).graft(func(h hunk) bool {
 			at++
-			if item.Verdicts[at] != pickNew {
+			if item.Verdicts[at] != pickNew || !all && r.steps(item.Cue, h.from, h.to) == nil {
 				return false
 			}
 			s.Current.Refused++
@@ -406,28 +407,52 @@ func (r *run) takeBack() {
 		if text != item.Before {
 			s.Texts[item.Cue] = text
 		}
+		if len(compare(text, r.original(r.at[item.Cue])).hunks) == 0 {
+			// Nothing is left of the repairs of this cue, however they were cut.
+			s.Changes = slices.DeleteFunc(s.Changes, func(c Change) bool {
+				if c.Cue != item.Cue {
+					return false
+				}
+				if c.Round == s.Round {
+					s.Current.Fixed--
+				}
+				s.Refused[replaced(c.Cue, c.From, c.To)] = true
+				return true
+			})
+		}
 	}
+}
+
+// steps finds the changes that led from the earlier words to these, the last one
+// first, or nil.
+func (r *run) steps(cue int64, words, earlier string) []int {
+	found := []int{}
+	for i := len(r.state.Changes) - 1; i >= 0; i-- {
+		if change := r.state.Changes[i]; change.Cue == cue && fold(change.To) == fold(words) {
+			found, words = append(found, i), change.From
+			if fold(words) == fold(earlier) {
+				return found
+			}
+		}
+	}
+	return nil
 }
 
 // forget drops the changes that led from the earlier words to the ones that no
 // longer stand. It reports whether there were any.
 func (r *run) forget(cue int64, words, earlier string) bool {
 	s := r.state
-	count := len(s.Changes)
-	for i := len(s.Changes) - 1; i >= 0 && fold(words) != fold(earlier); i-- {
-		change := s.Changes[i]
-		if change.Cue != cue || fold(change.To) != fold(words) {
-			continue
-		}
-		if change.Round == s.Round {
+	steps := r.steps(cue, words, earlier)
+	for _, i := range steps {
+		if s.Changes[i].Round == s.Round {
 			s.Current.Fixed--
 		}
 		if i < r.mark {
 			r.mark--
 		}
-		s.Changes, words = slices.Delete(s.Changes, i, i+1), change.From
+		s.Changes = slices.Delete(s.Changes, i, i+1)
 	}
-	return len(s.Changes) < count
+	return len(steps) > 0
 }
 
 // rewrite stores the admitted wording together with the proposal's punctuation
@@ -479,6 +504,7 @@ func (r *run) decide(item idea, c comparison, index int, verdict string) (outcom
 	twin := h.from != "" && h.to != "" && soundAlike(h.from, h.to) >= homophone
 	facts := changesFacts(h.from, h.to)
 	favour := c.favours(index, r.state.Heard[item.Cue])
+	_, name, respelled := r.twoSpellings(h)
 	rival := r.rivals(h.from, h.to)
 	if rival {
 		favour = tells(h, r.state.Heard[item.Cue])
@@ -498,9 +524,13 @@ func (r *run) decide(item idea, c comparison, index int, verdict string) (outcom
 		// The run has moved away from these words before. Context alone would go
 		// back and forth; it takes another recogniser to bring them back.
 		return refuse, false
-	case r.twoSpellings(h.from, h.to) && (twin || !r.tools.Independent || favour <= 0):
+	case respelled && (twin || !r.tools.Independent || favour <= 0):
 		// Which spelling of a name is right cannot be told from how often each one
-		// was written. A person is asked once, for all places.
+		// was written. A person is asked once, for all places. One that nobody wrote
+		// is not among the choices, so it is a question of its own.
+		if verdict == pickNew && r.stands(name) == 0 {
+			return doubtful, false
+		}
 		return refuse, false
 	case rival && favour <= 0:
 		// Both words fit this video, so the judge would take either of them. Only
@@ -560,7 +590,7 @@ func (r *run) decide(item idea, c comparison, index int, verdict string) (outcom
 		return unproven, false
 	}
 	switch {
-	case h.misheard() && favour == 0 && (verdict != pickUnsure || r.repairedElsewhere(h)):
+	case h.misheard() && favour == 0 && !r.fromTitle(h) && (verdict != pickUnsure || r.repairedElsewhere(h)):
 		return admit, false
 	case verdict == pickNew || verdict == pickAmiss:
 		return doubtful, false // it hardly sounds like this, but it reads wrong
@@ -692,6 +722,11 @@ func squash(text string) string { return joinKeys(tokenize(text)) }
 // and the next one confuses with each other: fifteen, fifty.
 var quantity = regexp.MustCompile(`(?i)\b(?:(?:thir|four|fif|six|seven|eigh|nine)teen|(?:twen|thir|for|fif|six|seven|eigh|nine)ty|hundred|thousand|million|billion)\b`)
 
+// counted matches the other ways a number is written: 17th, 10x, 1990s, nine,
+// seventh. Such a word may have been misheard for another word, but one of them does
+// not become another unheard.
+var counted = regexp.MustCompile(`(?i)\b(?:[a-z]*\d[\w.,]*|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|first|second|third|(?:four|fif|six|seven|eigh|nin|ten|eleven|twelf)th)\b`)
+
 var negation = regexp.MustCompile(`(?i)[不沒没無无非別别未勿莫]|\b(?:not|no|never|without|cannot|none|nor)\b|n['’]t\b`)
 
 // changesFacts reports a change to what is claimed rather than to how it is
@@ -701,7 +736,9 @@ func changesFacts(from, to string) bool {
 	if !slices.Equal(values(from), values(to)) || !slices.Equal(words(from), words(to)) {
 		return true
 	}
-	return len(negation.FindAllString(from, -1)) != len(negation.FindAllString(to, -1))
+	old, next := counted.FindAllString(strings.ToLower(from), -1), counted.FindAllString(strings.ToLower(to), -1)
+	return len(old) > 0 && len(next) > 0 && !slices.Equal(old, next) ||
+		len(negation.FindAllString(from, -1)) != len(negation.FindAllString(to, -1))
 }
 
 // ruled reports a change the owner's dictionary asks for.

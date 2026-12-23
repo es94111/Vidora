@@ -41,7 +41,7 @@ func (r *run) planClips() []Clip {
 	choices := []choice{}
 	for i, cue := range r.cues {
 		tries := s.Listened[cue.ID]
-		if s.Heard[cue.ID] != "" || tries >= clipTries || tries == 0 && s.Hearings > 0 || r.options.Decided[cue.ID] {
+		if s.Heard[cue.ID] != "" || tries >= clipTries || cue.EndMS-cue.StartMS > clipMaxMS || tries == 0 && s.Hearings > 0 || r.options.Decided[cue.ID] {
 			continue
 		}
 		if doubted[cue.ID] {
@@ -99,7 +99,7 @@ func (r *run) risk(i int) int {
 
 func (r *run) clipFor(i int) Clip {
 	cue := r.cues[i]
-	pad := int64(clipPadMS * (1 + 3*r.state.Listened[cue.ID]))
+	pad := min(int64(clipPadMS*(1+3*r.state.Listened[cue.ID])), (clipMaxMS-cue.EndMS+cue.StartMS)/2)
 	next := Clip{StartMS: cue.StartMS - pad, EndMS: cue.EndMS + pad}
 	if short := clipMinMS - (next.EndMS - next.StartMS); short > 0 {
 		next.StartMS -= short / 2
