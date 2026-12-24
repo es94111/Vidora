@@ -108,6 +108,45 @@ func TestEnglishWordsInsideChineseKeepTheirPlace(t *testing.T) {
 	}
 }
 
+// The text may spell a word another way than the service timed it. The same word
+// said again half a minute later is not the one.
+func TestAWordIsNotTakenForAMuchLaterOne(t *testing.T) {
+	text, words := "", []any{}
+	add := func(shown, timed string, at int) {
+		text += shown
+		words = append(words, map[string]any{"text": timed, "start_ms": at, "end_ms": at + 400})
+	}
+	for i := range 20 {
+		shown := "attention"
+		if i == 3 {
+			shown = "Attn"
+		}
+		add("第", "第", i*3000)
+		add(fmt.Sprint(i), fmt.Sprint(i), i*3000+500)
+		add("種", "種", i*3000+1000)
+		if i == 3 || i == 15 {
+			add(shown, "attention", i*3000+1500)
+		}
+		add("。", "。", i*3000+2000)
+	}
+	rows, err := SplitCue(map[string]any{"start_ms": 0, "end_ms": 60_000, "source_text": text, "word_timings": words}, DefaultMaxSeconds, DefaultMaxWidth)
+	if err != nil || len(rows) != 20 {
+		t.Fatalf("%d rows, %v", len(rows), err)
+	}
+	for i, row := range rows {
+		if row["start_ms"] != i*3000 {
+			t.Errorf("row %d %q starts at %v, want %d", i, row["source_text"], row["start_ms"], i*3000)
+		}
+	}
+	// A pause leaves room for words that carry no time of their own.
+	sparse, err := SplitCue(map[string]any{"start_ms": 0, "end_ms": 9000, "source_text": "先看這裡。" + strings.Repeat("中間這段沒有時間", 4) + "。最後再看一次。",
+		"word_timings": []any{map[string]any{"text": "這裡", "start_ms": 500, "end_ms": 1000}, map[string]any{"text": "最後", "start_ms": 8000, "end_ms": 8400}},
+	}, DefaultMaxSeconds, DefaultMaxWidth)
+	if err != nil || sparse[len(sparse)-1]["start_ms"] != 8000 {
+		t.Errorf("sparse times: %v %v", sparse, err)
+	}
+}
+
 func TestChineseClauseCut(t *testing.T) {
 	rows, err := SplitCue(map[string]any{"source_text": "這個任務需要長時間執行才能順利完成。", "start_ms": 0, "end_ms": 6000}, 7, 16)
 	if err != nil || len(rows) < 2 || rows[0]["source_text"] != "這個任務需要" {

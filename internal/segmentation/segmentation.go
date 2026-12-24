@@ -695,15 +695,25 @@ func coerceWords(raw any) []wordTiming {
 	return words
 }
 
-func partitionWords(words []wordTiming, layout *textLayout, spans [][2]int) [][]wordTiming {
+// The text between two timed words was said in the time between them, so it is no
+// longer than a very fast talker manages, give or take a few letters.
+const (
+	reachRunes     = 12
+	reachPerSecond = 30
+)
+
+// partitionWords gives every piece the words that were said in it. A word the text
+// spells another way is left out: the same word much later on is not the one, and
+// taking it would cost all words in between their time.
+func partitionWords(words []wordTiming, layout *textLayout, spans [][2]int, startMS int) [][]wordTiming {
 	groups := make([][]wordTiming, len(spans))
-	cursor := 0
+	cursor, said := 0, startMS
 	for _, word := range words {
 		position := findWord(layout.text, word.Text, cursor)
-		if position < 0 {
+		if position < 0 || position-cursor > reachRunes+max(0, word.StartMS-said)*reachPerSecond/1000 {
 			continue
 		}
-		cursor = position + len([]rune(word.Text))
+		cursor, said = position+len([]rune(word.Text)), word.EndMS
 		placed := false
 		for index, span := range spans {
 			if span[0] <= position && position < span[1] {
@@ -854,7 +864,7 @@ func segment(layout *textLayout, words []wordTiming, startMS, endMS int,
 		spans = append(spans, splitSpan(layout, span, limit)...)
 	}
 	spans = capSpans(spans, endMS-startMS)
-	groups := partitionWords(words, layout, spans)
+	groups := partitionWords(words, layout, spans, startMS)
 	timing := pieceTimes
 	if layout.chinese {
 		timing = chinesePieceTimes
