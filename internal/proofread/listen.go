@@ -4,6 +4,8 @@ import (
 	"cmp"
 	"slices"
 	"strings"
+
+	"github.com/es94111/vidora/internal/ai"
 )
 
 const (
@@ -19,7 +21,35 @@ const (
 	// openingShare is how much of the hearing budget the first round may spend
 	// on places nobody has questioned yet; the rest waits for real doubts.
 	openingShare = 0.6
+	// Nobody says more than widestSecond in a second, counted in half-width
+	// letters. A passage that lacks more than misplacedMS even so was said at some
+	// other time.
+	widestSecond = 40
+	misplacedMS  = 3000
 )
+
+// Misplaced finds the cues that cannot have been said at the time they carry.
+// Releases before v1.124.0 could lose the times of a long passage and leave all of
+// it at a single moment, where the recording has something else.
+func Misplaced(cues []Cue) map[int64]bool {
+	found := map[int64]bool{}
+	first, missing := 0, int64(0)
+	for i, cue := range cues {
+		end := cue.EndMS
+		if i+1 < len(cues) {
+			end = max(end, cues[i+1].StartMS)
+		}
+		missing += int64(ai.DisplayWidth(cue.Text))*1000/widestSecond - (end - cue.StartMS)
+		if missing <= 0 {
+			first, missing = i+1, 0
+		} else if missing > misplacedMS {
+			for ; first <= i; first++ {
+				found[cues[first].ID] = true
+			}
+		}
+	}
+	return found
+}
 
 // planClips chooses what to hear again. Doubts come first, then the words that
 // only listening can tell apart. With an independent
@@ -41,7 +71,7 @@ func (r *run) planClips() []Clip {
 	choices := []choice{}
 	for i, cue := range r.cues {
 		tries := s.Listened[cue.ID]
-		if s.Heard[cue.ID] != "" || tries >= clipTries || cue.EndMS-cue.StartMS > clipMaxMS || tries == 0 && s.Hearings > 0 || r.options.Decided[cue.ID] {
+		if s.Heard[cue.ID] != "" || tries >= clipTries || cue.EndMS-cue.StartMS > clipMaxMS || tries == 0 && s.Hearings > 0 || r.options.Decided[cue.ID] || r.misplaced[cue.ID] {
 			continue
 		}
 		if doubted[cue.ID] {
@@ -191,7 +221,7 @@ func (r *run) assign(clip Clip, heard string) {
 	units, owner := []token{}, []int{}
 	first, last := -1, -1
 	for i, cue := range r.cues {
-		if cue.StartMS >= clip.EndMS || cue.EndMS <= clip.StartMS {
+		if cue.StartMS >= clip.EndMS || cue.EndMS <= clip.StartMS || r.misplaced[cue.ID] {
 			continue
 		}
 		if first < 0 {
@@ -215,7 +245,7 @@ func (r *run) assign(clip Clip, heard string) {
 	for i := first; i <= last; i++ {
 		cue := r.cues[i]
 		// A cue the clip only grazes was not really heard.
-		if cue.StartMS < clip.StartMS-clipPadMS/2 || cue.EndMS > clip.EndMS+clipPadMS/2 || s.Heard[cue.ID] != "" {
+		if cue.StartMS < clip.StartMS-clipPadMS/2 || cue.EndMS > clip.EndMS+clipPadMS/2 || s.Heard[cue.ID] != "" || r.misplaced[cue.ID] {
 			continue
 		}
 		s.Listened[cue.ID]++

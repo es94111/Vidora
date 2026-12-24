@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -336,14 +337,28 @@ func clipWords(own any, whole any, relativeStart, relativeEnd, clipDuration, off
 		if text == "" || finish <= begin {
 			continue
 		}
-		normalized = append(normalized, map[string]any{
-			"text":     text,
-			"start_ms": int(math.Trunc((offset + begin) * 1000)),
-			"end_ms":   int(math.Trunc((offset + finish) * 1000)),
-		})
+		parts := timedWord.FindAllString(text, -1)
+		letters := float64(utf8.RuneCountInString(text))
+		length := finish - begin
+		for i, part := range parts {
+			end := begin + length*float64(utf8.RuneCountInString(part))/letters
+			if i == len(parts)-1 {
+				end = finish
+			}
+			normalized = append(normalized, map[string]any{
+				"text":     part,
+				"start_ms": int(math.Trunc((offset + begin) * 1000)),
+				"end_ms":   int(math.Trunc((offset + end) * 1000)),
+			})
+			begin = end
+		}
 	}
 	return normalized
 }
+
+// timedWord is a word with the full-width marks around it. Some services time
+// "alignment。AI" as one word, because no space separates it.
+var timedWord = regexp.MustCompile(`[，。！？、；：…]*[^，。！？、；：…]+[，。！？、；：…]*|[，。！？、；：…]+`)
 
 // ClipResult is one transcribed clip.
 type ClipResult struct {

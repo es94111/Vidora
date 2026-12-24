@@ -3952,7 +3952,7 @@ paths:
                 kind: { type: [string, "null"], description: 工作類型，忽略前後空白與大小寫。null 時沿用查詢參數。 }
                 review_rounds: { type: integer, enum: [0, 1, 2], default: 2 }
                 correction_passes: { $ref: "#/components/schemas/CorrectionPasses" }
-                passes: { type: integer, minimum: 0, maximum: 7, description: 僅 `ai_correct` 工作使用，意義同 `correction_passes`。未提供時使用伺服器預設。 }
+                passes: { type: integer, minimum: 0, maximum: 7, description: 僅 `ai_correct` 工作使用，意義同 `correction_passes`。未提供時使用伺服器預設。2 輪以上會重聽錄音；超過一成字幕的時間對不上錄音時回應 409，需要先重新轉錄。 }
               if:
                 required: [kind]
                 properties:

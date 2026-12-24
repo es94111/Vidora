@@ -13,6 +13,7 @@ import (
 
 	"github.com/es94111/vidora/internal/ai"
 	"github.com/es94111/vidora/internal/downloader"
+	"github.com/es94111/vidora/internal/proofread"
 	"github.com/es94111/vidora/internal/speech"
 	"github.com/es94111/vidora/internal/store"
 )
@@ -30,6 +31,7 @@ const (
 	messageJobThemeTooLong        = "影片主題最多 200 個字元。"
 	messageJobPassesInteger       = "校正輪數必須是整數。"
 	messageJobPassesRange         = "校正輪數必須在 0 到 7 之間。"
+	messageJobTimesOff            = "這份字幕有 %d 句的時間對不上錄音，無法重聽核對。請先重新轉錄這部影片。"
 	messageJobLayoutOnlyActive    = "字幕排版選項只支援 active。"
 	messageJobLanguageUnsupported = "不支援的語言代碼：%s"
 	messageJobProcessMedia        = "請先上傳影片，再啟動自動處理。"
@@ -526,6 +528,18 @@ func (s *Server) apiCreateVideoJob(w http.ResponseWriter, r *http.Request, video
 		}
 		if len(correction) > 0 {
 			params["ai_correction"] = correction
+		}
+		// Only a run of several rounds goes back to the recording.
+		if ai.CorrectionPasses(s.settings(), correction["passes"]) > 1 && textValue(video["media_key"]) != "" {
+			segments, err := s.store.ListSegments(ctx, videoID, &owner)
+			if err != nil {
+				s.storeFailure(w, err)
+				return
+			}
+			if off := len(proofread.Misplaced(correctionCues(segments))); off*misplacedLimit > len(segments) {
+				s.writeError(w, http.StatusConflict, fmt.Sprintf(messageJobTimesOff, off))
+				return
+			}
 		}
 	}
 	if kind == "pipeline" || kind == "transcribe" {

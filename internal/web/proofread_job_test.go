@@ -613,6 +613,72 @@ func TestCorrectionPassesArePinnedToTheJob(t *testing.T) {
 	}
 }
 
+// crowded is a transcript of which some cues stand at a single moment.
+func crowded(total, atOnce int) []map[string]any {
+	segments := []map[string]any{}
+	for i := range total {
+		start, end := i*4000, i*4000+3800
+		if at := i - 2; at >= 0 && at < atOnce {
+			start, end = 8000+at, 8001+at
+		} else if at == atOnce {
+			start = 8000 + at
+		}
+		segments = append(segments, map[string]any{"start_ms": start, "end_ms": end, "source_text": fmt.Sprintf("這是第%d句，談的是喇叭的保養方式。", i)})
+	}
+	return segments
+}
+
+// Correcting a transcript against a recording needs times that belong together.
+func TestCorrectionAsksForANewTranscriptWhenTheTimesAreOff(t *testing.T) {
+	server, manager := audioExportTestServer(t, nil, false)
+	server.environment = map[string]string{"VIDORA_CHAT_API_KEY": "test-key", "VIDORA_TRANSCRIPTION_API_KEY": "test-key"}
+	cookie, owner := signedIn(t, manager, adminTestStaff), adminTestStaff
+	for name, tc := range map[string]struct {
+		segments []map[string]any
+		passes   any
+		media    bool
+		status   int
+	}{
+		"most of it is off":          {crowded(60, 40), 7, true, http.StatusConflict},
+		"the default listens too":    {crowded(60, 40), nil, true, http.StatusConflict},
+		"one round only reads":       {crowded(60, 40), 1, true, http.StatusAccepted},
+		"there is nothing to hear":   {crowded(60, 40), 7, false, http.StatusAccepted},
+		"a single passage of many":   {crowded(400, 20), 7, true, http.StatusAccepted},
+		"every sentence is in place": {crowded(60, 0), 7, true, http.StatusAccepted},
+	} {
+		videoID, _ := seedVideo(t, server)
+		if _, err := server.store.ReplaceSegments(t.Context(), videoID, tc.segments, &owner, nil); err != nil {
+			t.Fatal(err)
+		}
+		if tc.media {
+			setAudioExportSource(t, server, videoID, []byte("synthetic"))
+		}
+		body := map[string]any{"kind": "ai_correct"}
+		if tc.passes != nil {
+			body["passes"] = tc.passes
+		}
+		reply := adminRequest(t, server, http.MethodPost, "/api/videos/"+videoID+"/jobs", cookie, "application/json", body)
+		if reply.Code != tc.status {
+			t.Errorf("%s: status %d, want %d (%s)", name, reply.Code, tc.status, reply.Body)
+		}
+		if message := textValue(decodeJSON(t, reply)["error"]); tc.status == http.StatusConflict && message != "這份字幕有 40 句的時間對不上錄音，無法重聽核對。請先重新轉錄這部影片。" {
+			t.Errorf("%s: %q", name, message)
+		}
+	}
+}
+
+func TestPassagesOutOfPlaceAreNamedInTheJobLog(t *testing.T) {
+	f := newTranslateJobFixture(t, crowded(400, 20))
+	_, messages := f.run("ai_correct", nil, func(ctx context.Context, job *jobs.Context) error {
+		segments, err := f.server.store.ListSegments(ctx, f.videoID, nil)
+		warnMisplaced(ctx, job, correctionCues(segments))
+		return err
+	})
+	if !containsMessage(messages, "有 20 句的時間對不上錄音（00:00:08），這些句子只看文字校正，不重聽。") {
+		t.Errorf("the job log does not name the passage:\n%s", strings.Join(messages, "\n"))
+	}
+}
+
 func TestSavedProofreadingFromAnOlderRelease(t *testing.T) {
 	job := &jobs.Context{Checkpoint: map[string]any{"ai_correction_state": map[string]any{"round": "first", "texts": []any{}}}}
 	state, err := savedProofreading(job)

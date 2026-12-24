@@ -287,7 +287,9 @@ type run struct {
 	wrote   []string        // the cues as the recogniser wrote them, see spaced
 	forms   map[string]form // every word it wrote
 	mark    int             // changes made before the settling in progress
-	noting  sync.Mutex
+	// misplaced cues are read, but the recording has something else at their time.
+	misplaced map[int64]bool
+	noting    sync.Mutex
 
 	confusions []confusion       // see table
 	kinds      map[string]string // see listed
@@ -309,6 +311,7 @@ func Run(cues []Cue, options Options, tools Tools, saved *State) (*Result, error
 		r.cues = append(r.cues, cue)
 	}
 	r.index()
+	r.misplaced = Misplaced(r.cues)
 	r.chinese = r.isChinese()
 	r.confusions, r.kinds = r.table(), map[string]string{}
 	for _, c := range r.confusions {

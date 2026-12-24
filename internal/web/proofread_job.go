@@ -36,6 +36,9 @@ const (
 	correctionWorkersEnv     = "VIDORA_AI_CORRECTION_CONCURRENCY"
 	defaultCorrectionWorkers = 4
 	maxCorrectionWorkers     = 16
+	// With more than one cue in misplacedLimit at a wrong time, only a new
+	// transcription helps.
+	misplacedLimit = 10
 )
 
 var errCorrectionPasses = errors.New(messageJobPassesRange)
@@ -121,14 +124,21 @@ func (s *Server) jobStepAICorrect(ctx context.Context, job *jobs.Context) error 
 	return s.proofreadTranscript(ctx, job, provider, video, segments, rounds, window)
 }
 
+func correctionCues(segments []map[string]any) []proofread.Cue {
+	cues := make([]proofread.Cue, 0, len(segments))
+	for _, segment := range segments {
+		cues = append(cues, proofread.Cue{ID: numberOf(segment["id"]), StartMS: numberOf(segment["start_ms"]),
+			EndMS: numberOf(segment["end_ms"]), Text: textValue(segment["source_text"])})
+	}
+	return cues
+}
+
 func (s *Server) proofreadTranscript(ctx context.Context, job *jobs.Context, provider ai.Provider,
 	video map[string]any, segments []map[string]any, rounds int, window [2]int) error {
-	cues := make([]proofread.Cue, 0, len(segments))
+	cues := correctionCues(segments)
 	sources, texts := map[string]string{}, map[int64]string{}
-	for _, segment := range segments {
-		id, text := numberOf(segment["id"]), textValue(segment["source_text"])
-		cues = append(cues, proofread.Cue{ID: id, StartMS: numberOf(segment["start_ms"]), EndMS: numberOf(segment["end_ms"]), Text: text})
-		sources[strconv.FormatInt(id, 10)], texts[id] = text, text
+	for _, cue := range cues {
+		sources[strconv.FormatInt(cue.ID, 10)], texts[cue.ID] = cue.Text, cue.Text
 	}
 	rules, err := s.store.ResolveCorrections(ctx, textOf(job.Job["owner"]), job.Params["corrections"])
 	if err != nil {
@@ -189,6 +199,9 @@ func (s *Server) proofreadTranscript(ctx context.Context, job *jobs.Context, pro
 			return err
 		}
 		defer done()
+		if tools.Listen != nil {
+			warnMisplaced(ctx, job, cues)
+		}
 	}
 	result, err := proofread.Run(cues, options, tools, saved)
 	if err != nil {
@@ -232,6 +245,21 @@ func (s *Server) proofreadTranscript(ctx context.Context, job *jobs.Context, pro
 		return err
 	}
 	return report(ctx, job, correctionStep, progressOf(window[1]), correctionSummary(result, open, numberOf(applied["changed"]), revision))
+}
+
+// warnMisplaced names the passages the run cannot compare with the recording.
+func warnMisplaced(ctx context.Context, job *jobs.Context, cues []proofread.Cue) {
+	off := proofread.Misplaced(cues)
+	if len(off) == 0 {
+		return
+	}
+	places := []float64{}
+	for i, cue := range cues {
+		if off[cue.ID] && (i == 0 || !off[cues[i-1].ID]) {
+			places = append(places, float64(cue.StartMS)/1000)
+		}
+	}
+	warn(ctx, job, fmt.Sprintf("有 %d 句的時間對不上錄音（%s），這些句子只看文字校正，不重聽。要修正時間，請重新轉錄。", len(off), clockList(places)))
 }
 
 // savedProofreading is the state an interrupted run left behind, or nil.
