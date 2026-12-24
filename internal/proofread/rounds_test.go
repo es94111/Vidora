@@ -172,7 +172,7 @@ func TestDoubtsAreKeptPerPhrase(t *testing.T) {
 func TestTheSameQuestionIsAskedOnce(t *testing.T) {
 	m := &model{t: t, reads: replaces("論壇", "討論區"), picks: prefers("討論區")}
 	result := mustRun(t, cuesOf("可以在論壇發問。", "謝謝大家。", "論壇的網址在這裡。"), Options{Rounds: 7}, m.tools())
-	if len(result.Doubts) != 1 || result.Doubts[0].Cue != 1 || result.Rounds[0].Doubts != 1 {
+	if len(result.Doubts) != 1 || result.Doubts[0].Cue != 1 || !reflect.DeepEqual(result.Doubts[0].Also, []int64{3}) || result.Rounds[0].Doubts != 1 {
 		t.Fatalf("doubts %+v, first round %+v", result.Doubts, result.Rounds[0])
 	}
 }

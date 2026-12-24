@@ -71,7 +71,7 @@ func newProofreadingFixture(t *testing.T) *proofreadingFixture {
 		Texts:   map[int64]string{f.ids[0]: "今天要談過度擬合。"},
 		Changes: []proofread.Change{{Cue: f.ids[0], Round: 1, From: "過渡", To: "過度", Reason: "同音字", Heard: true}},
 		Doubts: []proofread.Doubt{{Cue: f.ids[2], Round: 1, Quote: "卓比特", Before: "打開卓比特筆記本。",
-			Suggestion: "打開 Jupyter 筆記本。", Reason: "像是軟體名稱", Heard: "打開朱彼特筆記本"}},
+			Suggestion: "打開 Jupyter 筆記本。", Reason: "像是軟體名稱", Heard: "打開朱彼特筆記本", Also: []int64{f.ids[3]}}},
 		Names:   []proofread.Name{{Text: "林真宇", Cues: []int64{f.ids[1], f.ids[3]}}},
 		Rounds:  []proofread.Round{{Number: 1, Fixed: 1, Doubts: 1, Sound: 75}, {Number: 2, Doubts: 1, Sound: 75}},
 		Stopped: proofread.StoppedClean, StartedAt: 50,
@@ -183,6 +183,30 @@ func TestProofreadingQuestionsKeepTheirOrderAndPlace(t *testing.T) {
 	view, _ = f.call(http.MethodPost, "/"+view.Items[1].ID, map[string]any{"action": "accept", "everywhere": true}, http.StatusOK)
 	if got := f.sources(); view.Changed != 1 || got[0] != "Ask the GenAI first." || got[1] != texts[1] {
 		t.Fatalf("one answer changed %d cues: %v", view.Changed, got)
+	}
+}
+
+// Accepting one proposal used to rewrite every line with the same everyday words, and
+// both apps ask for that unless a person says no.
+func TestAcceptedProposalLeavesEverydayWordsAlone(t *testing.T) {
+	texts := []string{"那就是這個方法。", "就是這樣沒錯。", "就是說還有別的。"}
+	f := proofreadingFixtureOf(t, texts...)
+	cues := []proofread.Cue{}
+	for i, id := range f.ids {
+		cues = append(cues, proofread.Cue{ID: id, Text: texts[i]})
+	}
+	report := proofread.NewReport(cues, proofread.Options{Rounds: 7}, true, nil, &proofread.Result{Doubts: []proofread.Doubt{
+		{Cue: f.ids[0], Quote: "就是", Before: texts[0], Suggestion: "那如果用這個方法。"}}})
+	if err := f.server.store.SaveProofreading(t.Context(), f.videoID, 2, report); err != nil {
+		t.Fatal(err)
+	}
+	view, _ := f.call(http.MethodGet, "", nil, http.StatusOK)
+	if view.Items[0].Elsewhere != 0 {
+		t.Errorf("the answer is offered for %d other lines", view.Items[0].Elsewhere)
+	}
+	view, _ = f.call(http.MethodPost, "/"+view.Items[0].ID, map[string]any{"action": "accept", "everywhere": true}, http.StatusOK)
+	if got, want := f.sources(), []string{"那如果用這個方法。", texts[1], texts[2]}; view.Changed != 1 || !reflect.DeepEqual(got, want) {
+		t.Errorf("one answer changed %d lines: %v", view.Changed, got)
 	}
 }
 

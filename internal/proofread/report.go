@@ -74,6 +74,8 @@ type Item struct {
 	// Apart marks a choice between two words that both belong in the video: the
 	// answer holds for this place only.
 	Apart bool `json:"apart,omitempty"`
+	// Also lists the other cues with the same question. One answer settles them all.
+	Also []int64 `json:"also,omitempty"`
 }
 
 // Edit is one repair inside a changed cue.
@@ -134,7 +136,7 @@ func NewReport(cues []Cue, options Options, independent bool, names []string, re
 	}
 	for i, doubt := range slices.Concat(result.Doubts, result.Minor) {
 		add(Item{Kind: KindDoubt, Cue: doubt.Cue, Quote: doubt.Quote, Before: left[doubt.Cue], Minor: i >= len(result.Doubts),
-			Suggestion: carry(doubt.Before, doubt.Suggestion, left[doubt.Cue]), Heard: doubt.Heard, Reason: doubt.Reason, Apart: doubt.Apart})
+			Suggestion: carry(doubt.Before, doubt.Suggestion, left[doubt.Cue]), Heard: doubt.Heard, Reason: doubt.Reason, Apart: doubt.Apart, Also: doubt.Also})
 	}
 	return report
 }
@@ -301,6 +303,11 @@ type Pair struct {
 	To   string `json:"to"`
 }
 
+// byEar reports a foreign word in Chinese characters that sound like it: 達利 for DALL-E.
+func (p Pair) byEar() bool {
+	return strings.ContainsFunc(p.From, isHan) && strings.ContainsFunc(p.To, isLatin) && soundAlike(p.From, p.To) >= alike
+}
+
 // Repairs lists the word corrections between two versions of a cue that are
 // long enough to mean the same mistake in another place.
 func Repairs(before, after string) []Pair {
@@ -349,7 +356,7 @@ type Decision struct {
 	Action string
 	// Text is the cue, or the name, as the person writes it.
 	Text string
-	// Everywhere repeats the corrected words in the other cues.
+	// Everywhere repeats the corrected words in the other cues; see Elsewhere.
 	Everywhere bool
 }
 
@@ -407,7 +414,7 @@ func (r *Report) Rewrite(item Item, d Decision, texts map[int64]string) (map[int
 	}
 	pairs := Repairs(text, next)
 	if d.Everywhere {
-		for id, other := range r.Elsewhere(item, pairs, texts) {
+		for id, other := range r.Elsewhere(item, pairs, texts, d.Action == ActionEdit) {
 			changed[id] = other
 		}
 	}
@@ -415,9 +422,11 @@ func (r *Report) Rewrite(item Item, d Decision, texts map[int64]string) (map[int
 }
 
 // Elsewhere repeats word corrections in the other cues that contain the same
-// words and returns those cues as they would read. Words that both belong in the
-// video are never replaced all at once.
-func (r *Report) Elsewhere(item Item, pairs []Pair, texts map[int64]string) map[int64]string {
+// words and returns those cues as they would read. A proposal holds where the run had
+// the same question, and for a foreign word spelled by ear wherever it stands: the
+// everyday words of one sentence may be right in the next. Whoever writes the correction
+// can have all of them. Words that both belong in the video are never replaced all at once.
+func (r *Report) Elsewhere(item Item, pairs []Pair, texts map[int64]string, all bool) map[int64]string {
 	changed := map[int64]string{}
 	if item.Apart {
 		return changed
@@ -425,7 +434,9 @@ func (r *Report) Elsewhere(item Item, pairs []Pair, texts map[int64]string) map[
 	for id, text := range texts {
 		next := text
 		for _, pair := range pairs {
-			next = respell(next, pair.From, pair.To)
+			if all || slices.Contains(item.Also, id) || pair.byEar() {
+				next = respell(next, pair.From, pair.To)
+			}
 		}
 		if id != item.Cue && next != text {
 			changed[id] = next

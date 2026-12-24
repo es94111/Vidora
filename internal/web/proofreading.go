@@ -122,7 +122,7 @@ func (state *proofreadingState) payload() map[string]any {
 		case (status == proofread.StatusOpen || status == proofread.StatusMinor) && item.Kind == proofread.KindDoubt:
 			if view.Suggestion = item.Suggested(view.Text); view.Suggestion != "" {
 				view.Parts = proofread.Parts(view.Text, view.Suggestion)
-				view.Elsewhere = len(report.Elsewhere(item, proofread.Repairs(view.Text, view.Suggestion), state.texts))
+				view.Elsewhere = len(report.Elsewhere(item, proofread.Repairs(view.Text, view.Suggestion), state.texts, false))
 			}
 		}
 		items = append(items, view)
