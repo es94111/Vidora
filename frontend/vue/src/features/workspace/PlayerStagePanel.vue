@@ -308,13 +308,6 @@ defineExpose({ releaseMedia });
         </div>
       </template>
     </PlayerShell>
-    <AudioBackgroundPicker
-      v-if="media && background"
-      :key="media.videoId"
-      :video-id="media.videoId"
-      :current="background"
-      @applied="localBackground = $event"
-    />
     <CaptionDisplayBar
       v-if="store.currentVideo"
       :mode="captionMode"
@@ -324,7 +317,15 @@ defineExpose({ releaseMedia });
       @mode-change="setCaptionMode"
       @format-change="captions.toggleCaptionFormat()"
       @open-style="emit('openCaptionStyle')"
-    />
+    >
+      <AudioBackgroundPicker
+        v-if="media && background"
+        :key="media.videoId"
+        :video-id="media.videoId"
+        :current="background"
+        @applied="localBackground = $event"
+      />
+    </CaptionDisplayBar>
     <p class="video-meta" role="status" aria-live="polite" :hidden="!noticeText">{{ noticeText }}</p>
     <p class="video-meta" role="status" :hidden="!captions.presentationNote">{{ captions.presentationNote }}</p>
   </section>

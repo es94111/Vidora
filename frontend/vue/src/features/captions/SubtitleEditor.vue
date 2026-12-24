@@ -716,7 +716,7 @@ defineExpose({
       <summary>{{ segments.length ? "重新處理" : "處理設定" }}<UiIcon name="chevron-down" /></summary>
       <div class="processing-settings" role="group" aria-label="處理設定">
         <CorrectionPasses v-model="correctionPasses" :disabled="processingRequest !== null" />
-        <ReviewRounds v-model="reviewRounds" subject="翻譯與摘要" :disabled="processingRequest !== null" />
+        <ReviewRounds v-model="reviewRounds" :subject="captions.chineseOnly ? '摘要' : '翻譯與摘要'" :disabled="processingRequest !== null" />
       </div>
       <div class="editor-reprocess-actions">
         <button
@@ -726,7 +726,7 @@ defineExpose({
           :disabled="reprocessDisabled"
           :title="reprocessTitle"
           @click="reprocessAll"
-        >{{ processingRequest === "reprocess" ? "正在送出…" : library.currentVideo?.playerMedia?.playback?.background && segments.length === 0 ? "開始處理" : REPROCESS_COPY.button }}</button>
+        >{{ processingRequest === "reprocess" ? "正在送出…" : library.currentVideo?.playerMedia?.playback?.background && segments.length === 0 ? "開始處理" : captions.chineseOnly ? REPROCESS_COPY.chineseButton : REPROCESS_COPY.button }}</button>
         <template v-if="segments.length">
           <button v-if="!captions.chineseOnly" class="outline-button" type="button" title="先產生候選譯文供逐段比較" @click="retranslate">重新翻譯（先比較）</button>
           <button

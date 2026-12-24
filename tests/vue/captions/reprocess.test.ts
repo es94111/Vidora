@@ -128,7 +128,7 @@ describe("features/captions/reprocess — 守衛與確認（app.ts:5670-5676 逐
     } });
     expect(await runVideoProcessing(cancelled)).toBe(false);
     expect(record.confirms).toEqual([
-      "重新處理會以新的轉錄取代現有字幕，再翻譯並產生摘要與 AI 小節；人工小節編修會保留。要繼續嗎？",
+      "重新處理會以新的轉錄取代現有字幕，再重新產生摘要與 AI 小節；人工小節編修會保留。要繼續嗎？",
     ]);
     expect(record.starts).toEqual([]);
 

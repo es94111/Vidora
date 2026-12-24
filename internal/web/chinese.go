@@ -50,11 +50,14 @@ func (s *Server) needsNoTranslation(ctx context.Context, job *jobs.Context) (boo
 	if err != nil {
 		return false, err
 	}
+	message, reason := "影片說的是中文，中文字幕直接使用逐字稿，不另外翻譯。", "chinese"
 	if !captions.ChineseTalk(segments) {
 		translated := func(row map[string]any) bool { return textOf(row["translated_text"]) != "" }
-		return job.Kind == "ai_correct" && !slices.ContainsFunc(segments, translated), nil
-	}
-	if job.Kind == "translate" && translateScope(job) == translateScopeAll {
+		if job.Kind != "ai_correct" || slices.ContainsFunc(segments, translated) {
+			return false, nil
+		}
+		message, reason = "", "no_translation"
+	} else if job.Kind == "translate" && translateScope(job) == translateScopeAll {
 		empty := make([]store.TranslationText, len(segments))
 		for i, segment := range segments {
 			empty[i].ID = numberOf(segment["id"])
@@ -63,8 +66,15 @@ func (s *Server) needsNoTranslation(ctx context.Context, job *jobs.Context) (boo
 			return true, err
 		}
 	}
-	note(ctx, job, "影片說的是中文，中文字幕直接使用逐字稿，不另外翻譯。")
-	_, err = job.SaveCheckpoint(ctx, map[string]any{"translate": true, "translate_skipped": "chinese"})
+	switch job.Kind {
+	case "translate", "ai_correct": // This was the last stage.
+		if err := report(ctx, job, "處理完成", progressOf(100), message); err != nil {
+			return true, err
+		}
+	default:
+		note(ctx, job, message)
+	}
+	_, err = job.SaveCheckpoint(ctx, map[string]any{"translate": true, "translate_skipped": reason})
 	return true, err
 }
 

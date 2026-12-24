@@ -34,7 +34,7 @@ export const READING_COPY = {
   copyDone: "已複製原始內容",
   copyDenied: "瀏覽器未授權剪貼簿存取",
   generate: "生成摘要",
-  generateTitle: "依字幕生成六種簡介與摘要",
+  generateTitle: "依字幕生成簡介與摘要",
   generateNeedsSubtitles: "請先匯入或轉錄字幕",
   generateStarted: "已在背景生成簡介與摘要；完成後「閱讀」會顯示最新內容",
 } as const;

@@ -21,7 +21,7 @@ import {
   WORKSPACE_SIDEBAR_WIDTH_KEY,
 } from "@/features/workspace/layoutPreferences";
 import { createWorkspaceClient, type WorkspaceLibraryClient } from "@/api/clients/workspace";
-import type { FolderListItem, VideoDetailInfo, VideoListItem } from "@/api/types";
+import { decodeVideoDetail, type FolderListItem, type VideoDetailInfo, type VideoListItem } from "@/api/types";
 import { REPROCESS_COPY } from "@/features/captions/reprocess";
 import { decodePlayerMedia } from "@/features/player/playback";
 import { deferred, installMediaStubEnv, type MediaStubEnv } from "../player/helpers";
@@ -325,6 +325,26 @@ describe("features/workspace/WorkspaceShell — entries and copy", () => {
     pending.resolve({ ...config, aiAvailable: true, transcriptionAvailable: true });
     await flushPromises();
     expect(start.disabled).toBe(false);
+  });
+
+  it("offers to process an audio file only until it has a transcript", async () => {
+    const library = useLibraryStore();
+    library.setClient(clientDouble());
+    const wrapper = mountShell();
+    // The server counts the lines in the list of videos, not in the detail of one.
+    const recording = {
+      id: ID_A, title: "錄音", has_media: true, media_key: "key-a", media_kind: "audio", segments: [] as unknown[],
+      playback: { state: "ready", webm_url: "/media/recording", background: { image_url: "/static/audio-backgrounds/misty-lake.webp" } },
+    };
+    library.currentVideo = decodeVideoDetail(recording);
+    await flushPromises();
+    expect(wrapper.find(".processing-settings").exists()).toBe(true);
+    recording.segments = [{ id: "s0", start_ms: 0, end_ms: 4_000, source_text: "今天談賽局理論", translated_text: "" }];
+    library.currentVideo = decodeVideoDetail(recording);
+    await flushPromises();
+    expect(wrapper.find(".processing-settings").exists()).toBe(false);
+    // On the black frame of the player its label could not be read.
+    expect(wrapper.get(".caption-display-actions").text()).toContain("背景圖");
   });
 
   it("protects the new-folder name while the form is open", async () => {

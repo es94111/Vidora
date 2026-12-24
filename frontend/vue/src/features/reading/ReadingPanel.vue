@@ -428,6 +428,14 @@ function openOutput(mode: "embed" | "export"): void {
 </template>
 
 <style scoped>
+/* The dialog around the panel has the fixed heading; this one scrolls with the text. */
+.reading-dialog-header {
+  position: static;
+  margin: 0 0 var(--sp-3);
+  padding: 0 0 var(--sp-3);
+  background: none;
+}
+
 .reading-speech {
   display: grid;
   gap: var(--sp-2);
@@ -447,6 +455,10 @@ function openOutput(mode: "embed" | "export"): void {
 
 .reading-speech-toolbar {
   justify-content: space-between;
+}
+
+.reading-speech-actions {
+  flex: none;
 }
 
 .reading-speech-actions [aria-disabled="true"] {
