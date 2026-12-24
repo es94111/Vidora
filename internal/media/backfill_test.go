@@ -104,6 +104,11 @@ func TestPlaybackSourcesListsNewestFirst(t *testing.T) {
 		sources[1].MediaKey != "v1/old.webm" || sources[1].WebPlayable || sources[1].Revision < 1 {
 		t.Fatalf("sources = %+v", sources)
 	}
+	// Earlier releases marked every MP3. Those get a copy now, like a new one.
+	fixture.video("v3/lecture.MP3", true)
+	if sources, err = fixture.records.PlaybackSources(context.Background()); err != nil || sources[0].MediaKey != "v3/lecture.MP3" || sources[0].WebPlayable {
+		t.Fatalf("an MP3 needs a copy: %+v (%v)", sources, err)
+	}
 	marked, err := fixture.records.SetMediaWebPlayableByKey(context.Background(), "v1/old.webm")
 	if err != nil || !marked {
 		t.Fatalf("mark by key = %v, %v", marked, err)

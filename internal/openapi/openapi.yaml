@@ -2591,7 +2591,7 @@ paths:
         讀取分享影片的 MP4 播放副本狀態（202 轉製中、503 失敗）；欄位沿用
         `webm_url` 名稱，內容是 MP4 副本網址，轉製中另回 `progress`（0–99）。
         可直接播放的 H.264／AAC MP4 以 `direct: true` 回報，`webm_url` 為分享頁
-        下的原檔網址。音檔可直接播放 MP3 或相容的 AAC／M4A，或使用 AAC 副本。
+        下的原檔網址。音檔可直接播放相容的 AAC／M4A，MP3 與 WAV 使用 AAC 副本。
       tags: [share-public]
       x-vidora-auth-level: share-token
       security: []
@@ -2797,7 +2797,7 @@ paths:
       description: |
         讀取單一影片分享的 MP4 播放副本狀態（`webm_url` 為副本網址，轉製中另回
         `progress`）。可直接播放的 H.264／AAC MP4 以 `direct: true` 回報，
-        `webm_url` 為分享頁下的原檔網址。音檔可直接播放 MP3 或相容的 AAC／M4A，或使用 AAC 副本。
+        `webm_url` 為分享頁下的原檔網址。音檔可直接播放相容的 AAC／M4A，MP3 與 WAV 使用 AAC 副本。
       tags: [share-public]
       x-vidora-auth-level: share-token
       security: []
@@ -3688,8 +3688,9 @@ paths:
         `direct` 為 false，`webm_url` 是 H.264／AAC MP4 副本網址（沿用舊欄位
         名稱），`mime_type` 為 `video/mp4; codecs="avc1.640028, mp4a.40.2"`，
         轉製中另回 `progress`（0–99）。H.264 來源只換容器，其他編碼重新編碼為
-        最高 1080p。音檔的 `media_kind` 為 `audio`，並帶有 `background`。MP3
-        與相容的 AAC/M4A 可以直接播放，需要轉製時的副本為 `audio/mp4`。
+        最高 1080p。音檔的 `media_kind` 為 `audio`，並帶有 `background`。相容的
+        AAC/M4A 可以直接播放；MP3 與 WAV 使用 `audio/mp4` 副本，因為播放器在
+        MP3 裡跳轉時只能估算位置。
       tags: [exports]
       x-vidora-auth-level: session
       parameters:
@@ -11364,7 +11365,7 @@ components:
     CaptionTimeline:
       type: object
       readOnly: true
-      description: 字幕需修復時間、譯文需分頁或合併、短句利用空檔延長顯示時提供。播放用的後續分頁使用暫時的負數編號，編輯仍使用影片原始字幕。
+      description: 字幕需修復時間、譯文需分頁或合併、短句利用空檔延長顯示時提供。播放用的後續分頁使用暫時的負數編號，編輯仍使用影片原始字幕。中文影片直接以逐字稿為字幕時，`segments` 是切成適合閱讀長度的片段。
       required: [segments, translation_cues]
       properties:
         repaired: { type: boolean, description: 僅分頁、合併或延長短句顯示時間時為 false。舊版未提供此欄位時視為已修復時間。 }

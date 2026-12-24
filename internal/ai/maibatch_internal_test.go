@@ -161,6 +161,9 @@ func TestMAIBatchWordTimestamps(t *testing.T) {
 	if diarization["enabled"] != true {
 		t.Fatalf("diarization = %#v", diarization)
 	}
+	if definition["profanityFilterMode"] != "None" {
+		t.Fatalf("the service hides words behind asterisks: %#v", definition["profanityFilterMode"])
+	}
 	if value, present := definition["locales"]; present {
 		t.Fatalf("locales = %#v, want absent", value)
 	}

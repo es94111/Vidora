@@ -84,9 +84,13 @@ func TestAudioMediaResumableUploadAndPlayback(t *testing.T) {
 				p["background"].(map[string]any)["id"] != defaultAudioPreset {
 				t.Fatalf("playback = %d %s", status.Code, status.Body)
 			}
-			if extension == "wav" {
+			// A player jumps in an MP3 by estimate and lands seconds away from the subtitles.
+			if extension != "m4a" {
 				if _, err := server.playback.Ensure(textOf(video["media_key"]), sourceVersion(video)); err != nil {
 					t.Fatalf("AAC copy: %v", err)
+				}
+				if p["direct"] != false {
+					t.Fatalf("the original would be played: %v", p)
 				}
 				copy := adminRequest(t, server, http.MethodGet, textOf(p["webm_url"]), owner, "", nil)
 				if copy.Code != http.StatusOK || copy.Header().Get("Content-Type") != "audio/mp4" {

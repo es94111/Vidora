@@ -41,6 +41,30 @@ func TestChineseTalkIsItsOwnTrack(t *testing.T) {
 	}
 }
 
+// Models used to write the subtitles of a Chinese talk in the characters they heard.
+func TestStoredSubtitlesOfAChineseTalkAreTraditional(t *testing.T) {
+	rows := talk("我们先谈产品。", "这个价格很好。", "下課。")
+	rows[0]["translated_text"], rows[1]["translated_text"], rows[2]["translated_text"] = "我们先谈产品", "这个价格很好", "下課"
+	stored := []map[string]any{}
+	for i, row := range rows {
+		stored = append(stored, map[string]any{"id": int64(40 + i), "ordinal": i, "start_ms": row["start_ms"], "end_ms": row["end_ms"], "text": row["translated_text"], "source_segment_ids": []any{fmt.Sprint(i + 1)}})
+	}
+	segments, cues := OwnWords(rows, stored)
+	got := []any{}
+	for i := range rows {
+		got = append(got, segments[i]["translated_text"], cues[i]["text"])
+	}
+	if want := "[我們先談產品 我們先談產品 這個價格很好 這個價格很好 下課 下課]"; fmt.Sprint(got) != want {
+		t.Errorf("subtitles %v, want %v", got, want)
+	}
+	if rows[0]["translated_text"] != "我们先谈产品" || stored[0]["text"] != "我们先谈产品" {
+		t.Error("the stored rows were changed")
+	}
+	if segments, cues = OwnWords(nil, nil); len(segments)+len(cues) != 0 {
+		t.Error("nothing became something")
+	}
+}
+
 func TestOtherLanguagesAreStillTranslated(t *testing.T) {
 	for _, rows := range [][]map[string]any{
 		talk("This is a lecture.", "Thank you."),

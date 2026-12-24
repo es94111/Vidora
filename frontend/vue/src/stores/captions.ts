@@ -221,7 +221,10 @@ export const useCaptionsStore = defineStore("captions", () => {
 
   const timeline = computed(() => projection.value?.segments === segments.value
     && projection.value.translationCues === translationCues.value ? projection.value.captionTimeline : undefined);
-  const engineSegments = computed(() => (timeline.value?.segments ?? segments.value).map(engineSegment));
+  // 中文影片沒有另外的譯文時，伺服器會把逐字稿切成短句給 iPhone 用。
+  // 播放器自己分頁不會把詞拆開，所以仍用整句。
+  const pagedForApp = computed(() => chineseOnly.value && translationCues.value.length === 0 && timeline.value?.repaired === false);
+  const engineSegments = computed(() => (pagedForApp.value ? segments.value : timeline.value?.segments ?? segments.value).map(engineSegment));
   const engineCues = computed(() => (timeline.value?.translationCues ?? translationCues.value).map(engineCue));
 
   // Editor controls use the same clock as the player. Keep all mutations

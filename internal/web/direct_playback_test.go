@@ -85,6 +85,19 @@ func TestDirectlyPlayableMediaSkipsTheCopy(t *testing.T) {
 		t.Fatalf("video detail must report media_web_playable as a boolean: %s", detail.Body.String())
 	}
 
+	// An MP3 that an earlier release marked as playable gets its copy all the same.
+	lecture := fixture.seedVideo()
+	lectureKey := shareTestOwner + "/lecture.mp3"
+	if _, _, err := fixture.store.ReplaceMedia(ctx, lecture, "lecture.mp3", lectureKey, "audio/mpeg"); err != nil {
+		t.Fatalf("replace media: %v", err)
+	}
+	if err := fixture.store.SetMediaWebPlayable(ctx, lecture, lectureKey, true); err != nil {
+		t.Fatalf("mark playable: %v", err)
+	}
+	if spoken := playbackOf(t, fixture.do(http.MethodGet, "/api/videos/"+lecture+"/playback", "", cookies).Body.Bytes()); spoken["direct"] != false || spoken["webm_url"] == spoken["original_url"] {
+		t.Fatalf("MP3 playback payload = %v", spoken)
+	}
+
 	other := fixture.seedVideo()
 	encoded := playbackOf(t, fixture.do(http.MethodGet, "/api/videos/"+other+"/playback", "", cookies).Body.Bytes())
 	if encoded["direct"] != false || encoded["webm_url"] == encoded["original_url"] ||
