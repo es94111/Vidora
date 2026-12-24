@@ -54,6 +54,8 @@ export interface ProofreadingItemInfo {
   quote: string;
   /** 同一個名字的其他寫法。讀音分不出哪個才對，選定一個後全片一起改。 */
   spellings: string[];
+  /** 只有 AI 依前後文認為講者說的是 `spellings` 那個詞，沒有在錄音裡聽到。 */
+  guess: boolean;
   reason: string;
   /** 另一個辨識器聽到的內容；沒有重聽時為空。 */
   heard: string;
@@ -157,6 +159,7 @@ export function decodeProofreadingItem(value: unknown): ProofreadingItemInfo | n
     spellings: Array.isArray(value.spellings)
       ? value.spellings.filter((name): name is string => typeof name === "string" && name !== "")
       : [],
+    guess: value.guess === true,
     reason: readString(value.reason),
     heard: readString(value.heard),
     before: readString(value.before),

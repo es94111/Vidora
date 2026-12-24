@@ -30,6 +30,8 @@ type model struct {
 	broken func(prompt string) bool
 	people []string
 	terms  []string
+	// misheard lists what the overview takes a term to have been written as.
+	misheard map[string][]string
 
 	calls    int
 	round    int
@@ -64,9 +66,12 @@ func (m *model) complete(messages []ai.Message, _ bool) (string, error) {
 	}
 	switch system {
 	case briefSystem:
-		terms := []map[string]string{}
+		terms := []map[string]any{}
 		for _, name := range m.terms {
-			terms = append(terms, map[string]string{"term": name})
+			terms = append(terms, map[string]any{"term": name})
+		}
+		for name, wrong := range m.misheard {
+			terms = append(terms, map[string]any{"term": name, "heard": wrong})
 		}
 		reply, err := json.Marshal(map[string]any{"topic": "測試影片", "terms": terms, "people": m.people})
 		return string(reply), err

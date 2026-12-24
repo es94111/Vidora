@@ -305,7 +305,7 @@ async function updateTranslations(): Promise<void> {
           <template v-if="item.heard"><dt>重聽結果</dt><dd>{{ item.heard }}</dd></template>
         </dl>
       </template>
-      <p v-if="spellings.length" class="study-note">讀音分不出哪個才對。選一個，全片會一起改。</p>
+      <p v-if="spellings.length" class="study-note">{{ item.guess ? item.reason : "讀音分不出哪個才對。選一個，全片會一起改。" }}</p>
       <p v-else-if="isName && item.reason" class="study-note">{{ item.reason }}</p>
 
       <form v-if="editing" class="rv-edit" @submit.prevent="submitDraft">
@@ -315,9 +315,9 @@ async function updateTranslations(): Promise<void> {
           <textarea v-else v-model="draft" data-draft rows="3" maxlength="10000" :disabled="saving"></textarea>
         </label>
         <label v-if="!isName" class="study-check"><input v-model="everywhere" type="checkbox" :disabled="saving"><span>這支影片其他同樣的寫法也一起改</span></label>
-        <label class="study-check"><input v-model="remember" type="checkbox" :disabled="saving"><span>之後的影片也用這個寫法</span></label>
+        <label v-if="!item.guess" class="study-check"><input v-model="remember" type="checkbox" :disabled="saving"><span>之後的影片也用這個寫法</span></label>
         <div class="rv-actions">
-          <button class="small-primary" type="submit" :disabled="saving">{{ isName ? "全片改成這個寫法" : "儲存" }}</button>
+          <button class="small-primary" type="submit" :disabled="saving">{{ item.guess ? "改成這個詞" : isName ? "全片改成這個寫法" : "儲存" }}</button>
           <button class="outline-button" type="button" :disabled="saving" @click="cancelEdit">取消</button>
         </div>
       </form>
@@ -326,7 +326,7 @@ async function updateTranslations(): Promise<void> {
         <div class="rv-actions" role="group" aria-label="選擇正確的寫法">
           <button v-for="(name, at) in spellings" :key="name" class="outline-button rv-spelling" type="button" :data-spelling="name" :title="`快捷鍵 ${at + 1}`" :disabled="saving" @click="choose(name)">{{ name }}</button>
         </div>
-        <div class="rv-options">
+        <div v-if="!item.guess" class="rv-options">
           <label class="study-check"><input v-model="remember" type="checkbox" :disabled="saving"><span>之後的影片也用這個寫法</span></label>
         </div>
         <button class="text-button" type="button" data-testid="review-edit" title="快捷鍵 E" :disabled="saving" @click="startEdit">都不對，自己改</button>

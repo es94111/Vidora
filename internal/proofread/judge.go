@@ -295,6 +295,9 @@ func (r *run) settleIdea(item idea) []Doubt {
 			verdict = item.Verdicts[i]
 		}
 		outcome, supported := r.decide(item, c, i, verdict)
+		if r.undecided(h.from, h.to) {
+			r.ballot(item.Cue, h, outcome, verdict)
+		}
 		if outcome == admit && verdict != pickRule && r.fragment(item.Cue, c, h) {
 			outcome = refuse
 		}
@@ -335,13 +338,62 @@ func (r *run) settleIdea(item idea) []Doubt {
 			garbled.a1 = h.a1
 		default:
 			doubts = append(doubts, Doubt{Cue: item.Cue, Round: s.Round, Quote: h.from, Before: text, Reason: item.Why,
-				Suggestion: c.apply(func(k int) bool { return keep[k] || k == i }), Minor: outcome == unproven, Apart: r.rivals(h.from, h.to)})
+				Suggestion: c.apply(func(k int) bool { return keep[k] || k == i }), Minor: outcome == unproven, Apart: r.rivals(h.from, h.to) || r.undecided(h.from, h.to)})
 		}
 	}
 	if garbled.a0 >= 0 {
 		doubts = append(doubts, Doubt{Cue: item.Cue, Round: s.Round, Quote: joinTokens(c.a[garbled.a0:garbled.a1]), Before: text, Reason: item.Why})
 	}
 	return doubts
+}
+
+// overrule takes back what was guessed before anybody had listened, where both
+// recognisers turn out to have heard the first words. The guess stays on record as a
+// minor doubt.
+func (r *run) overrule() {
+	s := r.state
+	for _, change := range slices.Clone(s.Changes) {
+		guess := hunk{from: change.From, to: change.To}
+		if change.Heard || !r.agreed(change.Cue, guess) || r.ruled(guess) {
+			continue
+		}
+		at := r.at[change.Cue]
+		text := r.text(at)
+		first := compare(text, r.original(at)).graft(func(h hunk) bool {
+			return squash(h.from) == squash(change.To) && squash(h.to) == squash(change.From)
+		})
+		if first == text {
+			continue // the words have moved on since, or stood there twice
+		}
+		s.Texts[change.Cue] = first
+		s.Changes = slices.DeleteFunc(s.Changes, func(c Change) bool {
+			same := c.Cue == change.Cue && squash(c.From) == squash(change.From) && squash(c.To) == squash(change.To)
+			if same && c.Round == s.Round {
+				s.Current.Fixed--
+			}
+			return same
+		})
+		s.Refused[replaced(change.Cue, change.From, change.To)] = true
+		s.Doubts = append(s.Doubts, Doubt{Cue: change.Cue, Round: s.Round, Quote: change.From, Before: first, Suggestion: text, Reason: change.Reason, Minor: true})
+	}
+}
+
+// ballot keeps what the judge made of one place where two words are undecided. A place
+// that the recording settles speaks against changing them all.
+func (r *run) ballot(cue int64, h hunk, came outcome, verdict string) {
+	s, key := r.state, pairKey(h.from, h.to)
+	if len(s.Votes[key]) == 0 {
+		s.Votes[key] = votes{}
+		s.Guesses = append(s.Guesses, Pair{From: r.formsOf(h.from)[0], To: bare(h.to)})
+	}
+	switch {
+	case came == unproven:
+		s.Votes[key][cue] = pickNew
+	case verdict == pickUnsure:
+		s.Votes[key][cue] = pickUnsure
+	default:
+		s.Votes[key][cue] = pickOld
+	}
 }
 
 // fragment reports a change that reaches into a stretch in question without
@@ -524,6 +576,11 @@ func (r *run) decide(item idea, c comparison, index int, verdict string) (outcom
 		return admit, false
 	case h.trifling():
 		return refuse, false
+	case favour <= 0 && r.undecided(h.from, h.to):
+		if leansNew(verdict) && !r.owned(h.from) {
+			return unproven, false
+		}
+		return refuse, false
 	case r.tools.Independent && favour > 0 && r.state.Refused[replaced(item.Cue, h.from, h.to)] && phrase(h.to) && soundAlike(h.from, h.to) < near:
 		// Two recognisers may mishear one word alike, but not a whole phrase. The
 		// words the run put in its place were a guess.
@@ -545,15 +602,20 @@ func (r *run) decide(item idea, c comparison, index int, verdict string) (outcom
 		// Both words fit this video, so the judge would take either of them. Only
 		// the sound of this very place can tell, and one recogniser hearing the
 		// same thing twice has not told. It hardly confuses two ordinary words that
-		// sound as different as input and output, and two forms of one word are not
-		// worth a person's time.
+		// sound as different as input and output, or that it writes side by side, and
+		// two forms of one word are not worth a person's time.
 		switch {
 		case verdict != pickNew || favour < 0 && r.tools.Independent:
 			return refuse, false
-		case r.pair(h.from, h.to) == pickForm || soundAlike(h.from, h.to) < near && !r.isName(h.from) && !r.isName(h.to):
+		case r.pair(h.from, h.to) == pickForm || r.sideBySide(bare(h.from), bare(h.to)) || soundAlike(h.from, h.to) < near && !r.isName(h.from) && !r.isName(h.to):
 			return unproven, false
 		}
 		return doubtful, false
+	case favour <= 0 && r.agreed(item.Cue, h):
+		if leansNew(verdict) {
+			return unproven, false
+		}
+		return refuse, false
 	case favour <= 0 && r.steady(h.from) && h.to != "":
 		if verdict == pickOld || verdict == pickUnsure {
 			return refuse, false
@@ -561,7 +623,7 @@ func (r *run) decide(item idea, c comparison, index int, verdict string) (outcom
 		return unproven, false
 	case item.Source == fromEcho:
 		// Nobody questioned these words; only a clear answer may change them.
-		if verdict == pickNew && favour >= 0 {
+		if verdict == pickNew && favour >= 0 && (!twin || r.spelling(c, h)) {
 			return admit, favour > 0
 		}
 		return refuse, false
@@ -617,6 +679,11 @@ func (r *run) decide(item idea, c comparison, index int, verdict string) (outcom
 	return unproven, false // the judge is of two minds
 }
 
+// leansNew reports a judge that leans towards the proposal.
+func leansNew(verdict string) bool {
+	return verdict == pickNew || verdict == pickLean || verdict == pickAmiss
+}
+
 // spelling reports whether a homophone may replace h in its cue. How a name is
 // written cannot be heard, so only agreement with the rest of the transcript may
 // change it.
@@ -667,10 +734,14 @@ func (r *run) repairedElsewhere(h hunk) bool {
 // misheard reports that the two wordings sound alike enough for one to have been
 // written for the other. A change of facts has to be a true homophone.
 func (h hunk) misheard() bool {
-	if changesFacts(h.from, h.to) {
-		return soundAlike(h.from, h.to) >= homophone
+	alikeness := soundAlike(h.from, h.to)
+	if possessive.MatchString(h.from) && possessive.MatchString(h.to) {
+		alikeness = soundAlike(bare(h.from), bare(h.to)) // what they share tells nothing
 	}
-	return soundAlike(h.from, h.to) >= alike
+	if changesFacts(h.from, h.to) {
+		return alikeness >= homophone
+	}
+	return alikeness >= alike
 }
 
 // trifling reports two wordings that are no mistake of either recogniser: one writes
@@ -791,12 +862,13 @@ func changesFacts(from, to string) bool {
 		len(negation.FindAllString(from, -1)) != len(negation.FindAllString(to, -1))
 }
 
-// ruled reports a change the owner's dictionary asks for.
+// ruled reports a change the owner's dictionary asks for, or the table of terms every
+// recogniser gets wrong.
 func (r *run) ruled(h hunk) bool {
 	return slices.ContainsFunc(r.options.Dictionary, func(t ai.GlossaryTerm) bool {
 		c := compare(t.Source, t.Target)
 		return len(c.hunks) == 1 && fold(c.hunks[0].from) == fold(h.from) && fold(c.hunks[0].to) == fold(h.to)
-	})
+	}) || r.surely(h.from, h.to)
 }
 
 // refusal names a change together with the evidence it was turned down on, so

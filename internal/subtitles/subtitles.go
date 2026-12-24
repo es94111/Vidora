@@ -61,6 +61,10 @@ func operationErrorf(format string, args ...any) *OperationError {
 // It is supplied by the store and removed from the operation result.
 const GroupedTranslationMember = "grouped_translation_member"
 
+// KeepTranslation marks a set_text operation that only corrects misheard words, so
+// the line still says what it was translated as.
+const KeepTranslation = "keep_translation"
+
 // OperationKind normalizes the operation consistently during preparation and execution.
 func OperationKind(operation map[string]any) string {
 	return strings.ToLower(strings.TrimSpace(textOf(operation["type"])))
@@ -263,7 +267,7 @@ func applySetText(cues, changes []map[string]any, operation map[string]any) ([]m
 	}
 	// A translation only describes the source it was produced from, so editing
 	// the source without a new translation is a request to retranslate.
-	if contains(changed, "source_text") && !contains(changed, "translated_text") && textOf(defaultValue(updated["translated_text"], "")) != "" {
+	if contains(changed, "source_text") && !contains(changed, "translated_text") && operation[KeepTranslation] != true && textOf(defaultValue(updated["translated_text"], "")) != "" {
 		updated["translated_text"] = ""
 		changed = append(changed, "translated_text")
 	}

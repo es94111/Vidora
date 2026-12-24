@@ -146,6 +146,11 @@ type Name struct {
 	// name. Nothing tells which one is right.
 	Spellings []string `json:"spellings,omitempty"`
 	Cues      []int64  `json:"cues"`
+	// Guess says that only a model takes the word for the other one: nothing in the
+	// recording speaks for that.
+	Guess bool `json:"guess,omitempty"`
+	// Only says that the question is about these cues, and the word may be right in others.
+	Only bool `json:"only,omitempty"`
 }
 
 // Round summarises one completed round.
@@ -213,6 +218,8 @@ type State struct {
 	People     []string          `json:"people"`
 	Spellings  [][]string        `json:"spellings"` // names the recogniser wrote in several ways
 	Pairs      map[string]string `json:"pairs"`     // what two words that sound alike are: pickOne, pickForm or pickTwo
+	Guesses    []Pair            `json:"guesses"`   // words the recogniser wrote, and what a model takes them for
+	Votes      map[string]votes  `json:"votes"`     // what it says in which cue, for each pair somebody has looked at
 	Texts      map[int64]string  `json:"texts"`
 	Studying   bool              `json:"studying"` // the second half of a round
 	Checking   bool              `json:"checking"` // the round's repairs are compared again
@@ -257,7 +264,7 @@ type idea struct {
 
 // Where an idea came from, when it was not the reader.
 const (
-	fromEcho    = "echo"  // an accepted repair, tried on the same words elsewhere
+	fromEcho    = "echo"  // words nobody questioned at this place, but elsewhere or in other recordings
 	fromHearing = "heard" // what the second hearing wrote instead
 	fromRecord  = "first" // what the recogniser wrote before the run changed it
 )
@@ -280,6 +287,8 @@ type run struct {
 	forms   map[string]form // every word it wrote
 	mark    int             // changes made before the settling in progress
 	noting  sync.Mutex
+
+	confusions []confusion // see table
 }
 
 // Run proofreads the cues. A state from an interrupted run of the same
@@ -298,7 +307,7 @@ func Run(cues []Cue, options Options, tools Tools, saved *State) (*Result, error
 		r.cues = append(r.cues, cue)
 	}
 	r.index()
-	r.chinese = r.isChinese()
+	r.chinese, r.confusions = r.isChinese(), r.table()
 	digest := Digest(cues, options)
 	r.state = saved
 	if saved == nil || saved.Digest != digest {
@@ -337,8 +346,9 @@ func Run(cues []Cue, options Options, tools Tools, saved *State) (*Result, error
 }
 
 // prepare fills what a new or decoded state lacks. A Chinese transcript is
-// written in Traditional characters and full-width marks from the start: that
-// needs no judgement, and the readings can then concentrate on what was misheard.
+// written in Traditional characters and full-width marks from the start, and terms
+// that every recogniser gets wrong are put right: that needs no judgement, and the
+// readings can then concentrate on what was misheard here.
 func (r *run) prepare() {
 	s := r.state
 	if s.Heard == nil {
@@ -356,6 +366,9 @@ func (r *run) prepare() {
 	if s.Pairs == nil {
 		s.Pairs = map[string]string{}
 	}
+	if s.Votes == nil {
+		s.Votes = map[string]votes{}
+	}
 	if s.Read == nil {
 		s.Read = map[int64]string{}
 	}
@@ -370,8 +383,14 @@ func (r *run) prepare() {
 	}
 	s.Texts = map[int64]string{}
 	for i, cue := range r.cues {
-		if text := r.original(i); text != cue.Text && !r.options.Decided[cue.ID] {
-			s.Texts[cue.ID] = text
+		text, changed := known(r.confusions, r.original(i))
+		if text == cue.Text || r.options.Decided[cue.ID] {
+			continue
+		}
+		s.Texts[cue.ID] = text
+		for _, pair := range changed {
+			s.Changes = append(s.Changes, Change{Cue: cue.ID, Round: s.Round, From: pair.From, To: pair.To, Reason: "辨識時常見的錯"})
+			s.Current.Fixed++
 		}
 	}
 }
@@ -507,6 +526,7 @@ func (r *run) startRound(number int) {
 func (r *run) advance() {
 	s := r.state
 	s.Cursor, s.Ideas, s.Flags, s.Clips = 0, nil, nil, nil
+	r.overrule()
 	if !s.Studying {
 		if s.Clips = r.planClips(); len(s.Clips) > 0 {
 			s.Phase = phaseListen
@@ -618,6 +638,11 @@ func (r *run) soundAfter(round int) float64 {
 	}
 	for _, doubt := range r.open() {
 		wrong[doubt.Cue] = true
+	}
+	for _, name := range r.names() {
+		for _, cue := range name.Cues {
+			wrong[cue] = wrong[cue] || name.Only
+		}
 	}
 	return float64(len(r.cues)-len(wrong)) / float64(len(r.cues)) * 100
 }

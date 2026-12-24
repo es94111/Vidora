@@ -181,7 +181,7 @@ Connection: close
 | `GET /api/videos/<id>/reading` | — | 200 `{documents, generated_at}` | 404 | 登入 |
 | `POST /api/videos/<id>/reading` | 查詢參數 `review_rounds` 選填，預設 2 | 200 `{documents, generated_at}`，額外複審部分失敗時保留通過的欄位，未通過的沿用前稿，重新核對完整六欄並在伺服器記錄 | 400（輪數無效）、404、502（無有效稿、模型不可用或服務失敗） | 登入 |
 | `GET /api/videos/<id>/reading-versions` | — | `{versions: [...]}` | 404 | 登入 |
-| `GET /api/videos/<id>/proofreading` | — | 200 `{report, open, revision, items}`，沒有校正過或已換成新的逐字稿時 `report` 為 `null`。名字被辨識成多種寫法時，該項目附其他寫法 `spellings`，狀態 `minor` 是沒有其他證據的小疑問，不計入 `open` | 404 | 登入 |
+| `GET /api/videos/<id>/proofreading` | — | 200 `{report, open, revision, items}`，沒有校正過或已換成新的逐字稿時 `report` 為 `null`。名字被辨識成多種寫法時，該項目附其他寫法 `spellings`。只有 AI 依前後文這麼猜時另附 `guess: true`。狀態 `minor` 是沒有其他證據的小疑問，不計入 `open` | 404 | 登入 |
 | `POST /api/videos/<id>/proofreading/<item>` | `{action, text?, everywhere?, remember?, base_revision?}`，`action` 為 `accept`、`revert`、`keep`、`edit`、`reopen` | 200 同 `GET` 形狀，另有 `changed`、`remembered`；有改字時附 `segments`、`translation_cues`、`caption_timeline` | 400、404、409 | 登入 |
 
 字幕操作型別（`vidora/subtitles.py`）：`set_text`、`replace`、`delete`、`merge`、`retime`、

@@ -97,6 +97,16 @@ struct ProofreadingTests {
         #expect(ReviewText.places(of: ["李炭"], in: "請李炭老師").count == 1)
     }
 
+    /// The recogniser wrote genie every time, and only the AI takes it for GenAI.
+    @Test func aWordTheAIDoubtsIsOneChoice() throws {
+        let item = try decode(ProofreadingItem.self, #"{"id":"g","kind":"name","status":"open","segment_ids":[1,2],"quote":"genie","spellings":["GenAI"],"guess":true,"reason":"辨識時有 2 處都寫成「genie」。"}"#)
+        #expect(item.choices == ["genie", "GenAI"])
+        #expect(item.question == "講者說的是哪一個詞？")
+        let marked = ReviewText.marked("Genie's here, ask the genie", words: item.marked)
+        #expect(marked.runs.filter { $0.underlineStyle != nil }.map { String(marked[$0.range].characters) } == ["Genie", "genie"])
+        #expect(try decode(ProofreadingState.self, #"{"open":1,"items":[{"id":"g","kind":"name","status":"open","quote":"genie","spellings":["GenAI"],"guess":true}]}"#).namesNote == nil)
+    }
+
     @Test func offersOnlyVideosWorthResuming() throws {
         let page = try decode(VideoPage.self, """
         {"videos":[

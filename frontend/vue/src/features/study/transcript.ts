@@ -202,7 +202,11 @@ export function placesByName<T extends { sourceText: string }>(places: readonly 
 /** 一段原文加上它的校對記號。字幕後來又改過、對不上時只顯示文字。 */
 export function proofreadPieces(text: string, item: ProofreadingItemInfo | undefined): TextPiece[] {
   if (!item) return [plain(text)];
-  if (item.kind === "name") return markDoubts(text, wordPlaces(text, [item.quote, ...item.spellings]));
+  if (item.kind === "name") {
+    const words = [item.quote, ...item.spellings];
+    // 普通的詞在句首是大寫。
+    return markDoubts(text, wordPlaces(text, item.guess ? words.flatMap((word) => [word, word.charAt(0).toUpperCase() + word.slice(1)]) : words));
+  }
   if (item.kind === "doubt") {
     const [place] = wordPlaces(text, [item.quote]);
     // 模型照抄的疑點偶爾只有半個字，找不到整個字時才標字面相同的地方。

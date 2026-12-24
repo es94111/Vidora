@@ -23,7 +23,7 @@ import {
   reportTidying,
   roundRows,
 } from "@/features/study/proofreadingText";
-import { item, lesson, nameItem, report, spelledItem } from "./fixtures";
+import { guessedItem, item, lesson, nameItem, report, spelledItem } from "./fixtures";
 
 function sourceOf(texts: readonly string[], cues: ReadonlyArray<{ text: string; ids: string[] }> = []): TranscriptSource {
   return {
@@ -165,6 +165,6 @@ describe("proofreading wire format", () => {
 });
 
 it("says how many of the open questions are names", () => {
-  expect(reportNames([nameItem, item()])).toBe("等你確認的包含 1 個人名：聽得到讀音，但無法確定是哪幾個字。");
+  expect(reportNames([nameItem, guessedItem, item()])).toBe("等你確認的包含 1 個人名：聽得到讀音，但無法確定是哪幾個字。");
   expect(reportNames([item()])).toBe("");
 });

@@ -58,6 +58,9 @@ struct ProofreadingItem: Decodable, Sendable, Identifiable, Hashable {
     /// Other ways the same name is written. The sound does not tell which one is
     /// right; the one that is chosen replaces them all.
     let spellings: [String]
+    /// Only the AI takes the word for the one in `spellings`. Nobody heard that one in the
+    /// recording.
+    let guess: Bool
     let reason: String
     let heard: String
     let suggestion: String
@@ -66,7 +69,7 @@ struct ProofreadingItem: Decodable, Sendable, Identifiable, Hashable {
     let elsewhere: Int
 
     private enum CodingKeys: String, CodingKey {
-        case id, kind, status, segmentIds, startMs, endMs, text, quote, spellings, reason, heard, suggestion, parts, elsewhere
+        case id, kind, status, segmentIds, startMs, endMs, text, quote, spellings, guess, reason, heard, suggestion, parts, elsewhere
     }
 
     init(from decoder: Decoder) throws {
@@ -80,6 +83,7 @@ struct ProofreadingItem: Decodable, Sendable, Identifiable, Hashable {
         text = container.flexibleString(.text) ?? ""
         quote = container.flexibleString(.quote) ?? ""
         spellings = container.flexibleStrings(.spellings)
+        guess = (try? container.decodeIfPresent(Bool.self, forKey: .guess)) ?? false
         reason = container.flexibleString(.reason) ?? ""
         heard = container.flexibleString(.heard) ?? ""
         suggestion = container.flexibleString(.suggestion) ?? ""
@@ -92,8 +96,14 @@ struct ProofreadingItem: Decodable, Sendable, Identifiable, Hashable {
     var needsAnswer: Bool { !isChange && status == "open" }
     /// What a name may be, when there is more than one way it was written.
     var choices: [String] { spellings.isEmpty ? [] : [quote] + spellings }
+    /// What to mark in a sentence. An ordinary word begins one with a capital.
+    var marked: [String] {
+        let words = [quote] + spellings
+        return guess ? words + words.map { $0.prefix(1).uppercased() + $0.dropFirst() } : words
+    }
 
     var question: String {
+        if guess { return "講者說的是哪一個詞？" }
         if !choices.isEmpty { return "這個名字哪一種寫法才對？" }
         if isName { return "「\(quote)」這個名字寫對了嗎？" }
         if !suggestion.isEmpty { return "這裡要改成建議的寫法嗎？" }
@@ -180,7 +190,7 @@ struct ProofreadingState: Decodable, Sendable {
 
     /// Names are asked about on top of the unclear words each round counts.
     var namesNote: String? {
-        let names = waiting.filter(\.isName).count
+        let names = waiting.filter { $0.isName && !$0.guess }.count
         return names > 0 ? "等你確認的包含 \(names) 個人名：聽得到讀音，但無法確定是哪幾個字。" : nil
     }
 
