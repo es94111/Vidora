@@ -406,7 +406,22 @@ func TestTheTableDoesNotApplyEverywhere(t *testing.T) {
 
 func TestConfusionsAreConsistent(t *testing.T) {
 	seen := map[string]string{}
-	for _, c := range confusions {
+	for line := range strings.Lines(confusionFile + chineseConfusionFile) {
+		fields := strings.Split(strings.TrimSpace(line), "\t")
+		if strings.HasPrefix(line, "#") || len(fields) < 3 {
+			continue
+		}
+		if !slices.Contains([]string{noWords, oneFits, bothFit}, fields[2]) {
+			t.Errorf("what does %q mean?", line)
+		}
+		for longer := range strings.SplitSeq(strings.Join(fields[3:], "|"), "|") {
+			if !slices.ContainsFunc(strings.Split(fields[1], "|"), func(wrong string) bool { return strings.Contains(longer, wrong) }) && len(fields) > 3 {
+				t.Errorf("%q has none of the wrong words: %s", longer, fields[1])
+			}
+		}
+	}
+	all := slices.Concat(confusions, chineseConfusions)
+	for _, c := range all {
 		if c.right == "" || len(c.key) < 3 || c.key == squash(c.right) {
 			t.Errorf("%q for %q is no confusion", c.wrong, c.right)
 		}
@@ -414,10 +429,10 @@ func TestConfusionsAreConsistent(t *testing.T) {
 			t.Errorf("%q stands for %s and for %s", c.wrong, other, c.right)
 		}
 		seen[c.key] = c.right
-		if text, changed := known(confusions, c.right); len(changed) > 0 {
+		if text, changed := known(all, c.right); len(changed) > 0 {
 			t.Errorf("%s itself becomes %s", c.right, text)
 		}
-		if _, changed := known(confusions, c.wrong); c.kind != noWords && len(changed) > 0 {
+		if _, changed := known(all, c.wrong); c.kind != noWords && len(changed) > 0 {
 			t.Errorf("%q may be right, but a part of it is replaced", c.wrong)
 		}
 		if alikeness := soundAlike(c.wrong, c.right); c.kind == bothFit && alikeness >= homophone {

@@ -81,6 +81,10 @@ func TestApplyKeepsOnlyAdmittedWording(t *testing.T) {
 	if got := c.apply(func(int) bool { return false }); got != "We ran the query again." {
 		t.Errorf("restored English word: %q", got)
 	}
+	c = compare("把英檔上傳，變數的質變了", "把 Video 上傳，變數的 State 了")
+	if got := c.apply(func(int) bool { return false }); got != "把英檔上傳，變數的質變了" {
+		t.Errorf("restored Chinese words: %q", got)
+	}
 	c = compare("成長6.5%,總共240筆", "成長百分之六點五，總共二百四十筆。")
 	if got := c.apply(func(int) bool { return true }); got != "成長6.5%，總共240筆。" {
 		t.Errorf("digit style: %s", got)

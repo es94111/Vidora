@@ -167,7 +167,7 @@ func (r *run) respells(from, to string) bool {
 		tokens := tokenize(words)
 		return len(tokens) == 1 && tokens[0].kind == word && !strings.ContainsFunc(words, isHan)
 	}
-	if twins[pairKey(from, to)] || !one(from) || !one(to) || stem(from) == stem(to) || !repeatable(from) && !repeatable(to) || soundAlike(from, to) < alike {
+	if r.listed(from, to) == oneFits || !one(from) || !one(to) || stem(from) == stem(to) || !repeatable(from) && !repeatable(to) || soundAlike(from, to) < alike {
 		return false
 	}
 	person := func(words string) bool {
@@ -284,7 +284,7 @@ var innerCapital = regexp.MustCompile(`[A-Za-z][A-Z]`)
 // homophones hardly ever fit the same sentence.
 func (r *run) rivals(from, to string) bool {
 	from, to = bare(from), bare(to)
-	if !repeatable(from) || !repeatable(to) || strings.ContainsFunc(from+to, isHan) || stem(from) == stem(to) ||
+	if !repeatable(from) || !repeatable(to) || strings.ContainsFunc(from+to, isHan) || stem(from) == stem(to) || r.listed(from, to) == oneFits ||
 		r.pair(from, to) == pickOne && !innerCapital.MatchString(from+" "+to) && !r.sideBySide(from, to) {
 		return false
 	}
@@ -326,7 +326,7 @@ func (r *run) unsorted(questions []question) []Pair {
 	pairs, seen := []Pair{}, map[string]bool{}
 	for _, q := range questions {
 		item := r.state.Ideas[q.idea]
-		h := compare(item.Before, item.After).hunks[q.hunk]
+		h := r.words(item.Before, item.After).hunks[q.hunk]
 		from, to := bare(h.from), bare(h.to)
 		key := pairKey(from, to)
 		if r.state.Pairs[key] != "" || seen[key] || !r.rivals(from, to) {
@@ -456,7 +456,7 @@ func (r *run) habit(from, to string) bool {
 // by what fits the topic; the second recogniser can tell, or a person.
 func (r *run) undecided(from, to string) bool {
 	from, to = bare(from), bare(to)
-	if r.stands(to) > 1 || !eithers[pairKey(from, to)] && !r.habit(from, to) {
+	if kind := r.listed(from, to); r.stands(to) > 1 || kind == oneFits || kind != bothFit && !r.habit(from, to) {
 		return false
 	}
 	same, other := 0, 0
@@ -477,7 +477,7 @@ func (r *run) undecided(from, to string) bool {
 // eleven were right when the recogniser had written the new word three times itself.
 func (r *run) agreed(cue int64, h hunk) bool {
 	from, to, heard := bare(h.from), bare(h.to), r.state.Heard[cue]
-	return r.tools.Independent && heard != "" && from != "" && to != "" && !strings.ContainsFunc(from+to, isHan) && len(values(from+" "+to)) == 0 &&
+	return r.tools.Independent && heard != "" && from != "" && to != "" && r.listed(from, to) != oneFits && !strings.ContainsFunc(from+to, isHan) && len(values(from+" "+to)) == 0 &&
 		stem(from) != stem(to) && soundAlike(from, to) < homophone && r.stands(to) < kept && spells(from, heard) && !spells(to, heard)
 }
 

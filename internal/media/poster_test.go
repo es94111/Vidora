@@ -50,6 +50,8 @@ exit 0`)
 	if newer := cache.Describe("video-1/a.mp4", 2, 60); newer.SourceID == ready.SourceID || newer.State != StateBusy {
 		t.Fatalf("a replaced file needs its own poster: %+v", newer)
 	}
+	// It is still being made, in the folder that is removed after the test.
+	waitForState(t, func() DerivedStatus { return cache.Describe("video-1/a.mp4", 2, 60) })
 }
 
 func TestPosterFailureIsRemembered(t *testing.T) {

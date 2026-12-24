@@ -1,0 +1,97 @@
+# What recognisers write for terms in Chinese speech, many of them English words of a
+# Taiwanese speaker. The form is the one of confusions.txt. Only Chinese transcripts use it,
+# because elsewhere these are everyday words: son, grip, tolerance.
+#
+# It comes from the vocabulary somebody collected while dictating (ZeroType). The wrong
+# words without a mark stand nowhere in 16 million characters of subtitles and speech.
+.NET 8	大內八		大內八卦|大內八局|大內八號
+Shell 環境	穴油環境
+prompt 過長	plunk 過長
+rm -rf	rm 兼 ra 負
+全域快取	全帳快取
+函式庫	韓式庫		韓式庫存
+可以 sudo 嗎	可以學度嗎
+大語言模型	大羽模型|大語文模型
+歹剃頭	呆剃頭
+滾瓜爛熟	滾刮爛手
+說明文件	雙名文件
+貝氏統計	倍式統計
+錦囊妙計	勁囊妙技
+MoE 模型	模擬模型	?
+tube lens	tolerance	?
+API key	arc key	=
+Bash 的環境	batch 的環境	=
+C 槽	稀草	=
+C#	c sharp|c shop	=
+Claude Code	quad code	=
+Claude Opus	cloud office	=
+Codex CLI	codec cli|codex uri|cortex cli	=
+Ctrl+C	100c	=
+Cursor	accursor	=
+Felo Search	fellow search	=
+GPT-4	gpd 4	=
+GPT-4o	gpt-4u	=
+GPT-5	gpd 5	=
+LINE 群組	藍群組	=	深藍群組|淺藍群組|天藍群組
+Linux	neenus|ninos|ninus	=
+Markdown	mod on|modem|馬當|馬檔	=	一馬當先|巴馬當|羅馬當|死馬當|馬當作|馬當成|馬當然
+Mistral	mysterio	=
+MoE	mowie	=
+NotebookLM	node bugle m|notebook rm	=
+Perplexity	publicity	=
+Prettier	pre-tier	=
+RAG	rig	=
+README	remit|remy	=
+SLM	som|son	=
+Sonnet 4	sonic 4|sony 4	=
+Sonnet	solnet	=
+SwiGLU	sweet glue	=
+TTS	tds	=
+WSL	wso|wsod	=
+Will 保哥	威保哥|為保哥|魏保哥|魏寶哥	=	因為保哥|認為保哥|以為保哥|作為保哥|成為保哥|稱為保哥
+WinForms	文鳳	=
+curl	ceyl|cuil	=
+dotnet	搭內	=	搭內湖|搭內衣|搭內褲
+git clone	gig clone	=
+grep	grip	=
+o4-mini	offer mini|ofo mini	=
+prompt	plunk|prong	=
+sudo	should do	=
+保哥	堡哥|寶哥|寶格	=	寶格麗|寶哥哥
+保險的保	保險的寶	=	保險的寶貝|保險的寶物|保險的寶寶
+值變了	質變了	=	性質變了|品質變了|體質變了|物質變了|本質變了|氣質變了|材質變了|水質變了
+危險指令	違憲指令	=
+古錐	骨髓	=
+多奇	多期	=	更多期|很多期|許多期|多期待|多期望|多期許|多期間
+大語言模型	大圓模型	=
+家目錄	加目錄|後目錄	=	增加目錄|添加目錄|新加目錄|附加目錄|之後目錄|以後目錄|最後目錄|然後目錄|前後目錄
+寫 code	寫扣|血扣	=	填寫扣|書寫扣|寫扣除|寫扣款|寫扣繳|失血扣|流血扣
+工單	供單	=	提供單|供單一|供單次|供單人|供單獨|供單方
+心智圖	新制圖	=	新制圖解|新制圖說|創新制圖|革新制圖
+思維債	思維在。	=
+手刻	首科	=
+技術債	技術在。	=
+揪甘心	揪感性	=
+擬合	擬核	=	模擬核|虛擬核|草擬核
+整段 code	診斷 code	=
+明碼	名碼	=	檔名碼|姓名碼|簽名碼|匿名碼|域名碼
+檔案總管	檔案中文	=	檔案中文字|檔案中文件|檔案中文章|檔案中文本|檔案中文化|檔案中文名
+沙盒	殺核|殺箱	=	暗殺核|殺核心|自殺核
+產 code	鏟 code	=
+發 PR	發批	=	啟發批|批發批|開發批|研發批|觸發批|引發批|激發批|發批判
+專案的相依性	專案的相異性	=
+專案相依性	專案相異性	=
+套件相依性	套件相異性	=
+相依性套件	相異性套件	=
+相依性注入	相異性注入	=
+相依性衝突	相異性衝突	=
+終端機	中斷機|中端機	=	中斷機制|中斷機率|中斷機會|中端機型|中端機種|中端機款
+總舖師	總卜師	=
+蒸地瓜	贈地瓜	=
+蒸餾	真六	=	認真六|真六角
+討論串	討論算	=	討論算法|討論算式|討論算是|討論算出|討論算術
+講古	掌骨	=
+轉錄	轉入	=	翻轉入|跳轉入|反轉入|旋轉入|轉入口
+閉源	幣原|幣圓	=	貨幣原|代幣原|台幣原|外幣原|硬幣原|錢幣原|紙幣原|幣原本|幣原理|幣原則|幣原來|台幣圓|日幣圓|硬幣圓|錢幣圓
+陽春	陽純	=	太陽純
+音檔	英檔	=	中英檔|精英檔|菁英檔

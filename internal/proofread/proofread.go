@@ -265,6 +265,7 @@ type idea struct {
 // Where an idea came from, when it was not the reader.
 const (
 	fromEcho    = "echo"  // words nobody questioned at this place, but elsewhere or in other recordings
+	fromTable   = "table" // two words that are often taken for each other
 	fromHearing = "heard" // what the second hearing wrote instead
 	fromRecord  = "first" // what the recogniser wrote before the run changed it
 )
@@ -288,7 +289,8 @@ type run struct {
 	mark    int             // changes made before the settling in progress
 	noting  sync.Mutex
 
-	confusions []confusion // see table
+	confusions []confusion       // see table
+	kinds      map[string]string // see listed
 }
 
 // Run proofreads the cues. A state from an interrupted run of the same
@@ -307,7 +309,11 @@ func Run(cues []Cue, options Options, tools Tools, saved *State) (*Result, error
 		r.cues = append(r.cues, cue)
 	}
 	r.index()
-	r.chinese, r.confusions = r.isChinese(), r.table()
+	r.chinese = r.isChinese()
+	r.confusions, r.kinds = r.table(), map[string]string{}
+	for _, c := range r.confusions {
+		r.kinds[listKey(c.wrong, c.right)] = c.kind
+	}
 	digest := Digest(cues, options)
 	r.state = saved
 	if saved == nil || saved.Digest != digest {

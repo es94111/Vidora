@@ -397,19 +397,25 @@ func (c comparison) apply(keep func(index int) bool) string {
 		convert = Traditional
 	}
 	var out strings.Builder
-	restored, last := false, rune(0)
+	restored, last, space, joined := false, rune(0), "", false
 	write := func(text string, back bool) {
-		if text == "" {
+		if strings.TrimSpace(text) == "" {
+			space += text
 			return
 		}
-		// Words that come back do so without the space that used to separate them.
+		// Words that come back do so without the space that used to separate them, and
+		// Chinese without the one a foreign word in its place would need.
 		first, _ := utf8.DecodeRuneInString(text)
-		if (back || restored) && isWordRune(first) && isWordRune(last) {
-			out.WriteByte(' ')
+		switch {
+		case !back && !restored:
+		case space == "" && isWordRune(first) && isWordRune(last):
+			space = " "
+		case joined && isHan(first) && isHan(last):
+			space = ""
 		}
-		out.WriteString(text)
+		out.WriteString(space + text)
 		last, _ = utf8.DecodeLastRuneInString(text)
-		restored = back
+		restored, space = back, ""
 	}
 	at, behind := 0, false
 	agreed := func(end int) {
@@ -437,8 +443,9 @@ func (c comparison) apply(keep func(index int) bool) string {
 			at, behind = proposal.end, true
 		default:
 			agreed(h.b0)
+			joined = old.start == old.first
 			write(convert(h.from), true)
-			at = h.b1
+			joined, at = old.last == old.end, h.b1
 		}
 	}
 	agreed(len(c.b))

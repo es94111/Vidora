@@ -80,7 +80,7 @@ func (r *run) questions() []question {
 	list := []question{}
 	for n := range r.state.Ideas {
 		item := &r.state.Ideas[n]
-		hunks := compare(item.Before, item.After).hunks
+		hunks := r.words(item.Before, item.After).hunks
 		if len(item.Verdicts) != len(hunks) {
 			item.Verdicts = make([]string, len(hunks))
 			for i, h := range hunks {
@@ -163,7 +163,7 @@ func (r *run) judgeGroup(group []question) ([]string, error) {
 	rows := make([]string, 0, len(group))
 	for n, q := range group {
 		item := r.state.Ideas[q.idea]
-		c := compare(item.Before, item.After)
+		c := r.words(item.Before, item.After)
 		old, proposal := c.marked(q.hunk)
 		row := entry{N: n + 1, A: old, B: proposal}
 		if item.Source != fromHearing { // it would give away which side is which
@@ -283,7 +283,7 @@ func (r *run) settleIdea(item idea) []Doubt {
 	if r.text(r.at[item.Cue]) != item.Before {
 		return nil // another proposal already moved this cue
 	}
-	c := compare(item.Before, item.After)
+	c := r.words(item.Before, item.After)
 	keep := make([]bool, len(c.hunks))
 	open := map[int]outcome{}
 	for i, h := range c.hunks {
@@ -322,6 +322,9 @@ func (r *run) settleIdea(item idea) []Doubt {
 			s.Refused[r.refusal(item.Cue, h)] = true
 		case unproven:
 			open[i] = outcome
+			if r.listed(h.from, h.to) == oneFits {
+				s.Refused[r.refusal(item.Cue, h)] = true // no recording will tell, see heedTable
+			}
 		}
 	}
 	text := r.rewrite(item, c, keep)
@@ -432,7 +435,7 @@ func (r *run) recheck() []idea {
 		if judged, repaired := r.state.Judged[cue.ID]; !repaired || judged == r.judgedIn(cue.ID, text) {
 			continue
 		}
-		first := compare(text, r.original(i)).graft(func(h hunk) bool {
+		first := r.words(text, r.original(i)).graft(func(h hunk) bool {
 			vouched := slices.ContainsFunc(r.state.Changes, func(c Change) bool {
 				return c.Cue == cue.ID && c.Heard && strings.Contains(squash(h.from), squash(c.To))
 			})
@@ -453,7 +456,7 @@ func (r *run) takeBack() {
 	s := r.state
 	for _, item := range s.Ideas {
 		at, all := -1, !slices.ContainsFunc(item.Verdicts, func(verdict string) bool { return verdict != pickNew })
-		text := compare(item.Before, item.After).graft(func(h hunk) bool {
+		text := r.words(item.Before, item.After).graft(func(h hunk) bool {
 			at++
 			if item.Verdicts[at] != pickNew || !all && r.steps(item.Cue, h.from, h.to) == nil {
 				return false
@@ -518,7 +521,17 @@ func (r *run) forget(cue int64, words, earlier string) bool {
 // and returns what the cue says now.
 func (r *run) rewrite(item idea, c comparison, keep []bool) string {
 	s := r.state
-	next := closed(item.Before, c.apply(func(i int) bool { return keep[i] }))
+	take := func(i int) bool { return keep[i] }
+	next := ""
+	switch {
+	case item.Source != fromEcho && item.Source != fromTable:
+		next = closed(item.Before, c.apply(take))
+	case !slices.Contains(keep, false):
+		next = item.After // it differs in nothing but the words
+	default:
+		at := -1
+		next = c.graft(func(hunk) bool { at++; return take(at) })
+	}
 	if next == item.Before || next == "" {
 		return item.Before
 	}
@@ -560,7 +573,8 @@ const (
 // recording contains. It also reports whether that second hearing backed it.
 func (r *run) decide(item idea, c comparison, index int, verdict string) (outcome, bool) {
 	h := c.hunks[index]
-	twin := h.from != "" && h.to != "" && soundAlike(h.from, h.to) >= homophone
+	listed := r.listed(h.from, h.to) == oneFits
+	twin := listed || h.from != "" && h.to != "" && soundAlike(h.from, h.to) >= homophone
 	facts := changesFacts(h.from, h.to)
 	favour := c.favours(index, r.state.Heard[item.Cue])
 	_, name, respelled := r.twoSpellings(h)
@@ -568,8 +582,8 @@ func (r *run) decide(item idea, c comparison, index int, verdict string) (outcom
 	if rival {
 		favour = tells(h, r.state.Heard[item.Cue])
 	}
-	if favour < 0 && !r.tools.Independent && !facts && !rival {
-		favour = 0 // the same recogniser repeating itself proves nothing
+	if favour < 0 && (listed || !r.tools.Independent && !facts && !rival) {
+		favour = 0 // the same mistake once more proves nothing
 	}
 	switch {
 	case verdict == pickRule:
@@ -627,7 +641,7 @@ func (r *run) decide(item idea, c comparison, index int, verdict string) (outcom
 			return admit, favour > 0
 		}
 		return refuse, false
-	case verdict == pickNeither && (item.Source == "" || r.tools.Independent):
+	case verdict == pickNeither && (item.Source != fromHearing || r.tools.Independent):
 		return doubtful, false
 	case twin && !r.spelling(c, h):
 		return refuse, false
@@ -671,7 +685,7 @@ func (r *run) decide(item idea, c comparison, index int, verdict string) (outcom
 		return unproven, false
 	}
 	switch {
-	case h.misheard() && favour == 0 && !r.fromTitle(h) && (verdict != pickUnsure || r.repairedElsewhere(h)):
+	case (listed || h.misheard() && !r.fromTitle(h)) && favour == 0 && (verdict != pickUnsure || r.repairedElsewhere(h)):
 		return admit, false
 	case verdict == pickNew || verdict == pickAmiss:
 		return doubtful, false // it hardly sounds like this, but it reads wrong
@@ -686,7 +700,7 @@ func leansNew(verdict string) bool {
 
 // spelling reports whether a homophone may replace h in its cue. How a name is
 // written cannot be heard, so only agreement with the rest of the transcript may
-// change it.
+// change it, or the title if the table knows the mistake.
 func (r *run) spelling(c comparison, h hunk) bool {
 	text, start, end := "", 0, 0
 	for i, item := range c.a {
@@ -703,7 +717,8 @@ func (r *run) spelling(c comparison, h hunk) bool {
 		if at < 0 || start < at || end > at+len(name) {
 			continue
 		}
-		return r.uses(name[:start-at]+h.to+name[end-at:]) >= r.uses(name)
+		next := name[:start-at] + h.to + name[end-at:]
+		return r.listed(h.from, h.to) == oneFits && r.vouched(next) || r.uses(next) >= r.uses(name)
 	}
 	return true
 }
@@ -874,7 +889,11 @@ func (r *run) ruled(h hunk) bool {
 // refusal names a change together with the evidence it was turned down on, so
 // the question opens again once the place has been heard a second time.
 func (r *run) refusal(cue int64, h hunk) string {
-	return fmt.Sprintf("%d|%s|%s|%t", cue, fold(h.from), fold(h.to), r.state.Heard[cue] != "")
+	return refusal(cue, h, r.state.Heard[cue] != "")
+}
+
+func refusal(cue int64, h hunk, heard bool) string {
+	return fmt.Sprintf("%d|%s|%s|%t", cue, fold(h.from), fold(h.to), heard)
 }
 
 // replaced names a wording the run has given up for another one. Unlike a refusal
@@ -884,6 +903,11 @@ func replaced(cue int64, from, to string) string {
 }
 
 func (r *run) refused(cue int64, h hunk) bool { return r.state.Refused[r.refusal(cue, h)] }
+
+// asked reports a change that was turned down on whatever evidence.
+func (r *run) asked(cue int64, h hunk) bool {
+	return r.state.Refused[refusal(cue, h, false)] || r.state.Refused[refusal(cue, h, true)]
+}
 
 // confirmed reports that the second hearing repeated the doubtful words. A doubt
 // without a proposal then has nothing to offer the person it would interrupt.
