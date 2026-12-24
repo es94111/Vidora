@@ -3,6 +3,7 @@ import { createPinia, setActivePinia, type Pinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkspaceProofreadingApi, WorkspaceTransferClient } from "@/api/clients/workspace";
 import type { ProofreadingDecisionInfo, ProofreadingStateInfo } from "@/api/proofreading";
+import CorrectionStartDialog from "@/features/study/CorrectionStartDialog.vue";
 import ProofreadingReport from "@/features/study/ProofreadingReport.vue";
 import ReviewWizard from "@/features/study/ReviewWizard.vue";
 import TranscriptPane from "@/features/study/TranscriptPane.vue";
@@ -70,6 +71,25 @@ async function openWizard(): Promise<VueWrapper> {
   await flushPromises();
   return wrapper;
 }
+
+describe("CorrectionStartDialog", () => {
+  it("keeps the reason on screen when the correction cannot start", async () => {
+    const reason = "這份字幕有 787 句的時間對不上錄音，無法重聽核對。請先重新轉錄這部影片。";
+    const startVideoJob = vi.fn<WorkspaceTransferClient["startVideoJob"]>().mockRejectedValue(httpFailure(409, reason));
+    useCaptionsStore().setClient({ ...fakeClient().client, startVideoJob });
+    wrapper = mount(CorrectionStartDialog, { props: { open: true }, attachTo: document.body, global: { plugins: [pinia] } });
+    const alert = () => document.querySelector("[role=alert]")?.textContent;
+    document.querySelector<HTMLButtonElement>("[data-testid=correction-start]")!.click();
+    await flushPromises();
+    expect(startVideoJob).toHaveBeenCalledWith("video", "ai_correct", { passes: 7 }, "");
+    expect(alert()).toBe(reason);
+    expect(wrapper.emitted("close")).toBeUndefined();
+
+    await wrapper.setProps({ open: false });
+    await wrapper.setProps({ open: true });
+    expect(alert()).toBeUndefined();
+  });
+});
 
 describe("ReviewWizard", () => {
   it("asks one question at a time and moves on after each answer", async () => {

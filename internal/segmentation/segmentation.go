@@ -589,8 +589,10 @@ func proportionalTimes(layout *textLayout, spans [][2]int, startMS, endMS int) [
 	return times
 }
 
+// wordChar reports what a word in Latin letters is made of. Such a word ends where
+// another script begins: Chinese sets AI between its own characters without spaces.
 func wordChar(value rune) bool {
-	return unicode.IsLetter(value) || unicode.IsNumber(value)
+	return unicode.Is(unicode.Latin, value) || unicode.IsNumber(value)
 }
 
 // findWord locates needle inside text at or after cursor and reports the

@@ -559,6 +559,54 @@ func TestInventedClipIsNotEvidence(t *testing.T) {
 	}
 }
 
+// Earlier releases left whole passages at a single moment. The recording has
+// something else there, so another hearing says nothing about them.
+func TestCuesOutOfPlaceAreNotHeardAgain(t *testing.T) {
+	texts := []string{}
+	for i := range 40 {
+		texts = append(texts, fmt.Sprintf("第%d段提到 Kubernetes 的設定。", i))
+	}
+	cues := cuesOf(texts...)
+	for i := 10; i < 30; i++ {
+		cues[i].StartMS, cues[i].EndMS = int64(40000+i-10), int64(40000+i-9)
+	}
+	cues[30].StartMS = 40020 // stays on screen until the times are right again
+	m := &model{t: t}
+	tools := m.tools()
+	tools.Independent, tools.ListenMS = true, 3600000
+	tools.Listen = func(clip Clip) (string, error) {
+		said := ""
+		for i, text := range texts {
+			if at := int64(i) * 4000; at+3800 > clip.StartMS && at < clip.EndMS {
+				said += text
+			}
+		}
+		return said, nil
+	}
+	if off := Misplaced(cues); len(off) != 20 || !off[11] || !off[30] {
+		t.Errorf("out of place: %v", off)
+	}
+	result := mustRun(t, cues, Options{Rounds: 7}, tools)
+	if len(result.Texts) != 0 || len(result.Doubts) != 0 || len(result.Minor) != 0 {
+		t.Errorf("texts %v, doubts %+v, minor %+v", result.Texts, result.Doubts, result.Minor)
+	}
+	if result.Clips == 0 || result.HeardMS > 100_000 {
+		t.Errorf("%d clips, %d ms", result.Clips, result.HeardMS)
+	}
+}
+
+// Fast talkers, short answers, a late start and people talking at once are in place.
+func TestQuickSpeechIsInPlace(t *testing.T) {
+	cues := []Cue{{ID: 1, StartMS: 90_000, EndMS: 90_080, Text: "對。"}, {ID: 2, StartMS: 90_080, EndMS: 91_100, Text: "這個其實就是我們剛剛講的"}}
+	for i := range 40 {
+		at := int64(91_100 + i*900)
+		cues = append(cues, Cue{ID: int64(i + 3), StartMS: at, EndMS: at + 60, Text: "and that is what we do"})
+	}
+	if off := Misplaced(cues); len(off) != 0 {
+		t.Errorf("out of place: %v", off)
+	}
+}
+
 func TestListeningStaysWithinItsBudget(t *testing.T) {
 	texts := []string{}
 	for i := range 60 {

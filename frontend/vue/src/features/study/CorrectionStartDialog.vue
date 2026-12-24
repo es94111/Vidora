@@ -20,22 +20,26 @@ const toast = useToast();
 
 const passes = ref(MAX_CORRECTION_PASSES);
 const starting = ref(false);
+const error = ref("");
 
 watch(() => props.open, (open) => {
+  if (!open) return;
+  error.value = "";
   // 網站預設若是「不校正」，在這裡按下開始就代表想校正，改用最高品質。
-  if (open) passes.value = defaultCorrectionPasses(session.capabilities?.correctionPasses) || MAX_CORRECTION_PASSES;
+  passes.value = defaultCorrectionPasses(session.capabilities?.correctionPasses) || MAX_CORRECTION_PASSES;
 }, { immediate: true });
 
 async function start(): Promise<void> {
   if (starting.value) return;
   starting.value = true;
+  error.value = "";
   try {
     await captions.startVideoJob("ai_correct", { passes: passes.value }, "");
     emit("close");
     toast.show("success", "已開始校正，完成後逐字稿會自動更新");
     await jobs.refreshActive();
   } catch (cause) {
-    toast.show("error", failureMessage(cause));
+    error.value = failureMessage(cause);
   } finally {
     starting.value = false;
   }
@@ -48,6 +52,7 @@ async function start(): Promise<void> {
       <p>AI 會逐輪找出可能聽錯的字，重聽存疑的片段後再修改。改過的地方都看得到原文，也能逐一改回。</p>
       <CorrectionPasses v-model="passes" :allow-off="false" :disabled="starting" />
       <p class="study-note">改過的句子會重新翻譯。影片越長，需要的時間越久，可以先離開這個頁面。</p>
+      <p v-if="error" class="study-error" role="alert">{{ error }}</p>
     </div>
     <template #footer>
       <button class="outline-button" type="button" :disabled="starting" @click="emit('close')">取消</button>

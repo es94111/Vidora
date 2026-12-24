@@ -285,3 +285,27 @@ func TestAudioStaysOnTheClockOfTheFile(t *testing.T) {
 		}
 	}
 }
+
+// Some services time "alignment。AI" as one word, because no space separates it.
+// Each sentence keeps the moment its own half was said.
+func TestWordsJoinedByAFullWidthMarkAreTimedApart(t *testing.T) {
+	word := func(text string, start, end float64) map[string]any {
+		return map[string]any{"text": text, "start": start, "end": end}
+	}
+	segments, _, err := NormalizeClip(10, 50, map[string]any{"segments": []any{map[string]any{
+		"start": 0.0, "end": 40.0, "text": "我談 alignment。AI 有 0.3，會學。",
+		"words": []any{word("我", 0, 0.5), word("談", 0.5, 1), word("alignment。AI", 1, 2.2), word("有", 3, 3.2),
+			word("0.3", 3.2, 3.8), word("，會", 3.8, 4.2), word("學", 4.2, 4.4), word("。", 4.4, 4.5)},
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := JoinClips([]Clip{{Audio: Range{10, 50}, Own: Range{10, 50}}}, [][]any{segments}, nil, nil)
+	if len(rows) != 2 {
+		t.Fatalf("rows = %v", rows)
+	}
+	first, second := rows[0].(map[string]any), rows[1].(map[string]any)
+	if first["end_ms"] != 12000 || second["start_ms"] != 12000 || len(second["word_timings"].([]any)) != 5 {
+		t.Errorf("first ends at %v, second = %v", first["end_ms"], second)
+	}
+}
