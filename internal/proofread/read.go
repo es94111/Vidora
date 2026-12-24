@@ -368,6 +368,7 @@ func (r *run) read() error {
 				s.Tried[id] = r.evidence(r.at[id])
 			}
 		}
+		r.heedTable()
 		r.suspect()
 		r.echo()
 		r.compareHearings()
@@ -454,6 +455,30 @@ func (r *run) leaks(at int, before, after string) bool {
 		added := squash(h.to)
 		return h.from == "" && utf8.RuneCountInString(added) > 1 && strings.Contains(near, added)
 	})
+}
+
+// heedTable puts the listed words in the place of whatever else the reader made of the same
+// mistake. It saw that something is wrong, but not what the words are often taken for.
+func (r *run) heedTable() {
+	for n := range r.state.Ideas {
+		item := &r.state.Ideas[n]
+		for _, pair := range r.confusions {
+			if item.Source != "" || pair.kind != oneFits || !strings.Contains(squash(item.Before), pair.key) {
+				continue
+			}
+			c := r.words(item.Before, item.After)
+			places := pair.find(c.a)
+			guess := func(h hunk) bool {
+				return squash(h.to) != squash(pair.right) && slices.ContainsFunc(places, func(at [2]int) bool { return h.a0 < at[1] && at[0] < h.a1 })
+			}
+			if !slices.ContainsFunc(c.hunks, guess) || r.asked(item.Cue, hunk{from: written(c.a[places[0][0]:places[0][1]]), to: pair.right}) {
+				continue
+			}
+			item.After, _ = swap(c.apply(func(i int) bool { return !guess(c.hunks[i]) }), pair)
+			item.Why = "這兩個詞常常聽錯"
+			break
+		}
+	}
 }
 
 // suspect puts words to the judge that are often taken for others: the ones in the

@@ -249,3 +249,35 @@ func TestListedWordsAmongOtherChanges(t *testing.T) {
 		}
 	}
 }
+
+// A reader that finds a listed mistake but does not know what was meant is no reason to
+// ask: the table does.
+func TestTheTableKnowsBetterThanAGuess(t *testing.T) {
+	lines := []string{"打開檔案中文，找到下栽的資料夾。", "這個檔案中文字會變成亂碼。", "今天就先講到這裡。"}
+	m := &model{t: t, reads: replaces("檔案中文，", "終端機，", "下栽", "下載"), picks: prefers("檔案總管", "下載")}
+	result := mustRun(t, cuesOf(lines...), mandarin, m.tools())
+	if want := map[int64]string{1: "打開檔案總管，找到下載的資料夾。"}; !reflect.DeepEqual(result.Texts, want) || len(result.Doubts)+len(result.Names) != 0 {
+		t.Errorf("texts %v, doubts %+v", result.Texts, result.Doubts)
+	}
+	// What the reader proposes instead still counts where the table is wrong.
+	m = &model{t: t, reads: replaces("英檔", "應當"), picks: prefers("應當")}
+	if result = mustRun(t, cuesOf("他英檔知道這件事。", "今天就先講到這裡。"), mandarin, m.tools()); result.Texts[1] != "他應當知道這件事。" || len(result.Doubts) != 0 {
+		t.Errorf("the reader was right: %v, doubts %+v", result.Texts, result.Doubts)
+	}
+}
+
+// The title is spelled by a person.
+func TestTheTitleVouchesForAListedName(t *testing.T) {
+	lines := []string{"大家好，我是魏保哥。", "魏保哥今天示範怎麼除錯。", "今天就先講到這裡。"}
+	for theme, want := range map[string]map[int64]string{
+		"Will 保哥的技術分享": {1: "大家好，我是 Will 保哥。", 2: "Will 保哥今天示範怎麼除錯。"},
+		"技術分享":         {},
+	} {
+		m := &model{t: t, people: []string{"魏保哥"}, picks: prefers("Will")}
+		options := mandarin
+		options.Theme = theme
+		if result := mustRun(t, cuesOf(lines...), options, m.tools()); !reflect.DeepEqual(result.Texts, want) {
+			t.Errorf("%s: texts %v, names %+v", theme, result.Texts, result.Names)
+		}
+	}
+}

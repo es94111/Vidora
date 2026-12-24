@@ -406,6 +406,20 @@ func TestTheTableDoesNotApplyEverywhere(t *testing.T) {
 
 func TestConfusionsAreConsistent(t *testing.T) {
 	seen := map[string]string{}
+	for line := range strings.Lines(confusionFile + chineseConfusionFile) {
+		fields := strings.Split(strings.TrimSpace(line), "\t")
+		if strings.HasPrefix(line, "#") || len(fields) < 3 {
+			continue
+		}
+		if !slices.Contains([]string{noWords, oneFits, bothFit}, fields[2]) {
+			t.Errorf("what does %q mean?", line)
+		}
+		for longer := range strings.SplitSeq(strings.Join(fields[3:], "|"), "|") {
+			if !slices.ContainsFunc(strings.Split(fields[1], "|"), func(wrong string) bool { return strings.Contains(longer, wrong) }) && len(fields) > 3 {
+				t.Errorf("%q has none of the wrong words: %s", longer, fields[1])
+			}
+		}
+	}
 	all := slices.Concat(confusions, chineseConfusions)
 	for _, c := range all {
 		if c.right == "" || len(c.key) < 3 || c.key == squash(c.right) {

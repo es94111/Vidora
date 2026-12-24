@@ -322,6 +322,9 @@ func (r *run) settleIdea(item idea) []Doubt {
 			s.Refused[r.refusal(item.Cue, h)] = true
 		case unproven:
 			open[i] = outcome
+			if r.listed(h.from, h.to) == oneFits {
+				s.Refused[r.refusal(item.Cue, h)] = true // no recording will tell, see heedTable
+			}
 		}
 	}
 	text := r.rewrite(item, c, keep)
@@ -697,7 +700,7 @@ func leansNew(verdict string) bool {
 
 // spelling reports whether a homophone may replace h in its cue. How a name is
 // written cannot be heard, so only agreement with the rest of the transcript may
-// change it.
+// change it, or the title if the table knows the mistake.
 func (r *run) spelling(c comparison, h hunk) bool {
 	text, start, end := "", 0, 0
 	for i, item := range c.a {
@@ -714,7 +717,8 @@ func (r *run) spelling(c comparison, h hunk) bool {
 		if at < 0 || start < at || end > at+len(name) {
 			continue
 		}
-		return r.uses(name[:start-at]+h.to+name[end-at:]) >= r.uses(name)
+		next := name[:start-at] + h.to + name[end-at:]
+		return r.listed(h.from, h.to) == oneFits && r.vouched(next) || r.uses(next) >= r.uses(name)
 	}
 	return true
 }
