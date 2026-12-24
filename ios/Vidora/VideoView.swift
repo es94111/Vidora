@@ -125,13 +125,15 @@ struct VideoView: View {
                         .disabled(model.jobActionMessage != nil || (model.detail?.segments.isEmpty ?? true)
                                   || (model.job?.isActive ?? false))
                     }
-                    Button {
-                        confirmRetranslate = true
-                    } label: {
-                        Label("重新翻譯（先比較）", systemImage: "character.bubble")
+                    if !model.chineseOnly {
+                        Button {
+                            confirmRetranslate = true
+                        } label: {
+                            Label("重新翻譯（先比較）", systemImage: "character.bubble")
+                        }
+                        .disabled(model.jobActionMessage != nil || (model.detail?.segments.isEmpty ?? true)
+                                  || !app.config.canUseAI || (model.job?.isActive ?? false))
                     }
-                    .disabled(model.jobActionMessage != nil || (model.detail?.segments.isEmpty ?? true)
-                              || !app.config.canUseAI || (model.job?.isActive ?? false))
                     Divider()
                     Button {
                         moving = MoveRequest(videoIDs: [model.videoID], currentFolderID: model.detail?.folderId)
@@ -415,7 +417,7 @@ struct TranscribeSheet: View {
                     LanguagePicker(languageID: $languageID)
                 } footer: {
                     if replacingSubtitles {
-                        Text("重新處理會以新的逐字稿取代目前字幕（舊版本可在網頁版的版本紀錄還原），人工修改過的小節會保留。")
+                        Text("重新處理會以新的逐字稿取代目前字幕（舊版本可在網頁版的「版本」檢視），人工修改過的小節會保留。")
                     }
                 }
                 if app.config.canChooseCorrection {

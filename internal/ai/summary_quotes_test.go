@@ -254,3 +254,107 @@ func TestReadingPromptAsksForWhatTheCheckAccepts(t *testing.T) {
 		t.Fatal(fmt.Sprint(err), got["summary_full_original"])
 	}
 }
+
+func chineseRows() []map[string]any {
+	return []map[string]any{
+		{"start_ms": 1000, "end_ms": 9000, "source_text": "這堂課談怎麼駕馭AI，讓 agent 長時間執行任務，而且不會中途出錯。", "translated_text": "這堂課談如何駕馭 AI"},
+		{"start_ms": 9000, "end_ms": 15000, "source_text": "接著介紹賽局理論，說明 Nash equilibrium 為什麼是核心。", "translated_text": "接著介紹賽局理論"},
+	}
+}
+
+// Asked for an "original" of a Chinese talk full of English terms, models wrote it
+// in English. The check refused that, so no new summary was ever stored.
+func TestChineseTalkHasOneSummary(t *testing.T) {
+	draft := map[string]any{"intro_zh": "講者說明怎麼讓 agent 長時間工作而不出錯。", "summary_zh": "重點是「駕馭AI」。", "intro_original": "An intro nobody asked for.",
+		"summary_full_zh": "## 核心結論\n先學會駕馭。\n\n## 章節重點\n- [00:00:01] 駕馭\n- [00:00:09] 賽局\n\n" +
+			"## 關鍵引述\n- [00:00:09] 「說明 Nash equilibrium 為什麼是核心」 — 全課的主軸\n- [00:00:01] 「沒有人說過這句話」\n\n## 行動項目\n- 講者未明示"}
+	english := map[string]any{}
+	for key, value := range draft {
+		english[key] = value
+	}
+	english["intro_zh"] = strings.Repeat("This lecture explains how an agent keeps working without mistakes. ", 3)
+	good := repairReplyOf(t, draft)
+	script := &repairScript{replies: []repairReply{repairReplyOf(t, english), good, good}}
+	var stats ai.ReadingStats
+	got, err := ai.GenerateReadingWithStats(script.complete, chineseRows(), nil, "[00:00:01] 駕馭\n[00:00:09] 賽局", 1, &stats)
+	if err != nil || len(got) != 3 || got["intro_zh"] != draft["intro_zh"] || got["summary_zh"] != draft["summary_zh"] || stats.Repaired != 1 || stats.Completed != 1 {
+		t.Fatalf("%v, %v, %+v", got, err, stats)
+	}
+	if quotes := section(t, got["summary_full_zh"], "關鍵引述"); quotes != "- [00:00:09] 「說明 Nash equilibrium 為什麼是核心」 — 全課的主軸" {
+		t.Errorf("quotes %q", quotes)
+	}
+	system, user := repairMessage(t, script.calls[0], "system"), repairMessage(t, script.calls[0], "user")
+	repairExpectContains(t, "request", user, "產生以下三個欄位", "逐字稿原句", "這堂課談怎麼駕馭AI")
+	repairExpectAbsent(t, "request", system+user, "_original", "原文版本使用", "雙語", "兩種語言", "譯文", "譯引", "這堂課談如何駕馭 AI")
+	repair, review := script.calls[1].messages, script.calls[2].messages
+	repairExpectContains(t, "repair request", textOfJSON(t, repair[len(repair)-1].Content), "- intro_zh：語言不符。問題所在：這一欄要用台灣繁體中文寫")
+	repairExpectContains(t, "review request", textOfJSON(t, review[len(review)-1].Content), "只回傳修訂後的完整三欄 JSON。")
+}
+
+// chapteredTalk is a talk of so many minutes with a chapter in each, and highlights
+// is a summary that covers the listed ones.
+func chapteredTalk(minutes int) (rows []map[string]any, index string) {
+	for i := range minutes {
+		rows = append(rows, map[string]any{"start_ms": i * 60_000, "end_ms": i*60_000 + 50_000, "source_text": "And now we turn to the next topic of the talk."})
+		index += fmt.Sprintf("[00:%02d:00] Topic\n", i)
+	}
+	return rows, index
+}
+
+func highlights(chapters ...int) map[string]any {
+	en, zh := "", ""
+	for _, i := range chapters {
+		name := strings.Repeat("a", i%20+2) + strings.Repeat("b", i/20)
+		en += fmt.Sprintf("- [00:%02d:00] Topic %s\n", i, name)
+		zh += fmt.Sprintf("- [00:%02d:00] 主題 %s\n", i, name)
+	}
+	return repairFields(map[string]any{
+		"summary_full_original": strings.Replace(repairValidOriginal, "- Setup", en, 1),
+		"summary_full_zh":       strings.Replace(repairValidChinese, "- 設定", zh, 1),
+	})
+}
+
+func TestRepairListsEveryChapterOfALongTalk(t *testing.T) {
+	rows, index := chapteredTalk(45)
+	every := []int{}
+	for i := range 45 {
+		every = append(every, i)
+	}
+	script := &repairScript{replies: []repairReply{repairReplyOf(t, highlights(0, 1)), repairReplyOf(t, highlights(every...)), {err: errors.New("stop")}}}
+	var stats ai.ReadingStats
+	got, _ := ai.GenerateReadingWithStats(script.complete, rows, nil, index, 1, &stats)
+	messages := script.calls[1].messages
+	repairExpectContains(t, "repair request", textOfJSON(t, messages[len(messages)-1].Content), "[00:00:00]、[00:01:00]", "[00:43:00]、[00:44:00]\n")
+	if stats.Repaired != 2 || !strings.Contains(got["summary_full_zh"], "[00:44:00]") {
+		t.Errorf("%+v, %q", stats, got["summary_full_zh"])
+	}
+}
+
+// Leaving out a chapter is no false statement. The fullest version is worth more
+// than none, or than one about an earlier transcript.
+func TestSummaryThatLeavesOutAChapterIsKept(t *testing.T) {
+	rows, index := chapteredTalk(4)
+	some, fewer := repairReplyOf(t, highlights(0, 1, 3)), repairReplyOf(t, highlights(0, 3))
+	for name, replies := range map[string][]repairReply{
+		"the best of the first draft":  {some, some, fewer, fewer},
+		"the best of the later review": {fewer, fewer, some, some},
+	} {
+		script := &repairScript{replies: replies}
+		got, err := ai.GenerateReviewedAssets(script.complete, rows, nil, index, 1)
+		if err == nil || !strings.Contains(err.Error(), "章節起點覆蓋不完整") || len(got) != 6 {
+			t.Errorf("%s: %d fields, %v", name, len(got), err)
+		}
+		for _, key := range []string{"summary_full_original", "summary_full_zh"} {
+			if !strings.Contains(got[key], "[00:01:00]") {
+				t.Errorf("%s: %s = %q", name, key, got[key])
+			}
+		}
+	}
+	invented := highlights(0, 1, 3)
+	invented["summary_full_zh"] = strings.Replace(textOfJSON(t, invented["summary_full_zh"]), "主題", "915 個套件", 1)
+	bad := repairReplyOf(t, invented)
+	script := &repairScript{replies: []repairReply{bad, bad}}
+	if got, _ := ai.GenerateReviewedAssets(script.complete, rows, nil, index, 1); got["summary_full_zh"] != "" {
+		t.Errorf("a false statement was kept: %q", got["summary_full_zh"])
+	}
+}

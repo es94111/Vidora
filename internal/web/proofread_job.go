@@ -39,6 +39,9 @@ const (
 	// With more than one cue in misplacedLimit at a wrong time, only a new
 	// transcription helps.
 	misplacedLimit = 10
+	// correctionShareOfJob is the progress, in percent, at which a correction of its
+	// own is done and the changed sentences are translated again.
+	correctionShareOfJob = 90
 )
 
 var errCorrectionPasses = errors.New(messageJobPassesRange)
@@ -73,7 +76,7 @@ func (s *Server) jobStepAICorrect(ctx context.Context, job *jobs.Context) error 
 	standalone := job.Kind == "ai_correct"
 	window := jobStepWindows["ai_correct"]
 	if standalone {
-		window = [2]int{0, 100}
+		window = [2]int{0, correctionShareOfJob}
 	}
 	skip := func(reason string) error {
 		_, err := job.SaveCheckpoint(ctx, map[string]any{"ai_correction_done": true, "ai_correction_skipped": reason})

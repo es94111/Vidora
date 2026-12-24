@@ -17,6 +17,7 @@ defineProps<{
   prefs: CaptionPreferenceStore;
   visible: boolean;
   styleExpanded: boolean;
+  chineseOnly: boolean;
 }>();
 const emit = defineEmits<{
   "mode-change": [mode: string];
@@ -31,6 +32,7 @@ const emit = defineEmits<{
     :mode="prefs.mode()"
     :format="prefs.format()"
     :format-title="SHARE_VIEWER_COPY.captionFormatTitle"
+    :chinese-only="chineseOnly"
     :style-expanded="styleExpanded"
     style-controls="shareDock"
     data-testid="share-caption-bar"

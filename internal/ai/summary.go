@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"sort"
 	"strconv"
@@ -765,6 +766,10 @@ func generateReading(complete CompleteFunc, segments []map[string]any, onProgres
 	if len(segments) == 0 {
 		return nil, errors.New("請先匯入或轉錄字幕，再產生閱讀內容。")
 	}
+	form := bilingualForm
+	if chineseTalk(segments) {
+		form, segments = chineseForm, spokenOnly(segments)
+	}
 	lines, err := TranscriptLines(segments)
 	if err != nil {
 		return nil, err
@@ -784,16 +789,16 @@ func generateReading(complete CompleteFunc, segments []map[string]any, onProgres
 	}
 	chapters = headRunes(chapters, 12000)
 	proof := indexReadingProof(segments, chapters)
+	proof.keys = form.keys
 	if chapters != "" {
 		chapters = "章節索引（僅供定位，依逐字稿核實）：\n" + chapters + "\n\n"
 	}
 	chapters += proof.excerpts
-	quoteRule := readingQuoteRule
 	if legacy {
-		quoteRule = "" // Saved jobs replay the request they were created with.
+		form.quotes = "" // Saved jobs replay the request they were created with.
 	}
-	messages := readingMessages(quoteRule, chapters+transcript)
-	result, draftErr := generateDraft(complete, chapters+transcript, messages)
+	messages := form.messages(chapters + transcript)
+	result, draftErr := generateDraft(complete, form, chapters+transcript, messages)
 	if result == nil || legacy && draftErr != nil {
 		return nil, draftErr
 	}
@@ -831,7 +836,7 @@ func generateReading(complete CompleteFunc, segments []map[string]any, onProgres
 		}
 		focus := "依逐字稿逐章檢查上一稿，找出漏掉的實例、誤譯、錯誤引述、時間點及不受支持的推論，據實修正。"
 		if round > 1 {
-			focus = "分別以原文母語者與台灣讀者的角度潤飾上一稿，消除翻譯腔與重複，交叉核對六欄專名、數字及限制，不刪除具體證據。"
+			focus = form.polish
 		}
 		allPartsReviewed := true
 		if chunks != nil {
@@ -848,8 +853,8 @@ func generateReading(complete CompleteFunc, segments []map[string]any, onProgres
 			summaries = parts
 			transcript = RenderChunkSummaries(summaries) + reviewExcerpts(chunks, string(previous))
 		}
-		review := readingMessages(quoteRule, chapters+transcript)
-		review = append(review, Message{Role: "assistant", Content: string(previous)}, Message{Role: "user", Content: focus + "只回傳修訂後的完整六欄 JSON。"})
+		review := form.messages(chapters + transcript)
+		review = append(review, Message{Role: "assistant", Content: string(previous)}, Message{Role: "user", Content: focus + form.reply})
 		raw, err := complete(review, true)
 		if err != nil {
 			stats.note("複審模型呼叫失敗")
@@ -864,7 +869,7 @@ func generateReading(complete CompleteFunc, segments []map[string]any, onProgres
 		}
 		// Let the same single repair handle missing and factually invalid
 		// fields. A rejected repair must leave the verified draft intact.
-		revised, _ := normalizeDraft(payload)
+		revised, _ := normalizeDraft(payload, form.keys)
 		result, err = proof.verify(complete, review, revised, result, stats)
 		if err != nil {
 			reviewErr = errors.Join(reviewErr, err)
@@ -873,7 +878,7 @@ func generateReading(complete CompleteFunc, segments []map[string]any, onProgres
 		}
 	}
 	// A later round can supply what the first draft lacked.
-	if len(result) < len(readingAssetKeys) {
+	if len(result) < len(form.keys) {
 		reviewErr = errors.Join(draftErr, reviewErr)
 	}
 	return result, reviewErr
@@ -920,24 +925,73 @@ const readingQuoteRule = "關鍵引述每則一行，格式為「- [HH:MM:SS] �
 	"其他段落與欄位的引號只放逐字稿裡真的說過的話，自訂的說法與強調不加引號。" +
 	"沒有可引述的句子時，原文版只寫「" + missingQuoteEN + "」，中文版只寫「" + missingQuoteZH + "」。"
 
-func readingMessages(quoteRule, transcript string) []Message {
+// readingForm is what a summary consists of and how it is asked for.
+type readingForm struct {
+	keys                                  []string
+	system, fields, quotes, polish, reply string
+}
+
+var bilingualForm = readingForm{
+	keys:   readingAssetKeys,
+	system: readingAssetSystemPrompt,
+	fields: "產生以下六個欄位：intro_original（一段原文簡介）、intro_zh（一段繁中簡介）、" +
+		"summary_original（原文精簡總結）、summary_zh（繁中精簡總結），以上四欄必須是非空字串。" +
+		"summary_full_original 與 summary_full_zh 也必須是 Markdown 字串，並各自以四個二級標題分節：" +
+		"Core conclusion／核心結論、Chapter highlights／章節重點、Key quotes／關鍵引述、" +
+		"Action items／行動項目；章節重點與行動項目使用清單。不可回傳巢狀 JSON 物件作為完整總結，" +
+		"不可補造逐字稿沒有支持的事實。若沒有可核對的引述，明確寫出沒有提供引述。" +
+		"六欄都必須有內容。",
+	quotes: readingQuoteRule,
+	polish: "分別以原文母語者與台灣讀者的角度潤飾上一稿，消除翻譯腔與重複，交叉核對六欄專名、數字及限制，不刪除具體證據。",
+	reply:  "只回傳修訂後的完整六欄 JSON。",
+}
+
+// chineseForm is for a talk in Chinese, which has no version in another language.
+// Asked for one, models wrote it in English.
+var chineseForm = readingForm{
+	keys: []string{"intro_zh", "summary_zh", "summary_full_zh"},
+	system: strings.NewReplacer(
+		"原文版本使用逐字稿主要語言，中文版本使用台灣繁體中文。原文是英文時，原文各欄用自然英文。", "影片說的是中文，各欄都用台灣繁體中文寫，只有這一個版本。",
+		"以原音逐字稿為準，譯文只供參照。雙語的事實、數量、專名、時序與限制需一致，", "事實、數量、專名、時序與限制需與逐字稿一致，",
+		"中文譯引加註譯文。", "",
+		"再以同一組證據分別撰寫兩種語言。", "再據以撰寫。",
+		"兩份完整總結使用相同的關鍵數據和章節起點 [HH:MM:SS]。", "章節起點寫成 [HH:MM:SS]。",
+	).Replace(readingAssetSystemPrompt),
+	fields: "產生以下三個欄位：intro_zh（一段簡介）、summary_zh（精簡總結），這兩欄必須是非空字串。" +
+		"summary_full_zh（完整總結）也必須是 Markdown 字串，以四個二級標題分節：核心結論、章節重點、關鍵引述、行動項目；" +
+		"章節重點與行動項目使用清單。不可回傳巢狀 JSON 物件作為完整總結，" +
+		"不可補造逐字稿沒有支持的事實。若沒有可核對的引述，明確寫出沒有提供引述。" +
+		"三欄都必須有內容。",
+	quotes: "關鍵引述每則一行，格式為「- [HH:MM:SS] 「逐字稿原句」 — 說明」。引號內照抄逐字稿的原句，" +
+		"連同口誤、重複、數字與否定詞，不可改寫、刪節或合併不同段落；時間取自該句所在的那一行。" +
+		"其他段落與欄位的引號只放逐字稿裡真的說過的話，自訂的說法與強調不加引號。" +
+		"沒有可引述的句子時只寫「" + missingQuoteZH + "」。",
+	polish: "以台灣讀者的角度潤飾上一稿，消除重複與贅詞，交叉核對三欄專名、數字及限制，不刪除具體證據。",
+	reply:  "只回傳修訂後的完整三欄 JSON。",
+}
+
+func (form readingForm) messages(transcript string) []Message {
 	return []Message{
-		{Role: "system", Content: readingAssetSystemPrompt},
-		{Role: "user", Content: "產生以下六個欄位：intro_original（一段原文簡介）、intro_zh（一段繁中簡介）、" +
-			"summary_original（原文精簡總結）、summary_zh（繁中精簡總結），以上四欄必須是非空字串。" +
-			"summary_full_original 與 summary_full_zh 也必須是 Markdown 字串，並各自以四個二級標題分節：" +
-			"Core conclusion／核心結論、Chapter highlights／章節重點、Key quotes／關鍵引述、" +
-			"Action items／行動項目；章節重點與行動項目使用清單。不可回傳巢狀 JSON 物件作為完整總結，" +
-			"不可補造逐字稿沒有支持的事實。若沒有可核對的引述，明確寫出沒有提供引述。" +
-			"六欄都必須有內容。" + quoteRule + JSONReplyRules + "\n\n逐字稿或分段摘要：\n" + transcript},
+		{Role: "system", Content: form.system},
+		{Role: "user", Content: form.fields + form.quotes + JSONReplyRules + "\n\n逐字稿或分段摘要：\n" + transcript},
 	}
 }
 
+// spokenOnly leaves out the translation, which says the same in a Chinese talk.
+func spokenOnly(segments []map[string]any) []map[string]any {
+	rows := make([]map[string]any, len(segments))
+	for i, segment := range segments {
+		rows[i] = maps.Clone(segment)
+		delete(rows[i], "translated_text")
+	}
+	return rows
+}
+
 // Only accepted fields enter the new draft. Callers decide how to repair omissions.
-func normalizeDraft(payload map[string]any) (map[string]string, []string) {
+func normalizeDraft(payload map[string]any, keys []string) (map[string]string, []string) {
 	result := map[string]string{}
 	var invalid []string
-	for _, key := range readingAssetKeys {
+	for _, key := range keys {
 		text, ok := NormalizeReadingAsset(key, payload[key], false)
 		if ok {
 			result[key] = text
@@ -949,15 +1003,15 @@ func normalizeDraft(payload map[string]any) (map[string]string, []string) {
 }
 
 // generateDraft returns the fields that can be read. With an error these are
-// not all six, and nil if there was no reply to read at all.
-func generateDraft(complete CompleteFunc, transcript string, messages []Message) (map[string]string, error) {
+// not all of them, and nil if there was no reply to read at all.
+func generateDraft(complete CompleteFunc, form readingForm, transcript string, messages []Message) (map[string]string, error) {
 	var payload map[string]any
 	for attempt := 1; ; attempt++ {
 		raw, err := complete(messages, true)
 		if err != nil {
 			return nil, err
 		}
-		fields, reason, failure := readReadingAssets(raw)
+		fields, reason, failure := readReadingAssets(raw, form.keys)
 		if failure == nil {
 			payload = fields
 			break
@@ -966,16 +1020,16 @@ func generateDraft(complete CompleteFunc, transcript string, messages []Message)
 			if fields == nil {
 				return nil, failure
 			}
-			result, _ := normalizeDraft(fields)
+			result, _ := normalizeDraft(fields, form.keys)
 			return result, failure
 		}
 		messages = withSummaryCorrection(messages, raw, reason)
 	}
-	result, invalid := normalizeDraft(payload)
+	result, invalid := normalizeDraft(payload, form.keys)
 	if len(invalid) == 0 {
 		return result, nil
 	}
-	return repairFullSummaries(complete, transcript, payload, result, invalid)
+	return repairFullSummaries(complete, form, transcript, payload, result, invalid)
 }
 
 func readingObject(raw string) (map[string]any, string, error) {
@@ -991,15 +1045,15 @@ func readingObject(raw string) (map[string]any, string, error) {
 	return payload, "", nil
 }
 
-// readReadingAssets checks a reading-asset reply: a JSON object whose four
+// readReadingAssets checks a reading-asset reply: a JSON object whose
 // short bodies are usable. It returns the object if there is one, and the rule
 // the reply broke (for the corrective retry) with the error the call fails with.
-func readReadingAssets(raw string) (map[string]any, string, error) {
+func readReadingAssets(raw string, keys []string) (map[string]any, string, error) {
 	payload, reason, err := readingObject(raw)
 	if err != nil {
 		return nil, reason, err
 	}
-	for _, key := range readingAssetKeys {
+	for _, key := range keys {
 		if isFullSummaryKey(key) {
 			continue
 		}
@@ -1036,7 +1090,7 @@ type summaryFault struct {
 // repairFullSummaries asks the model to reformat only the complete summaries
 // it got wrong, keeping every field that already passed. A summary that stays
 // unreadable is missing from the result.
-func repairFullSummaries(complete CompleteFunc, transcript string, payload map[string]any, result map[string]string, invalid []string) (map[string]string, error) {
+func repairFullSummaries(complete CompleteFunc, form readingForm, transcript string, payload map[string]any, result map[string]string, invalid []string) (map[string]string, error) {
 	current := map[string]any{}
 	faults := map[string]summaryFault{}
 	var notes []string
@@ -1047,8 +1101,8 @@ func repairFullSummaries(complete CompleteFunc, transcript string, payload map[s
 	}
 	for attempt := 1; attempt <= summaryRepairAttempts && len(invalid) > 0; attempt++ {
 		reply, err := complete([]Message{
-			{Role: "system", Content: readingAssetSystemPrompt},
-			{Role: "user", Content: summaryRepairPrompt(invalid, current, faults, transcript)},
+			{Role: "system", Content: form.system},
+			{Role: "user", Content: summaryRepairPrompt(form, invalid, current, faults, transcript)},
 		}, true)
 		if err != nil {
 			return nil, err
@@ -1078,7 +1132,7 @@ func repairFullSummaries(complete CompleteFunc, transcript string, payload map[s
 	return result, nil
 }
 
-func summaryRepairPrompt(keys []string, current map[string]any, faults map[string]summaryFault, transcript string) string {
+func summaryRepairPrompt(form readingForm, keys []string, current map[string]any, faults map[string]summaryFault, transcript string) string {
 	var b strings.Builder
 	b.WriteString("你上一次的回覆中，下列欄位的格式不符合要求，請只重新產生這些欄位：\n")
 	for _, key := range keys {
@@ -1094,7 +1148,7 @@ func summaryRepairPrompt(keys []string, current map[string]any, faults map[strin
 		"不可加編號、符號、冒號，也不可中英並列。\n" +
 		"- 四個段落都必須有內容；章節重點與行動項目使用「- 」清單。\n" +
 		"- 不可補造逐字稿沒有支持的事實。\n" +
-		"- " + readingQuoteRule + "\n")
+		"- " + form.quotes + "\n")
 	for _, key := range keys {
 		b.WriteString(summaryFormatRule(key))
 	}

@@ -235,12 +235,15 @@ final class VideoModel {
         player.seek(to: milliseconds)
     }
 
+    var chineseOnly: Bool { detail?.chineseOnly == true }
+
     /// Keeps the native fullscreen captions on the subtitles chosen here.
     private func syncCaptions() {
+        let mode = SubtitleLines.mode(captionMode, chineseOnly: chineseOnly, hasCues: hasCues)
         captionLines = SubtitleLines.build(
-            segments: detail?.segments ?? [], cues: detail?.translationCues ?? [], mode: captionMode)
+            segments: detail?.segments ?? [], cues: detail?.translationCues ?? [], mode: mode)
         playingLines = SubtitleLines.build(
-            segments: detail?.shownSegments ?? [], cues: detail?.shownCues ?? [], mode: captionMode)
+            segments: detail?.shownSegments ?? [], cues: detail?.shownCues ?? [], mode: mode)
         player.setCaptions(CaptionTrack.cues(lines: playingLines))
     }
 

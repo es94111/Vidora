@@ -451,6 +451,8 @@ export interface ShareViewerCaptions {
   settings: CaptionsSettings | null;
   segments: CaptionsSegment[] | null;
   translationCues: CaptionsTranslationCue[] | null;
+  /** 影片說的是中文，只有一種字幕。 */
+  chineseOnly?: boolean;
   layout: CaptionsLayoutItem | null;
 }
 
@@ -598,6 +600,7 @@ export function decodeShareViewerCaptions(value: unknown): ShareViewerCaptions |
     translationCues: Array.isArray(value.translation_cues)
       ? value.translation_cues.map(decodeTranslationCue).filter((item): item is CaptionsTranslationCue => item !== null)
       : null,
+    chineseOnly: value.chinese_only === true,
     layout: decodeLayoutItem(value.layout),
   };
 }

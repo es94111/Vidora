@@ -14,6 +14,7 @@ import (
 	"unicode"
 
 	"github.com/es94111/vidora/internal/segmentation"
+	"github.com/es94111/vidora/internal/textlayout"
 )
 
 // Fields are the cue texts an operation may target.
@@ -223,6 +224,12 @@ func regexpReplace(pattern *regexp.Regexp, text, replacement string, remaining i
 	return pieces.String(), len(matches)
 }
 
+// ShownAsItself reports a translation nobody wrote. A Chinese line is displayed as its
+// own translation, and an editor sends back what it displayed.
+func ShownAsItself(source, stored, sent string) bool {
+	return stored == "" && sent == source && textlayout.LooksChinese(source)
+}
+
 func applySetText(cues, changes []map[string]any, operation map[string]any) ([]map[string]any, []map[string]any, error) {
 	index, err := cueIndex(cues, operation["id"])
 	if err != nil {
@@ -237,6 +244,9 @@ func applySetText(cues, changes []map[string]any, operation map[string]any) ([]m
 			continue
 		}
 		text := cleanText(value)
+		if field == "translated_text" && ShownAsItself(textOf(defaultValue(before["source_text"], "")), textOf(defaultValue(before[field], "")), text) {
+			continue
+		}
 		if text != textOf(defaultValue(before[field], "")) {
 			updated[field] = text
 			changed = append(changed, field)

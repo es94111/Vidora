@@ -62,6 +62,8 @@ export interface VideoDetailInfo extends VideoListItem {
   playerMedia: PlayerMedia | null;
   segments: SubtitleSegmentInfo[];
   translationCues: TranslationCueInfo[];
+  /** 影片說的是中文：只有繁體中文一種版本，不分原文與譯文。 */
+  chineseOnly?: boolean;
   captionTimeline?: {
     segments: SubtitleSegmentInfo[];
     translationCues: TranslationCueInfo[];
@@ -132,6 +134,7 @@ export function decodeVideoDetail(value: unknown): VideoDetailInfo | null {
     playerMedia: decodePlayerMedia(value),
     segments: decodeSubtitleSegments(isRecord(value) ? value.segments : null),
     translationCues: decodeTranslationCues(isRecord(value) ? value.translation_cues : null),
+    chineseOnly: isRecord(value) && value.chinese_only === true,
     settings: decodeVideoSettings(isRecord(value) ? value.settings : null),
     language: decodeLanguageSelection(isRecord(value) ? value.language : null),
   };

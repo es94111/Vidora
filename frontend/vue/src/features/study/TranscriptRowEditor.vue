@@ -48,7 +48,7 @@ async function save(): Promise<void> {
     return;
   }
   if (sourceChanged.value && !source.value.trim()) {
-    failure.value = "原文不能是空的。要刪掉整句，請到「字幕編輯」。";
+    failure.value = "這一句不能是空的。要刪掉整句，請到「字幕編輯」。";
     return;
   }
   saving.value = true;
@@ -88,11 +88,11 @@ function onKeydown(event: KeyboardEvent): void {
 <template>
   <form ref="form" class="tx-editor" data-testid="transcript-editor" @submit.prevent="save" @keydown="onKeydown">
     <label v-if="editsSource">
-      <span>原文</span>
+      <span>{{ captions.chineseOnly ? "字幕" : "原文" }}</span>
       <textarea v-model="source" rows="2" maxlength="10000" :disabled="saving"></textarea>
     </label>
     <label v-if="editsTranslation">
-      <span>中文</span>
+      <span>{{ captions.chineseOnly ? "字幕" : "中文" }}</span>
       <textarea v-model="translation" rows="2" maxlength="10000" :disabled="saving"></textarea>
     </label>
     <p v-if="failure" class="study-error" role="alert">{{ failure }}</p>

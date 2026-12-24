@@ -667,6 +667,30 @@ func TestCorrectionAsksForANewTranscriptWhenTheTimesAreOff(t *testing.T) {
 	}
 }
 
+// A repaired sentence says something else than its translation, which is made again.
+func TestRepairedLinesLoseTheirOldTranslation(t *testing.T) {
+	said := []string{"The model reads your files first.", "Then it runs the tests.", "Watch what it changes."}
+	rows := plainSegments(said...)
+	rows[0]["source_text"] = "The modal reads your files first."
+	for i, text := range []string{"對話框會先讀你的檔案。", "接著它執行測試。", "留意它改了什麼。"} {
+		rows[i]["translated_text"] = text
+	}
+	f := newTranslateJobFixture(t, rows)
+	f.useChat((&listener{said: map[string]string{"The modal reads your files first.": said[0]}}).serve(t))
+	f.run("ai_correct", nil, f.server.jobStepAICorrect)
+	segments, err := f.server.store.ListSegments(t.Context(), f.videoID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cues, err := f.server.store.ListTranslationCues(t.Context(), f.videoID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if segments[0]["source_text"] != said[0] || segments[0]["translated_text"] != "" || segments[1]["translated_text"] != "接著它執行測試。" || len(cues) != 2 {
+		t.Errorf("segments %v\ncues %v", segments, cues)
+	}
+}
+
 func TestPassagesOutOfPlaceAreNamedInTheJobLog(t *testing.T) {
 	f := newTranslateJobFixture(t, crowded(400, 20))
 	_, messages := f.run("ai_correct", nil, func(ctx context.Context, job *jobs.Context) error {

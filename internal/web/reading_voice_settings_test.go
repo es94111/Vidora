@@ -24,7 +24,7 @@ type readingProviderTransport func(*http.Request) (*http.Response, error)
 func (f readingProviderTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestElevenLabsAccountVoicesAndPreview(t *testing.T) {
-	fixture := newTranslateJobFixture(t, plainSegments("這是影片的測試字幕。"))
+	fixture := newTranslateJobFixture(t, plainSegments("これは動画の字幕です。"))
 	server := fixture.server
 	wireUsageTracking(fixture)
 	owner := signedIn(t, server.sessions, fixture.owner)
@@ -142,7 +142,7 @@ func TestElevenLabsAccountVoicesAndPreview(t *testing.T) {
 
 	revision := readingRevision(t, fixture, owner)
 	speech := map[string]any{"kind": "transcript_original", "provider": "elevenlabs", "revision": revision, "part": 0}
-	wantText = "這是影片的測試字幕。"
+	wantText = "これは動画の字幕です。"
 	wantVoice = "EditedVoice"
 	firstPart := request("POST", path+"/speech", owner, speech, http.StatusOK)
 	if firstPart.Header().Get("X-Reading-Voice-Id") != "EditedVoice" {

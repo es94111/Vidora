@@ -450,7 +450,7 @@ func (s *Server) shareAsk(w http.ResponseWriter, r *http.Request, token, videoID
 	}
 	summaryNote := ""
 	if textOf(summaryContext["body"]) != "" {
-		summaryNote = "影片原文摘要（來源字幕修訂 r" +
+		summaryNote = "影片摘要（來源字幕修訂 r" +
 			formatInt(numberOf(summaryContext["revision"])) + "）：\n" +
 			textOf(summaryContext["body"]) + "\n\n"
 	}

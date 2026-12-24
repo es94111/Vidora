@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/es94111/vidora/internal/auth"
+	"github.com/es94111/vidora/internal/captions"
 	"github.com/es94111/vidora/internal/jobs"
 	"github.com/es94111/vidora/internal/logging"
 	"github.com/es94111/vidora/internal/store"
@@ -690,7 +691,7 @@ func TestMissingTranslationSegmentsMatchesTheViewerRule(t *testing.T) {
 		{"start_ms": 4000, "end_ms": 5000, "text": "  ", "source_segment_ids": []any{json.Number("5")}},
 	}
 	got := []string{}
-	for _, segment := range missingTranslationSegments(segments, cues) {
+	for _, segment := range captions.Untranslated(segments, cues) {
 		got = append(got, fmt.Sprint(segment["id"]))
 	}
 	if !reflect.DeepEqual(got, []string{"5"}) {

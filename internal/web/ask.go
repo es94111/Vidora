@@ -45,8 +45,9 @@ const (
 	askFrameBytes = 3_000_000
 )
 
-// askSummaryKinds are the reading assets that describe the live subtitles.
-var askSummaryKinds = []string{"summary_full_original", "summary_original", "intro_original"}
+// askSummaryKinds are the reading assets that describe the live subtitles. A video in
+// Chinese has no original beside the Chinese one.
+var askSummaryKinds = []string{"summary_full_original", "summary_original", "intro_original", "summary_full_zh", "summary_zh", "intro_zh"}
 
 // generationIDPattern is GENERATION_ID: the client's own uuid.
 var generationIDPattern = regexp.MustCompile(`^[0-9a-fA-F-]{36}$`)
@@ -691,7 +692,7 @@ func (s *Server) answerQuestion(ctx context.Context, w http.ResponseWriter, requ
 	}
 	summaryNote := ""
 	if textOf(request.summaryContext["body"]) != "" {
-		summaryNote = "影片原文摘要（來源字幕修訂 r" +
+		summaryNote = "影片摘要（來源字幕修訂 r" +
 			formatInt(numberOf(request.summaryContext["revision"])) + "）：\n" +
 			textOf(request.summaryContext["body"]) + "\n\n"
 	}

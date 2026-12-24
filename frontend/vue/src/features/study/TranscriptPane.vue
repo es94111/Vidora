@@ -70,7 +70,7 @@ function storedMode(): TranscriptMode {
 }
 const chosenMode = ref<TranscriptMode>(storedMode());
 const mode = computed<TranscriptMode>({
-  get: () => translated.value ? chosenMode.value : "original",
+  get: () => !translated.value ? "original" : captions.chineseOnly ? "translated" : chosenMode.value,
   set: (value) => {
     chosenMode.value = value;
     safeSet(storage, MODE_KEY, value);
@@ -293,7 +293,7 @@ watch(() => captions.videoId !== "" && proofreading.reviewRequest === captions.v
             <UiIcon name="search" />
             <input v-model="query" type="search" placeholder="搜尋逐字稿" aria-label="搜尋逐字稿" autocomplete="off">
           </label>
-          <select v-if="translated" v-model="mode" class="tx-mode" aria-label="逐字稿顯示語言">
+          <select v-if="translated && !captions.chineseOnly" v-model="mode" class="tx-mode" aria-label="逐字稿顯示語言">
             <option v-for="entry in TRANSCRIPT_MODES" :key="entry.id" :value="entry.id">{{ entry.label }}</option>
           </select>
         </div>

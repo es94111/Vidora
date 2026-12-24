@@ -190,7 +190,7 @@ defineExpose({
     <div class="batch-grid">
       <label for="batchFind">搜尋<input id="batchFind" ref="findInput" v-model="form.find" type="text" placeholder="Vidora" autocomplete="off" @keydown.enter.prevent="previewBatch"></label>
       <label for="batchReplace">取代為<input id="batchReplace" v-model="form.replace" type="text" placeholder="維多拉" autocomplete="off"></label>
-      <label for="batchField">範圍
+      <label v-if="!captions.chineseOnly" for="batchField">範圍
         <select id="batchField" v-model="form.field">
           <option v-for="option in BATCH_FIELD_OPTIONS" :key="option.value" :value="option.value">{{ option.label }}</option>
         </select>

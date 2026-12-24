@@ -418,7 +418,7 @@ func TestReadingRepairOutcome(t *testing.T) {
 		reply  repairReply
 		reason string
 	}{
-		{mismatched, "六欄不完整"},
+		{mismatched, "欄位不完整"},
 		{repairReply{body: "private"}, "補修回覆格式無效"},
 		{repairReply{err: errors.New("private")}, "補修模型呼叫失敗"},
 	} {

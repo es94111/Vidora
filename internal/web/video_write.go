@@ -446,6 +446,7 @@ func (s *Server) apiSaveTranscript(w http.ResponseWriter, r *http.Request, video
 	if !ok {
 		return
 	}
+	writeTraditional(segments)
 	// Imported subtitles are stored one sentence per cue (一句一段). A legacy
 	// paragraph import is cut here, and its translation travels with the
 	// source sentence it belongs to.

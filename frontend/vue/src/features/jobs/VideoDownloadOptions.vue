@@ -11,7 +11,7 @@ import {
   type CaptionExportLanguage,
 } from "./download";
 
-const props = defineProps<{ videoId: string; defaultLanguage: CaptionExportLanguage }>();
+const props = defineProps<{ videoId: string; defaultLanguage: CaptionExportLanguage; chineseOnly?: boolean }>();
 const language = ref<CaptionExportLanguage>(props.defaultLanguage);
 const format = ref("vtt");
 const bundleKind = ref<BundleKind>("all");
@@ -43,11 +43,11 @@ function downloadCaptions(): void {
 <template>
   <div v-if="videoId" class="video-download-options">
     <a class="outline-button" :href="videoBundlePath(videoId, 'captions')" data-testid="download-caption-zip">下載全部字幕（ZIP）</a>
-    <span class="caption-zip-description">原文、中文、雙語各含 SRT、VTT、ASS，另附可回匯的 JSON。</span>
+    <span class="caption-zip-description">{{ chineseOnly ? "包含" : "原文、中文、雙語各含" }} SRT、VTT、ASS，另附可回匯的 JSON。</span>
     <details>
       <summary>另存單一字幕檔</summary>
       <form class="video-download-row" aria-label="匯出字幕" @submit.prevent="downloadCaptions">
-        <label>輸出語言
+        <label v-if="!chineseOnly">輸出語言
           <select v-model="language" data-testid="export-language-select">
             <option v-for="option in CAPTION_EXPORT_LANGUAGE_OPTIONS" :key="option.value" :value="option.value">{{ option.label }}</option>
           </select>

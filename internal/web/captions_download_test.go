@@ -100,7 +100,7 @@ func TestVideoCaptionsDownloadSplitsParagraphCues(t *testing.T) {
 	ctx := context.Background()
 	if _, err := server.store.ReplaceSegments(ctx, videoID, []map[string]any{
 		{"start_ms": 0, "end_ms": 20000,
-			"source_text":     "第一句原文在這裡。第二句原文在這裡。",
+			"source_text":     "第一句の原文です。第二句の原文です。",
 			"translated_text": "第一句翻譯在這裡。第二句翻譯在這裡。",
 		},
 	}, &owner, nil); err != nil {
@@ -118,8 +118,8 @@ func TestVideoCaptionsDownloadSplitsParagraphCues(t *testing.T) {
 		t.Fatalf("vtt cues = %d, want 2:\n%s", got, text)
 	}
 	for _, want := range []string{
-		"00:00:00.000 --> 00:00:10.000\n第一句原文在這裡。\n第一句翻譯在這裡\n",
-		"00:00:10.000 --> 00:00:20.000\n第二句原文在這裡。\n第二句翻譯在這裡\n",
+		"00:00:00.000 --> 00:00:10.000\n第一句の原文です。\n第一句翻譯在這裡\n",
+		"00:00:10.000 --> 00:00:20.000\n第二句の原文です。\n第二句翻譯在這裡\n",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("vtt misses %q:\n%s", want, text)
@@ -136,7 +136,7 @@ func TestVideoCaptionsDownloadSplitsParagraphCues(t *testing.T) {
 	if len(segments) != 2 {
 		t.Fatalf("json segments = %d, want 2", len(segments))
 	}
-	if first := segments[0].(map[string]any); first["source_text"] != "第一句原文在這裡。" {
+	if first := segments[0].(map[string]any); first["source_text"] != "第一句の原文です。" {
 		t.Errorf("first segment source = %v", first["source_text"])
 	}
 	cues, _ := payload["translation_cues"].([]any)
@@ -153,6 +153,9 @@ func TestVideoCaptionsDownloadSplitsParagraphCues(t *testing.T) {
 	zh, ok := entries["captions/transcript-zh.vtt"]
 	if !ok {
 		t.Fatalf("bundle misses captions/transcript-zh.vtt: %v", keysOf(entries))
+	}
+	if len(entries) != 10 {
+		t.Errorf("expected nine tracks and JSON, got %v", keysOf(entries))
 	}
 	if got := strings.Count(zh, " --> "); got != 2 {
 		t.Errorf("bundle zh cues = %d, want 2:\n%s", got, zh)
@@ -283,17 +286,15 @@ func TestCaptionTimelineContract(t *testing.T) {
 	if !display.Repaired || len(display.Segments) != 4 || display.Segments[0].End != fixture.Case.End || display.Cues == nil || len(detail.Video.Segments) != 4 || detail.Video.Segments[0].End != 1 {
 		t.Fatalf("detail=%+v", detail)
 	}
+	// The rows are in Chinese, so there is one version whatever a client asks for.
 	files := zipEntries(t, get("/bundle?kind=captions"))
-	if len(files) != 10 {
-		t.Fatalf("expected nine tracks and JSON, got %v", keysOf(files))
+	if len(files) != 4 {
+		t.Fatalf("expected three tracks and JSON, got %v", keysOf(files))
 	}
 	all := zipEntries(t, get("/bundle?kind=all"))
 	for _, format := range []string{"vtt", "srt", "ass"} {
-		for language, suffix := range map[string]string{"original": "-original", "translated": "-zh", "bilingual": ""} {
-			if language == "bilingual" && format == "vtt" {
-				suffix = "-bilingual"
-			}
-			name := "captions/transcript" + suffix + "." + format
+		for _, language := range []string{"original", "translated", "bilingual"} {
+			name := "captions/transcript." + format
 			want := string(get("/captions?format=" + format + "&language=" + language))
 			if want == "" || files[name] != want || all[name] != want {
 				t.Errorf("bundle entry differs from standalone export: %s", name)

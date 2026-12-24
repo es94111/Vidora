@@ -90,6 +90,19 @@ describe("S10 viewer caption preferences", () => {
     expect(fresh.mode()).toBe("bilingual");
   });
 
+  it("shows a video in Chinese once, whatever was chosen for another one", () => {
+    const prefs = createCaptionPreferenceStore({ api, storage: memoryStorage() });
+    prefs.attach({ ...captions("share-1", "video-a"), chineseOnly: true });
+    expect(prefs.mode()).toBe("translated");
+    prefs.update({ caption_mode: "bilingual" });
+    expect(prefs.mode()).toBe("translated");
+    prefs.update({ caption_mode: "none" });
+    expect(prefs.mode()).toBe("none");
+    prefs.update({ caption_mode: "bilingual" });
+    prefs.attach(captions("share-1", "video-b"));
+    expect(prefs.mode()).toBe("bilingual");
+  });
+
   it("reset clears exactly this share×video scope and restores the owner defaults", () => {
     const storage = memoryStorage();
     const store = createCaptionPreferenceStore({ api, storage });

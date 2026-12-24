@@ -1043,6 +1043,8 @@ func SplitCue(cue map[string]any, maxSeconds float64, maxWidth int) ([]map[strin
 	case len(sourceTexts) > 0:
 		if len(sourceTexts) == 1 {
 			translationTexts = append(translationTexts, translated)
+		} else if translated == source {
+			translationTexts = append(translationTexts, sourceTexts...) // a line that is its own translation
 		} else {
 			weights := make([]int, 0, len(sourceSpans))
 			for _, span := range sourceSpans {

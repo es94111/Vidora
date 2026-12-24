@@ -28,7 +28,6 @@ import (
 	"github.com/es94111/vidora/internal/jobs"
 	"github.com/es94111/vidora/internal/logging"
 	"github.com/es94111/vidora/internal/media"
-	"github.com/es94111/vidora/internal/proofread"
 	"github.com/es94111/vidora/internal/speech"
 	"github.com/es94111/vidora/internal/store"
 	"github.com/es94111/vidora/internal/textlayout"
@@ -195,7 +194,7 @@ func jobStepSequence(kind string) ([]string, bool) {
 	case "chapters":
 		return []string{"chapters"}, true
 	case "ai_correct":
-		return []string{"ai_correct"}, true
+		return []string{"ai_correct", "translate"}, true
 	case "export":
 		return []string{"render"}, true
 	case "embed":
@@ -503,7 +502,7 @@ func chineseTitle(title string) bool {
 			han++
 		}
 	}
-	return textlayout.LooksChinese(title) && han >= len(latinWord.FindAllString(title, -1)) && proofread.Traditional(title) == title
+	return textlayout.LooksChinese(title) && han >= len(latinWord.FindAllString(title, -1)) && textlayout.Traditional(title) == title
 }
 
 // collapseSpaces is Python's " ".join(text.split()).
@@ -641,7 +640,7 @@ func (s *Server) jobStepTranscribe(ctx context.Context, job *jobs.Context) error
 			})
 		},
 		Getenv: s.getenv,
-		Fold:   proofread.FoldRune,
+		Fold:   textlayout.FoldRune,
 	}, speech.TranscribeOptions{
 		Language:       request.Code,
 		Candidates:     len(request.CandidateCodes) > 0,
@@ -674,9 +673,11 @@ func (s *Server) jobStepTranscribe(ctx context.Context, job *jobs.Context) error
 				"偵測到的語言（%s）不在候選清單內，字幕仍以實際偵測結果產生。", detected))
 		}
 	}
+	transcript := mapsOf(segments)
+	writeTraditional(transcript)
 	// Keep semantic units independent of the viewer's font and line width.
 	// Sentence boundaries and a defensive upper bound still apply to long ASR runs.
-	split, _ := captions.SentenceSplit(mapsOf(segments), nil, captions.SplitBudget{SourceWidth: captions.MaxSplitWidth, TranslationWidth: captions.MaxSplitWidth})
+	split, _ := captions.SentenceSplit(transcript, nil, captions.SplitBudget{SourceWidth: captions.MaxSplitWidth, TranslationWidth: captions.MaxSplitWidth})
 	saved, err := s.store.ReplaceSegments(ctx, job.VideoID, split, jobOwner(job), nil, jobSubtitleLease(job))
 	if err != nil {
 		return err
@@ -901,6 +902,9 @@ func (s *Server) jobStepTranslate(ctx context.Context, job *jobs.Context) error 
 	if checkpointBool(job, "translate") {
 		return nil
 	}
+	if done, err := s.needsNoTranslation(ctx, job); done || err != nil {
+		return err
+	}
 	provider, err := s.chatProvider(ctx)
 	if err != nil {
 		return err
@@ -919,10 +923,13 @@ func (s *Server) jobStepTranslate(ctx context.Context, job *jobs.Context) error 
 	}
 	low, high := jobStepWindows["translate"][0], jobStepWindows["translate"][1]
 	if translateScope(job) == translateScopeMissing {
-		if job.Kind == "translate" {
+		switch job.Kind {
+		case "translate":
 			low, high = 0, 100
+		case "ai_correct":
+			low, high = correctionShareOfJob, 100
 		}
-		if err := s.fillMissingTranslations(ctx, job, provider, low, high, false); err != nil {
+		if err := s.fillMissingTranslations(ctx, job, provider, low, high, job.Kind == "ai_correct"); err != nil {
 			return err
 		}
 	} else {
@@ -1268,7 +1275,7 @@ func (s *Server) jobStepAssets(ctx context.Context, job *jobs.Context) error {
 	if _, err := job.SaveCheckpoint(ctx, map[string]any{"assets": true}); err != nil {
 		return err
 	}
-	return report(ctx, job, "處理完成", progressOf(high), fmt.Sprintf("已生成 %d 份閱讀素材。", len(saved)))
+	return report(ctx, job, "處理完成", progressOf(high), fmt.Sprintf("已生成 %d 份閱讀素材。", len(assets)))
 }
 
 // jobStepRender is _job_step_render: write a subtitle video and keep it as a
@@ -1303,6 +1310,7 @@ func (s *Server) jobStepRender(ctx context.Context, job *jobs.Context) error {
 	if language == "" {
 		language = "bilingual"
 	}
+	language = captions.TrackLanguage(segments, language)
 	if _, err := s.pinnedJobLayout(ctx, job.VideoID, textOf(job.Job["owner"]), job.Params); err != nil {
 		return err
 	}
@@ -1335,7 +1343,10 @@ func (s *Server) jobStepRender(ctx context.Context, job *jobs.Context) error {
 	if err := job.Check(ctx); err != nil {
 		return err
 	}
-	translationCues := translationCuesOf(video)
+	translationCues, err := s.store.ListTranslationCues(ctx, job.VideoID, jobOwner(job))
+	if err != nil {
+		return err
+	}
 	// Every rendered subtitle is one sentence per cue, even for subtitles that
 	// were stored before sentence segmentation existed.
 	rendered := captions.ExportTrack(segments, subtitleFormat, language, translationCues, settingsOf(video))
@@ -1466,13 +1477,18 @@ func (s *Server) jobStepEmbed(ctx context.Context, job *jobs.Context) error {
 	if err != nil {
 		return err
 	}
+	language = captions.TrackLanguage(segments, language)
 	status, message := embedProblem(textValue(video["filename"]), len(segments) > 0, subtitleFormat, language)
 	if status != 0 {
 		return errors.New(message)
 	}
 	// The copy carries the same one-sentence-per-cue subtitles (一句一段) as
 	// every download, so the burned-in track never stacks sentences on screen.
-	cues, settings := translationCuesOf(video), settingsOf(video)
+	cues, err := s.store.ListTranslationCues(ctx, job.VideoID, jobOwner(job))
+	if err != nil {
+		return err
+	}
+	settings := settingsOf(video)
 	splitSegments, splitCues := captions.PlaybackSplit(segments, cues, captions.BudgetFromSettings(settings))
 	owner := textOf(job.Job["owner"])
 	if _, err := s.pinnedJobLayout(ctx, job.VideoID, owner, job.Params); err != nil {
@@ -1686,12 +1702,6 @@ func mapsOf(values []any) []map[string]any {
 		}
 	}
 	return converted
-}
-
-// translationCuesOf reads the live word-level translations off a video payload.
-func translationCuesOf(video map[string]any) []map[string]any {
-	list, _ := video["translation_cues"].([]any)
-	return mapsOf(list)
 }
 
 // containsString reports whether values holds wanted.

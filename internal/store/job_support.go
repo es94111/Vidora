@@ -261,7 +261,7 @@ func (s *Store) ApplyAITranscriptCorrection(ctx context.Context, videoID string,
 		for _, row := range rows {
 			cue := copyMapping(row)
 			if source, ok := replacements[toInt(cue["id"])]; ok {
-				cue["source_text"] = source
+				cue["source_text"], cue["translated_text"] = source, "" // it translates the old words
 			}
 			cues = append(cues, cue)
 		}

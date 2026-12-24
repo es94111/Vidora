@@ -526,6 +526,7 @@ func (s *Server) apiVideoItem(w http.ResponseWriter, r *http.Request, videoID st
 		payload[key] = value
 	}
 	payload["segments"] = segments
+	payload["chinese_only"] = captions.ChineseTalk(segments)
 	attachCaptionTimeline(payload, segments, cues, captions.BudgetFromSettings(settingsOf(video)))
 	if len(cues) > 0 {
 		payload["translation_cues"] = captions.WithGroupedSourceText(segments, cues)

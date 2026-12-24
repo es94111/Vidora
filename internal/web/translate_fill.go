@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/es94111/vidora/internal/ai"
+	"github.com/es94111/vidora/internal/captions"
 	"github.com/es94111/vidora/internal/jobs"
 	"github.com/es94111/vidora/internal/store"
 )
@@ -29,9 +30,10 @@ const (
 )
 
 // translateScope is the scope a translate step runs with. The transcribe job
-// always fills: its fresh subtitles have no translation yet.
+// always fills: its fresh subtitles have no translation yet. So does a correction,
+// which only has to translate the sentences it changed.
 func translateScope(job *jobs.Context) string {
-	if job.Kind == "transcribe" {
+	if job.Kind == "transcribe" || job.Kind == "ai_correct" {
 		return translateScopeMissing
 	}
 	if strings.EqualFold(strings.TrimSpace(textValue(job.Params["scope"])), translateScopeMissing) {
@@ -49,52 +51,6 @@ func segmentKey(value any) string {
 		return strings.TrimSpace(typed)
 	}
 	return strconv.FormatInt(numberOf(value), 10)
-}
-
-// missingTranslationSegments lists, in order, the segments that still show
-// 「（尚未翻譯）」: a non-blank source with a blank translation, no cue that
-// names the segment as its source, and no cue without sources overlapping it
-// in time. The frontend's missingTranslationSegments applies the same rule.
-func missingTranslationSegments(segments, cues []map[string]any) []map[string]any {
-	covered := map[string]bool{}
-	type span struct{ start, end int64 }
-	unlinked := []span{}
-	for _, cue := range cues {
-		if strings.TrimSpace(textValue(cue["text"])) == "" {
-			continue
-		}
-		ids, _ := cue["source_segment_ids"].([]any)
-		linked := false
-		for _, id := range ids {
-			if key := segmentKey(id); key != "" {
-				covered[key] = true
-				linked = true
-			}
-		}
-		if !linked {
-			unlinked = append(unlinked, span{numberOf(cue["start_ms"]), numberOf(cue["end_ms"])})
-		}
-	}
-	missing := []map[string]any{}
-	for _, segment := range segments {
-		if strings.TrimSpace(textValue(segment["source_text"])) == "" ||
-			strings.TrimSpace(textValue(segment["translated_text"])) != "" ||
-			covered[segmentKey(segment["id"])] {
-			continue
-		}
-		start, end := numberOf(segment["start_ms"]), numberOf(segment["end_ms"])
-		overlapped := false
-		for _, cue := range unlinked {
-			if cue.start < end && cue.end > start {
-				overlapped = true
-				break
-			}
-		}
-		if !overlapped {
-			missing = append(missing, segment)
-		}
-	}
-	return missing
 }
 
 // clockText renders a millisecond offset as HH:MM:SS for a job-log line.
@@ -181,7 +137,7 @@ func (s *Server) keepExistingOverDoubts(ctx context.Context, job *jobs.Context, 
 func hasTranslation(segments, cues []map[string]any) bool {
 	return slices.ContainsFunc(segments, func(segment map[string]any) bool {
 		return strings.TrimSpace(textValue(segment["source_text"])) != "" &&
-			len(missingTranslationSegments([]map[string]any{segment}, cues)) == 0
+			len(captions.Untranslated([]map[string]any{segment}, cues)) == 0
 	})
 }
 
@@ -338,7 +294,7 @@ func (s *Server) fillMissingTranslations(ctx context.Context, job *jobs.Context,
 	if err != nil {
 		return err
 	}
-	missing := missingTranslationSegments(segments, cues)
+	missing := captions.Untranslated(segments, cues)
 	if len(missing) == 0 {
 		if sweep {
 			return nil
@@ -416,7 +372,7 @@ func (s *Server) fillMissingTranslations(ctx context.Context, job *jobs.Context,
 	if err != nil {
 		return err
 	}
-	if remaining := missingTranslationSegments(segments, cues); len(remaining) > 0 {
+	if remaining := captions.Untranslated(segments, cues); len(remaining) > 0 {
 		job.Warn(ctx, fmt.Sprintf("仍有 %d 段字幕未取得譯文（最早位於 %s），播放時會顯示「（尚未翻譯）」；可在字幕區按「補翻缺漏」重試。",
 			len(remaining), clockText(numberOf(remaining[0]["start_ms"]))))
 		if !sweep && stopped == nil {

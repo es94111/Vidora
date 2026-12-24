@@ -16,11 +16,13 @@ struct SubtitlesView: View {
         let doubtful = Set(model.proofreading?.waiting.flatMap(\.segmentIds) ?? [])
         VStack(spacing: 0) {
             HStack {
-                Picker("字幕", selection: $mode) {
-                    ForEach(CaptionMode.allCases) { Text($0.label).tag($0) }
+                if !model.chineseOnly {
+                    Picker("字幕", selection: $mode) {
+                        ForEach(CaptionMode.allCases) { Text($0.label).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(maxWidth: 220)
                 }
-                .pickerStyle(.segmented)
-                .frame(maxWidth: 220)
                 Spacer()
                 Toggle(isOn: $follow) {
                     Label("跟隨播放", systemImage: "text.line.first.and.arrowtriangle.forward")
@@ -36,7 +38,7 @@ struct SubtitlesView: View {
             }
             if lines.isEmpty {
                 ContentUnavailableView {
-                    Label(mode == .translation ? "尚無譯文" : "尚無字幕", systemImage: "captions.bubble")
+                    Label(mode == .translation && !model.chineseOnly ? "尚無譯文" : "尚無字幕", systemImage: "captions.bubble")
                 } description: {
                     Text(model.job?.isActive == true ? "背景工作完成後會自動更新。" : "可從右上角選單「重新轉錄」產生字幕。")
                 }
@@ -78,13 +80,13 @@ struct SubtitlesView: View {
         switch line.target {
         case .segment(let id):
             if let segment = model.detail?.segments.first(where: { $0.id == id }) {
-                SegmentEditor(segment: segment, hasCues: model.hasCues, player: model.player) { source, translation, start, end in
+                SegmentEditor(segment: segment, hasCues: model.hasCues, chineseOnly: model.chineseOnly, player: model.player) { source, translation, start, end in
                     try await model.saveSegment(segment, sourceText: source, translatedText: translation, startMs: start, endMs: end, app: app)
                 }
             }
         case .cue(let id):
             if let cue = model.detail?.translationCues.first(where: { $0.id == id }) {
-                CueEditor(cue: cue, player: model.player) { text, start, end in
+                CueEditor(cue: cue, chineseOnly: model.chineseOnly, player: model.player) { text, start, end in
                     try await model.saveCue(cue, text: text, startMs: start, endMs: end, app: app)
                 }
             }
@@ -181,6 +183,7 @@ struct TimeRangeEditor: View {
 struct SegmentEditor: View {
     let segment: Segment
     let hasCues: Bool
+    let chineseOnly: Bool
     let player: PlayerController
     let save: (String, String?, Int, Int) async throws -> Void
 
@@ -194,22 +197,23 @@ struct SegmentEditor: View {
 
     private var sourceChanged: Bool { source != segment.sourceText }
     private var timeChanged: Bool { startMs != segment.startMs || endMs != segment.endMs }
+    private var hasOwnTranslation: Bool { !hasCues && !chineseOnly }
     private var valid: Bool { endMs > startMs && !source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var body: some View {
         NavigationStack {
             Form {
-                Section("原文") {
-                    TextField("原文", text: $source, axis: .vertical)
+                Section(chineseOnly ? "字幕" : "原文") {
+                    TextField(chineseOnly ? "字幕" : "原文", text: $source, axis: .vertical)
                         .lineLimit(2...8)
                 }
-                if !hasCues {
+                if hasOwnTranslation {
                     Section("譯文") {
                         TextField("譯文", text: $translation, axis: .vertical)
                             .lineLimit(1...8)
                     }
                 }
-                if sourceChanged && (hasCues || translation == segment.translatedText) && !segment.translatedText.isEmpty {
+                if !chineseOnly && sourceChanged && (hasCues || translation == segment.translatedText) && !segment.translatedText.isEmpty {
                     Section {
                         Label("修改原文會清除這段的舊譯文。", systemImage: "exclamationmark.triangle")
                             .foregroundStyle(.attention)
@@ -240,7 +244,7 @@ struct SegmentEditor: View {
                             saving = true
                             defer { saving = false }
                             do {
-                                try await save(source, hasCues ? nil : translation, startMs, endMs)
+                                try await save(source, hasOwnTranslation ? translation : nil, startMs, endMs)
                                 dismiss()
                             } catch {
                                 self.error = (error as? APIError)?.message ?? error.localizedDescription
@@ -262,6 +266,7 @@ struct SegmentEditor: View {
 
 struct CueEditor: View {
     let cue: TranslationCue
+    let chineseOnly: Bool
     let player: PlayerController
     let save: (String, Int, Int) async throws -> Void
 
@@ -275,8 +280,8 @@ struct CueEditor: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("譯文") {
-                    TextField("譯文", text: $text, axis: .vertical)
+                Section(chineseOnly ? "字幕" : "譯文") {
+                    TextField(chineseOnly ? "字幕" : "譯文", text: $text, axis: .vertical)
                         .lineLimit(2...8)
                 }
                 Section {
@@ -292,7 +297,7 @@ struct CueEditor: View {
                     Section { Text(error).foregroundStyle(.red) }
                 }
             }
-            .navigationTitle("編輯譯文")
+            .navigationTitle(chineseOnly ? "編輯字幕" : "編輯譯文")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }

@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/es94111/vidora/internal/ai"
+	"github.com/es94111/vidora/internal/captions"
 	"github.com/es94111/vidora/internal/downloader"
 	"github.com/es94111/vidora/internal/proofread"
 	"github.com/es94111/vidora/internal/speech"
@@ -502,6 +503,17 @@ func (s *Server) apiCreateVideoJob(w http.ResponseWriter, r *http.Request, video
 		snapshot, err = s.store.CorrectionSnapshot(ctx, owner)
 		if err != nil {
 			s.storeFailure(w, err)
+			return
+		}
+	}
+	if kind == "translate_preview" || kind == "unify_terms" {
+		segments, err := s.store.ListSegments(ctx, videoID, &owner)
+		if err != nil {
+			s.storeFailure(w, err)
+			return
+		}
+		if captions.ChineseTalk(segments) {
+			s.writeError(w, http.StatusConflict, messageChineseNeedsNoTranslation)
 			return
 		}
 	}

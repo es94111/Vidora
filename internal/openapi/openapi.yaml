@@ -3736,7 +3736,7 @@ paths:
     get:
       operationId: downloadVideoBundle
       summary: 下載匯出包
-      description: 下載 ZIP。字幕含原文、中文、雙語的 SRT、WebVTT、ASS 及可回匯的 JSON v2。
+      description: 下載 ZIP。字幕含原文、中文、雙語的 SRT、WebVTT、ASS 及可回匯的 JSON v2。中文影片只有一種版本，三種格式各一份。
       tags: [exports]
       x-vidora-auth-level: session
       parameters:
@@ -3935,7 +3935,7 @@ paths:
     post:
       operationId: createVideoJob
       summary: 建立影片工作
-      description: 為影片排入處理工作（202）。`translate` 工作可帶 `scope`：`all`（預設，重新翻譯全部字幕，翻譯後自動執行統一譯法整理）或 `missing`（只翻譯缺譯文的字幕、保留既有譯文，不自動整理）；其他值回應 400。`transcribe`／`pipeline` 工作在翻譯後也會自動執行統一譯法整理，翻譯與整理皆採用帳號與影片術語表。`unify_terms` 工作會檢查全片譯文的譯法一致性（含術語表），只修正同一詞彙譯法不一致之處，以一次字幕修訂寫回；舊譯文存為字幕修訂版本。
+      description: 為影片排入處理工作（202）。`translate` 工作可帶 `scope`：`all`（預設，重新翻譯全部字幕，翻譯後自動執行統一譯法整理）或 `missing`（只翻譯缺譯文的字幕、保留既有譯文，不自動整理）；其他值回應 400。`transcribe`／`pipeline` 工作在翻譯後也會自動執行統一譯法整理，翻譯與整理皆採用帳號與影片術語表。`unify_terms` 工作會檢查全片譯文的譯法一致性（含術語表），只修正同一詞彙譯法不一致之處，以一次字幕修訂寫回；舊譯文存為字幕修訂版本。中文影片的字幕直接使用逐字稿：`translate` 不呼叫 AI，並移除舊版留下的譯文；`translate_preview` 與 `unify_terms` 回應 409。
       tags: [jobs]
       x-vidora-auth-level: session
       parameters:
@@ -4245,7 +4245,7 @@ paths:
     get:
       operationId: getVideoReading
       summary: 閱讀摘要與逐字稿
-      description: 讀取影片的簡介、摘要與即時逐字稿，以及這些文件的朗讀選項。
+      description: 讀取影片的簡介、摘要與即時逐字稿，以及這些文件的朗讀選項。中文影片只有繁體中文的簡介、總結、完整總結與逐字稿，不列原文與雙語版本。
       tags: [ai]
       x-vidora-auth-level: session
       parameters:
@@ -6230,6 +6230,7 @@ paths:
                       - $ref: "#/components/schemas/LibraryMediaItem"
                     properties:
                       caption_timeline: { $ref: "#/components/schemas/CaptionTimeline" }
+                      chinese_only: { type: boolean, description: 影片說的是中文。字幕、摘要與逐字稿只有繁體中文一種版本，沒有另外翻譯的句子直接使用逐字稿。 }
         "404": { $ref: "#/components/responses/Error" }
         "4XX":
           $ref: "#/components/responses/Error"
