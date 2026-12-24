@@ -171,16 +171,13 @@ const briefPrompt = "下面是一部影片逐字稿中反覆出現的候選詞�
 	"source 必須照抄候選詞。target 只寫一個簡短譯法，不加說明。慣用原文的名稱，target 與 source 相同。means 用十五字以內說明這個詞在片中指什麼。kind 只能是 比喻、自創、術語、名稱。\n" +
 	JSONReplyRules
 
-// chineseTalk reports a recording in Chinese. A Chinese name in an English talk
-// makes none.
+// chineseTalk reports a recording in Chinese.
 func chineseTalk(rows []map[string]any) bool {
-	chinese := 0
-	for _, row := range rows {
-		if textlayout.LooksChinese(textOf(row["source_text"])) {
-			chinese++
-		}
+	lines := make([]string, len(rows))
+	for i, row := range rows {
+		lines[i] = textOf(row["source_text"])
 	}
-	return 2*chinese > len(rows)
+	return textlayout.ChineseTalk(lines)
 }
 
 // DecideWording asks once which words get a fixed translation. It returns nil

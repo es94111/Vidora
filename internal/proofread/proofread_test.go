@@ -655,20 +655,6 @@ func TestSimplifiedTextIsConvertedWithoutAModel(t *testing.T) {
 	}
 }
 
-func TestPunctuate(t *testing.T) {
-	for _, c := range [][2]string{
-		{"有,總共收到23件,其中5件要求退款", "有，總共收到23件，其中5件要求退款"}, {"有, 總共", "有，總共"}, {"這樣可以嗎?", "這樣可以嗎？"},
-		{"真的?!好", "真的？！好"}, {"他說:「好」,然後走了.", "他說：「好」，然後走了。"}, {"用 Python,然後", "用 Python，然後"}, {"這樣 OK?", "這樣 OK？"},
-		{"從10:30到12:00,共1,500人", "從10:30到12:00，共1,500人"}, {"第2.0版.", "第2.0版。"},
-		{"用 Python, Go 都行", "用 Python, Go 都行"}, {"嗯...好", "嗯...好"}, {"看 https://a.tw/b?c=1 這頁", "看 https://a.tw/b?c=1 這頁"},
-		{"OK, let's go.", "OK, let's go."}, {"謝謝大家。", "謝謝大家。"}, {"", ""},
-	} {
-		if got := Punctuate(c[0]); got != c[1] {
-			t.Errorf("Punctuate(%q) = %q, want %q", c[0], got, c[1])
-		}
-	}
-}
-
 func TestMarksOfAChineseTranscriptAreFullWidth(t *testing.T) {
 	// The reader repairs a word and writes the comma the way it always does.
 	m := &model{t: t, reads: replaces("過渡擬合，", "過度擬合,"), picks: prefers("過度")}

@@ -236,7 +236,8 @@ func (s *Server) apiVideoReading(w http.ResponseWriter, r *http.Request, videoID
 		s.storeFailure(w, err)
 		return
 	}
-	documents, err := s.readingDocuments(r, videoID, &owner, segments)
+	types := readingTypesOf(segments)
+	documents, err := s.readingDocumentsFor(r.Context(), videoID, &owner, segments, types)
 	if err != nil {
 		s.storeFailure(w, err)
 		return
@@ -269,20 +270,14 @@ func (s *Server) apiVideoReading(w http.ResponseWriter, r *http.Request, videoID
 		payload["speech_voice_choices"] = true
 	}
 	if status != nil {
-		payload["revision"] = status["revision"]
-		payload["needs_update"] = status["needs_update"]
-		payload["stale_kinds"] = status["stale_kinds"]
+		stale := staleReading(status, types)
+		payload["revision"], payload["needs_update"], payload["stale_kinds"] = status["revision"], len(stale) > 0, stale
 	}
 	writeJSON(w, http.StatusOK, payload)
 }
 
-// readingDocuments is _reading_documents: transcripts are rendered from the live
-// segments, everything else comes from the stored asset.
-func (s *Server) readingDocuments(r *http.Request, videoID string, owner *string,
-	segments []map[string]any) ([]map[string]any, error) {
-	return s.readingDocumentsFor(r.Context(), videoID, owner, segments, readingTypes)
-}
-
+// readingDocumentsFor renders transcripts from the live segments. Everything else
+// comes from the stored asset.
 func (s *Server) readingDocumentsFor(ctx context.Context, videoID string, owner *string,
 	segments []map[string]any, types []readingType) ([]map[string]any, error) {
 	var cues []map[string]any

@@ -5,6 +5,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/es94111/vidora/internal/textlayout"
 )
 
 type kind int
@@ -40,7 +42,7 @@ func tokenize(text string) []token {
 }
 
 func nextToken(runes []rune, i int) (int, token) {
-	r := foldRune(runes[i])
+	r := textlayout.FoldRune(runes[i])
 	switch {
 	case r >= '0' && r <= '9':
 		return arabicToken(runes, i)
@@ -92,8 +94,8 @@ func isWordRune(r rune) bool {
 func arabicToken(runes []rune, i int) (int, token) {
 	end, digits, decimals, pointed := i, "", "", false
 	for end < len(runes) {
-		r := foldRune(runes[end])
-		next := end+1 < len(runes) && foldRune(runes[end+1]) >= '0' && foldRune(runes[end+1]) <= '9'
+		r := textlayout.FoldRune(runes[end])
+		next := end+1 < len(runes) && textlayout.FoldRune(runes[end+1]) >= '0' && textlayout.FoldRune(runes[end+1]) <= '9'
 		switch {
 		case r >= '0' && r <= '9':
 			if pointed {
@@ -129,7 +131,7 @@ func finishNumber(runes []rune, end int, key string) (int, token) {
 		if power, ok := hanPower[runes[at]]; ok && runes[at] != '十' && !(at+1 < len(runes) && strings.ContainsRune("克瓦米", runes[at+1])) {
 			return at + 1, token{key: scaleNumber(key, power), kind: number}
 		}
-		if foldRune(runes[at]) == '%' {
+		if textlayout.FoldRune(runes[at]) == '%' {
 			return at + 1, token{key: key + "%", kind: number}
 		}
 	}
@@ -157,7 +159,7 @@ func hanToken(runes []rune, i int) (int, token) {
 	if key, ok := hanNumber(string(runes[i])); ok {
 		return i + 1, token{key: key, kind: han}
 	}
-	return i + 1, token{key: string(foldRune(runes[i])), kind: han}
+	return i + 1, token{key: string(textlayout.FoldRune(runes[i])), kind: han}
 }
 
 // hunk is one place where the wording of two versions differs.
@@ -393,8 +395,8 @@ func joinTokens(tokens []token) string { return strings.TrimFunc(written(tokens)
 // MTDNN, not another layout.
 func (c comparison) apply(keep func(index int) bool) string {
 	convert := func(text string) string { return text }
-	if !hasSimplified(joinTokens(c.b)) {
-		convert = Traditional
+	if !textlayout.HasSimplified(joinTokens(c.b)) {
+		convert = textlayout.Traditional
 	}
 	var out strings.Builder
 	restored, last, space, joined := false, rune(0), "", false

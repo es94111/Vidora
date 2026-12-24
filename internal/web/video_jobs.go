@@ -20,9 +20,9 @@ import (
 	"github.com/es94111/vidora/internal/corrections"
 	"github.com/es94111/vidora/internal/downloader"
 	"github.com/es94111/vidora/internal/media"
-	"github.com/es94111/vidora/internal/proofread"
 	"github.com/es94111/vidora/internal/speech"
 	"github.com/es94111/vidora/internal/store"
+	"github.com/es94111/vidora/internal/textlayout"
 	"github.com/es94111/vidora/internal/usage"
 )
 
@@ -90,6 +90,10 @@ func (s *Server) apiTranslateVideo(w http.ResponseWriter, r *http.Request, video
 	}
 	if busy {
 		s.writeError(w, http.StatusConflict, messageTranslateBusy)
+		return
+	}
+	if captions.ChineseTalk(segments) {
+		s.writeError(w, http.StatusConflict, messageChineseNeedsNoTranslation)
 		return
 	}
 	provider, err := s.chatProvider(ctx)
@@ -250,6 +254,7 @@ func (s *Server) apiTranscribeVideo(w http.ResponseWriter, r *http.Request, vide
 	}
 	// New subtitles are stored one sentence per cue (一句一段); every cut in
 	// the product goes through captions.SentenceSplit.
+	writeTraditional(segments)
 	split, _ := captions.SentenceSplit(segments, nil, captions.BudgetFromSettings(settingsOf(video)))
 	lease := store.SubtitleWriteLease{SyncPosition: position}
 	if request.Code == "" {
@@ -373,7 +378,7 @@ func (s *Server) transcribeMedia(ctx context.Context, attribution *usage.Context
 			return s.transcribeAudioTracked(ctx, attribution, provider, path, language, nil)
 		},
 		Getenv: s.getenv,
-		Fold:   proofread.FoldRune,
+		Fold:   textlayout.FoldRune,
 	}, speech.TranscribeOptions{
 		Language:   request.Code,
 		Candidates: len(request.CandidateCodes) > 0,
@@ -586,9 +591,14 @@ func (s *Server) apiEmbedCaptions(w http.ResponseWriter, r *http.Request, videoI
 		return
 	}
 	defer cleanup()
-	cues := translationCuesOf(video)
+	cues, err := s.store.ListTranslationCues(ctx, videoID, &owner)
+	if err != nil {
+		s.storeFailure(w, err)
+		return
+	}
 	// Burned-in subtitles obey one sentence per cue (一句一段) like every
 	// download, even for subtitles stored before segmentation existed.
+	language = captions.TrackLanguage(segments, language)
 	rendered := captions.ExportTrack(segments, subtitleFormat, language, cues, settingsOf(video))
 	subtitle := filepath.Join(dir, "captions."+subtitleFormat)
 	if err := os.WriteFile(subtitle, []byte(rendered), 0o644); err != nil {
@@ -629,7 +639,7 @@ func (s *Server) apiEmbedCaptions(w http.ResponseWriter, r *http.Request, videoI
 		s.writeError(w, http.StatusInternalServerError, MessageInternal)
 		return
 	}
-	if _, err := s.store.ReplaceSegments(ctx, copyID, segments, &owner, nil); err != nil {
+	if _, err := s.store.ReplaceSegments(ctx, copyID, segments, &owner, translationCueInputs(cues)); err != nil {
 		s.discardVideo(ctx, copyID, owner)
 		s.storeFailure(w, err)
 		return
@@ -720,7 +730,7 @@ func (s *Server) apiGenerateReading(w http.ResponseWriter, r *http.Request, vide
 		s.writeError(w, http.StatusNotFound, messageVideoNotFound)
 		return
 	}
-	documents, err := s.readingDocuments(r, videoID, &owner, segments)
+	documents, err := s.readingDocumentsFor(ctx, videoID, &owner, segments, readingTypesOf(segments))
 	if err != nil {
 		s.storeFailure(w, err)
 		return
@@ -803,6 +813,7 @@ func (s *Server) apiVideoCaptions(w http.ResponseWriter, r *http.Request, videoI
 		}
 		contentType = "application/json; charset=utf-8"
 	} else {
+		language = captions.TrackLanguage(segments, language)
 		body = []byte(captions.ExportTrack(segments, format, language, cues, settings))
 		contentType = map[string]string{
 			"vtt": "text/vtt; charset=utf-8",
@@ -882,9 +893,11 @@ func (s *Server) apiVideoBundle(w http.ResponseWriter, r *http.Request, videoID 
 		renderTranslated := captions.PrepareTranslatedExport(splitSegments, splitCues, settings)
 		// Keep legacy bilingual paths for existing bundle consumers.
 		for _, format := range []string{"vtt", "srt", "ass"} {
-			for _, variant := range []struct{ suffix, language string }{
-				{"-original", "original"}, {"-zh", "translated"}, {"-bilingual", "bilingual"},
-			} {
+			variants := []struct{ suffix, language string }{{"-original", "original"}, {"-zh", "translated"}, {"-bilingual", "bilingual"}}
+			if captions.ChineseTalk(segments) {
+				variants = []struct{ suffix, language string }{{"", "translated"}}
+			}
+			for _, variant := range variants {
 				suffix := variant.suffix
 				if format != "vtt" && variant.language == "bilingual" {
 					suffix = ""
@@ -921,7 +934,8 @@ func (s *Server) apiVideoBundle(w http.ResponseWriter, r *http.Request, videoID 
 			fail(err)
 			return
 		}
-		documents, err := s.renderReadingDocuments(ctx, videoID, &owner, splitSegments, splitCues, readingTypes)
+		types := readingTypesOf(segments)
+		documents, err := s.renderReadingDocuments(ctx, videoID, &owner, splitSegments, splitCues, types)
 		if err != nil {
 			fail(err)
 			return
@@ -936,7 +950,7 @@ func (s *Server) apiVideoBundle(w http.ResponseWriter, r *http.Request, videoID 
 		if err := writeZipEntry(archive, "reading/README.txt", strings.Join([]string{
 			"影片：" + textValue(video["title"]),
 			fmt.Sprintf("字幕修訂：r%d", revision),
-			"需更新的產物：" + joinOrNone(textList(status["stale_kinds"])),
+			"需更新的產物：" + joinOrNone(staleReading(status, types)),
 			"格式待修復的產物：" + joinOrNone(invalid),
 			"",
 			"本壓縮檔由 Vidora 產生，內容忠於字幕，未經人工潤飾。",

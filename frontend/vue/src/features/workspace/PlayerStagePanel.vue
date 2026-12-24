@@ -319,6 +319,7 @@ defineExpose({ releaseMedia });
       v-if="store.currentVideo"
       :mode="captionMode"
       :format="captions.settings.captionFormat || 'vtt'"
+      :chinese-only="captions.chineseOnly"
       data-testid="workspace-caption-bar"
       @mode-change="setCaptionMode"
       @format-change="captions.toggleCaptionFormat()"

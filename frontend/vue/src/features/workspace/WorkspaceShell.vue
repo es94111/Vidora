@@ -1387,7 +1387,7 @@ async function logout(): Promise<void> {
                     <a id="downloadVideoLink" class="tool-button" :href="videoDownloadHref()" :hidden="!currentVideo?.hasMedia"><UiIcon name="download" /><span>下載目前影片</span></a>
                   </div>
                   <div id="exportMenu" :hidden="!exportMenuOpen">
-                    <VideoDownloadOptions v-if="exportMenuOpen" :video-id="currentVideo.id" :default-language="exportLanguageDefault" />
+                    <VideoDownloadOptions v-if="exportMenuOpen" :video-id="currentVideo.id" :default-language="exportLanguageDefault" :chinese-only="captions.chineseOnly" />
                   </div>
                 </section>
                 <section class="workspace-more-group" aria-label="顯示與支援">

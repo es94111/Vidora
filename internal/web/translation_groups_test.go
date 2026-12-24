@@ -162,7 +162,7 @@ func TestGroupedTranslationCandidatePlaysReadsAndExportsOnce(t *testing.T) {
 	}
 	segments := mapsOf(videoData["segments"].([]any))
 	if len(segments) != len(rows) || segments[1]["translated_text"] != "" ||
-		len(missingTranslationSegments(segments, cues)) != 0 {
+		len(captions.Untranslated(segments, cues)) != 0 {
 		t.Fatalf("group members were not covered through the cue: %+v", segments)
 	}
 	bilingual := adminRequest(t, fixture.server, http.MethodGet, base+"/captions?format=vtt&language=bilingual", cookie, "", nil)

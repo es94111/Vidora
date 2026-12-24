@@ -354,11 +354,14 @@ struct VideoDetail: Decodable, Sendable {
     /// at a time, each translation next to its own words.
     let shownSegments: [Segment]
     let shownCues: [TranslationCue]
+    /// The video is in Chinese, so there is one version of everything: no original
+    /// beside a translation.
+    let chineseOnly: Bool
     let playback: Playback?
 
     private enum CodingKeys: String, CodingKey {
         case id, title, translatedTitle, hasMedia, mediaKey, durationMs, lastPlayedMs, sourceUrl, folderId, segments, translationCues
-        case captionTimeline, playback
+        case captionTimeline, chineseOnly, playback
     }
 
     init(from decoder: Decoder) throws {
@@ -383,6 +386,7 @@ struct VideoDetail: Decodable, Sendable {
             shownSegments = segments
             shownCues = translationCues
         }
+        chineseOnly = (try? container.decodeIfPresent(Bool.self, forKey: .chineseOnly)) ?? false
         playback = try? container.decodeIfPresent(Playback.self, forKey: .playback)
     }
 

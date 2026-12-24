@@ -250,6 +250,24 @@ struct DecodingTests {
         #expect(response.playback.webmUrl == "/media/x/playback/abc.mp4")
     }
 
+    @Test func aChineseVideoHasOneVersion() throws {
+        func video(_ cues: String) throws -> VideoDetail {
+            try decode(VideoDetailResponse.self, """
+            {"video":{"id":"v","title":"賽局理論","chinese_only":true,
+             "segments":[{"id":1,"start_ms":0,"end_ms":900,"source_text":"今天談賽局理論","translated_text":"今天談賽局理論"}],
+             "translation_cues":[\(cues)]}}
+            """).video
+        }
+        func shown(_ video: VideoDetail) -> [String] {
+            let mode = SubtitleLines.mode(.bilingual, chineseOnly: video.chineseOnly, hasCues: !video.translationCues.isEmpty)
+            return SubtitleLines.build(segments: video.segments, cues: video.translationCues, mode: mode).flatMap { [$0.primary, $0.secondary].compactMap(\.self) }
+        }
+        #expect(shown(try video("")) == ["今天談賽局理論"])
+        #expect(shown(try video(#"{"id":3,"start_ms":0,"end_ms":900,"text":"這堂課介紹賽局","source_segment_ids":[1]}"#)) == ["這堂課介紹賽局"])
+        #expect(SubtitleLines.mode(.bilingual, chineseOnly: false, hasCues: true) == .bilingual)
+        #expect(try decode(VideoDetailResponse.self, #"{"video":{"id":"v","title":"Talk"}}"#).video.chineseOnly == false)
+    }
+
     @Test func toleratesAVideoWithoutMediaOrSubtitles() throws {
         let response = try decode(VideoDetailResponse.self, #"{"video":{"id":"abc","title":"","has_media":false,"playback":null}}"#)
         #expect(response.video.segments.isEmpty)

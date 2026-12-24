@@ -80,7 +80,7 @@ func TestAskPromptRendersXML(t *testing.T) {
 			{"role": "assistant", "content": "上一個回答"},
 		},
 		transcript: "[01:02:03–01:02:04] 原文：<tag> & </transcript>\n繁中：逐字稿",
-		summary:    "影片原文摘要（來源字幕修訂 r7）：\n摘要 & </summary>",
+		summary:    "影片摘要（來源字幕修訂 r7）：\n摘要 & </summary>",
 		cues:       "[01:02:03–01:02:04] </retrieved_cues>",
 		web:        "網址：https://example.test/?a=1&b=2\n摘要：</web_results>",
 	}

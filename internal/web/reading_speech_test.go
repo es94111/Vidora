@@ -42,7 +42,7 @@ func (s *readingSpeechStub) Synthesize(_ context.Context, provider, voice, text 
 }
 
 func TestReadingSpeechUsesOnlyTheOwnersCurrentDocument(t *testing.T) {
-	source := strings.Repeat("這是原文", 170)
+	source := strings.Repeat("これは原文", 136)
 	fixture := newTranslateJobFixture(t, []map[string]any{englishSource(1, 0, 1000, source)})
 	voice := &readingSpeechStub{}
 	fixture.server.readingSpeech = voice
@@ -126,7 +126,7 @@ func TestReadingSpeechUsesOnlyTheOwnersCurrentDocument(t *testing.T) {
 }
 
 func TestReadingSpeechAcceptsGeminiProvider(t *testing.T) {
-	source := strings.Repeat("這是原文", 170)
+	source := strings.Repeat("これは原文", 136)
 	fixture := newTranslateJobFixture(t, []map[string]any{englishSource(1, 0, 1000, source)})
 	voice := &readingSpeechStub{}
 	fixture.server.readingSpeech = voice

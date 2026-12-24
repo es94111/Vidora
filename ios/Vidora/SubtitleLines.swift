@@ -38,6 +38,13 @@ struct SubtitleLine: Identifiable, Hashable, Sendable {
 }
 
 enum SubtitleLines {
+    /// A video in Chinese has one version, whatever was chosen before. Earlier releases
+    /// of the server stored it as a translation; now it is the transcript.
+    static func mode(_ chosen: CaptionMode, chineseOnly: Bool, hasCues: Bool) -> CaptionMode {
+        guard chineseOnly else { return chosen }
+        return hasCues ? .translation : .source
+    }
+
     static func build(segments: [Segment], cues: [TranslationCue], mode: CaptionMode) -> [SubtitleLine] {
         switch mode {
         case .source:

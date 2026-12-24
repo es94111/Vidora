@@ -147,6 +147,19 @@ func TestAWordIsNotTakenForAMuchLaterOne(t *testing.T) {
 	}
 }
 
+func TestALineThatIsItsOwnTranslationIsCutOnce(t *testing.T) {
+	line := strings.Repeat("這堂課談怎麼駕馭AI，讓它長時間執行任務，而且不會中途出錯。", 400)
+	rows, err := SplitCue(map[string]any{"start_ms": 0, "end_ms": 2_000_000, "source_text": line, "translated_text": line}, DefaultMaxSeconds, DefaultMaxWidth)
+	if err != nil || len(rows) < 400 {
+		t.Fatalf("%d rows, %v", len(rows), err)
+	}
+	for i, row := range rows {
+		if row["source_text"] != row["translated_text"] {
+			t.Fatalf("row %d: %q is shown as %q", i, row["source_text"], row["translated_text"])
+		}
+	}
+}
+
 func TestChineseClauseCut(t *testing.T) {
 	rows, err := SplitCue(map[string]any{"source_text": "這個任務需要長時間執行才能順利完成。", "start_ms": 0, "end_ms": 6000}, 7, 16)
 	if err != nil || len(rows) < 2 || rows[0]["source_text"] != "這個任務需要" {

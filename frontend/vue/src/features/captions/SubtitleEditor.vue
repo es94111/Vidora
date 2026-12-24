@@ -108,8 +108,10 @@ const filteredCues = computed<readonly TranslationCueInfo[]>(() => {
   return matches;
 });
 
-/** 有獨立譯文時分成兩頁，一次只看一份清單；數字是目前符合搜尋的句數。 */
-const view = ref<"source" | "translation">("source");
+/** 有獨立譯文時分成兩頁，一次只看一份清單；數字是目前符合搜尋的句數。中文影片只有一份字幕。 */
+const tabbed = computed(() => hasCues.value && !captions.chineseOnly);
+const chosenView = ref<"source" | "translation">("source");
+const view = computed(() => tabbed.value ? chosenView.value : hasCues.value ? "translation" : "source");
 const views = computed(() => [
   { id: "source" as const, label: "原文", count: filteredSegments.value.length },
   { id: "translation" as const, label: "譯文", count: filteredCues.value.length },
@@ -174,7 +176,7 @@ function segmentAt(position: number): SubtitleSegmentInfo | null {
 
 /** app.ts:3143-3151 — missing-translation placeholder from the engine. */
 function translationText(segment: SubtitleSegmentInfo): string {
-  if (hasCues.value) return "";
+  if (hasCues.value || captions.chineseOnly) return "";
   return segment.translatedText || (segment.sourceText ? "（尚未翻譯）" : "");
 }
 
@@ -246,7 +248,7 @@ async function saveSegment(segment: SubtitleSegmentInfo): Promise<void> {
   inlineFailure.value = null;
   const sourceWasEdited = sourceDraft.value !== segment.sourceText;
   const body: { sourceText: string; translatedText?: string } = { sourceText: sourceDraft.value };
-  if (!hasCues.value) body.translatedText = translationDraft.value;
+  if (!hasCues.value && !captions.chineseOnly) body.translatedText = translationDraft.value;
   try {
     const result = await captions.saveSegment(segment.id, body);
     void closeDraft();
@@ -726,8 +728,9 @@ defineExpose({
           @click="reprocessAll"
         >{{ processingRequest === "reprocess" ? "正在送出…" : library.currentVideo?.playerMedia?.playback?.background && segments.length === 0 ? "開始處理" : REPROCESS_COPY.button }}</button>
         <template v-if="segments.length">
-          <button class="outline-button" type="button" title="先產生候選譯文供逐段比較" @click="retranslate">重新翻譯（先比較）</button>
+          <button v-if="!captions.chineseOnly" class="outline-button" type="button" title="先產生候選譯文供逐段比較" @click="retranslate">重新翻譯（先比較）</button>
           <button
+            v-if="!captions.chineseOnly"
             class="outline-button"
             type="button"
             data-testid="unify-terms-button"
@@ -745,7 +748,7 @@ defineExpose({
       @change="importFile"
     >
 
-    <div v-if="hasCues" class="editor-views" role="tablist" aria-label="字幕種類">
+    <div v-if="tabbed" class="editor-views" role="tablist" aria-label="字幕種類">
       <button
         v-for="entry in views"
         :id="`editorTab-${entry.id}`"
@@ -754,7 +757,7 @@ defineExpose({
         role="tab"
         :aria-selected="view === entry.id ? 'true' : 'false'"
         :aria-controls="`editorPane-${entry.id}`"
-        @click="view = entry.id"
+        @click="chosenView = entry.id"
       >{{ entry.label }}<span class="count-pill">{{ entry.count }}</span></button>
     </div>
 
@@ -762,9 +765,9 @@ defineExpose({
       id="editorPane-source"
       class="transcript-list"
       data-testid="transcript-list"
-      :role="hasCues ? 'tabpanel' : undefined"
-      :aria-labelledby="hasCues ? 'editorTab-source' : undefined"
-      :hidden="hasCues && view !== 'source'"
+      :role="tabbed ? 'tabpanel' : undefined"
+      :aria-labelledby="tabbed ? 'editorTab-source' : undefined"
+      :hidden="view !== 'source'"
     >
       <article
         v-for="segment in filteredSegments"
@@ -789,9 +792,9 @@ defineExpose({
             @submit.prevent="saveSegment(segment)"
             @keydown="onDraftKeydown($event, segmentChanged(segment), () => saveSegment(segment))"
           >
-            <textarea v-model="sourceDraft" aria-label="原文字幕"></textarea>
+            <textarea v-model="sourceDraft" :aria-label="captions.chineseOnly ? '字幕' : '原文字幕'"></textarea>
             <textarea
-              v-if="!hasCues"
+              v-if="!hasCues && !captions.chineseOnly"
               v-model="translationDraft"
               aria-label="繁體中文翻譯"
               placeholder="繁體中文翻譯（選填）"
@@ -840,11 +843,11 @@ defineExpose({
       v-if="hasCues"
       id="editorPane-translation"
       class="translation-cues-section"
-      role="tabpanel"
-      aria-labelledby="editorTab-translation"
+      :role="tabbed ? 'tabpanel' : undefined"
+      :aria-labelledby="tabbed ? 'editorTab-translation' : undefined"
       :hidden="view !== 'translation'"
     >
-      <p class="field-note">譯文的時間與分段可以和原文不同，在這裡調整不會改到原文。</p>
+      <p v-if="tabbed" class="field-note">譯文的時間與分段可以和原文不同，在這裡調整不會改到原文。</p>
       <div v-if="shownQuery && filteredCues.length === 0" class="transcript-empty">沒有符合的字幕</div>
       <div class="translation-cue-list">
         <article
@@ -863,7 +866,7 @@ defineExpose({
               @submit.prevent="saveCue(cue)"
               @keydown="onDraftKeydown($event, cueChanged(cue), () => saveCue(cue))"
             >
-              <textarea v-model="cueTextDraft" required aria-label="譯文"></textarea>
+              <textarea v-model="cueTextDraft" required :aria-label="tabbed ? '譯文' : '字幕'"></textarea>
               <div class="cue-times">
                 <label>開始（秒）<input v-model="cueStartDraft" type="number" min="0" step="0.001"></label>
                 <label>結束（秒）<input v-model="cueEndDraft" type="number" min="0" step="0.001"></label>
@@ -872,7 +875,7 @@ defineExpose({
                 <button class="text-button" type="button" :disabled="index === 0 || Boolean(shownQuery)" @click="mergeCueWith(cue, index, 'previous')">合併上一段</button>
                 <button class="text-button" type="button" :disabled="index >= filteredCues.length - 1 || Boolean(shownQuery)" @click="mergeCueWith(cue, index, 'next')">合併下一段</button>
                 <button class="text-button" type="button" :disabled="!canSplitCue(cue) || Boolean(shownQuery)" @click="startSplit(cue)">拆成兩段</button>
-                <button class="small-primary" type="submit" :disabled="busy">儲存譯文</button>
+                <button class="small-primary" type="submit" :disabled="busy">{{ tabbed ? "儲存譯文" : "儲存校正" }}</button>
               </div>
               <SaveConflictBar
                 v-if="cueFailure"
@@ -910,7 +913,7 @@ defineExpose({
                 @retry="saveSplit(cue)"
               />
             </form>
-            <div class="translation-cue-sources">
+            <div v-if="tabbed" class="translation-cue-sources">
               <template v-if="cue.sourceSegmentIds.length">
                 <button
                   v-for="sourceId in cue.sourceSegmentIds"

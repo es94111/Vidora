@@ -119,9 +119,11 @@ export function createCaptionPreferenceStore(deps: CaptionPreferenceDeps): Capti
   function buildSettings(): CaptionsSettings {
     const defaults: CaptionsSettings = captions?.settings ?? {};
     const values: CaptionsSettings = { ...defaults, ...overrides };
-    const mode = typeof overrides.caption_mode === "string" && overrides.caption_mode
+    const chosen = typeof overrides.caption_mode === "string" && overrides.caption_mode
       ? overrides.caption_mode
       : deps.api.playbackMode(defaults, captions?.layout ?? null);
+    // 在別支影片選過「雙語」，到了中文影片一樣只有中文。
+    const mode = captions?.chineseOnly && chosen === "bilingual" ? "translated" : chosen;
     const normalised: CaptionsValues = deps.api.normaliseValues(values, schema());
     const settings: CaptionsSettings = { ...normalised };
     settings.caption_format = values.caption_format === "ass" ? "ass" : "vtt";

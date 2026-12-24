@@ -51,7 +51,7 @@ async function start(): Promise<void> {
     <div class="correction-start">
       <p>AI 會逐輪找出可能聽錯的字，重聽存疑的片段後再修改。改過的地方都看得到原文，也能逐一改回。</p>
       <CorrectionPasses v-model="passes" :allow-off="false" :disabled="starting" />
-      <p class="study-note">改過的句子會重新翻譯。影片越長，需要的時間越久，可以先離開這個頁面。</p>
+      <p class="study-note">{{ captions.chineseOnly ? "" : "改過的句子會重新翻譯。" }}影片越長，需要的時間越久，可以先離開這個頁面。</p>
       <p v-if="error" class="study-error" role="alert">{{ error }}</p>
     </div>
     <template #footer>

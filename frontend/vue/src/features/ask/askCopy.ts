@@ -15,7 +15,7 @@ export const ASK_SUGGESTIONS: readonly AskSuggestion[] = [
   { label: "核心內容", question: "請簡介這部影片的核心內容與重點" },
   { label: "目前畫面", question: "請詳細解釋目前時間點與畫面在做什麼？" },
   { label: "關鍵步驟", question: "這部影片有哪些關鍵概念或操作步驟？" },
-  { label: "常見問題", question: "根據原文摘要總結這部影片常見問題" },
+  { label: "常見問題", question: "根據摘要總結這部影片常見問題" },
 ];
 
 /** Video-learning prompts are inserted into the draft; selecting never submits. */

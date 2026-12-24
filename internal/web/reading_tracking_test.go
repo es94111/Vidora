@@ -46,7 +46,7 @@ func readingRevision(t *testing.T, fixture *translateJobFixture, cookie *http.Co
 // error row plus a service-error row sharing the same id, findable by the
 // event code the listener was shown.
 func TestReadingSpeechTracking(t *testing.T) {
-	source := strings.Repeat("這是原文", 170)
+	source := strings.Repeat("これは原文", 136)
 	fixture := newTranslateJobFixture(t, []map[string]any{englishSource(1, 0, 1000, source)})
 	wireUsageTracking(fixture)
 	voice := &readingSpeechStub{}
@@ -138,7 +138,7 @@ func TestReadingSpeechTracking(t *testing.T) {
 // the kind allowlist is closed, repeats of one event key deduplicate, and
 // the recorded owner always comes from the session.
 func TestReadingClientEvents(t *testing.T) {
-	fixture := newTranslateJobFixture(t, []map[string]any{englishSource(1, 0, 1000, strings.Repeat("這是原文", 40))})
+	fixture := newTranslateJobFixture(t, []map[string]any{englishSource(1, 0, 1000, strings.Repeat("これは原文", 32))})
 	cookie := signedIn(t, fixture.server.sessions, fixture.owner)
 	other := signedIn(t, fixture.server.sessions, adminTestViewer)
 	path := "/api/videos/" + fixture.videoID + "/reading/client-events"
@@ -201,7 +201,7 @@ func TestReadingClientEvents(t *testing.T) {
 // must hold exactly one row. The SELECT-then-INSERT race this guards
 // handed each report its own row and its own event code.
 func TestReadingClientEventsConcurrentDedupe(t *testing.T) {
-	fixture := newTranslateJobFixture(t, []map[string]any{englishSource(1, 0, 1000, strings.Repeat("這是原文", 40))})
+	fixture := newTranslateJobFixture(t, []map[string]any{englishSource(1, 0, 1000, strings.Repeat("これは原文", 32))})
 	cookie := signedIn(t, fixture.server.sessions, fixture.owner)
 	path := "/api/videos/" + fixture.videoID + "/reading/client-events"
 	ctx := context.Background()

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/es94111/vidora/internal/captions"
+	"github.com/es94111/vidora/internal/subtitles"
 )
 
 // Transcript and translated-cue edits, mirrored from vidora/store.py.
@@ -165,7 +166,7 @@ func (s *Store) UpdateSegment(ctx context.Context, videoID string, segmentID int
 			text := clipRunes(textOf(raw), 10000)
 			source = &text
 		}
-		if raw, present := values["translated_text"]; present {
+		if raw, present := values["translated_text"]; present && !subtitles.ShownAsItself(currentSource, currentTranslated, textOf(raw)) {
 			text := clipRunes(textOf(raw), 10000)
 			translated = &text
 		}
@@ -173,7 +174,7 @@ func (s *Store) UpdateSegment(ctx context.Context, videoID string, segmentID int
 		timeChanged := start != currentStart || end != currentEnd
 		translationChanged := translated != nil && *translated != currentTranslated
 		if sourceChanged {
-			if _, present := values["translated_text"]; !present || *translated == currentTranslated {
+			if translated == nil || *translated == currentTranslated {
 				empty := ""
 				translated = &empty
 			}

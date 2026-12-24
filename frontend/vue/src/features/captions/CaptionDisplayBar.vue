@@ -1,9 +1,12 @@
 <script setup lang="ts">
+import { computed } from "vue";
 import { CAPTION_FORMAT_BUTTON_TITLE, CAPTION_MODE_LABELS, CAPTION_MODE_OPTIONS, type CaptionModeOption } from "./captionSettings";
 
-withDefaults(defineProps<{
+const props = withDefaults(defineProps<{
   mode: string;
   format: string;
+  /** 中文影片只有一種字幕，沒有「雙語」可選。 */
+  chineseOnly?: boolean;
   formatTitle?: string;
   styleExpanded?: boolean;
   styleControls?: string;
@@ -17,6 +20,8 @@ const emit = defineEmits<{
   "format-change": [format: "vtt" | "ass"];
   "open-style": [event: MouseEvent];
 }>();
+
+const options = computed(() => CAPTION_MODE_OPTIONS.filter((option) => option !== "bilingual" || !props.chineseOnly));
 </script>
 
 <template>
@@ -24,7 +29,7 @@ const emit = defineEmits<{
     <span class="caption-bar-label" aria-hidden="true">字幕</span>
     <div class="caption-mode-segments" role="group" aria-label="字幕顯示">
       <button
-        v-for="option in CAPTION_MODE_OPTIONS"
+        v-for="option in options"
         :key="option"
         class="caption-mode-button"
         type="button"

@@ -418,7 +418,7 @@ function openOutput(mode: "embed" | "export"): void {
       </button>
     </div>
     <div id="readingDownloadOptions" :hidden="!downloadOpen">
-      <VideoDownloadOptions v-if="downloadOpen" :video-id="captions.videoId" :default-language="exportLanguageDefault" />
+      <VideoDownloadOptions v-if="downloadOpen" :video-id="captions.videoId" :default-language="exportLanguageDefault" :chinese-only="captions.chineseOnly" />
     </div>
 
     <BaseDialog :open="outputOpen" :label="CAPTION_OUTPUT_MODES[outputMode].title" @request-close="outputOpen = false">

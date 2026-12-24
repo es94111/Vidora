@@ -63,12 +63,13 @@ type readingProof struct {
 	lastMonth, monthly  bool
 	previous, recurring map[string]bool
 	excerpts            string
+	keys                []string // the fields a summary of this talk consists of
 }
 
 // Keep the source, rather than chapter titles, translations or intermediate
 // model summaries, as the authority for all six fields.
 func indexReadingProof(rows []map[string]any, chapters string) readingProof {
-	p := readingProof{amounts: &amountReader{}, byName: map[string]string{}, measurements: map[string]bool{}, months: map[string]int{}, numbers: map[string]bool{}, previous: map[string]bool{}, recurring: map[string]bool{}}
+	p := readingProof{keys: readingAssetKeys, amounts: &amountReader{}, byName: map[string]string{}, measurements: map[string]bool{}, months: map[string]int{}, numbers: map[string]bool{}, previous: map[string]bool{}, recurring: map[string]bool{}}
 	type evidence struct {
 		sec, endMS int
 		source     string
@@ -251,7 +252,43 @@ func (p readingProof) chapterIssue(body string) (string, string) {
 	if !p.timed && len(required) < 2 {
 		return "", ""
 	}
+	starts := highlightStarts(body)
+	if len(required) == 0 {
+		if len(starts) == 0 {
+			return "完整總結缺少時間碼", ""
+		}
+		return "", ""
+	}
 	next := 0
+	for _, sec := range starts {
+		if next < len(required) && sec == required[next] {
+			next++
+		}
+	}
+	if next == len(required) {
+		return "", ""
+	}
+	anchors := make([]string, len(required))
+	for i, sec := range required {
+		anchors[i] = p.stamp(sec)
+	}
+	return "章節起點覆蓋不完整", "依序需要 " + strings.Join(anchors, "、")
+}
+
+// covered counts the chapters a summary describes.
+func (p readingProof) covered(body string) int {
+	starts, total := highlightStarts(body), 0
+	for _, sec := range p.chapters {
+		if slices.Contains(starts, sec) {
+			total++
+		}
+	}
+	return total
+}
+
+// highlightStarts lists the times of the chapter highlights that say something.
+func highlightStarts(body string) []int {
+	starts := []int{}
 	seen := map[string]bool{}
 	for _, section := range scanSummaryHeadings(body) {
 		if section.section != "chapters" {
@@ -277,31 +314,19 @@ func (p readingProof) chapterIssue(body string) (string, string) {
 				continue
 			}
 			seen[label] = true
-			sec := clockSeconds(strings.Trim(stamps[0], "[]"))
-			if len(required) == 0 {
-				return "", ""
-			}
-			if next < len(required) && sec == required[next] {
-				next++
-			}
+			starts = append(starts, clockSeconds(strings.Trim(stamps[0], "[]")))
 		}
 	}
-	if len(required) == 0 {
-		return "完整總結缺少時間碼", ""
-	}
-	if next != len(required) {
-		anchors := make([]string, len(required))
-		for i, sec := range required {
-			anchors[i] = p.stamp(sec)
-		}
-		return "章節起點覆蓋不完整", "依序需要 " + strings.Join(anchors, "、")
-	}
-	return "", ""
+	return starts
 }
 
-// readingFault is one reason a field cannot be published. The detail can hold
-// model text: it belongs in the repair request and never in a log or an error.
-type readingFault struct{ field, reason, detail string }
+// readingFault is one reason to have a field repaired. The detail can hold model
+// text: it belongs in the repair request and never in a log or an error. A gap
+// leaves something out. Nothing in the field is wrong, so it can still be published.
+type readingFault struct {
+	field, reason, detail string
+	gap                   bool
+}
 
 // Enough to find a statement without repeating the field in full.
 const faultDetailRunes = 200
@@ -383,11 +408,11 @@ func (p readingProof) fieldFaults(key, body string) []readingFault {
 		if isFullSummaryKey(key) {
 			detail = strings.TrimSpace(summaryFormatRule(key))
 		}
-		return []readingFault{{key, "六欄不完整", detail}}
+		return []readingFault{{field: key, reason: "欄位不完整", detail: detail}}
 	}
 	var faults []readingFault
 	add := func(reason, detail string) {
-		fault := readingFault{key, reason, headRunes(detail, faultDetailRunes)}
+		fault := readingFault{field: key, reason: reason, detail: headRunes(detail, faultDetailRunes)}
 		if !slices.Contains(faults, fault) {
 			faults = append(faults, fault)
 		}
@@ -405,7 +430,11 @@ func (p readingProof) fieldFaults(key, body string) []readingFault {
 		}
 	}
 	if p.wrongLanguage(key, body) {
-		add("語言不符", "")
+		language := "逐字稿的主要語言"
+		if strings.HasSuffix(key, "_zh") {
+			language = "台灣繁體中文"
+		}
+		add("語言不符", "這一欄要用"+language+"寫")
 	}
 	if isFullSummaryKey(key) {
 		body = cutQuotes(body, false)
@@ -469,7 +498,7 @@ func (p readingProof) fieldFaults(key, body string) []readingFault {
 	}
 	if isFullSummaryKey(key) {
 		if reason, detail := p.chapterIssue(body); reason != "" {
-			add(reason, detail)
+			faults = append(faults, readingFault{field: key, reason: reason, detail: detail, gap: true})
 		}
 	}
 	return faults
@@ -636,12 +665,12 @@ func (s summaryNumbers) missingFrom(other summaryNumbers) (small, large []string
 func (p readingProof) faults(assets map[string]string) []readingFault {
 	var faults []readingFault
 	var invalidFull bool
-	for _, key := range readingAssetKeys {
+	for _, key := range p.keys {
 		found := p.fieldFaults(key, assets[key])
 		faults = append(faults, found...)
-		invalidFull = invalidFull || len(found) > 0 && isFullSummaryKey(key)
+		invalidFull = invalidFull || isFullSummaryKey(key) && slices.ContainsFunc(found, func(fault readingFault) bool { return !fault.gap })
 	}
-	if invalidFull {
+	if invalidFull || !slices.Contains(p.keys, "summary_full_original") {
 		return faults
 	}
 	original, zh := p.summaryNumbers(assets["summary_full_original"]), p.summaryNumbers(assets["summary_full_zh"])
@@ -656,8 +685,8 @@ func (p readingProof) faults(assets map[string]string) []readingFault {
 		return "另一種語言缺少的數字為 " + strings.Join(append(small, large...), "、")
 	}
 	return append(faults,
-		readingFault{"summary_full_original", "雙語重要數字不一致", detail(smallHere, largeHere)},
-		readingFault{"summary_full_zh", "雙語重要數字不一致", detail(smallThere, largeThere)})
+		readingFault{field: "summary_full_original", reason: "雙語重要數字不一致", detail: detail(smallHere, largeHere)},
+		readingFault{field: "summary_full_zh", reason: "雙語重要數字不一致", detail: detail(smallThere, largeThere)})
 }
 
 // faultReasons names each failed field once with its own fixed reasons.
@@ -691,10 +720,10 @@ func repairRequest(fields []string, faults []readingFault) string {
 	return b.String()
 }
 
-// supported ignores fields that are absent: a missing one is not a false one.
+// supported ignores what is absent: a missing field or chapter is not a false one.
 func (p readingProof) supported(assets map[string]string) bool {
 	for _, fault := range p.faults(assets) {
-		if assets[fault.field] != "" {
+		if assets[fault.field] != "" && !fault.gap {
 			return false
 		}
 	}
@@ -708,8 +737,10 @@ func (p readingProof) supported(assets map[string]string) bool {
 func (p readingProof) retainVerified(previous, candidate map[string]string) map[string]string {
 	mixed := maps.Clone(candidate)
 	for _, fault := range p.faults(mixed) {
-		if !isFullSummaryKey(fault.field) || mixed[fault.field] == "" {
-			mixed[fault.field] = previous[fault.field]
+		older := previous[fault.field]
+		if fault.gap && p.covered(older) > p.covered(mixed[fault.field]) ||
+			!fault.gap && (!isFullSummaryKey(fault.field) || mixed[fault.field] == "") {
+			mixed[fault.field] = older
 		}
 	}
 	// A pair can disagree even if each field is individually supported.

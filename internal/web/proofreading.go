@@ -264,11 +264,13 @@ func (s *Server) apiDecideProofreading(w http.ResponseWriter, r *http.Request, v
 // still says the same, and a name is spelled there like in the transcript.
 func (state *proofreadingState) operations(item *proofread.Item, changed map[int64]string, learned []proofread.Pair) []any {
 	operations := []any{}
+	// The subtitles of a Chinese video are its transcript, so they change with it.
+	apart := !captions.ChineseTalk(state.segments)
 	for id, text := range changed {
 		operations = append(operations, map[string]any{"type": "set_text", "id": id, "source_text": text,
-			subtitles.KeepTranslation: !item.Guess && proofread.StillSays(state.texts[id], text)})
+			subtitles.KeepTranslation: apart && !item.Guess && proofread.StillSays(state.texts[id], text)})
 	}
-	if item.Kind != proofread.KindName || item.Guess {
+	if item.Kind != proofread.KindName || item.Guess || !apart {
 		return operations
 	}
 	for _, segment := range state.segments {

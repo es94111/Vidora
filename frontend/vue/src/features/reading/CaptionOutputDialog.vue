@@ -87,7 +87,7 @@ async function submit(): Promise<void> {
 <template>
   <form class="batch-form caption-output-form" data-testid="caption-output-dialog" @submit.prevent="submit">
     <div class="batch-grid">
-      <label for="captionOutputLanguage">輸出語言
+      <label v-if="!captions.chineseOnly" for="captionOutputLanguage">輸出語言
         <select id="captionOutputLanguage" v-model="language">
           <option value="original">{{ CAPTION_LANGUAGE_LABELS.original }}</option>
           <option value="translated">{{ CAPTION_LANGUAGE_LABELS.translated }}</option>

@@ -182,6 +182,8 @@ export const useCaptionsStore = defineStore("captions", () => {
   const language: Ref<LanguageSelectionInfo | null> = ref(null);
   /** Background jobs (the translation fill among them) need the media file. */
   const hasMedia = ref(false);
+  /** 中文影片只有繁體中文一種字幕，畫面上不出現「原文」與「雙語」。 */
+  const chineseOnly = ref(false);
 
   const segmentById: ComputedRef<Map<string, SubtitleSegmentInfo>> = computed(() => {
     const map = new Map<string, SubtitleSegmentInfo>();
@@ -448,11 +450,13 @@ export const useCaptionsStore = defineStore("captions", () => {
   }
 
   function selection(): "none" | "translated" | "bilingual" {
-    return captionsApi().playbackMode(engineSettings(), activeLayout.value);
+    const mode = captionsApi().playbackMode(engineSettings(), activeLayout.value);
+    return chineseOnly.value && mode === "bilingual" ? "translated" : mode;
   }
 
   /** app.ts:1105-1107 — export/output default; playback prefs never win (C11). */
   function exportLanguageDefault(): "original" | "translated" | "bilingual" {
+    if (chineseOnly.value) return "translated";
     try {
       return captionsApi().layoutLanguage(activeLayout.value) ?? "bilingual";
     } catch {
@@ -465,7 +469,7 @@ export const useCaptionsStore = defineStore("captions", () => {
     if (!videoId.value) return null;
     let mode: "none" | "translated" | "bilingual" | "original";
     try {
-      mode = captionsApi().playbackMode(engineSettings(), activeLayout.value);
+      mode = selection();
     } catch {
       mode = "bilingual";
     }
@@ -850,6 +854,7 @@ export const useCaptionsStore = defineStore("captions", () => {
     baseRevision.value = detail.currentSubtitleRevision ?? 0;
     language.value = detail.language ?? null;
     hasMedia.value = detail.hasMedia === true;
+    chineseOnly.value = detail.chineseOnly === true;
     clearLayoutPreview();
   }
 
@@ -998,6 +1003,7 @@ export const useCaptionsStore = defineStore("captions", () => {
       durationMs.value = 0;
       language.value = null;
       hasMedia.value = false;
+      chineseOnly.value = false;
       return;
     }
     videoId.value = detail.id;
@@ -1007,6 +1013,7 @@ export const useCaptionsStore = defineStore("captions", () => {
     durationMs.value = detail.durationMs ?? 0;
     language.value = detail.language ?? null;
     hasMedia.value = detail.hasMedia === true;
+    chineseOnly.value = detail.chineseOnly === true;
     // Optional detail loads beside the player (app.ts:2146, :2149).
     void loadLayouts();
     void runAutomaticSubtitleWork();
@@ -1039,6 +1046,7 @@ export const useCaptionsStore = defineStore("captions", () => {
     durationMs,
     language,
     hasMedia,
+    chineseOnly,
     segmentById,
     sourceTextById,
     captionData,

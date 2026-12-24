@@ -815,6 +815,7 @@ const viewLabel = computed(() => state.viewTitle.value || SHARE_PAGE_TITLE);
                     :prefs="state.captionPrefs"
                     :visible="viewing && captionsConfigured"
                     :style-expanded="dockOpen && dockTab === 'style'"
+                    :chinese-only="state.captions.value?.chineseOnly === true"
                     @mode-change="setCaptionMode"
                     @format-change="setCaptionFormat"
                     @open-style="toggleDockTool('style', $event)"

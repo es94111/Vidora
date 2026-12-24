@@ -665,6 +665,7 @@ func (s *Server) shareCaptionPayload(ctx context.Context, current *share.Share) 
 	// The guest player pages one sentence per cue (一句一段); legacy paragraph
 	// cues are cut on the way out instead of flooding the viewer's picture.
 	segments, cues = captions.PlaybackSplit(segments, cues, captions.BudgetFromSettings(settingsOf(video)))
+	chineseOnly := captions.ChineseTalk(segments)
 	settings, _ := video["settings"].(map[string]any)
 	style := store.CleanCaptionStyle(settings)
 	defaults := make(map[string]any, len(captions.StyleSchema)+3)
@@ -725,6 +726,7 @@ func (s *Server) shareCaptionPayload(ctx context.Context, current *share.Share) 
 		"settings":         defaults,
 		"segments":         projected,
 		"translation_cues": translations,
+		"chinese_only":     chineseOnly,
 		"layout":           nil,
 	}, nil
 }

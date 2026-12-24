@@ -36,6 +36,7 @@ import (
 	"sync"
 
 	"github.com/es94111/vidora/internal/ai"
+	"github.com/es94111/vidora/internal/textlayout"
 )
 
 // MaxRounds is the most rounds one run may take.
@@ -412,7 +413,7 @@ func (r *run) original(i int) string { return r.typeset(r.cues[i].Text) }
 // and marks, whoever wrote it: the recogniser, the reader or the second hearing.
 func (r *run) typeset(text string) string {
 	if r.chinese {
-		return Punctuate(Traditional(text))
+		return textlayout.Punctuate(textlayout.Traditional(text))
 	}
 	return text
 }
