@@ -96,6 +96,8 @@ describe("a video in Chinese has one version", () => {
     expect(wrapper.find(".editor-views").exists()).toBe(false);
     expect(wrapper.find(".translation").exists()).toBe(false);
     expect(wrapper.find("[data-testid=unify-terms-button]").exists()).toBe(false);
+    expect(wrapper.get(".processing-settings").text()).toContain("摘要複查");
+    expect(wrapper.text()).not.toContain("翻譯");
     await wrapper.get("[data-segment-id=s0] [aria-label=編輯這一句]").trigger("click");
     await flushPromises();
     expect(wrapper.findAll(".transcript-editor textarea")).toHaveLength(1);

@@ -19,13 +19,14 @@ import {
 /** Legacy copy verbatim (app.ts:5670-5683 + index.html:177, :5512-5517). */
 export const REPROCESS_COPY = {
   button: "重新執行轉錄、翻譯、摘要與小節生成",
-  confirm: "重新處理會以新的轉錄取代現有字幕，再翻譯並產生摘要與 AI 小節；人工小節編修會保留。要繼續嗎？",
+  chineseButton: "重新執行轉錄、摘要與小節生成",
+  confirm: "重新處理會以新的轉錄取代現有字幕，再重新產生摘要與 AI 小節；人工小節編修會保留。要繼續嗎？",
   noMedia: "請先上傳影片",
   transcriptionKeyHint: TRANSCRIPTION_KEY_HINT,
   aiKeyHint: AI_KEY_HINT,
   started: "背景處理已開始；你可以離開頁面稍後回來查看",
   activeTitle: "背景工作處理中",
-  readyTitle: "背景執行轉錄、翻譯、摘要與小節生成，可離開頁面稍後查看",
+  readyTitle: "在背景處理，可離開頁面稍後查看",
 } as const;
 
 export interface ReprocessDeps {

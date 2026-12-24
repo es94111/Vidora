@@ -127,12 +127,15 @@ export function decodeCaptionTimeline(value: unknown): Pick<VideoDetailInfo, "ca
 export function decodeVideoDetail(value: unknown): VideoDetailInfo | null {
   const base = decodeVideoListItem(value);
   if (!base) return null;
+  const segments = decodeSubtitleSegments(isRecord(value) ? value.segments : null);
   return {
     ...base,
+    // Only the list of videos counts the lines; the detail carries them all.
+    segmentCount: segments.length,
     ...decodeCaptionTimeline(isRecord(value) ? value.caption_timeline : null),
     folderArchived: isRecord(value) ? readBoolean(value.folder_archived) : false,
     playerMedia: decodePlayerMedia(value),
-    segments: decodeSubtitleSegments(isRecord(value) ? value.segments : null),
+    segments,
     translationCues: decodeTranslationCues(isRecord(value) ? value.translation_cues : null),
     chineseOnly: isRecord(value) && value.chinese_only === true,
     settings: decodeVideoSettings(isRecord(value) ? value.settings : null),

@@ -99,12 +99,15 @@ func TestChineseVideoHasOneVersion(t *testing.T) {
 
 func TestChineseVideoIsNotTranslated(t *testing.T) {
 	f, request := chineseLecture(t)
-	run := func(params map[string]any) []string {
-		finished, messages := f.run("translate", params, func(ctx context.Context, job *jobs.Context) error {
+	run := func(kind string, params map[string]any) []string {
+		finished, messages := f.run(kind, params, func(ctx context.Context, job *jobs.Context) error {
 			return f.server.runJobSteps(ctx, job, []string{"translate", "unify_terms"}, f.server.jobStepHandlers())
 		})
 		if finished["status"] != "completed" || !containsMessage(messages, "不另外翻譯") {
 			t.Fatalf("job = %v (%v):\n%s", finished["status"], finished["error"], strings.Join(messages, "\n"))
+		}
+		if numberOf(finished["progress"]) != 100 || textOf(finished["step"]) != "處理完成" {
+			t.Errorf("the finished job stands at %v%%, %v", finished["progress"], finished["step"])
 		}
 		_, detail := request(http.MethodGet, "", nil)
 		shown := []string{}
@@ -113,10 +116,11 @@ func TestChineseVideoIsNotTranslated(t *testing.T) {
 		}
 		return shown
 	}
-	if shown := run(map[string]any{"scope": "missing"}); shown[1] != "訓練時的誤差很小。" {
+	if shown := run("translate", map[string]any{"scope": "missing"}); shown[1] != "訓練時的誤差很小。" {
 		t.Errorf("filling gaps changed an existing line: %q", shown)
 	}
-	if shown := run(nil); strings.Join(shown, "|") != "今天要談過度擬合。|訓練誤差很低。|模型把雜訊背了下來。" {
+	run("ai_correct", nil)
+	if shown := run("translate", nil); strings.Join(shown, "|") != "今天要談過度擬合。|訓練誤差很低。|模型把雜訊背了下來。" {
 		t.Errorf("subtitles %q, want the transcript", shown)
 	}
 }

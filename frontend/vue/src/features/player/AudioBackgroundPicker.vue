@@ -118,7 +118,7 @@ async function apply() {
 </script>
 
 <template>
-  <button class="tool-button background-trigger" type="button" @click="open">背景圖</button>
+  <button class="chip-button" type="button" aria-haspopup="dialog" @click="open">背景圖</button>
   <dialog ref="dialog" class="background-dialog" aria-label="背景圖" @close="cancelRequest">
     <header class="background-heading">
       <h2>背景圖</h2>
@@ -156,9 +156,6 @@ async function apply() {
 </template>
 
 <style scoped>
-.background-trigger {
-  margin: 0.55rem 0 0;
-}
 .background-dialog {
   box-sizing: border-box;
   width: min(44rem, calc(100vw - 1.5rem));

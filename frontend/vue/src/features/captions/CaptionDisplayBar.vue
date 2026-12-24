@@ -39,6 +39,7 @@ const options = computed(() => CAPTION_MODE_OPTIONS.filter((option) => option !=
       >{{ CAPTION_MODE_LABELS[option] }}</button>
     </div>
     <div class="caption-display-actions">
+      <slot />
       <button
         class="chip-button format-button"
         type="button"
