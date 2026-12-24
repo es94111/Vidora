@@ -406,7 +406,8 @@ func TestTheTableDoesNotApplyEverywhere(t *testing.T) {
 
 func TestConfusionsAreConsistent(t *testing.T) {
 	seen := map[string]string{}
-	for _, c := range confusions {
+	all := slices.Concat(confusions, chineseConfusions)
+	for _, c := range all {
 		if c.right == "" || len(c.key) < 3 || c.key == squash(c.right) {
 			t.Errorf("%q for %q is no confusion", c.wrong, c.right)
 		}
@@ -414,10 +415,10 @@ func TestConfusionsAreConsistent(t *testing.T) {
 			t.Errorf("%q stands for %s and for %s", c.wrong, other, c.right)
 		}
 		seen[c.key] = c.right
-		if text, changed := known(confusions, c.right); len(changed) > 0 {
+		if text, changed := known(all, c.right); len(changed) > 0 {
 			t.Errorf("%s itself becomes %s", c.right, text)
 		}
-		if _, changed := known(confusions, c.wrong); c.kind != noWords && len(changed) > 0 {
+		if _, changed := known(all, c.wrong); c.kind != noWords && len(changed) > 0 {
 			t.Errorf("%q may be right, but a part of it is replaced", c.wrong)
 		}
 		if alikeness := soundAlike(c.wrong, c.right); c.kind == bothFit && alikeness >= homophone {

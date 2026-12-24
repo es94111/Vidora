@@ -465,15 +465,15 @@ func (r *run) suspect() {
 	if r.state.Studying {
 		return
 	}
-	pairs := []Pair{}
+	pairs := []confusion{}
 	for _, item := range r.state.Terms {
 		for _, wrong := range item.Heard {
-			pairs = append(pairs, Pair{wrong, item.Term})
+			pairs = append(pairs, taken(wrong, item.Term))
 		}
 	}
 	for _, c := range r.confusions {
 		if c.kind != noWords {
-			pairs = append(pairs, Pair{c.wrong, c.right})
+			pairs = append(pairs, c)
 		}
 	}
 	const enough = 12
@@ -484,18 +484,19 @@ func (r *run) suspect() {
 		}
 	}
 	for _, pair := range pairs {
-		key := pairKey(pair.From, pair.To)
-		if _, seen := r.state.Votes[key]; seen || r.owned(pair.From) || !twins[key] && !r.undecided(pair.From, pair.To) {
+		key := pairKey(pair.wrong, pair.right)
+		tells := r.listed(pair.wrong, pair.right) == oneFits
+		if _, seen := r.state.Votes[key]; seen || r.owned(pair.wrong) || !tells && !r.undecided(pair.wrong, pair.right) {
 			continue
 		}
-		source := ""
-		if twins[key] {
+		source := fromTable
+		if tells {
 			source = fromEcho // the reader found nothing odd, so it takes a clear answer
 		}
 		found := []idea{}
 		for i, line := range letters {
-			if cue := r.cues[i].ID; !taken[cue] && strings.Contains(line, squash(pair.From)) {
-				if next, words := swap(r.text(i), pair.From, pair.To); len(words) > 0 {
+			if cue := r.cues[i].ID; !taken[cue] && strings.Contains(line, pair.key) {
+				if next, words := swap(r.text(i), pair); len(words) > 0 {
 					found = append(found, idea{Cue: cue, Source: source, Before: r.text(i), After: next, Why: "這兩個詞常常聽錯"})
 				}
 			}
@@ -526,10 +527,22 @@ func (r *run) echo() {
 		text, heard := r.text(i), squash(r.state.Heard[cue.ID])
 		next, line := text, spaced(text)
 		for k, repair := range repairs {
-			if repair.Cue != cue.ID && strings.Contains(line, wrong[k]) && !strings.Contains(heard, squash(repair.From)) {
-				next = respell(next, repair.From, repair.To)
-				line = spaced(next)
+			if repair.Cue == cue.ID || !strings.Contains(line, wrong[k]) {
+				continue
 			}
+			if at := slices.IndexFunc(r.confusions, func(c confusion) bool {
+				return c.kind == oneFits && c.key == squash(repair.From) && c.right == repair.To
+			}); at >= 0 {
+				// Hearing the same again is no evidence, and nothing to ask again about.
+				listed, _ := swap(next, r.confusions[at])
+				if slices.ContainsFunc(r.words(next, listed).hunks, func(h hunk) bool { return r.asked(cue.ID, h) }) {
+					continue
+				}
+				next = listed
+			} else if !strings.Contains(heard, squash(repair.From)) {
+				next = respell(next, repair.From, repair.To)
+			}
+			line = spaced(next)
 		}
 		if next != text {
 			r.state.Ideas = append(r.state.Ideas, idea{Cue: cue.ID, Source: fromEcho, Before: text, After: next, Why: "全片用詞一致"})
@@ -560,7 +573,7 @@ func (r *run) repairs() []Change {
 		if !r.repaired(cue.ID) {
 			continue
 		}
-		c := compare(r.original(i), r.text(i))
+		c := r.words(r.original(i), r.text(i))
 		for _, h := range c.hunks {
 			if h.from == "" || h.to == "" || strings.Trim(h.from+h.to, particles) == "" {
 				continue

@@ -89,9 +89,6 @@ func letterKey(word string) string {
 // 1 (homophones). One side being empty is never alike: adding or dropping
 // words is not a mishearing.
 func soundAlike(a, b string) float64 {
-	if twins[pairKey(a, b)] {
-		return 1 // no recogniser tells them apart for certain: colonel, kernel
-	}
 	left, right := pronounce(a), pronounce(b)
 	if len(left) == 0 || len(right) == 0 {
 		return 0
