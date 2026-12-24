@@ -137,6 +137,8 @@ type Doubt struct {
 	// Apart doubts choose between two words that both belong in the recording, so
 	// the answer for one place says nothing about the next.
 	Apart bool `json:"apart,omitempty"`
+	// Also lists the other cues with the same question, which is asked once.
+	Also []int64 `json:"also,omitempty"`
 }
 
 // Name is a person's name in the transcript. Its sound was heard, but nothing

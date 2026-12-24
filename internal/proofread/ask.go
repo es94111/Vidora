@@ -44,29 +44,32 @@ func (r *run) unsupported(doubt Doubt) bool {
 // minor lists the other doubts. Half of them are real mistakes, so whoever has the
 // time can look at them, but nobody is made to.
 func (r *run) minor() []Doubt {
-	list, _ := once(slices.DeleteFunc(slices.Clone(r.state.Doubts), func(doubt Doubt) bool {
+	return once(slices.DeleteFunc(slices.Clone(r.state.Doubts), func(doubt Doubt) bool {
 		h, ok := r.swaps(doubt)
 		return !r.unsupported(doubt) || ok && r.throughout(h.from, h.to)
 	}))
-	return list
 }
 
-// once keeps the first of the doubts that one answer settles, and counts the places.
-func once(doubts []Doubt) ([]Doubt, map[string]int) {
-	list, places := []Doubt{}, map[string]int{}
+// once keeps the first of the doubts that one answer settles, with the places of the
+// others.
+func once(doubts []Doubt) []Doubt {
+	list, asked := []Doubt{}, map[string]int{}
 	for _, doubt := range doubts {
 		key := correctionIn(doubt)
-		if places[key]++; key == "" || places[key] == 1 {
-			list = append(list, doubt)
+		if at, ok := asked[key]; ok && key != "" {
+			list[at].Also = append(list[at].Also, doubt.Cue)
+			continue
 		}
+		asked[key] = len(list)
+		list = append(list, doubt)
 	}
-	return list, places
+	return list
 }
 
 // doubts are the open doubts as a person gets to see them: the same correction is
 // asked about once, and the most useful question comes first.
 func (r *run) doubts() []Doubt {
-	list, places := once(r.open())
+	list := once(r.open())
 	weight := func(doubt Doubt) int {
 		c, kind := compare(doubt.Before, doubt.Suggestion), 0
 		_, differs := r.heardInstead(doubt)
@@ -78,7 +81,7 @@ func (r *run) doubts() []Doubt {
 		case differs:
 			kind = 1
 		}
-		return kind*1000 + min(places[correctionIn(doubt)], 999)
+		return kind*1000 + min(len(doubt.Also), 999)
 	}
 	slices.SortStableFunc(list, func(a, b Doubt) int { return cmp.Compare(weight(b), weight(a)) })
 	return list

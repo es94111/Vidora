@@ -96,7 +96,7 @@ func TestDecisionsRewriteTheTranscript(t *testing.T) {
 	report := NewReport(cues, Options{Rounds: 7}, true, nil, &Result{
 		Texts:   map[int64]string{1: "這就是過度擬合。"},
 		Changes: []Change{{Cue: 1, Round: 1, From: "渡", To: "度"}},
-		Doubts: []Doubt{{Cue: 2, Quote: "secure learn", Before: cues[1].Text, Suggestion: "請國漢說明 scikit-learn。"},
+		Doubts: []Doubt{{Cue: 2, Quote: "secure learn", Before: cues[1].Text, Suggestion: "請國漢說明 scikit-learn。", Also: []int64{3}},
 			{Cue: 4, Quote: "點一", Before: cues[3].Text}},
 		Names: []Name{{Text: "國漢", Cues: []int64{2, 3}}},
 	})
@@ -168,6 +168,31 @@ func TestDecisionsRewriteTheTranscript(t *testing.T) {
 	}
 }
 
+// Accepting a proposal must not change ordinary words where nobody questioned them.
+func TestAcceptedProposalReachesOnlyTheSameMistake(t *testing.T) {
+	texts := map[int64]string{1: "那就是這個方法。", 2: "就是這樣沒錯。", 3: "就是說還有別的。", 4: "這是達利畫的。", 5: "達利的架構。",
+		6: "設成點一就好。", 7: "這兩個有點一樣。"}
+	for _, c := range []struct {
+		item   Item
+		action string
+		text   string
+		want   []int64
+	}{
+		{Item{Kind: KindDoubt, Cue: 1, Before: texts[1], Quote: "就是", Suggestion: "那如果用這個方法。"}, ActionAccept, "", []int64{1}},
+		{Item{Kind: KindDoubt, Cue: 1, Before: texts[1], Quote: "就是", Suggestion: "那如果用這個方法。", Also: []int64{3}}, ActionAccept, "", []int64{1, 3}},
+		// A foreign word spelled by ear is wrong wherever it stands.
+		{Item{Kind: KindDoubt, Cue: 4, Before: texts[4], Quote: "達利", Suggestion: "這是 DALL-E 畫的。"}, ActionAccept, "", []int64{4, 5}},
+		{Item{Kind: KindDoubt, Cue: 6, Before: texts[6], Quote: "點一", Suggestion: "設成0.1就好。"}, ActionAccept, "", []int64{6}},
+		// Whoever writes the words and asks for every place gets every place.
+		{Item{Kind: KindDoubt, Cue: 1, Before: texts[1], Quote: "就是"}, ActionEdit, "那如果用這個方法。", []int64{1, 2, 3}},
+	} {
+		changed, _, err := (&Report{}).Rewrite(c.item, Decision{Action: c.action, Text: c.text, Everywhere: true}, texts)
+		if got := slices.Sorted(maps.Keys(changed)); err != nil || !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s %s, also in %v: changed %v (%v), want %v", c.action, c.item.Quote, c.item.Also, changed, err, c.want)
+		}
+	}
+}
+
 // A correction made everywhere must not reach into other words.
 func TestCorrectionsKeepToWholeWords(t *testing.T) {
 	texts := map[int64]string{1: "It came form the model.", 2: "The information came form there.", 3: "We perform well.",
@@ -179,11 +204,11 @@ func TestCorrectionsKeepToWholeWords(t *testing.T) {
 		places []int64
 		want   map[int64]string
 	}{
-		{Item{Kind: KindDoubt, Cue: 1, Before: texts[1], Quote: "form", Suggestion: "It came from the model."}, Decision{Action: ActionAccept, Everywhere: true},
+		{Item{Kind: KindDoubt, Cue: 1, Before: texts[1], Quote: "form", Suggestion: "It came from the model.", Also: []int64{2, 3}}, Decision{Action: ActionAccept, Everywhere: true},
 			[]int64{1}, map[int64]string{1: "It came from the model.", 2: "The information came from there."}},
 		{Item{Kind: KindName, Cue: 4, Quote: "Mark"}, Decision{Action: ActionEdit, Text: "Marc"},
 			[]int64{4, 6, 7}, map[int64]string{4: "Marc is here.", 6: "Ask Marc's team.", 7: "請Marc說明"}},
-		{Item{Kind: KindDoubt, Cue: 8, Before: texts[8], Quote: "渡女和", Suggestion: "這是度擬合。"}, Decision{Action: ActionAccept, Everywhere: true},
+		{Item{Kind: KindDoubt, Cue: 8, Before: texts[8], Quote: "渡女和", Suggestion: "這是度擬合。", Also: []int64{9}}, Decision{Action: ActionAccept, Everywhere: true},
 			[]int64{8}, map[int64]string{8: "這是度擬合。", 9: "過度擬合很常見。"}},
 	} {
 		changed, _, err := report.Rewrite(c.item, c.d, texts)

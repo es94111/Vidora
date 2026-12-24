@@ -715,6 +715,40 @@ func TestRepairSpreadsToTheSameMistakeElsewhere(t *testing.T) {
 	}
 }
 
+func TestRepairSpreadsOnlyToWordsThatSoundAlike(t *testing.T) {
+	// The judge takes the new words wherever they are offered, because both read well.
+	for _, c := range []struct {
+		wrong, right string
+		cues         []string
+		want         map[int64]string
+	}{
+		{"一個", "一種", []string{"這是一個流程。", "謝謝大家。", "先休息一下。", "我們再看下去。", "還有別的事。", "這裡有一個問題。", "再舉一個例子。"},
+			map[int64]string{1: "這是一種流程。"}},
+		{"達利", "DALL-E", []string{"這是達利畫的。", "謝謝大家。", "先休息一下。", "我們再看下去。", "還有別的事。", "再來看達利的架構。"},
+			map[int64]string{1: "這是 DALL-E 畫的。", 6: "再來看 DALL-E 的架構。"}},
+		// Numbers sound alike too, but every one of them has to be heard.
+		{"十四", "四十", []string{"這是十四個人。", "謝謝大家。", "先休息一下。", "我們再看下去。", "還有別的事。", "一共有十四個問題。"},
+			map[int64]string{1: "這是四十個人。"}},
+	} {
+		m := &model{t: t, picks: prefers(c.right), reads: func(_ int, text, _ string) string {
+			if strings.HasPrefix(text, "這是") {
+				return strings.Replace(text, c.wrong, c.right, 1)
+			}
+			return ""
+		}}
+		result := mustRun(t, cuesOf(c.cues...), Options{Rounds: 7}, m.listening(strings.Replace(c.cues[0], c.wrong, c.right, 1)))
+		for id, text := range result.Texts {
+			result.Texts[id] = squash(text)
+		}
+		for id, text := range c.want {
+			c.want[id] = squash(text)
+		}
+		if !reflect.DeepEqual(result.Texts, c.want) {
+			t.Errorf("%s for %s: %v, want %v", c.right, c.wrong, result.Texts, c.want)
+		}
+	}
+}
+
 func TestRepairSpreadsInItsFinalWording(t *testing.T) {
 	// Both cues first become 評證. Only one is noticed again and becomes 憑證.
 	m := &model{t: t, picks: prefers("憑證", "評證"), reads: func(round int, text, _ string) string {

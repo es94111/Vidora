@@ -537,10 +537,13 @@ func (r *run) suspect() {
 // echo tries an accepted repair wherever the same misheard words still stand, so
 // one term reads the same through the whole recording. The words may be right
 // elsewhere, so it is a proposal like any other, and none at all for two words
-// that both belong here.
+// that both belong here or that sound different.
 func (r *run) echo() {
 	taken := r.proposed()
-	repairs := slices.DeleteFunc(r.repairs(), func(c Change) bool { return r.rivals(c.From, c.To) || r.undecided(c.From, c.To) })
+	repairs := slices.DeleteFunc(r.repairs(), func(c Change) bool {
+		known := r.listed(c.From, c.To) != "" // the table tells which words are taken for each other
+		return r.rivals(c.From, c.To) || r.undecided(c.From, c.To) || !known && !resounds(c.From, c.To)
+	})
 	wrong := make([]string, len(repairs))
 	for k, repair := range repairs {
 		wrong[k] = spaced(repair.From)
@@ -573,6 +576,21 @@ func (r *run) echo() {
 			r.state.Ideas = append(r.state.Ideas, idea{Cue: cue.ID, Source: fromEcho, Before: text, After: next, Why: "全片用詞一致"})
 		}
 	}
+}
+
+// resounds reports words that sound like the ones written for them. Only then does a
+// recogniser make the same mistake again. One 種 written as 個 says nothing about the
+// next 個, and the judge cannot tell either, because the sentence reads well with both.
+// A foreign word may sound less alike: it was spelled by ear. What the two wordings
+// share does not count.
+func resounds(from, to string) bool {
+	return !slices.ContainsFunc(compare(from, to).hunks, func(h hunk) bool {
+		need := near
+		if strings.ContainsFunc(h.from+h.to, isLatin) {
+			need = alike
+		}
+		return soundAlike(h.from, h.to) < need
+	})
 }
 
 // particles are characters whose spelling depends on the grammar around them, so

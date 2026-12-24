@@ -4855,7 +4855,7 @@ paths:
               properties:
                 action: { type: string, enum: [accept, revert, keep, edit, reopen] }
                 text: { type: string, description: 搭配 edit 使用。 }
-                everywhere: { type: boolean, default: false, description: 其他段落裡同樣的寫法也一起改。 }
+                everywhere: { type: boolean, default: false, description: 其他段落也一起改。accept 只改 AI 有同樣疑問的段落，以及用中文字寫出讀音的外文詞（達利與 DALL-E）。edit 會改所有同樣寫法的段落。 }
                 remember: { type: boolean, default: false, description: 把這次的用字修正加入帳號的校正詞庫，之後轉錄自動套用。詞庫已滿時略過。 }
                 base_revision: { type: integer, description: 讀取報告時的字幕修訂編號。提供時，字幕已在別處修改就回應 409。 }
       responses:
@@ -11322,7 +11322,7 @@ components:
               to: { type: string }
               reason: { type: string }
               heard: { type: boolean, description: 重聽錄音的結果是否支持這個修正。 }
-        elsewhere: { type: integer, description: 其他段落中，同樣寫法的段落數。 }
+        elsewhere: { type: integer, description: 採用建議時可以一起改的其他段落數。 }
     ProofreadingReport:
       type: object
       required: [limit, stopped, start_sound, rounds, heard_ms, clips, independent, updated_at]

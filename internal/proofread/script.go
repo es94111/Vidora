@@ -11,3 +11,5 @@ import (
 func fold(text string) string { return strings.Map(textlayout.FoldRune, text) }
 
 func isHan(r rune) bool { return unicode.Is(unicode.Han, r) }
+
+func isLatin(r rune) bool { return unicode.Is(unicode.Latin, r) }
