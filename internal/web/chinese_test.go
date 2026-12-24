@@ -125,6 +125,43 @@ func TestChineseVideoIsNotTranslated(t *testing.T) {
 	}
 }
 
+// The transcript of a Chinese video is its subtitle track. Its lines were made to be
+// read, not to fit the picture, and the iPhone shows them as they come.
+func TestLongLinesOfAChineseVideoAreCutForThePlayer(t *testing.T) {
+	line := "今天我們要談的是模型為什麼會把訓練資料裡的雜訊也一起背下來，然後我們再來看要怎麼樣避免這件事情發生。"
+	rows := []map[string]any{{"id": int64(7), "ordinal": 0, "start_ms": int64(0), "end_ms": int64(15000), "source_text": line, "translated_text": line, "word_timings": []any{}},
+		{"id": int64(8), "ordinal": 1, "start_ms": int64(15000), "end_ms": int64(17000), "source_text": "好，下課。", "translated_text": "好，下課。", "word_timings": []any{}}}
+	payload := map[string]any{}
+	attachCaptionTimeline(payload, rows, nil, captions.BudgetFromSettings(nil))
+	timeline, _ := payload["caption_timeline"].(map[string]any)
+	if timeline == nil || timeline["repaired"] != false || len(timeline["translation_cues"].([]map[string]any)) != 0 {
+		t.Fatalf("timeline = %v", timeline)
+	}
+	text, ids := "", map[int64]bool{}
+	for _, page := range timeline["segments"].([]map[string]any) {
+		start, end := numberOf(page["start_ms"]), numberOf(page["end_ms"])
+		if end-start > 7500 || page["source_text"] != page["translated_text"] {
+			t.Errorf("page %v", page)
+		}
+		id, whole := page["id"].(int64)
+		if !whole || ids[id] {
+			t.Errorf("page id %v", page["id"])
+		}
+		ids[id] = true
+		text += textOf(page["source_text"])
+	}
+	if !ids[7] || !ids[8] || len(ids) < 4 || strings.ReplaceAll(text, " ", "") != line+"好，下課。" {
+		t.Errorf("pages %v: %s", ids, text)
+	}
+	if rows[0]["end_ms"] != int64(15000) || len(rows) != 2 {
+		t.Error("the stored rows were changed")
+	}
+	payload = map[string]any{}
+	if attachCaptionTimeline(payload, rows[1:], nil, captions.BudgetFromSettings(nil)); payload["caption_timeline"] != nil {
+		t.Errorf("a line that fits needs no timeline: %v", payload)
+	}
+}
+
 // Whoever changes the transcript of a Chinese video changes its subtitles.
 func TestChineseSubtitlesFollowTheTranscript(t *testing.T) {
 	f, request := chineseLecture(t)

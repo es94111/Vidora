@@ -66,6 +66,21 @@ describe("a video in Chinese has one version", () => {
     expect(page.text()).not.toContain("先從囚徒困境開始");
   });
 
+  it("lets the player page the lines itself, between words", () => {
+    const detail = lecture(null);
+    const pages = detail.segments.flatMap((segment, at) => [
+      { ...segment, sourceText: segment.sourceText.slice(0, 3), translatedText: segment.sourceText.slice(0, 3) },
+      { ...segment, id: `-${at + 1}`, sourceText: segment.sourceText.slice(3), translatedText: segment.sourceText.slice(3) },
+    ]);
+    const store = useCaptionsStore();
+    // The server cuts them for the iPhone App, which shows a line as it comes.
+    store.attach({ ...detail, captionTimeline: { segments: pages, translationCues: [], repaired: false } });
+    expect(store.captionData()?.segments?.map((segment) => segment.source_text)).toEqual(LINES);
+    // Repaired times are needed all the same.
+    store.attach({ ...detail, captionTimeline: { segments: pages, translationCues: [], repaired: true } });
+    expect(store.captionData()?.segments).toHaveLength(6);
+  });
+
   it("still offers the languages of any other video", async () => {
     const other = lesson(["Hello there", "my friends", "Bye"]);
     const page = await pane({ ...other, translationCues: other.segments.map((segment, at) => ({

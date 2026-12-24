@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"path"
 	"strings"
 
 	"github.com/es94111/vidora/internal/db"
@@ -33,10 +34,16 @@ func (s *Store) PlaybackSources(ctx context.Context) ([]PlaybackSource, error) {
 		if err := rows.Scan(&source.VideoID, &source.MediaKey, &source.Revision, &playable); err != nil {
 			return nil, err
 		}
-		source.WebPlayable = playable != 0
+		source.WebPlayable = playsDirectly(playable, source.MediaKey)
 		sources = append(sources, source)
 	}
 	return sources, rows.Err()
+}
+
+// playsDirectly reports an original that needs no playback copy. Releases before v1.131.3
+// said so of MP3 files too, in which players only jump by estimate.
+func playsDirectly(marked int64, mediaKey string) bool {
+	return marked != 0 && !strings.EqualFold(path.Ext(mediaKey), ".mp3")
 }
 
 // SetMediaWebPlayableByKey marks the video whose current file is mediaKey as

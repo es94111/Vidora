@@ -72,6 +72,8 @@ func OwnWords(segments, cues []map[string]any) ([]map[string]any, []map[string]a
 	if !ChineseTalk(segments) {
 		return segments, cues
 	}
+	// Earlier releases stored what the models wrote, and that was not always Traditional.
+	segments, cues = inTraditional(segments, "translated_text"), inTraditional(cues, "text")
 	missing := map[string]bool{}
 	for _, segment := range Untranslated(segments, cues) {
 		missing[stringOf(segment["id"])] = true
@@ -103,4 +105,22 @@ func OwnWords(segments, cues []map[string]any) ([]map[string]any, []map[string]a
 		cues[i]["ordinal"] = i
 	}
 	return segments, cues
+}
+
+// inTraditional rewrites one field and copies only the rows it changes.
+func inTraditional(rows []map[string]any, field string) []map[string]any {
+	copied := false
+	for i, row := range rows {
+		text := stringOf(row[field])
+		next := textlayout.Traditional(text)
+		if next == text {
+			continue
+		}
+		if !copied {
+			rows, copied = slices.Clone(rows), true
+		}
+		rows[i] = cloneMap(row)
+		rows[i][field] = next
+	}
+	return rows
 }

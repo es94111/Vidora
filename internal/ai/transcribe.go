@@ -333,6 +333,9 @@ func maiBatchTranscribe(ctx context.Context, client Doer, provider Provider, aud
 			},
 		},
 		"diarization": map[string]any{"enabled": true},
+		// By default the service hides words it takes for profanity behind asterisks, in
+		// Chinese everyday ones too. Subtitles say what was said.
+		"profanityFilterMode": "None",
 	}
 	if code != "" {
 		definition["locales"] = []any{code}

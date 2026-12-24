@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -543,6 +545,13 @@ func (s *Server) apiVideoItem(w http.ResponseWriter, r *http.Request, videoID st
 func attachCaptionTimeline(payload map[string]any, segments, cues []map[string]any, budget captions.SplitBudget) {
 	// Keep playback-only times and page IDs out of all edit operations.
 	rows, translations, repaired := captions.ReadableTimeline(segments, cues)
+	if len(cues) == 0 && !repaired && captions.ChineseTalk(segments) {
+		// The transcript is the subtitle track, so its own lines are cut to size.
+		if lines := transcriptPages(rows, budget); len(lines) > len(rows) {
+			payload["caption_timeline"] = map[string]any{"segments": lines, "translation_cues": []map[string]any{}, "repaired": false}
+			return
+		}
+	}
 	playback, paged := captions.PlaybackTranslations(rows, translations, budget)
 	source, held := captions.PlaybackSources(rows, playback...)
 	if repaired || paged || held {
@@ -553,6 +562,22 @@ func attachCaptionTimeline(payload map[string]any, segments, cues []map[string]a
 		}
 		payload["caption_timeline"] = timeline
 	}
+}
+
+// transcriptPages cuts the lines of a transcript to what a viewer can read at once. The
+// page where a line begins keeps its ID, the others get temporary negative ones.
+func transcriptPages(rows []map[string]any, budget captions.SplitBudget) []map[string]any {
+	pages, _ := captions.PlaybackSplit(rows, nil, budget)
+	pages, _ = captions.PlaybackSources(pages)
+	pages = slices.Clone(pages)
+	for i := range pages {
+		pages[i] = maps.Clone(pages[i])
+		pages[i]["word_timings"] = []any{} // they are in the stored rows
+		if _, derived := pages[i]["id"].(string); derived {
+			pages[i]["id"] = int64(-i)
+		}
+	}
+	return pages
 }
 
 // safeFilename is _safe_filename: a unicode-safe, length-capped download name.

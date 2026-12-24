@@ -36,7 +36,10 @@ func PlaybackTypeForSource(key string) string {
 
 type AudioInfo struct {
 	DurationMS int64
-	Direct     bool
+	// Direct reports a file that players can jump in exactly. An MP3 has no index of its
+	// times, so they estimate, and with a variable bit rate they land up to 13 seconds
+	// away from the line that was clicked. It gets an AAC copy like any other format.
+	Direct bool
 }
 
 // ValidateAudio verifies the container and decodes its audio track
@@ -81,8 +84,6 @@ func ValidateAudio(ctx context.Context, path, filename string) (AudioInfo, error
 	}
 	return AudioInfo{
 		DurationMS: int64(math.Round(duration * 1000)),
-		Direct: format == "mp3" && audioCodec == "mp3" ||
-			format == "m4a" && audioCodec == "aac" &&
-				!strings.EqualFold(strings.TrimSpace(report.Format.Tags.MajorBrand), "qt"),
+		Direct:     format == "m4a" && audioCodec == "aac" && !strings.EqualFold(strings.TrimSpace(report.Format.Tags.MajorBrand), "qt"),
 	}, nil
 }
