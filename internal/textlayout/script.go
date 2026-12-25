@@ -13,7 +13,8 @@ import (
 // Line one groups the forms of a character: Simplified, the usual Traditional
 // form, then any others. Line two lists words whose form depends on context,
 // Simplified half first (头发頭髮), and common words that keep a neighbour from
-// being read as one of them.
+// being read as one of them. Line three lists what Traditional text never has,
+// though both scripts have the characters: 价值, 后來. Recognisers leave it behind.
 //
 //go:embed script.txt
 var scriptTable string
@@ -25,12 +26,14 @@ type scriptIndex struct {
 	usual   map[rune]rune // Simplified to the usual Taiwan form
 	shared  map[rune]bool // Simplified forms that are Traditional characters too
 	words   map[string]string
-	longest int // runes in the longest word
+	strays  map[string]string // characters and words that are wrong in any Chinese text
+	longest int               // runes in the longest word
 }
 
 func loadScript() scriptIndex {
-	index := scriptIndex{base: map[rune]rune{}, usual: map[rune]rune{}, shared: map[rune]bool{}, words: map[string]string{}}
-	groups, words, _ := strings.Cut(scriptTable, "\n")
+	index := scriptIndex{base: map[rune]rune{}, usual: map[rune]rune{}, shared: map[rune]bool{}, words: map[string]string{}, strays: map[string]string{}}
+	groups, rest, _ := strings.Cut(scriptTable, "\n")
+	words, strays, _ := strings.Cut(rest, "\n")
 	for _, group := range strings.Fields(groups) {
 		forms := []rune(group)
 		key := index.root(forms[0])
@@ -43,13 +46,28 @@ func loadScript() scriptIndex {
 			}
 		}
 	}
-	for _, pair := range strings.Fields(words) {
-		runes := []rune(pair)
-		size := len(runes) / 2
-		index.words[string(runes[:size])] = string(runes[size:])
-		index.longest = max(index.longest, size)
+	for list, table := range map[string]map[string]string{words: index.words, strays: index.strays} {
+		for _, pair := range strings.Fields(list) {
+			runes := []rune(pair)
+			size := len(runes) / 2
+			table[string(runes[:size])] = string(runes[size:])
+			index.longest = max(index.longest, size)
+		}
 	}
 	return index
+}
+
+// word is the usual form of characters, or "" where they are not to be changed. Only text
+// in Simplified Chinese gets every word of the table, any other the strays. A word that
+// stays as it is keeps its characters from being read as one of those: 皇后, 茶几.
+func (index scriptIndex) word(written string, simplified bool) string {
+	if stray := index.strays[written]; stray != "" {
+		return stray
+	}
+	if word := index.words[written]; simplified || word == written {
+		return word
+	}
+	return ""
 }
 
 func (index scriptIndex) root(r rune) rune {
@@ -122,9 +140,11 @@ func Punctuate(text string) string {
 }
 
 // Traditional writes Simplified Chinese the way Taiwan does. Text without a
-// Simplified-only character is returned as it is, so 皇后 and 公里 survive.
+// Simplified-only character loses its strays and is otherwise returned as it is, so
+// 皇后 and 公里 survive.
 func Traditional(text string) string {
-	if !HasSimplified(text) {
+	simplified := HasSimplified(text)
+	if !simplified && !LooksChinese(text) {
 		return text
 	}
 	// In text that mixes both scripts, 干 or 后 may already be what was meant.
@@ -134,8 +154,8 @@ func Traditional(text string) string {
 	for i := 0; i < len(runes); {
 		size := min(script.longest, len(runes)-i)
 		word := ""
-		for ; size > 1 && word == ""; size-- {
-			word = script.words[string(runes[i:i+size])]
+		for ; size > 0 && word == ""; size-- {
+			word = script.word(string(runes[i:i+size]), simplified)
 		}
 		if word != "" {
 			out.WriteString(word)
@@ -143,7 +163,7 @@ func Traditional(text string) string {
 			continue
 		}
 		r := runes[i]
-		if usual, ok := script.usual[r]; ok && !(mixed && script.shared[r]) {
+		if usual, ok := script.usual[r]; ok && simplified && !(mixed && script.shared[r]) {
 			r = usual
 		}
 		out.WriteRune(r)

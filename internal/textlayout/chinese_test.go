@@ -22,6 +22,18 @@ func TestTraditional(t *testing.T) {
 		"皇后住在公里之外":  "皇后住在公里之外",
 		"用 AI 做分析":  "用 AI 做分析",
 		"the genie": "the genie",
+		// Recognisers write Traditional Chinese and leave the characters both scripts have.
+		"這個价值要先确認，我推荐几種": "這個價值要先確認，我推薦幾種",
+		"我后來跟着他去采訪范先生":   "我後來跟著他去採訪范先生",
+		"你干嘛不問他的范例":      "你幹嘛不問他的範例",
+		"系統里面的資料取決于你":    "系統裡面的資料取決於你",
+		// They are what was meant in these words.
+		"皇后把茶几搬到十公里外":  "皇后把茶几搬到十公里外",
+		"他經濟拮据，也不想當鄉愿": "他經濟拮据，也不想當鄉愿",
+		"這是國家里程碑，若干部分": "這是國家里程碑，若干部分",
+		"雅筑和怡苹去后里騎車":   "雅筑和怡苹去后里騎車",
+		"上面包含方面條件":     "上面包含方面條件",
+		"今日は着物を着ます":    "今日は着物を着ます",
 	} {
 		if got := Traditional(text); got != want {
 			t.Errorf("Traditional(%q) = %q, want %q", text, got, want)

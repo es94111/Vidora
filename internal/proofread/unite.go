@@ -157,19 +157,22 @@ func (r *run) rightWords(pairs []Pair, swapped bool) ([]string, error) {
 	return named, nil
 }
 
-// learn adds a settled word to the table, which then has a say in every later step.
+// learn has the table write a settled word, which then has a say in every later step.
 func (r *run) learn(pair Pair) {
-	c := taken(pair.From, pair.To)
-	c.kind, c.settled = oneFits, true
-	r.confusions = append(r.confusions, c)
+	at := slices.IndexFunc(r.confusions, func(c confusion) bool { return c.wrong == pair.From && c.right == pair.To })
+	if at < 0 {
+		at = len(r.confusions)
+		r.confusions = append(r.confusions, taken(pair.From, pair.To))
+	}
+	r.confusions[at].kind, r.confusions[at].settled = oneFits, true
 	r.kinds[listKey(pair.From, pair.To)] = oneFits
 }
 
 // alikes lists the words that may be one: what the overview says a term was heard as, what
-// was repaired in one place and still stands in others, and what the second recogniser
-// wrote instead. The right one has to be the usual one in what the two of them wrote; only
-// the overview tells which of two equals that is. How a person is called is not for a model
-// to say.
+// the table knows to be taken for it, what was repaired in one place and still stands in
+// others, and what the second recogniser wrote instead. The right one has to be the usual
+// one in what the two of them wrote; only the overview and the table tell which of two
+// equals that is. How a person is called is not for a model to say.
 func (r *run) alikes() []Pair {
 	pairs, wrote := []Pair{}, make([]string, len(r.cues))
 	for i, cue := range r.cues {
@@ -188,7 +191,7 @@ func (r *run) alikes() []Pair {
 		pair, places := Pair{From: from, To: to}, r.uses(from)
 		if places == 0 || places > uniteLines || slices.Contains(pairs, pair) || strings.ContainsFunc(from, func(c rune) bool { return !isHan(c) }) ||
 			utf8.RuneCountInString(from) > longestTerm || !repeatable(from) && !spelledByEar(from, to) || !repeatable(to) || !resounds(from, to) ||
-			inFull(from) == inFull(to) || r.owned(from) || r.listed(from, to) != "" || slices.Contains(r.state.People, from) {
+			inFull(from) == inFull(to) || r.owned(from) || slices.Contains(r.state.People, from) {
 			return
 		}
 		if usual := seen(to); usual >= kept && usual >= seen(from)+more {
@@ -198,6 +201,11 @@ func (r *run) alikes() []Pair {
 	for _, item := range r.state.Terms {
 		for _, wrong := range item.Heard {
 			add(wrong, item.Term, 0)
+		}
+	}
+	for _, c := range r.confusions {
+		if c.kind == oneFits && !c.last {
+			add(c.wrong, c.right, 0)
 		}
 	}
 	// A single character says little on its own, so it brings a neighbour along.

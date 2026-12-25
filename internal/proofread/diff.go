@@ -427,7 +427,7 @@ func joinTokens(tokens []token) string { return strings.TrimFunc(written(tokens)
 // MTDNN, not another layout.
 func (c comparison) apply(keep func(index int) bool) string {
 	convert := func(text string) string { return text }
-	if !textlayout.HasSimplified(joinTokens(c.b)) {
+	if newer := joinTokens(c.b); textlayout.LooksChinese(newer) && !textlayout.HasSimplified(newer) {
 		convert = textlayout.Traditional
 	}
 	var out strings.Builder

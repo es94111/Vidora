@@ -3,7 +3,7 @@
 # because elsewhere these are everyday words: son, grip, tolerance.
 #
 # It comes from the vocabulary somebody collected while dictating (ZeroType) and from
-# lectures checked against three other recognisers. The wrong words without a mark stand
+# lectures checked against other recognisers. The wrong words without a mark stand
 # nowhere in 16 million characters of subtitles and speech.
 .NET 8	大內八		大內八卦|大內八局|大內八號
 Shell 環境	穴油環境
@@ -18,6 +18,35 @@ rm -rf	rm 兼 ra 負
 說明文件	雙名文件
 貝氏統計	倍式統計
 錦囊妙計	勁囊妙技
+Gumbel-Softmax	gumball softmax|gumballs of mass
+Haiku	駭圖
+Harness	harnes|harnix
+Ikigai	ikiga
+Patchify	petri fry
+Rectified Flow	redefine flow|ritified flow|rify flow
+Reinforcement Learning from Human Feedback	refrain from human feedback
+Shapley	chaplay|shaplac
+joint attention	join attention
+latent diffusion	latin diffusion
+latent space	latin space
+log-mel spectrogram	log male spectrogram|low male spectrogram|log mail spectrogram|logman spectrogram|lomeo spectrogram
+log-mel spectrum	log male spectrum|low male spectrum|log mail spectrum
+log-mel 頻譜	log male 頻譜|low male 頻譜|log mail 頻譜
+wav2vec	web to vec|web to vac|web 2 vec|web 2 vet|wave to vec|wave 2 vec|vive to vac
+stag hunt	stake hunt
+九紫離火	九子離火
+久石讓	九十浪		九十浪費|九十浪漫
+作一得十	作衣得食
+價值階梯	價值接聽
+憲法 AI	線法 AI
+生成式人工智慧	深層次人工智慧
+生成式模型	深層次模型
+誠品書店	成品書店
+財脈	采脈|采賣|才脈
+賽局	賽許
+賽局理論	search 理論|sage 理論
+輕易豐盛	清逸豐盛
+馮紐曼	馮友曼
 MoE 模型	模擬模型	?
 tube lens	tolerance	?
 API key	arc key	=
@@ -97,3 +126,31 @@ sudo	should do	=
 閉源	幣原|幣圓	=	貨幣原|代幣原|台幣原|外幣原|硬幣原|錢幣原|紙幣原|幣原本|幣原理|幣原則|幣原來|台幣圓|日幣圓|硬幣圓|錢幣圓
 陽春	陽純	=	太陽純
 音檔	英檔	=	中英檔|精英檔|菁英檔
+91APP	911 app	=
+91APP 電商	911 電商	=
+CLIP	clim	=
+DALL-E	達利	=	達利歐|達利特|達利園|達利雅|雅達利|伊達利|范達利|凡達利|薩爾瓦多·達利|薩爾瓦多達利
+Rectified Flow	refined flow	=
+cepstrum	set trom|sectron|septon	=
+feature	future	=
+grim trigger	green trigger	=
+latent features	latin features	=
+latent representation	letter representation	=
+mel bands	male bands|male banks	=
+mel filter bank	male filter bank|male feedback	=
+mel frequency	male frequency	=
+mel scale	male scale	=
+system prompt	cnn prompt|season prompt|season pro|signal prompt	=
+tit-for-tat	tip attack	=
+wav2vec	web to back|web 2 web	=
+waveform	webform	=
+公地悲劇	工地悲劇	=
+寡佔	寡戰	=	寡戰眾|寡戰多|寡戰敵
+毛巾	毛金	=	羽毛金|羊毛金|毛金額
+生成對抗	深層對抗	=
+私董會	師董會|司董會|試董會|師統會|絲總會|詩總會	=	公司董會|上司董會
+辨認	辯論	=	辯論賽|辯論會|大辯論|辯論隊|辯論社|辯論家|辯論稿|辯論題|辯論比賽
+隱空間	影空間	=	攝影空間|投影空間|電影空間|錄影空間|光影空間|倒影空間|陰影空間|剪影空間|合影空間|觀影空間|留影空間
+雙佔	雙戰	=	雙戰線|雙戰鬥|雙戰車|雙戰士|雙戰略|雙戰場
+零和賽局	聯合賽局	=
+頻寬	平寬	=	水平寬|平寬度
