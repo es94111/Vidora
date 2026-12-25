@@ -580,6 +580,8 @@ func TestTriflesAreNeitherChangedNorAsked(t *testing.T) {
 		{"It has um three parts.", "It has 3 parts.", "um three"},
 		{"So q2 only looks at k1.", "So q two only looks at k one.", "q2"},
 		{"把輸出當作下一個輸入。", "把輸出當做下一個輸入。", "作"},
+		{"誒，你有沒有發現？", "欸，你有沒有發現？", "誒"},
+		{"冬季啰，大家要注意。", "冬季囉，大家要注意。", "啰"},
 		{"嗯，我們上週就上線了。", "我們上週就上線了。", "嗯"},
 		{"接下來產生輸出，接下來講解碼器。", "接下來產生輸出啊，接下來講解碼器。", ""},
 		{"那我們呢，先來看第一張圖。", "那我們啊，先來看第一張圖。", "呢"},

@@ -177,7 +177,7 @@ func (r *run) brief() error {
 		}
 	}
 	if s.Cursor >= len(parts) {
-		s.Phase, s.Cursor = phaseRead, 0
+		s.Phase, s.Cursor = phaseUnite, 0
 	}
 	return nil
 }
@@ -599,16 +599,15 @@ func (r *run) suspect() {
 		key := pairKey(pair.wrong, pair.right)
 		tells := r.listed(pair.wrong, pair.right) == oneFits
 		// What the overview says of a term goes for every place, also for those where the
-		// reader has made one mishearing out of another since.
-		overview := pair.kind == "" && (repeatable(pair.wrong) || spelledByEar(pair.wrong, pair.right)) && resounds(pair.wrong, pair.right) && !r.undecided(pair.wrong, pair.right)
+		// reader has made one mishearing out of another since, unless they are two words.
+		sorted := r.pair(pair.wrong, pair.right)
+		overview := pair.kind == "" && sorted != pickTwo && sorted != pickForm && (repeatable(pair.wrong) || spelledByEar(pair.wrong, pair.right)) &&
+			resounds(pair.wrong, pair.right) && !r.undecided(pair.wrong, pair.right)
 		if _, seen := r.state.Votes[key]; seen && !overview || r.owned(pair.wrong) || !tells && !overview && !r.undecided(pair.wrong, pair.right) {
 			continue
 		}
 		source := fromTable
-		switch {
-		case overview && r.uses(pair.right) >= kept:
-			source = fromBrief
-		case overview || tells:
+		if overview || tells {
 			source = fromEcho // the reader found nothing odd, so it takes a clear answer
 		}
 		found := []idea{}
@@ -715,19 +714,29 @@ func (r *run) repairs() []Change {
 			if h.from == "" || h.to == "" || strings.Trim(h.from+h.to, particles) == "" {
 				continue
 			}
-			if h.a0 > 0 && c.a[h.a0-1].kind == han {
-				before := c.a[h.a0-1].text
-				plain = append(plain, Change{Cue: cue.ID, From: before + h.from, To: before + h.to})
-			}
-			if h.a1 < len(c.a) && c.a[h.a1].kind == han {
-				after := c.a[h.a1].text
-				plain = append(plain, Change{Cue: cue.ID, From: h.from + after, To: h.to + after})
+			for _, pair := range c.widened(h) {
+				plain = append(plain, Change{Cue: cue.ID, From: pair.From, To: pair.To})
 			}
 		}
 	}
 	return slices.DeleteFunc(append(final, plain...), func(c Change) bool {
 		return c.From == c.To || (!repeatable(c.From) || !repeatable(c.To)) && !spelledByEar(c.From, c.To)
 	})
+}
+
+// widened gives a change together with the Chinese character before it, and with the one
+// after it.
+func (c comparison) widened(h hunk) []Pair {
+	pairs := []Pair{}
+	if h.a0 > 0 && c.a[h.a0-1].kind == han {
+		before := c.a[h.a0-1].text
+		pairs = append(pairs, Pair{From: before + h.from, To: before + h.to})
+	}
+	if h.a1 < len(c.a) && c.a[h.a1].kind == han {
+		after := c.a[h.a1].text
+		pairs = append(pairs, Pair{From: h.from + after, To: h.to + after})
+	}
+	return pairs
 }
 
 func (r *run) proposed() map[int64]bool {

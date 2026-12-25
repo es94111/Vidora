@@ -26,6 +26,8 @@ type model struct {
 	picks func(a, b, heard string) string
 	// sorts tells what two words that sound alike are: pickOne, pickForm or pickTwo.
 	sorts func(a, b string) string
+	// unites names the right one of two words that are one, or "" for two words.
+	unites func(a, b string) string
 	// broken makes a reply unreadable.
 	broken func(prompt string) bool
 	people []string
@@ -94,6 +96,22 @@ func (m *model) complete(messages []ai.Message, _ bool) (string, error) {
 			}
 		}
 		reply, err := json.Marshal(item{"fixes": fixes, "doubts": doubts})
+		return string(reply), err
+	case uniteSystem:
+		answers := []map[string]any{}
+		for _, row := range rows {
+			pick := "two"
+			if m.unites != nil {
+				switch m.unites(row.A, row.B) {
+				case row.A:
+					pick = "A"
+				case row.B:
+					pick = "B"
+				}
+			}
+			answers = append(answers, map[string]any{"n": row.N, "why": "全片都在講同一件事", "pick": pick})
+		}
+		reply, err := json.Marshal(map[string]any{"answers": answers})
 		return string(reply), err
 	case pairSystem:
 		answers := []map[string]any{}

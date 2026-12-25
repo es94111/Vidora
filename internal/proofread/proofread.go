@@ -205,6 +205,7 @@ func Digest(cues []Cue, options Options) string {
 // phases of a round, in order.
 const (
 	phaseBrief  = "brief"
+	phaseUnite  = "unite"
 	phaseRead   = "read"
 	phaseJudge  = "judge"
 	phaseListen = "listen"
@@ -224,6 +225,7 @@ type State struct {
 	Spellings  [][]string        `json:"spellings"` // names the recogniser wrote in several ways
 	Pairs      map[string]string `json:"pairs"`     // what two words that sound alike are: pickOne, pickForm or pickTwo
 	Guesses    []Pair            `json:"guesses"`   // words the recogniser wrote, and what a model takes them for
+	Known      []Pair            `json:"known"`     // words that are one word throughout the talk
 	Votes      map[string]votes  `json:"votes"`     // what it says in which cue, for each pair somebody has looked at
 	Texts      map[int64]string  `json:"texts"`
 	Studying   bool              `json:"studying"` // the second half of a round
@@ -270,7 +272,6 @@ type idea struct {
 // Where an idea came from, when it was not the reader.
 const (
 	fromEcho    = "echo"  // words nobody questioned at this place, but elsewhere or in other recordings
-	fromBrief   = "brief" // what the overview says an established term is heard as
 	fromTable   = "table" // two words that are often taken for each other
 	fromHearing = "heard" // what the second hearing wrote instead
 	fromRecord  = "first" // what the recogniser wrote before the run changed it
@@ -329,6 +330,9 @@ func Run(cues []Cue, options Options, tools Tools, saved *State) (*Result, error
 		r.state = &State{Digest: digest}
 		r.startRound(1)
 	}
+	for _, pair := range r.state.Known {
+		r.learn(pair)
+	}
 	r.prepare()
 	if len(r.cues) == 0 {
 		r.state.Phase, r.state.Stopped = phaseDone, StoppedClean
@@ -341,6 +345,8 @@ func Run(cues []Cue, options Options, tools Tools, saved *State) (*Result, error
 		switch r.state.Phase {
 		case phaseBrief:
 			err = r.brief()
+		case phaseUnite:
+			err = r.unite()
 		case phaseRead:
 			err = r.read()
 		case phaseJudge:
@@ -524,7 +530,7 @@ func (r *run) startRound(number int) {
 	s.Whole = number <= 2 || s.Whole && (s.Rounds[number-3].Fixed+s.Rounds[number-2].Fixed)*100 >= yield*len(r.cues)
 	s.Round, s.Current, s.Cursor = number, Round{Number: number}, 0
 	s.Studying, s.Checking, s.Hearings, s.Judged = false, false, 0, map[int64]string{}
-	s.Phase, s.Open = phaseRead, r.fresh()
+	s.Phase, s.Open = phaseUnite, r.fresh()
 	if s.Whole {
 		s.Open = r.allIDs()
 	}

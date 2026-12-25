@@ -22,6 +22,7 @@ type confusion struct {
 	kind         string
 	unless       []string // longer words that have the wrong ones in them and are right
 	last         bool     // the words are only wrong at the end of a clause
+	settled      bool     // the talk itself has shown that they are one word, see unite
 }
 
 // What the table says about the wrong words.
@@ -179,12 +180,12 @@ func (r *run) foreign() bool {
 	return latin > other && latin >= 50 && english*100 < latin
 }
 
-// known writes words that mean nothing the way they were meant, and lists what it
-// changed.
+// known writes words that mean nothing, or that are settled, the way they were meant, and
+// lists what it changed.
 func known(table []confusion, text string) (string, []Pair) {
 	changed, letters := []Pair{}, squash(text)
 	for _, c := range table {
-		if c.kind != noWords || !strings.Contains(letters, c.key) {
+		if c.kind != noWords && !c.settled || !strings.Contains(letters, c.key) {
 			continue
 		}
 		next, found := swap(text, c)
