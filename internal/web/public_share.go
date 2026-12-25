@@ -343,9 +343,14 @@ func (s *Server) shareGoogleStart(w http.ResponseWriter, r *http.Request, token 
 	if !s.admitLogin(w, r, "start") {
 		return nil
 	}
-	if s.turnstile != nil {
+	config, err := auth.TurnstileConfigFromEnv(auth.Load())
+	if err != nil {
+		return share.NewError(http.StatusServiceUnavailable, "登入驗證設定不完整，請聯絡管理員。")
+	}
+	if config.Enabled {
+		config.Action = auth.ShareLoginAction
 		response, _ := payload["cf-turnstile-response"].(string)
-		if err := s.turnstile.Verify(r.Context(), response); err != nil {
+		if err := s.verifyLoginChallenge(r, config, response); err != nil {
 			return share.NewError(http.StatusForbidden, err.Error())
 		}
 	}

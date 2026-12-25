@@ -122,8 +122,7 @@ type Options struct {
 	SignIn *auth.SignIn
 	// States keeps one-time OAuth state and Turnstile nonces.
 	States *auth.StateStore
-	// Turnstile verifies the login challenge. Nil skips verification, which only
-	// a deployment without Turnstile reaches.
+	// Turnstile is required for all challenge-enabled sign-in routes.
 	Turnstile *auth.Verifier
 	// LoginActivity and GeoIP back the signed-in device and sign-in history
 	// views.

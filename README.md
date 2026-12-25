@@ -193,7 +193,7 @@ vidora-archive encrypt-storage archive /isolated/old-backup.zip /isolated/conver
 
 預設 `VIDORA_TRUST_PROXY_CLIENT_IP=0`，限流僅用實際 TCP peer IP（IPv4／IPv6 正規化、IPv4-mapped IPv6 合併），不使用 XFF／X-Real-IP 決定 bucket，因此代理後所有訪客共享該代理額度，適合保持舊部署相容；登入活動與裝置資訊的 IP 則獨立解析，見下方說明。若需依訪客計數，必須先完成下方代理覆寫契約，再設定 `VIDORA_TRUST_PROXY_CLIENT_IP=1`：只支援已配置 canonical HTTPS origin 及可信 TCP proxy 的公開模式；啟用後每個代理請求必須有**恰好一個純 IP 的 `X-Forwarded-For`**，缺漏、重複標頭、逗號鏈、空值、port、IPv6 zone ID 或畸形值一律 403。`Forwarded` 仍禁止，`X-Real-IP` 不作來源依據；本機 HTTP 仍拒絕 forwarded 標頭。不要讓任意瀏覽器提供的 XFF 決定 bucket。啟用 `VIDORA_TRUST_CLOUDFLARE_IPS=1` 且 TCP peer 位於 Cloudflare 邊緣網段時，訪客 IP 改取**唯一且 canonical 的 `CF-Connecting-IP`**，僅在該標頭完全缺少時才回退為上述單一純 IP 的 `X-Forwarded-For`；`CF-Connecting-IP` 重複或畸形時選項 1 同樣回應 403，且不會改用 `X-Forwarded-For` 補救，詳見「選用：信任 Cloudflare 邊緣網段與 JA4」。此選項只接受 `0`／`1`，需重啟套用。
 
-計數與冷卻由單程序 lock 原子保護，最多 8192 個來源／階段 bucket；容量滿時先清理失效項目，仍滿就拒絕新來源（不淘汰有效冷卻或計數）。重啟會清空計數／冷卻，但不清除政策。與既有 OAuth state／Turnstile replay cache 相同，**只支援單一服務程序**，不提供多副本共享限流；不能依賴 sticky session 實現全站額度。多副本／重啟間強制防濫用應在可信入口加獨立共享限流；這不是 DDoS 防護。政策被設得很嚴格可能使共用 IP 的管理員也暫時無法登入，請先評估 NAT／代理拓撲。
+計數與冷卻由單程序 lock 原子保護，最多 8192 個來源／階段 bucket；容量滿時先清理失效項目，仍滿就拒絕新來源（不淘汰有效冷卻或計數）。重啟會清空計數／冷卻，但不清除政策。此限流計數**只在單一服務程序中生效**，不提供多副本共享限流；不能依賴 sticky session 實現全站額度。多副本／重啟間強制防濫用應在可信入口加獨立共享限流；這不是 DDoS 防護。政策被設得很嚴格可能使共用 IP 的管理員也暫時無法登入，請先評估 NAT／代理拓撲。
 
 ### 高耗能 API 限流
 
@@ -299,7 +299,11 @@ VIDORA_TURNSTILE_SECRET_KEY=<server-only-secret-key>
 
 所有影片工作區與後台的登入入口都先前往 `/login`；該頁才會依設定載入 Turnstile，驗證完成前 Google 登入按鈕維持停用。舊書籤 `/auth/google` 在已啟用 Turnstile 時，以及直接開啟 `/static/login.html`，都會導回正式登入頁，避免略過驗證介面或套用錯誤的頁面 CSP。若驗證指令碼或設定載入失敗，頁面會顯示錯誤且不啟動 OAuth；後台也會區分尚未登入與已登入但沒有管理角色。
 
-一般 Vidora 登入與分享訪客 Google 驗證啟用 Turnstile 時，後端在發出 Google 授權導向前，以有正常 CA 憑證驗證的 HTTPS 呼叫 Siteverify，驗證 `success=true`、預期 hostname、固定 action `login`、最多 300 秒的時效與單次使用。已啟用但設定不完整、網路錯誤或失敗驗證均拒絕登入；直接瀏覽 `/auth/google` 不能繞過已啟用的 challenge。無論是否啟用 Turnstile，OAuth callback 都檢查瀏覽器 state cookie，並消耗伺服器發出的單次、10 分鐘有效 state，然後才執行既有 Google 身分／允許名單驗證及 session 建立。短期 state／重放防護只保存在單一服務程序記憶體；重啟後進行中的登入須重試。目前支援單一 Vidora 程序，未支援多副本登入 state 共享。
+啟用 Turnstile 時，瀏覽器先讀取 `/api/auth/config`。會員與 App 登入使用 `action`（`login`），分享訪客使用 `share_action`（`share_login`）。兩個入口都必須由同源網頁提交，代理須保留瀏覽器的 `Origin`。更新時請一併發布前端和後端，並重新整理已開啟的分享登入頁。
+
+後端先保留一次性驗證結果的指紋，再以 HTTPS 呼叫 [Siteverify](https://developers.cloudflare.com/turnstile/get-started/server-side-validation/)。只接受 HTTP 200、完整且不超過 64 KiB 的 JSON、成功狀態、相符的主機名稱與動作，以及 300 秒內的驗證時間。遇到重新導向、網路錯誤或驗證失敗時，請重新完成人機驗證。OAuth 回呼仍須核對瀏覽器的 state cookie，再執行 Google 身分與允許名單驗證。
+
+OAuth state（10 分鐘）與已送出的人機驗證指紋（330 秒）保存在共用資料庫的 `auth_ephemeral` 表。重啟服務不會清除這些紀錄。登入限流計數仍由各服務程序分別維護。詳見[代理與驗證檢查步驟](docs/cloudflare-tunnel.md)。
 
 ### 支援的對外路徑：同機可信 TLS 反向代理
 

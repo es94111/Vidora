@@ -143,7 +143,10 @@ export function createLoginFlow(options: LoginFlowOptions): LoginFlow {
       setReady(false);
       showError(CHALLENGE_LOAD_ERROR);
     },
-    onScriptError: () => showError(CHALLENGE_LOAD_ERROR),
+    onScriptError: () => {
+      setReady(false);
+      showError(CHALLENGE_LOAD_ERROR);
+    },
   };
 
   /** login.ts:66-108 — the OAuth bootstrap POST/GET, verbatim protocol. */
@@ -215,7 +218,9 @@ export function createLoginFlow(options: LoginFlowOptions): LoginFlow {
         setReady(true);
         return;
       }
-      options.mountChallenge(config.siteKey, config.action, challengeHandlers);
+      const action = shareBase ? config.shareAction : config.action;
+      if (!config.siteKey.trim() || !action.trim()) throw new Error("config");
+      options.mountChallenge(config.siteKey, action, challengeHandlers);
     } catch {
       showError(CONFIG_LOAD_ERROR);
     }

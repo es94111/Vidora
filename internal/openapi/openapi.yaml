@@ -345,8 +345,16 @@ paths:
       operationId: startGoogleLoginInteractive
       summary: 發起 Google 登入（互動式）
       description: |
-        同 GET；供互動情境（如 Turnstile 驗證後）呼叫，回傳
-        `authorization_url` 供使用者端跳轉。
+        啟用 Turnstile 時，瀏覽器須使用同源的 Origin 和 login 動作的單次驗證結果。
+        要求 JSON 回應時回傳 `authorization_url` 供使用者端跳轉。
+      requestBody:
+        description: 啟用 Turnstile 時必填。
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                cf-turnstile-response: { type: string, minLength: 1, maxLength: 2048, description: 會員和 App 登入的驗證結果。 }
       tags: [auth]
       x-vidora-auth-level: public
       security: [{}, { googleLogin: [] }]
@@ -3496,7 +3504,15 @@ paths:
     post:
       operationId: startShareGoogleLogin
       summary: 分享頁 Google 驗證
-      description: 發起分享訪客的 Google 驗證流程。
+      description: 啟用 Turnstile 時，瀏覽器須使用同源的 Origin 和 share_login 動作的單次驗證結果。
+      requestBody:
+        description: 啟用 Turnstile 時必填。
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                cf-turnstile-response: { type: string, minLength: 1, maxLength: 2048, description: 分享訪客登入的驗證結果。 }
       tags: [share-public]
       x-vidora-auth-level: share-token
       security: []
@@ -10171,11 +10187,12 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [enabled, site_key, action]
+                required: [enabled, site_key, action, share_action]
                 properties:
                   enabled: { type: boolean, description: 是否啟用。 }
                   site_key: { type: string, description: 站台金鑰。 }
-                  action: { type: string, description: 驗證動作名稱。 }
+                  action: { type: string, description: 會員和 App 登入的驗證動作。 }
+                  share_action: { type: string, description: 分享訪客登入的驗證動作。 }
         "503":
           description: 登入驗證設定不完整（ErrorEnvelope）
           content:

@@ -44,7 +44,7 @@ function jsonResponse(status: number, body: unknown, headers: Record<string, str
   };
 }
 
-const CONFIG_ENABLED = { enabled: true, site_key: "site-key", action: "login" };
+const CONFIG_ENABLED = { enabled: true, site_key: "site-key", action: "login", share_action: "share_login" };
 const CONFIG_DISABLED = { enabled: false, site_key: "", action: "" };
 const GOOGLE_URL = "https://accounts.google.com/o/oauth2/auth?x=1";
 
@@ -96,6 +96,7 @@ describe("features/auth/loginFlow（login.ts 逐行為移植）", () => {
     await h.flow.start();
     expect(h.mounts).toHaveLength(1);
     expect(h.mounts[0].siteKey).toBe("site-key");
+    expect(h.mounts[0].action).toBe("login");
     h.mounts[0].handlers.onReady();
 
     h.push(jsonResponse(200, { authorization_url: GOOGLE_URL }));
@@ -131,6 +132,7 @@ describe("features/auth/loginFlow（login.ts 逐行為移植）", () => {
     expect(h.flow.endpoint).toBe("/s/abc_123/google");
     h.push(jsonResponse(200, CONFIG_ENABLED));
     await h.flow.start();
+    expect(h.mounts[0].action).toBe("share_login");
     expect(h.flow.shareBackHref.value).toBe("/s/abc_123/");
     expect(h.flow.formAction.value).toBe("/s/abc_123/google");
     h.mounts[0].handlers.onReady();
@@ -147,6 +149,19 @@ describe("features/auth/loginFlow（login.ts 逐行為移植）", () => {
     // 也只有設定端點落在 /api/（不建立成員 session）。
     expect(h.calls.map((call) => call.url)).toEqual(["/api/auth/config", "/s/abc_123/google"]);
     expect(h.navigate).toEqual([GOOGLE_URL]);
+  });
+
+  it("keeps login disabled on malformed settings or a missing share action", async () => {
+    for (const settings of [{}, { enabled: "false" }, { ...CONFIG_ENABLED, share_action: "" }]) {
+      const h = harness({ pathname: "/s/abc_123/login", requireShare: true });
+      h.push(jsonResponse(200, settings));
+      await h.flow.start();
+      await h.flow.submit();
+      expect(h.flow.errorText.value).toBe(CONFIG_LOAD_ERROR);
+      expect(h.flow.buttonDisabled.value).toBe(true);
+      expect(h.mounts).toHaveLength(0);
+      expect(h.calls).toHaveLength(1);
+    }
   });
 
   it("429 cools down with the legacy countdown copy and blocks repeat submits (A04)", async () => {

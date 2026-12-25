@@ -208,6 +208,8 @@ func TestPolicyCloudflareRequestOrigin(t *testing.T) {
 		{name: "missing forwarded proto", policy: edgeOnly, peer: policyCFEdgeV4, pairs: [][]string{{"Host", policyCFHost}}, refused: true},
 		{name: "untrusted peer", policy: edgeOnly, peer: policyCFOther, pairs: policyCFBase(), refused: true},
 		{name: "wrong host", policy: edgeOnly, peer: policyCFEdgeV4, pairs: [][]string{{"Host", "other.example.com"}, {"X-Forwarded-Proto", "https"}}, refused: true},
+		{name: "empty Forwarded header", policy: edgeOnly, peer: policyCFEdgeV4, pairs: policyCFBase([]string{"Forwarded", ""}), refused: true},
+		{name: "multiple Forwarded headers", policy: edgeOnly, peer: policyCFEdgeV4, pairs: policyCFBase([]string{"Forwarded", ""}, []string{"Forwarded", "proto=https"}), refused: true},
 		{name: "Forwarded header", policy: edgeOnly, peer: policyCFEdgeV4, pairs: policyCFBase([]string{"Forwarded", "for=198.51.100.7;proto=https"}), refused: true},
 		{name: "conflicting forwarded host", policy: edgeOnly, peer: policyCFEdgeV4, pairs: policyCFBase([]string{"X-Forwarded-Host", "evil.example.net"}), refused: true},
 		{name: "Cloudflare trust disabled", policy: disabled, peer: policyCFEdgeV4, pairs: policyCFBase(), refused: true},

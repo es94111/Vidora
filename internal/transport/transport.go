@@ -171,7 +171,7 @@ func (p Policy) RequestOrigin(headers http.Header, peer string) (string, error) 
 		if len(proto) != 1 || proto[0] != "https" {
 			return "", errors.New("invalid proxy protocol or public host")
 		}
-		if headers.Get("Forwarded") != "" {
+		if len(headers.Values("Forwarded")) != 0 {
 			return "", errors.New("invalid proxy protocol or public host")
 		}
 		forwardedHost := headers.Values("X-Forwarded-Host")

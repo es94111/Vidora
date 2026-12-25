@@ -7,13 +7,14 @@ interface TurnstileOptions {
 }
 
 interface TurnstileWidget {
-  render(target: string, options: TurnstileOptions): void;
-  reset(): void;
+  render(target: string, options: TurnstileOptions): string;
+  reset(target: string): void;
 }
 
 interface LoginConfig {
   enabled: boolean;
   site_key: string;
+  share_action: string;
   action: string;
 }
 
@@ -39,6 +40,7 @@ interface Window {
   let active = true;
   let ready = false;
   let challengeEnabled = true;
+  let widget: string | undefined;
   let submitting = false;
   let coolingUntil = 0;
   let timer: ReturnType<typeof setInterval> | undefined;
@@ -116,7 +118,7 @@ interface Window {
     finally {
       if (active) {
         submitting = navigating;
-        if (!navigating && challengeEnabled) window.turnstile?.reset();
+        if (!navigating && challengeEnabled && widget !== undefined) window.turnstile?.reset(widget);
         setReady(!challengeEnabled);
       }
     }
@@ -138,19 +140,26 @@ interface Window {
     })
     .then((config) => {
       if (!active) return;
+      if (typeof config.enabled !== "boolean") throw new Error("config");
       challengeEnabled = config.enabled;
       if (!challengeEnabled) {
         setReady(true);
         return;
       }
+      const action = shareBase ? config.share_action : config.action;
+      if (!config.site_key.trim() || !action.trim()) throw new Error("config");
       const script = document.createElement("script");
       script.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
       script.async = true;
       script.onload = () => {
         if (!active) return;
-        window.turnstile!.render("#loginChallenge", {
+        if (!window.turnstile) {
+          showError("登入驗證無法載入，請重新整理後再試。");
+          return;
+        }
+        widget = window.turnstile.render("#loginChallenge", {
           sitekey: config.site_key,
-          action: config.action,
+          action,
           callback: () => setReady(true),
           "expired-callback": () => setReady(false),
           "error-callback": () => {

@@ -658,9 +658,10 @@ func (s *Server) apiAuthConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"enabled":  config.Enabled,
-		"site_key": config.SiteKey,
-		"action":   config.Action,
+		"enabled":      config.Enabled,
+		"site_key":     config.SiteKey,
+		"action":       config.Action,
+		"share_action": auth.ShareLoginAction,
 	})
 }
 

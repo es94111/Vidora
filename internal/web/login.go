@@ -171,11 +171,9 @@ func (s *Server) authGoogle(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
-		if s.turnstile != nil {
-			if err := s.turnstile.Verify(r.Context(), token); err != nil {
-				s.writeError(w, http.StatusForbidden, err.Error())
-				return
-			}
+		if err := s.verifyLoginChallenge(r, config, token); err != nil {
+			s.writeError(w, http.StatusForbidden, err.Error())
+			return
 		}
 	}
 	binding := ""
@@ -201,6 +199,15 @@ func (s *Server) authGoogle(w http.ResponseWriter, r *http.Request) {
 	redirect(w, s.signIn.AuthorizationURL(state, mobile != ""))
 }
 
+// The transport middleware checks any supplied Origin against the canonical
+// origin. Turnstile is a browser-only flow, so also require its presence.
+func (s *Server) verifyLoginChallenge(r *http.Request, config auth.TurnstileConfig, token string) error {
+	if r.Header.Get("Origin") == "" {
+		return errors.New(MessageCrossOrigin)
+	}
+	return s.turnstile.Verify(r.Context(), config, token)
+}
+
 // turnstileResponse reads the challenge answer from the POST body. Python
 // accepts form encoding only, with a small body and few fields.
 func (s *Server) turnstileResponse(w http.ResponseWriter, r *http.Request) (string, bool) {
@@ -210,7 +217,7 @@ func (s *Server) turnstileResponse(w http.ResponseWriter, r *http.Request) (stri
 		return "", false
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 8192)
-	if err := r.ParseForm(); err != nil || len(r.PostForm) > 5 {
+	if err := r.ParseForm(); err != nil || len(r.PostForm) > 5 || len(r.PostForm["cf-turnstile-response"]) > 1 {
 		s.writeError(w, http.StatusBadRequest, "登入要求格式不正確。")
 		return "", false
 	}

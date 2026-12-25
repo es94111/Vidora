@@ -67,7 +67,10 @@ function loadTurnstileScript(
   return new Promise((resolve) => {
     const existing = doc.querySelector<HTMLScriptElement>(`script[src="${TURNSTILE_SCRIPT_URL}"]`);
     const script = existing ?? doc.createElement("script");
-    script.addEventListener("load", () => resolve(host.turnstile ?? null), { once: true });
+    script.addEventListener("load", () => {
+      if (!host.turnstile) script.remove();
+      resolve(host.turnstile ?? null);
+    }, { once: true });
     script.addEventListener("error", () => {
       // Remove the dead tag so an in-document retry creates a fresh script
       // instead of waiting on events that already fired (A03 retryability).
@@ -131,15 +134,15 @@ export function mountTurnstile(options: TurnstileMountOptions): TurnstileControl
 
   return {
     reset(): void {
-      if (!active) return;
-      host.turnstile?.reset();
+      if (!active || !rendered) return;
+      host.turnstile?.reset(widget ?? options.target);
     },
     dispose(): void {
       active = false;
       if (rendered) {
         const api = host.turnstile;
         if (api && typeof api.remove === "function" && widget !== null) api.remove(widget);
-        else api?.reset();
+        else api?.reset(widget ?? options.target);
       }
       rendered = false;
       widget = null;

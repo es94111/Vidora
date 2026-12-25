@@ -31,7 +31,8 @@ function fakeTurnstile(): FakeApi {
       api.renders.push({ target, options });
       return "widget-1";
     },
-    reset() {
+    reset(id) {
+      expect(id).toBe("widget-1");
       api.resets += 1;
     },
     remove(widget) {
@@ -155,6 +156,22 @@ describe("features/auth/turnstile（A03 生命週期）", () => {
     });
     expect(api.renders).toHaveLength(1);
     second.dispose();
+  });
+
+  it("clears a script that loaded without providing a widget API", async () => {
+    const handlers = fakeHandlers();
+    const controller = mountTurnstile({
+      target: document.createElement("div"),
+      siteKey: "site-key",
+      action: "login",
+      handlers,
+      host: {},
+    });
+    currentScript()?.dispatchEvent(new Event("load"));
+    await Promise.resolve();
+    expect(handlers.calls).toEqual(["script-error"]);
+    expect(currentScript()).toBeNull();
+    controller.dispose();
   });
 
   it("reports script load failure through onScriptError (login.ts:138-139)", async () => {
