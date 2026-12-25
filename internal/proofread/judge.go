@@ -357,7 +357,7 @@ func (r *run) overrule() {
 	s := r.state
 	for _, change := range slices.Clone(s.Changes) {
 		guess := hunk{from: change.From, to: change.To}
-		if change.Heard || !r.agreed(change.Cue, guess) || r.ruled(guess) {
+		if change.Heard || r.ruled(guess) {
 			continue
 		}
 		at := r.at[change.Cue]
@@ -365,8 +365,9 @@ func (r *run) overrule() {
 		first := compare(text, r.original(at)).graft(func(h hunk) bool {
 			return squash(h.from) == squash(change.To) && squash(h.to) == squash(change.From)
 		})
-		if first == text {
-			continue // the words have moved on since, or stood there twice
+		// Without a difference the words have moved on since, or stood there twice.
+		if first == text || !r.agreed(change.Cue, guess) && !r.unsaid(change.Cue, compare(first, text)) {
+			continue
 		}
 		s.Texts[change.Cue] = first
 		s.Changes = slices.DeleteFunc(s.Changes, func(c Change) bool {
@@ -379,6 +380,15 @@ func (r *run) overrule() {
 		s.Refused[replaced(change.Cue, change.From, change.To)] = true
 		s.Doubts = append(s.Doubts, Doubt{Cue: change.Cue, Round: s.Round, Quote: change.From, Before: first, Suggestion: text, Reason: change.Reason, Minor: true})
 	}
+}
+
+// unsaid reports a change to Chinese words that both recognisers heard otherwise. Not
+// one of the wrong guesses a person found in two lectures had been heard, but a term the
+// recogniser wrote several times itself may well be misheard by both.
+func (r *run) unsaid(cue int64, c comparison) bool {
+	return r.tools.Independent && len(c.hunks) > 0 && !slices.ContainsFunc(c.hunks, func(h hunk) bool {
+		return !strings.ContainsFunc(h.from, isHan) || r.listed(h.from, h.to) == oneFits || repeatable(h.to) && r.stands(h.to) >= kept
+	}) && c.favours(0, r.state.Heard[cue]) < 0
 }
 
 // ballot keeps what the judge made of one place where two words are undecided. A place
@@ -590,6 +600,8 @@ func (r *run) decide(item idea, c comparison, index int, verdict string) (outcom
 		return admit, false
 	case h.trifling():
 		return refuse, false
+	case r.renames(c, h):
+		return refuse, false
 	case favour <= 0 && r.undecided(h.from, h.to):
 		if leansNew(verdict) && !r.owned(h.from) {
 			return unproven, false
@@ -663,10 +675,13 @@ func (r *run) decide(item idea, c comparison, index int, verdict string) (outcom
 		// A recogniser that hears two different numbers in the same place knows
 		// neither, so its second answer is a question, not a repair.
 		return doubtful, true
-	case favour > 0 && h.to == "" && verdict == pickUnsure:
-		// A recogniser skips words as easily as it invents them. Unless the judge
-		// finds them out of place, a person decides whether they were spoken.
-		if filler.MatchString(h.from) {
+	case favour > 0 && verdict == pickUnsure && (h.to == "" || strings.ContainsFunc(h.from+h.to, isHan)):
+		// A recogniser skips words as easily as it invents them, and the Chinese words it
+		// hears in the place of others are often its own mistake: against a strong
+		// transcript none of nine such changes was right. Unless the judge finds the words
+		// out of place, a person decides what was spoken, but not about words nobody would
+		// miss.
+		if filler.MatchString(h.from + h.to) {
 			return unproven, true
 		}
 		return doubtful, true
@@ -678,7 +693,7 @@ func (r *run) decide(item idea, c comparison, index int, verdict string) (outcom
 		return refuse, false
 	case verdict == pickOld:
 		return refuse, false
-	case h.to == "" && (verdict == pickNew || verdict == pickAmiss) && !filler.MatchString(h.from):
+	case h.to == "" && favour == 0 && (verdict == pickNew || verdict == pickAmiss) && !filler.MatchString(h.from):
 		return doubtful, false // the judge never found the words in place
 	case h.from == "" || h.to == "":
 		// Added or dropped words need to be heard; context cannot vouch for them.
@@ -687,10 +702,18 @@ func (r *run) decide(item idea, c comparison, index int, verdict string) (outcom
 	switch {
 	case (listed || h.misheard() && !r.fromTitle(h)) && favour == 0 && (verdict != pickUnsure || r.repairedElsewhere(h)):
 		return admit, false
-	case verdict == pickNew || verdict == pickAmiss:
+	case (verdict == pickNew || verdict == pickAmiss) && !r.farFetched(item.Cue, c, index):
 		return doubtful, false // it hardly sounds like this, but it reads wrong
 	}
 	return unproven, false // the judge is of two minds
+}
+
+// farFetched reports other words for Chinese ones that neither sound like them nor were
+// heard by the second recogniser. Of 69 such proposals none was right, and most places
+// had been right before, so nobody is asked about them.
+func (r *run) farFetched(cue int64, c comparison, index int) bool {
+	h, heard := c.hunks[index], r.state.Heard[cue]
+	return heard != "" && h.to != "" && strings.ContainsFunc(h.from, isHan) && !h.misheard() && !changesFacts(h.from, h.to) && c.favours(index, heard) <= 0
 }
 
 // leansNew reports a judge that leans towards the proposal.
@@ -721,6 +744,26 @@ func (r *run) spelling(c comparison, h hunk) bool {
 		return r.listed(h.from, h.to) == oneFits && r.vouched(next) || r.uses(next) >= r.uses(name)
 	}
 	return true
+}
+
+// renames reports a change of a person's name to another one that sounds similar. A model
+// puts in whichever it has read about, the title's even, and a second recogniser guesses
+// as well as the first. Only the title, a word list or the talk itself, where it has one of
+// them again and again, tells how the name is written. Everything else is for a person,
+// see names.
+func (r *run) renames(c comparison, h hunk) bool {
+	for _, name := range r.state.People {
+		words := keysOf(name)
+		for at := content(c.a); len(at) >= len(words); at = at[1:] {
+			first, last := at[0], at[len(words)-1]+1
+			if h.a0 < first || h.a1 > last || h.a0 == h.a1 || !slices.Equal(keysOf(joinTokens(c.a[first:last])), words) {
+				continue
+			}
+			next := joinTokens(c.a[first:h.a0]) + h.to + joinTokens(c.a[h.a1:last])
+			return r.listed(h.from, h.to) != oneFits && !r.vouched(next) && soundAlike(name, next) >= alike && !(r.uses(next) >= kept && r.uses(next) > r.uses(name))
+		}
+	}
+	return false
 }
 
 // uses counts the cues that contain the words.
@@ -759,9 +802,15 @@ func (h hunk) misheard() bool {
 	return alikeness >= alike
 }
 
+// inaudible reports the same sound written with other characters. The recording cannot
+// tell them apart, whatever a second recogniser makes of it.
+func (h hunk) inaudible() bool {
+	return h.from != "" && h.to != "" && strings.ContainsFunc(h.from+h.to, isHan) && soundAlike(h.from, h.to) >= homophone
+}
+
 // trifling reports two wordings that are no mistake of either recogniser: one writes
-// down an uh, the casual form of the same words or a small number in letters, and the
-// other tidies up.
+// down an uh or a closing particle, the casual form of the same words or a small number
+// in letters, and the other tidies up.
 func (h hunk) trifling() bool { return inFull(h.from) == inFull(h.to) }
 
 // inFull is what a careful writer makes of the words.
@@ -774,12 +823,16 @@ func inFull(text string) string {
 		if full, ok := casual[item.key]; ok {
 			item.key = full
 		}
-		words = append(words, item.key)
+		words = append(words, indexed.ReplaceAllString(item.key, "$1 $2"))
 	}
 	return strings.Join(words, " ")
 }
 
-var hesitation = regexp.MustCompile(`^(?:u+h*m+|u+h+|e+rm*|a+h+|h+m+|[嗯呃])$`)
+// 嗎, 吧 and 了 are left out, because they change what a sentence says.
+var hesitation = regexp.MustCompile(`^(?:u+h*m+|u+h+|e+rm*|a+h+|h+m+|[嗯呃啊呀哦喔噢欸誒唉哎呢嘛啦囉耶])$`)
+
+// indexed matches a letter with its number: q2 is the q two of another recogniser.
+var indexed = regexp.MustCompile(`^([a-z]+)([0-9]+)$`)
 
 var casual = map[string]string{
 	"gonna": "going to", "wanna": "want to", "gotta": "got to", "kinda": "kind of", "sorta": "sort of", "dunno": "don't know",
@@ -787,7 +840,7 @@ var casual = map[string]string{
 	"zero": "0", "one": "1", "two": "2", "three": "3", "four": "4", "five": "5", "six": "6", "seven": "7", "eight": "8", "nine": "9",
 	"ten": "10", "eleven": "11", "twelve": "12", "thirteen": "13", "fourteen": "14", "fifteen": "15", "sixteen": "16", "seventeen": "17",
 	"eighteen": "18", "nineteen": "19", "twenty": "20", "thirty": "30", "forty": "40", "fifty": "50", "sixty": "60", "seventy": "70",
-	"eighty": "80", "ninety": "90",
+	"eighty": "80", "ninety": "90", "做": "作",
 }
 
 // filler matches words whose absence nobody would notice.
@@ -822,6 +875,10 @@ func (c comparison) favours(index int, heard string) int {
 	hasOld, hasNew := has(old), has(proposal)
 	same := !bare && soundAlike(h.from, h.to) >= homophone
 	switch {
+	case h.inaudible():
+		// Against a human transcript 29 of 87 such changes were wrong when the second
+		// hearing counted, and 4 of 64 when it did not.
+		return 0
 	case hasNew && !hasOld:
 		return 1
 	case same:
@@ -916,7 +973,7 @@ func (r *run) confirmed(cue int64, quote string) bool {
 	if stated := values(quote); len(stated) == 1 && stated[0] == words {
 		return slices.Contains(values(heard), words) // 4 is not part of 40
 	}
-	if heard == "" || utf8.RuneCountInString(words) < 2 || !strings.Contains(squash(heard), words) {
+	if heard == "" || utf8.RuneCountInString(words) < 2 && !strings.ContainsFunc(words, isHan) || !strings.Contains(squash(heard), words) {
 		return false
 	}
 	return !slices.ContainsFunc(compare(r.text(r.at[cue]), heard).hunks, func(h hunk) bool {
@@ -971,8 +1028,9 @@ func (r *run) mergeDoubts(wanted []Doubt) {
 			continue
 		}
 		newer := wanted[at]
-		if newer.Minor && !doubt.Minor || newer.Suggestion == "" && doubt.Suggestion != "" {
-			// An earlier idea beats a later complaint that has none.
+		if newer.Minor && !doubt.Minor && !s.Studying || newer.Suggestion == "" && doubt.Suggestion != "" {
+			// An earlier idea beats a later complaint that has none. Only what has been
+			// heard since makes it less urgent.
 			doubt.Minor = doubt.Minor && newer.Minor
 			wanted[at] = doubt
 		}

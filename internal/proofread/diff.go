@@ -200,6 +200,38 @@ func compare(before, after string) comparison {
 	return c
 }
 
+// facing lists what the second version has in the place of these words, wherever the
+// first one has them and it is clear where they begin and end.
+func (c comparison) facing(words []string) []string {
+	left, at, found := content(c.a), map[int]int{}, []string{}
+	for b, a := range c.same {
+		at[a] = b
+	}
+	for i := 0; len(words) > 0 && i+len(words) <= len(left); i++ {
+		span := left[i : i+len(words)]
+		first, last := span[0], span[len(span)-1]
+		start, end, clear := len(c.b), 0, true
+		for k, position := range span {
+			b, same := at[position]
+			from, to := b, b+1
+			if !same {
+				h := slices.IndexFunc(c.hunks, func(h hunk) bool { return h.a0 <= position && position < h.a1 })
+				if h < 0 || c.hunks[h].a0 < first || c.hunks[h].a1 > last+1 {
+					clear = false
+					break
+				}
+				from, to = c.hunks[h].b0, c.hunks[h].b1
+			}
+			clear = clear && c.a[position].key == words[k]
+			start, end = min(start, from), max(end, to)
+		}
+		if clear && start < end {
+			found = append(found, strings.TrimSpace(joinTokens(c.b[start:end])))
+		}
+	}
+	return found
+}
+
 // split divides a change that is more than one, so that each is judged by itself:
 // several words that were each misheard for their counterpart, or a foreign word
 // repaired while Chinese slips in or out beside it.

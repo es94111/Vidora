@@ -148,7 +148,9 @@ type Name struct {
 	// Spellings are the other ways the recogniser wrote what sounds like the same
 	// name. Nothing tells which one is right.
 	Spellings []string `json:"spellings,omitempty"`
-	Cues      []int64  `json:"cues"`
+	// Heard are ways only the second recogniser wrote it.
+	Heard []string `json:"heard,omitempty"`
+	Cues  []int64  `json:"cues"`
 	// Guess says that only a model takes the word for the other one: nothing in the
 	// recording speaks for that.
 	Guess bool `json:"guess,omitempty"`

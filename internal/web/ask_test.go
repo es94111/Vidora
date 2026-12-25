@@ -339,14 +339,19 @@ func assertShortenedAskPromptXML(t *testing.T, requests []recordedAskPrompt) {
 	if len(requests) != 2 {
 		t.Fatalf("provider calls = %d, want 2", len(requests))
 	}
-	first := decodeAskPromptXML(t, askPromptParts(t, requests[0].Messages))
-	second := decodeAskPromptXML(t, askPromptParts(t, requests[1].Messages))
-	if len(first) < 4 || len(second) < 4 || first[0] != second[0] ||
-		first[3].XMLName.Local != "transcript" || second[3].XMLName.Local != "transcript" ||
-		first[3].Status != "full" || second[3].Status != "partial" {
+	parts := [2]map[string]askPromptElement{}
+	for i, request := range requests {
+		parts[i] = map[string]askPromptElement{}
+		for _, element := range decodeAskPromptXML(t, askPromptParts(t, request.Messages)) {
+			parts[i][element.XMLName.Local] = element
+		}
+	}
+	first, second := parts[0]["transcript"], parts[1]["transcript"]
+	if parts[0]["question"] != parts[1]["question"] || parts[0]["passage_at_video_time"] != parts[1]["passage_at_video_time"] ||
+		first.Status != "full" || second.Status != "partial" {
 		t.Fatal("first and retry XML must preserve the question and report transcript coverage")
 	}
-	if len(second[3].Text) >= len(first[3].Text) || !strings.HasPrefix(first[3].Text, second[3].Text) {
+	if second.Text == "" || len(second.Text) >= len(first.Text) || !strings.HasPrefix(first.Text, second.Text) {
 		t.Error("retry XML must carry a shorter prefix of the original transcript")
 	}
 }

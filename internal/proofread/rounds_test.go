@@ -466,7 +466,7 @@ func TestWordTheJudgeWouldDropIsAskedAbout(t *testing.T) {
 
 func TestSplitJudgeIsAskedAboutWhereTheHearingsDiffer(t *testing.T) {
 	for heard, asked := range map[string]int{"行銷活動請配山根設計團隊,謝謝大家": 1, "行銷活動請配衫跟設計團隊,謝謝大家": 0} {
-		m := &model{t: t, reads: replaces("配衫", "配合"), picks: func(a, _, _ string) string { return a }}
+		m := &model{t: t, reads: replaces("配衫", "配上"), picks: func(a, _, _ string) string { return a }}
 		result := mustRun(t, cuesOf("行銷活動請配衫跟設計團隊。", "謝謝大家。"), Options{Rounds: 7}, m.listening(heard))
 		if len(result.Texts) != 0 || len(result.Doubts) != asked || len(result.Minor) != 1-asked {
 			t.Errorf("heard %s: texts %v, doubts %+v, %+v settled", heard, result.Texts, result.Doubts, result.Minor)
@@ -578,7 +578,12 @@ func TestTriflesAreNeitherChangedNorAsked(t *testing.T) {
 		{"They want to leave early.", "They wanna leave early.", "want to"},
 		{"There were 3 teams that year.", "There were three teams that year.", "3"},
 		{"It has um three parts.", "It has 3 parts.", "um three"},
+		{"So q2 only looks at k1.", "So q two only looks at k one.", "q2"},
+		{"把輸出當作下一個輸入。", "把輸出當做下一個輸入。", "作"},
 		{"嗯，我們上週就上線了。", "我們上週就上線了。", "嗯"},
+		{"接下來產生輸出，接下來講解碼器。", "接下來產生輸出啊，接下來講解碼器。", ""},
+		{"那我們呢，先來看第一張圖。", "那我們啊，先來看第一張圖。", "呢"},
+		{"數字加起來總和會是一。", "數字加起來哦，總和呢會是一。", ""},
 	} {
 		for _, pick := range []string{"first", "heard", "?", "X"} {
 			for _, independent := range []bool{true, false} {
@@ -616,6 +621,7 @@ func TestTriflesAreNeitherChangedNorAsked(t *testing.T) {
 	for said, heard := range map[string]string{
 		"Uh, it took us fifty weeks.": "It took us fifteen weeks.",
 		"Um, we can ship it today.":   "We can't ship it today.",
+		"這個方法呢你可以用嗎？":                 "這個方法你可以用吧？",
 	} {
 		m := &model{t: t, picks: func(_, _, _ string) string { return "?" }}
 		result := mustRun(t, cuesOf(said, "Thank you."), Options{Rounds: 7}, m.listening(heard+" Thank you."))
