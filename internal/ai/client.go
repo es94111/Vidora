@@ -4,14 +4,21 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
+	"sync"
 )
 
 // ChatTimeoutSeconds is the ceiling one chat completion may take. A model that
 // thinks for longer than this is treated as unreachable rather than left to
 // hold the request open.
 const ChatTimeoutSeconds = 300
+
+// fixedTemperature holds the models, by address and name, that take no other
+// temperature than their own. Reasoning models refuse a whole request for it, so
+// the first refusal is remembered.
+var fixedTemperature sync.Map
 
 // ChatClient performs one chat completion against a provider.
 //
@@ -48,40 +55,26 @@ func (c ChatClient) complete(ctx context.Context, provider Provider, messages []
 		return nil, err
 	}
 	payload := map[string]any{
-		"model":       provider.Model,
-		"messages":    messages,
-		"temperature": 0.2,
+		"model":    provider.Model,
+		"messages": messages,
+	}
+	model := provider.BaseURL + "|" + provider.Model
+	if _, fixed := fixedTemperature.Load(model); !fixed {
+		payload["temperature"] = 0.2
 	}
 	if jsonMode {
 		payload["response_format"] = map[string]any{"type": "json_object"}
 	}
-	body, err := json.Marshal(payload)
-	if err != nil {
-		return nil, runtimeErrorf("無法編碼 AI 請求：%v", err)
-	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost,
-		ReachableURL(strings.TrimSuffix(provider.BaseURL, "/")+"/chat/completions"),
-		bytes.NewReader(body))
-	if err != nil {
-		return nil, runtimeErrorf("無法建立 AI 請求：%v", err)
-	}
-	request.Header.Set("Authorization", "Bearer "+provider.APIKey)
-	request.Header.Set("Content-Type", "application/json")
 	timeout := c.Timeout
 	if timeout <= 0 {
 		timeout = ChatTimeoutSeconds
 	}
-	if c.BeforeSend != nil {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		if err := c.BeforeSend(); err != nil {
-			return nil, err
-		}
-	}
 	var observeHTTPFailure func(HTTPResponse)
 	if onFailure != nil {
 		observeHTTPFailure = func(response HTTPResponse) {
+			if payload["temperature"] != nil && refusesTemperature(response) {
+				return // sent again below
+			}
 			var fields map[string]any
 			if len(response.Body) <= 64<<10 {
 				_ = json.Unmarshal(response.Body, &fields)
@@ -90,7 +83,39 @@ func (c ChatClient) complete(ctx context.Context, provider Provider, messages []
 			onFailure(failure)
 		}
 	}
-	response, err := openWithObservedRetry(c.Client, request, timeout, provider.Retry, observeHTTPFailure)
+	admitted := false
+	send := func() (HTTPResponse, error) {
+		body, err := json.Marshal(payload)
+		if err != nil {
+			return HTTPResponse{}, runtimeErrorf("無法編碼 AI 請求：%v", err)
+		}
+		request, err := http.NewRequestWithContext(ctx, http.MethodPost,
+			ReachableURL(strings.TrimSuffix(provider.BaseURL, "/")+"/chat/completions"),
+			bytes.NewReader(body))
+		if err != nil {
+			return HTTPResponse{}, runtimeErrorf("無法建立 AI 請求：%v", err)
+		}
+		request.Header.Set("Authorization", "Bearer "+provider.APIKey)
+		request.Header.Set("Content-Type", "application/json")
+		if c.BeforeSend != nil && !admitted {
+			if err := ctx.Err(); err != nil {
+				return HTTPResponse{}, err
+			}
+			if err := c.BeforeSend(); err != nil {
+				return HTTPResponse{}, err
+			}
+			admitted = true
+		}
+		return openWithObservedRetry(c.Client, request, timeout, provider.Retry, observeHTTPFailure)
+	}
+	response, err := send()
+	var refused *PlainError
+	if errors.As(err, &refused) && refused.Temperature && payload["temperature"] != nil {
+		// The model did nothing yet, so this is still the same call.
+		fixedTemperature.Store(model, true)
+		delete(payload, "temperature")
+		response, err = send()
+	}
 	if err != nil {
 		return nil, err
 	}
