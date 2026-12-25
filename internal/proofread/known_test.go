@@ -93,6 +93,27 @@ func TestAListedPairIsSettledByTheWholeTalk(t *testing.T) {
 	}
 }
 
+// Whoever says 打開 cloud 的桌面版 means Claude. In a Chinese talk the sentence tells, so
+// nobody is asked; a talk in English still leaves it open.
+func TestAChineseSentenceTellsWhichCloud(t *testing.T) {
+	m := &model{t: t, picks: func(a, b, _ string) string {
+		right := "cloud"
+		if strings.Contains(a, "桌面版") {
+			right = "Claude"
+		}
+		return prefers(right)(a, b, "")
+	}}
+	result := mustRun(t, cuesOf("先打開 cloud 的桌面版。", "檔案放在 cloud 上面。", "今天就先講到這裡。"), mandarin, m.tools())
+	if want := map[int64]string{1: "先打開 Claude 的桌面版。"}; !maps.Equal(result.Texts, want) || len(result.Names)+len(result.Doubts) != 0 {
+		t.Errorf("texts %v, names %+v, doubts %+v", result.Texts, result.Names, result.Doubts)
+	}
+	for _, c := range (&run{}).table() {
+		if c.wrong == "cloud" && c.kind != bothFit {
+			t.Errorf("outside Chinese talks, cloud is %q", c.kind)
+		}
+	}
+}
+
 // One answer for the term and one that sees two words are not enough. Another look at both
 // sides settles it, unless somebody names the other word.
 func TestASplitOpinionIsAskedForOnceMore(t *testing.T) {

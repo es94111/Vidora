@@ -66,6 +66,9 @@ func taken(wrong, right string) confusion {
 	return confusion{right: right, wrong: wrong, key: squash(wrong)}
 }
 
+// same reports the same words in both tables.
+func (c confusion) same(other confusion) bool { return c.key == other.key && c.right == other.right }
+
 // table lists the confusions this recording can have. A word the owner uses is none, and
 // in another language written in Latin letters the wrong words may be right: antropic is
 // Romanian. What a Taiwanese speaker's English turns into is everyday English in other
@@ -76,6 +79,8 @@ func (r *run) table() []confusion {
 	}
 	list := slices.Clone(confusions)
 	if r.chinese {
+		// What an English sentence leaves open, a Chinese one often tells: 打開 cloud 的桌面版.
+		list = slices.DeleteFunc(list, func(c confusion) bool { return slices.ContainsFunc(chineseConfusions, c.same) })
 		list = append(list, chineseConfusions...)
 	}
 	return slices.DeleteFunc(list, func(c confusion) bool { return r.owned(c.wrong) })

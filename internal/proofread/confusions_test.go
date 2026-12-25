@@ -185,13 +185,16 @@ func TestTermsHeardWrongInLectures(t *testing.T) {
 		"先算 Log Male spectrogram，再丟進 Web2Vec 2.0。": "先算 log-mel spectrogram，再丟進 wav2vec 2.0。",
 		"賽許和SAGE理論在講什麼？":                           "賽局和賽局理論在講什麼？",
 		"馮友曼提過 Chaplay value。":                     "馮紐曼提過 Shapley value。",
+		"首領女性愛逛星光三月，也看東京卓一。":                       "熟齡女性愛逛新光三越，也看東京著衣。",
+		"這叫自錄性行銷，墜字要剪掉。":                           "這叫置入性行銷，贅字要剪掉。",
+		"公寓流量很大，IG Real 也要發。":                      "公域流量很大，IG Reels 也要發。",
 	} {
 		if got, _ := known((&run{chinese: true}).table(), said); got != want {
 			t.Errorf("%s became %s, want %s", said, got, want)
 		}
 	}
 	// A sentence with one of these does not go to the judge.
-	for _, said := range []string{"他小時候玩雅達利。", "攝影空間很大。", "公司董會明天開會。", "毛金額還沒算。", "畫布的水平寬是三公尺。", "這是雙戰略。"} {
+	for _, said := range []string{"他小時候玩雅達利。", "攝影空間很大。", "公司董會明天開會。", "毛金額還沒算。", "他住在公寓裡，是幫派的首領。", "我們拍的是不同影片。", "這條曲線動得很快。", "畫布的水平寬是三公尺。", "這是雙戰略。"} {
 		for _, c := range (&run{chinese: true}).table() {
 			if len(c.find(tokenize(said))) > 0 {
 				t.Errorf("%s: %s is taken for %s", said, c.wrong, c.right)

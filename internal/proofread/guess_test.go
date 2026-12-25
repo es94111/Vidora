@@ -420,7 +420,10 @@ func TestConfusionsAreConsistent(t *testing.T) {
 			}
 		}
 	}
-	all := slices.Concat(confusions, chineseConfusions)
+	all := (&run{chinese: true}).table()
+	if overruled := len(confusions) + len(chineseConfusions) - len(all); overruled != 2 {
+		t.Errorf("the Chinese table overrules %d rows of the other one", overruled)
+	}
 	for _, c := range all {
 		if c.right == "" || len(c.key) < 3 || c.key == squash(c.right) {
 			t.Errorf("%q for %q is no confusion", c.wrong, c.right)
