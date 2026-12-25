@@ -228,7 +228,10 @@ func (item Item) stands(text string) bool {
 		return true
 	}
 	return slices.ContainsFunc(asked, func(h hunk) bool {
-		return !slices.ContainsFunc(edits, func(e hunk) bool { return e.a0 < max(h.a1, h.a0+1) && h.a0 < max(e.a1, e.a0+1) })
+		return !slices.ContainsFunc(edits, func(e hunk) bool {
+			// Something put right before or behind the words leaves them as they were.
+			return e.a0 < h.a1 && h.a0 < e.a1 || e.a0 == h.a0 && e.a1 == h.a1
+		})
 	})
 }
 
