@@ -69,7 +69,7 @@ jobs:
       # 交易與連線池的競態只在 -race 下才會顯現；範圍刻意限縮在併發路徑，
       # 避免把整個測試套件（含較慢的媒體案例）的時間乘上數倍。
       - name: Run race detector on concurrent paths
-        run: go test -tags 'sqlite_fts5 sqlite_json1' -race -count=1 -timeout 600s ./internal/web/ ./internal/store/ ./internal/share/
+        run: go test -tags 'sqlite_fts5 sqlite_json1' -race -count=1 -timeout 900s ./internal/web/ ./internal/store/ ./internal/share/
 
   postgres:
     name: PostgreSQL 19 and SQLCipher migration

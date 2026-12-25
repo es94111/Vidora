@@ -270,6 +270,7 @@ type idea struct {
 // Where an idea came from, when it was not the reader.
 const (
 	fromEcho    = "echo"  // words nobody questioned at this place, but elsewhere or in other recordings
+	fromBrief   = "brief" // what the overview says an established term is heard as
 	fromTable   = "table" // two words that are often taken for each other
 	fromHearing = "heard" // what the second hearing wrote instead
 	fromRecord  = "first" // what the recogniser wrote before the run changed it

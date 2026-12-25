@@ -534,7 +534,7 @@ func (r *run) rewrite(item idea, c comparison, keep []bool) string {
 	take := func(i int) bool { return keep[i] }
 	next := ""
 	switch {
-	case item.Source != fromEcho && item.Source != fromTable:
+	case item.Source != fromEcho && item.Source != fromTable && item.Source != fromBrief:
 		next = closed(item.Before, c.apply(take))
 	case !slices.Contains(keep, false):
 		next = item.After // it differs in nothing but the words
@@ -602,6 +602,10 @@ func (r *run) decide(item idea, c comparison, index int, verdict string) (outcom
 		return refuse, false
 	case r.renames(c, h):
 		return refuse, false
+	case small.MatchString(h.from) && small.MatchString(h.to) && !h.inaudible() && r.listed(h.from, h.to) == "":
+		// Which small word was said hardly changes the sentence, and the second recogniser is
+		// wrong about it as often as the first.
+		return refuse, false
 	case favour <= 0 && r.undecided(h.from, h.to):
 		if leansNew(verdict) && !r.owned(h.from) {
 			return unproven, false
@@ -647,6 +651,17 @@ func (r *run) decide(item idea, c comparison, index int, verdict string) (outcom
 			return refuse, false
 		}
 		return unproven, false
+	case item.Source == fromBrief:
+		// The talk uses the term again and again, but one sentence may not show it. It takes
+		// more than a judge without an opinion to keep the mishearing: a judge against the
+		// term, or one without an opinion and a recogniser that heard the same once more. When
+		// that one heard something else as well, the words in place have nothing for them.
+		heard := squash(r.state.Heard[item.Cue])
+		other := heard != "" && !twin && !strings.Contains(heard, squash(c.around(index, false)))
+		if verdict == pickNew || verdict != pickNeither && (other || verdict != pickOld && favour >= 0) {
+			return admit, favour > 0
+		}
+		return refuse, false
 	case item.Source == fromEcho:
 		// Nobody questioned these words; only a clear answer may change them.
 		if verdict == pickNew && favour >= 0 && (!twin || r.spelling(c, h)) {
@@ -846,6 +861,10 @@ var casual = map[string]string{
 // filler matches words whose absence nobody would notice.
 var filler = regexp.MustCompile(`(?i)^(?:[嗯呃啊哦喔欸誒唉哎吧呢嘛啦囉的了就是那個這個然後]|um+|uh+|er+|ah+|oh|like|you know|so|well|\s)+$`)
 
+// small matches words that hold a sentence together and say little themselves. 嗎 and 吧
+// are none of them: they tell a question from a proposal.
+var small = regexp.MustCompile(`^(?:[我你您他她它們這那些個就是都也還又再才在到對跟和與把被讓給從向於以之的地得了著過呢嘛啦所]|因為|所以|然後|接著|當然|其實|但是|可是|如果|而且)+$`)
+
 // favours compares both wordings with the second hearing: positive when it
 // backs the proposal, negative when it backs the transcript, 0 when it cannot
 // tell them apart.
@@ -925,6 +944,9 @@ var negation = regexp.MustCompile(`(?i)[不沒没無无非別别未勿莫]|\b(?:
 // changesFacts reports a change to what is claimed rather than to how it is
 // spelled: a quantity, or whether something is denied.
 func changesFacts(from, to string) bool {
+	if spelledByEar(from, to) {
+		return false
+	}
 	words := func(text string) []string { return quantity.FindAllString(strings.ToLower(text), -1) }
 	if !slices.Equal(values(from), values(to)) || !slices.Equal(words(from), words(to)) {
 		return true
@@ -932,6 +954,24 @@ func changesFacts(from, to string) bool {
 	old, next := counted.FindAllString(strings.ToLower(from), -1), counted.FindAllString(strings.ToLower(to), -1)
 	return len(old) > 0 && len(next) > 0 && !slices.Equal(old, next) ||
 		len(negation.FindAllString(from, -1)) != len(negation.FindAllString(to, -1))
+}
+
+// spelledByEar reports a word whose characters sound like the ones in their place: 九十浪
+// is 久石讓. A numeral among them was never said. It is one if it stands for another
+// numeral or alone.
+func spelledByEar(from, to string) bool {
+	x, y := []rune(from), []rune(to)
+	if len(x) < 2 || len(x) != len(y) {
+		return false
+	}
+	for i := range x {
+		a, b := string(x[i]), string(y[i])
+		numerals := len(values(a)) + len(values(b))
+		if !isHan(x[i]) || !isHan(y[i]) || soundAlike(a, b) < near || numerals > 0 && a != b && (numerals > 1 || soundAlike(a, b) < homophone) {
+			return false
+		}
+	}
+	return true
 }
 
 // ruled reports a change the owner's dictionary asks for, or the table of terms every
