@@ -402,18 +402,25 @@ func (s *Server) shareAsk(w http.ResponseWriter, r *http.Request, token, videoID
 	matches := ai.MergeContext(ai.Retrieve(question, segments, 12),
 		ai.Nearby(segments, snapshotTimeMS, 6, 15000))
 	webResults := []map[string]any{}
+	charged := false
 	if searchRequested {
-		if s.search == nil || !s.search.Available(ctx) {
+		if !ai.HasAPIKey(provider) || s.search == nil || !s.search.Available(ctx) {
 			// The share page is public, so the deployment's own notice stays on
 			// the server.
 			notices = append(notices, "這個分享連結目前沒有啟用網路搜尋，這次只使用影片字幕。")
 		} else {
+			if err := s.shares.CheckSearchAllowance(ctx, current.ID, viewer); err != nil {
+				return fail(err)
+			}
 			frameForSearch := ""
 			if frameSent {
 				frameForSearch = frameDataURL
 			}
-			query, notice := s.askSearchQuery(ctx, s.askComplete(ctx, attribution, provider),
-				question, matches, frameForSearch, ai.Timestamp(snapshotTimeMS))
+			query, notice, refusal := s.askSearchQuery(ctx, attribution, provider, question, matches, frameForSearch, ai.Timestamp(snapshotTimeMS))
+			if refusal != nil {
+				return fail(refusal)
+			}
+			charged = true
 			if notice != "" {
 				notices = append(notices, notice)
 			}
@@ -471,7 +478,7 @@ func (s *Server) shareAsk(w http.ResponseWriter, r *http.Request, token, videoID
 	if ai.HasAPIKey(provider) &&
 		(prompt.budget.Kept("transcript") != "" || len(matches) > 0 || len(webResults) > 0 || frameSent) {
 		askRecord.Kind, askRecord.Status = "chat", "success"
-		reply, failure := s.completeAskAnswer(ctx, attribution, provider, promptSources, prompt, isCancelled)
+		reply, failure := s.completeAskAnswer(ctx, attribution, provider, promptSources, prompt, charged, isCancelled)
 		prompt = reply.prompt
 		if reply.shortened {
 			notices = append(notices,

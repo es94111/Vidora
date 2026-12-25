@@ -495,11 +495,11 @@
     "target": "貓"
    }
   ],
-  "clean_many": 200,
+  "clean_many": 2000,
   "constants": {
    "max_field_length": 120,
    "max_note_length": 160,
-   "max_rules": 200
+   "max_rules": 2000
   },
   "field_lengths": [
    {

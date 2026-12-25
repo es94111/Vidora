@@ -33,6 +33,8 @@ const status = ref("");
 const busy = ref(false);
 const name = ref("");
 const adminScope = ref(false);
+const writeScope = ref(false);
+const aiScope = ref(false);
 const days = ref(90);
 const revealed = ref<string | null>(null);
 const copied = ref(false);
@@ -53,6 +55,8 @@ const atLimit = computed(() => (state.value ? state.value.tokens.length >= state
 function describeScopes(scopes: string[]): string {
   const labels: string[] = [];
   if (scopes.includes("vidora.read")) labels.push("讀取自己的影片庫");
+  if (scopes.includes("vidora.write")) labels.push("修改、分享與刪除");
+  if (scopes.includes("vidora.ai")) labels.push("呼叫 AI（可能產生費用）");
   if (scopes.includes("vidora.admin")) labels.push("管理員權限");
   return labels.join("、") || "無";
 }
@@ -90,10 +94,19 @@ async function create(): Promise<void> {
     return;
   }
   const lifetime = requested;
-  const scopes: ApiScope[] = adminScope.value ? ["vidora.read", "vidora.admin"] : ["vidora.read"];
+  const scopes: ApiScope[] = ["vidora.read"];
+  if (writeScope.value) scopes.push("vidora.write");
+  if (aiScope.value) scopes.push("vidora.ai");
+  if (adminScope.value) scopes.push("vidora.admin");
   if (adminScope.value) {
     const accepted = await confirmAction("這把金鑰擁有和你的管理員帳號一樣的權限，請只交給你信任的工具。", {
       title: "建立管理員金鑰？", label: "建立金鑰", destructive: true,
+    });
+    if (!accepted) return;
+  }
+  if (aiScope.value) {
+    const accepted = await confirmAction("此金鑰可啟動 STT、AI 校正、Ask AI、翻譯、摘要等可能產生費用的功能。每次實際執行仍須由工具先向你說明數量與原因，取得你同意。勾選此項本身不代表同意任何一次執行。", {
+      title: "授予付費 AI 功能權限？", label: "建立金鑰", destructive: true,
     });
     if (!accepted) return;
   }
@@ -104,6 +117,8 @@ async function create(): Promise<void> {
     copied.value = false;
     name.value = "";
     adminScope.value = false;
+    writeScope.value = false;
+    aiScope.value = false;
     await load();
   } catch (cause) {
     status.value = errorPresentation(cause).message;
@@ -172,7 +187,7 @@ onBeforeUnmount(() => {
       <div>
         <h3>API 金鑰（給 AI 工具使用）</h3>
         <p>
-          金鑰可以讓 AI 工具透過 /api/v1 或 /mcp 讀取你的影片庫。每把金鑰每分鐘最多
+          金鑰可以讓 AI 工具透過 /api/v1 或 /mcp 讀取你的影片庫，包含原始檔案、AI 對話與個人辭典。每把金鑰每分鐘最多
           {{ state?.rateLimitRpm ?? 60 }} 次請求，最多 {{ state?.limit ?? 10 }} 把。
         </p>
       </div>
@@ -198,6 +213,15 @@ onBeforeUnmount(() => {
         <span>有效天數（最多 {{ maxDays }} 天）</span>
         <input v-model.number="days" type="number" min="1" :max="maxDays" :disabled="busy || atLimit">
       </label>
+      <label class="api-token-admin">
+        <input v-model="writeScope" type="checkbox" :disabled="busy || atLimit">
+        <span>允許修改、移動、分享和刪除內容</span>
+      </label>
+      <label class="api-token-admin">
+        <input v-model="aiScope" type="checkbox" :disabled="busy || atLimit || !writeScope">
+        <span>允許 AI 與語音功能（可能產生費用）</span>
+      </label>
+      <p class="security-status">新金鑰預設只能讀取。啟動 AI 工作需要「修改、移動、分享和刪除內容」及「AI 與語音功能」兩項權限，請分別勾選。每次執行前仍須先說明數量與原因並取得你的同意。</p>
       <label v-if="state?.adminAllowed" class="api-token-admin">
         <input v-model="adminScope" type="checkbox" :disabled="busy || atLimit">
         <span>包含管理員權限（最多 {{ state?.maxAdminDays ?? 30 }} 天）</span>

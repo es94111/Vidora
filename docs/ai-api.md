@@ -27,10 +27,12 @@ Vidora 提供一組給 AI 工具與自動化腳本使用的對外 API，和網�
 
 ## 權限範圍（scope）
 
-- `vidora.read`：一般使用者唯讀。可讀自己的影片列表、影片、章節、閱讀版、筆記、資料夾與工作狀態。看不到別人的影片（回 404），不能寫入，也不包含 Ask AI。
+- `vidora.read` 為預設權限。可讀取自己帳號的影片、原檔下載、字幕、筆記、工作、AI 對話及個人辭典。已核發的唯讀憑證也能讀取這些新增項目。更新前請檢查仍有效的授權，撤銷不再信任的連線。
+- `vidora.write` 可修改、刪除、移動與分享內容，包含讀取私人分享設定、編輯字幕、個人辭典及語音偏好。這些操作可能改變他人的存取權或觸發通知。開放分享頁 AI 或設定非空的匿名額度還需 `vidora.ai`，關閉 AI 和清除額度只需修改權限。設定本身不會啟動 AI。只有寫入權限的憑證也能取得該次變更的結果。
+- `vidora.ai` 必須搭配 `vidora.write` 及每次的使用者同意，才能呼叫可能產生費用的服務。既有唯讀金鑰不會自動得到這兩項權限。
 - `vidora.admin`：只有後台管理員帳號（`VIDORA_ADMIN_EMAILS`、`VIDORA_OPERATOR_EMAILS`、`VIDORA_VIEWER_EMAILS`）能取得。透過 `/api/v1/admin/*` 呼叫後台 `/api/admin/*`，權限和該帳號在後台的權限完全一致（例如 viewer 仍然不能寫入）。每筆非 GET 管理請求都會寫進稽核紀錄（`api.admin_request`）。
 
-非管理員用 OAuth 要求 `vidora.admin` 時，會被自動降為 `vidora.read`。
+非管理員授權時會移除 `vidora.admin`，若只申請這一項則改為 `vidora.read`。
 
 ## 使用個人金鑰
 
@@ -40,7 +42,33 @@ curl -H "Authorization: Bearer $VIDORA_TOKEN" "$BASE/api/v1/videos?limit=20"
 curl -H "Authorization: Bearer $VIDORA_TOKEN" "$BASE/api/v1/videos/$VIDEO_ID/reading"
 ```
 
-列表的 `limit` 為 1 到 200（預設 50），`offset` 最多 100000。
+影片及工作列表的 `limit` 為 1 到 200（預設 50），`offset` 最多 100000。
+
+## 個人辭典的讀寫
+
+下列範例只使用個人辭典，不會執行 AI。請先讀取自己的版本號。範例的 `0` 只適用於尚未編輯過的帳號。
+
+```bash
+curl -H "Authorization: Bearer $VIDORA_TOKEN" "$BASE/api/v1/dictionaries/transcription"
+curl -X POST -H "Authorization: Bearer $VIDORA_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"revision":0,"add":"A,B,C > A1"}' "$BASE/api/v1/dictionaries/transcription"
+```
+
+路徑最後一段可用 `transcription`（直接替換）或 `proofreading`（依語境建議）。GET 可帶 `q` 搜尋。POST 可同時指定 `remove` 和 `add`，先刪再加，整批成功才會儲存。移除時只填正確詞會移除該組所有錯誤寫法。PUT 用 `text` 和必要的 `revision` 覆寫整本，空字串會清空。請勿用搜尋結果覆寫整本。兩本共用版本號，遇到 409 應保留草稿並重新核對。手動把同一來源詞加入另一本會移動該詞。
+
+## 每次付費操作的確認
+
+先向使用者說明數量、單位與原因，得到當次明確同意才送出。伺服器會核對權限與以下三個欄位，無法獨立確認使用者和用戶端之間的對話。請只授權可信任的用戶端。
+
+| REST 標頭 | MCP 工具參數 | 內容 |
+|---|---|---|
+| `X-Vidora-AI-Confirmed` | `ai_confirmed` | REST 用字串 `true`，MCP 用布林值 true |
+| `X-Vidora-AI-Quantity` | `ai_quantity` | 1 到 10000 的整數，播放清單確認須與 `selected_ids` 的項目數一致 |
+| `X-Vidora-AI-Reason` | `ai_reason` | 1 到 300 字的原因，REST 用 URL 查詢字串編碼，MCP 用原文 |
+
+僅帶權限而缺少確認欄位時 REST 回 428，權限不足回 403。MCP 請查工具結果的 `isError`。把標頭加在外層 `/mcp` 請求不能代替工具參數。管理端服務測試、提示詞生成與驗證、工作重試也受此限制。
+
+轉錄、校正、提問、翻譯、章節、閱讀版、語音生成、可能自動處理的網址匯入和通用工作建立都採此規則。上傳媒體與完成續傳只有啟用 `auto_process=1` 或 `true` 時才要求確認。取消工作只需要修改權限，重試須重新取得同意。單項工作可能切片、分輪、分階段或重試，項目數無法限制供應商請求次數或帳單金額。逾時後先查進度，避免重送造成重複費用。這項檢查適用於 Bearer API 和 MCP，網頁本身與分享頁仍沿用各自流程。
 
 ## MCP（Streamable HTTP）
 
@@ -61,7 +89,13 @@ curl -H "Authorization: Bearer $VIDORA_TOKEN" "$BASE/api/v1/videos/$VIDEO_ID/rea
 
 支援 MCP 授權的用戶端可以不填 `headers`：未帶憑證時伺服器回 401，`WWW-Authenticate` 指向 `/.well-known/oauth-protected-resource/mcp`，用戶端再依 RFC 9728 → RFC 8414 → 動態註冊（RFC 7591）→ 授權碼＋PKCE 完成登入。
 
-工具：`whoami`、`list_videos`、`get_video`、`get_chapters`、`get_reading`、`get_notes`、`list_folders`、`list_jobs`、`get_job`；管理員金鑰另有 `admin_api_request`（標記為具破壞性，用戶端應在執行前向使用者確認）。
+### 查找及呼叫
+
+- 常用查詢有 `whoami`、`list_videos`、`get_video`、`get_chapters`、`get_reading`、`get_notes`、`list_folders`、`list_jobs`、`get_job`。
+- 用 `find_api` 搜尋用途、方法或路徑，例如 `{"query":"筆記","method":"POST"}`。回傳工具名稱、路徑範本、權限、請求及回應格式。每次最多 10 筆、64 KiB。再用 `api_request` 帶入實際 ID，`query` 是字串值物件，`body` 是 JSON。管理員使用 `admin_api_request`，工具路徑為 `/api/admin/...`，REST 路徑為 `/api/v1/admin/...`。
+- 辭典可直接使用 `get_dictionary` 和 `change_dictionary`。兩者都需指定 `kind`，後者另傳 `add` 或 `remove`，建議附上剛讀取的 `revision`。
+- [一般操作清單](../internal/web/library_routes.txt)每行是一種方法與路徑。路徑的 `/api/` 替換為 `/api/v1/` 即可供 Bearer 使用。`json` 表示同時支援 MCP，`rest` 表示檔案或影音傳輸僅走 HTTP。管理端 CSV 匯出也要用 REST。大型 JSON 超過 MCP 回應上限時請改用 REST，寫入可能已完成。
+- 完整欄位請讀取 `/openapi.yaml` 的 `x-vidora-scope`、`x-vidora-mcp`、`x-vidora-paid` 與 `x-vidora-paid-when`。登入、裝置、金鑰、OAuth 授權管理、分享觀看者與瀏覽器本機操作有自己的驗證流程，未開放一般工具代操作。
 
 ## OAuth 2.1 細節
 

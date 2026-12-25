@@ -147,9 +147,16 @@ func (s *Server) proofreadTranscript(ctx context.Context, job *jobs.Context, pro
 	if err != nil {
 		return err
 	}
+	advice, err := s.store.ResolveAdvice(ctx, textOf(job.Job["owner"]), job.Params["corrections"])
+	if err != nil {
+		return err
+	}
 	options := proofread.Options{
 		Rounds: rounds, Language: correctionLanguage(job.Language), Theme: correctionTheme(job, video),
 		Dictionary: correctionTerms(rules), Terms: ai.GlossaryTerms(job.Glossary),
+	}
+	for _, rule := range advice {
+		options.Advice = append(options.Advice, proofread.Pair{From: rule.Source, To: rule.Target})
 	}
 	// What a person settled after the last run stays settled.
 	previous := &proofread.Report{}

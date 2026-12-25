@@ -69,6 +69,17 @@ struct ServerAddressTests {
         #expect(throws: ServerAddressError.invalid) { try ServerAddress.normalize("ftp://t.shao.one") }
     }
 
+    @Test func permitsSameServerRedirectsAndMediaPaths() throws {
+        let server = try ServerAddress.normalize("https://vidora.example")
+        let policy = ServerRedirectPolicy(server: server)
+        let target = try #require(URL(string: "https://VIDORA.example:443/api/videos"))
+        #expect(policy.allows(target))
+        let client = APIClient(baseURL: server, sessionToken: nil)
+        #expect(client.resolve("/media/v?v=1")?.absoluteString == "https://vidora.example/media/v?v=1")
+        let local = try ServerAddress.normalize("http://localhost:8000")
+        #expect(ServerRedirectPolicy(server: local).allows(local.appending(path: "api/videos")))
+    }
+
     @Test func requiresTheMobileServerRelease() {
         #expect(SemanticVersion.serverSupported("1.87.0"))
         #expect(SemanticVersion.serverSupported("v1.90.2"))

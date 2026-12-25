@@ -322,6 +322,9 @@ func TestOpenAPICaptionTimeline(t *testing.T) {
 		for _, key := range strings.Fields(path) {
 			m, _ := node.(map[string]any)
 			node = m[key]
+			if key == "schema" {
+				node = resolveRefs(shared, node)
+			}
 			if node == nil {
 				t.Fatalf("missing %q in video response", key)
 			}

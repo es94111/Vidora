@@ -105,7 +105,7 @@ export interface ProofreadingDecisionInput {
   text?: string;
   /** 同樣的寫法全片一起改。 */
   everywhere?: boolean;
-  /** 記進校正詞庫，之後的影片也用這個寫法。 */
+  /** 加入 AI 校正辭典，供日後校正參考。 */
   remember?: boolean;
   baseRevision?: number;
 }

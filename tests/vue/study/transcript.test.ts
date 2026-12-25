@@ -132,7 +132,7 @@ describe("proofreading wording", () => {
       { round: 2, from: "b", to: "c", reason: "同音字", heard: true },
     ];
     expect(changeNote(item({ kind: "change", edits }))).toBe("第 2 輪，重聽錄音後確認：同音字");
-    expect(decisionNotice("edit", { changed: 3, remembered: 1 })).toBe("已改寫，共改了 3 句，之後的影片也會用這個寫法");
+    expect(decisionNotice("edit", { changed: 3, remembered: 1 })).toBe("已改寫，共改了 3 句，已加入 AI 校正辭典");
     expect(decisionNotice("keep", { changed: 0, remembered: 0 })).toBe("已確認，維持原文");
   });
 });

@@ -609,7 +609,9 @@ func formActionSource(redirectURI string) string {
 }
 
 var scopeDescriptions = map[string]string{
-	apitoken.ScopeRead:  "讀取你的影片清單、逐字稿、章節、閱讀模式內容、筆記、資料夾與處理工作狀態。不能修改、刪除或分享任何內容，也不能使用 Ask AI。",
+	apitoken.ScopeRead:  "讀取你的影片清單、原始檔案、逐字稿、AI 對話、個人辭典、章節、閱讀模式內容、筆記、資料夾與處理工作狀態。",
+	apitoken.ScopeWrite: "修改、移動、分享或刪除你的影片與資料夾，以及編輯字幕和筆記。這些操作不會呼叫 AI。",
+	apitoken.ScopeAI:    "執行語音辨識、AI 校正、Ask AI、翻譯、章節、摘要等會產生費用的操作。這項 OAuth 授權不代表同意任何單次執行；應用程式每次執行前都必須先向你說明數量與原因，取得你的同意。",
 	apitoken.ScopeAdmin: "以你的管理員身分使用管理主控台的所有功能，權限與你在 Vidora 管理頁面上相同，包括修改設定、管理帳號與刪除資料。",
 }
 

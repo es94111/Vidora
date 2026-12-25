@@ -52,7 +52,16 @@ export function inlineLiteralEnd(text: string, start: number): number {
 /** app.ts:3941-3946 — only absolute http(s) becomes a link. */
 export function safeLinkTarget(value: string | null | undefined): string | null {
   const text = String(value ?? "").trim();
-  return /^https?:\/\/[^\s]+$/i.test(text) ? text : null;
+  // Require an explicit authority before URL parsing can repair missing slashes
+  // or discard control characters. Preserve the original spelling for exports.
+  if (!/^https?:\/\/[^/?#]/i.test(text) || /[\s\\\p{Cc}]/u.test(text)) return null;
+  try {
+    const url = new URL(text);
+    if (!url.hostname || url.username || url.password) return null;
+    return text;
+  } catch {
+    return null;
+  }
 }
 
 /** app.ts:4038-4079 `appendInlineMarkdown` as a pure parser. */

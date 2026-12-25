@@ -9,6 +9,7 @@ import (
 	"slices"
 
 	"github.com/es94111/vidora/internal/captions"
+	"github.com/es94111/vidora/internal/corrections"
 	"github.com/es94111/vidora/internal/proofread"
 	"github.com/es94111/vidora/internal/store"
 	"github.com/es94111/vidora/internal/subtitles"
@@ -301,34 +302,23 @@ func (s *Server) rewriteCues(ctx context.Context, videoID, owner string, operati
 	return 0, nil
 }
 
-// rememberCorrections adds word corrections to the owner's dictionary, which
-// every later transcription applies. A full dictionary stays as it is.
+// rememberCorrections keeps the owner's answers for his later videos. They go to the
+// dictionary for the proofreading: the same words may be right in another sentence, and only
+// the AI looks at those. A full dictionary stays as it is.
 func (s *Server) rememberCorrections(ctx context.Context, owner string, pairs []proofread.Pair) (int, error) {
 	if len(pairs) == 0 {
 		return 0, nil
 	}
-	lexicon, err := s.store.GetCorrectionLexicon(ctx, owner)
-	if err != nil {
-		return 0, err
+	rules := make([]corrections.Rule, len(pairs))
+	for i, pair := range pairs {
+		rules[i] = corrections.Rule{Source: corrections.Trim(pair.From), Target: corrections.Trim(pair.To)}
 	}
-	entries, _ := lexicon["entries"].([]any)
-	added := 0
-	for _, pair := range pairs {
-		entry := map[string]any{"source": pair.From, "target": pair.To, "note": ""}
-		at := slices.IndexFunc(entries, func(raw any) bool { return textOf(raw.(map[string]any)["source"]) == pair.From })
-		switch {
-		case at >= 0:
-			entries[at] = entry
-		case int64(len(entries)) < numberOf(lexicon["limit"]):
-			entries = append(entries, entry)
-		default:
-			continue
-		}
-		added++
+	change, err := s.store.RememberAdvice(ctx, owner, rules)
+	var full *store.DictionaryFullError
+	if errors.As(err, &full) {
+		return 0, nil
 	}
-	revision := numberOf(lexicon["revision"])
-	_, err = s.store.SaveCorrectionLexicon(ctx, owner, entries, &revision)
-	return added, err
+	return change.Added + change.Moved + change.Unchanged, err
 }
 
 // recountProofreading keeps the number of open places right after the subtitles

@@ -545,6 +545,10 @@ func deriveRoutes(t *testing.T) []derivedRoute {
 			}
 		}
 	}
+	// Library operations use an explicit, method-specific registry.
+	for _, route := range v1Routes {
+		add([]string{route.method}, "/api/v1/"+strings.TrimPrefix(route.path, "/api/"))
+	}
 	// /api/v1/admin/* forwards to /api/admin/* (apiV1Admin): every admin
 	// shape is also served under the v1 mount, so mirror it.
 	if seenAdd["GET /api/v1/admin/{mount}"] {

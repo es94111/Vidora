@@ -1,6 +1,7 @@
 package store
 
 import (
+	"encoding/json"
 	"math"
 	"regexp"
 	"strconv"
@@ -148,6 +149,9 @@ func boundedInt(value any, fallback, low, high int) int {
 // toFloat converts the JSON-ish values a settings blob can hold.
 func toFloat(value any) (float64, bool) {
 	switch typed := value.(type) {
+	case json.Number:
+		parsed, err := typed.Float64()
+		return parsed, err == nil
 	case float64:
 		return typed, true
 	case float32:

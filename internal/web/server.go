@@ -382,21 +382,11 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/videos/{videoId}/reading/speech/generations/{generationId}/parts/{part}", s.apiSavedReadingSpeech)
 	s.mux.HandleFunc("HEAD /api/videos/{videoId}/reading/speech/generations/{generationId}/parts/{part}", s.apiSavedReadingSpeech)
 	s.mux.HandleFunc("POST /api/videos/{videoId}/reading/speech/generations/{generationId}/retry", s.apiSavedReadingSpeech)
-	// /api/v1: bearer-only surface for AI tools (api_v1.go). Literal patterns
-	// keep the OpenAPI linkage test able to derive every route.
+	s.mux.HandleFunc("GET /api/dictionaries/{kind}", s.apiDictionaries)
+	s.mux.HandleFunc("POST /api/dictionaries/{kind}", s.apiDictionaries)
+	s.mux.HandleFunc("PUT /api/dictionaries/{kind}", s.apiDictionaries)
+	// Only explicitly listed library operations can reach the cookie handlers.
 	s.get("/api/v1/me", s.apiV1Me)
-	s.get("/api/v1/videos", s.apiV1Read)
-	s.get("/api/v1/videos/{videoId}", s.apiV1Read)
-	s.get("/api/v1/videos/{videoId}/chapters", s.apiV1Read)
-	s.get("/api/v1/videos/{videoId}/reading", s.apiV1Read)
-	s.get("/api/v1/videos/{videoId}/notes", s.apiV1Read)
-	s.get("/api/v1/videos/{videoId}/subtitle-revisions", s.apiV1Read)
-	s.get("/api/v1/videos/{videoId}/job", s.apiV1Read)
-	s.get("/api/v1/folders", s.apiV1Read)
-	s.get("/api/v1/jobs", s.apiV1Read)
-	s.get("/api/v1/jobs/{jobId}", s.apiV1Read)
-	s.get("/api/v1/jobs/{jobId}/logs", s.apiV1Read)
-	s.get("/api/v1/languages", s.apiV1Read)
 	s.mux.HandleFunc("/api/v1/admin/", s.apiV1Admin)
 	s.get("/.well-known/oauth-authorization-server", s.oauthServerMetadata)
 	s.get("/.well-known/oauth-protected-resource", s.oauthResourceMetadata)
@@ -415,7 +405,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/user/activity", s.apiUserActivity)
 	s.mux.HandleFunc("GET /api/user/oauth-grants", s.oauthGrantsList)
 	s.mux.HandleFunc("DELETE /api/user/oauth-grants/{clientId}", s.oauthGrantsRevoke)
-	s.mux.HandleFunc("/api/v1/", s.apiV1Fallback)
+	s.mux.HandleFunc("/api/v1/", s.apiV1Library)
 	// The application surface. More specific patterns (the admin console and
 	// /api/app-version) win the mux precedence rules, so these catch the rest.
 	s.mux.HandleFunc("/api/", s.api)

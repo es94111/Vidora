@@ -53,3 +53,14 @@ registerWorkspacePanel(defineWorkspacePanel({
   order: 50,
   source: { load: "lazy", component: () => import("./GlossaryPanel.vue").then((module) => module.default) },
 }));
+
+registerWorkspacePanel(defineWorkspacePanel({
+  id: "personal-dictionaries",
+  label: "個人辭典",
+  title: "個人 STT 與 AI 校正辭典",
+  icon: "i-languages",
+  placement: "tool",
+  order: 55,
+  wide: true,
+  source: { load: "lazy", component: () => import("./PersonalDictionariesPanel.vue").then((module) => module.default) },
+}));

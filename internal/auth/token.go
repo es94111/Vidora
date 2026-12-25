@@ -256,8 +256,9 @@ func (m *Manager) ReadSession(ctx context.Context, token string) (*Session, erro
 	}
 	config := m.config()
 	expected := sign(config.SessionSecret, encoded)
-	actual, err := decodeSegment(supplied)
-	if err != nil || len(expected) == 0 || !hmac.Equal(expected, actual) {
+	// Revocation fingerprints the exact cookie text. Compare the signature
+	// in the same canonical encoding used when issuing the cookie.
+	if len(expected) == 0 || !hmac.Equal([]byte(encodeSegment(expected)), []byte(supplied)) {
 		return nil, nil
 	}
 	payload, err := decodePayload(encoded)

@@ -588,7 +588,6 @@ func (r *run) suspect() {
 			pairs = append(pairs, c)
 		}
 	}
-	const enough = 12
 	taken, letters := r.proposed(), make([]string, len(r.cues))
 	for i, cue := range r.cues {
 		if !r.options.Decided[cue.ID] {
@@ -610,12 +609,15 @@ func (r *run) suspect() {
 		if overview || tells {
 			source = fromEcho // the reader found nothing odd, so it takes a clear answer
 		}
-		found := []idea{}
+		found, enough, why := []idea{}, 12, "這兩個詞常常聽錯"
+		if pair.own { // it may be right in one sentence and wrong in the next, so each is looked at
+			enough, why = 100, "你的 AI 校正辭典"
+		}
 		for i, line := range letters {
 			if cue := r.cues[i].ID; !taken[cue] && strings.Contains(line, pair.key) {
 				next, words := swap(r.text(i), pair)
 				if len(words) > 0 && !slices.ContainsFunc(r.words(r.text(i), next).hunks, func(h hunk) bool { return overview && r.refused(cue, h) }) {
-					found = append(found, idea{Cue: cue, Source: source, Before: r.text(i), After: next, Why: "這兩個詞常常聽錯"})
+					found = append(found, idea{Cue: cue, Source: source, Before: r.text(i), After: next, Why: why})
 				}
 			}
 		}
@@ -910,14 +912,53 @@ func (r *run) background(guesses bool) []string {
 	if len(names) > 0 {
 		lines = append(lines, "可能出現的詞（僅供參考）："+strings.Join(names, "、"))
 	}
-	rules, terms := ai.CorrectionDictionary(r.options.Dictionary, r.options.Terms)
-	if len(r.options.Dictionary) > 0 {
-		lines = append(lines, "專屬校正詞庫（錯字 → 正確寫法，一律照改）：\n"+rules)
+	return append(lines, r.personal...)
+}
+
+// ownWords says what the owner's dictionaries know about this recording. They grow over the
+// years, and a request that carried all of them would cost more than it helps. Words he calls
+// right are worth knowing even where they do not stand yet: they may have been misheard.
+func (r *run) ownWords() []string {
+	const most = 200
+	letters := make([]string, len(r.cues))
+	for i := range r.cues {
+		letters[i] = squash(r.original(i))
+	}
+	all := strings.Join(letters, "\n")
+	here := func(words string) bool { key := squash(words); return key != "" && strings.Contains(all, key) }
+	rules := slices.DeleteFunc(slices.Clone(r.options.Dictionary), func(t ai.GlossaryTerm) bool { return !here(t.Source) && !here(t.Target) })
+	advice, right := []string{}, []string{}
+	for _, pair := range r.options.Advice {
+		switch {
+		case squash(pair.From) == squash(pair.To):
+			right = append(right, pair.To)
+		case here(pair.From) || here(pair.To):
+			advice = append(advice, "- "+pair.From+" → "+pair.To)
+		}
+	}
+	slices.SortStableFunc(right, func(a, b string) int { return cmp.Compare(rank(here(b)), rank(here(a))) })
+	lines := []string{}
+	ruled, terms := ai.CorrectionDictionary(rules[:min(len(rules), most)], r.options.Terms)
+	if len(rules) > 0 {
+		lines = append(lines, "專屬校正詞庫（錯字 → 正確寫法，一律照改）：\n"+ruled)
+	}
+	if len(advice) > 0 {
+		lines = append(lines, "使用者的 AI 校正辭典（左邊通常是右邊寫錯了，除非這句話明顯在講左邊的意思）：\n"+strings.Join(advice[:min(len(advice), most)], "\n"))
+	}
+	if len(right) > 0 {
+		lines = append(lines, "使用者確認過的寫法（不要改成別的字，聽起來像它的字可能是它）："+strings.Join(right[:min(len(right), most)], "、"))
 	}
 	if terms != "" {
 		lines = append(lines, "專有名詞參考（校正時採用這些拼寫）：\n"+terms)
 	}
 	return lines
+}
+
+func rank(yes bool) int {
+	if yes {
+		return 1
+	}
+	return 0
 }
 
 // lines renders a window with the cues around it. Context has no id, so a model

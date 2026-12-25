@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const AudioPlaybackMimeType = "audio/mp4"
@@ -76,6 +77,9 @@ func ValidateAudio(ctx context.Context, path, filename string) (AudioInfo, error
 		return AudioInfo{}, errors.New("audio container does not match extension")
 	}
 
+	// Bound wall time for the full decode, independently of the recording length.
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
+	defer cancel()
 	command := exec.CommandContext(ctx, "ffmpeg", "-v", "error", "-xerror", "-nostdin",
 		"-protocol_whitelist", "file,pipe", "-i", path, "-map", "0:a:0", "-abort_on", "empty_output",
 		"-f", "null", "-")

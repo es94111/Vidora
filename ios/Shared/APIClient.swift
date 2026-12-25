@@ -61,12 +61,37 @@ struct ErrorEnvelope: Decodable, Sendable {
 /// Decodes and ignores any successful body.
 struct EmptyResponse: Decodable, Sendable {}
 
+/// API calls and original downloads belong to the configured server.
+/// Presigned playback redirects are handled separately by the player.
+final class ServerRedirectPolicy: NSObject, URLSessionTaskDelegate {
+    private let server: URL
+
+    init(server: URL) {
+        self.server = server
+    }
+
+    func allows(_ target: URL) -> Bool {
+        guard let scheme = server.scheme?.lowercased(), let host = server.host(),
+              target.scheme?.lowercased() == scheme, target.host()?.lowercased() == host.lowercased(),
+              target.user() == nil, target.password() == nil else { return false }
+        let defaultPort = scheme == "https" ? 443 : 80
+        return (target.port ?? defaultPort) == (server.port ?? defaultPort)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                    completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        completionHandler(request.url.map(allows) == true ? request : nil)
+    }
+}
+
 /// Talks to one Vidora server as one signed-in account. The session token is
 /// sent as the vidora_session cookie, exactly like the web workspace.
 final class APIClient: Sendable {
     let baseURL: URL
     let sessionToken: String?
     private let session: URLSession
+    private let redirects: ServerRedirectPolicy
 
     static let decoder: JSONDecoder = {
         let decoder = JSONDecoder()
@@ -82,12 +107,14 @@ final class APIClient: Sendable {
 
     init(baseURL: URL, sessionToken: String?, configuration: URLSessionConfiguration = .ephemeral) {
         self.baseURL = baseURL
+        self.redirects = ServerRedirectPolicy(server: baseURL)
         self.sessionToken = sessionToken
         // The session cookie is set by hand on every request; nothing the
         // server sends back should be stored or replayed by URLSession.
         configuration.httpShouldSetCookies = false
         configuration.httpCookieAcceptPolicy = .never
         configuration.httpCookieStorage = nil
+        configuration.urlCredentialStorage = nil
         configuration.timeoutIntervalForRequest = 30
         configuration.timeoutIntervalForResource = 330
         configuration.waitsForConnectivity = false
@@ -103,7 +130,9 @@ final class APIClient: Sendable {
 
     /// Resolves a server-relative path such as "/media/x?v=y".
     func resolve(_ relative: String) -> URL? {
-        URL(string: relative, relativeTo: baseURL)?.absoluteURL
+        guard let target = URL(string: relative, relativeTo: baseURL)?.absoluteURL,
+              redirects.allows(target) else { return nil }
+        return target
     }
 
     func get<T: Decodable & Sendable>(_ path: String, query: [URLQueryItem] = [], timeout: TimeInterval = 30) async throws -> T {
@@ -166,8 +195,7 @@ final class APIClient: Sendable {
 
     func backgroundImage(_ relative: String) async throws -> Data {
         guard relative.hasPrefix("/"), !relative.hasPrefix("//"),
-              let target = resolve(relative), target.host() == baseURL.host(),
-              target.port == baseURL.port, target.scheme == baseURL.scheme else { throw APIError.decoding }
+              let target = resolve(relative) else { throw APIError.decoding }
         var request = URLRequest(url: target, timeoutInterval: 30)
         request.setValue("image/*", forHTTPHeaderField: "Accept")
         setSession(on: &request)
@@ -182,7 +210,7 @@ final class APIClient: Sendable {
         let temporary: URL
         let response: URLResponse
         do {
-            (temporary, response) = try await session.download(for: request)
+            (temporary, response) = try await session.download(for: request, delegate: redirects)
         } catch is CancellationError {
             throw CancellationError()
         } catch let error as URLError where error.code == .cancelled {
@@ -224,7 +252,7 @@ final class APIClient: Sendable {
         let data: Data
         let response: URLResponse
         do {
-            (data, response) = try await session.data(for: request)
+            (data, response) = try await session.data(for: request, delegate: redirects)
         } catch is CancellationError {
             throw CancellationError()
         } catch let error as URLError where error.code == .cancelled {

@@ -83,9 +83,20 @@ func validateInstance(t *testing.T, sch *jsonschema.Schema, instance any) error 
 func resolveRefs(components map[string]any, value any) any {
 	switch v := value.(type) {
 	case map[string]any:
-		if ref, ok := v["$ref"].(string); ok && len(v) == 1 {
+		if ref, ok := v["$ref"].(string); ok {
 			if name, found := strings.CutPrefix(ref, "#/components/schemas/"); found {
-				return resolveRefs(components, components[name])
+				resolved := resolveRefs(components, components[name])
+				if len(v) == 1 {
+					return resolved
+				}
+				// OAS 3.2 allows siblings of $ref. Retain both constraints.
+				siblings := map[string]any{}
+				for key, item := range v {
+					if key != "$ref" {
+						siblings[key] = resolveRefs(components, item)
+					}
+				}
+				return map[string]any{"allOf": []any{resolved, siblings}}
 			}
 		}
 		out := map[string]any{}
@@ -154,9 +165,18 @@ func sampleValue(schema map[string]any) any {
 	if choices, ok := schema["enum"].([]any); ok && len(choices) > 0 {
 		return choices[0]
 	}
+	for _, keyword := range []string{"allOf", "oneOf", "anyOf"} {
+		if options, ok := schema[keyword].([]any); ok && len(options) > 0 && schema["type"] == nil {
+			first, _ := options[0].(map[string]any)
+			return sampleValue(first)
+		}
+	}
 	kind, _ := schema["type"].(string)
 	switch kind {
 	case "string":
+		if schema["format"] == "uuid" || schema["pattern"] == "^[0-9a-fA-F-]{36}$" {
+			return "00000000-0000-4000-8000-000000000001"
+		}
 		return "範例"
 	case "integer", "number":
 		return 1
@@ -172,6 +192,24 @@ func sampleValue(schema map[string]any) any {
 			name := key.(string)
 			property, _ := properties[name].(map[string]any)
 			instance[name] = sampleValue(property)
+		}
+		// An object can require additional fields or override a property in
+		// a variant (e.g. an empty answer when an Ask turn was cancelled).
+		if options, ok := schema["oneOf"].([]any); ok && len(options) > 0 {
+			first, _ := options[0].(map[string]any)
+			extra, _ := first["required"].([]any)
+			for _, key := range extra {
+				name := key.(string)
+				property, _ := properties[name].(map[string]any)
+				instance[name] = sampleValue(property)
+			}
+			overrides, _ := first["properties"].(map[string]any)
+			for name, value := range overrides {
+				property, _ := value.(map[string]any)
+				if _, present := instance[name]; present && (property["const"] != nil || property["type"] != nil) {
+					instance[name] = sampleValue(property)
+				}
+			}
 		}
 		return instance
 	}

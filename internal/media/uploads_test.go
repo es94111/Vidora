@@ -57,6 +57,15 @@ func requireUploadError(t *testing.T, err error, status int, message string) *Up
 	return upload
 }
 
+func TestUploadSpaceAtReserve(t *testing.T) {
+	original := diskFreeFn
+	t.Cleanup(func() { diskFreeFn = original })
+	diskFreeFn = func(string) (int64, error) { return DiskReserveBytes + DefaultChunkBytes, nil }
+	if !HasUploadSpace(t.TempDir(), DefaultChunkBytes) {
+		t.Fatal("an upload leaving the full reserve should fit")
+	}
+}
+
 func TestUploadRegistryDefaultsAreClamped(t *testing.T) {
 	if got := NewUploadRegistry(nil, 1, 1); got.ChunkSize != MinChunkBytes || got.TTL != 60*time.Second {
 		t.Fatalf("low clamp = %d/%s", got.ChunkSize, got.TTL)

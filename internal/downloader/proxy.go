@@ -122,7 +122,7 @@ func (proxy *Proxy) forward(writer http.ResponseWriter, request *http.Request) {
 
 	response, err := proxy.client.Do(outbound)
 	if err != nil {
-		http.Error(writer, err.Error(), statusFor(err))
+		http.Error(writer, transportMessage(err), statusFor(err))
 		return
 	}
 	defer response.Body.Close()
@@ -150,10 +150,9 @@ func (proxy *Proxy) tunnel(writer http.ResponseWriter, request *http.Request) {
 		http.Error(writer, err.Error(), statusFor(err))
 		return
 	}
-	dialer := &net.Dialer{Timeout: requestTimeout}
-	upstream, err := guardedDial(dialer, proxy.guard.public)(request.Context(), "tcp", request.Host)
+	upstream, err := proxy.guard.guardedDial(request.Context(), "tcp", request.Host)
 	if err != nil {
-		http.Error(writer, err.Error(), statusFor(err))
+		http.Error(writer, transportMessage(err), statusFor(err))
 		return
 	}
 	hijacker, ok := writer.(http.Hijacker)

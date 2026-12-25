@@ -138,8 +138,8 @@ const askPanelComponent = computed(() =>
 const toolPanels = computed(() => panels.value.filter(
   (panel) => panel.placement === "tool" && !["ask", "caption-settings", "reading"].includes(panel.id),
 ));
-const captionTools = new Set(["subtitles", "subtitle-layout", "glossary"]);
-const videoTools = new Set([...captionTools, "chapters"]);
+const videoTools = new Set(["subtitles", "subtitle-layout", "glossary", "chapters"]);
+const captionTools = new Set(["subtitles", "subtitle-layout", "glossary", "personal-dictionaries"]);
 const emptyToolPanels = computed(() => toolPanels.value.filter((panel) => !videoTools.has(panel.id)));
 const moreToolGroups = computed(() => [
   { label: "字幕工具", panels: toolPanels.value.filter((panel) => captionTools.has(panel.id)) },

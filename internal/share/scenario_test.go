@@ -771,6 +771,37 @@ func TestAnonymousAIPolicy(t *testing.T) {
 	expectStatus(t, err, StatusForbidden, "分享者未開放這個連結使用 AI。")
 }
 
+func TestSearchAllowancePreservesQuestionQuota(t *testing.T) {
+	h := newHarness(t)
+	video := h.seedVideo(testOwner, "Shared lesson")
+	created, _ := h.create(VideoScope(video), map[string]any{
+		"allow_ai": true, "ai_anonymous_limit": 1,
+	})
+	id := textOf(created["id"])
+	if _, err := h.store.DB().ExecContext(h.ctx,
+		"INSERT INTO admin_users(email, enabled, monthly_limit, created_at, updated_at) VALUES (?, 1, 2, ?, ?)",
+		testOther, store.Now(), store.Now()); err != nil {
+		t.Fatal(err)
+	}
+	month := UTCMonth(h.now())
+	if _, err := h.store.DB().ExecContext(h.ctx,
+		"INSERT INTO ai_monthly_usage(owner, month, requests) VALUES (?, ?, 1)", testOther, month); err != nil {
+		t.Fatal(err)
+	}
+	for _, viewer := range []string{"", testOther} {
+		if err := h.share.CheckSearchAllowance(h.ctx, id, viewer); err != nil {
+			t.Fatalf("search allowance: %v", err)
+		}
+	}
+	policy, err := h.share.PolicyFor(h.ctx, id)
+	if err != nil || policy.AnonymousUsed != 0 {
+		t.Fatalf("anonymous usage = %d, err = %v", policy.AnonymousUsed, err)
+	}
+	if h.rowCount("SELECT COUNT(*) FROM ai_monthly_usage WHERE owner = ? AND month = ? AND requests = 1", testOther, month) != 1 {
+		t.Fatal("search check changed monthly usage")
+	}
+}
+
 func TestUpdateAIRequiresTheCurrentRevision(t *testing.T) {
 	h := newHarness(t)
 	video := h.seedVideo(testOwner, "Private source title")

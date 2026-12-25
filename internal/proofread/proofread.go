@@ -32,10 +32,13 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 
 	"github.com/es94111/vidora/internal/ai"
+	"github.com/es94111/vidora/internal/corrections"
 	"github.com/es94111/vidora/internal/textlayout"
 )
 
@@ -64,6 +67,9 @@ type Options struct {
 	Theme    string
 	// Dictionary holds the owner's corrections; they always apply.
 	Dictionary []ai.GlossaryTerm
+	// Advice is the owner's dictionary for the proofreading. What stands in From is usually
+	// To in his recordings, and the sentence tells. The same word twice is right as it stands.
+	Advice []Pair
 	// Terms are spellings offered as reference.
 	Terms []ai.GlossaryTerm
 	// Decided cues were settled by a person. They are read for context and
@@ -298,6 +304,8 @@ type run struct {
 	misplaced map[int64]bool
 	noting    sync.Mutex
 
+	guard      []confusion       // words the owner calls right
+	personal   []string          // what a request says of the owner's words, see background
 	confusions []confusion       // see table
 	kinds      map[string]string // see listed
 }
@@ -320,6 +328,12 @@ func Run(cues []Cue, options Options, tools Tools, saved *State) (*Result, error
 	r.index()
 	r.misplaced = Misplaced(r.cues)
 	r.chinese = r.isChinese()
+	for _, pair := range options.Advice {
+		if word := taken(pair.To, pair.To); !slices.ContainsFunc(r.guard, word.same) {
+			r.guard = append(r.guard, word)
+		}
+	}
+	r.personal = r.ownWords()
 	r.confusions, r.kinds = r.table(), map[string]string{}
 	for _, c := range r.confusions {
 		r.kinds[listKey(c.wrong, c.right)] = c.kind
@@ -403,12 +417,22 @@ func (r *run) prepare() {
 		return
 	}
 	s.Texts = map[int64]string{}
+	rules, targets := []corrections.Rule{}, map[string]string{}
+	for _, term := range r.options.Dictionary {
+		rules, targets[term.Source] = append(rules, corrections.Rule{Source: term.Source, Target: term.Target}), term.Target
+	}
+	book := corrections.Compile(rules)
 	for i, cue := range r.cues {
-		text, changed := known(r.confusions, r.original(i))
+		ruled, counts := book.Apply(r.original(i))
+		text, changed := known(r.confusions, ruled)
 		if text == cue.Text || r.options.Decided[cue.ID] {
 			continue
 		}
 		s.Texts[cue.ID] = text
+		for _, source := range slices.Sorted(maps.Keys(counts)) {
+			s.Changes = append(s.Changes, Change{Cue: cue.ID, Round: s.Round, From: source, To: targets[source], Reason: "你的轉錄錯誤辭典"})
+			s.Current.Fixed++
+		}
 		for _, pair := range changed {
 			s.Changes = append(s.Changes, Change{Cue: cue.ID, Round: s.Round, From: pair.From, To: pair.To, Reason: "辨識時常見的錯"})
 			s.Current.Fixed++

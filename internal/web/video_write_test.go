@@ -747,3 +747,34 @@ func TestSubtitleBatchSplitLongUsesCaptionBudget(t *testing.T) {
 		t.Errorf("two 30-character lines pieces = %d, want the cue kept whole", got)
 	}
 }
+
+func TestDeleteFolderAndVideoRespectActiveJobs(t *testing.T) {
+	server, manager := videoTestServer(t)
+	ctx, owner := t.Context(), adminTestStaff
+	cookie := signedIn(t, manager, owner)
+	f, err := server.store.CreateFolder(ctx, "測試", owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	folderID := textValue(f["id"])
+	v, err := server.store.CreateVideo(ctx, "匯入中", &folderID, nil, owner, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := textValue(v["id"])
+	if _, err := server.store.CreateJob(ctx, store.JobOptions{VideoID: id, Kind: "pipeline", Owner: &owner}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := server.store.UpdateFolder(ctx, folderID, map[string]any{"archived": true}, &owner); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/api/folders/" + folderID, "/api/videos/" + id} {
+		res := adminRequest(t, server, http.MethodDelete, path, cookie, "", nil)
+		if res.Code != 409 {
+			t.Errorf("%s got %d: %s", path, res.Code, res.Body)
+		}
+	}
+	if _, err := server.store.GetVideo(ctx, id, &owner); err != nil {
+		t.Fatal(err)
+	}
+}

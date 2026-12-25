@@ -40,7 +40,7 @@ const total = computed(() => decided.value + waiting.value.length);
 
 const editing = ref(false);
 const draft = ref("");
-/** 同樣的寫法全片一起改；之後的影片也用這個寫法。 */
+/** 同樣的寫法全片一起改；加入 AI 校正辭典，供日後校正參考。 */
 const everywhere = ref(true);
 const remember = ref(false);
 const error = ref("");
@@ -315,7 +315,7 @@ async function updateTranslations(): Promise<void> {
           <textarea v-else v-model="draft" data-draft rows="3" maxlength="10000" :disabled="saving"></textarea>
         </label>
         <label v-if="!isName" class="study-check"><input v-model="everywhere" type="checkbox" :disabled="saving"><span>這支影片其他同樣的寫法也一起改</span></label>
-        <label v-if="!item.guess" class="study-check"><input v-model="remember" type="checkbox" :disabled="saving"><span>之後的影片也用這個寫法</span></label>
+        <label v-if="!item.guess" class="study-check"><input v-model="remember" type="checkbox" :disabled="saving"><span>加入 AI 校正辭典，供日後校正參考</span></label>
         <div class="rv-actions">
           <button class="small-primary" type="submit" :disabled="saving">{{ item.guess ? "改成這個詞" : isName ? "全片改成這個寫法" : "儲存" }}</button>
           <button class="outline-button" type="button" :disabled="saving" @click="cancelEdit">取消</button>
@@ -327,7 +327,7 @@ async function updateTranslations(): Promise<void> {
           <button v-for="(name, at) in spellings" :key="name" class="outline-button rv-spelling" type="button" :data-spelling="name" :title="`快捷鍵 ${at + 1}`" :disabled="saving" @click="choose(name)">{{ name }}</button>
         </div>
         <div v-if="!item.guess" class="rv-options">
-          <label class="study-check"><input v-model="remember" type="checkbox" :disabled="saving"><span>之後的影片也用這個寫法</span></label>
+          <label class="study-check"><input v-model="remember" type="checkbox" :disabled="saving"><span>加入 AI 校正辭典，供日後校正參考</span></label>
         </div>
         <button class="text-button" type="button" data-testid="review-edit" title="快捷鍵 E" :disabled="saving" @click="startEdit">都不對，自己改</button>
       </template>
@@ -335,7 +335,7 @@ async function updateTranslations(): Promise<void> {
       <template v-else>
         <div v-if="item.suggestion" class="rv-options">
           <label v-if="item.elsewhere > 0" class="study-check"><input v-model="everywhere" type="checkbox" :disabled="saving"><span>這支影片另外 {{ item.elsewhere }} 處也一起改</span></label>
-          <label class="study-check"><input v-model="remember" type="checkbox" :disabled="saving"><span>之後的影片也用這個寫法</span></label>
+          <label class="study-check"><input v-model="remember" type="checkbox" :disabled="saving"><span>加入 AI 校正辭典，供日後校正參考</span></label>
         </div>
         <div class="rv-actions">
           <button class="small-primary" type="button" data-testid="review-confirm" title="快捷鍵 A" :disabled="saving" @click="confirm">{{ item.suggestion ? "採用建議" : isName ? "寫對了" : "這樣沒錯" }}</button>

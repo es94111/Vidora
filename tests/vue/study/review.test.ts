@@ -19,7 +19,7 @@ let pinia: Pinia;
 let wrapper: VueWrapper | null = null;
 let served: ProofreadingStateInfo;
 const decide = vi.fn<Decide>();
-const saveCorrectionLexicon = vi.fn();
+const saveProofreadingDictionary = vi.fn();
 const putSubtitles = vi.fn();
 let lexicon: { source: string; target: string }[] = [];
 
@@ -41,7 +41,7 @@ beforeEach(() => {
   setActivePinia(pinia);
   window.localStorage.clear();
   decide.mockReset();
-  saveCorrectionLexicon.mockReset();
+  saveProofreadingDictionary.mockReset();
   putSubtitles.mockReset();
   lexicon = [];
   served = stateOf([item(), nameItem]);
@@ -50,8 +50,8 @@ beforeEach(() => {
     getVideo: async () => lesson(),
     getProofreading: async () => served,
     decideProofreading: decide,
-    getCorrectionLexicon: async () => ({ entries: lexicon, revision: 3, limit: 200, maxFieldLength: 120 }),
-    saveCorrectionLexicon,
+    getProofreadingDictionary: async () => ({ entries: lexicon, revision: 3, limit: 200, maxFieldLength: 120 }),
+    saveProofreadingDictionary,
     putSubtitles,
   };
   useCaptionsStore().setClient(client);
@@ -118,7 +118,7 @@ describe("ReviewWizard", () => {
     await page.get("form").trigger("submit");
     await flushPromises();
     expect(decide).toHaveBeenCalledWith("video", "n1", { action: "edit", text: "李坦", everywhere: false, remember: true, baseRevision: 7 });
-    expect(page.get(".rv-notice").text()).toBe("已改寫，共改了 2 句，之後的影片也會用這個寫法");
+    expect(page.get(".rv-notice").text()).toBe("已改寫，共改了 2 句，已加入 AI 校正辭典");
     expect(page.text()).toContain("都確認完了");
   });
 
@@ -152,7 +152,7 @@ describe("ReviewWizard", () => {
     expect(page.text()).not.toContain("讀音分不出哪個才對");
     expect(page.findAll("[data-spelling]").map((button) => button.text())).toEqual(["genie", "GenAI"]);
     expect(page.findAll(".rv-places .proof-mark").map((mark) => mark.text())).toEqual(["genie", "Genie"]);
-    // 下一位講者說的可能真的是另一個詞，不提供「之後的影片也用這個寫法」。
+    // 下一位講者說的可能真的是另一個詞，不提供「加入 AI 校正辭典，供日後校正參考」。
     expect(page.find("input[type=checkbox]").exists()).toBe(false);
     await page.get("[data-testid=review-edit]").trigger("click");
     expect(page.find("input[type=checkbox]").exists()).toBe(false);
@@ -254,7 +254,7 @@ describe("proofreading store", () => {
     await store.undo();
     expect(decide.mock.calls.slice(1).map((call) => call[2].action)).toEqual(["edit", "reopen"]);
     expect(decide.mock.calls[1][2].text).toBe("李炭");
-    expect(saveCorrectionLexicon).toHaveBeenCalledWith({ revision: 3, entries: [
+    expect(saveProofreadingDictionary).toHaveBeenCalledWith({ revision: 3, entries: [
       { source: "甲", target: "乙" }, { source: "丙", target: "丁" }, { source: "李炭", target: "李歎" },
     ] });
   });
@@ -270,7 +270,7 @@ describe("proofreading store", () => {
     putSubtitles.mockResolvedValueOnce(answer([item(), nameItem], { s0: "今天談正則化" }).subtitles);
     decide.mockResolvedValueOnce(answer([item(), nameItem]));
     await store.undo();
-    expect(saveCorrectionLexicon).toHaveBeenCalledWith({ entries: [], revision: 3 });
+    expect(saveProofreadingDictionary).toHaveBeenCalledWith({ entries: [], revision: 3 });
   });
 
   it("forgets every spelling that was remembered with a name", async () => {
@@ -287,7 +287,7 @@ describe("proofreading store", () => {
     decide.mockResolvedValueOnce(answer([spelledItem]));
     await store.undo();
     expect(decide.mock.calls.map((call) => call[2].action)).toEqual(["keep", "reopen"]);
-    expect(saveCorrectionLexicon).toHaveBeenCalledWith({ entries: [{ source: "realm", target: "領域" }], revision: 3 });
+    expect(saveProofreadingDictionary).toHaveBeenCalledWith({ entries: [{ source: "realm", target: "領域" }], revision: 3 });
   });
 
   it("brings back every line when a name is undone, also those that were right before", async () => {

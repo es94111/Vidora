@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/es94111/vidora/internal/access"
 	"github.com/es94111/vidora/internal/account"
 )
 
@@ -255,6 +256,35 @@ func (s *Service) RequireOpen(ctx context.Context, tx *sql.Tx, shareID string, n
 		return newError(StatusTooMany, "這個分享連結的匿名 AI 次數已用完。")
 	}
 	return nil
+}
+
+// CheckSearchAllowance checks the optional search before keyword generation.
+// The first model call rechecks and reserves the quota. This check is read-only.
+func (s *Service) CheckSearchAllowance(ctx context.Context, shareID, viewer string) error {
+	return s.transaction(ctx, func(tx *sql.Tx) error {
+		now := s.now()
+		if err := s.RequireOpen(ctx, tx, shareID, now, viewer == "", false); err != nil {
+			return err
+		}
+		if viewer == "" {
+			return nil
+		}
+		// Match the usage ledger: an account without a row has no monthly cap.
+		entry, found, err := queryOne(ctx, tx,
+			"SELECT u.enabled, u.monthly_limit, COALESCE(m.requests, 0) AS used "+
+				"FROM admin_users u LEFT JOIN ai_monthly_usage m ON m.owner = u.email AND m.month = ? "+
+				"WHERE u.email = ?", UTCMonth(now), viewer)
+		if err != nil || !found {
+			return err
+		}
+		if !boolOf(entry["enabled"]) && access.Role(viewer) == "" {
+			return newError(StatusForbidden, "此帳號已停用，無法使用 AI 服務。")
+		}
+		if limit := intPtr(entry["monthly_limit"]); limit != nil && intOf(entry["used"]) >= *limit {
+			return newError(StatusTooMany, "已達本月 AI 請求配額，請聯絡管理員或等待下個月（UTC）重置。")
+		}
+		return nil
+	})
 }
 
 // Claim records one logical question exactly once, so a resent request is never

@@ -14,6 +14,7 @@ import {
   decodeAskResponse,
   decodeChapterInfo,
   decodeCorrectionLexiconInfo,
+  decodeProofreadingDictionary,
   decodeFolderDeleteResult,
   decodeFolderListResult,
   decodeFolderOrder,
@@ -401,6 +402,8 @@ export interface WorkspaceSubtitleApi {
 
 /** AI 校正報告與逐項處理。 */
 export interface WorkspaceProofreadingApi {
+  getProofreadingDictionary(signal?: AbortSignal): Promise<CorrectionLexiconInfo>;
+  saveProofreadingDictionary(input: { entries: readonly LexiconEntryInfo[]; revision: number }, signal?: AbortSignal): Promise<CorrectionLexiconInfo>;
   /** GET /api/videos/{id}/proofreading — `report: null` 代表目前字幕沒有校正紀錄。 */
   getProofreading(videoId: string, signal?: AbortSignal): Promise<ProofreadingStateInfo>;
   /** POST /api/videos/{id}/proofreading/{item} — 採用、改回、保留、改寫或重新打開。 */
@@ -1179,6 +1182,17 @@ export function createWorkspaceClient(options: WorkspaceClientOptions = {}): Wor
         signal,
       });
       return result ? result.job : null;
+    },
+
+    getProofreadingDictionary: (signal) => read("/api/dictionaries/proofreading", decodeProofreadingDictionary, signal),
+
+    saveProofreadingDictionary: async ({ entries, revision }, signal) => {
+      const text = entries.map(({ source, target }) => ({ wrong: source === target ? [] : [source], right: target }));
+      const result = await write("/api/dictionaries/proofreading", {
+        method: "PUT", body: { text, revision }, decode: decodeProofreadingDictionary, signal,
+      });
+      if (!result) throw createInvalidResponseError("empty", "", 200);
+      return result;
     },
 
     getProofreading: (videoId, signal) =>

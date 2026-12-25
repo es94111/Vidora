@@ -47,6 +47,15 @@ describe("parseReadingBlocks — 段落／標題／程式碼／清單", () => {
 });
 
 describe("parseInline — 行內標記與安全連結", () => {
+  it("preserves complete web addresses and keeps a draft port placeholder readable", () => {
+    const url = "https://example.test:8443/筆記?a=1&b=2#摘要";
+    expect(safeLinkTarget("  " + url + "  ")).toBe(url);
+    expect(parseInline("[筆記](" + url + ")")).toEqual([{ kind: "link", text: "筆記", href: url }]);
+    expect(safeLinkTarget("http://example.test")).toBe("http://example.test");
+    const draft = "[筆記](https://example.test:port/notes)";
+    expect(parseInline(draft)).toEqual([{ kind: "text", text: draft }]);
+  });
+
   it("keeps only absolute http(s) as links (XSS-safe by construction)", () => {
     expect(safeLinkTarget("https://example.com/a")).toBe("https://example.com/a");
     expect(safeLinkTarget("javascript:alert(1)")).toBeNull();

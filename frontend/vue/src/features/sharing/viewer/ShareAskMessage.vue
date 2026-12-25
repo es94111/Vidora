@@ -10,6 +10,7 @@
  *   only become links for absolute http(s) targets (Q11, share.ts:1702-1705).
  */
 import { computed } from "vue";
+import { safeLinkTarget } from "../../reading/readingMarkdown";
 import { shareAskModelLine } from "../types";
 import type { ShareAskTurnView } from "./shareAskState";
 import ShareAskAnswerBody from "./ShareAskAnswerBody.vue";
@@ -35,8 +36,8 @@ const sourceRows = computed(() =>
 
 const webLinks = computed(() =>
   props.turn.webSources.slice(0, 8).flatMap((source) => {
-    const target = String(source.url ?? "").trim();
-    if (!/^https?:\/\/[^\s]+$/i.test(target)) return [];
+    const target = safeLinkTarget(source.url);
+    if (!target) return [];
     return [{ href: target, title: String(source.title || target).replace(/\s+/g, " ").trim().slice(0, 120) }];
   }));
 

@@ -12,7 +12,7 @@ import { createInvalidResponseError } from "../../api/errors";
 import { runOnce, runSafeRead } from "../../api/retry";
 import { isRecord, readBoolean, readCount, readOptionalString, readString, readStringList } from "../../core/validate";
 
-export type ApiScope = "vidora.read" | "vidora.admin";
+export type ApiScope = "vidora.read" | "vidora.write" | "vidora.ai" | "vidora.admin";
 
 export interface ApiTokenView {
   id: string;

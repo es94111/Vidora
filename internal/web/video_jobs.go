@@ -49,15 +49,7 @@ const (
 // activeVideoJob reports whether the video has a queued or running job, which is
 // what every interactive route refuses to race with.
 func (s *Server) activeVideoJob(ctx context.Context, videoID string, owner *string) (bool, error) {
-	job, err := s.store.LatestJob(ctx, videoID, owner)
-	if err != nil || job == nil {
-		return false, err
-	}
-	switch textValue(job["status"]) {
-	case "queued", "running":
-		return true, nil
-	}
-	return false, nil
+	return s.store.HasActiveVideoJob(ctx, videoID, owner)
 }
 
 // apiTranslateVideo is POST /api/videos/{id}/translate: one synchronous

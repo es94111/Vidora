@@ -278,9 +278,9 @@ type askModelReply struct {
 // completeAskAnswer shares input-window and output recovery between both Ask
 // AI endpoints. Each follow-up belongs to the original charged question.
 func (s *Server) completeAskAnswer(ctx context.Context, attribution *usage.Context, provider ai.Provider,
-	sources askPromptSources, prompt askPrompt, isCancelled func() (bool, error)) (askModelReply, error) {
+	sources askPromptSources, prompt askPrompt, alreadyCharged bool, isCancelled func() (bool, error)) (askModelReply, error) {
 	result := askModelReply{prompt: prompt}
-	response, failure := s.completeResponse(ctx, attribution, provider, prompt.messages, true, false)
+	response, failure := s.completeResponse(ctx, attribution, provider, prompt.messages, true, alreadyCharged)
 	canShorten := prompt.budget.Unlimited || prompt.budget.Total > ai.FallbackBudgetTokens
 	if ai.IsContextOverflow(failure) && canShorten && canRetryAsk(ctx, isCancelled) {
 		fallback := ai.FallbackBudgetTokens
@@ -425,23 +425,31 @@ func (s *Server) trackAskSearch(ctx context.Context, attribution *usage.Context,
 	s.usage.TrackQuiet(trackCtx, event)
 }
 
-// askSearchQuery is the web-search query for one question: AI-written keywords
-// when possible, the raw question otherwise.
-func (s *Server) askSearchQuery(ctx context.Context, complete ai.CompleteFunc, question string,
-	matches []map[string]any, frame, currentTime string) (string, string) {
-	provider, err := s.chatProvider(ctx)
-	if err != nil || !ai.HasAPIKey(provider) {
-		return question, ""
+// Keyword generation is the first inference when search is enabled. It owns
+// the single question reservation. A model formatting failure may fall back
+// to the raw query, but an admission failure must never start a search.
+func (s *Server) askSearchQuery(ctx context.Context, attribution *usage.Context, provider ai.Provider, question string,
+	matches []map[string]any, frame, currentTime string) (string, string, error) {
+	var refusal error
+	complete := func(messages []ai.Message, jsonMode bool) (string, error) {
+		result, err := s.completeAttempt(ctx, attribution, provider, messages, jsonMode, false)
+		if isReservationRefusal(err) {
+			refusal = err
+		}
+		return result, err
 	}
 	cues := ""
 	if len(matches) > 0 {
 		cues = headRuneText(askSubtitleText(matches), 1600)
 	}
 	keywords := ai.SearchKeywords(complete, provider, question, cues, currentTime, frame)
-	if keywords != "" {
-		return keywords, ""
+	if refusal != nil {
+		return "", "", refusal
 	}
-	return question, "無法生成搜尋關鍵字，已改用原始問題搜尋。"
+	if keywords != "" {
+		return keywords, "", nil
+	}
+	return question, "無法生成搜尋關鍵字，已改用原始問題搜尋。", nil
 }
 
 // askSourceLines are the lines listed below an answer.
@@ -644,16 +652,31 @@ func (s *Server) apiVideoAsk(w http.ResponseWriter, r *http.Request, videoID str
 		// the image.
 		notices = append(notices, "目前設定的模型不支援畫面，這次只使用字幕與搜尋結果。")
 	}
+	charged := false
 	if searchRequested {
-		if s.search == nil || !s.search.Available(ctx) {
+		if !ai.HasAPIKey(provider) {
+			notices = append(notices, "未設定回答模型，這次未執行網路搜尋。")
+		} else if s.search == nil || !s.search.Available(ctx) {
 			notices = append(notices, searchStatusNotice(s.search, ctx))
 		} else {
 			frameForSearch := ""
 			if frameSent {
 				frameForSearch = frameDataURL
 			}
-			query, notice := s.askSearchQuery(ctx, s.askComplete(ctx, attribution, provider),
+			query, notice, refusal := s.askSearchQuery(ctx, attribution, provider,
 				question, matches, frameForSearch, ai.Timestamp(snapshotTimeMS))
+			if refusal != nil {
+				s.finishAskGeneration(ctx, generationID, videoID, "failed", usage.SafeError(refusal))
+				askActivity.Finish(ctx, "blocked")
+				var denied adminError
+				if errors.As(refusal, &denied) {
+					s.writeError(w, denied.StatusCode(), usage.SafeError(refusal))
+				} else {
+					s.writeError(w, http.StatusBadGateway, MessageInternal)
+				}
+				return
+			}
+			charged = true
 			if notice != "" {
 				notices = append(notices, notice)
 			}
@@ -668,6 +691,7 @@ func (s *Server) apiVideoAsk(w http.ResponseWriter, r *http.Request, videoID str
 		}
 	}
 	s.answerQuestion(ctx, w, askAnswer{
+		alreadyCharged:   charged,
 		videoID:          videoID,
 		owner:            owner,
 		question:         question,
@@ -694,20 +718,10 @@ func (s *Server) apiVideoAsk(w http.ResponseWriter, r *http.Request, videoID str
 	})
 }
 
-// askComplete builds the completion for one request's auxiliary calls (the
-// web-search keyword generation). That call is part of the same logical
-// question the answer later charges for, so it must use follow-up semantics:
-// charging the question here would claim the share dedup key and make the
-// answer's own call fail with 409 (and double-count the owner's quota).
-func (s *Server) askComplete(ctx context.Context, attribution *usage.Context, provider ai.Provider) ai.CompleteFunc {
-	return func(messages []ai.Message, jsonMode bool) (string, error) {
-		return s.completeAttempt(ctx, attribution, provider, messages, jsonMode, true)
-	}
-}
-
 // askAnswer is everything one answer needs, gathered so the handler stays
 // readable.
 type askAnswer struct {
+	alreadyCharged   bool
 	promptGuidance   string
 	videoID          string
 	owner            string
@@ -783,7 +797,7 @@ func (s *Server) answerQuestion(ctx context.Context, w http.ResponseWriter, requ
 	if ai.HasAPIKey(request.provider) &&
 		(prompt.budget.Kept("transcript") != "" || len(request.matches) > 0 || len(request.webResults) > 0 || request.frameSent) {
 		request.activity.Kind, request.activity.Status = "chat", "success"
-		reply, failure := s.completeAskAnswer(ctx, request.attribution, request.provider, promptSources, prompt, isCancelled)
+		reply, failure := s.completeAskAnswer(ctx, request.attribution, request.provider, promptSources, prompt, request.alreadyCharged, isCancelled)
 		prompt = reply.prompt
 		if reply.shortened {
 			request.notices = append(request.notices,

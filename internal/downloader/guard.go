@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -249,7 +250,7 @@ func (guard *Guard) FollowWith(ctx context.Context, raw string, doer Doer) (stri
 			if errors.As(doErr, &blocked) {
 				return "", blocked
 			}
-			return "", &ValidationError{Message: unreachableReasonMessage + reasonText(doErr)}
+			return "", &ValidationError{Message: transportMessage(doErr)}
 		}
 		status := response.StatusCode
 		location := response.Header.Get("Location")
@@ -268,14 +269,20 @@ func (guard *Guard) FollowWith(ctx context.Context, raw string, doer Doer) (stri
 	return "", &ValidationError{Message: tooManyRedirectsMessage}
 }
 
-// reasonText keeps the cause without net/http's `Get "url": ` wrapper, so the
-// message reads like the Python one.
-func reasonText(err error) string {
+// Transport errors can include a full URL or response text even inside a
+// url.Error. Only emit known messages, including in responses to the extractor.
+func transportMessage(err error) string {
+	if IsBlocked(err) {
+		return BlockedMessage
+	}
 	var urlErr *url.Error
 	if errors.As(err, &urlErr) && urlErr.Err != nil {
-		return urlErr.Err.Error()
+		err = urlErr.Err
 	}
-	return err.Error()
+	if errors.Is(err, syscall.ECONNREFUSED) || err.Error() == "connection refused" {
+		return unreachableReasonMessage + "connection refused"
+	}
+	return unreachableMessage
 }
 
 // httpClient is the guarded client, built once per guard.
@@ -289,17 +296,12 @@ func (guard *Guard) httpClient() *http.Client {
 }
 
 // newTransport is the transport every guarded client shares.
-//
-// The peer check happens after the connection is made and reads the address the
-// socket actually reached, so a name that resolves to a public address during
-// validation and to a private one during the request is still refused.
 func (guard *Guard) newTransport() *http.Transport {
-	dialer := &net.Dialer{Timeout: requestTimeout}
 	return &http.Transport{
 		// No proxy: an environment proxy would make the request from somewhere
 		// the peer check cannot see.
 		Proxy:               nil,
-		DialContext:         guardedDial(dialer, guard.public),
+		DialContext:         guard.guardedDial,
 		TLSHandshakeTimeout: requestTimeout,
 	}
 }
@@ -330,17 +332,27 @@ func IsBlocked(err error) bool {
 	return errors.As(err, &blocked)
 }
 
-func guardedDial(dialer *net.Dialer, allow func(string) bool) func(ctx context.Context, network, address string) (net.Conn, error) {
-	return func(ctx context.Context, network, address string) (net.Conn, error) {
-		connection, err := dialer.DialContext(ctx, network, address)
-		if err != nil {
-			return nil, err
-		}
-		peer, ok := connection.RemoteAddr().(*net.TCPAddr)
-		if !ok || !allow(peer.IP.String()) {
-			connection.Close()
-			return nil, newBlockedError()
-		}
-		return connection, nil
+// ControlContext gets the numeric address selected by net.Dialer for each
+// connection attempt, after DNS resolution but before the socket connects.
+func (guard *Guard) checkDialAddress(_ context.Context, _ string, address string, _ syscall.RawConn) error {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil || !guard.public(host) {
+		return newBlockedError()
 	}
+	return nil
+}
+
+// Both HTTP requests and CONNECT tunnels also verify the actual peer.
+func (guard *Guard) guardedDial(ctx context.Context, network, address string) (net.Conn, error) {
+	dialer := &net.Dialer{Timeout: requestTimeout, ControlContext: guard.checkDialAddress}
+	connection, err := dialer.DialContext(ctx, network, address)
+	if err != nil {
+		return nil, err
+	}
+	peer, ok := connection.RemoteAddr().(*net.TCPAddr)
+	if !ok || !guard.public(peer.IP.String()) {
+		connection.Close()
+		return nil, newBlockedError()
+	}
+	return connection, nil
 }

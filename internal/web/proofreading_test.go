@@ -243,13 +243,12 @@ func TestProofreadingDecisions(t *testing.T) {
 	if got := f.sources(); got[2] != "打開 Jupyter 筆記本。" || got[3] != "林真宇說Jupyter很好用。" {
 		t.Fatalf("transcript = %v", got)
 	}
-	lexicon, err := f.server.store.GetCorrectionLexicon(t.Context(), f.owner)
-	if err != nil {
-		t.Fatal(err)
+	advice, _, err := f.server.store.Dictionary(t.Context(), f.owner, store.DictionaryProofreading)
+	if err != nil || len(advice) != 1 || advice[0].Source != "卓比特" || advice[0].Target != "Jupyter" {
+		t.Fatalf("proofreading advice = %+v (%v)", advice, err)
 	}
-	entries, _ := lexicon["entries"].([]any)
-	if len(entries) != 1 || entries[0].(map[string]any)["source"] != "卓比特" || entries[0].(map[string]any)["target"] != "Jupyter" {
-		t.Fatalf("dictionary = %v", entries)
+	if rules, _, err := f.server.store.Dictionary(t.Context(), f.owner, store.DictionaryTranscription); err != nil || len(rules) != 0 {
+		t.Fatalf("contextual advice leaked into automatic replacements: %+v (%v)", rules, err)
 	}
 
 	// A name is spelled the same way wherever it comes up.
