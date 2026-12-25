@@ -17,7 +17,6 @@ import (
 
 	"github.com/es94111/vidora/internal/ai"
 	"github.com/es94111/vidora/internal/captions"
-	"github.com/es94111/vidora/internal/corrections"
 	"github.com/es94111/vidora/internal/downloader"
 	"github.com/es94111/vidora/internal/media"
 	"github.com/es94111/vidora/internal/speech"
@@ -282,7 +281,7 @@ func (s *Server) apiTranscribeVideo(w http.ResponseWriter, r *http.Request, vide
 		s.storeFailure(w, err)
 		return
 	}
-	corrected, err := s.store.ApplyCorrectionRules(ctx, videoID, correctionRuleValues(rules), &owner, lease)
+	corrected, err := s.store.ApplyCorrectionRules(ctx, videoID, rules, &owner, lease)
 	if err != nil {
 		s.storeFailure(w, err)
 		return
@@ -408,16 +407,6 @@ func (s *Server) transcriptionKeyHint(provider ai.Provider) string {
 		return hint
 	}
 	return ai.TranscriptionNotFoundHint
-}
-
-// correctionRuleValues renders stored rules back into the shape the store's
-// literal rule application expects.
-func correctionRuleValues(rules []corrections.Rule) []any {
-	values := make([]any, 0, len(rules))
-	for _, rule := range rules {
-		values = append(values, map[string]any{"source": rule.Source, "target": rule.Target})
-	}
-	return values
 }
 
 // settingsOf reads the video's settings blob, which carries the caption style

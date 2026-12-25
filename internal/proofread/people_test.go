@@ -90,3 +90,14 @@ func TestARareMishearingOfANameIsRepaired(t *testing.T) {
 		t.Errorf("texts %v, names %+v", result.Texts, result.Names)
 	}
 }
+
+// Sandy is not Mandy, and two names the speaker lists one after the other are two people.
+// One answer for both would rename somebody. Mikki and Micky sound the same.
+func TestPeopleWithSimilarNamesStayApart(t *testing.T) {
+	talk := []string{"歡迎 Mandy 加入。", "Sandy 說很放鬆。", "謝謝 Mandy 跟大家。", "Lina、Lisa 都到了。", "Lisa 也想問。", "Lina 先回答。", "Mikki 打了卡。", "Micky 也在。"}
+	m := &model{t: t, people: []string{"Mandy", "Sandy", "Lina", "Lisa", "Mikki", "Micky"}}
+	result := mustRun(t, cuesOf(talk...), Options{Rounds: 7}, hearing(m, talk, true))
+	if want := []Name{{Text: "Micky", Spellings: []string{"Mikki"}, Cues: []int64{7, 8}}}; !reflect.DeepEqual(result.Names, want) {
+		t.Errorf("names %+v", result.Names)
+	}
+}

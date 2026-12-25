@@ -65,12 +65,15 @@ func URLWithDisconnect(t testing.TB) (string, func()) {
 		if _, err := admin.Exec(ctx, "ALTER DATABASE "+quoted+" ALLOW_CONNECTIONS false"); err != nil {
 			t.Fatal(db.PostgresError(err))
 		}
-		var terminated bool
-		if err := admin.QueryRow(ctx, "SELECT COALESCE(bool_and(pg_terminate_backend(pid, 5000)), true) FROM pg_stat_activity WHERE datname = $1", name).Scan(&terminated); err != nil {
-			t.Fatal(db.PostgresError(err))
-		}
-		if !terminated {
-			t.Fatal("failed to disconnect sessions from test database")
+		// A session that ends by itself in the meantime cannot be terminated, but it is gone
+		// too. What counts is that none is left.
+		for left := 1; left > 0; {
+			if _, err := admin.Exec(ctx, "SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity WHERE datname = $1", name); err != nil {
+				t.Fatal(db.PostgresError(err))
+			}
+			if err := admin.QueryRow(ctx, "SELECT count(*) FROM pg_stat_activity WHERE datname = $1", name).Scan(&left); err != nil {
+				t.Fatal(db.PostgresError(err))
+			}
 		}
 	}
 }

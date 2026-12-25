@@ -283,7 +283,7 @@ func (r *run) names() []Name {
 
 // spellings groups the ways each name was written: in changes nobody can vouch for, by
 // the overview, which lists a person twice when the recogniser wrote two names, and by
-// the second recogniser.
+// the second recogniser. Different sounding names that stand side by side are two people.
 func (r *run) spellings() [][]string {
 	groups := slices.Clone(r.state.Spellings)
 	for i, name := range r.state.People {
@@ -292,7 +292,7 @@ func (r *run) spellings() [][]string {
 		}
 		ways := append([]string{name}, r.heardAs([]string{name})...)
 		for _, other := range r.state.People[i+1:] {
-			if sameName(name, other) && !containsFold(ways, other) {
+			if sameName(name, other) && !containsFold(ways, other) && (soundAlike(name, other) >= homophone || !r.sideBySide(name, other)) {
 				ways = append(ways, other)
 			}
 		}
@@ -304,10 +304,10 @@ func (r *run) spellings() [][]string {
 }
 
 // sameName reports two names one person may have. Of a Chinese name every character has
-// to sound alike.
+// to sound alike, and a foreign one has to begin alike: Sandy is not Mandy.
 func sameName(a, b string) bool {
 	if strings.ContainsFunc(a+b, isLatin) {
-		return !strings.ContainsFunc(a+b, isHan) && soundAlike(a, b) >= near
+		return !strings.ContainsFunc(a+b, isHan) && soundAlike(a, b) >= near && unitCost(spell(pronounce(a))[0], spell(pronounce(b))[0]) < 1
 	}
 	x, y := []rune(a), []rune(b)
 	for i := range x {
