@@ -123,6 +123,9 @@ The twenty-first century is here. | 二十一世紀來了。 | pass
 这个东西千万别碰。 | 這個東西千萬別碰。 | pass
 打八折，只要二百五十块。 | 打 8 折，只要 250 元。 | pass
 It is a one in a million chance. | 機會只有百萬分之一。 | pass
+It is a one in ten thousand chance. | 機會只有萬分之一。 | pass
+It is a one in ten thousand chance. | 機會只有一萬分之一。 | pass
+It is a one in a thousand chance. | 機會只有萬分之一。 | block
 We grew by 600 percent. | 我們成長了 6 倍。 | pass
 About two and a half percent of it. | 大約是其中的 2.5%。 | pass
 It took 30 minutes. | 花了半小時。 | pass

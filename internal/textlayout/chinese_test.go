@@ -34,6 +34,7 @@ func TestTraditional(t *testing.T) {
 		"雅筑和怡苹去后里騎車":   "雅筑和怡苹去后里騎車",
 		"上面包含方面條件":     "上面包含方面條件",
 		"今日は着物を着ます":    "今日は着物を着ます",
+		"会社の体育祭で国歌を歌う": "会社の体育祭で国歌を歌う",
 	} {
 		if got := Traditional(text); got != want {
 			t.Errorf("Traditional(%q) = %q, want %q", text, got, want)

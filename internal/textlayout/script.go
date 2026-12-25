@@ -141,12 +141,12 @@ func Punctuate(text string) string {
 
 // Traditional writes Simplified Chinese the way Taiwan does. Text without a
 // Simplified-only character loses its strays and is otherwise returned as it is, so
-// 皇后 and 公里 survive.
+// 皇后 and 公里 survive. Japanese has characters of its own that look simplified.
 func Traditional(text string) string {
-	simplified := HasSimplified(text)
-	if !simplified && !LooksChinese(text) {
+	if !LooksChinese(text) {
 		return text
 	}
+	simplified := HasSimplified(text)
 	// In text that mixes both scripts, 干 or 后 may already be what was meant.
 	mixed := strings.ContainsFunc(text, func(r rune) bool { return script.base[r] != 0 })
 	runes := []rune(text)

@@ -33,7 +33,7 @@ var (
 	// Structured quotes from earlier versions render as "- 00:01：text".
 	quoteTime    = regexp.MustCompile(`(?m)^[ \t]*(?:[-*+] +)?((?:[0-9]{1,3}:)?[0-9]{1,3}:[0-9]{2})(?:：|:[ \t]+)`)
 	assetTime    = regexp.MustCompile(`\[(?:[0-9]{1,3}:)?[0-9]{1,3}:[0-9]{2}\]`)
-	chapterStart = regexp.MustCompile("(?m)^\\[([0-9]{2,3}:[0-9]{2}:[0-9]{2})\\]")
+	chapterStart = regexp.MustCompile("(?m)^\\[([0-9]{2,3}:[0-9]{2}:[0-9]{2})\\](.*)$")
 	listOrdinal  = regexp.MustCompile("(?m)^[ \\t]*(?:#+[ \\t]*)?[0-9]{1,9}[.)、][ \\t]+")
 )
 
@@ -54,6 +54,7 @@ type readingProof struct {
 	end                 int
 	timed               bool
 	chapters            []int
+	titles              map[string]bool // of the chapters, as speechKey sees them
 	numbers             map[string]bool
 	amounts             *amountReader // the same numbers by value, spelled out or not
 	byName              map[string]string
@@ -69,7 +70,7 @@ type readingProof struct {
 // Keep the source, rather than chapter titles, translations or intermediate
 // model summaries, as the authority for all six fields.
 func indexReadingProof(rows []map[string]any, chapters string) readingProof {
-	p := readingProof{keys: readingAssetKeys, amounts: &amountReader{}, byName: map[string]string{}, measurements: map[string]bool{}, months: map[string]int{}, numbers: map[string]bool{}, previous: map[string]bool{}, recurring: map[string]bool{}}
+	p := readingProof{keys: readingAssetKeys, amounts: &amountReader{}, byName: map[string]string{}, measurements: map[string]bool{}, months: map[string]int{}, numbers: map[string]bool{}, previous: map[string]bool{}, recurring: map[string]bool{}, titles: map[string]bool{}}
 	type evidence struct {
 		sec, endMS int
 		source     string
@@ -129,6 +130,7 @@ func indexReadingProof(rows []map[string]any, chapters string) readingProof {
 			continue
 		}
 		p.chapters = append(p.chapters, sec)
+		p.titles[speechKey(m[2])] = true
 	}
 	// Sample the beginning of each chapter and its facts under a single
 	// bounded budget. Allocate space across chapters, including the ending.
@@ -179,6 +181,15 @@ func indexReadingProof(rows []map[string]any, chapters string) readingProof {
 		p.excerpts = "逐章原文證據節錄（核對主張、做法、案例、數量、期間與限制，不能將片段當成全文）\n" + extracts.String() + "\n"
 	}
 	return p
+}
+
+// cutTitles removes the lines that only repeat the title of a chapter. The summary was
+// told to, and the title may count what the speaker never counted: 四步驟總結.
+func (p readingProof) cutTitles(body string) string {
+	return strings.Join(slices.DeleteFunc(strings.Split(body, "\n"), func(line string) bool {
+		title := speechKey(assetTime.ReplaceAllString(line, ""))
+		return title != "" && p.titles[title]
+	}), "\n")
 }
 
 // A formula is written the way nobody speaks, so its digits cannot be looked up in
@@ -402,6 +413,18 @@ func (p readingProof) wrongLanguage(key, body string) bool {
 	return script*scriptOf(p.spoken.tokens) < 0
 }
 
+// The units of measurementKeys by their names.
+var keyUnits = map[string]string{"kg": "公斤", "L": "公升", "h": "小時", "min": "分鐘", "s": "秒", "ms": "毫秒", "km": "公里", "m": "公尺"}
+
+// spelledOut finds a measurement that measurementKeys cannot read in the transcript,
+// because somebody said 五十小時 or 四個小時.
+func (p readingProof) spelledOut(key string) bool {
+	number := strings.TrimRight(key, "kgLhmins")
+	value, err := strconv.ParseFloat(number, 64)
+	unit := measureUnits[keyUnits[key[len(number):]]]
+	return err == nil && slices.ContainsFunc(p.amounts.found, func(a amount) bool { return a.unit == unit && a.allows(value) })
+}
+
 func (p readingProof) fieldFaults(key, body string) []readingFault {
 	if strings.TrimSpace(body) == "" {
 		detail := ""
@@ -439,7 +462,7 @@ func (p readingProof) fieldFaults(key, body string) []readingFault {
 	if isFullSummaryKey(key) {
 		body = cutQuotes(body, false)
 	}
-	text := readingProse(body)
+	text := readingProse(p.cutTitles(body))
 	if p.lastMonth && !p.monthly && monthlyPattern.MatchString(text) {
 		add("把單次成果改成每月常態", claimWith(text, monthlyPattern.MatchString))
 	}
@@ -449,7 +472,7 @@ func (p readingProof) fieldFaults(key, body string) []readingFault {
 		add("數字與原文對象不符", claimWith(text, func(claim string) bool { return p.changedNamedFigure(normalizeReadingCounts(claim)) }))
 	}
 	for _, v := range measurementKeys(counts) {
-		if !p.measurements[v] {
+		if !p.measurements[v] && !p.spelledOut(v) {
 			add("計量單位沒有原文依據", v+"，"+claimWith(text, func(claim string) bool {
 				return slices.Contains(measurementKeys(normalizeReadingCounts(claim)), v)
 			}))
@@ -470,7 +493,7 @@ func (p readingProof) fieldFaults(key, body string) []readingFault {
 		})
 		unsupported := slices.ContainsFunc(amounts, func(a amount) bool { return !explained(a) })
 		for n := range p.readingFigures(claim, normalizeReadingCounts(claim)) {
-			known := slices.ContainsFunc(amounts, func(a amount) bool { return slices.Contains(a.values, figureValue(n)) && explained(a) })
+			known := slices.ContainsFunc(amounts, func(a amount) bool { return a.allows(figureValue(n)) && explained(a) })
 			unsupported = unsupported || !p.numbers[n] && !known
 		}
 		if unsupported {

@@ -212,6 +212,12 @@ var numeralRules = []amountRule{
 		minute, _ := strconv.ParseFloat(p.group[2], 64)
 		return r.clock(hour, minute, firmAmount)
 	}),
+	rule(`萬分之`, func(_ *amountReader, p phrase) string {
+		if numberBefore.MatchString(p.before) { // 百萬分之一
+			return p.group[0]
+		}
+		return "10000分之"
+	}),
 	rule(`'([0-9]{2})\b`, func(r *amountReader, p phrase) string { // '98 and '60s
 		v, _ := strconv.ParseFloat(p.group[1], 64)
 		return r.mark(firm(v, 1900+v, 2000+v))
