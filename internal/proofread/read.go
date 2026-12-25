@@ -597,20 +597,25 @@ func (r *run) suspect() {
 	}
 	for _, pair := range pairs {
 		key := pairKey(pair.wrong, pair.right)
-		// The overview has read everything, and what it says of two words that sound alike
-		// goes for every place.
-		tells := r.listed(pair.wrong, pair.right) == oneFits || pair.kind == "" && repeatable(pair.wrong) && resounds(pair.wrong, pair.right) && !r.undecided(pair.wrong, pair.right)
-		if _, seen := r.state.Votes[key]; seen || r.owned(pair.wrong) || !tells && !r.undecided(pair.wrong, pair.right) {
+		tells := r.listed(pair.wrong, pair.right) == oneFits
+		// What the overview says of a term goes for every place, also for those where the
+		// reader has made one mishearing out of another since.
+		overview := pair.kind == "" && (repeatable(pair.wrong) || spelledByEar(pair.wrong, pair.right)) && resounds(pair.wrong, pair.right) && !r.undecided(pair.wrong, pair.right)
+		if _, seen := r.state.Votes[key]; seen && !overview || r.owned(pair.wrong) || !tells && !overview && !r.undecided(pair.wrong, pair.right) {
 			continue
 		}
 		source := fromTable
-		if tells {
+		switch {
+		case overview && r.uses(pair.right) >= kept:
+			source = fromBrief
+		case overview || tells:
 			source = fromEcho // the reader found nothing odd, so it takes a clear answer
 		}
 		found := []idea{}
 		for i, line := range letters {
 			if cue := r.cues[i].ID; !taken[cue] && strings.Contains(line, pair.key) {
-				if next, words := swap(r.text(i), pair); len(words) > 0 {
+				next, words := swap(r.text(i), pair)
+				if len(words) > 0 && !slices.ContainsFunc(r.words(r.text(i), next).hunks, func(h hunk) bool { return overview && r.refused(cue, h) }) {
 					found = append(found, idea{Cue: cue, Source: source, Before: r.text(i), After: next, Why: "這兩個詞常常聽錯"})
 				}
 			}
@@ -721,7 +726,7 @@ func (r *run) repairs() []Change {
 		}
 	}
 	return slices.DeleteFunc(append(final, plain...), func(c Change) bool {
-		return c.From == c.To || !repeatable(c.From) || !repeatable(c.To)
+		return c.From == c.To || (!repeatable(c.From) || !repeatable(c.To)) && !spelledByEar(c.From, c.To)
 	})
 }
 
