@@ -242,12 +242,11 @@ func (r *UploadRegistry) reclaimExpired() int {
 // diskFreeFn is a seam so tests can model a full disk without filling one.
 var diskFreeFn = diskFree
 
-func (r *UploadRegistry) freeBytes(directory string) (int64, bool) {
-	info, err := diskFreeFn(directory)
-	if err != nil {
-		return 0, false
-	}
-	return info, true
+// HasUploadSpace checks the disk reserve before accepting projected writes.
+// Where free space is unavailable, the configured byte limits still apply.
+func HasUploadSpace(directory string, projected int64) bool {
+	free, err := diskFreeFn(directory)
+	return err != nil || (free >= DiskReserveBytes && projected <= free-DiskReserveBytes)
 }
 
 // Create starts a session, replacing any session for the same video and owner.
@@ -265,7 +264,9 @@ func (r *UploadRegistry) Create(videoID, owner, filename, mediaType string, size
 			return nil, uploadError(507, "無法建立暫存檔，請稍後再試。")
 		}
 	}
-	free, hasFree := r.freeBytes(directory)
+	if size > MaxTotalBytes {
+		return nil, uploadError(507, "上傳暫存空間已滿，請稍後再試。")
+	}
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -325,7 +326,7 @@ func (r *UploadRegistry) Create(videoID, owner, filename, mediaType string, size
 	if declared > MaxTotalBytes {
 		return nil, uploadError(507, "上傳暫存空間已滿，請稍後再試。")
 	}
-	if hasFree && projected+DiskReserveBytes > free {
+	if !HasUploadSpace(directory, projected) {
 		return nil, uploadError(507, "伺服器暫存空間不足，請稍後再試。")
 	}
 	for _, row := range replaced {

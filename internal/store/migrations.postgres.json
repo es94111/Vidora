@@ -1,6 +1,6 @@
 {
   "generated_by": "PostgreSQL 19 port of the frozen Vidora schema steps",
-  "latest_version": 74,
+  "latest_version": 75,
   "placeholders": {
     "now": "{{now}}",
     "uuid": "{{uuid}}"
@@ -1996,6 +1996,17 @@
       "statements": [
         {
           "sql": "ALTER TABLE videos ADD COLUMN last_played_at TEXT COLLATE \"C\" NOT NULL DEFAULT ''",
+          "params": []
+        }
+      ]
+    },
+    {
+      "version": 75,
+      "name": "correction_lexicon_kind",
+      "in_place": true,
+      "statements": [
+        {
+          "sql": "ALTER TABLE correction_lexicon ADD COLUMN kind TEXT COLLATE \"C\" NOT NULL DEFAULT 'transcription'",
           "params": []
         }
       ]

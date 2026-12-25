@@ -93,6 +93,14 @@ func uploadRequest(t *testing.T, server *Server, method, target string, cookie *
 	return adminRequestWithHeaders(t, server, method, target, cookie, headers, body, int64(len(body)))
 }
 
+func TestValidateUploadAtConfiguredLimit(t *testing.T) {
+	t.Setenv("VIDORA_MAX_UPLOAD_BYTES", "8_388_608")
+	got, err := validateUpload("clip.mp4", "video/mp4", 8<<20)
+	if err != nil || got != "video/mp4" {
+		t.Fatalf("at configured limit = %q, %v", got, err)
+	}
+}
+
 func TestUploadMediaNeedsASizedBody(t *testing.T) {
 	server, manager := uploadTestServer(t)
 	cookie := signedIn(t, manager, adminTestStaff)
@@ -283,6 +291,12 @@ func TestResumableUploadRoundTrip(t *testing.T) {
 	} {
 		if rejected.Code != http.StatusBadRequest || textValue(decodeJSON(t, rejected)["error"]) != errReviewRounds.Error() {
 			t.Fatalf("malformed query: %d %s", rejected.Code, rejected.Body)
+		}
+	}
+	for _, bad := range []string{"language=not-a-language", "language_selection=bad", "language_selection=%ZZ", "language_selection=[]"} {
+		rejected := adminRequest(t, server, http.MethodPost, "/api/videos/"+videoID+"/uploads/"+uploadID+"/complete?auto_process=1&"+bad, cookie, "application/json", map[string]any{})
+		if rejected.Code != http.StatusBadRequest {
+			t.Fatalf("invalid %s consumed upload: %d", bad, rejected.Code)
 		}
 	}
 	// An unrelated malformed field is still ignored on retry.

@@ -22,7 +22,7 @@ export function decisionNotice(
 ): string {
   if (action === "keep" && result.changed === 0) return "已確認，維持原文";
   const scope = result.changed > 1 ? `，共改了 ${result.changed} 句` : "";
-  const lasting = result.remembered > 0 ? "，之後的影片也會用這個寫法" : "";
+  const lasting = result.remembered > 0 ? "，已加入 AI 校正辭典" : "";
   if (action === "revert") return `已改回原文${scope}`;
   const done = action === "accept" ? "已採用建議" : action === "keep" ? "已統一寫法" : "已改寫";
   return `${done}${scope}${lasting}`;

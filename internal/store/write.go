@@ -193,6 +193,13 @@ func (s *Store) DeleteFolder(ctx context.Context, folderID string, owner *string
 		// 全部以 folder_id 子查詢取代逐影片佔位符（P1 技術債）：大量影片時
 		// IN 清單會逼近 SQLite 變數上限；影片刪除以 500/批分段，cascade 扇出
 		// 每段有界，不再單一巨量陳述長時間佔住唯一連線。
+		var busy bool
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM processing_jobs j JOIN videos v ON j.video_id=v.id WHERE v.folder_id=? AND j.status IN ('queued','running'))", folderID).Scan(&busy); err != nil {
+			return err
+		}
+		if busy {
+			return &ConflictError{Reason: "資料夾內有影片正在背景處理，請等待完成或取消後再刪除。"}
+		}
 		var videoCount int
 		if err := tx.QueryRow(
 			"SELECT COUNT(*) FROM videos WHERE folder_id = ?", folderID).Scan(&videoCount); err != nil {
@@ -458,6 +465,11 @@ func (s *Store) UpdateVideo(ctx context.Context, videoID string, values map[stri
 				updates["folder_position"] = position
 			}
 		}
+		if settings, ok := values["settings"].(map[string]any); ok {
+			if err := s.updateSettingsTx(ctx, tx, videoID, settings, currentOwner); err != nil {
+				return err
+			}
+		}
 		if len(updates) == 0 {
 			return nil
 		}
@@ -508,7 +520,7 @@ func (s *Store) UpdateVideo(ctx context.Context, videoID string, values map[stri
 	if err != nil {
 		return nil, err
 	}
-	return s.GetVideo(ctx, videoID, nil)
+	return s.GetVideo(ctx, videoID, owner)
 }
 
 // UpdateSettings merges a settings patch into the video's saved settings.
@@ -518,15 +530,17 @@ func (s *Store) UpdateVideo(ctx context.Context, videoID string, values map[stri
 // shared schema so the stored value is exactly what the player and the export
 // receive.
 func (s *Store) UpdateSettings(ctx context.Context, videoID string, settings map[string]any, owner *string) (map[string]any, error) {
-	current, err := s.getVideo(ctx, videoID, owner, false)
-	if err == ErrNotFound {
-		return nil, ErrNotFound
+	return s.UpdateVideo(ctx, videoID, map[string]any{"settings": settings}, owner)
+}
+
+// Commit caption defaults and video metadata together, after field validation.
+func (s *Store) updateSettingsTx(ctx context.Context, tx *sql.Tx, videoID string, settings map[string]any, ownerKey string) error {
+	var raw sql.NullString
+	if err := tx.QueryRowContext(ctx, "SELECT settings_json FROM videos WHERE id = ?", videoID).Scan(&raw); err != nil {
+		return err
 	}
-	if err != nil {
-		return nil, err
-	}
-	merged := map[string]any{}
-	if saved, ok := current["settings"].(map[string]any); ok {
+	merged := DefaultSettings()
+	if saved, ok := jsonLoads(raw.String, map[string]any{}).(map[string]any); ok {
 		for key, value := range saved {
 			merged[key] = value
 		}
@@ -560,34 +574,25 @@ func (s *Store) UpdateSettings(ctx context.Context, videoID string, settings map
 	// Build shared memory from its current value and only the caption fields
 	// explicitly patched; an older video's saved settings may be stale.
 	captionPatch := captionDefaultsPatch(settings)
-	ownerKey := textOf(current["owner"])
-	if owner != nil && *owner != "" {
-		ownerKey = *owner
-	}
 	encoded, err := json.Marshal(merged)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	if err := s.tx(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.Exec("UPDATE videos SET settings_json = ? WHERE id = ?", string(encoded), videoID); err != nil {
-			return err
-		}
-		if len(captionPatch) == 0 || ownerKey == "" {
-			return nil
-		}
-		defaults, err := captionDefaultsForTx(ctx, tx, ownerKey)
-		if err != nil {
-			return err
-		}
-		payload := mergeCaptionDefaults(defaults, captionPatch)
-		if equalCaptionDefaults(captionDefaultsPayload(defaults), payload) {
-			return nil
-		}
-		return rememberCaptionDefaultsTx(ctx, tx, ownerKey, payload, s.timestamp())
-	}); err != nil {
-		return nil, err
+	if _, err := tx.Exec("UPDATE videos SET settings_json = ? WHERE id = ?", string(encoded), videoID); err != nil {
+		return err
 	}
-	return s.GetVideo(ctx, videoID, owner)
+	if len(captionPatch) == 0 || ownerKey == "" {
+		return nil
+	}
+	defaults, err := captionDefaultsForTx(ctx, tx, ownerKey)
+	if err != nil {
+		return err
+	}
+	payload := mergeCaptionDefaults(defaults, captionPatch)
+	if equalCaptionDefaults(captionDefaultsPayload(defaults), payload) {
+		return nil
+	}
+	return rememberCaptionDefaultsTx(ctx, tx, ownerKey, payload, s.timestamp())
 }
 
 // cleanGlossary keeps the usable term pairs and drops everything else.
@@ -638,6 +643,13 @@ func (s *Store) DeleteVideo(ctx context.Context, videoID string, owner *string) 
 		}
 		if err != nil {
 			return err
+		}
+		var busy bool
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM processing_jobs WHERE video_id=? AND status IN ('queued','running'))", videoID).Scan(&busy); err != nil {
+			return err
+		}
+		if busy {
+			return &ConflictError{Reason: "影片正在背景處理，完成前不能刪除。"}
 		}
 		rows, err := tx.Query(
 			"SELECT storage_key FROM media_assets WHERE video_id = ? UNION SELECT ?",

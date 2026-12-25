@@ -80,7 +80,8 @@ func (r *run) questions() []question {
 	list := []question{}
 	for n := range r.state.Ideas {
 		item := &r.state.Ideas[n]
-		hunks := r.words(item.Before, item.After).hunks
+		c := r.words(item.Before, item.After)
+		hunks := c.hunks
 		if len(item.Verdicts) != len(hunks) {
 			item.Verdicts = make([]string, len(hunks))
 			for i, h := range hunks {
@@ -90,7 +91,7 @@ func (r *run) questions() []question {
 			}
 		}
 		for i, h := range hunks {
-			if item.Verdicts[i] == pickRule || r.refused(item.Cue, h) {
+			if item.Verdicts[i] == pickRule || r.refused(item.Cue, h) || r.guarded(c, h) {
 				continue
 			}
 			list = append(list, question{idea: n, hunk: i, flipped: flip(item.Cue, h)})
@@ -357,7 +358,7 @@ func (r *run) overrule() {
 	s := r.state
 	for _, change := range slices.Clone(s.Changes) {
 		guess := hunk{from: change.From, to: change.To}
-		if change.Heard || r.ruled(guess) {
+		if change.Heard || r.ruled(guess) || r.advised(change.From, change.To) {
 			continue
 		}
 		at := r.at[change.Cue]
@@ -449,7 +450,7 @@ func (r *run) recheck() []idea {
 			vouched := slices.ContainsFunc(r.state.Changes, func(c Change) bool {
 				return c.Cue == cue.ID && c.Heard && strings.Contains(squash(h.from), squash(c.To))
 			})
-			return !vouched && !r.ruled(hunk{from: h.to, to: h.from})
+			return !vouched && !r.ruled(hunk{from: h.to, to: h.from}) && !r.advised(h.to, h.from)
 		})
 		if first != text {
 			ideas = append(ideas, idea{Cue: cue.ID, Source: fromRecord, Before: text, After: first})
@@ -598,8 +599,14 @@ func (r *run) decide(item idea, c comparison, index int, verdict string) (outcom
 	switch {
 	case verdict == pickRule:
 		return admit, false
-	case h.trifling():
+	case h.trifling() || r.guarded(c, h):
 		return refuse, false
+	case r.advised(h.from, h.to):
+		// It takes a sentence that is clearly about the other word to go against the owner.
+		if verdict == pickOld || verdict == pickNeither {
+			return refuse, false
+		}
+		return admit, favour > 0
 	case r.renames(c, h):
 		return refuse, false
 	case small.MatchString(h.from) && small.MatchString(h.to) && !h.inaudible() && r.listed(h.from, h.to) == "":

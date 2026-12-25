@@ -20,31 +20,13 @@ import (
 //     stripped before any handler runs, so a browser session can never be
 //     ridden into /api/v1 (no CSRF surface) and /api/v1 never widens the
 //     cookie API.
-//   - Library routes are an explicit allow-list of read-only GET handlers
-//     (scope vidora.read). Nothing that writes, asks the AI, shares, deletes
-//     or streams media is reachable.
+//   - Library routes are specified in library_routes.txt. REST and MCP share
+//     validation and dispatch. All new operations are denied by default.
 //   - /api/v1/admin/* mirrors the administration console /api/admin/* for
 //     credentials with scope vidora.admin. The console's own checks decide
 //     every request: deployment role, per-endpoint capability and the
 //     full-admin gates, so an admin credential can do exactly what the
 //     account can do in the console — no more.
-
-// v1ReadRoutes maps each registered read pattern to the handler path it
-// serves. Path values are validated before they are substituted.
-var v1ReadRoutes = map[string]string{
-	"GET /api/v1/videos":                              "/api/videos",
-	"GET /api/v1/videos/{videoId}":                    "/api/videos/{videoId}",
-	"GET /api/v1/videos/{videoId}/chapters":           "/api/videos/{videoId}/chapters",
-	"GET /api/v1/videos/{videoId}/reading":            "/api/videos/{videoId}/reading",
-	"GET /api/v1/videos/{videoId}/notes":              "/api/videos/{videoId}/notes",
-	"GET /api/v1/videos/{videoId}/subtitle-revisions": "/api/videos/{videoId}/subtitle-revisions",
-	"GET /api/v1/videos/{videoId}/job":                "/api/videos/{videoId}/job",
-	"GET /api/v1/folders":                             "/api/folders",
-	"GET /api/v1/jobs":                                "/api/jobs",
-	"GET /api/v1/jobs/{jobId}":                        "/api/jobs/{jobId}",
-	"GET /api/v1/jobs/{jobId}/logs":                   "/api/jobs/{jobId}/logs",
-	"GET /api/v1/languages":                           "/api/languages",
-}
 
 var (
 	v1JobIDPattern = regexp.MustCompile(`^[A-Za-z0-9-]{1,64}$`)
@@ -97,72 +79,6 @@ func internalRequest(r *http.Request, method, path, rawQuery string) *http.Reque
 		inner.Header.Del(name)
 	}
 	return inner
-}
-
-// v1ReadPath resolves a matched read pattern into the handler path, or "" when
-// a path value fails validation.
-func v1ReadPath(pattern string, value func(string) string) string {
-	template, ok := v1ReadRoutes[pattern]
-	if !ok {
-		return ""
-	}
-	if strings.Contains(template, "{videoId}") {
-		videoID := value("videoId")
-		if !objectIDParam(videoID) {
-			return ""
-		}
-		template = strings.Replace(template, "{videoId}", videoID, 1)
-	}
-	if strings.Contains(template, "{jobId}") {
-		jobID := value("jobId")
-		if !v1JobIDPattern.MatchString(jobID) {
-			return ""
-		}
-		template = strings.Replace(template, "{jobId}", jobID, 1)
-	}
-	return template
-}
-
-// apiV1Read serves the read-only library allow-list.
-func (s *Server) apiV1Read(w http.ResponseWriter, r *http.Request) {
-	w = &noStoreWriter{ResponseWriter: w}
-	r.Header.Del("Cookie")
-	principal := s.authenticateBearer(w, r, apitoken.ScopeRead, false)
-	if principal == nil {
-		return
-	}
-	// Refusals after the key checked out are on the trail too, so the owner
-	// can see a key being used to probe.
-	refuse := func(status int, message string) {
-		s.writeError(w, status, message)
-		s.recordAPIActivity(r.Context(), r, principal, store.UserActivityAPI,
-			r.Pattern, http.MethodGet, r.URL.Path, status)
-	}
-	if len(r.URL.RawQuery) > maxV1QueryLength {
-		refuse(http.StatusRequestURITooLong, "查詢參數過長。")
-		return
-	}
-	target := v1ReadPath(r.Pattern, r.PathValue)
-	if target == "" {
-		refuse(http.StatusNotFound, messageAPINotFound)
-		return
-	}
-	rawQuery := r.URL.RawQuery
-	if target == "/api/videos" || target == "/api/jobs" {
-		normalized, message := normalizeV1Paging(r.URL.Query())
-		if message != "" {
-			refuse(http.StatusBadRequest, message)
-			return
-		}
-		rawQuery = normalized
-	}
-	inner := internalRequest(withPrincipal(r, principal), http.MethodGet, target, rawQuery)
-	inner.Body = http.NoBody
-	inner.ContentLength = 0
-	recorder := &statusRecorder{ResponseWriter: w}
-	s.api(recorder, inner)
-	s.recordAPIActivity(r.Context(), r, principal, store.UserActivityAPI,
-		r.Pattern, http.MethodGet, r.URL.Path, recorder.statusCode())
 }
 
 const (
@@ -287,6 +203,10 @@ func (s *Server) apiV1Admin(w http.ResponseWriter, r *http.Request) {
 		inner.Header.Set("Content-Type", "application/json")
 	}
 	recorder := &statusRecorder{ResponseWriter: w}
+	if v1PaidAdmin(method, suffix) && !s.requireV1Approval(recorder, inner, principal) {
+		refused(recorder.statusCode())
+		return
+	}
 	s.adminAPI(recorder, inner)
 	s.recordAPIActivity(r.Context(), r, principal, store.UserActivityAPI,
 		r.Method+" "+activityRoute(r.URL.Path), r.Method, r.URL.Path, recorder.statusCode())
@@ -298,13 +218,6 @@ func (s *Server) apiV1Admin(w http.ResponseWriter, r *http.Request) {
 		s.auditAPI(r.Context(), principal.Email, "api.admin_request", r.Method+" /api/admin/"+suffix,
 			via+" status="+itoa(recorder.statusCode()))
 	}
-}
-
-// apiV1Fallback answers unknown /api/v1 paths with the JSON envelope. Known
-// read routes answer other methods with 405 through Server.get.
-func (s *Server) apiV1Fallback(w http.ResponseWriter, r *http.Request) {
-	w = &noStoreWriter{ResponseWriter: w}
-	s.writeError(w, http.StatusNotFound, messageAPINotFound)
 }
 
 func itoa(value int) string { return strconv.Itoa(value) }

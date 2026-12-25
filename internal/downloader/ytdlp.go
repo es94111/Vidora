@@ -126,6 +126,19 @@ func (fetcher *Fetcher) run(ctx context.Context, target, operation string, optio
 	return stdout.Bytes(), nil
 }
 
+// Redact before taking the tail so truncation cannot separate a signed URL
+// or a credential header from the prefix that identifies it.
+var (
+	extractorURL    = regexp.MustCompile(`(?i)https?://[^\s]+`)
+	extractorHeader = regexp.MustCompile(`(?i)\b(authorization|proxy-authorization|cookie|set-cookie|x-api-key)\s*:[^\r\n]*`)
+)
+
+func extractorLogTail(stderr string) string {
+	masked := extractorHeader.ReplaceAllString(stderr, "${1}: [已隱藏]")
+	masked = extractorURL.ReplaceAllString(masked, "[已隱藏網址]")
+	return logging.TailRunes(strings.TrimSpace(masked), logging.MaxTailRunes)
+}
+
 // logFailure sends the extractor's stderr tail to the process log so container
 // logs (docker logs, Synology Container Manager) show why a download failed.
 // The tail is operator-facing only: it never enters the user-visible message.
@@ -134,7 +147,7 @@ func (fetcher *Fetcher) logFailure(operation, stderr string, err error) {
 		return
 	}
 	fetcher.Logf("yt-dlp %s failed: %v; stderr tail: %s",
-		operation, err, logging.TailRunes(strings.TrimSpace(stderr), logging.MaxTailRunes))
+		operation, err, extractorLogTail(stderr))
 }
 
 // extractorError keeps raw stderr available for classification. Its public

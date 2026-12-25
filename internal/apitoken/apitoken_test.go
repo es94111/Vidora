@@ -44,6 +44,9 @@ func TestScopes(t *testing.T) {
 	if !ok || JoinScopes(scopes) != "vidora.read vidora.admin" {
 		t.Fatalf("ParseScopes = %v, %v", scopes, ok)
 	}
+	if got, ok := ParseScopes("vidora.ai vidora.write vidora.read"); !ok || JoinScopes(got) != "vidora.read vidora.write vidora.ai" {
+		t.Fatalf("paid and write scopes = %v, %v", got, ok)
+	}
 	if _, ok := ParseScopes("vidora.read openid"); ok {
 		t.Fatal("unknown scope accepted")
 	}

@@ -391,28 +391,6 @@ func (s *Server) apiDeleteFolder(w http.ResponseWriter, r *http.Request, folderI
 		s.writeError(w, http.StatusConflict, "請先封存資料夾，再永久刪除。")
 		return
 	}
-	active, err := s.store.ListJobs(r.Context(), true, &owner)
-	if err != nil {
-		s.storeFailure(w, err)
-		return
-	}
-	videos, err := s.store.ListVideos(r.Context(), store.LibraryQuery{FolderID: &folderID, Owner: &owner})
-	if err != nil {
-		s.storeFailure(w, err)
-		return
-	}
-	videoIDs := make(map[string]bool, len(videos))
-	for _, video := range videos {
-		if id, ok := video["id"].(string); ok {
-			videoIDs[id] = true
-		}
-	}
-	for _, job := range active {
-		if id, ok := job["video_id"].(string); ok && videoIDs[id] {
-			s.writeError(w, http.StatusConflict, "資料夾內有影片正在背景處理，請等待完成或取消後再刪除。")
-			return
-		}
-	}
 	summary, err := s.store.DeleteFolder(r.Context(), folderID, &owner, expectedRevision)
 	if err != nil {
 		s.storeFailure(w, err)
@@ -470,16 +448,9 @@ func (s *Server) apiUpdateVideo(w http.ResponseWriter, r *http.Request, videoID 
 		writeJSON(w, http.StatusOK, map[string]any{"video": updated})
 		return
 	}
-	if settings, ok := body["settings"].(map[string]any); ok {
-		video, err = s.store.UpdateSettings(r.Context(), videoID, settings, &owner)
-		if err != nil {
-			s.storeFailure(w, err)
-			return
-		}
-	}
 	values := map[string]any{}
 	for _, key := range []string{"title", "translated_title", "duration_ms", "folder_id",
-		"favorite", "last_played_ms", "tags"} {
+		"favorite", "last_played_ms", "tags", "settings"} {
 		if value, present := body[key]; present {
 			values[key] = value
 		}
@@ -512,15 +483,6 @@ func (s *Server) apiDeleteVideo(w http.ResponseWriter, r *http.Request, videoID 
 		return
 	} else if err != nil {
 		s.storeFailure(w, err)
-		return
-	}
-	job, err := s.store.LatestJob(r.Context(), videoID, &owner)
-	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		s.storeFailure(w, err)
-		return
-	}
-	if status, _ := job["status"].(string); status == "queued" || status == "running" {
-		s.writeError(w, http.StatusConflict, "影片正在背景處理，完成前不能刪除。")
 		return
 	}
 	mediaKeys, err := s.store.DeleteVideo(r.Context(), videoID, &owner)

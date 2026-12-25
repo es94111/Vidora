@@ -115,7 +115,7 @@ struct ReviewView: View {
                     if !item.isName && (editing || item.elsewhere > 0) {
                         Toggle("這支影片同樣的寫法一起改", isOn: $everywhere)
                     }
-                    Toggle("之後的影片也用這個寫法", isOn: $remember)
+                    Toggle("加入 AI 校正辭典，供日後校正參考", isOn: $remember)
                 }
             }
             Section { actions(item) }

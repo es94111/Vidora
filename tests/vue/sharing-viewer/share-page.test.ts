@@ -335,7 +335,7 @@ describe("share page chapters host", () => {
 });
 
 describe("ShareAskPanel standalone rendering", () => {
-  it("renders the legacy form copy verbatim", () => {
+  function mountPanel() {
     const frame = fakeFrameControl();
     const model = createShareAskModel({
       client: {
@@ -356,6 +356,11 @@ describe("ShareAskPanel standalone rendering", () => {
       global: { stubs: { teleport: true } },
     });
     wrappers.push(wrapper);
+    return { model, wrapper };
+  }
+
+  it("renders the legacy form copy verbatim", () => {
+    const { wrapper } = mountPanel();
     const text = wrapper.text();
     expect(text).toContain(SHARE_VIEWER_COPY.askHeading);
     expect(text).toContain(SHARE_VIEWER_COPY.askClear);
@@ -364,6 +369,25 @@ describe("ShareAskPanel standalone rendering", () => {
     expect(text).toContain(SHARE_VIEWER_COPY.askStop.trim());
     expect(wrapper.get('[data-testid="share-ask-input"]').attributes("placeholder"))
       .toBe(SHARE_VIEWER_COPY.askQuestionPlaceholder);
+  });
+
+  it("keeps answer links and both source lists consistent for readers and screen readers", async () => {
+    const { model, wrapper } = mountPanel();
+    const url = "https://example.test/notes?a=1&b=2";
+    const draft = "https://example.test:port/notes";
+    model.turns.value = [{
+      role: "assistant", content: `[A & B](${url}) 與 [草稿](${draft})`, frameDataUrl: null,
+      sources: [], metadata: { model: null }, pending: false, local: false,
+      webSources: [{ title: "A & B", url }, { title: "草稿", url: draft }],
+    }];
+    await wrapper.vm.$nextTick();
+    expect(wrapper.get(".chat-answer").text()).toContain(`[草稿](${draft})`);
+    for (const selector of [".chat-answer a", ".web-source-list a", ".share-ask-web-sources a"]) {
+      const links = wrapper.findAll(selector);
+      expect(links).toHaveLength(1);
+      expect(links[0].text()).toBe("A & B");
+      expect(links[0].attributes()).toMatchObject({ href: url, target: "_blank", rel: "noopener noreferrer" });
+    }
   });
 
   it("shows the captured frame in the composer and submitted question", async () => {

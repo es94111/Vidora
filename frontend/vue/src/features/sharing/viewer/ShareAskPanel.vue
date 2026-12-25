@@ -13,6 +13,7 @@
  * (V03), and no retention/management wording appears (AGENTS.md).
  */
 import { computed, ref } from "vue";
+import { safeLinkTarget } from "../../reading/readingMarkdown";
 import type { ShareAskModel, ShareAskTurnView } from "./shareAskState";
 import ShareAskMessage from "./ShareAskMessage.vue";
 import { listDurationLabel, SHARE_ASK_SUGGESTIONS, SHARE_VIEWER_COPY } from "./viewerCopy";
@@ -40,8 +41,8 @@ const answerSources = computed(() => {
 const answerWebSources = computed(() => {
   const turn = [...props.model.turns.value].reverse().find((entry) => entry.role === "assistant" && !entry.pending && !entry.local);
   return (turn?.webSources ?? []).slice(0, 8).flatMap((source) => {
-    const target = String(source.url ?? "").trim();
-    if (!/^https?:\/\/[^\s]+$/i.test(target)) return [];
+    const target = safeLinkTarget(source.url);
+    if (!target) return [];
     return [{ href: target, title: String(source.title || target).replace(/\s+/g, " ").trim().slice(0, 120) }];
   });
 });

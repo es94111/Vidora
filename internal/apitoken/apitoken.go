@@ -31,16 +31,17 @@ const (
 	PrefixRefresh  = "vdr_rt_"
 )
 
-// Scopes. ScopeRead covers the read-only library endpoints; ScopeAdmin covers
-// the administration console mirror at /api/v1/admin, where the caller's own
-// deployment role still decides every capability.
+// Scopes separate reading, no-cost changes, metered AI operations and the admin
+// console. ScopeAdmin still requires the account's deployment role.
 const (
 	ScopeRead  = "vidora.read"
+	ScopeWrite = "vidora.write"
+	ScopeAI    = "vidora.ai"
 	ScopeAdmin = "vidora.admin"
 )
 
 // AllScopes lists every scope in canonical order.
-var AllScopes = []string{ScopeRead, ScopeAdmin}
+var AllScopes = []string{ScopeRead, ScopeWrite, ScopeAI, ScopeAdmin}
 
 // Lifetimes chosen with the project owner (2026-12-15).
 const (

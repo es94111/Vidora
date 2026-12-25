@@ -243,14 +243,16 @@ func (r *run) capitalised(name string) bool {
 // vouched reports a spelling somebody wrote: in the title or in a word list.
 func (r *run) vouched(name string) bool {
 	listed := func(t ai.GlossaryTerm) bool { return within(name, t.Source) || within(name, t.Target) }
-	return within(name, r.options.Theme) || slices.ContainsFunc(r.options.Dictionary, listed) || slices.ContainsFunc(r.options.Terms, listed)
+	return within(name, r.options.Theme) || slices.ContainsFunc(r.options.Dictionary, listed) || slices.ContainsFunc(r.options.Terms, listed) ||
+		slices.ContainsFunc(r.guard, func(word confusion) bool { return within(name, word.right) })
 }
 
 // owned reports words on one of the owner's lists.
 func (r *run) owned(words string) bool {
 	key := squash(bare(words))
 	same := func(t ai.GlossaryTerm) bool { return squash(t.Source) == key || squash(t.Target) == key }
-	return slices.ContainsFunc(r.options.Dictionary, same) || slices.ContainsFunc(r.options.Terms, same)
+	return slices.ContainsFunc(r.options.Dictionary, same) || slices.ContainsFunc(r.options.Terms, same) ||
+		slices.ContainsFunc(r.guard, func(word confusion) bool { return word.key == key })
 }
 
 // fromTitle reports a change that brings in a word only the title vouches for: it

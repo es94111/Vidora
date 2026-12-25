@@ -327,6 +327,42 @@ func TestAdminLoginRateLimitSettingsRoundTrip(t *testing.T) {
 	}
 }
 
+func TestAdminAlertFieldsByRole(t *testing.T) {
+	server, manager, service := adminTestServer(t)
+	now := service.Now().Format(time.RFC3339)
+	if _, err := service.Store.DB().Exec(`INSERT INTO admin_alerts
+		(id,dedup_key,kind,title,message,severity,metadata,created_at,updated_at,last_notified_at,acknowledged_at,acknowledged_by)
+		VALUES ('a1','budget-1','budget','Title','Message','warning','{"count":2}',?,?,?,?,?)`,
+		now, now, now, now, adminTestStaff); err != nil {
+		t.Fatal(err)
+	}
+	for _, actor := range []string{adminTestViewer, adminTestStaff} {
+		recorder := adminRequest(t, server, http.MethodGet, "/api/admin/alerts",
+			signedIn(t, manager, actor), "", nil)
+		var page struct {
+			Items []map[string]any `json:"items"`
+			Total int              `json:"total"`
+		}
+		if recorder.Code != http.StatusOK || json.Unmarshal(recorder.Body.Bytes(), &page) != nil ||
+			page.Total != 1 || len(page.Items) != 1 || page.Items[0]["severity"] != "warning" {
+			t.Fatalf("unexpected alert page: %d %s", recorder.Code, recorder.Body)
+		}
+		item := page.Items[0]
+		_, metadata := item["metadata"]
+		_, dedup := item["dedup_key"]
+		if actor == adminTestViewer {
+			const hidden = "（唯讀角色已遮蔽內容）"
+			if metadata || dedup || item["title"] != hidden || item["message"] != hidden ||
+				item["acknowledged_by"] != "•••@example.test" {
+				t.Errorf("viewer alert = %v", item)
+			}
+		} else if !metadata || !dedup || item["title"] != "Title" || item["message"] != "Message" ||
+			item["acknowledged_by"] != adminTestStaff {
+			t.Errorf("admin alert = %v", item)
+		}
+	}
+}
+
 func TestAdminCostsMaskViewerEmails(t *testing.T) {
 	server, manager, service := adminTestServer(t)
 	month := time.Now().UTC().Format("2006-01")

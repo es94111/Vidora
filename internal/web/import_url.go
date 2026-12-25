@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -279,6 +280,13 @@ func (s *Server) apiConfirmPlaylistImport(w http.ResponseWriter, r *http.Request
 			return
 		}
 		options.Selection = selection
+	}
+	if principalOf(r) != nil {
+		quantity, _ := strconv.Atoi(r.Header.Get("X-Vidora-AI-Quantity"))
+		if selected := len(anyListOf(body["selected_ids"])); selected > 0 && selected != quantity {
+			s.writeError(w, http.StatusPreconditionRequired, "同意的數量必須與這次選擇的影片數相同。")
+			return
+		}
 	}
 	outcome, replayed, err := s.store.ConsumePlaylistImportPreview(ctx, previewID,
 		body["selected_ids"], owner, s.autoProcessReady(ctx), options)

@@ -7,7 +7,7 @@
  */
 import { computed, ref, shallowRef, type ShallowRef } from "vue";
 import { defineStore } from "pinia";
-import { createWorkspaceClient, type WorkspaceProofreadingApi, type WorkspaceTransferClient } from "../api/clients/workspace";
+import { createWorkspaceClient, type WorkspaceProofreadingApi } from "../api/clients/workspace";
 import { isApiError, isCancelled } from "../api/errors";
 import type { LexiconEntryInfo } from "../api/types";
 import type {
@@ -20,8 +20,7 @@ import { failureMessage, failureStatus } from "../features/captions/conflict";
 import { useCaptionsStore } from "./captions";
 import { useLibraryStore } from "./library";
 
-type ProofreadingClient = WorkspaceProofreadingApi
-  & Pick<WorkspaceTransferClient, "getCorrectionLexicon" | "saveCorrectionLexicon">;
+type ProofreadingClient = WorkspaceProofreadingApi;
 
 /** 復原一次決定所需的資料：這次改到的每一段原本是什麼、改成什麼，以及詞庫的變化。 */
 interface UndoRecord {
@@ -181,7 +180,7 @@ export const useProofreadingStore = defineStore("proofreading", () => {
   }
 
   async function dictionary(): Promise<LexiconEntryInfo[]> {
-    return (await api().getCorrectionLexicon()).entries;
+    return (await api().getProofreadingDictionary()).entries;
   }
 
   function without(rules: readonly LexiconEntryInfo[], others: readonly LexiconEntryInfo[]): LexiconEntryInfo[] {
@@ -192,10 +191,10 @@ export const useProofreadingStore = defineStore("proofreading", () => {
   async function forget(record: UndoRecord): Promise<void> {
     const change = await record.rules;
     if (!change || change.added.length === 0) return;
-    const lexicon = await api().getCorrectionLexicon();
+    const lexicon = await api().getProofreadingDictionary();
     const kept = without(lexicon.entries, change.added);
     const lost = change.lost.filter((rule) => !kept.some((other) => other.source === rule.source));
-    await api().saveCorrectionLexicon({ entries: [...kept, ...lost], revision: lexicon.revision });
+    await api().saveProofreadingDictionary({ entries: [...kept, ...lost], revision: lexicon.revision });
   }
 
   /** 復原上一個決定：文字改回原樣，項目回到待確認。 */

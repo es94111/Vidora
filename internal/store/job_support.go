@@ -44,18 +44,19 @@ func (s *Store) RecordDetectedLanguage(ctx context.Context, videoID, code string
 	})
 }
 
-// CorrectionSnapshot pins the rules a new job must apply.
+// CorrectionSnapshot pins both dictionaries for a new job.
 //
 // A retry reproduces the same output even after the account rules changed,
 // which is why the revision travels with the rules.
 func (s *Store) CorrectionSnapshot(ctx context.Context, owner string) (map[string]any, error) {
-	lexicon, err := s.GetCorrectionLexicon(ctx, owner)
+	dictionaries, revision, err := s.readDictionaries(ctx, owner, DictionaryTranscription, DictionaryProofreading)
 	if err != nil {
 		return nil, err
 	}
 	return map[string]any{
-		"revision": lexicon["revision"],
-		"rules":    lexicon["entries"],
+		"revision": revision,
+		"rules":    ruleRows(dictionaries[DictionaryTranscription]),
+		"advice":   ruleRows(dictionaries[DictionaryProofreading]),
 	}, nil
 }
 
@@ -64,16 +65,22 @@ func (s *Store) CorrectionSnapshot(ctx context.Context, owner string) (map[strin
 // A job always uses the snapshot taken when it was created; only a job without
 // one falls back to the account's live rules.
 func (s *Store) ResolveCorrections(ctx context.Context, owner string, snapshot any) ([]corrections.Rule, error) {
+	return s.pinnedDictionary(ctx, owner, snapshot, "rules", DictionaryTranscription)
+}
+
+// ResolveAdvice returns what the owner wants the AI to know when it proofreads.
+func (s *Store) ResolveAdvice(ctx context.Context, owner string, snapshot any) ([]corrections.Rule, error) {
+	return s.pinnedDictionary(ctx, owner, snapshot, "advice", DictionaryProofreading)
+}
+
+func (s *Store) pinnedDictionary(ctx context.Context, owner string, snapshot any, key, kind string) ([]corrections.Rule, error) {
 	if pinned, ok := snapshot.(map[string]any); ok {
-		if rules, ok := pinned["rules"].([]any); ok {
+		if rules, ok := pinned[key].([]any); ok {
 			return corrections.Clean(rules)
 		}
 	}
-	lexicon, err := s.GetCorrectionLexicon(ctx, owner)
-	if err != nil {
-		return nil, err
-	}
-	return corrections.Clean(anySlice(lexicon["entries"]))
+	rules, _, err := s.Dictionary(ctx, owner, kind)
+	return rules, err
 }
 
 // EffectiveGlossary merges the account glossary with the video's own terms.

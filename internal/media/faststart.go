@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/es94111/vidora/internal/logging"
 )
 
 // faststartTimeout bounds one lossless remux. Copying streams is I/O
@@ -90,12 +92,14 @@ func RearrangeFaststart(ctx context.Context, ffmpegPath, path string) (string, e
 	ctx, cancel := context.WithTimeout(ctx, faststartTimeout)
 	defer cancel()
 	command := exec.CommandContext(ctx, ffmpegPath,
-		"-hide_banner", "-loglevel", "error", "-y",
-		"-i", path, "-map", "0", "-c", "copy", "-movflags", "+faststart",
+		"-hide_banner", "-nostdin", "-loglevel", "error", "-y",
+		"-protocol_whitelist", "file", "-i", path, "-map", "0", "-c", "copy", "-movflags", "+faststart",
 		"-f", "mp4", output)
-	if result, err := command.CombinedOutput(); err != nil {
+	result := logging.NewTailBuffer(logging.MaxCaptureBytes)
+	command.Stdout, command.Stderr = result, result
+	if err := command.Run(); err != nil {
 		os.Remove(output)
-		return "", fmt.Errorf("faststart remux: %w: %s", err, strings.TrimSpace(string(result)))
+		return "", fmt.Errorf("faststart remux: %w: %s", err, result.Tail(logging.MaxTailRunes))
 	}
 	return output, nil
 }

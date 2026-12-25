@@ -287,12 +287,7 @@ func RedactRecords(result map[string]any, kind, actor string) map[string]any {
 	if Role(actor) != "viewer" {
 		return result
 	}
-	items, _ := result["items"].([]any)
-	for _, entry := range items {
-		item, ok := entry.(map[string]any)
-		if !ok {
-			continue
-		}
+	redact := func(item map[string]any) {
 		for _, field := range []string{"owner", "actor", "email", "acknowledged_by"} {
 			if value, present := item[field]; present {
 				item[field] = MaskedEmail(textOf(value))
@@ -308,6 +303,19 @@ func RedactRecords(result map[string]any, kind, actor string) map[string]any {
 			delete(item, "dedup_key")
 			if text := textOf(item["title"]); text != "" {
 				item["title"] = "（唯讀角色已遮蔽內容）"
+			}
+		}
+	}
+	// Admin queries return typed rows, while JSON-decoded pages use []any.
+	switch items := result["items"].(type) {
+	case []map[string]any:
+		for _, item := range items {
+			redact(item)
+		}
+	case []any:
+		for _, entry := range items {
+			if item, ok := entry.(map[string]any); ok {
+				redact(item)
 			}
 		}
 	}

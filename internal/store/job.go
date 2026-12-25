@@ -414,6 +414,12 @@ func (s *Store) LatestJob(ctx context.Context, videoID string, owner *string) (m
 	return JobPayload(row), nil
 }
 
+// HasActiveVideoJob includes older jobs even if a later job already finished.
+func (s *Store) HasActiveVideoJob(ctx context.Context, videoID string, owner *string) (bool, error) {
+	row, err := s.getRow(ctx, "SELECT id FROM processing_jobs WHERE video_id = ? AND status IN ('queued','running')"+ownerClause(owner)+" LIMIT 1", append([]any{videoID}, ownerArgs(owner)...)...)
+	return row != nil, err
+}
+
 // ListJobs returns jobs newest-first, optionally only the active ones.
 func (s *Store) ListJobs(ctx context.Context, activeOnly bool, owner *string) ([]map[string]any, error) {
 	jobs, _, err := s.ListJobsPage(ctx, activeOnly, owner, 0, 0)

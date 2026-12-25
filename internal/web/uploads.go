@@ -105,6 +105,7 @@ func (s *Server) requireUploadVideo(w http.ResponseWriter, r *http.Request, vide
 
 type processingOptions struct {
 	query            url.Values
+	selection        map[string]any
 	reviewRounds     int
 	correctionPasses *int // nil follows the deployment default
 }
@@ -142,6 +143,37 @@ func (s *Server) readProcessingOptions(w http.ResponseWriter, r *http.Request) (
 	return options, true
 }
 
+// Validate language before reading a body or consuming a resumable session.
+func (s *Server) readUploadOptions(w http.ResponseWriter, r *http.Request) (processingOptions, bool) {
+	options, ok := s.readProcessingOptions(w, r)
+	if !ok {
+		return options, false
+	}
+	if auto := options.query.Get("auto_process"); auto != "1" && auto != "true" {
+		return options, true
+	}
+	for _, key := range []string{"language", "language_selection"} {
+		if n := countQueryKey(r.URL.RawQuery, key); n > 1 || n != len(options.query[key]) {
+			s.writeError(w, http.StatusBadRequest, messageSelectionShape)
+			return options, false
+		}
+	}
+	if raw := strings.TrimSpace(options.query.Get("language_selection")); raw != "" {
+		var selection map[string]any
+		if json.Unmarshal([]byte(raw), &selection) != nil || selection == nil {
+			s.writeError(w, http.StatusBadRequest, messageSelectionShape)
+			return options, false
+		}
+	}
+	selection, err := selectionPayload(nil, options.query)
+	if err != nil {
+		s.writeError(w, http.StatusBadRequest, err.Error())
+		return options, false
+	}
+	options.selection = selection
+	return options, true
+}
+
 // countQueryKey counts a key in a raw query, malformed pairs included.
 func countQueryKey(raw, name string) int {
 	seen := 0
@@ -161,11 +193,16 @@ func (s *Server) apiUploadMedia(w http.ResponseWriter, r *http.Request, videoID 
 	if !ok {
 		return
 	}
+	decision, allowed := s.admitRequest(w, r, "upload", owner)
+	if !allowed {
+		return
+	}
+	defer decision.Release()
 	length, lengthErr := strconv.ParseInt(strings.TrimSpace(r.Header.Get("Content-Length")), 10, 64)
 	if lengthErr != nil {
 		length = 0
 	}
-	options, ok := s.readProcessingOptions(w, r)
+	options, ok := s.readUploadOptions(w, r)
 	if !ok {
 		return
 	}
@@ -182,6 +219,10 @@ func (s *Server) apiUploadMedia(w http.ResponseWriter, r *http.Request, videoID 
 	}
 	if mkErr := os.MkdirAll(directory, 0o755); mkErr != nil {
 		s.writeError(w, http.StatusInternalServerError, MessageInternal)
+		return
+	}
+	if !media.HasUploadSpace(directory, length) {
+		s.writeError(w, http.StatusInsufficientStorage, "伺服器暫存空間不足，請稍後再試。")
 		return
 	}
 	target, createErr := os.CreateTemp(directory, "vidora-upload-")
@@ -406,7 +447,7 @@ func (s *Server) apiCompleteUpload(w http.ResponseWriter, r *http.Request, video
 		s.writeError(w, http.StatusNotFound, "找不到這個上傳工作；它可能已完成或已過期。")
 		return
 	}
-	options, ok := s.readProcessingOptions(w, r)
+	options, ok := s.readUploadOptions(w, r)
 	if !ok {
 		return
 	}
@@ -453,6 +494,11 @@ func (s *Server) apiCancelUpload(w http.ResponseWriter, r *http.Request, videoID
 	}
 	removed, cancelErr := s.uploads.Cancel(uploadID, videoID, owner)
 	if cancelErr != nil {
+		var refusal *media.UploadError
+		if errors.As(cancelErr, &refusal) {
+			s.writeError(w, refusal.Status, refusal.Message)
+			return
+		}
 		s.writeError(w, http.StatusInternalServerError, MessageInternal)
 		return
 	}
@@ -475,14 +521,7 @@ func (s *Server) finalizeUpload(r *http.Request, videoID, owner, temporary, file
 	if autoProcess && !s.autoProcessReady(ctx) {
 		autoProcess = false
 	}
-	var selection map[string]any
-	if autoProcess {
-		resolved, err := selectionPayload(map[string]any{}, query)
-		if err != nil {
-			return nil, nil, rejectUpload(http.StatusBadRequest, err.Error())
-		}
-		selection = resolved
-	}
+	selection := options.selection
 	switcher := s.mediaSwitcher()
 	var durationMS int64
 	if media.AudioContentType(filename) != "" {
@@ -501,7 +540,9 @@ func (s *Server) finalizeUpload(r *http.Request, videoID, owner, temporary, file
 		ctx = context.WithoutCancel(ctx)
 	} else {
 		var probed bool
-		durationMS, probed = speech.ProbeDurationMS(ctx, temporary)
+		probeCtx, cancel := context.WithTimeout(ctx, time.Minute)
+		durationMS, probed = speech.ProbeDurationMS(probeCtx, temporary)
+		cancel()
 		if !probed {
 			return nil, nil, rejectUpload(http.StatusServiceUnavailable, "讀取影片片長需要安裝 ffprobe。")
 		}

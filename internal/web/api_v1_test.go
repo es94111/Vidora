@@ -147,8 +147,8 @@ func TestAPIV1PersonalTokenLifecycle(t *testing.T) {
 	if legacy := apiCall(t, server, http.MethodGet, "/api/videos", bearer(secret), nil, ""); legacy.Code != http.StatusUnauthorized {
 		t.Fatalf("bearer on cookie API status = %d", legacy.Code)
 	}
-	// No write is reachable on the read allow-list.
-	if write := apiCall(t, server, http.MethodDelete, "/api/v1/videos/"+mine["id"].(string), bearer(secret), nil, ""); write.Code != http.StatusMethodNotAllowed {
+	// A read grant cannot use the new write operations.
+	if write := apiCall(t, server, http.MethodDelete, "/api/v1/videos/"+mine["id"].(string), bearer(secret), nil, ""); write.Code != http.StatusForbidden {
 		t.Fatalf("delete on v1 status = %d", write.Code)
 	}
 	if unknown := apiCall(t, server, http.MethodPost, "/api/v1/ask", bearer(secret), nil, "{}"); unknown.Code != http.StatusNotFound {
@@ -190,7 +190,7 @@ func TestAPIV1TokenValidationAndLimits(t *testing.T) {
 	}{
 		{`{"name":""}`, http.StatusBadRequest},
 		{`{"name":"a\u0000b"}`, http.StatusBadRequest},
-		{`{"name":"x","scopes":["vidora.write"]}`, http.StatusBadRequest},
+		{`{"name":"x","scopes":["vidora.unknown"]}`, http.StatusBadRequest},
 		{`{"name":"x","expires_in_days":366}`, http.StatusBadRequest},
 		{`{"name":"x","expires_in_days":1.5}`, http.StatusBadRequest},
 		{`{"name":"x","owner":"admin@example.test"}`, http.StatusBadRequest},

@@ -23,6 +23,7 @@ type confusion struct {
 	unless       []string // longer words that have the wrong ones in them and are right
 	last         bool     // the words are only wrong at the end of a clause
 	settled      bool     // the talk itself has shown that they are one word, see unite
+	own          bool     // the owner's advice
 }
 
 // What the table says about the wrong words.
@@ -74,8 +75,15 @@ func (c confusion) same(other confusion) bool { return c.key == other.key && c.r
 // Romanian. What a Taiwanese speaker's English turns into is everyday English in other
 // speech: tolerance for tube lens.
 func (r *run) table() []confusion {
+	own := []confusion{}
+	for _, pair := range r.options.Advice {
+		if c := taken(pair.From, pair.To); c.key != "" && c.key != squash(pair.To) {
+			c.kind, c.own = oneFits, true
+			own = append(own, c)
+		}
+	}
 	if r.foreign() {
-		return nil
+		return own
 	}
 	list := slices.Clone(confusions)
 	if r.chinese {
@@ -83,7 +91,31 @@ func (r *run) table() []confusion {
 		list = slices.DeleteFunc(list, func(c confusion) bool { return slices.ContainsFunc(chineseConfusions, c.same) })
 		list = append(list, chineseConfusions...)
 	}
-	return slices.DeleteFunc(list, func(c confusion) bool { return r.owned(c.wrong) })
+	list = slices.DeleteFunc(list, func(c confusion) bool {
+		return r.owned(c.wrong) || slices.ContainsFunc(own, func(o confusion) bool { return o.key == c.key })
+	})
+	for i, c := range list {
+		for _, word := range r.guard {
+			if strings.Contains(word.wrong, c.wrong) {
+				list[i].unless = append(slices.Clone(list[i].unless), word.wrong)
+			}
+		}
+	}
+	return append(list, own...)
+}
+
+// advised reports a change the owner's dictionary for the proofreading names.
+func (r *run) advised(from, to string) bool {
+	return slices.ContainsFunc(r.confusions, func(c confusion) bool { return c.own && c.key == squash(from) && squash(c.right) == squash(to) })
+}
+
+// guarded reports a change that would take away a word the owner calls right.
+func (r *run) guarded(c comparison, h hunk) bool {
+	return slices.ContainsFunc(r.guard, func(word confusion) bool {
+		return !strings.Contains(squash(h.to), word.key) && slices.ContainsFunc(word.find(c.a), func(at [2]int) bool {
+			return h.a0 < at[1] && at[0] < h.a1 || h.a0 == h.a1 && at[0] < h.a0 && h.a0 < at[1]
+		})
+	})
 }
 
 // listed says what the table knows about two words, in either order.

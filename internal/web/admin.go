@@ -327,8 +327,15 @@ func (s *Server) adminGet(r *http.Request, suffix string, query map[string]strin
 		if s.admin == nil {
 			return 0, nil, admin.New(503, "管理資料庫尚未就緒。")
 		}
-		result, err := alerts.List(ctx, s.admin.Store.DB(), anyQuery(query))
-		return http.StatusOK, result, err
+		page, err := alerts.List(ctx, s.admin.Store.DB(), anyQuery(query))
+		if err != nil || access.Role(actor) != "viewer" {
+			return http.StatusOK, page, err
+		}
+		result, err := recordMap(page)
+		if err != nil {
+			return 0, nil, err
+		}
+		return http.StatusOK, access.RedactRecords(result, suffix, actor), nil
 	case "pricing":
 		result, err := s.costService().ListPricing(ctx, anyQuery(query))
 		return http.StatusOK, result, err

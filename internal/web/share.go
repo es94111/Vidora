@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/es94111/vidora/internal/apitoken"
 	"github.com/es94111/vidora/internal/share"
 	"github.com/es94111/vidora/internal/store"
 )
@@ -14,6 +15,21 @@ const (
 	shareBodyLimit       = 16 * 1024
 	folderShareBodyLimit = 128 * 1024
 )
+
+// A link can let viewers spend the owner's AI allowance. Changing that
+// policy does not run a model. A write-only tool can still turn AI off.
+func (s *Server) readShareBody(w http.ResponseWriter, r *http.Request, limit int64) (map[string]any, bool) {
+	body, ok := readJSONBody(w, r, limit)
+	if !ok {
+		return nil, false
+	}
+	if principal := principalOf(r); principal != nil && !principal.has(apitoken.ScopeAI) &&
+		(body["allow_ai"] == true || body["ai_anonymous_limit"] != nil) {
+		s.writeError(w, http.StatusForbidden, "開放分享頁 AI 或設定匿名額度需要 vidora.ai 權限。")
+		return nil, false
+	}
+	return body, true
+}
 
 // shareManagement owns /api/videos/{id}/shares and /api/videos/{id}/shares/{share}.
 func (s *Server) shareManagement(w http.ResponseWriter, r *http.Request, videoID, shareID string) {
@@ -55,7 +71,7 @@ func (s *Server) shareManagement(w http.ResponseWriter, r *http.Request, videoID
 	}
 	switch {
 	case r.Method == http.MethodPost && shareID == "":
-		payload, ok := readJSONBody(w, r, shareBodyLimit)
+		payload, ok := s.readShareBody(w, r, shareBodyLimit)
 		if !ok {
 			return
 		}
@@ -66,7 +82,7 @@ func (s *Server) shareManagement(w http.ResponseWriter, r *http.Request, videoID
 		}
 		writeJSON(w, http.StatusCreated, map[string]any{"share": created})
 	case r.Method == http.MethodPut && shareID != "":
-		payload, ok := readJSONBody(w, r, shareBodyLimit)
+		payload, ok := s.readShareBody(w, r, shareBodyLimit)
 		if !ok {
 			return
 		}
@@ -145,7 +161,7 @@ func (s *Server) folderShareManagement(w http.ResponseWriter, r *http.Request, f
 	scope := share.FolderScope(folderID)
 	switch {
 	case r.Method == http.MethodPost && shareID == "":
-		payload, ok := readJSONBody(w, r, folderShareBodyLimit)
+		payload, ok := s.readShareBody(w, r, folderShareBodyLimit)
 		if !ok {
 			return
 		}
@@ -179,7 +195,7 @@ func (s *Server) folderShareManagement(w http.ResponseWriter, r *http.Request, f
 // folderShareUpdate keeps the four folder PUT intents apart: settings, a
 // change notification, AI limits and the video selection.
 func (s *Server) folderShareUpdate(w http.ResponseWriter, r *http.Request, folderID, shareID, owner string) {
-	payload, ok := readJSONBody(w, r, folderShareBodyLimit)
+	payload, ok := s.readShareBody(w, r, folderShareBodyLimit)
 	if !ok {
 		return
 	}

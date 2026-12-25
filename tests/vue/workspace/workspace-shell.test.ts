@@ -395,7 +395,7 @@ describe("features/workspace/WorkspaceShell — entries and copy", () => {
     await wrapper.get("#workspaceEmptyMoreButton").trigger("click");
     const menu = wrapper.get("#workspaceEmptyMoreMenu");
     expect(menu.attributes("hidden")).toBeUndefined();
-    expect(menu.findAll("button[data-panel-id]").map((item) => item.attributes("data-panel-id"))).toEqual(["jobs"]);
+    expect(menu.findAll("button[data-panel-id]").map((item) => item.attributes("data-panel-id"))).toEqual(["jobs", "personal-dictionaries"]);
     expect(menu.get('[aria-label="顯示與支援"]').text()).toContain("外觀設定鍵盤快捷鍵回報問題");
 
     await menu.get('[data-panel-id="jobs"]').trigger("click");

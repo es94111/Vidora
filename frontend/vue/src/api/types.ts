@@ -1244,6 +1244,21 @@ export function decodeLexiconInfo(value: unknown): LexiconInfo | null {
   };
 }
 
+/** Flatten grouped spelling variants for the review wizard's undo record. */
+export function decodeProofreadingDictionary(value: unknown): CorrectionLexiconInfo | null {
+  if (!isRecord(value) || value.kind !== "proofreading" || !Array.isArray(value.entries) ||
+      typeof value.revision !== "number" || !Number.isSafeInteger(value.revision)) return null;
+  const entries: LexiconEntryInfo[] = [];
+  for (const item of value.entries) {
+    if (!isRecord(item) || typeof item.right !== "string" || !Array.isArray(item.wrong)) return null;
+    for (const source of item.wrong.length ? item.wrong : [item.right]) {
+      if (typeof source !== "string" || !source) return null;
+      entries.push({ source, target: item.right });
+    }
+  }
+  return { entries, revision: value.revision, limit: readCount(value.limit), maxFieldLength: readCount(value.max_field_length) };
+}
+
 export function decodeCorrectionLexiconInfo(value: unknown): CorrectionLexiconInfo | null {
   if (!isRecord(value)) return null;
   return {

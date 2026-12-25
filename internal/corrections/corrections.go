@@ -8,7 +8,7 @@ package corrections
 
 import (
 	"fmt"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -17,7 +17,7 @@ import (
 
 // Limits mirrored from vidora/corrections.py.
 const (
-	MaxRules       = 200
+	MaxRules       = 2000
 	MaxFieldLength = 120
 	MaxNoteLength  = 160
 )
@@ -101,39 +101,52 @@ func Clean(entries []any) ([]Rule, error) {
 // At one position the longest matching rule wins, so “台北市“ is not eaten by
 // “台北“; between positions the leftmost wins. The replacement is never
 // rescanned, so “A → B“ and “B → C“ cannot chain into “C“.
-func ApplyText(text string, rules []Rule) (string, map[string]int) {
+func ApplyText(text string, rules []Rule) (string, map[string]int) { return Compile(rules).Apply(text) }
+
+// Book is a set of rules, ready to be applied to many texts.
+type Book struct{ byFirst map[rune][]compiledRule }
+
+type compiledRule struct {
+	Rule
+	source []rune
+}
+
+// Compile sorts the rules by their first character, longest first.
+func Compile(rules []Rule) Book {
+	book := Book{byFirst: map[rune][]compiledRule{}}
+	for _, rule := range rules {
+		if source := []rune(rule.Source); len(source) > 0 {
+			book.byFirst[source[0]] = append(book.byFirst[source[0]], compiledRule{rule, source})
+		}
+	}
+	for _, list := range book.byFirst {
+		slices.SortStableFunc(list, func(a, b compiledRule) int { return len(b.source) - len(a.source) })
+	}
+	return book
+}
+
+// Apply is ApplyText for a compiled book.
+func (b Book) Apply(text string) (string, map[string]int) {
 	counts := map[string]int{}
-	if text == "" || len(rules) == 0 {
+	if text == "" || len(b.byFirst) == 0 {
 		return text, counts
 	}
-	ordered := make([]Rule, len(rules))
-	copy(ordered, rules)
-	sort.SliceStable(ordered, func(i, j int) bool {
-		return runeLen(ordered[i].Source) > runeLen(ordered[j].Source)
-	})
 	runes := []rune(text)
 	pieces := make([]rune, 0, len(runes))
 	for cursor := 0; cursor < len(runes); {
-		matched := -1
-		for index := range ordered {
-			length := runeLen(ordered[index].Source)
-			if length == 0 || length > len(runes)-cursor {
-				continue
-			}
-			source := []rune(ordered[index].Source)
-			if hasWordBoundary(runes, cursor, length) && runesEqual(runes[cursor:cursor+length], source) {
-				matched = index
-				break
-			}
-		}
-		if matched < 0 {
+		list := b.byFirst[runes[cursor]]
+		at := slices.IndexFunc(list, func(rule compiledRule) bool {
+			end := cursor + len(rule.source)
+			return end <= len(runes) && slices.Equal(runes[cursor:end], rule.source) && hasWordBoundary(runes, cursor, len(rule.source))
+		})
+		if at < 0 {
 			pieces = append(pieces, runes[cursor])
 			cursor++
 			continue
 		}
-		pieces = append(pieces, []rune(ordered[matched].Target)...)
-		counts[ordered[matched].Source]++
-		cursor += runeLen(ordered[matched].Source)
+		pieces = append(pieces, []rune(list[at].Target)...)
+		counts[list[at].Source]++
+		cursor += len(list[at].source)
 	}
 	return string(pieces), counts
 }
@@ -146,14 +159,14 @@ func ApplyText(text string, rules []Rule) (string, map[string]int) {
 func ApplyToSegments(segments []map[string]any, rules []Rule) ([]map[string]any, map[string]int, int) {
 	corrected := make([]map[string]any, 0, len(segments))
 	totals := map[string]int{}
-	changed := 0
+	changed, book := 0, Compile(rules)
 	for _, segment := range segments {
 		updated := make(map[string]any, len(segment)+1)
 		for key, value := range segment {
 			updated[key] = value
 		}
 		original := PythonString(updated["source_text"])
-		text, counts := ApplyText(original, rules)
+		text, counts := book.Apply(original)
 		if text != original {
 			updated["source_text"] = text
 			updated["translated_text"] = ""
@@ -220,20 +233,6 @@ func hasWordBoundary(text []rune, start, length int) bool {
 	}
 	return true
 }
-
-func runesEqual(left, right []rune) bool {
-	if len(left) != len(right) {
-		return false
-	}
-	for index := range left {
-		if left[index] != right[index] {
-			return false
-		}
-	}
-	return true
-}
-
-func runeLen(value string) int { return len([]rune(value)) }
 
 func truncateRunes(value string, limit int) string {
 	runes := []rune(value)

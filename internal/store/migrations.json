@@ -1,6 +1,6 @@
 {
  "generated_by": "vidora/migrations.py (frozen at v1.46.0)",
- "latest_version": 74,
+ "latest_version": 75,
  "placeholders": {
   "now": "{{now}}",
   "uuid": "{{uuid}}"
@@ -2108,6 +2108,17 @@
    "statements": [
     {
      "sql": "ALTER TABLE videos ADD COLUMN last_played_at TEXT NOT NULL DEFAULT ''",
+     "params": []
+    }
+   ]
+  },
+  {
+   "version": 75,
+   "name": "correction_lexicon_kind",
+   "in_place": true,
+   "statements": [
+    {
+     "sql": "ALTER TABLE correction_lexicon ADD COLUMN kind TEXT NOT NULL DEFAULT 'transcription'",
      "params": []
     }
    ]

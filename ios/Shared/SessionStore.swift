@@ -53,7 +53,8 @@ enum SessionStore {
         for useGroup in [true, false] {
             var item = query(accessGroup: useGroup)
             item[kSecValueData as String] = data
-            item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+            // Keep background access after first unlock, but never migrate this login to another device.
+            item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
             lastStatus = SecItemAdd(item as CFDictionary, nil)
             if lastStatus == errSecSuccess { return }
             if lastStatus != errSecMissingEntitlement { break }
