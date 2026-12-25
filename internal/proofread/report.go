@@ -199,7 +199,7 @@ func (r *Report) Status(item Item, texts map[int64]string) string {
 	}
 	text, live := texts[item.Cue]
 	untouched := digestOf(text) == r.Cues[item.Cue]
-	questioned := item.Kind == KindDoubt && (untouched || item.Quote != "" && strings.Contains(squash(text), squash(item.Quote)))
+	questioned := item.Kind == KindDoubt && (untouched || item.stands(text))
 	switch {
 	case !live:
 		return ""
@@ -215,6 +215,24 @@ func (r *Report) Status(item Item, texts map[int64]string) string {
 		return StatusOpen
 	}
 	return StatusEdited
+}
+
+// stands reports whether the words a doubt asks about survived an edit of their cue. The
+// same characters elsewhere in it are not the ones in question.
+func (item Item) stands(text string) bool {
+	if item.Quote == "" || !strings.Contains(squash(text), squash(item.Quote)) {
+		return false
+	}
+	asked, edits := compare(item.Before, item.Suggestion).hunks, compare(item.Before, text).hunks
+	if item.Before == "" || item.Suggestion == "" || len(asked) == 0 {
+		return true
+	}
+	return slices.ContainsFunc(asked, func(h hunk) bool {
+		return !slices.ContainsFunc(edits, func(e hunk) bool {
+			// Something put right before or behind the words leaves them as they were.
+			return e.a0 < h.a1 && h.a0 < e.a1 || e.a0 == h.a0 && e.a1 == h.a1
+		})
+	})
 }
 
 // Rivals lists the other spellings of a name that the transcript still has, to

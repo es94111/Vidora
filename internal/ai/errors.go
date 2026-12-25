@@ -18,6 +18,9 @@ type PlainError struct {
 	// window, so a caller may rebuild the prompt shorter and retry. Only the
 	// marker travels: the provider's body is never kept.
 	Overflow bool
+	// Temperature marks a request the provider refused only because the model
+	// takes no other temperature than its own.
+	Temperature bool
 	// RequestSide marks a failure of the request itself — an unreadable clip,
 	// a payload that cannot be built — where every service would refuse the
 	// same input and a backup must not be tried for it.

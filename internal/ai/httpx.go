@@ -2,6 +2,7 @@ package ai
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"math"
@@ -139,6 +140,33 @@ func looksLikeContextOverflow(body []byte) bool {
 	return false
 }
 
+// refusesTemperature reports an answer that names the temperature as what is
+// wrong with the request.
+func refusesTemperature(response HTTPResponse) bool {
+	var reply struct {
+		Error struct {
+			Message string `json:"message"`
+			Param   string `json:"param"`
+		} `json:"error"`
+	}
+	if response.Status != http.StatusBadRequest || json.Unmarshal(response.Body, &reply) != nil {
+		return false
+	}
+	return reply.Error.Param == "temperature" || strings.Contains(strings.ToLower(reply.Error.Message), "temperature")
+}
+
+// refusal is the error for an answer that ends the attempts. The body only
+// tells what a caller can do about it, then is discarded like every provider
+// body.
+func refusal(response HTTPResponse) *PlainError {
+	return &PlainError{
+		Message:     HTTPErrorText(response.Status),
+		Status:      response.Status,
+		Overflow:    response.Status == http.StatusRequestEntityTooLarge || looksLikeContextOverflow(response.Body),
+		Temperature: refusesTemperature(response),
+	}
+}
+
 // HTTPErrorText explains a rejected request without repeating the provider
 // body, which is never kept.
 func HTTPErrorText(code int) string {
@@ -195,13 +223,7 @@ func open(client Doer, request *http.Request, timeoutSeconds float64, retry bool
 				wait = RetryAfter(response.Header.Get("Retry-After"), string(response.Body))
 			}
 			if !retryable || nextHTTP >= len(httpDelays) {
-				failure := &PlainError{Message: HTTPErrorText(response.Status), Status: response.Status}
-				if response.Status == http.StatusRequestEntityTooLarge || looksLikeContextOverflow(response.Body) {
-					// The body only tells a request past the model's window apart,
-					// then is discarded like every provider body.
-					failure.Overflow = true
-				}
-				return HTTPResponse{}, failure
+				return HTTPResponse{}, refusal(response)
 			}
 			delay := httpDelays[nextHTTP]
 			nextHTTP++
@@ -244,11 +266,7 @@ func openRetry(client Doer, request *http.Request, timeoutSeconds float64, polic
 				onFailure(response)
 			}
 			if !containsInt(HTTPRetryCodes, response.Status) || retries >= retryLimit {
-				failure := &PlainError{Message: HTTPErrorText(response.Status), Status: response.Status}
-				if response.Status == http.StatusRequestEntityTooLarge || looksLikeContextOverflow(response.Body) {
-					failure.Overflow = true
-				}
-				return HTTPResponse{}, failure
+				return HTTPResponse{}, refusal(response)
 			}
 			if after := RetryAfter(response.Header.Get("Retry-After"), string(response.Body)); after != nil {
 				wait = time.Duration(*after * float64(time.Second))
