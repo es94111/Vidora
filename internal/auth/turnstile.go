@@ -14,7 +14,11 @@ import (
 )
 
 // Turnstile endpoint, overridable in tests.
-const turnstileSiteVerify = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
+const (
+	turnstileSiteVerify = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
+	maxSiteVerifyBody   = 64 << 10
+	ShareLoginAction    = "share_login"
+)
 
 // TurnstileConfig is the browser-facing half plus the secret used server-side.
 type TurnstileConfig struct {
@@ -22,7 +26,7 @@ type TurnstileConfig struct {
 	SiteKey  string
 	Action   string
 	Hostname string
-	Secret   string
+	Secret   string `json:"-"`
 }
 
 // TurnstileEnabled reports whether the challenge is active.
@@ -55,13 +59,14 @@ func TurnstileConfigFromEnv(config Config) (TurnstileConfig, error) {
 	secret := strings.TrimSpace(os.Getenv("VIDORA_TURNSTILE_SECRET_KEY"))
 	hostname := ""
 	if parsed, err := url.Parse(config.RedirectURI); err == nil {
-		hostname = parsed.Hostname()
+		hostname = strings.ToLower(parsed.Hostname())
 	}
 	if active && (!config.Enabled() || siteKey == "" || secret == "" || hostname == "") {
 		return TurnstileConfig{}, errors.New(
 			"Turnstile requires Google OAuth, VIDORA_TURNSTILE_SITE_KEY and VIDORA_TURNSTILE_SECRET_KEY.")
 	}
 	if !active {
+		secret = ""
 		siteKey = ""
 	}
 	return TurnstileConfig{Enabled: active, SiteKey: siteKey, Action: "login", Hostname: hostname, Secret: secret}, nil
@@ -72,7 +77,6 @@ type Verifier struct {
 	states   *StateStore
 	client   *http.Client
 	endpoint string
-	config   func() (TurnstileConfig, error)
 	now      func() time.Time
 }
 
@@ -97,51 +101,58 @@ func WithVerifierClock(now func() time.Time) VerifierOption {
 }
 
 // NewVerifier builds a Turnstile verifier on a shared state store.
-func NewVerifier(states *StateStore, config func() (TurnstileConfig, error), options ...VerifierOption) *Verifier {
+func NewVerifier(states *StateStore, options ...VerifierOption) *Verifier {
 	verifier := &Verifier{
 		states:   states,
 		client:   &http.Client{Timeout: 10 * time.Second},
 		endpoint: turnstileSiteVerify,
-		config:   config,
 		now:      time.Now,
 	}
 	for _, option := range options {
 		option(verifier)
 	}
+	// Siteverify receives a secret. Never forward its request to a redirect
+	// target, and leave any client supplied by the caller untouched.
+	client := *verifier.client
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	verifier.client = &client
 	return verifier
 }
 
-// Verify admits one Turnstile response. A nil error means the visitor proved
-// they are human.
-func (v *Verifier) Verify(ctx context.Context, token string) error {
-	config, err := v.config()
-	if err != nil {
-		return err
+// Verify checks one token against the same server-side settings that gated
+// this request. A required challenge must never silently become optional.
+func (v *Verifier) Verify(ctx context.Context, config TurnstileConfig, token string) error {
+	invalid := errors.New("登入驗證失敗或服務暫時無法使用，請重新驗證。")
+	if !config.Enabled || v == nil || v.states == nil || v.client == nil ||
+		config.Secret == "" || config.Hostname == "" || config.Action == "" {
+		return invalid
 	}
-	if !config.Enabled {
-		return nil
-	}
-	if token == "" || len(token) > 2048 {
+	if token == "" || len(token) > 2048 || strings.TrimSpace(token) != token {
 		return errors.New("請先完成登入驗證。")
 	}
 	if err := v.states.ReserveChallenge(token); err != nil {
-		return err
+		if errors.Is(err, ErrChallengeUsed) {
+			return ErrChallengeUsed
+		}
+		return invalid
 	}
 	form := url.Values{"secret": {config.Secret}, "response": {token}}
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, v.endpoint,
 		strings.NewReader(form.Encode()))
 	if err != nil {
-		return errors.New("登入驗證失敗或服務暫時無法使用，請重新驗證。")
+		return invalid
 	}
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	invalid := errors.New("登入驗證失敗或服務暫時無法使用，請重新驗證。")
 	response, err := v.client.Do(request)
 	if err != nil {
 		return invalid
 	}
 	defer response.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(response.Body, 64*1024))
-	if err != nil {
+	if response.StatusCode != http.StatusOK {
+		return invalid
+	}
+	body, err := io.ReadAll(io.LimitReader(response.Body, maxSiteVerifyBody+1))
+	if err != nil || len(body) > maxSiteVerifyBody {
 		return invalid
 	}
 	var result struct {
@@ -153,7 +164,7 @@ func (v *Verifier) Verify(ctx context.Context, token string) error {
 	if err := json.Unmarshal(body, &result); err != nil {
 		return invalid
 	}
-	issued, err := time.Parse(time.RFC3339, strings.Replace(result.ChallengeTS, "Z", "+00:00", 1))
+	issued, err := time.Parse(time.RFC3339, result.ChallengeTS)
 	if err != nil {
 		return invalid
 	}

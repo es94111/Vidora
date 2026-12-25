@@ -7,13 +7,14 @@
  * response degrades to the legacy `data.error || "登入失敗，請重試。"`
  * fallback instead of a property-access crash.
  */
-import { isRecord, readBoolean, readOptionalString, readString } from "../../core/validate";
+import { isRecord, readOptionalString, readString } from "../../core/validate";
 
 /** GET /api/auth/config (login.ts:11-15, :128). */
 export interface LoginConfigInfo {
   enabled: boolean;
   siteKey: string;
   action: string;
+  shareAction: string;
 }
 
 /** POST /auth/google | /s/<token>/google response (login.ts:17-21). */
@@ -25,11 +26,12 @@ export interface LoginResponseInfo {
 }
 
 export function decodeLoginConfig(value: unknown): LoginConfigInfo | null {
-  if (!isRecord(value)) return null;
+  if (!isRecord(value) || typeof value.enabled !== "boolean") return null;
   return {
-    enabled: readBoolean(value.enabled),
+    enabled: value.enabled,
     siteKey: readString(value.site_key),
     action: readString(value.action),
+    shareAction: readString(value.share_action),
   };
 }
 

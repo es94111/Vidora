@@ -467,8 +467,7 @@ func TestWebLoginIsUnchangedByMobileLogin(t *testing.T) {
 
 func TestMobileLoginThroughTurnstileLoginPage(t *testing.T) {
 	f := newMobileFixture(t, false)
-	t.Setenv("VIDORA_TURNSTILE_SITE_KEY", "site-key")
-	t.Setenv("VIDORA_TURNSTILE_SECRET_KEY", "secret-key")
+	enableTestTurnstile(t, f.server)
 	web := f.session(mobileOwner)
 
 	start := f.do(http.MethodGet, mobileStartPath(), "", []*http.Cookie{web}, nil)

@@ -100,8 +100,8 @@ async function page({enabled = true, fail = false, limited = false, search = "",
       addEventListener(name: string, handler: LoginTestWindowHandler) { events.set(name, handler); },
       location: {pathname, search, assign: (url: string) => destinations.push(url), reload() { reloads += 1; }},
       turnstile: {
-        render(selector: string, config: LoginTestTurnstileOptions) { assert.equal(selector, "#loginChallenge"); options = config; },
-        reset() { resets += 1; },
+        render(selector: string, config: LoginTestTurnstileOptions) { assert.equal(selector, "#loginChallenge"); options = config; return "login-widget"; },
+        reset(id: string) { assert.equal(id, "login-widget"); resets += 1; },
       },
     },
     document: {
@@ -112,7 +112,7 @@ async function page({enabled = true, fail = false, limited = false, search = "",
     fetch: async (path: string, config: LoginTestFetchConfig) => {
       assert.equal(config.credentials, "same-origin");
       assert.equal(config.cache, "no-store");
-      if (path === "/api/auth/config") return {ok: !fail, json: async () => ({enabled, site_key: "public-site", action: "login"})};
+      if (path === "/api/auth/config") return {ok: !fail, json: async () => ({enabled, site_key: "public-site", action: "login", share_action: "share_login"})};
       assert.equal(path, shared ? "/s/external_token/google" : "/auth/google");
       assert.equal(config.method, enabled || shared ? "POST" : "GET");
       assert.equal(config.headers.Accept, "application/json");
@@ -241,6 +241,7 @@ for (const enabled of [true, false]) {
     shared.click();
     assert.equal(shared.requests.length, 0, "a share cannot start OAuth before verification");
     shared.scripts[0].onload();
+    assert.equal(shared.options.action, "share_login");
     shared.options.callback("token");
     shared.options["expired-callback"]();
     shared.click();

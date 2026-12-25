@@ -112,6 +112,9 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("登入設定無效：%w", err)
 	}
+	if _, err := auth.TurnstileConfigFromEnv(oauthConfig); err != nil {
+		return fmt.Errorf("Turnstile 設定無效：%w", err)
+	}
 	policy, err := transport.FromEnv()
 	if err != nil {
 		return err
@@ -276,9 +279,7 @@ func run() error {
 		options.Posters.Logf = logging.Forward(logger)
 		options.SignIn = auth.NewSignIn(options.Sessions, storeHandle, auth.WithSignInActivity(loginActivity))
 		options.States = states
-		options.Turnstile = auth.NewVerifier(states, func() (auth.TurnstileConfig, error) {
-			return auth.TurnstileConfigFromEnv(auth.Load())
-		})
+		options.Turnstile = auth.NewVerifier(states)
 		options.LoginActivity = loginActivity
 		options.GeoIP = locator
 		options.Usage = usage.New(handle, options.Shares, options.Costs)
