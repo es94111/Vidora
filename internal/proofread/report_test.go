@@ -329,3 +329,21 @@ func TestPartsMarkTheWording(t *testing.T) {
 		}
 	}
 }
+
+// A single character often stands in a line more than once. Whoever rewrites the words in
+// question has answered, and an edit next to them has not.
+func TestAnEditAnswersTheQuestionAboutItsWords(t *testing.T) {
+	before := "跟著我們的音樂，再跟著我的音頻。"
+	report := &Report{Cues: map[int64]string{1: digestOf(before)}, Items: []Item{{ID: "a", Kind: KindDoubt, Cue: 1, Quote: "音", Before: before, Suggestion: "跟著我們的音樂，再跟著我的語頻。"}}}
+	for text, want := range map[string]string{
+		before: StatusOpen,
+		"跟著我們的音樂，再跟著我的語頻。": StatusEdited,
+		"跟著我們的音樂，再跟著我的聲音。": StatusEdited,
+		"跟著我們的旋律，再跟著我的音頻。": StatusOpen,
+		"跟著音樂，再跟著我的音頻喔。":   StatusOpen,
+	} {
+		if got := report.Status(report.Items[0], map[int64]string{1: text}); got != want {
+			t.Errorf("%s: %s, want %s", text, got, want)
+		}
+	}
+}
