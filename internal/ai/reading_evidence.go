@@ -33,7 +33,7 @@ var (
 	// Structured quotes from earlier versions render as "- 00:01：text".
 	quoteTime    = regexp.MustCompile(`(?m)^[ \t]*(?:[-*+] +)?((?:[0-9]{1,3}:)?[0-9]{1,3}:[0-9]{2})(?:：|:[ \t]+)`)
 	assetTime    = regexp.MustCompile(`\[(?:[0-9]{1,3}:)?[0-9]{1,3}:[0-9]{2}\]`)
-	chapterStart = regexp.MustCompile("(?m)^\\[([0-9]{2,3}:[0-9]{2}:[0-9]{2})\\]")
+	chapterStart = regexp.MustCompile("(?m)^\\[([0-9]{2,3}:[0-9]{2}:[0-9]{2})\\](.*)$")
 	listOrdinal  = regexp.MustCompile("(?m)^[ \\t]*(?:#+[ \\t]*)?[0-9]{1,9}[.)、][ \\t]+")
 )
 
@@ -54,6 +54,7 @@ type readingProof struct {
 	end                 int
 	timed               bool
 	chapters            []int
+	titles              map[string]bool // of the chapters, as speechKey sees them
 	numbers             map[string]bool
 	amounts             *amountReader // the same numbers by value, spelled out or not
 	byName              map[string]string
@@ -69,7 +70,7 @@ type readingProof struct {
 // Keep the source, rather than chapter titles, translations or intermediate
 // model summaries, as the authority for all six fields.
 func indexReadingProof(rows []map[string]any, chapters string) readingProof {
-	p := readingProof{keys: readingAssetKeys, amounts: &amountReader{}, byName: map[string]string{}, measurements: map[string]bool{}, months: map[string]int{}, numbers: map[string]bool{}, previous: map[string]bool{}, recurring: map[string]bool{}}
+	p := readingProof{keys: readingAssetKeys, amounts: &amountReader{}, byName: map[string]string{}, measurements: map[string]bool{}, months: map[string]int{}, numbers: map[string]bool{}, previous: map[string]bool{}, recurring: map[string]bool{}, titles: map[string]bool{}}
 	type evidence struct {
 		sec, endMS int
 		source     string
@@ -129,6 +130,7 @@ func indexReadingProof(rows []map[string]any, chapters string) readingProof {
 			continue
 		}
 		p.chapters = append(p.chapters, sec)
+		p.titles[speechKey(m[2])] = true
 	}
 	// Sample the beginning of each chapter and its facts under a single
 	// bounded budget. Allocate space across chapters, including the ending.
@@ -179,6 +181,15 @@ func indexReadingProof(rows []map[string]any, chapters string) readingProof {
 		p.excerpts = "逐章原文證據節錄（核對主張、做法、案例、數量、期間與限制，不能將片段當成全文）\n" + extracts.String() + "\n"
 	}
 	return p
+}
+
+// cutTitles removes the lines that only repeat the title of a chapter. The summary was
+// told to, and the title may count what the speaker never counted: 四步驟總結.
+func (p readingProof) cutTitles(body string) string {
+	return strings.Join(slices.DeleteFunc(strings.Split(body, "\n"), func(line string) bool {
+		title := speechKey(assetTime.ReplaceAllString(line, ""))
+		return title != "" && p.titles[title]
+	}), "\n")
 }
 
 // A formula is written the way nobody speaks, so its digits cannot be looked up in
@@ -439,7 +450,7 @@ func (p readingProof) fieldFaults(key, body string) []readingFault {
 	if isFullSummaryKey(key) {
 		body = cutQuotes(body, false)
 	}
-	text := readingProse(body)
+	text := readingProse(p.cutTitles(body))
 	if p.lastMonth && !p.monthly && monthlyPattern.MatchString(text) {
 		add("把單次成果改成每月常態", claimWith(text, monthlyPattern.MatchString))
 	}
