@@ -65,6 +65,8 @@ type Item struct {
 	Kept       bool   `json:"kept,omitempty"`
 	// Spellings are other ways the same name is written. One answer replaces them.
 	Spellings []string `json:"spellings,omitempty"`
+	// Offered are spellings only the second recogniser wrote.
+	Offered []string `json:"offered,omitempty"`
 	// Guess marks a word of which nobody but a model thinks that it is another one.
 	Guess bool `json:"guess,omitempty"`
 	// Only lists the cues in question when the words may be right in others.
@@ -120,6 +122,9 @@ func NewReport(cues []Cue, options Options, independent bool, names []string, re
 			reason = fmt.Sprintf("同一個名字也寫成「%s」，讀音分不出來。確認「%s」寫對了，其他寫法會一起改；都不對就自己改。",
 				strings.Join(name.Spellings, "」「"), name.Text)
 		}
+		if len(name.Heard) > 0 {
+			reason = fmt.Sprintf("重聽時聽成「%s」，讀音分不出哪個才對。", strings.Join(name.Heard, "」「")) + "選一個，全片會一起改；都不對就自己改。"
+		}
 		only := []int64{}
 		if name.Guess {
 			where, change := fmt.Sprintf("辨識時有 %d 處都", len(name.Cues)), "全片會一起改"
@@ -132,7 +137,7 @@ func NewReport(cues []Cue, options Options, independent bool, names []string, re
 			reason = fmt.Sprintf("%s寫成「%s」。AI 依前後文猜是「%s」，但沒有在錄音裡聽到。聽一下再選，%s。",
 				where, name.Text, strings.Join(name.Spellings, "」「"), change)
 		}
-		add(Item{Kind: KindName, Cue: name.Cues[0], Quote: name.Text, Spellings: name.Spellings, Guess: name.Guess, Only: only, Reason: reason})
+		add(Item{Kind: KindName, Cue: name.Cues[0], Quote: name.Text, Spellings: name.Spellings, Offered: name.Heard, Guess: name.Guess, Only: only, Reason: reason})
 	}
 	for i, doubt := range slices.Concat(result.Doubts, result.Minor) {
 		add(Item{Kind: KindDoubt, Cue: doubt.Cue, Quote: doubt.Quote, Before: left[doubt.Cue], Minor: i >= len(result.Doubts),
@@ -213,9 +218,10 @@ func (r *Report) Status(item Item, texts map[int64]string) string {
 }
 
 // Rivals lists the other spellings of a name that the transcript still has, to
-// the letter: REM and RE-M are two. A guess is offered although it has none.
+// the letter: REM and RE-M are two. What was only heard is offered although it has
+// none, and so is a guess.
 func (item Item) Rivals(texts map[int64]string) []string {
-	return slices.DeleteFunc(slices.Clone(item.Spellings), func(name string) bool {
+	return append(slices.DeleteFunc(slices.Clone(item.Spellings), func(name string) bool {
 		if item.Guess {
 			return false
 		}
@@ -225,7 +231,7 @@ func (item Item) Rivals(texts map[int64]string) []string {
 			}
 		}
 		return true
-	})
+	}), slices.DeleteFunc(slices.Clone(item.Offered), func(name string) bool { return name == item.Quote })...)
 }
 
 // spelled are all the ways a name is written.
@@ -507,7 +513,7 @@ func (r *Report) Record(id string, d Decision) {
 	if item.Kind == KindName {
 		r.Names = slices.DeleteFunc(r.Names, func(name string) bool { return name == item.Quote })
 		if next := strings.Join(strings.Fields(d.Text), " "); d.Action == ActionEdit && next != "" {
-			if len(item.Spellings) > 0 { // for the question to come back with, should the answer be taken back
+			if len(item.Spellings)+len(item.Offered) > 0 { // for the question to come back with, should the answer be taken back
 				item.Spellings = slices.DeleteFunc(item.spelled(), func(name string) bool { return name == next })
 			}
 			item.Quote = next

@@ -38,7 +38,9 @@ func (r *run) unsupported(doubt Doubt) bool {
 		return false
 	}
 	_, differs := r.heardInstead(doubt)
-	return doubt.Minor && (!differs || filler.MatchString(doubt.Quote)) && !r.naming(doubt)
+	c := compare(doubt.Before, doubt.Suggestion)
+	guess := doubt.Suggestion != "" && len(c.hunks) == 1 && r.farFetched(doubt.Cue, c, 0)
+	return doubt.Minor && (!differs || guess || filler.MatchString(doubt.Quote)) && !r.naming(doubt)
 }
 
 // minor lists the other doubts. Half of them are real mistakes, so whoever has the
@@ -251,10 +253,12 @@ func (r *run) fromTitle(h hunk) bool {
 }
 
 // addSpellings remembers that the words name the same thing.
-func (r *run) addSpellings(words ...string) {
-	s := r.state
+func (r *run) addSpellings(words ...string) { r.state.Spellings = merged(r.state.Spellings, words) }
+
+// merged puts the words into one group, together with every group that has one of them.
+func merged(groups [][]string, words []string) [][]string {
 	kept := [][]string{}
-	for _, group := range s.Spellings {
+	for _, group := range groups {
 		if !slices.ContainsFunc(group, func(name string) bool { return containsFold(words, name) }) {
 			kept = append(kept, group)
 			continue
@@ -265,7 +269,7 @@ func (r *run) addSpellings(words ...string) {
 			}
 		}
 	}
-	s.Spellings = append(kept, words)
+	return append(kept, words)
 }
 
 func containsFold(names []string, name string) bool {

@@ -324,8 +324,13 @@ func TestSpellingOfANameCannotBeHeard(t *testing.T) {
 	}
 	// Two spellings of one person become the one used more often.
 	m = &model{t: t, people: []string{"雅婷", "雅庭"}, picks: prefers("雅婷"), reads: replaces("雅庭", "雅婷")}
+	result = mustRun(t, cuesOf("先請雅婷報告。", "謝謝雅婷。", "雅婷的圖很清楚。", "雅庭還有補充。"), Options{Rounds: 7}, m.tools())
+	if !reflect.DeepEqual(result.Texts, map[int64]string{4: "雅婷還有補充。"}) || len(result.Names) != 1 {
+		t.Fatalf("texts %v, names %+v", result.Texts, result.Names)
+	}
+	// Two against one may just as well be two people.
 	result = mustRun(t, cuesOf("先請雅婷報告。", "謝謝雅婷。", "雅庭還有補充。"), Options{Rounds: 7}, m.tools())
-	if !reflect.DeepEqual(result.Texts, map[int64]string{3: "雅婷還有補充。"}) || len(result.Names) != 1 {
+	if len(result.Texts) != 0 || len(result.Names) != 1 || !reflect.DeepEqual(result.Names[0].Spellings, []string{"雅庭"}) {
 		t.Fatalf("texts %v, names %+v", result.Texts, result.Names)
 	}
 }

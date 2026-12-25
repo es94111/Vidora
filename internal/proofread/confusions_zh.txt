@@ -2,8 +2,9 @@
 # Taiwanese speaker. The form is the one of confusions.txt. Only Chinese transcripts use it,
 # because elsewhere these are everyday words: son, grip, tolerance.
 #
-# It comes from the vocabulary somebody collected while dictating (ZeroType). The wrong
-# words without a mark stand nowhere in 16 million characters of subtitles and speech.
+# It comes from the vocabulary somebody collected while dictating (ZeroType) and from
+# lectures checked against three other recognisers. The wrong words without a mark stand
+# nowhere in 16 million characters of subtitles and speech.
 .NET 8	大內八		大內八卦|大內八局|大內八號
 Shell 環境	穴油環境
 prompt 過長	plunk 過長
@@ -66,6 +67,7 @@ sudo	should do	=
 大語言模型	大圓模型	=
 家目錄	加目錄|後目錄	=	增加目錄|添加目錄|新加目錄|附加目錄|之後目錄|以後目錄|最後目錄|然後目錄|前後目錄
 寫 code	寫扣|血扣	=	填寫扣|書寫扣|寫扣除|寫扣款|寫扣繳|失血扣|流血扣
+一人公司	藝人公司	=
 工單	供單	=	提供單|供單一|供單次|供單人|供單獨|供單方
 心智圖	新制圖	=	新制圖解|新制圖說|創新制圖|革新制圖
 思維債	思維在。	=
