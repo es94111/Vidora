@@ -534,7 +534,7 @@ func (r *run) rewrite(item idea, c comparison, keep []bool) string {
 	take := func(i int) bool { return keep[i] }
 	next := ""
 	switch {
-	case item.Source != fromEcho && item.Source != fromTable && item.Source != fromBrief:
+	case item.Source != fromEcho && item.Source != fromTable:
 		next = closed(item.Before, c.apply(take))
 	case !slices.Contains(keep, false):
 		next = item.After // it differs in nothing but the words
@@ -651,17 +651,6 @@ func (r *run) decide(item idea, c comparison, index int, verdict string) (outcom
 			return refuse, false
 		}
 		return unproven, false
-	case item.Source == fromBrief:
-		// The talk uses the term again and again, but one sentence may not show it. It takes
-		// more than a judge without an opinion to keep the mishearing: a judge against the
-		// term, or one without an opinion and a recogniser that heard the same once more. When
-		// that one heard something else as well, the words in place have nothing for them.
-		heard := squash(r.state.Heard[item.Cue])
-		other := heard != "" && !twin && !strings.Contains(heard, squash(c.around(index, false)))
-		if verdict == pickNew || verdict != pickNeither && (other || verdict != pickOld && favour >= 0) {
-			return admit, favour > 0
-		}
-		return refuse, false
 	case item.Source == fromEcho:
 		// Nobody questioned these words; only a clear answer may change them.
 		if verdict == pickNew && favour >= 0 && (!twin || r.spelling(c, h)) {
@@ -689,6 +678,9 @@ func (r *run) decide(item idea, c comparison, index int, verdict string) (outcom
 	case favour > 0 && (verdict == pickOld || facts && !twin && !r.tools.Independent):
 		// A recogniser that hears two different numbers in the same place knows
 		// neither, so its second answer is a question, not a repair.
+		if !facts && filler.MatchString(h.from+h.to) {
+			return unproven, true
+		}
 		return doubtful, true
 	case favour > 0 && verdict == pickUnsure && (h.to == "" || strings.ContainsFunc(h.from+h.to, isHan)):
 		// A recogniser skips words as easily as it invents them, and the Chinese words it
@@ -843,8 +835,9 @@ func inFull(text string) string {
 	return strings.Join(words, " ")
 }
 
-// 嗎, 吧 and 了 are left out, because they change what a sentence says.
-var hesitation = regexp.MustCompile(`^(?:u+h*m+|u+h+|e+rm*|a+h+|h+m+|[嗯呃啊呀哦喔噢欸誒唉哎呢嘛啦囉耶])$`)
+// 嗎, 吧 and 了 are left out, because they change what a sentence says. Keys are in
+// simplified characters, but not every one of these has another form.
+var hesitation = regexp.MustCompile(`^(?:u+h*m+|u+h+|e+rm*|a+h+|h+m+|[嗯呃啊呀哦喔噢欸诶唉哎呢嘛啦囉啰耶])$`)
 
 // indexed matches a letter with its number: q2 is the q two of another recogniser.
 var indexed = regexp.MustCompile(`^([a-z]+)([0-9]+)$`)

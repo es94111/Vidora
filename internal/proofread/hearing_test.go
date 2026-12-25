@@ -48,3 +48,28 @@ func TestWhatTheSecondHearingCanTell(t *testing.T) {
 		}
 	}
 }
+
+// The budget for listening runs out. What nobody has listened to is not worth a person's
+// time when the model only had an idea.
+func TestIdeasNobodyListenedToAreNotAsked(t *testing.T) {
+	for said, c := range map[string]struct {
+		proposed string
+		asked    int
+	}{
+		"你還去拍數字人什麼的。":      {"你還去拍短影音什麼的。", 0}, // other words altogether
+		"這次的重點其實已經很清楚。":    {"這次的重點其實很清楚。", 0},
+		"接著看 tension 的例子。": {"接著看 mechanism 的例子。", 1},
+	} {
+		m := &model{t: t, reads: replaces(said, c.proposed), picks: func(a, b, _ string) string {
+			if unmark(b) == c.proposed {
+				return b
+			}
+			return a
+		}}
+		tools := m.listening("")
+		tools.ListenMS = 0
+		if result := mustRun(t, cuesOf(said, "謝謝大家。"), Options{Rounds: 7}, tools); len(result.Texts) != 0 || len(result.Doubts) != c.asked {
+			t.Errorf("%s: texts %v, doubts %+v", said, result.Texts, result.Doubts)
+		}
+	}
+}

@@ -2,40 +2,138 @@ package proofread
 
 import (
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 )
 
-// A term the talk uses again and again is known from the whole of it. One sentence often
-// does not show it, so the judge has to be against it, and the second recogniser too.
-func TestAnEstablishedTermIsPutRightInEveryPlace(t *testing.T) {
-	talk := []string{"歡迎來到讀書會的直播。", "讀書會每個月見面。", "也有讀書會的同學。", "還是毒書會的直播呢？", "謝謝大家。"}
-	fixed, kept := map[int64]string{4: "還是讀書會的直播呢？"}, map[int64]string{}
-	torn := func(a, _, _ string) string { return a }
+// Whether two ways to write a word are one word is a question about the whole talk. Asked
+// about one sentence at a time, the judge kept what read well there, and one term stood in
+// the subtitles in three ways.
+func TestAWordIsSettledForTheWholeTalk(t *testing.T) {
+	talk := []string{"歡迎來到讀書會。", "讀書會每個月見面。", "也有讀書會的同學。", "還是圖書會的直播呢？", "圖書會的學長來了。", "謝謝大家。"}
+	one, fixed := func(_, _ string) string { return "讀書會" }, map[int64]string{4: "還是讀書會的直播呢？", 5: "讀書會的學長來了。"}
 	for name, c := range map[string]struct {
-		wrong, right, heard string
-		picks               func(a, b, heard string) string
-		want                map[int64]string
+		change func(m *model, talk []string)
+		unites func(a, b string) string
+		want   map[int64]string
 	}{
-		"the judge is torn":                             {"毒書會", "讀書會", "毒書會", torn, fixed},
-		"the judge is against it, and it sounds alike":  {"毒書會", "讀書會", "讀書會", prefers("毒書會"), kept},
-		"another mishearing of the same term":           {"圖書會", "讀書會", "毒書會", prefers("圖書會"), fixed},
-		"both recognisers and the judge are against it": {"圖書會", "讀書會", "圖書會", prefers("圖書會"), kept},
-		"both recognisers are, and the judge is torn":   {"圖書會", "讀書會", "圖書會", torn, kept},
+		"one word, whatever the judge says": {func(*model, []string) {}, one, fixed},
+		"two words":                         {func(m *model, _ []string) { m.picks = prefers("讀書會") }, func(_, _ string) string { return "" }, map[int64]string{}},
+		"the other word is the right one":   {func(*model, []string) {}, func(_, _ string) string { return "圖書會" }, map[int64]string{}},
+		"the model names the first of two":  {func(*model, []string) {}, func(a, _ string) string { return a }, map[int64]string{}},
+		"the term is rare":                  {func(_ *model, talk []string) { talk[1], talk[2] = "每個月見面。", "也有同學。" }, one, map[int64]string{}},
+		"a person's name":                   {func(m *model, _ []string) { m.people = []string{"圖書會"} }, one, map[int64]string{}},
+		"somebody has settled a line":       {func(*model, []string) {}, one, map[int64]string{4: fixed[4]}},
 	} {
-		lines := append([]string{}, talk...)
-		lines[3] = "還是" + c.wrong + "的直播呢？"
-		m := &model{t: t, misheard: map[string][]string{c.right: {"毒書會", "圖書會"}}, picks: c.picks}
-		result := mustRun(t, cuesOf(lines...), Options{Rounds: 7}, hearing(m, lines, true, c.wrong, c.heard))
-		if !reflect.DeepEqual(result.Texts, c.want) {
+		lines := slices.Clone(talk)
+		m := &model{t: t, misheard: map[string][]string{"讀書會": {"圖書會"}}, picks: prefers("圖書會"), unites: c.unites}
+		c.change(m, lines)
+		options := Options{Rounds: 7}
+		if strings.Contains(name, "settled") {
+			options.Decided = map[int64]bool{5: true}
+		}
+		result := mustRun(t, cuesOf(lines...), options, hearing(m, lines, true))
+		if !reflect.DeepEqual(result.Texts, c.want) || len(result.Doubts) != 0 {
 			t.Errorf("%s: texts %v, doubts %+v", name, result.Texts, result.Doubts)
 		}
+	}
+}
+
+// The overview is another one every time. What the second recogniser writes in several
+// places is a clue of its own.
+func TestTheSecondHearingRaisesTheQuestionToo(t *testing.T) {
+	said := []string{"歡迎來到讀書會。", "讀書會每個月見面。", "還是圖書會的直播呢？", "圖書會的學長來了。", "謝謝大家。"}
+	heard := []string{said[0], said[1], "還是讀書會的直播呢？", said[3], said[4]}
+	m := &model{t: t, picks: func(_, _, _ string) string { return "?" }, unites: func(a, b string) string {
+		if strings.Contains(a, "讀") {
+			return a
+		}
+		return b
+	}}
+	result := mustRun(t, cuesOf(said...), Options{Rounds: 7}, hearing(m, heard, true))
+	if want := map[int64]string{3: "還是讀書會的直播呢？", 4: "讀書會的學長來了。"}; !reflect.DeepEqual(result.Texts, want) || len(result.Doubts) != 0 {
+		t.Errorf("texts %v, doubts %+v", result.Texts, result.Doubts)
+	}
+}
+
+// Of two words written equally often, neither is the usual one.
+func TestTwoWaysToWriteAWordAreLeftWhereNeitherIsUsual(t *testing.T) {
+	said := []string{"我們來辨認一下。", "先辨認方向。", "再來辨認顏色。", "我們要辯論一下。", "先辯論方向。", "再來辯論顏色。", "謝謝大家。"}
+	heard := []string{"我們來辯論一下。", said[1], said[2], said[3], said[4], "再來辨認顏色。", said[6]}
+	m := &model{t: t, picks: func(_, _, _ string) string { return "?" }, unites: func(_, _ string) string { return "辨認" }}
+	if result := mustRun(t, cuesOf(said...), Options{Rounds: 7}, hearing(m, heard, true)); len(result.Texts) != 0 {
+		t.Errorf("texts %v", result.Texts)
+	}
+}
+
+// A model that has not seen every place does not change them all.
+func TestAWordInManyPlacesIsJudgedPlaceByPlace(t *testing.T) {
+	talk := []string{}
+	for range uniteLines + 1 {
+		talk = append(talk, "歡迎來到讀書會。", "他去圖書會。")
+	}
+	m := &model{t: t, misheard: map[string][]string{"讀書會": {"圖書會"}}, picks: prefers("圖書會"), unites: func(_, _ string) string { return "讀書會" }}
+	if result := mustRun(t, cuesOf(talk...), Options{Rounds: 7}, m.tools()); len(result.Texts) != 0 {
+		t.Errorf("texts %v", result.Texts)
+	}
+}
+
+// One answer for the term and one that sees two words are not enough. Another look at both
+// sides settles it, unless somebody names the other word.
+func TestASplitOpinionIsAskedForOnceMore(t *testing.T) {
+	talk := []string{"歡迎來到讀書會。", "讀書會每個月見面。", "也有讀書會的同學。", "還是圖書會的直播呢？", "謝謝大家。"}
+	for answers, fixed := range map[string]bool{"讀讀": true, "讀-讀讀": true, "-讀讀讀": true, "讀-讀-": false, "-讀--": false, "--": false, "讀圖": false, "讀-圖讀": false} {
+		said, asked := []rune(answers), 0
+		m := &model{t: t, misheard: map[string][]string{"讀書會": {"圖書會"}}, picks: prefers("圖書會"), unites: func(_, _ string) string {
+			asked++
+			if asked > len(said) {
+				t.Errorf("%s: asked %d times", answers, asked)
+				return ""
+			}
+			return map[rune]string{'讀': "讀書會", '圖': "圖書會"}[said[asked-1]]
+		}}
+		result := mustRun(t, cuesOf(talk...), Options{Rounds: 7}, m.tools())
+		if (len(result.Texts) == 1) != fixed || asked != len(said) {
+			t.Errorf("%s: asked %d times, texts %v", answers, asked, result.Texts)
+		}
+	}
+}
+
+// One repaired character says that the word is wrong in the other places as well, if the
+// talk has the right one again and again.
+func TestARepairSettlesTheWordInOtherPlaces(t *testing.T) {
+	talk := []string{"先看過度擬合的例子。", "過度擬合怎麼解決？", "這叫過度擬合。", "這就是過渡擬合，過渡擬合很常見。", "所以過渡擬合要小心。", "這是過渡期。", "謝謝大家。"}
+	m := &model{t: t, reads: func(_ int, text, _ string) string {
+		if text == talk[3] {
+			return strings.Replace(text, "過渡", "過度", 1)
+		}
+		return ""
+	}, picks: func(a, b, _ string) string { // sure about the first place only
+		if unmark(b) == "這就是過度擬合，過渡擬合很常見。" {
+			return b
+		} else if unmark(a) == "這就是過度擬合，過渡擬合很常見。" {
+			return a
+		}
+		return "?"
+	}, unites: func(a, b string) string {
+		if !strings.Contains(a+b, "擬") {
+			return "" // a transition is no excess
+		} else if strings.Contains(a, "度") {
+			return a
+		}
+		return b
+	}}
+	result := mustRun(t, cuesOf(talk...), Options{Rounds: 7}, m.tools())
+	if want := map[int64]string{4: "這就是過度擬合，過度擬合很常見。", 5: "所以過度擬合要小心。"}; !reflect.DeepEqual(result.Texts, want) {
+		t.Errorf("texts %v, doubts %+v", result.Texts, result.Doubts)
 	}
 }
 
 // 九十浪 is how 久石讓 sounds. There is no number in it, so none is changed.
 func TestANumeralInAMisheardNameIsNoNumber(t *testing.T) {
 	talk := []string{"九十浪的音樂很美。", "後來九十浪又寫了一首。", "所以久石讓很有名。", "久石讓寫過很多歌。", "大家都聽過久石讓。", "謝謝大家。"}
-	m := &model{t: t, misheard: map[string][]string{"久石讓": {"九十浪"}}, picks: prefers("久石讓")}
+	m := &model{t: t, misheard: map[string][]string{"久石讓": {"九十浪"}}, picks: prefers("久石讓"), unites: func(_, _ string) string { return "久石讓" }}
 	result := mustRun(t, cuesOf(talk...), Options{Rounds: 7}, hearing(m, talk, true))
 	if want := map[int64]string{1: "久石讓的音樂很美。", 2: "後來久石讓又寫了一首。"}; !reflect.DeepEqual(result.Texts, want) {
 		t.Errorf("texts %v, doubts %+v", result.Texts, result.Doubts)
@@ -50,11 +148,10 @@ func TestANumeralInAMisheardNameIsNoNumber(t *testing.T) {
 	}
 }
 
-// The reader may turn one mishearing into another the overview knows. It is looked at in
-// the next reading, although the pair was judged before.
+// The reader may turn one mishearing into another the overview knows.
 func TestAKnownMistakeThatTurnsUpLaterIsRepaired(t *testing.T) {
 	talk := []string{"讀書會的直播。", "讀書會每個月見面。", "也有讀書會的同學。", "這是毒書會的名單。", "還是吐數會的直播。", "謝謝大家。"}
-	m := &model{t: t, misheard: map[string][]string{"讀書會": {"毒書會"}}, reads: replaces("吐數會", "毒書會"), picks: prefers("讀書會", "毒書會")}
+	m := &model{t: t, misheard: map[string][]string{"讀書會": {"毒書會"}}, reads: replaces("吐數會", "毒書會"), picks: prefers("讀書會", "毒書會"), unites: func(_, _ string) string { return "讀書會" }}
 	result := mustRun(t, cuesOf(talk...), Options{Rounds: 7}, m.tools())
 	if want := map[int64]string{4: "這是讀書會的名單。", 5: "還是讀書會的直播。"}; !reflect.DeepEqual(result.Texts, want) {
 		t.Errorf("texts %v, doubts %+v", result.Texts, result.Doubts)

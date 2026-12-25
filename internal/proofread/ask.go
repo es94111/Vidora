@@ -38,9 +38,19 @@ func (r *run) unsupported(doubt Doubt) bool {
 		return false
 	}
 	_, differs := r.heardInstead(doubt)
+	return (doubt.Minor && (!differs || filler.MatchString(doubt.Quote)) || r.unheardIdea(doubt)) && !r.naming(doubt)
+}
+
+// unheardIdea reports a proposal to drop Chinese words, or to write others that sound
+// different, for which the second recogniser has nothing to say, whether it heard the words
+// in place or the listening did not get that far.
+func (r *run) unheardIdea(doubt Doubt) bool {
 	c := compare(doubt.Before, doubt.Suggestion)
-	guess := doubt.Suggestion != "" && len(c.hunks) == 1 && r.farFetched(doubt.Cue, c, 0)
-	return doubt.Minor && (!differs || guess || filler.MatchString(doubt.Quote)) && !r.naming(doubt)
+	if doubt.Suggestion == "" || len(c.hunks) != 1 || !r.tools.Independent {
+		return false
+	}
+	h := c.hunks[0]
+	return strings.ContainsFunc(h.from, isHan) && (h.to == "" || !h.misheard()) && !changesFacts(h.from, h.to) && c.favours(0, r.state.Heard[doubt.Cue]) <= 0
 }
 
 // minor lists the other doubts. Half of them are real mistakes, so whoever has the
