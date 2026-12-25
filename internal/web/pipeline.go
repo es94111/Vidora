@@ -822,11 +822,7 @@ func (s *Server) applyJobCorrections(ctx context.Context, job *jobs.Context) err
 	if len(rules) == 0 {
 		return nil
 	}
-	converted := make([]any, 0, len(rules))
-	for _, rule := range rules {
-		converted = append(converted, rule)
-	}
-	result, err := s.store.ApplyCorrectionRules(ctx, job.VideoID, converted, jobOwner(job), jobSubtitleLease(job))
+	result, err := s.store.ApplyCorrectionRules(ctx, job.VideoID, rules, jobOwner(job), jobSubtitleLease(job))
 	if err != nil {
 		return err
 	}

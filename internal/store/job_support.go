@@ -87,13 +87,9 @@ func (s *Store) EffectiveGlossary(ctx context.Context, owner string, videoGlossa
 // When nothing matches, no revision is created, so an unrelated rule book
 // cannot churn the history. A nil result means the video is missing or belongs
 // to someone else.
-func (s *Store) ApplyCorrectionRules(ctx context.Context, videoID string, rules []any, owner *string, leases ...SubtitleWriteLease) (map[string]any, error) {
-	cleaned, err := corrections.Clean(rules)
-	if err != nil {
-		return nil, err
-	}
+func (s *Store) ApplyCorrectionRules(ctx context.Context, videoID string, rules []corrections.Rule, owner *string, leases ...SubtitleWriteLease) (map[string]any, error) {
 	var result map[string]any
-	err = s.tx(ctx, func(tx *sql.Tx) error {
+	err := s.tx(ctx, func(tx *sql.Tx) error {
 		if err := s.checkSubtitleWriteLease(ctx, tx, videoID, leases); err != nil {
 			return err
 		}
@@ -102,7 +98,7 @@ func (s *Store) ApplyCorrectionRules(ctx context.Context, videoID string, rules 
 			return err
 		}
 		current := toInt(state["current_subtitle_revision"])
-		if len(cleaned) == 0 {
+		if len(rules) == 0 {
 			result = map[string]any{
 				"changed":  int64(0),
 				"revision": current,
@@ -115,7 +111,7 @@ func (s *Store) ApplyCorrectionRules(ctx context.Context, videoID string, rules 
 		if err != nil {
 			return err
 		}
-		cues, totals, changed := corrections.ApplyToSegments(rows, cleaned)
+		cues, totals, changed := corrections.ApplyToSegments(rows, rules)
 		if changed == 0 {
 			result = map[string]any{
 				"changed":  int64(0),
