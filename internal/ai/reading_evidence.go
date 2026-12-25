@@ -232,6 +232,9 @@ func indexNamedFigures(index map[string]string, text string) {
 			continue
 		}
 		for figure := range figures {
+			if figure == "1" { // 把 Facebook 做一個起來: an article, no figure of Facebook
+				continue
+			}
 			if old, ok := index[name]; ok && old != figure {
 				index[name] = ""
 			} else {
@@ -413,6 +416,14 @@ func (p readingProof) wrongLanguage(key, body string) bool {
 	return script*scriptOf(p.spoken.tokens) < 0
 }
 
+// said finds a number above ten that was spelled out in the transcript, a round one too:
+// 五千多. Smaller ones have to be counted, see normalizeReadingCounts.
+func (p readingProof) said(value float64) bool {
+	return !smallWhole(value) && slices.ContainsFunc(p.amounts.found, func(a amount) bool {
+		return slices.ContainsFunc(a.values, func(v float64) bool { return sameValue(v, value) })
+	})
+}
+
 // The units of measurementKeys by their names.
 var keyUnits = map[string]string{"kg": "公斤", "L": "公升", "h": "小時", "min": "分鐘", "s": "秒", "ms": "毫秒", "km": "公里", "m": "公尺"}
 
@@ -494,7 +505,7 @@ func (p readingProof) fieldFaults(key, body string) []readingFault {
 		unsupported := slices.ContainsFunc(amounts, func(a amount) bool { return !explained(a) })
 		for n := range p.readingFigures(claim, normalizeReadingCounts(claim)) {
 			known := slices.ContainsFunc(amounts, func(a amount) bool { return a.allows(figureValue(n)) && explained(a) })
-			unsupported = unsupported || !p.numbers[n] && !known
+			unsupported = unsupported || !p.numbers[n] && !known && !p.said(figureValue(n))
 		}
 		if unsupported {
 			add("重要數字或單位沒有原文依據", strings.TrimSpace(claim))
