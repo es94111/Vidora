@@ -413,6 +413,18 @@ func (p readingProof) wrongLanguage(key, body string) bool {
 	return script*scriptOf(p.spoken.tokens) < 0
 }
 
+// The units of measurementKeys by their names.
+var keyUnits = map[string]string{"kg": "公斤", "L": "公升", "h": "小時", "min": "分鐘", "s": "秒", "ms": "毫秒", "km": "公里", "m": "公尺"}
+
+// spelledOut finds a measurement that measurementKeys cannot read in the transcript,
+// because somebody said 五十小時 or 四個小時.
+func (p readingProof) spelledOut(key string) bool {
+	number := strings.TrimRight(key, "kgLhmins")
+	value, err := strconv.ParseFloat(number, 64)
+	unit := measureUnits[keyUnits[key[len(number):]]]
+	return err == nil && slices.ContainsFunc(p.amounts.found, func(a amount) bool { return a.unit == unit && a.allows(value) })
+}
+
 func (p readingProof) fieldFaults(key, body string) []readingFault {
 	if strings.TrimSpace(body) == "" {
 		detail := ""
@@ -460,7 +472,7 @@ func (p readingProof) fieldFaults(key, body string) []readingFault {
 		add("數字與原文對象不符", claimWith(text, func(claim string) bool { return p.changedNamedFigure(normalizeReadingCounts(claim)) }))
 	}
 	for _, v := range measurementKeys(counts) {
-		if !p.measurements[v] {
+		if !p.measurements[v] && !p.spelledOut(v) {
 			add("計量單位沒有原文依據", v+"，"+claimWith(text, func(claim string) bool {
 				return slices.Contains(measurementKeys(normalizeReadingCounts(claim)), v)
 			}))
@@ -481,7 +493,7 @@ func (p readingProof) fieldFaults(key, body string) []readingFault {
 		})
 		unsupported := slices.ContainsFunc(amounts, func(a amount) bool { return !explained(a) })
 		for n := range p.readingFigures(claim, normalizeReadingCounts(claim)) {
-			known := slices.ContainsFunc(amounts, func(a amount) bool { return slices.Contains(a.values, figureValue(n)) && explained(a) })
+			known := slices.ContainsFunc(amounts, func(a amount) bool { return a.allows(figureValue(n)) && explained(a) })
 			unsupported = unsupported || !p.numbers[n] && !known
 		}
 		if unsupported {
