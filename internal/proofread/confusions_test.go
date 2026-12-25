@@ -178,6 +178,28 @@ func TestChineseWordsThatMeanNothing(t *testing.T) {
 	}
 }
 
+func TestTermsHeardWrongInLectures(t *testing.T) {
+	for said, want := range map[string]string{
+		"九十浪的曲子占了百分之九十浪費不得。":                       "久石讓的曲子占了百分之九十浪費不得。",
+		"九子離火運的書在成品書店買得到。":                         "九紫離火運的書在誠品書店買得到。",
+		"先算 Log Male spectrogram，再丟進 Web2Vec 2.0。": "先算 log-mel spectrogram，再丟進 wav2vec 2.0。",
+		"賽許和SAGE理論在講什麼？":                           "賽局和賽局理論在講什麼？",
+		"馮友曼提過 Chaplay value。":                     "馮紐曼提過 Shapley value。",
+	} {
+		if got, _ := known((&run{chinese: true}).table(), said); got != want {
+			t.Errorf("%s became %s, want %s", said, got, want)
+		}
+	}
+	// A sentence with one of these does not go to the judge.
+	for _, said := range []string{"他小時候玩雅達利。", "攝影空間很大。", "公司董會明天開會。", "毛金額還沒算。", "畫布的水平寬是三公尺。", "這是雙戰略。"} {
+		for _, c := range (&run{chinese: true}).table() {
+			if len(c.find(tokenize(said))) > 0 {
+				t.Errorf("%s: %s is taken for %s", said, c.wrong, c.right)
+			}
+		}
+	}
+}
+
 // What a Taiwanese speaker's English turns into is everyday English in other speech.
 func TestChineseConfusionsStayInChinese(t *testing.T) {
 	lines := []string{"My son set the tolerance.", "You should do it with a firm grip.", "And the modem works."}

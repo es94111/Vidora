@@ -1,6 +1,7 @@
 package proofread
 
 import (
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -59,9 +60,9 @@ func TestTheSecondHearingRaisesTheQuestionToo(t *testing.T) {
 
 // Of two words written equally often, neither is the usual one.
 func TestTwoWaysToWriteAWordAreLeftWhereNeitherIsUsual(t *testing.T) {
-	said := []string{"我們來辨認一下。", "先辨認方向。", "再來辨認顏色。", "我們要辯論一下。", "先辯論方向。", "再來辯論顏色。", "謝謝大家。"}
-	heard := []string{"我們來辯論一下。", said[1], said[2], said[3], said[4], "再來辨認顏色。", said[6]}
-	m := &model{t: t, picks: func(_, _, _ string) string { return "?" }, unites: func(_, _ string) string { return "辨認" }}
+	said := []string{"我們來校正一下。", "先校正顏色。", "再來校正時間。", "我們要較正一下。", "先較正顏色。", "再來較正時間。", "謝謝大家。"}
+	heard := []string{"我們來較正一下。", said[1], said[2], said[3], said[4], "再來校正時間。", said[6]}
+	m := &model{t: t, picks: func(_, _, _ string) string { return "?" }, unites: func(_, _ string) string { return "校正" }}
 	if result := mustRun(t, cuesOf(said...), Options{Rounds: 7}, hearing(m, heard, true)); len(result.Texts) != 0 {
 		t.Errorf("texts %v", result.Texts)
 	}
@@ -76,6 +77,19 @@ func TestAWordInManyPlacesIsJudgedPlaceByPlace(t *testing.T) {
 	m := &model{t: t, misheard: map[string][]string{"讀書會": {"圖書會"}}, picks: prefers("圖書會"), unites: func(_, _ string) string { return "讀書會" }}
 	if result := mustRun(t, cuesOf(talk...), Options{Rounds: 7}, m.tools()); len(result.Texts) != 0 {
 		t.Errorf("texts %v", result.Texts)
+	}
+}
+
+// The table only knows that 轉錄 is often heard as 轉入. The whole talk tells which of them it
+// has, so a sentence in which both read well does not keep the wrong one. Longer words that
+// have it in them stay.
+func TestAListedPairIsSettledByTheWholeTalk(t *testing.T) {
+	talk := []string{"我們先把錄音轉錄成文字。", "轉錄完再校對。", "轉錄的工具有很多種。", "你可以自己轉入看看。", "點一下就會跳轉入口網站。"}
+	for right, want := range map[string]map[int64]string{"轉錄": {4: "你可以自己轉錄看看。"}, "": {}} {
+		m := &model{t: t, picks: prefers("轉入"), unites: func(_, _ string) string { return right }}
+		if result := mustRun(t, cuesOf(talk...), Options{Rounds: 7}, m.tools()); !maps.Equal(result.Texts, want) {
+			t.Errorf("the talk has %q: texts %v, want %v", right, result.Texts, want)
+		}
 	}
 }
 
