@@ -381,6 +381,7 @@ describe("features/upload/UploadDialog — 處理設定", () => {
     const url = "https://youtu.be/abcdefghijk";
     await wrapper.get("#videoUrlInput").setValue(url);
     await wrapper.get("#urlImportFolderSelect").setValue("f-2");
+    await wrapper.get("#processServerYouTube").setValue(true);
     await wrapper.get("#importLanguageMode").setValue("fixed");
     await wrapper.get("#transcriptionLanguageSelect").setValue("ja");
     await wrapper.get("#videoUrlForm [data-testid=correction-passes]").setValue("0");

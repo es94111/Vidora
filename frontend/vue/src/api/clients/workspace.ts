@@ -208,6 +208,7 @@ export interface UrlImportInput {
   reviewRounds?: number;
   correctionPasses?: number;
   downloadShortEdge?: number;
+  autoProcess?: boolean;
 }
 
 export interface PlaylistImportInput {
@@ -895,6 +896,7 @@ export function createWorkspaceClient(options: WorkspaceClientOptions = {}): Wor
         language_selection: input.languageSelection,
       };
       // app.ts:2763: `import_mode` rides along only for YouTube playlist URLs.
+      if (input.autoProcess !== undefined) body.auto_process = input.autoProcess;
       if (input.importMode) body.import_mode = input.importMode;
       if (input.reviewRounds !== undefined) body.review_rounds = input.reviewRounds;
       if (input.correctionPasses !== undefined) body.correction_passes = input.correctionPasses;

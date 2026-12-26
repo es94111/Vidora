@@ -469,6 +469,7 @@ interface HarnessPlaylistRowStub {
 interface HarnessImportRequestBodyStub {
   download_resolution?: string;
   import_mode?: string;
+  auto_process?: boolean;
   preview_id?: string;
 }
 
@@ -2536,7 +2537,7 @@ byId("videoUrlInput").dispatch("input", {});
 assert.equal(byId("urlImportModeChoice").hidden, false, "a watch+list URL offers both import modes");
 byId("urlImportModeSelect").value = "single";
 byId("urlImportModeSelect").dispatch("change", {});
-assert.equal(byId("submitUrlImportButton").textContent, "匯入此影片");
+assert.equal(byId("submitUrlImportButton").textContent, "選擇畫質並下載到影片庫");
 previewReply = async () => fakeResponse({ video: VIDEOS[0], job: { id: "single" } });
 const mixedURLImport = context.importVideoFromUrl(mixedPlaylistUrl);
 await flush(10);
@@ -2546,6 +2547,7 @@ await flush(20);
 assert.equal(playlistRequests.find((item) => item.path.endsWith("/api/videos/import-url"))!.body!.import_mode,
   "single", "the current-video choice must be explicit in the request");
 assert.equal(playlistRequests.find((item) => item.path.endsWith("/resolutions"))!.body!.import_mode, "single");
+assert.equal(playlistRequests.find((item) => item.path.endsWith("/api/videos/import-url"))!.body!.auto_process, false);
 
 context.showUrlImportDialog();
 byId("videoUrlInput").value = playlistUrl;

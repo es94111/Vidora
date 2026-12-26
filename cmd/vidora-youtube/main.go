@@ -39,6 +39,7 @@ func run(ctx context.Context) error {
 	dir := flag.String("dir", "", "儲存資料夾，預設為 Downloads")
 	edge := flag.Int("edge", 0, "短邊解析度，0 為最高畫質")
 	origin := flag.String("origin", "", "只開放指定的 Vidora HTTPS 網站使用本機下載")
+	worker := flag.Bool("cluster-worker", false, "僅供 Vidora 叢集內部使用的單片下載服務")
 	flag.Parse()
 	if runtime.GOOS == "darwin" {
 		// Finder opens command-line programs without the user's shell profile.
@@ -52,6 +53,12 @@ func run(ctx context.Context) error {
 		}
 	}
 	f := &downloader.Fetcher{}
+	if *worker {
+		if *origin != "" || *raw != "" || *dir != "" || *edge != 0 {
+			return errors.New("叢集模式不可同時指定桌面參數")
+		}
+		return serveWorker(ctx, f)
+	}
 	if *origin != "" {
 		if *raw != "" || *dir != "" || *edge != 0 || !validOrigin(*origin) {
 			return errors.New("連線模式只接受 -origin https://你的網站，不含路徑。")

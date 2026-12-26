@@ -1,0 +1,103 @@
+# In a trusted private cluster only. Replace the node name and pin the image to
+# the same release digest as the app. Never expose either Service via ingress.
+apiVersion: v1
+kind: Service
+metadata:
+  name: vidora-youtube-clients
+spec:
+  clusterIP: None
+  selector:
+    vidora-youtube-client: "true"
+  ports:
+    - name: http
+      port: 8000
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: vidora-youtube
+spec:
+  type: ClusterIP
+  selector:
+    app: vidora-youtube
+  ports:
+    - name: http
+      port: 17644
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: vidora-youtube
+spec:
+  podSelector:
+    matchLabels:
+      app: vidora-youtube
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              vidora-youtube-client: "true"
+      ports:
+        - port: 17644
+          protocol: TCP
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vidora-youtube
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: vidora-youtube
+  template:
+    metadata:
+      labels:
+        app: vidora-youtube
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      nodeSelector:
+        kubernetes.io/hostname: replace-with-worker-node
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+        runAsUser: 10001
+        runAsGroup: 10001
+        runAsNonRoot: true
+        fsGroup: 10001
+      containers:
+        - name: youtube
+          image: es94111/vidora:v1.135.0
+          command: ["/usr/local/bin/vidora-youtube", "-cluster-worker"]
+          env:
+            - name: HOME
+              value: /tmp
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          ports:
+            - containerPort: 17644
+          readinessProbe:
+            tcpSocket:
+              port: 17644
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+              ephemeral-storage: 256Mi
+            limits:
+              cpu: "2"
+              memory: 1Gi
+              ephemeral-storage: 10Gi
+          volumeMounts:
+            - name: scratch
+              mountPath: /tmp
+      volumes:
+        - name: scratch
+          emptyDir:
+            sizeLimit: 9Gi

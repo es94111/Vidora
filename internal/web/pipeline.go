@@ -387,7 +387,9 @@ func (s *Server) jobStepDownload(ctx context.Context, job *jobs.Context) error {
 		},
 	}
 	var fetched *downloader.Result
-	if shortEdge > 0 {
+	if canonical := s.workerTarget(sourceURL); canonical != "" {
+		fetched, err = s.workerDownload(ctx, canonical, dir, maxBytes, int(shortEdge), resolution)
+	} else if shortEdge > 0 {
 		fetched, err = fetcher.DownloadAtShortEdge(ctx, sourceURL, dir, maxBytes, 0, int(shortEdge))
 	} else {
 		fetched, err = fetcher.DownloadAtResolution(ctx, sourceURL, dir, maxBytes, 0, resolution)
@@ -442,12 +444,14 @@ func (s *Server) jobStepDownload(ctx context.Context, job *jobs.Context) error {
 			return err
 		}
 	}
-	provider, err := s.chatProvider(ctx)
-	if err == nil && ai.HasAPIKey(provider) {
-		if err := report(ctx, job, "翻譯標題", progressOf(13), "正在把影片標題翻譯成台灣繁體中文。"); err != nil {
-			return err
+	if job.Kind != "pipeline" || job.AutoProcess {
+		provider, err := s.chatProvider(ctx)
+		if err == nil && ai.HasAPIKey(provider) {
+			if err := report(ctx, job, "翻譯標題", progressOf(13), "正在把影片標題翻譯成台灣繁體中文。"); err != nil {
+				return err
+			}
+			s.translateVideoTitle(ctx, job, provider)
 		}
-		s.translateVideoTitle(ctx, job, provider)
 	}
 	if _, err := job.DropCheckpoint(ctx, "transcribe", "translate", "translated_batches", "assets",
 		"subtitle_revision", "automatic_chapters", "automatic_chapters_source",

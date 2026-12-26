@@ -82,7 +82,7 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     CC="$(cat /tmp/vidora-cc)"; \
     export CC; \
     export GOOS="$TARGETOS" GOARCH="$TARGETARCH"; \
-    for binary in vidora vidora-ciphercheck vidora-archive vidora-db-migrate vidora-mcp; do \
+    for binary in vidora vidora-ciphercheck vidora-archive vidora-db-migrate vidora-mcp vidora-youtube; do \
         go build -p 2 -trimpath -tags 'sqlite_fts5 sqlite_json1' \
             -ldflags '-s -w' -o "/out/$binary" "./cmd/$binary"; \
     done
@@ -121,7 +121,7 @@ RUN --mount=type=bind,source=docker/requirements.txt,target=/tmp/yt-dlp-requirem
 COPY --from=quickjs /out/qjs /usr/local/bin/qjs
 COPY --from=quickjs /out/quickjs-ng.LICENSE /usr/local/share/licenses/quickjs-ng/LICENSE
 COPY --chmod=755 docker/yt-dlp /opt/yt-dlp/bin/yt-dlp
-COPY --from=backend /out/vidora /out/vidora-archive /out/vidora-db-migrate /out/vidora-mcp /usr/local/bin/
+COPY --from=backend /out/vidora /out/vidora-archive /out/vidora-db-migrate /out/vidora-mcp /out/vidora-youtube /usr/local/bin/
 COPY --from=frontend /src/static ./static
 
 USER vidora
