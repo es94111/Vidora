@@ -623,6 +623,7 @@ describe("features/import/ImportDialog — F08 失效與失敗的可理解結果
     await wrapper.get("#videoUrlForm").trigger("submit");
     await flushPromises();
     expect(wrapper.get("#urlImportStatus").text()).toBe("不支援的網址格式。");
+    expect(wrapper.find("#useImportFileButton").exists()).toBe(false);
     expect(wrapper.get("#submitUrlImportButton").text()).toBe("重試讀取解析度");
     expect(wrapper.find('[role="timer"]').exists()).toBe(false);
     expect(importUrl).not.toHaveBeenCalled();

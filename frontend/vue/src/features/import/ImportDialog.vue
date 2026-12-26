@@ -21,6 +21,7 @@
  * dialog is open), so its request tokens and preview state reset exactly like
  * `showUrlImportDialog` (app.ts:2708-2737).
  */
+import { localDownload, localResolutions, publicYouTubeVideo } from "../../../../src/local-youtube";
 import { DEFAULT_REVIEW_ROUNDS } from "../../core/review";
 import { computed, onBeforeUnmount, ref, watch, type PropType } from "vue";
 import {
@@ -61,6 +62,7 @@ import {
 
 const props = defineProps({
   active: { type: Boolean, default: true },
+  allowFileFallback: { type: Boolean, default: true },
   /** 影片語言由對話框共用一份，欄位從 `language` slot 放進這張表單。 */
   languageMode: { type: String, default: "auto" },
   languageIds: { type: Array as PropType<readonly string[]>, default: () => [] },
@@ -78,6 +80,7 @@ const emit = defineEmits<{
   "pending-change": [pending: boolean];
   /** Legacy `#videoUrlDialog.close()` on a finished import. */
   "close-request": [];
+  "use-file": [settings: { file?: File; folderId: string | null; reviewRounds: number; correctionPasses: number }];
 }>();
 
 defineSlots<{ language?: () => unknown }>();
@@ -101,6 +104,20 @@ const urlInput = ref("");
 const modeSelect = ref<"playlist" | "single">("playlist");
 const folderPreference = ref<string | null>(props.initialFolderId);
 const statusText = ref("");
+const verificationRequired = ref(false);
+const offerFile = computed(() => verificationRequired.value && props.allowFileFallback);
+
+function showSourceError(cause: unknown): void {
+  statusText.value = errorMessage(cause);
+  verificationRequired.value = isApiError(cause) && cause.kind === "http"
+    && cause.status === 422 && cause.envelope.code === "youtube_verification_required";
+}
+
+function clearSourceError(): void {
+  if (verificationRequired.value) statusText.value = "";
+  verificationRequired.value = false;
+}
+
 const submitDisabled = ref(false);
 const submitHidden = ref(false);
 const submitLabel = ref("匯入影片");
@@ -109,7 +126,7 @@ const preview = ref<PlaylistPreviewInfo | null>(null);
 const selectedIds = ref<string[]>([]);
 const searchQuery = ref("");
 const resolutionRequest = ref<
-  { kind: "video"; input: UrlImportInput; shortEdges: number[] } | { kind: "playlist"; input: PlaylistImportInput } | null
+  { kind: "video" | "local"; input: UrlImportInput; shortEdges: number[] } | { kind: "playlist"; input: PlaylistImportInput } | null
 >(null);
 let resolutionLookup: AbortController | null = null;
 let failedPlaylistConfirmation: PlaylistImportInput | null = null;
@@ -128,6 +145,9 @@ watch(() => props.active, (active) => {
 });
 
 const choices = computed(() => youtubeImportChoices(urlInput.value.trim()));
+const canDownloadLocally = computed(() => props.allowFileFallback && props.active
+  && !preview.value && (!choices.value.playlist || modeSelect.value === "single")
+  && !!publicYouTubeVideo(urlInput.value.trim()));
 const modeChoiceVisible = computed(() => choices.value.single);
 const folderOptions = computed(() => folderSelectOptions(library.activeFolders));
 const urlFolderId = computed({
@@ -218,6 +238,7 @@ function renderPlaylistImportPreview(result: UrlImportResultInfo): void {
 /* ── event handlers (app.ts:6034-6066) ──────────────────────────────────── */
 
 function onUrlInput(): void {
+  clearSourceError();
   dismissResolution();
   const value = urlInput.value.trim();
   if (previewRequestUrl && value !== previewRequestUrl) {
@@ -227,6 +248,7 @@ function onUrlInput(): void {
 }
 
 function onModeChange(): void {
+  clearSourceError();
   dismissResolution();
   if (preview.value || previewRequestUrl) discardPreview();
   updateUrlImportModeChoice();
@@ -286,7 +308,7 @@ async function importVideoFromUrl(input: UrlImportInput): Promise<void> {
     toast.show("success", "影片已加入清單，背景下載與處理已開始");
   } catch (cause) {
     if (requestToken !== previewRequestToken) return;
-    statusText.value = errorMessage(cause);
+    showSourceError(cause);
     submitDisabled.value = false;
     submitLabel.value = "重試匯入";
   }
@@ -324,26 +346,27 @@ async function confirmSelection(input: PlaylistImportInput): Promise<void> {
   }
 }
 
-async function readSourceResolutions(input: UrlImportInput): Promise<void> {
+async function readSourceResolutions(input: UrlImportInput, local: boolean): Promise<void> {
   const lookup = new AbortController();
   resolutionLookup = lookup;
   submitDisabled.value = true;
-  statusText.value = "正在讀取可下載的解析度…";
+  statusText.value = local ? "正在使用這台電腦讀取解析度…" : "正在讀取可下載的解析度…";
   try {
-    const shortEdges = await api.getSourceResolutions(input.url, input.importMode === "single", lookup.signal);
+    const shortEdges = local ? await localResolutions(input.url, lookup.signal)
+      : await api.getSourceResolutions(input.url, input.importMode === "single", lookup.signal);
     if (resolutionLookup !== lookup || !props.active) return;
-    const selection = checkedSelection();
+    const selection = local ? languageSelection.value : checkedSelection();
     if (!selection) return;
     statusText.value = "";
     resolutionRequest.value = {
-      kind: "video",
+      kind: local ? "local" : "video",
       input: { ...input, folderId: urlFolderId.value, languageSelection: selection },
       shortEdges,
     };
   } catch (cause) {
     if (resolutionLookup !== lookup || !props.active) return;
-    statusText.value = errorMessage(cause);
-    submitLabel.value = "重試讀取解析度";
+    showSourceError(cause);
+    if (!local) submitLabel.value = "重試讀取解析度";
   } finally {
     if (resolutionLookup === lookup) {
       resolutionLookup = null;
@@ -352,11 +375,35 @@ async function readSourceResolutions(input: UrlImportInput): Promise<void> {
   }
 }
 
-function onSubmit(): void {
+async function getLocalFile(input: UrlImportInput, resolution: ImportResolutionChoice): Promise<void> {
+  if (!canDownloadLocally.value || input.url !== urlInput.value.trim()) return;
+  const lookup = new AbortController();
+  resolutionLookup = lookup;
+  submitDisabled.value = true;
+  statusText.value = "正在用這台電腦下載影片，完成後請確認上傳。";
+  try {
+    const file = await localDownload(input.url, typeof resolution === "number" ? resolution : 0,
+      session.capabilities?.maxUploadBytes || 0, lookup.signal);
+    if (resolutionLookup !== lookup || !canDownloadLocally.value) return;
+    statusText.value = "";
+    emit("use-file", { file, folderId: urlFolderId.value, reviewRounds: reviewRounds.value, correctionPasses: correctionPasses.value });
+  } catch (cause) {
+    if (resolutionLookup === lookup) showSourceError(cause);
+  } finally {
+    if (resolutionLookup === lookup) {
+      resolutionLookup = null;
+      submitDisabled.value = false;
+    }
+  }
+}
+
+function onSubmit(local = false): void {
+  if (local && !canDownloadLocally.value) return;
   const url = urlInput.value.trim();
   if (!props.active || props.foldersPending || !url || submitDisabled.value || pending.value || preview.value || resolutionRequest.value) return;
-  const selection = checkedSelection();
+  const selection = local ? languageSelection.value : checkedSelection();
   if (!selection) return;
+  clearSourceError();
   const currentChoices = youtubeImportChoices(url);
   const importMode = currentChoices.single && modeSelect.value === "single" ? "single" : "playlist";
   const input: UrlImportInput = {
@@ -370,7 +417,7 @@ function onSubmit(): void {
   if (input.importMode === "playlist") {
     void importVideoFromUrl(input);
   } else {
-    void readSourceResolutions(input);
+    void readSourceResolutions(input, local);
   }
 }
 
@@ -405,10 +452,12 @@ function chooseResolution(resolution: ImportResolutionChoice): void {
   const request = resolutionRequest.value;
   if (!request || !props.active) return;
   dismissResolution();
-  if (request.kind === "video") {
+  if (request.kind === "local") {
+    void getLocalFile(request.input, resolution);
+  } else if (request.kind === "video") {
     const quality = typeof resolution === "number" ? { downloadShortEdge: resolution } : { downloadResolution: resolution };
     void importVideoFromUrl({ ...request.input, ...quality });
-  } else if (typeof resolution === "string") {
+  } else if (request.kind === "playlist" && typeof resolution === "string") {
     void confirmSelection({ ...request.input, downloadResolution: resolution });
   }
 }
@@ -424,7 +473,7 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="add-video-panel" id="urlImportPanel" role="tabpanel" aria-labelledby="urlImportTab">
-    <form id="videoUrlForm" @submit.prevent="onSubmit">
+    <form id="videoUrlForm" @submit.prevent="onSubmit()">
       <label for="videoUrlInput">影片或播放清單的網址</label>
       <input
         id="videoUrlInput"
@@ -457,8 +506,24 @@ onBeforeUnmount(() => {
       </div>
       <div class="url-import-status" id="urlImportStatus" role="status" :hidden="!statusText">{{ statusText }}</div>
       <button
-        id="submitUrlImportButton"
+        v-if="canDownloadLocally"
+        id="localYouTubeButton"
+        type="button"
+        class="outline-button"
+        :disabled="submitDisabled || pending || foldersPending"
+        @click="onSubmit(true)"
+      >用這台電腦下載 YouTube 影片</button>
+      <p v-if="canDownloadLocally" class="field-note">需先啟動 Vidora 本機下載工具。僅限有權下載的公開影片，確認上傳後才會開始處理。</p>
+      <button
+        v-if="offerFile"
+        id="useImportFileButton"
+        type="button"
         class="small-primary"
+        @click="emit('use-file', { folderId: urlFolderId, reviewRounds, correctionPasses })"
+      >改用檔案上傳</button>
+      <button
+        id="submitUrlImportButton"
+        :class="offerFile ? 'outline-button' : 'small-primary'"
         type="submit"
         :hidden="submitHidden"
         :disabled="submitDisabled || pending || foldersPending"
@@ -480,7 +545,8 @@ onBeforeUnmount(() => {
     />
     <ImportResolutionDialog
       v-if="resolutionRequest && props.active"
-      :short-edges="resolutionRequest.kind === 'video' ? resolutionRequest.shortEdges : null"
+      :short-edges="resolutionRequest.kind === 'playlist' ? null : resolutionRequest.shortEdges"
+      :local="resolutionRequest.kind === 'local'"
       @choose="chooseResolution"
       @cancel="dismissResolution"
     />

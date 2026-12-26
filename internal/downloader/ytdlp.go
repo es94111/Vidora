@@ -84,6 +84,12 @@ func (fetcher *Fetcher) binary() string {
 	return fetcher.Binary
 }
 
+// ErrYouTubeVerification is a source-side challenge. Changing the requested
+// resolution cannot resolve it. Do not forward extractor instructions or URLs.
+var ErrYouTubeVerification = errors.New("YouTube 要求人機驗證，Vidora 暫時無法讀取影片。請稍後重試，或上傳你有權使用的影片檔。")
+
+var youtubeVerification = regexp.MustCompile(`(?i)\[youtube(?::[a-z0-9_-]+)?\][^\r\n]*sign in to confirm you(?:['’]re| are) not a bot\b`)
+
 // run starts yt-dlp behind a fresh proxy and returns its stdout.
 func (fetcher *Fetcher) run(ctx context.Context, target, operation string, options ...string) ([]byte, error) {
 	guard := fetcher.guard()
@@ -119,6 +125,9 @@ func (fetcher *Fetcher) run(ctx context.Context, target, operation string, optio
 		}
 		if contextErr := ctx.Err(); contextErr != nil {
 			err = errors.Join(contextErr, err)
+		} else if youtubeVerification.Match(stderr.Bytes()) {
+			fetcher.logFailure(operation, "YouTube verification required", err)
+			return nil, ErrYouTubeVerification
 		}
 		fetcher.logFailure(operation, stderr.String(), err)
 		return nil, &extractorError{operation: operation, stderr: stderr.String(), cause: err}
@@ -304,7 +313,7 @@ func (fetcher *Fetcher) Playlist(ctx context.Context, raw string) (*Playlist, er
 		"--flat-playlist", "--dump-single-json", "--skip-download",
 	)
 	if err != nil {
-		if errors.Is(err, ErrMissingYtDlp) {
+		if errors.Is(err, ErrMissingYtDlp) || errors.Is(err, ErrYouTubeVerification) {
 			return nil, err
 		}
 		return nil, ErrNotPlaylist

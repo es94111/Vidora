@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import type { DownloadResolution, ImportResolutionChoice } from "../../api/types";
 import BaseDialog from "../../components/BaseDialog.vue";
 
-const props = defineProps<{ shortEdges: readonly number[] | null }>();
+const props = defineProps<{ shortEdges: readonly number[] | null; local?: boolean }>();
 const emit = defineEmits<{ choose: [resolution: ImportResolutionChoice]; cancel: [] }>();
 const playlistResolutions: readonly DownloadResolution[] = ["highest", "2160p", "1440p", "1080p", "720p", "480p", "360p"];
 const resolutions = computed<readonly ImportResolutionChoice[]>(() =>
@@ -28,7 +28,7 @@ function resolutionLabel(resolution: ImportResolutionChoice): string {
 function choose(resolution: ImportResolutionChoice): void {
   if (settled) return;
   stop();
-  emit("choose", Date.now() >= deadline ? resolutions.value[0] : resolution);
+  emit("choose", !props.local && Date.now() >= deadline ? resolutions.value[0] : resolution);
 }
 
 function tick(): void {
@@ -44,6 +44,7 @@ function cancel(): void {
 }
 
 onMounted(() => {
+  if (props.local) return;
   timer = setInterval(tick, 1000);
   document.addEventListener("visibilitychange", tick);
   tick();
@@ -53,8 +54,9 @@ onBeforeUnmount(stop);
 
 <template>
   <BaseDialog open label="選擇下載解析度" @request-close="cancel">
-    <p>{{ shortEdges?.length === 0 ? "來源未提供可確認的解析度。倒數結束時會自動開始匯入。" : "倒數結束時會自動以最高解析度開始匯入。" }}</p>
-    <p role="timer" class="resolution-countdown">剩餘 {{ remaining }} 秒</p>
+    <p v-if="local">選擇解析度後會在這台電腦下載。你可以在上傳前確認檔案和處理設定。</p>
+    <p v-else>{{ shortEdges?.length === 0 ? "來源未提供可確認的解析度。倒數結束時會自動開始匯入。" : "倒數結束時會自動以最高解析度開始匯入。" }}</p>
+    <p v-if="!local" role="timer" class="resolution-countdown">剩餘 {{ remaining }} 秒</p>
     <div class="resolution-choices" role="group" aria-label="下載解析度">
       <button
         v-for="(resolution, index) in resolutions"

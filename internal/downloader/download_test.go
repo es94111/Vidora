@@ -625,3 +625,27 @@ func valueOf(values []string, flag string) string {
 	}
 	return ""
 }
+
+func TestYouTubeVerificationMessage(t *testing.T) {
+	for _, tt := range []struct {
+		message      string
+		verification bool
+	}{
+		{"ERROR: [youtube] id: Sign in to confirm you’re not a bot.", true},
+		{"ERROR: [youtube] id: Sign in to confirm you're not a bot.", true},
+		{"ERROR: [youtube:tab] Sign in to confirm you are not a bot", true},
+		{"ERROR: [youtube] Sign in to confirm your age.", false},
+		{"ERROR: [youtube] Private video. Sign in", false},
+		{"ERROR: [other] Sign in to confirm you are not a bot", false},
+	} {
+		f := &downloader.Fetcher{Guard: allowLoopback(), Binary: failingScript(t, tt.message)}
+		_, err := f.SourceResolutions(t.Context(), origin(t))
+		if err == nil || errors.Is(err, downloader.ErrYouTubeVerification) != tt.verification {
+			t.Errorf("lookup %q: %v", tt.message, err)
+		}
+		_, err = f.Playlist(t.Context(), origin(t))
+		if err == nil || errors.Is(err, downloader.ErrYouTubeVerification) != tt.verification {
+			t.Errorf("playlist %q: %v", tt.message, err)
+		}
+	}
+}

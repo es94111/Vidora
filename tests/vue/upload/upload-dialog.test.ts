@@ -1,6 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DOMWrapper, flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
+import { createHttpError } from "@/api/errors";
 import UploadDialog from "@/features/upload/UploadDialog.vue";
 import UploadProgress from "@/features/upload/UploadProgress.vue";
 import WorkspaceShell from "@/features/workspace/WorkspaceShell.vue";
@@ -153,7 +154,7 @@ async function until(check: () => boolean, steps = 500): Promise<void> {
   if (!check()) throw new Error("condition was not met");
 }
 
-function pickFile(wrapper: VueWrapper, file: File): void {
+function pickFile(wrapper: VueWrapper | DOMWrapper<Element>, file: File): void {
   const input = wrapper.get("#videoFileInput").element as HTMLInputElement;
   Object.defineProperty(input, "files", { value: [file], configurable: true });
   input.dispatchEvent(new Event("change"));
@@ -208,6 +209,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.unstubAllGlobals();
   for (const wrapper of wrappers) wrapper.unmount();
   wrappers = [];
   media?.restore();
@@ -312,8 +314,101 @@ describe("features/upload/UploadDialog — 處理設定", () => {
     const session = useSessionStore();
     session.capabilities = { ...session.capabilities!, aiAvailable: true, transcriptionAvailable: true, correctionPasses };
   }
-  const passes = (wrapper: VueWrapper): HTMLSelectElement =>
+  const passes = (wrapper: VueWrapper | DOMWrapper<Element>): HTMLSelectElement =>
     wrapper.get<HTMLSelectElement>("#fileUploadForm [data-testid=correction-passes]").element;
+
+  it("本機查詢只傳影片 ID，選取畫質後等待確認上傳，預設不呼叫 AI", async () => {
+    enableAi();
+    const request = vi.fn()
+      .mockResolvedValueOnce(Response.json({ resolutions: [360, 1080, 360] }))
+      .mockResolvedValueOnce(new Response(new Uint8Array(8), { headers: {
+        "Content-Type": "video/mp4", "Content-Length": "8", "X-Vidora-Filename": "lesson.mp4",
+      } }));
+    vi.stubGlobal("fetch", request);
+    const upload = useUploadStore();
+    const complete = vi.fn(async () => ({ video: detail(VIDEO_ID), job: null }));
+    upload.setDeps({
+      client: uploadDouble({ complete }),
+      sendChunk: async () => ({ uploadId: "up-1", offset: 8, chunkSize: 4, size: 8 }),
+      sleep: async () => undefined,
+      captureLibraryRefresh: () => async () => undefined,
+      onNotify: () => undefined,
+    });
+    const dialog = mount(UploadDialog, {
+      props: { open: true, client: importDouble() }, global: { plugins: [pinia] }, attachTo: document.body,
+    });
+    wrappers.push(dialog);
+    const page = new DOMWrapper(document.body);
+    await flushPromises();
+    await page.get("#videoUrlInput").setValue("https://youtu.be/abcdefghijk?si=private");
+    expect(request).not.toHaveBeenCalled();
+    await page.get("#localYouTubeButton").trigger("click");
+    await flushPromises();
+    expect(request).toHaveBeenCalledWith("http://127.0.0.1:17643/v1/resolutions",
+      expect.objectContaining({ credentials: "omit", redirect: "error" }));
+    expect(JSON.parse(request.mock.calls[0][1].body).url).toBe("https://www.youtube.com/watch?v=abcdefghijk");
+    expect(page.find('[role="timer"]').exists()).toBe(false);
+    expect(page.findAll("[data-resolution]").map(button => button.text())).toEqual(["1080p", "360p"]);
+    await page.get('[data-resolution="1080p"]').trigger("click");
+    await flushPromises();
+    expect(JSON.parse(request.mock.calls[1][1].body).edge).toBe(1080);
+    expect(page.get("#selectedFileName").text()).toContain("lesson.mp4");
+    expect(page.get("#uploadVideoButton").text()).toBe("只上傳影片");
+    expect(upload.tasks).toHaveLength(0);
+    await page.get("#fileUploadForm").trigger("submit");
+    await until(() => upload.tasks[0]?.phase === "done");
+    expect(upload.tasks[0]?.autoProcess).toBe(false);
+    expect(complete).toHaveBeenCalledOnce();
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(["", VIDEO_ID])("YouTube 要求驗證時只在新增影片提供檔案上傳，保留設定且不自動處理 (目標 %s)", async (targetVideoId) => {
+    enableAi();
+    const first = await libraryDouble().createFolder("first");
+    useLibraryStore().activeFolders = [first, { ...first, id: "f-2", name: "課程" }];
+    const dialog = mount(UploadDialog, {
+      props: { open: true, targetVideoId, client: importDouble({
+        getSourceResolutions: async () => {
+          throw createHttpError(422, { error: "YouTube 要求人機驗證。", code: "youtube_verification_required" });
+        },
+      }) },
+      global: { plugins: [pinia] },
+      attachTo: document.body,
+    });
+    wrappers.push(dialog);
+    const wrapper = new DOMWrapper(document.body);
+    await flushPromises();
+    const url = "https://youtu.be/abcdefghijk";
+    await wrapper.get("#videoUrlInput").setValue(url);
+    await wrapper.get("#urlImportFolderSelect").setValue("f-2");
+    await wrapper.get("#importLanguageMode").setValue("fixed");
+    await wrapper.get("#transcriptionLanguageSelect").setValue("ja");
+    await wrapper.get("#videoUrlForm [data-testid=correction-passes]").setValue("0");
+    await wrapper.get("#videoUrlForm [data-testid=review-rounds]").setValue("1");
+    await wrapper.get("#videoUrlForm").trigger("submit");
+    await flushPromises();
+    expect(wrapper.get("#urlImportStatus").text()).toContain("YouTube");
+    expect(wrapper.find('[role="timer"]').exists()).toBe(false);
+    if (targetVideoId) {
+      expect(wrapper.find("#useImportFileButton").exists()).toBe(false);
+      expect(wrapper.get("#submitUrlImportButton").text()).toBe("重試讀取解析度");
+      return;
+    }
+    await wrapper.get("#useImportFileButton").trigger("click");
+    expect(wrapper.get("#fileUploadTab").attributes("aria-selected")).toBe("true");
+    expect(wrapper.get<HTMLSelectElement>("#uploadFolderSelect").element.value).toBe("f-2");
+    expect(wrapper.get<HTMLSelectElement>("#fileUploadForm #transcriptionLanguageSelect").element.value).toBe("ja");
+    expect(passes(wrapper).value).toBe("0");
+    expect(wrapper.get<HTMLSelectElement>("#fileUploadForm [data-testid=review-rounds]").element.value).toBe("1");
+    pickFile(wrapper, fileOf(8));
+    await flushPromises();
+    expect(useUploadStore().tasks).toHaveLength(0);
+    await wrapper.get("#urlImportTab").trigger("click");
+    expect(wrapper.get<HTMLInputElement>("#videoUrlInput").element.value).toBe(url);
+    await wrapper.get("#videoUrlInput").setValue("https://example.org/lesson.mp4");
+    expect(wrapper.find("#useImportFileButton").exists()).toBe(false);
+    expect(wrapper.get("#urlImportStatus").text()).toBe("");
+  });
 
   it("校正輪數跟著網站設定，即使設定比對話框晚讀到；選過就不再跟著變", async () => {
     enableAi();
