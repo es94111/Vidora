@@ -141,13 +141,16 @@ function dismissResolution(): void {
 }
 
 watch(() => props.active, (active) => {
-  if (!active) dismissResolution();
+  if (!active) { dismissResolution(); processYouTube.value = false; }
 });
 
 const choices = computed(() => youtubeImportChoices(urlInput.value.trim()));
-const canDownloadLocally = computed(() => props.allowFileFallback && props.active
+const processYouTube = ref(false);
+const singleYouTube = computed(() => props.active
   && !preview.value && (!choices.value.playlist || modeSelect.value === "single")
   && !!publicYouTubeVideo(urlInput.value.trim()));
+const canDownloadLocally = computed(() => props.allowFileFallback && singleYouTube.value);
+const downloadOnly = computed(() => singleYouTube.value && !(canProcess.value && processYouTube.value));
 const modeChoiceVisible = computed(() => choices.value.single);
 const folderOptions = computed(() => folderSelectOptions(library.activeFolders));
 const urlFolderId = computed({
@@ -192,7 +195,7 @@ function updateUrlImportModeChoice(): void {
   if (!preview.value) {
     submitLabel.value = choices.value.playlist && modeSelect.value !== "single"
       ? "預覽播放清單"
-      : "匯入影片";
+      : singleYouTube.value ? "選擇畫質並下載到影片庫" : "匯入影片";
   }
 }
 
@@ -238,6 +241,7 @@ function renderPlaylistImportPreview(result: UrlImportResultInfo): void {
 /* ── event handlers (app.ts:6034-6066) ──────────────────────────────────── */
 
 function onUrlInput(): void {
+  processYouTube.value = false;
   clearSourceError();
   dismissResolution();
   const value = urlInput.value.trim();
@@ -248,6 +252,7 @@ function onUrlInput(): void {
 }
 
 function onModeChange(): void {
+  processYouTube.value = false;
   clearSourceError();
   dismissResolution();
   if (preview.value || previewRequestUrl) discardPreview();
@@ -286,7 +291,7 @@ async function importVideoFromUrl(input: UrlImportInput): Promise<void> {
   submitLabel.value = potentialPlaylist ? "正在讀取播放清單…" : "正在加入…";
   statusText.value = potentialPlaylist
     ? "正在讀取播放清單項目；此步驟不會建立影片或背景工作。"
-    : "正在加入影片；下載與後續處理會在背景執行。";
+    : input.autoProcess === false ? "正在加入影片庫，下載會在背景執行。" : "正在加入影片；下載與後續處理會在背景執行。";
   try {
     const result = await api.importUrl(input);
     if (result.previewId) {
@@ -305,7 +310,7 @@ async function importVideoFromUrl(input: UrlImportInput): Promise<void> {
     if (isCurrent) emit("close-request");
     const preferredId = isCurrent ? result.video.id : library.currentVideo?.id;
     await library.refresh(preferredId, { saveProgress: false });
-    toast.show("success", "影片已加入清單，背景下載與處理已開始");
+    toast.show("success", input.autoProcess === false ? "已開始下載到影片庫，不會啟動 AI。" : "影片已加入清單，背景下載與處理已開始");
   } catch (cause) {
     if (requestToken !== previewRequestToken) return;
     showSourceError(cause);
@@ -355,7 +360,7 @@ async function readSourceResolutions(input: UrlImportInput, local: boolean): Pro
     const shortEdges = local ? await localResolutions(input.url, lookup.signal)
       : await api.getSourceResolutions(input.url, input.importMode === "single", lookup.signal);
     if (resolutionLookup !== lookup || !props.active) return;
-    const selection = local ? languageSelection.value : checkedSelection();
+    const selection = local ? languageSelection.value : input.autoProcess === false ? input.languageSelection : checkedSelection();
     if (!selection) return;
     statusText.value = "";
     resolutionRequest.value = {
@@ -401,7 +406,7 @@ function onSubmit(local = false): void {
   if (local && !canDownloadLocally.value) return;
   const url = urlInput.value.trim();
   if (!props.active || props.foldersPending || !url || submitDisabled.value || pending.value || preview.value || resolutionRequest.value) return;
-  const selection = local ? languageSelection.value : checkedSelection();
+  const selection = local ? languageSelection.value : downloadOnly.value ? languageChoiceOf("auto", []) : checkedSelection();
   if (!selection) return;
   clearSourceError();
   const currentChoices = youtubeImportChoices(url);
@@ -412,6 +417,7 @@ function onSubmit(local = false): void {
     languageSelection: selection,
     reviewRounds: reviewRounds.value,
     correctionPasses: correctionPasses.value,
+    ...(singleYouTube.value && !local ? { autoProcess: !downloadOnly.value } : {}),
     ...(currentChoices.playlist ? { importMode } : {}),
   };
   if (input.importMode === "playlist") {
@@ -499,21 +505,17 @@ onBeforeUnmount(() => {
       <select id="urlImportFolderSelect" v-model="urlFolderId" :disabled="pending || foldersPending">
         <option v-for="folder in folderOptions" :key="folder.id" :value="folder.id">{{ folder.name }}</option>
       </select>
-      <div v-if="canProcess" class="processing-settings" role="group" aria-label="處理設定">
+      <p v-if="singleYouTube" class="field-note">Vidora 會在背景下載到影片庫，可關閉網頁。請只下載有權使用的公開影片。</p>
+      <label v-if="singleYouTube && canProcess">
+        <input id="processServerYouTube" v-model="processYouTube" type="checkbox" :disabled="submitDisabled || pending || !!resolutionRequest">
+        下載後啟動 AI 轉錄、翻譯與摘要（可能產生費用）
+      </label>
+      <div v-if="canProcess && !downloadOnly" class="processing-settings" role="group" aria-label="處理設定">
         <CorrectionPasses v-model="correctionPasses" :disabled="pending || !!resolutionRequest" />
         <ReviewRounds v-model="reviewRounds" subject="翻譯與摘要" :disabled="pending || !!resolutionRequest" />
         <slot name="language" />
       </div>
       <div class="url-import-status" id="urlImportStatus" role="status" :hidden="!statusText">{{ statusText }}</div>
-      <button
-        v-if="canDownloadLocally"
-        id="localYouTubeButton"
-        type="button"
-        class="outline-button"
-        :disabled="submitDisabled || pending || foldersPending"
-        @click="onSubmit(true)"
-      >用這台電腦下載 YouTube 影片</button>
-      <p v-if="canDownloadLocally" class="field-note">需先啟動 Vidora 本機下載工具。僅限有權下載的公開影片，確認上傳後才會開始處理。</p>
       <button
         v-if="offerFile"
         id="useImportFileButton"
@@ -528,6 +530,17 @@ onBeforeUnmount(() => {
         :hidden="submitHidden"
         :disabled="submitDisabled || pending || foldersPending"
       >{{ submitLabel }}</button>
+      <details v-if="canDownloadLocally" :open="offerFile">
+        <summary>改用本機下載工具</summary>
+        <button
+          id="localYouTubeButton"
+          type="button"
+          class="outline-button"
+          :disabled="submitDisabled || pending || foldersPending"
+          @click="onSubmit(true)"
+        >用這台電腦下載 YouTube 影片</button>
+        <p class="field-note">僅供已安裝 Vidora 本機下載工具的電腦使用，下載後需另行確認上傳。</p>
+      </details>
     </form>
     <ImportPlaylistDialog
       v-if="preview"

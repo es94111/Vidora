@@ -387,11 +387,16 @@
         <p class="processing-language-note">播放清單僅讀取中繼資料，不會下載或執行 AI；勾選後確認才開始匯入。其他網址一次匯入一部。</p>
         <label for="urlImportFolderSelect">儲存到資料夾</label>
         <select id="urlImportFolderSelect"></select>
+        <p id="serverYouTubeHint" class="field-note" hidden>Vidora 會在背景下載到影片庫，可關閉網頁。請只下載有權使用的公開影片。</p>
+        <label id="serverYouTubeOptions" hidden><input type="checkbox" id="processServerYouTube">下載後啟動 AI 轉錄、翻譯與摘要（可能產生費用）</label>
         <div data-review-select="urlReviewRounds" data-subject="翻譯與摘要"></div>
         <div class="url-import-status" id="urlImportStatus" role="status" hidden></div>
-        <button class="outline-button" id="localYouTubeButton" type="button" hidden>用這台電腦下載 YouTube 影片</button>
         <button class="outline-button" id="useImportFileButton" type="button" hidden>改用檔案上傳</button>
         <button class="small-primary" id="submitUrlImportButton" type="submit">預覽播放清單／開始處理</button>
+        <details id="localYouTubeDetails" hidden>
+          <summary>改用本機下載工具</summary>
+          <button class="outline-button" id="localYouTubeButton" type="button" hidden>用這台電腦下載 YouTube 影片</button>
+        </details>
       </form>
       <section class="playlist-import-preview" id="playlistImportPreview" aria-labelledby="playlistPreviewTitle" hidden>
         <div class="playlist-preview-heading">

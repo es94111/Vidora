@@ -197,6 +197,7 @@ type Server struct {
 	pushPending            sync.WaitGroup
 	uploads                *media.UploadRegistry
 	importGuardOverride    *downloader.Guard
+	youtubeTransport       http.RoundTripper
 	environment            map[string]string
 	readingSpeech          readingSpeechProvider
 	aiAvailable            bool

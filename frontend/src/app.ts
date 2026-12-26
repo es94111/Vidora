@@ -3010,11 +3010,15 @@ function updateUrlImportModeChoice() {
   const single = !choices.playlist || (choices.single && $<HTMLSelectElement>("#urlImportModeSelect").value === "single");
   $("#localYouTubeButton").hidden = Boolean(state.uploadTargetId) || !single
     || !/^https?:\/\/(?:(?:www\.|m\.|music\.)?youtube(?:-nocookie)?\.com|youtu\.be)\//i.test(raw);
+  const youtube = !$("#localYouTubeButton").hidden;
+  $("#localYouTubeDetails").hidden = !youtube;
+  $("#serverYouTubeHint").hidden = !youtube;
+  $("#serverYouTubeOptions").hidden = !youtube || !state.config.ai_available || !state.config.transcription_available;
   $<HTMLDivElement>("#urlImportModeChoice").hidden = !choices.single;
   if (!choices.single) $<HTMLSelectElement>("#urlImportModeSelect").value = "playlist";
   if (!state.playlistImportPreview) {
     $<HTMLButtonElement>("#submitUrlImportButton").textContent = choices.playlist && $<HTMLSelectElement>("#urlImportModeSelect").value !== "single"
-      ? "預覽播放清單" : "匯入此影片";
+      ? "預覽播放清單" : youtube ? "選擇畫質並下載到影片庫" : "匯入此影片";
   }
 }
 
@@ -3205,6 +3209,7 @@ function showUrlImportDialog(initialTab: string = "url", targetVideoId: string |
   $<HTMLFormElement>("#videoUrlForm").reset();
   $<HTMLFormElement>("#fileUploadForm").reset();
   localYouTubeFile = null;
+  $<HTMLInputElement>("#processServerYouTube").checked = false;
   updateLocalUploadLabel();
   const destinationFolderId = activeFolderId(state.currentFolderId) || "";
   $<HTMLSelectElement>("#urlImportFolderSelect").value = destinationFolderId;
@@ -3420,7 +3425,9 @@ async function importVideoFromUrl(url: string) {
   const submit = $<HTMLButtonElement>("#submitUrlImportButton");
   const cancel = $<HTMLButtonElement>("#cancelUrlImportButton");
   const status = $<HTMLDivElement>("#urlImportStatus");
-  if (!checkedLanguageSelection("import")) return;
+  const youtube = !$("#serverYouTubeHint").hidden;
+  const downloadOnly = youtube && ($("#serverYouTubeOptions").hidden || !$<HTMLInputElement>("#processServerYouTube").checked);
+  if (!downloadOnly && !checkedLanguageSelection("import")) return;
   clearImportFileOffer();
   const choices = youtubeImportChoices(url);
   const importMode = choices.single && $<HTMLSelectElement>("#urlImportModeSelect").value === "single" ? "single" : "playlist";
@@ -3432,7 +3439,7 @@ async function importVideoFromUrl(url: string) {
     resolution = await askImportResolution(shortEdges);
     if (resolution === null || !$<HTMLDialogElement>("#videoUrlDialog").open) return;
   }
-  const selection = checkedLanguageSelection("import");
+  const selection = downloadOnly ? { mode: "auto", ids: [] } : checkedLanguageSelection("import");
   if (!selection) return;
   const folderId = activeFolderId($<HTMLSelectElement>("#urlImportFolderSelect").value);
   const requestToken = ++state.playlistPreviewRequestToken;
@@ -3442,7 +3449,7 @@ async function importVideoFromUrl(url: string) {
   submit.textContent = potentialPlaylist ? "正在讀取播放清單…" : "正在加入…";
   status.textContent = potentialPlaylist
     ? "正在讀取播放清單項目；此步驟不會建立影片或背景工作。"
-    : "正在加入影片；下載與後續處理會在背景執行。";
+    : downloadOnly ? "正在加入影片庫，下載會在背景執行。" : "正在加入影片；下載與後續處理會在背景執行。";
   status.hidden = false;
   try {
     const result = await request<AppUrlImportResult>("/api/videos/import-url", {
@@ -3450,6 +3457,7 @@ async function importVideoFromUrl(url: string) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         url, folder_id: folderId,
+        ...(youtube ? { auto_process: !downloadOnly } : {}),
         ...reviewOptions("#urlReviewRounds"),
         language_selection: selection, ...(choices.playlist ? { import_mode: importMode } : {}),
         ...(typeof resolution === "number" ? { download_short_edge: resolution }
@@ -3472,7 +3480,7 @@ async function importVideoFromUrl(url: string) {
     const isCurrent = dialog.open && state.playlistPreviewRequestToken === requestToken;
     if (isCurrent) dialog.close();
     await refreshVideos(isCurrent ? result.video.id : state.video?.id);
-    notify("影片已加入清單，背景下載與處理已開始");
+    notify(downloadOnly ? "已開始下載到影片庫，不會啟動 AI。" : "影片已加入清單，背景下載與處理已開始");
   } catch (error: unknown) {
     if (requestToken !== state.playlistPreviewRequestToken) return;
     showImportSourceError(error);
@@ -7013,6 +7021,7 @@ function wireEvents() {
     else state.playlistPreviewRequestToken += 1;
   });
   $<HTMLInputElement>("#videoUrlInput").addEventListener("input", () => {
+    $<HTMLInputElement>("#processServerYouTube").checked = false;
     cancelImportResolution();
     clearImportFileOffer();
     const value = $<HTMLInputElement>("#videoUrlInput").value.trim();
@@ -7022,6 +7031,7 @@ function wireEvents() {
     updateUrlImportModeChoice();
   });
   $<HTMLSelectElement>("#urlImportModeSelect").addEventListener("change", () => {
+    $<HTMLInputElement>("#processServerYouTube").checked = false;
     cancelImportResolution();
     clearImportFileOffer();
     if (state.playlistImportPreview || state.playlistPreviewRequestUrl) discardPlaylistImportPreview();

@@ -228,6 +228,28 @@ describe("features/import/playlistPreview — legacy selection rules", () => {
 });
 
 describe("features/import/ImportDialog — F07 單網址與播放清單匯入", () => {
+  it.each([false, true])("YouTube 網頁下載走伺服器，AI 僅在勾選時啟用 (%s)", async (enabled) => {
+    const imported = vi.fn(async () => importResult({ previewId: null, video: listItem(VIDEO_ID) }));
+    const wrapper = mountImport(clientDouble({ importUrl: imported }));
+    await wrapper.get("#videoUrlInput").setValue("https://youtu.be/abcdefghijk");
+    expect(wrapper.get("#submitUrlImportButton").text()).toBe("選擇畫質並下載到影片庫");
+    const toggle = wrapper.get<HTMLInputElement>("#processServerYouTube");
+    expect(toggle.element.checked).toBe(false);
+    await toggle.setValue(true);
+    await wrapper.get("#videoUrlInput").setValue("https://www.youtube.com/watch?v=DTi8wZ1a1TA");
+    expect(toggle.element.checked).toBe(false);
+    if (enabled) await toggle.setValue(true);
+    await wrapper.get("#videoUrlForm").trigger("submit");
+    await flushPromises();
+    expect(imported).not.toHaveBeenCalled();
+    await wrapper.get('[data-resolution="720p"]').trigger("click");
+    await flushPromises();
+    expect(imported).toHaveBeenCalledWith(expect.objectContaining({
+      url: "https://www.youtube.com/watch?v=DTi8wZ1a1TA", downloadShortEdge: 720, autoProcess: enabled,
+    }));
+    expect(refreshedWith).toEqual([VIDEO_ID]);
+  });
+
   it("imports a single URL with the chosen resolution and closes on success", async () => {
     const bodies: unknown[] = [];
     const wrapper = mountImport(clientDouble({

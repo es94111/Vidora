@@ -31741,6 +31741,9 @@ components:
           enum:
           - single
           - playlist
+        auto_process:
+          type: boolean
+          description: 僅適用於單部影片。false 只下載到影片庫，不執行 AI。省略時沿用伺服器的自動處理設定。
         download_short_edge:
           type: integer
           description: 單片短邊像素值，不可與 download_resolution 並用。

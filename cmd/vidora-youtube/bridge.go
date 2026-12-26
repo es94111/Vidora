@@ -18,7 +18,7 @@ import (
 // This is a short-lived, loopback-only companion. The browser sends no
 // credentials. Only a configured origin can start a single public download.
 func newBridge(origin string, f extractor) http.Handler {
-	busy := make(chan struct{}, 1)
+	handle := videoHandler(f, 1)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Host != address || r.Header.Get("Origin") != origin || !validOrigin(origin) {
 			http.Error(w, "拒絕連線", 403)
@@ -40,18 +40,31 @@ func newBridge(origin string, f extractor) http.Handler {
 			w.WriteHeader(204)
 			return
 		}
+		handle.ServeHTTP(w, r)
+	})
+}
+
+func videoHandler(f extractor, parallel int) http.Handler {
+	busy := make(chan struct{}, parallel)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/resolutions" && r.URL.Path != "/v1/download" {
+			http.NotFound(w, r)
+			return
+		}
+		h := w.Header()
 		if r.Method != "POST" || r.Header.Get("Content-Type") != "application/json" {
 			http.Error(w, "要求格式錯誤", 400)
 			return
 		}
 		var input struct {
-			URL   string
-			Edge  int
-			Limit int64
+			URL        string
+			Edge       int
+			Limit      int64
+			Resolution downloader.DownloadResolution
 		}
 		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
 		dec.DisallowUnknownFields()
-		if dec.Decode(&input) != nil || dec.Decode(new(any)) != io.EOF || input.Edge < 0 || input.Edge > 16384 || input.Limit < 0 {
+		if dec.Decode(&input) != nil || dec.Decode(new(any)) != io.EOF || input.Edge < 0 || input.Edge > 16384 || input.Limit < 0 || (input.Resolution != "" && (!input.Resolution.Valid() || input.Edge != 0)) {
 			http.Error(w, "要求格式錯誤", 400)
 			return
 		}
@@ -88,7 +101,12 @@ func newBridge(origin string, f extractor) http.Handler {
 		}
 		defer os.RemoveAll(dir)
 		limit := min(input.Limit, int64(maxBytes))
-		result, err := download(ctx, f, target, dir, input.Edge, limit)
+		var result *downloader.Result
+		if input.Resolution != "" {
+			result, err = f.DownloadAtResolution(ctx, target, dir, limit, 0, input.Resolution)
+		} else {
+			result, err = download(ctx, f, target, dir, input.Edge, limit)
+		}
 		if err != nil {
 			report(w, err)
 			return

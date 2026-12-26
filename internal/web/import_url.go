@@ -97,7 +97,9 @@ func (s *Server) apiImportURLResolutions(w http.ResponseWriter, r *http.Request)
 		}
 	}
 	var resolutions []int
-	if err == nil {
+	if canonical := s.workerTarget(target); err == nil && canonical != "" {
+		resolutions, err = s.workerResolutions(ctx, canonical)
+	} else if err == nil {
 		resolutions, err = (&downloader.Fetcher{Guard: guard, Logf: s.downloadLogf}).SourceResolutions(ctx, target)
 	}
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
@@ -178,6 +180,10 @@ func (s *Server) apiImportURL(w http.ResponseWriter, r *http.Request) {
 		}
 		safe = single
 	} else if isPlaylist {
+		if _, present := body["auto_process"]; present {
+			s.writeError(w, http.StatusBadRequest, "auto_process 只適用於單部影片。")
+			return
+		}
 		if shortEdge != 0 {
 			s.writeError(w, http.StatusBadRequest, messageSingleResolution)
 			return
@@ -202,6 +208,14 @@ func (s *Server) apiImportURL(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	autoProcess := s.autoProcessReady(ctx)
+	if value, present := body["auto_process"]; present {
+		enabled, valid := value.(bool)
+		if !valid {
+			s.writeError(w, http.StatusBadRequest, "auto_process 必須是布林值。")
+			return
+		}
+		autoProcess = enabled && autoProcess
+	}
 	corrections, err := s.store.CorrectionSnapshot(ctx, owner)
 	if err != nil {
 		s.storeFailure(w, err)
@@ -406,7 +420,7 @@ func (s *Server) writeImportFailure(w http.ResponseWriter, err error, prefix str
 		})
 		return
 	}
-	if errors.Is(err, downloader.ErrMissingYtDlp) {
+	if errors.Is(err, errWorkerUnavailable) || errors.Is(err, errWorkerBusy) || errors.Is(err, downloader.ErrMissingYtDlp) {
 		s.writeError(w, http.StatusServiceUnavailable, err.Error())
 		return
 	}
