@@ -1,4 +1,5 @@
 interface AppErrorPayload {
+  code?: string;
   error?: string;
   message?: string;
   retry_after?: number;
@@ -2750,6 +2751,7 @@ async function uploadVideo(file: File | null | undefined) {
   $<HTMLButtonElement>("#cancelUrlImportButton").disabled = true;
   $<HTMLButtonElement>("#closeAddVideoButton").disabled = true;
   $<HTMLDivElement>("#uploadStatus").hidden = false;
+  clearImportFileOffer();
   $<HTMLDivElement>("#uploadStatus").textContent = "準備影片…";
   const browsingRevision = libraryBrowsingRevision;
   try {
@@ -3194,6 +3196,7 @@ function showUrlImportDialog(initialTab: string = "url", targetVideoId: string |
   discardPlaylistImportPreview();
   const dialog = $<HTMLDialogElement>("#videoUrlDialog");
   state.uploadTargetId = targetVideoId;
+  clearImportFileOffer();
   $<HTMLFormElement>("#videoUrlForm").reset();
   $<HTMLFormElement>("#fileUploadForm").reset();
   const destinationFolderId = activeFolderId(state.currentFolderId) || "";
@@ -3294,6 +3297,21 @@ function askImportResolution(shortEdges: number[] | null = null): Promise<AppRes
   });
 }
 
+function clearImportFileOffer() {
+  const button = $("#useImportFileButton");
+  if (!button.hidden) $("#urlImportStatus").hidden = true;
+  button.hidden = true;
+}
+
+function showImportSourceError(error: unknown) {
+  const failure = error as AppRequestError;
+  const status = $("#urlImportStatus");
+  status.textContent = failure.message;
+  status.hidden = false;
+  $("#useImportFileButton").hidden = Boolean(state.uploadTargetId)
+    || failure.status !== 422 || failure.payload?.code !== "youtube_verification_required";
+}
+
 async function readImportSourceResolutions(url: string, single: boolean): Promise<number[] | null> {
   const lookup = new AbortController();
   importResolutionLookup = lookup;
@@ -3317,7 +3335,7 @@ async function readImportSourceResolutions(url: string, single: boolean): Promis
     return [...new Set(edges)].sort((a, b) => b - a);
   } catch (error: unknown) {
     if (importResolutionLookup === lookup) {
-      status.textContent = (error as Error).message;
+      showImportSourceError(error);
       submit.textContent = "重試讀取解析度";
     }
     return null;
@@ -3335,6 +3353,7 @@ async function importVideoFromUrl(url: string) {
   const cancel = $<HTMLButtonElement>("#cancelUrlImportButton");
   const status = $<HTMLDivElement>("#urlImportStatus");
   if (!checkedLanguageSelection("import")) return;
+  clearImportFileOffer();
   const choices = youtubeImportChoices(url);
   const importMode = choices.single && $<HTMLSelectElement>("#urlImportModeSelect").value === "single" ? "single" : "playlist";
   const potentialPlaylist = choices.playlist && importMode === "playlist";
@@ -3388,8 +3407,7 @@ async function importVideoFromUrl(url: string) {
     notify("影片已加入清單，背景下載與處理已開始");
   } catch (error: unknown) {
     if (requestToken !== state.playlistPreviewRequestToken) return;
-    status.textContent = (error as Error).message;
-    status.hidden = false;
+    showImportSourceError(error);
     submit.disabled = false;
     cancel.disabled = false;
     submit.textContent = "重試匯入";
@@ -6864,6 +6882,14 @@ function wireEvents() {
   $<HTMLButtonElement>("#emptyUrlImportButton").addEventListener("click", () => showUrlImportDialog());
   $<HTMLButtonElement>("#urlImportTab").addEventListener("click", () => switchAddVideoTab("url"));
   $<HTMLButtonElement>("#fileUploadTab").addEventListener("click", () => switchAddVideoTab("file"));
+  $<HTMLButtonElement>("#useImportFileButton").addEventListener("click", () => {
+    if (state.uploadTargetId) return;
+    $<HTMLSelectElement>("#uploadFolderSelect").value = $<HTMLSelectElement>("#urlImportFolderSelect").value;
+    const source = document.querySelector<HTMLSelectElement>("#urlReviewRounds");
+    const destination = document.querySelector<HTMLSelectElement>("#uploadReviewRounds");
+    if (source && destination) destination.value = source.value;
+    switchAddVideoTab("file");
+  });
   $<HTMLButtonElement>("#chooseUploadFileButton").addEventListener("click", () => $<HTMLInputElement>("#videoFileInput").click());
   $<HTMLInputElement>("#videoFileInput").addEventListener("change", (event) => {
     const file = (event.target as HTMLInputElement).files![0];
@@ -6922,6 +6948,7 @@ function wireEvents() {
   });
   $<HTMLInputElement>("#videoUrlInput").addEventListener("input", () => {
     cancelImportResolution();
+    clearImportFileOffer();
     const value = $<HTMLInputElement>("#videoUrlInput").value.trim();
     if (state.playlistPreviewRequestUrl && value !== state.playlistPreviewRequestUrl) {
       discardPlaylistImportPreview("播放清單網址已變更，舊預覽已取消；請重新預覽。");
@@ -6930,6 +6957,7 @@ function wireEvents() {
   });
   $<HTMLSelectElement>("#urlImportModeSelect").addEventListener("change", () => {
     cancelImportResolution();
+    clearImportFileOffer();
     if (state.playlistImportPreview || state.playlistPreviewRequestUrl) discardPlaylistImportPreview();
     updateUrlImportModeChoice();
   });

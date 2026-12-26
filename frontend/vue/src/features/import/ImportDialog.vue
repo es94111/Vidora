@@ -61,6 +61,7 @@ import {
 
 const props = defineProps({
   active: { type: Boolean, default: true },
+  allowFileFallback: { type: Boolean, default: true },
   /** 影片語言由對話框共用一份，欄位從 `language` slot 放進這張表單。 */
   languageMode: { type: String, default: "auto" },
   languageIds: { type: Array as PropType<readonly string[]>, default: () => [] },
@@ -78,6 +79,7 @@ const emit = defineEmits<{
   "pending-change": [pending: boolean];
   /** Legacy `#videoUrlDialog.close()` on a finished import. */
   "close-request": [];
+  "use-file": [settings: { folderId: string | null; reviewRounds: number; correctionPasses: number }];
 }>();
 
 defineSlots<{ language?: () => unknown }>();
@@ -101,6 +103,20 @@ const urlInput = ref("");
 const modeSelect = ref<"playlist" | "single">("playlist");
 const folderPreference = ref<string | null>(props.initialFolderId);
 const statusText = ref("");
+const verificationRequired = ref(false);
+const offerFile = computed(() => verificationRequired.value && props.allowFileFallback);
+
+function showSourceError(cause: unknown): void {
+  statusText.value = errorMessage(cause);
+  verificationRequired.value = isApiError(cause) && cause.kind === "http"
+    && cause.status === 422 && cause.envelope.code === "youtube_verification_required";
+}
+
+function clearSourceError(): void {
+  if (verificationRequired.value) statusText.value = "";
+  verificationRequired.value = false;
+}
+
 const submitDisabled = ref(false);
 const submitHidden = ref(false);
 const submitLabel = ref("匯入影片");
@@ -218,6 +234,7 @@ function renderPlaylistImportPreview(result: UrlImportResultInfo): void {
 /* ── event handlers (app.ts:6034-6066) ──────────────────────────────────── */
 
 function onUrlInput(): void {
+  clearSourceError();
   dismissResolution();
   const value = urlInput.value.trim();
   if (previewRequestUrl && value !== previewRequestUrl) {
@@ -227,6 +244,7 @@ function onUrlInput(): void {
 }
 
 function onModeChange(): void {
+  clearSourceError();
   dismissResolution();
   if (preview.value || previewRequestUrl) discardPreview();
   updateUrlImportModeChoice();
@@ -286,7 +304,7 @@ async function importVideoFromUrl(input: UrlImportInput): Promise<void> {
     toast.show("success", "影片已加入清單，背景下載與處理已開始");
   } catch (cause) {
     if (requestToken !== previewRequestToken) return;
-    statusText.value = errorMessage(cause);
+    showSourceError(cause);
     submitDisabled.value = false;
     submitLabel.value = "重試匯入";
   }
@@ -342,7 +360,7 @@ async function readSourceResolutions(input: UrlImportInput): Promise<void> {
     };
   } catch (cause) {
     if (resolutionLookup !== lookup || !props.active) return;
-    statusText.value = errorMessage(cause);
+    showSourceError(cause);
     submitLabel.value = "重試讀取解析度";
   } finally {
     if (resolutionLookup === lookup) {
@@ -357,6 +375,7 @@ function onSubmit(): void {
   if (!props.active || props.foldersPending || !url || submitDisabled.value || pending.value || preview.value || resolutionRequest.value) return;
   const selection = checkedSelection();
   if (!selection) return;
+  clearSourceError();
   const currentChoices = youtubeImportChoices(url);
   const importMode = currentChoices.single && modeSelect.value === "single" ? "single" : "playlist";
   const input: UrlImportInput = {
@@ -457,8 +476,15 @@ onBeforeUnmount(() => {
       </div>
       <div class="url-import-status" id="urlImportStatus" role="status" :hidden="!statusText">{{ statusText }}</div>
       <button
-        id="submitUrlImportButton"
+        v-if="offerFile"
+        id="useImportFileButton"
+        type="button"
         class="small-primary"
+        @click="emit('use-file', { folderId: urlFolderId, reviewRounds, correctionPasses })"
+      >改用檔案上傳</button>
+      <button
+        id="submitUrlImportButton"
+        :class="offerFile ? 'outline-button' : 'small-primary'"
         type="submit"
         :hidden="submitHidden"
         :disabled="submitDisabled || pending || foldersPending"

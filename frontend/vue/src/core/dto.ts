@@ -32,6 +32,7 @@ import {
 export const APP_REVISION_PATTERN = /^[a-f0-9]{64}$/;
 
 export interface ErrorEnvelope {
+  code?: string;
   error: string | null;
   message: string | null;
   /** Server contract stays in seconds (legacy retryDelay read it as seconds). */
@@ -173,6 +174,7 @@ export function decodeErrorEnvelope(value: unknown): ErrorEnvelope {
   const record = isRecord(value) ? value : {};
   const retryAfter = readFiniteNumber(record.retry_after);
   return {
+    ...(typeof record.code === "string" ? { code: record.code } : {}),
     error: readOptionalString(record.error),
     message: readOptionalString(record.message),
     retryAfterSeconds: retryAfter !== null && retryAfter >= 0 ? retryAfter : null,

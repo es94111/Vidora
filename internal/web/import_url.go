@@ -399,6 +399,13 @@ func (s *Server) writeImportFailure(w http.ResponseWriter, err error, prefix str
 		s.writeError(w, http.StatusRequestEntityTooLarge, err.Error())
 		return
 	}
+	if errors.Is(err, downloader.ErrYouTubeVerification) {
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{
+			"code":  "youtube_verification_required",
+			"error": downloader.ErrYouTubeVerification.Error(),
+		})
+		return
+	}
 	if errors.Is(err, downloader.ErrMissingYtDlp) {
 		s.writeError(w, http.StatusServiceUnavailable, err.Error())
 		return

@@ -648,3 +648,36 @@ func TestConfirmPlaylistImportAcceptsALargeBody(t *testing.T) {
 		t.Fatalf("status = %d, want 404 (%s)", recorder.Code, recorder.Body)
 	}
 }
+
+func TestImportSourceResolutionsYouTubeVerification(t *testing.T) {
+	server, manager := uploadTestServer(t)
+	cookie := signedIn(t, manager, adminTestStaff)
+	server.importGuardOverride = &downloader.Guard{Public: func(string) bool { return true }}
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
+	defer origin.Close()
+	dir := t.TempDir()
+	script := `#!/bin/sh
+echo "ERROR: [youtube] private-id: Sign in to confirm you’re not a bot. Use --cookies. https://example.invalid/?signature=secret-marker" >&2
+exit 1
+`
+	if err := os.WriteFile(filepath.Join(dir, "yt-dlp"), []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	lookup := adminRequest(t, server, http.MethodPost, "/api/videos/import-url/resolutions", cookie, "application/json", map[string]any{"url": origin.URL + "/video"})
+	body := decodeJSON(t, lookup)
+	if lookup.Code != 422 || body["code"] != "youtube_verification_required" || !strings.Contains(textOf(body["error"]), "YouTube 要求人機驗證") || !strings.Contains(textOf(body["error"]), "上傳") {
+		t.Errorf("lookup: %d %s", lookup.Code, lookup.Body)
+	}
+	for _, hidden := range []string{"private-id", "secret-marker", "--cookies", "example.invalid"} {
+		if strings.Contains(lookup.Body.String(), hidden) {
+			t.Error("extractor details leaked")
+		}
+	}
+	if count, err := server.store.CountVideos(t.Context(), store.LibraryQuery{}); err != nil || count != 0 {
+		t.Errorf("videos=%d err=%v", count, err)
+	}
+	if jobs, err := server.store.ListJobs(t.Context(), false, nil); err != nil || len(jobs) != 0 {
+		t.Errorf("jobs=%d err=%v", len(jobs), err)
+	}
+}

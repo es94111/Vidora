@@ -13283,7 +13283,7 @@ paths:
           description: 請求或檔案超過上限。
         '422':
           $ref: '#/components/responses/Error'
-          description: 無法完成來源解析、匯入或媒體處理。
+          description: 無法完成來源解析、匯入或媒體處理。若 YouTube 要求人機驗證，code 為 youtube_verification_required。
         '429':
           $ref: '#/components/responses/Throttled'
         '500':
@@ -13339,7 +13339,7 @@ paths:
           description: 請求或檔案超過上限。
         '422':
           $ref: '#/components/responses/Error'
-          description: 無法完成來源解析、匯入或媒體處理。
+          description: 無法完成來源解析、匯入或媒體處理。若 YouTube 要求人機驗證，code 為 youtube_verification_required。
         '429':
           $ref: '#/components/responses/Throttled'
         '500':
@@ -26149,7 +26149,7 @@ paths:
           description: 請求或檔案超過上限。
         '422':
           $ref: '#/components/responses/Error'
-          description: 無法完成來源解析、匯入或媒體處理。
+          description: 無法完成來源解析、匯入或媒體處理。若 YouTube 要求人機驗證，code 為 youtube_verification_required。
         '429':
           $ref: '#/components/responses/Throttled'
         '500':
@@ -26242,7 +26242,7 @@ paths:
           description: 請求或檔案超過上限。
         '422':
           $ref: '#/components/responses/Error'
-          description: 無法完成來源解析、匯入或媒體處理。
+          description: 無法完成來源解析、匯入或媒體處理。若 YouTube 要求人機驗證，code 為 youtube_verification_required。
         '429':
           $ref: '#/components/responses/Throttled'
         '500':
@@ -35960,6 +35960,9 @@ components:
           description: |
             錯誤訊息（繁體中文）。非管理員且非本機安裝時，伺服器錯誤的訊息
             可能被替換為通用文案。
+        code:
+          type: string
+          description: 用於判斷後續操作的錯誤代碼，例如 youtube_verification_required。
         error_id:
           type: string
           description: 錯誤追蹤編號；僅在 HTTP 5xx 或內部錯誤時出現。

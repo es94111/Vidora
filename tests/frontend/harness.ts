@@ -2442,6 +2442,21 @@ assert.equal(
 requests.length = 0;
 const bodies: HarnessCapturedBodyStub[] = [];
 const captureFetch = sandbox.fetch;
+sandbox.fetch = async () => ({
+  ...fakeResponse({ error: "YouTube 要求人機驗證。", code: "youtube_verification_required" }),
+  ok: false, status: 422,
+});
+await context.importVideoFromUrl("https://youtu.be/abcdefghijk");
+assert.equal(byId("useImportFileButton").hidden, false);
+assert.equal(legacyResolutionDialog.open, false);
+byId("urlImportFolderSelect").value = "f1";
+byId("useImportFileButton").dispatch("click", {});
+assert.equal(byId("fileUploadPanel").hidden, false);
+assert.equal(byId("uploadFolderSelect").value, "f1");
+byId("urlImportTab").dispatch("click", {});
+byId("videoUrlInput").dispatch("input", {});
+assert.equal(byId("useImportFileButton").hidden, true);
+assert.equal(byId("urlImportStatus").hidden, true);
 sandbox.fetch = async (url, options = {}) => {
   requests.push(String(url));
   if (options.body) bodies.push({ url: String(url), body: String(options.body) });

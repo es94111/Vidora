@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
+import { DOMWrapper, flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
+import { createHttpError } from "@/api/errors";
 import UploadDialog from "@/features/upload/UploadDialog.vue";
 import UploadProgress from "@/features/upload/UploadProgress.vue";
 import WorkspaceShell from "@/features/workspace/WorkspaceShell.vue";
@@ -153,7 +154,7 @@ async function until(check: () => boolean, steps = 500): Promise<void> {
   if (!check()) throw new Error("condition was not met");
 }
 
-function pickFile(wrapper: VueWrapper, file: File): void {
+function pickFile(wrapper: VueWrapper | DOMWrapper<Element>, file: File): void {
   const input = wrapper.get("#videoFileInput").element as HTMLInputElement;
   Object.defineProperty(input, "files", { value: [file], configurable: true });
   input.dispatchEvent(new Event("change"));
@@ -312,8 +313,56 @@ describe("features/upload/UploadDialog — 處理設定", () => {
     const session = useSessionStore();
     session.capabilities = { ...session.capabilities!, aiAvailable: true, transcriptionAvailable: true, correctionPasses };
   }
-  const passes = (wrapper: VueWrapper): HTMLSelectElement =>
+  const passes = (wrapper: VueWrapper | DOMWrapper<Element>): HTMLSelectElement =>
     wrapper.get<HTMLSelectElement>("#fileUploadForm [data-testid=correction-passes]").element;
+
+  it.each(["", VIDEO_ID])("YouTube 要求驗證時只在新增影片提供檔案上傳，保留設定且不自動處理 (目標 %s)", async (targetVideoId) => {
+    enableAi();
+    const first = await libraryDouble().createFolder("first");
+    useLibraryStore().activeFolders = [first, { ...first, id: "f-2", name: "課程" }];
+    const dialog = mount(UploadDialog, {
+      props: { open: true, targetVideoId, client: importDouble({
+        getSourceResolutions: async () => {
+          throw createHttpError(422, { error: "YouTube 要求人機驗證。", code: "youtube_verification_required" });
+        },
+      }) },
+      global: { plugins: [pinia] },
+      attachTo: document.body,
+    });
+    wrappers.push(dialog);
+    const wrapper = new DOMWrapper(document.body);
+    await flushPromises();
+    const url = "https://youtu.be/abcdefghijk";
+    await wrapper.get("#videoUrlInput").setValue(url);
+    await wrapper.get("#urlImportFolderSelect").setValue("f-2");
+    await wrapper.get("#importLanguageMode").setValue("fixed");
+    await wrapper.get("#transcriptionLanguageSelect").setValue("ja");
+    await wrapper.get("#videoUrlForm [data-testid=correction-passes]").setValue("0");
+    await wrapper.get("#videoUrlForm [data-testid=review-rounds]").setValue("1");
+    await wrapper.get("#videoUrlForm").trigger("submit");
+    await flushPromises();
+    expect(wrapper.get("#urlImportStatus").text()).toContain("YouTube");
+    expect(wrapper.find('[role="timer"]').exists()).toBe(false);
+    if (targetVideoId) {
+      expect(wrapper.find("#useImportFileButton").exists()).toBe(false);
+      expect(wrapper.get("#submitUrlImportButton").text()).toBe("重試讀取解析度");
+      return;
+    }
+    await wrapper.get("#useImportFileButton").trigger("click");
+    expect(wrapper.get("#fileUploadTab").attributes("aria-selected")).toBe("true");
+    expect(wrapper.get<HTMLSelectElement>("#uploadFolderSelect").element.value).toBe("f-2");
+    expect(wrapper.get<HTMLSelectElement>("#fileUploadForm #transcriptionLanguageSelect").element.value).toBe("ja");
+    expect(passes(wrapper).value).toBe("0");
+    expect(wrapper.get<HTMLSelectElement>("#fileUploadForm [data-testid=review-rounds]").element.value).toBe("1");
+    pickFile(wrapper, fileOf(8));
+    await flushPromises();
+    expect(useUploadStore().tasks).toHaveLength(0);
+    await wrapper.get("#urlImportTab").trigger("click");
+    expect(wrapper.get<HTMLInputElement>("#videoUrlInput").element.value).toBe(url);
+    await wrapper.get("#videoUrlInput").setValue("https://example.org/lesson.mp4");
+    expect(wrapper.find("#useImportFileButton").exists()).toBe(false);
+    expect(wrapper.get("#urlImportStatus").text()).toBe("");
+  });
 
   it("校正輪數跟著網站設定，即使設定比對話框晚讀到；選過就不再跟著變", async () => {
     enableAi();

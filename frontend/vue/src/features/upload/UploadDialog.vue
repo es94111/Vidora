@@ -21,7 +21,7 @@
  * guarded like legacy.
  */
 import { DEFAULT_REVIEW_ROUNDS } from "../../core/review";
-import { computed, ref, watch, type PropType } from "vue";
+import { computed, nextTick, ref, watch, type PropType } from "vue";
 import CorrectionPasses from "../jobs/CorrectionPasses.vue";
 import ReviewRounds from "../jobs/ReviewRounds.vue";
 import { useCorrectionPasses } from "../jobs/quality";
@@ -146,6 +146,15 @@ function switchTab(tab: "url" | "file", focus = true): void {
 }
 
 /* ── upload flow (app.ts:2292-2496 uploadVideo) ─────────────────────────── */
+
+function useImportFile(settings: { folderId: string | null; reviewRounds: number; correctionPasses: number }): void {
+  if (targetId.value || taskActive.value || importPending.value) return;
+  uploadFolderId.value = settings.folderId;
+  reviewRounds.value = settings.reviewRounds;
+  correctionPasses.value = settings.correctionPasses;
+  switchTab("file", false);
+  void nextTick(() => document.getElementById("chooseUploadFileButton")?.focus());
+}
 
 function onFileChange(event: Event): void {
   const target = event.target;
@@ -277,6 +286,7 @@ function onRequestClose(): void {
       <ImportDialog
         :hidden="activeTab !== 'url'"
         :active="props.open && activeTab === 'url'"
+        :allow-file-fallback="!targetId && !taskActive"
         :language-mode="languageMode"
         :language-ids="languageIds"
         :catalogue="catalogue"
@@ -284,6 +294,7 @@ function onRequestClose(): void {
         :initial-folder-id="folderPreference ?? ''"
         :folders-pending="foldersPending"
         :client="props.client"
+        @use-file="useImportFile"
         @pending-change="importPending = $event"
         @close-request="emit('close')"
       >
