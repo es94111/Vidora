@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DOMWrapper, flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import { createHttpError } from "@/api/errors";
@@ -209,6 +209,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.unstubAllGlobals();
   for (const wrapper of wrappers) wrapper.unmount();
   wrappers = [];
   media?.restore();
@@ -315,6 +316,51 @@ describe("features/upload/UploadDialog — 處理設定", () => {
   }
   const passes = (wrapper: VueWrapper | DOMWrapper<Element>): HTMLSelectElement =>
     wrapper.get<HTMLSelectElement>("#fileUploadForm [data-testid=correction-passes]").element;
+
+  it("本機查詢只傳影片 ID，選取畫質後等待確認上傳，預設不呼叫 AI", async () => {
+    enableAi();
+    const request = vi.fn()
+      .mockResolvedValueOnce(Response.json({ resolutions: [360, 1080, 360] }))
+      .mockResolvedValueOnce(new Response(new Uint8Array(8), { headers: {
+        "Content-Type": "video/mp4", "Content-Length": "8", "X-Vidora-Filename": "lesson.mp4",
+      } }));
+    vi.stubGlobal("fetch", request);
+    const upload = useUploadStore();
+    const complete = vi.fn(async () => ({ video: detail(VIDEO_ID), job: null }));
+    upload.setDeps({
+      client: uploadDouble({ complete }),
+      sendChunk: async () => ({ uploadId: "up-1", offset: 8, chunkSize: 4, size: 8 }),
+      sleep: async () => undefined,
+      captureLibraryRefresh: () => async () => undefined,
+      onNotify: () => undefined,
+    });
+    const dialog = mount(UploadDialog, {
+      props: { open: true, client: importDouble() }, global: { plugins: [pinia] }, attachTo: document.body,
+    });
+    wrappers.push(dialog);
+    const page = new DOMWrapper(document.body);
+    await flushPromises();
+    await page.get("#videoUrlInput").setValue("https://youtu.be/abcdefghijk?si=private");
+    expect(request).not.toHaveBeenCalled();
+    await page.get("#localYouTubeButton").trigger("click");
+    await flushPromises();
+    expect(request).toHaveBeenCalledWith("http://127.0.0.1:17643/v1/resolutions",
+      expect.objectContaining({ credentials: "omit", redirect: "error" }));
+    expect(JSON.parse(request.mock.calls[0][1].body).url).toBe("https://www.youtube.com/watch?v=abcdefghijk");
+    expect(page.find('[role="timer"]').exists()).toBe(false);
+    expect(page.findAll("[data-resolution]").map(button => button.text())).toEqual(["1080p", "360p"]);
+    await page.get('[data-resolution="1080p"]').trigger("click");
+    await flushPromises();
+    expect(JSON.parse(request.mock.calls[1][1].body).edge).toBe(1080);
+    expect(page.get("#selectedFileName").text()).toContain("lesson.mp4");
+    expect(page.get("#uploadVideoButton").text()).toBe("只上傳影片");
+    expect(upload.tasks).toHaveLength(0);
+    await page.get("#fileUploadForm").trigger("submit");
+    await until(() => upload.tasks[0]?.phase === "done");
+    expect(upload.tasks[0]?.autoProcess).toBe(false);
+    expect(complete).toHaveBeenCalledOnce();
+    expect(request).toHaveBeenCalledTimes(2);
+  });
 
   it.each(["", VIDEO_ID])("YouTube 要求驗證時只在新增影片提供檔案上傳，保留設定且不自動處理 (目標 %s)", async (targetVideoId) => {
     enableAi();

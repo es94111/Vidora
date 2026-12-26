@@ -74,6 +74,8 @@ const api = props.client ?? createWorkspaceClient();
 
 const activeTab = ref<"url" | "file">("url");
 const selectedFile = ref<File | null>(null);
+const localFile = ref(false);
+const processLocalFile = ref(false);
 const currentTaskId = ref<string | null>(null);
 const targetId = ref<string | null>(null);
 const folderPreference = ref<string | null>(null);
@@ -89,10 +91,12 @@ const dragging = ref(false);
 
 const maxUploadBytes = computed(() =>
   session.capabilities?.maxUploadBytes || 2 * 1024 ** 3);
-const autoProcess = computed(() =>
+const processingAvailable = computed(() =>
   Boolean(session.capabilities?.aiAvailable && session.capabilities?.transcriptionAvailable));
+const autoProcess = computed(() => processingAvailable.value && (!localFile.value || processLocalFile.value));
 const maxCandidates = computed(() => maxLanguageCandidates(catalogue.value));
 const limitNote = computed(() => {
+  if (localFile.value && !autoProcess.value) return "影片已下載到這台電腦。確認後只會上傳影片，不會啟動 AI。";
   const afterwards = autoProcess.value || session.capabilitiesPending
     ? "音檔支援 MP3、M4A、WAV，上傳後會自動轉錄、翻譯並產生摘要。"
     : "這個網站還沒有設定 AI 服務，上傳後只會儲存影片。";
@@ -125,7 +129,7 @@ const uploadDisabled = computed(() =>
   !selectedFile.value || fileCheck.value.error !== null || taskActive.value || session.capabilitiesPending
   || (!targetId.value && foldersPending.value));
 const uploadButtonLabel = computed(() =>
-  taskActive.value ? `正在上傳 ${currentTask.value?.progressPercent ?? 0}%…` : "上傳並開始處理");
+  taskActive.value ? `正在上傳 ${currentTask.value?.progressPercent ?? 0}%…` : localFile.value && !autoProcess.value ? "只上傳影片" : "上傳並開始處理");
 
 async function loadCatalogue(): Promise<void> {
   try {
@@ -147,8 +151,13 @@ function switchTab(tab: "url" | "file", focus = true): void {
 
 /* ── upload flow (app.ts:2292-2496 uploadVideo) ─────────────────────────── */
 
-function useImportFile(settings: { folderId: string | null; reviewRounds: number; correctionPasses: number }): void {
+function useImportFile(settings: { file?: File; folderId: string | null; reviewRounds: number; correctionPasses: number }): void {
   if (targetId.value || taskActive.value || importPending.value) return;
+  if (settings.file) {
+    selectedFile.value = settings.file;
+    localFile.value = true;
+    processLocalFile.value = false;
+  }
   uploadFolderId.value = settings.folderId;
   reviewRounds.value = settings.reviewRounds;
   correctionPasses.value = settings.correctionPasses;
@@ -158,7 +167,10 @@ function useImportFile(settings: { folderId: string | null; reviewRounds: number
 
 function onFileChange(event: Event): void {
   const target = event.target;
-  if (target instanceof HTMLInputElement) selectedFile.value = target.files?.[0] ?? null;
+  if (target instanceof HTMLInputElement) {
+    localFile.value = false;
+    selectedFile.value = target.files?.[0] ?? null;
+  }
 }
 
 function pickFile(): void {
@@ -185,6 +197,7 @@ function onDrop(event: DragEvent): void {
   const accepted = dragging.value;
   dragging.value = false;
   if (!accepted) return;
+  localFile.value = false;
   selectedFile.value = files[0];
   if (activeTab.value !== "file") switchTab("file");
   if (files.length > 1) toast.show("success", "一次上傳一部影片，已選擇第一個檔案");
@@ -236,6 +249,7 @@ watch(() => currentTask.value?.phase ?? null, (phase) => {
 watch(() => props.open, (open) => {
   if (!open) return;
   activeTab.value = props.tab === "file" ? "file" : "url";
+  localFile.value = false;
   selectedFile.value = null;
   reviewRounds.value = DEFAULT_REVIEW_ROUNDS;
   resetPasses();
@@ -337,6 +351,10 @@ function onRequestClose(): void {
           <select id="uploadFolderSelect" v-model="uploadFolderId" :disabled="taskActive || foldersPending">
             <option v-for="folder in folderOptions" :key="folder.id" :value="folder.id">{{ folder.name }}</option>
           </select>
+          <label v-if="localFile && processingAvailable">
+            <input id="processLocalYouTube" v-model="processLocalFile" type="checkbox" :disabled="taskActive">
+            上傳後啟動 AI 轉錄、翻譯與摘要（可能產生費用）
+          </label>
           <div v-if="autoProcess" class="processing-settings" role="group" aria-label="處理設定">
             <CorrectionPasses v-model="correctionPasses" :disabled="taskActive" />
             <ReviewRounds v-model="reviewRounds" subject="翻譯與摘要" :disabled="taskActive" />

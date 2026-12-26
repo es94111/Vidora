@@ -389,6 +389,7 @@
         <select id="urlImportFolderSelect"></select>
         <div data-review-select="urlReviewRounds" data-subject="翻譯與摘要"></div>
         <div class="url-import-status" id="urlImportStatus" role="status" hidden></div>
+        <button class="outline-button" id="localYouTubeButton" type="button" hidden>用這台電腦下載 YouTube 影片</button>
         <button class="outline-button" id="useImportFileButton" type="button" hidden>改用檔案上傳</button>
         <button class="small-primary" id="submitUrlImportButton" type="submit">預覽播放清單／開始處理</button>
       </form>
@@ -419,7 +420,8 @@
         <label for="uploadFolderSelect">儲存到資料夾</label>
         <select id="uploadFolderSelect"></select>
         <div data-review-select="uploadReviewRounds" data-subject="翻譯與摘要"></div>
-        <p class="upload-limit-note">檔案上限 2 GB，影片長度不設上限。若已設定 AI，影片上傳後會接續轉錄、翻譯、摘要與小節生成。支援 MP3、M4A、WAV 音檔。</p>
+        <label id="localYouTubeOptions" hidden><input type="checkbox" id="processLocalYouTube"> 上傳後啟動 AI 轉錄、翻譯與摘要（可能產生費用）</label>
+        <p id="uploadLimitNote" class="upload-limit-note">檔案上限 2 GB，影片長度不設上限。若已設定 AI，影片上傳後會接續轉錄、翻譯、摘要與小節生成。支援 MP3、M4A、WAV 音檔。</p>
         <div class="url-import-status" id="uploadStatus" role="status" hidden></div>
         <button class="small-primary" id="uploadVideoButton" type="submit" disabled>上傳並開始處理</button>
       </form>

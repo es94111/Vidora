@@ -1121,3 +1121,25 @@ func TestNoQueryParameterEngineSwitch(t *testing.T) {
 		}
 	}
 }
+
+func TestLocalYouTubeOnlyInSignedInWorkspace(t *testing.T) {
+	fixture := newFrontendFixture(t)
+	server := fixture.server("workspace")
+	const local = "http://127.0.0.1:17643/v1/"
+	for _, test := range []struct {
+		path            string
+		cookie, allowed bool
+	}{
+		{"/workspace", true, true}, {"/workspace", false, false}, {"/login", false, false}, {"/history", true, false}, {"/api/config", true, false},
+	} {
+		var headers map[string]string
+		if test.cookie {
+			headers = fixture.cookie()
+		}
+		res := call(t, server, http.MethodGet, test.path, headers)
+		policy := res.Header().Get("Content-Security-Policy")
+		if strings.Contains(policy, local) != test.allowed {
+			t.Errorf("%s signed in=%v policy=%s", test.path, test.cookie, policy)
+		}
+	}
+}

@@ -448,6 +448,11 @@ func (s *Server) workspacePage(w http.ResponseWriter, r *http.Request) {
 		redirect(w, "/history")
 		return
 	}
+	// Only this page offers the opt-in desktop YouTube companion. Preserve
+	// the configured media origin and every other directive.
+	const key = "Content-Security-Policy"
+	policy := w.Header().Get(key)
+	w.Header().Set(key, strings.Replace(policy, "connect-src 'self'", "connect-src 'self' http://127.0.0.1:17643/v1/", 1))
 	s.servePage(w, r, pageWorkspace)
 }
 

@@ -2457,6 +2457,26 @@ byId("urlImportTab").dispatch("click", {});
 byId("videoUrlInput").dispatch("input", {});
 assert.equal(byId("useImportFileButton").hidden, true);
 assert.equal(byId("urlImportStatus").hidden, true);
+byId("videoUrlInput").value = "https://youtu.be/abcdefghijk";
+byId("videoUrlInput").dispatch("input", {});
+assert.equal(byId("localYouTubeButton").hidden, false);
+const localImport = evaluate<Promise<void>>(`importLocalYouTube(async () => ({
+  localResolutions: async () => [1080, 360],
+  localDownload: async (url, edge) => ({ name: edge + ".mp4", size: 32 }),
+}))`);
+await flush(10);
+assert.equal(legacyResolutionDialog.open, true);
+assert.equal(byId("importResolutionCountdown").hidden, true);
+clickLegacyResolution("1080p");
+await localImport;
+assert.equal(byId("fileUploadPanel").hidden, false);
+assert.match(byId("selectedFileName").textContent, /1080[.]mp4/);
+assert.equal(byId("processLocalYouTube").checked, false);
+assert.equal(byId("uploadVideoButton").textContent, "只上傳影片");
+assert.equal(requests.length, 0);
+byId("urlImportTab").dispatch("click", {});
+byId("videoUrlInput").value = "";
+byId("videoUrlInput").dispatch("input", {});
 sandbox.fetch = async (url, options = {}) => {
   requests.push(String(url));
   if (options.body) bodies.push({ url: String(url), body: String(options.body) });
