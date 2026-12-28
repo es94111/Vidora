@@ -188,6 +188,12 @@ func (r *Report) Live(texts map[int64]string) bool {
 // Tidy carries the report over to a transcript that was tidied after the run. Nobody
 // edited those cues, so they still count as the run left them.
 func (r *Report) Tidy(before, after map[int64]string, tidy func(string) string) {
+	tidied := func(text string) string {
+		if next := tidy(text); next != "" {
+			return next
+		}
+		return text // the question is about a sound
+	}
 	for id, text := range after {
 		if r.Cues[id] == digestOf(before[id]) {
 			r.Cues[id] = digestOf(text)
@@ -195,10 +201,13 @@ func (r *Report) Tidy(before, after map[int64]string, tidy func(string) string) 
 	}
 	for i := range r.Items {
 		item := &r.Items[i]
-		for _, text := range []*string{&item.Before, &item.After, &item.Suggestion} {
-			*text = tidy(*text)
+		if _, changed := after[item.Cue]; item.Kind != KindName && !changed && tidied(before[item.Cue]) != before[item.Cue] {
+			continue // the cue was left as it is, and so is what is said about it
 		}
-		if quote := tidy(item.Quote); item.Kind == KindDoubt && !strings.Contains(item.Before, item.Quote) && strings.Contains(item.Before, quote) {
+		for _, text := range []*string{&item.Before, &item.After, &item.Suggestion} {
+			*text = tidied(*text)
+		}
+		if quote := tidied(item.Quote); item.Kind == KindDoubt && !strings.Contains(item.Before, item.Quote) && strings.Contains(item.Before, quote) {
 			item.Quote = quote
 		}
 		if item.Kind != KindName {
@@ -206,7 +215,7 @@ func (r *Report) Tidy(before, after map[int64]string, tidy func(string) string) 
 		}
 		// A name keeps its characters: 十一 may be a person.
 		for _, name := range append([]*string{&item.Quote}, pointers(item.Spellings, item.Offered)...) {
-			if spaced := tidy(*name); squashSpace(spaced) == squashSpace(*name) {
+			if spaced := tidied(*name); squashSpace(spaced) == squashSpace(*name) {
 				*name = spaced
 			}
 		}

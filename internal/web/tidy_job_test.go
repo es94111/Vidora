@@ -358,6 +358,40 @@ func TestTidyKeepsASoundInQuestion(t *testing.T) {
 		if got := f.sources(); !slices.Equal(got, want) || asked && f.open() != open {
 			t.Errorf("asked %v: subtitles %q with %v questions", asked, got, f.open())
 		}
+		if asked {
+			if item := f.report().Items[0]; item.Quote != "嗯" || item.Suggested("嗯。") != "不。" {
+				t.Errorf("the question became %+v", item)
+			}
+		}
+	}
+}
+
+// A line is left alone for the sake of a name. Taking its repair back brings the old words back.
+func TestTidyLeavesTheReportOfALineItLeaves(t *testing.T) {
+	f := newTranslateJobFixture(t, plainSegments("呃，三十五間茶屋開門了。", "呃，好的。"))
+	cues := f.cues()
+	repaired := "呃，三十六間茶屋開門了。"
+	report := proofread.NewReport(cues, proofread.Options{Rounds: 7}, true, []string{"三十六間茶屋"}, &proofread.Result{
+		Texts:   map[int64]string{cues[0].ID: repaired},
+		Changes: []proofread.Change{{Cue: cues[0].ID, Round: 1, From: "三十五", To: "三十六"}},
+	})
+	f.resume("transcribe", f.transcribed(), func(ctx context.Context, job *jobs.Context) error {
+		if _, err := f.server.store.ApplyAITranscriptCorrection(ctx, f.videoID, []any{[]any{cues[0].ID, repaired}}, nil, nil,
+			store.ArchiveProofread, jobSubtitleLease(job)); err != nil {
+			return err
+		}
+		if err := f.server.store.SaveProofreading(ctx, f.videoID, 0, report); err != nil {
+			return err
+		}
+		return f.server.jobStepTidy(ctx, job)
+	})
+	if got := f.sources(); !slices.Equal(got, []string{repaired, "好的。"}) {
+		t.Fatalf("subtitles %q", got)
+	}
+	left := f.report()
+	changed, _, err := left.Rewrite(left.Items[0], proofread.Decision{Action: proofread.ActionRevert}, map[int64]string{cues[0].ID: repaired})
+	if err != nil || changed[cues[0].ID] != cues[0].Text {
+		t.Errorf("taking the repair back gives %v, %v", changed, err)
 	}
 }
 
