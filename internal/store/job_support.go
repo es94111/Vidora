@@ -192,21 +192,22 @@ func (s *Store) ApplyAITranscriptCorrection(ctx context.Context, videoID string,
 			texts[toInt(pair[0])] = text
 		}
 	}
-	return s.rewriteTranscript(ctx, videoID, texts, owner, expectedSources, reason, leases)
+	return s.rewriteTranscript(ctx, videoID, texts, owner, expectedSources, reason, nil, leases)
 }
 
 // ArchiveTidy is the snapshot reason of a transcript before it was tidied.
 const ArchiveTidy = "tidy"
 
-// TidyTranscript writes the tidied text of some cues, under the same condition. An empty
-// text removes its cue: it only held a sound.
+// TidyTranscript writes the tidied text of some cues, under the same condition, together
+// with the proofreading report about them. An empty text removes its cue: it only held a
+// sound.
 func (s *Store) TidyTranscript(ctx context.Context, videoID string, texts map[int64]string, owner *string,
-	expectedSources map[string]string, lease SubtitleWriteLease) (map[string]any, error) {
-	return s.rewriteTranscript(ctx, videoID, texts, owner, expectedSources, ArchiveTidy, []SubtitleWriteLease{lease})
+	expectedSources map[string]string, report ProofreadingChange, lease SubtitleWriteLease) (map[string]any, error) {
+	return s.rewriteTranscript(ctx, videoID, texts, owner, expectedSources, ArchiveTidy, report, []SubtitleWriteLease{lease})
 }
 
 func (s *Store) rewriteTranscript(ctx context.Context, videoID string, texts map[int64]string, owner *string,
-	expectedSources map[string]string, reason string, leases []SubtitleWriteLease) (map[string]any, error) {
+	expectedSources map[string]string, reason string, report ProofreadingChange, leases []SubtitleWriteLease) (map[string]any, error) {
 	var result map[string]any
 	err := s.tx(ctx, func(tx *sql.Tx) error {
 		if err := s.checkSubtitleWriteLease(ctx, tx, videoID, leases); err != nil {
@@ -296,6 +297,11 @@ func (s *Store) rewriteTranscript(ctx context.Context, videoID string, texts map
 				if err := insertTranslationCue(tx, videoID, index, input); err != nil {
 					return err
 				}
+			}
+		}
+		if report != nil {
+			if err := changeProofreadingTx(ctx, tx, videoID, report); err != nil && !errors.Is(err, ErrNotFound) {
+				return err
 			}
 		}
 		if err := bumpSubtitleRevision(tx, videoID); err != nil {

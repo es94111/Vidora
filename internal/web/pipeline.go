@@ -699,7 +699,7 @@ func (s *Server) jobStepTranscribe(ctx context.Context, job *jobs.Context) error
 	if err != nil {
 		return err
 	}
-	if _, err := job.DropCheckpoint(ctx, "tidy", "translate", "translated_batches", "translated_through_id", "assets",
+	if _, err := job.DropCheckpoint(ctx, "translate", "translated_batches", "translated_through_id", "assets",
 		"automatic_chapters", "automatic_chapters_source", "automatic_chapters_skipped",
 		"chapters_revision"); err != nil {
 		return err
@@ -708,6 +708,8 @@ func (s *Server) jobStepTranscribe(ctx context.Context, job *jobs.Context) error
 		"transcribe":             true,
 		"transcription_language": detected,
 		"subtitle_revision":      numberOf(refreshed["current_subtitle_revision"]),
+		tidyKey:                  false,
+		tidyRevisionKey:          numberOf(refreshed["current_subtitle_revision"]),
 	}); err != nil {
 		return err
 	}

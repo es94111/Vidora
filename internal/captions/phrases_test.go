@@ -148,6 +148,21 @@ func TestCutsKeepChineseWordsWhole(t *testing.T) {
 	}
 }
 
+func TestCutsKeepNumbersWithTheirUnits(t *testing.T) {
+	const said = "這個實驗要把培養箱的溫度控制在 37 度左右才不會讓細胞死掉而且每 15 分鐘就要用 AI 做一次記錄"
+	for limit := 16; limit <= 40; limit += 2 {
+		lines, _ := PlaybackSplit([]map[string]any{{"id": 1, "start_ms": 0, "end_ms": 15000, "source_text": said}}, nil, SplitBudget{SourceWidth: limit, TranslationWidth: limit})
+		shown := []string{}
+		for _, line := range lines {
+			shown = append(shown, stringOf(line["source_text"]))
+		}
+		text := strings.Join(shown, "｜")
+		if strings.Contains(text, "37｜") || strings.Contains(text, "15｜") {
+			t.Errorf("width %d cuts %s", limit, text)
+		}
+	}
+}
+
 func TestBreaksKeepChineseWordsWhole(t *testing.T) {
 	for _, c := range []struct{ text, word string }{
 		{"他為這家公司寫研究備忘錄", "研究"}, {"整理出這門課的三個學習重點", "三個"}, {"很多同學是第一次上我們的課", "第一"},

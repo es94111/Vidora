@@ -65,30 +65,35 @@ func (s *Store) OpenProofreading(ctx context.Context, owner string) (map[string]
 // decide different items at once keep both decisions. change receives the
 // current report and returns the new one with its open count; a nil report
 // leaves everything as it is.
-func (s *Store) ChangeProofreading(ctx context.Context, videoID string, change func(data []byte) (report any, open int, err error)) error {
-	return s.tx(ctx, func(tx *sql.Tx) error {
-		// Writing first takes the row lock before the report is read.
-		if _, err := tx.ExecContext(ctx, "UPDATE proofreading_reports SET open_items = open_items WHERE video_id = ?", videoID); err != nil {
-			return err
-		}
-		var data string
-		err := tx.QueryRowContext(ctx, "SELECT report_json FROM proofreading_reports WHERE video_id = ?", videoID).Scan(&data)
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrNotFound
-		}
-		if err != nil {
-			return err
-		}
-		report, open, err := change([]byte(data))
-		if err != nil || report == nil {
-			return err
-		}
-		next, err := json.Marshal(report)
-		if err != nil {
-			return err
-		}
-		_, err = tx.ExecContext(ctx, "UPDATE proofreading_reports SET open_items = ?, report_json = ? WHERE video_id = ?",
-			open, string(next), videoID)
+func (s *Store) ChangeProofreading(ctx context.Context, videoID string, change ProofreadingChange) error {
+	return s.tx(ctx, func(tx *sql.Tx) error { return changeProofreadingTx(ctx, tx, videoID, change) })
+}
+
+// ProofreadingChange returns the report that replaces the stored one, or nil to keep it.
+type ProofreadingChange func(data []byte) (report any, open int, err error)
+
+func changeProofreadingTx(ctx context.Context, tx *sql.Tx, videoID string, change ProofreadingChange) error {
+	// Writing first takes the row lock before the report is read.
+	if _, err := tx.ExecContext(ctx, "UPDATE proofreading_reports SET open_items = open_items WHERE video_id = ?", videoID); err != nil {
 		return err
-	})
+	}
+	var data string
+	err := tx.QueryRowContext(ctx, "SELECT report_json FROM proofreading_reports WHERE video_id = ?", videoID).Scan(&data)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	report, open, err := change([]byte(data))
+	if err != nil || report == nil {
+		return err
+	}
+	next, err := json.Marshal(report)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, "UPDATE proofreading_reports SET open_items = ?, report_json = ? WHERE video_id = ?",
+		open, string(next), videoID)
+	return err
 }

@@ -239,6 +239,22 @@ func boundaryRanks(runes []rune) map[int]int {
 	return ranks
 }
 
+// pauses leaves out the spaces that only set a number or a foreign word apart from the
+// Chinese around it: 37 度.
+func pauses(ranks map[int]int, runes []rune) map[int]int {
+	foreign := func(r rune) bool { return r < 128 && wordChar(r) }
+	for at, rank := range ranks {
+		if rank != 2 || at <= 0 || at >= len(runes) {
+			continue
+		}
+		left, right := neighbours(runes, at)
+		if unicode.Is(unicode.Han, left) && foreign(right) || foreign(left) && unicode.Is(unicode.Han, right) {
+			delete(ranks, at)
+		}
+	}
+	return ranks
+}
+
 // InternalSentenceBreaks returns byte offsets after complete sentences
 // followed by more text. Keep closing quotes attached to their sentence.
 func InternalSentenceBreaks(text string) map[int]bool {
@@ -333,7 +349,7 @@ func newTextLayout(text string) *textLayout {
 		runes:     runes,
 		bounds:    bounds,
 		widths:    widths,
-		ranks:     boundaryRanks(runes),
+		ranks:     pauses(boundaryRanks(runes), runes),
 		positions: positions,
 		protected: protectedCuts(text, len(runes)),
 	}
@@ -471,12 +487,24 @@ func chineseCut(layout *textLayout, start, limit, end, minWidth int) int {
 	return limit
 }
 
+// neighbours are the characters on both sides of a cut, without the space in between.
+func neighbours(runes []rune, at int) (rune, rune) {
+	left, right := at-1, at
+	for left > 0 && textlayout.IsSpace(runes[left]) {
+		left--
+	}
+	for right < len(runes)-1 && textlayout.IsSpace(runes[right]) {
+		right++
+	}
+	return runes[left], runes[right]
+}
+
 // wordCut moves a cut at the width limit back to the end of a word: 研究, not 研 and 究.
 func wordCut(layout *textLayout, start, limit, minWidth int) int {
 	for i := layout.index(limit); i > layout.index(start) && layout.width(start, layout.bounds[i]) >= minWidth; i-- {
 		at := layout.bounds[i]
-		left, right := layout.runes[at-1], layout.runes[at]
-		if !layout.protected[at] && !textlayout.Together(left, right) && !textlayout.LineEndForbidden[left] &&
+		left, right := neighbours(layout.runes, at)
+		if !layout.protected[at] && !(unicode.IsDigit(left) && unicode.Is(unicode.Han, right)) && !textlayout.Together(left, right) && !textlayout.LineEndForbidden[left] &&
 			!textlayout.LineStartForbidden[right] && !strings.ContainsRune("的地得了著過們嗎呢吧啊等", right) {
 			return at
 		}

@@ -195,15 +195,47 @@ func (r *Report) Tidy(before, after map[int64]string, tidy func(string) string) 
 	}
 	for i := range r.Items {
 		item := &r.Items[i]
-		for _, text := range []*string{&item.Before, &item.After, &item.Suggestion, &item.Quote} {
+		for _, text := range []*string{&item.Before, &item.After, &item.Suggestion} {
 			*text = tidy(*text)
 		}
-		for _, names := range [][]string{item.Spellings, item.Offered} {
-			for at := range names {
-				names[at] = tidy(names[at])
+		if item.Kind == KindDoubt {
+			item.Quote = tidy(item.Quote)
+		}
+		if item.Kind != KindName {
+			continue
+		}
+		// A name keeps its characters: 十一 may be a person.
+		for _, name := range append([]*string{&item.Quote}, pointers(item.Spellings, item.Offered)...) {
+			if spaced := tidy(*name); squashSpace(spaced) == squashSpace(*name) {
+				*name = spaced
 			}
 		}
 	}
+}
+
+func pointers(lists ...[]string) []*string {
+	found := []*string{}
+	for _, list := range lists {
+		for at := range list {
+			found = append(found, &list[at])
+		}
+	}
+	return found
+}
+
+func squashSpace(text string) string { return strings.ReplaceAll(text, " ", "") }
+
+// Asked are the names and the other words a person is still asked about.
+func (r *Report) Asked() (names, words []string) {
+	for _, item := range r.Items {
+		switch {
+		case item.Kind == KindName:
+			names = append(append(names, item.forms()...), item.Offered...)
+		case item.Quote != "":
+			words = append(words, item.Quote)
+		}
+	}
+	return names, words
 }
 
 // Status works out where an item stands from the transcript itself, so an edit

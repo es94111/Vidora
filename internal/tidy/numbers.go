@@ -22,8 +22,8 @@ var (
 
 	// Expressions that keep their words although the rules below would write figures.
 	fixed = foldedList("十分 十足 十字 十全 十大 雙十一 雙十二 雙十 十八般 十八羅漢 十四行詩 十二指腸 十二生肖 十二星座 十一奉獻 二十四節氣 二十四孝 三十六計 七十二變 " +
-		"三十而立 四十不惑 五十肩 五十步笑百步 一千零一夜 三分鐘熱度 三點一線 一點一點 三度空間 二元 三元組 三元運算 一元一次 一元二次 五四三 二二八 九二一 三六九 " +
-		"一三五 二四六 有一點 差一點 早一點 晚一點 慢一點 快一點 多一點 少一點 這一點 那一點 哪一點 一點也 一點都 一點點 退一萬步 百分百 " +
+		"三十而立 四十不惑 五十肩 五十步笑百步 一千零一夜 三分鐘熱度 三點一線 三度空間 二元 三元組 三元運算 一元一次 一元二次 五四三 二二八 九二一 三六九 " +
+		"一三五 二四六 二百五 十萬火急 十萬八千里 三十三間堂 大三元 七零八落 七零八碎 九九八十一 一五一十 三三兩兩 三百六十行 三百六十五行 初一十五 五花八門 有一點 一點一滴 一點一點 差一點 早一點 晚一點 慢一點 快一點 多一點 少一點 這一點 那一點 哪一點 一點也 一點都 一點點 退一萬步 百分百 " +
 		"一些 一起 一定 一樣 一直 一般 一下 一旦 一切 一共 一致 一律 一邊 一面 一開始 一口氣 一連串 一系列 一輩子 一會兒 一會 一時 一路 一再 一向 一來 統一 唯一 萬一")
 )
 
@@ -40,6 +40,7 @@ type number struct {
 	value    int64  // a whole number, -1 for any other
 	written  bool   // in figures
 	percent  bool   // 百分之 stands before it
+	spelled  bool   // a part of a telephone number
 }
 
 // numberLine is a subtitle while its numbers are read.
@@ -71,8 +72,8 @@ func Numbers(text string) string {
 			from -= len([]rune("百分之"))
 		}
 		sign := ""
-		if said.before(from, "负") && (from < 2 || !strings.ContainsRune("正背欠自担抱辜肩胜", said.fold[from-2])) {
-			from, sign = from-1, "-"
+		if said.before(from, "负") && said.after(n.to, "度") && !said.before(from, "正负") {
+			from, sign = from-1, "-" // anything else may be owed or borne: 負五千元
 		}
 		out.WriteString(string(said.line[at:from]) + sign + n.figure)
 		if n.percent {
@@ -158,6 +159,13 @@ func (said numberLine) numbers() []*number {
 			i++
 			continue
 		}
+		if end := said.address(i); end > 0 {
+			i = end
+			continue
+		}
+		if to > i+1 && said.fold[to-1] == '两' && scaleValues[said.fold[to-2]] > 0 {
+			to-- // 五百兩 of silver
+		}
 		if said.before(i, "星期", "礼拜", "周") {
 			switch {
 			case said.run(i, isDigit) == to:
@@ -179,6 +187,26 @@ func (said numberLine) numbers() []*number {
 		i = to
 	}
 	return found
+}
+
+// address finds an address like 一九二點一六八點一點一, which keeps its words.
+func (said numberLine) address(from int) int {
+	at, points := from, 0
+	for {
+		end := said.run(at, isDigit)
+		if end == at {
+			break
+		}
+		at = end
+		if !said.after(at, "点") || said.run(at+1, isDigit) == at+1 {
+			break
+		}
+		at, points = at+1, points+1
+	}
+	if points < 2 {
+		return 0
+	}
+	return at
 }
 
 // clock reads a time with minutes, 三點四十五分. The full hour stays in words.
@@ -241,8 +269,17 @@ func (said numberLine) number(from, to int) *number {
 // rough reports amounts nobody counted, 十幾個, and fractions, 四分之三.
 func (said numberLine) rough(from, to int) bool {
 	return said.after(to, "几", "多", "余", "来", "好几", "分之", "刻") ||
-		said.before(from, "几") || said.fold[from] == '十' && said.before(from, "数") ||
+		said.before(from, "几", "数以") || said.fold[from] == '十' && said.before(from, "数") || said.listed(from, to) ||
 		said.before(from, "分之") && !said.before(from, "百分之")
+}
+
+// listed reports the two numbers of a rough amount, 二、三十歲 or 十五、六歲.
+func (said numberLine) listed(from, to int) bool {
+	single := func(at int) bool { return at >= 0 && at < len(said.fold) && digitValues[said.fold[at]] > 0 }
+	if said.before(from, "、") && single(from-2) && (from < 3 || !isNumeral(said.fold[from-3]) || to == from+1) {
+		return true
+	}
+	return said.after(to, "、") && single(to+1) && (to+2 == len(said.fold) || !isNumeral(said.fold[to+2]) || to == from+1)
 }
 
 // decimal completes a number that goes on after the point: 三點一四, 兩百二十五點五萬.
@@ -259,12 +296,20 @@ func (said numberLine) decimal(n *number, value int64) bool {
 		return false
 	case rest > end && !(rest == end+1 && scaleValues[said.fold[end]] >= 10_000):
 		return false
-	case value > 0 && string(digits) == "一" && slices.ContainsFunc(counts, func(count string) bool { return said.after(end, count) }):
-		return false // 這兩點一個是
+	case value <= 24 && !n.percent && (string(digits) == "一" || digits[0] == '零') && value > 0:
+		// 九點一到, 三點零五開始 and 這兩點一個是 are no decimals. A measure would say so.
+		if !said.measured(end) && !(string(digits) == "一" && (end == len(said.fold) || isMark(said.line[end]))) {
+			return false
+		}
 	}
 	n.to, n.value = end, -1
 	n.figure = strconv.FormatInt(value, 10) + "." + code(digits)
 	return true
+}
+
+func (said numberLine) measured(at int) bool {
+	return slices.ContainsFunc(measures, func(measure string) bool { return said.after(at, measure) }) || said.after(at, "万", "亿", "%") ||
+		figureUnits[said.latinAfter(at)]
 }
 
 // wants decides about a whole number by what stands around it.
@@ -275,8 +320,8 @@ func (said numberLine) wants(n *number) bool {
 		return value >= 10 || said.after(to, "章", "页", "题", "集", "条")
 	case said.after(to, "月"):
 		return said.month(n)
-	case said.after(to, "日", "号") && said.before(from, "月"):
-		return true // the month sees the same day
+	case said.before(from, "月"):
+		return said.after(to, "日", "号") && isNumeral(said.fold[max(from-2, 0)]) || !isNumeral(said.fold[max(from-2, 0)]) && value > 10 // the month sees the same day
 	case value >= 10 && value <= 12 && said.after(to, "点"):
 		return false // an hour, like 三點
 	}
@@ -340,6 +385,8 @@ func (said numberLine) latinBefore(at int) bool {
 func (said numberLine) isCode(n *number) bool {
 	digits := said.fold[n.from:n.to]
 	switch {
+	case said.before(n.from, "第"):
+		return false // 第一二四組
 	case said.after(n.to, "折"):
 		return true // 八五折
 	case len(digits) == 2:
@@ -362,6 +409,10 @@ func (said numberLine) join(found []*number) {
 	for i := 1; i < len(found); i++ {
 		a, b := found[i-1], found[i]
 		between := string(said.fold[a.to:b.from])
+		if between == "分" && a.value > 0 && said.after(b.to, "秒") {
+			a.written, b.written = true, true
+			continue
+		}
 		if slices.Contains(units, between) && a.value >= 0 && b.value >= 0 && !said.before(a.from, "第") && said.after(b.to, between) {
 			a.written, b.written = false, false // 十年二十年 is a rough amount
 			continue
@@ -369,6 +420,10 @@ func (said numberLine) join(found []*number) {
 		if a.percent && a.written && (between == "到" || between == "至") && b.value >= 0 &&
 			!slices.ContainsFunc(units, func(unit string) bool { return said.after(b.to, unit) }) {
 			b.percent, b.written = true, true
+		}
+		if between == " " && a.written && a.value < 0 && b.value < 0 && (a.figure[0] == '0' || a.spelled) && len(b.figure) >= 2 {
+			b.written, b.spelled = true, true // 零九一二 三四五 六七八
+			continue
 		}
 		if !slices.Contains([]string{"到", "至", "比", "乘", "乘以", "除以", "加", "减"}, between) || !a.written && !b.written {
 			continue

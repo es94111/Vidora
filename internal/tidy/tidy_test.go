@@ -1,6 +1,9 @@
 package tidy
 
-import "testing"
+import (
+	"testing"
+	"unicode/utf8"
+)
 
 var chinese, english = Speech{chinese: true}, Speech{english: true}
 
@@ -24,7 +27,6 @@ func TestTextDropsSoundsAndStutters(t *testing.T) {
 		{"我我我覺我覺得可以", "我覺得可以"},
 		{"這個，這個方法", "這個方法"},
 		{"是慢慢慢慢轉變的", "是慢慢轉變的"},
-		{"我看看看這個", "我看看這個"},
 		{"大家一一一聽就知道", "大家一聽就知道"},
 		{"這個，呃，呃，我，我，我在那個，呃，跟，跟這個老師討論", "這個，我在那個，跟這個老師討論"},
 		{"我、我現在很忙", "我現在很忙"},
@@ -62,6 +64,39 @@ func TestTextKeepsWhatIsMeant(t *testing.T) {
 	}
 }
 
+// Two words may meet at the same character, or a word may be made of two.
+func TestWordsThatMeetAreNoStutter(t *testing.T) {
+	for _, text := range []string{
+		"原告被被告打傷", "老師沒沒收手機", "你要對對方有禮貌", "請按按鈕", "你可以回家做做看", "大家可以用用看",
+		"我後來念了研究所，所以比較晚工作", "我去年去土耳其，其實很好玩", "我一而再，再而三地提醒你", "他老神在在", "要面面俱到", "他一生沒沒無聞",
+		"他是我的曾曾祖父", "我朋友的朋友的朋友", "加入兩匙可可粉", "戰爭和和平", "這裡有有機蔬菜", "我們請林美美的團隊來說明。",
+		"這在在顯示他很認真", "再再提醒大家", "告訴我我要做什麼", "告訴他們他們可以走了", "如果是我我會去", "為了了解大家", "他的目的的確是這樣",
+		"民國幾幾年", "又又又漲價了", "關關難過關關過", "他有過過好日子", "請他把把關", "這是是否要做的問題", "最最重要的", "我每每想到",
+		"一而再、再而三", "我父親的父親的弟弟", "不斷地不斷地重複", "他看著我，他看著我爸媽", "這就是我，這就是我的水準", "怎麼做就怎麼做就好", "響當當的人物",
+		"我們選中了你、你、你，還有你", "如果你、你的家人都來", "你是不是不曾想過", "我們能不能不要去", "你會不會不舒服", "漫漫長夜", "出去透透氣", "喝水解解渴", "很重要很重要的事", "一張圖一張圖地看", "一篇又一篇又一篇的研究",
+		"最難的，最難的是培養態度", "這是我們的牛奶，這是我們的牛奶包裝", "80-80 任務", "他提醒了我，提醒了我們大家", "人人為我、我為人人", "對我、我的家人都好",
+		"就是她，她在這裡", "我的意見是，是的，沒錯", "百百種問題", "他痛得該該叫", "太太太合理了", "最好好好找出來", "投資基礎建設 - 基礎建設並非原因", "直升機機隊", "原住民民俗",
+		"我們、我、我們，全都是你", "他們，他們的家庭都很開心", "謝謝你們謝謝你們", "你可以從從前說起", "與與會者討論", "他還還款了", "今天天氣很好", "大學學生", "打開開始鍵",
+	} {
+		if got := chinese.Text(text); got != text {
+			t.Errorf("%s became %s", text, got)
+		}
+	}
+	check(t, chinese.Text, [][2]string{
+		{"我我們先看", "我們先看"}, {"那個就就是這樣", "那個就是這樣"}, {"所所以我們", "所以我們"}, {"可可以這樣做", "可以這樣做"}, {"我們要在在這裡停", "我們要在這裡停"},
+		{"沒沒有問題", "沒有問題"}, {"這這個很好", "這個很好"}, {"我知知道", "我知道"}, {"你要要先看", "你要先看"}, {"很很好用", "很好用"},
+	})
+}
+
+// Cantonese denies with 唔, and 呃逆 is a hiccup.
+func TestSoundsThatAreWords(t *testing.T) {
+	for _, text := range []string{"我唔同意呢個方案", "呢隻藥唔可以空肚食", "病人一直呃逆"} {
+		if got := chinese.Text(text); got != text {
+			t.Errorf("%s became %s", text, got)
+		}
+	}
+}
+
 func TestTextWritesFigures(t *testing.T) {
 	check(t, chinese.Text, [][2]string{
 		{"十五分鐘", "15 分鐘"},
@@ -69,6 +104,9 @@ func TestTextWritesFigures(t *testing.T) {
 		{"百分之三百零五點一", "305.1%"},
 		{"漲了百分之二到三", "漲了 2% 到 3%"},
 		{"二零二六年十二月二十七號", "2026 年 12 月 27 號"},
+		{"在二零一一年開館", "在 2011 年開館"},
+		{"賠你五百兩銀子", "賠你 500 兩銀子"},
+		{"一分五十二秒", "1 分 52 秒"},
 		{"民國一百一十五年", "民國 115 年"},
 		{"下午三點四十五分", "下午 3 點 45 分"},
 		{"晚上十點零八分", "晚上 10 點 08 分"},
@@ -79,6 +117,11 @@ func TestTextWritesFigures(t *testing.T) {
 		{"三億五千萬", "3 億 5000 萬"},
 		{"兩百二十五點五萬", "225.5 萬"},
 		{"負五點三度", "-5.3 度"},
+		{"對方要負百分之七十的責任", "對方要負 70% 的責任"},
+		{"每個人要負五千元", "每個人要負 5000 元"},
+		{"成長率是負百分之三", "成長率是負 3%"},
+		{"零九一二 三四五 六七八", "0912 345 678"},
+		{"圓周率大概是三點一", "圓周率大概是 3.1"},
 		{"波長五百三十二奈米", "波長 532 奈米"},
 		{"四八八的雷射", "488 的雷射"},
 		{"零九一二三四五六七八", "0912345678"},
@@ -110,7 +153,9 @@ func TestTextKeepsNumberWords(t *testing.T) {
 		"四分之三", "二十分之一", "兩三天就好", "十一二點才睡", "十幾個人", "幾十萬元", "一百多人", "三分鐘熱度", "三點一線", "唯一的方法",
 		"一度跌破", "兩度奪冠", "一對一教學", "二手車", "三維影像", "二元分類", "百分之百確定", "三點一刻", "這兩點一個是錯的", "五十五十的機會",
 		"七七八八", "三四五個", "一二三四", "每一分鐘", "下一秒", "漲了一倍", "這一 part", "AI 一出來", "十五二十分鐘", "雙十一特價", "早一點八點到", "接下來的十年二十年",
-		"從零開始", "一千零一夜", "十四行詩",
+		"從零開始", "一千零一夜", "十四行詩", "在二、三十歲時達成", "大概十五、六歲", "靠一點一滴累積", "初一十五要拜拜", "八月十五吃月餅",
+		"第一二四組先上台", "會議三點零五開始", "早上九點一到就要進辦公室", "九點一過就關門", "一九二點一六八點一點一", "十萬火急", "他是個二百五",
+		"三十三間堂", "三百六十行", "分割得七零八落", "大三元", "數以十億計",
 	} {
 		if got := chinese.Text(text); got != text {
 			t.Errorf("%s became %s", text, got)
@@ -135,6 +180,18 @@ func TestTextUsesTheCharactersOfTaiwan(t *testing.T) {
 		{"然後有几几萬個", "然後有幾萬個"},
 		{"茶几在后面", "茶几在後面"},
 		{"皇后和太后", "皇后和太后"},
+		{"蘋果供應鏈接單暢旺", "蘋果供應鏈接單暢旺"},
+		{"犬隻要植入晶片", "犬隻要植入晶片"},
+		{"船隻要進港", "船隻要進港"},
+		{"西周末年", "西周末年"},
+		{"夏商周三代", "夏商周三代"},
+		{"那周杰倫呢", "那周杰倫呢"},
+		{"周一鳴老師", "周一鳴老師"},
+		{"周一早上開會", "週一早上開會"},
+		{"金鐘視后", "金鐘視后"},
+		{"王后這樣愛他", "王后這樣愛他"},
+		{"蜂后會產卵", "蜂后會產卵"},
+		{"呂后專權", "呂后專權"},
 		{"用AI做PPT很快", "用 AI 做 PPT 很快"},
 		{"賺了25%就賣", "賺了 25% 就賣"},
 	})
@@ -142,7 +199,7 @@ func TestTextUsesTheCharactersOfTaiwan(t *testing.T) {
 
 func TestEnglish(t *testing.T) {
 	check(t, english.Text, [][2]string{
-		{"Um, so the the lens is, uh, in in the way.", "So the lens is, in the way."},
+		{"Um, so the the lens is, uh, in the way.", "So the lens is, in the way."},
 		{"It works, uh.", "It works."},
 		{"Hmm. That is odd.", "That is odd."},
 		{"Um.", ""},
@@ -151,12 +208,23 @@ func TestEnglish(t *testing.T) {
 		{"And, and then we go.", "And then we go."},
 		{"You, you know it.", "You know it."},
 		{"It it works.", "It works."},
+		{"Um — I think so.", "— I think so."},
+		{"Um, “yes” is what they said.", "“Yes” is what they said."},
+		{"Uh, £5 for that.", "£5 for that."},
+		{"Um, élan is the word.", "Élan is the word."},
+		{"Um, .NET is good.", ".NET is good."},
+		{"We put it in in in the sample.", "We put it in the sample."},
+		{"Um I think so.", "I think so."},
+		{"And here is the the the image.", "And here is the image."},
 	})
 	for _, text := range []string{
 		"I told you you have to go.", "I told you, you have to go.", "Thank you, you too.", "What it is is a test.", "What he did did not work.",
 		"It was so so.", "It is so so good.", "Do this this week.", "Log in, in the morning.", "I think that that is right.", "I had had enough.",
 		"If I can help it, it will.", "It is for you, for you.", "It is very, very slow.", "No no no.", "Uh huh, I see.", "The gum is 5 um thick.",
-		"Use .NET for this.", ".NET is fine.", "Open the .env file.", "Save it as .md, please.", "Well... maybe.", "1, 2, 3", "♪",
+		"We use C#, .NET, and Java.", "Values like .1, .2, .3 are fine.", "The range is 0, .5, 1.", "I studied at UM in Ann Arbor.",
+		"It goes on and on and on.", "And on and on it goes.", "Um Ahmad is a woman.", "But, uh oh, there is a dolphin.", "Hmm?", "Indeed, that that would be right.", "Like this, this, this and this.",
+		"We are so, so, so happy about it.", "You can log in in the morning.", "She got an A, a B and a C.", "Go on on your own.", "Look forward to to it.", "I am thinking of of course that.",
+		"What ?", "Use .NET for this.", ".NET is fine.", "Open the .env file.", "Save it as .md, please.", "Well... maybe.", "1, 2, 3", "♪",
 	} {
 		if got := english.Text(text); got != text {
 			t.Errorf("%s became %s", text, got)
@@ -180,6 +248,26 @@ func TestOtherLanguagesStayAsTheyAre(t *testing.T) {
 		for i, got := range Of(lines).Lines(lines) {
 			if got != talk[i] {
 				t.Errorf("%s became %s", talk[i], got)
+			}
+		}
+	}
+}
+
+func TestOneLineInAnotherLanguage(t *testing.T) {
+	for _, text := range []string{"Wir treffen uns um acht Uhr.", "Eu tenho um carro.", "Um dois três.", "Cada um de nós deve ser um herói.", "Samochód działa, a ja jestem."} {
+		if got := english.Text(text); got != text {
+			t.Errorf("%s became %s", text, got)
+		}
+	}
+}
+
+func TestTextStaysReadable(t *testing.T) {
+	for _, talk := range []Speech{chinese, english, {chinese: true, english: true}} {
+		for _, text := range []string{"Um — so", "Uh, “the the” one", "呃，“我我”說", "嗯…é", "uh é é", "Um, 🙂 that is it", "一一一一二點五點", "負", "百分之", "第", "點五"} {
+			if got := talk.Text(text); !utf8.ValidString(got) {
+				t.Errorf("%q became %q", text, got)
+			} else if again := talk.Text(got); again != got {
+				t.Errorf("%q became %q and then %q", text, got, again)
 			}
 		}
 	}
