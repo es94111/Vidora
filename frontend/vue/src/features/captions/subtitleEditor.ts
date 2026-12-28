@@ -191,6 +191,8 @@ export const REVISION_KIND_LABELS: Readonly<Record<string, string>> = {
   edit: "手動修改前",
   "source-switch": "更換來源前",
   transcription_correction: "轉錄校正前",
+  ai_correct: "AI 校正前",
+  tidy: "字幕整理前（逐字稿）",
   migration: "遷移時保留",
 };
 

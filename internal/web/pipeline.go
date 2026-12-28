@@ -178,11 +178,11 @@ func skipFailedUnifyTerms(ctx context.Context, job *jobs.Context, failure error)
 func jobStepSequence(kind string) ([]string, bool) {
 	switch kind {
 	case "pipeline":
-		return []string{"download", "transcribe", "ai_correct", "translate", "unify_terms", "automatic_chapters", "assets"}, true
+		return []string{"download", "transcribe", "ai_correct", "tidy", "translate", "unify_terms", "automatic_chapters", "assets"}, true
 	case "refetch":
 		return []string{"download"}, true
 	case "transcribe":
-		return []string{"transcribe", "ai_correct", "translate", "unify_terms", "automatic_chapters"}, true
+		return []string{"transcribe", "ai_correct", "tidy", "translate", "unify_terms", "automatic_chapters"}, true
 	case "translate":
 		return []string{"translate", "unify_terms"}, true
 	case "translate_preview":
@@ -211,6 +211,7 @@ func (s *Server) jobStepHandlers() map[string]func(context.Context, *jobs.Contex
 		"download":           s.jobStepDownload,
 		"transcribe":         s.jobStepTranscribe,
 		"ai_correct":         s.jobStepAICorrect,
+		"tidy":               s.jobStepTidy,
 		"translate":          s.jobStepTranslate,
 		"translate_preview":  s.jobStepTranslatePreview,
 		"unify_terms":        s.jobStepUnifyTerms,
@@ -698,7 +699,7 @@ func (s *Server) jobStepTranscribe(ctx context.Context, job *jobs.Context) error
 	if err != nil {
 		return err
 	}
-	if _, err := job.DropCheckpoint(ctx, "translate", "translated_batches", "translated_through_id", "assets",
+	if _, err := job.DropCheckpoint(ctx, "tidy", "translate", "translated_batches", "translated_through_id", "assets",
 		"automatic_chapters", "automatic_chapters_source", "automatic_chapters_skipped",
 		"chapters_revision"); err != nil {
 		return err

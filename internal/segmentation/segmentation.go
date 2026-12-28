@@ -471,6 +471,19 @@ func chineseCut(layout *textLayout, start, limit, end, minWidth int) int {
 	return limit
 }
 
+// wordCut moves a cut at the width limit back to the end of a word: 研究, not 研 and 究.
+func wordCut(layout *textLayout, start, limit, minWidth int) int {
+	for i := layout.index(limit); i > layout.index(start) && layout.width(start, layout.bounds[i]) >= minWidth; i-- {
+		at := layout.bounds[i]
+		left, right := layout.runes[at-1], layout.runes[at]
+		if !layout.protected[at] && !textlayout.Together(left, right) && !textlayout.LineEndForbidden[left] &&
+			!textlayout.LineStartForbidden[right] && !strings.ContainsRune("的地得了著過們嗎呢吧啊等", right) {
+			return at
+		}
+	}
+	return limit
+}
+
 func splitSpan(layout *textLayout, span [2]int, limit int) [][2]int {
 	start, end := span[0], span[1]
 	if limit <= 0 || layout.width(start, end) <= limit {
@@ -509,6 +522,8 @@ func splitSpan(layout *textLayout, span [2]int, limit int) [][2]int {
 		}
 		if layout.width(cut, end) < minWidth && layout.width(start, end) <= int(float64(limit)*1.35) {
 			cut = end
+		} else if layout.chinese && cut == maxOffset && bestOffset < 0 {
+			cut = wordCut(layout, start, cut, minWidth)
 		}
 		cut = maxInt(cut, layout.bounds[startIndex+1])
 		if cut < end && layout.protected[cut] {

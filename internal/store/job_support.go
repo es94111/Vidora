@@ -181,24 +181,32 @@ func (s *Store) ApplyCorrectionRules(ctx context.Context, videoID string, rules 
 // ErrStaleCorrection is returned otherwise instead of guessing.
 func (s *Store) ApplyAITranscriptCorrection(ctx context.Context, videoID string, updates []any, owner *string,
 	expectedSources map[string]string, reason string, leases ...SubtitleWriteLease) (map[string]any, error) {
-	type correction struct {
-		SegmentID int64
-		Text      string
-	}
-	cleaned := make([]correction, 0, len(updates))
+	texts := make(map[int64]string, len(updates))
 	for _, item := range updates {
 		pair, ok := item.([]any)
 		if !ok || len(pair) < 2 {
 			continue
 		}
-		text := textOf(pair[1])
-		text = truncateRunes(text, MaxSegmentTextLength)
-		text = strings.TrimSpace(text)
-		if text == "" {
-			continue
+		// A model has nothing to say about removing a cue.
+		if text := strings.TrimSpace(truncateRunes(textOf(pair[1]), MaxSegmentTextLength)); text != "" {
+			texts[toInt(pair[0])] = text
 		}
-		cleaned = append(cleaned, correction{SegmentID: toInt(pair[0]), Text: text})
 	}
+	return s.rewriteTranscript(ctx, videoID, texts, owner, expectedSources, reason, leases)
+}
+
+// ArchiveTidy is the snapshot reason of a transcript before it was tidied.
+const ArchiveTidy = "tidy"
+
+// TidyTranscript writes the tidied text of some cues, under the same condition. An empty
+// text removes its cue: it only held a sound.
+func (s *Store) TidyTranscript(ctx context.Context, videoID string, texts map[int64]string, owner *string,
+	expectedSources map[string]string, lease SubtitleWriteLease) (map[string]any, error) {
+	return s.rewriteTranscript(ctx, videoID, texts, owner, expectedSources, ArchiveTidy, []SubtitleWriteLease{lease})
+}
+
+func (s *Store) rewriteTranscript(ctx context.Context, videoID string, texts map[int64]string, owner *string,
+	expectedSources map[string]string, reason string, leases []SubtitleWriteLease) (map[string]any, error) {
 	var result map[string]any
 	err := s.tx(ctx, func(tx *sql.Tx) error {
 		if err := s.checkSubtitleWriteLease(ctx, tx, videoID, leases); err != nil {
@@ -209,41 +217,39 @@ func (s *Store) ApplyAITranscriptCorrection(ctx context.Context, videoID string,
 			return err
 		}
 		current := toInt(state["current_subtitle_revision"])
-		if len(cleaned) == 0 {
-			result = map[string]any{"changed": int64(0), "revision": current}
+		result = map[string]any{"changed": int64(0), "revision": current}
+		if len(texts) == 0 {
 			return nil
 		}
 		rows, err := liveCuesTx(ctx, tx, videoID)
 		if err != nil {
 			return err
 		}
-		actual := make(map[int64]map[string]any, len(rows))
-		for _, row := range rows {
-			id := toInt(row["id"])
-			actual[id] = row
-		}
 		if len(expectedSources) > 0 {
-			stale := make([]int64, 0, len(expectedSources))
+			actual := make(map[int64]string, len(rows))
+			for _, row := range rows {
+				actual[toInt(row["id"])] = textOf(row["source_text"])
+			}
 			for rawID, source := range expectedSources {
-				id := toInt(rawID)
-				row, ok := actual[id]
-				if !ok || textOf(row["source_text"]) != source {
-					stale = append(stale, id)
+				if text, ok := actual[toInt(rawID)]; !ok || text != source {
+					return ErrStaleCorrection
 				}
 			}
-			if len(stale) > 0 {
-				return ErrStaleCorrection
-			}
 		}
-		changed := make([]correction, 0, len(cleaned))
-		for _, item := range cleaned {
-			row, ok := actual[item.SegmentID]
-			if ok && textOf(row["source_text"]) != item.Text {
-				changed = append(changed, item)
+		changed := int64(0)
+		cues, before := make([]map[string]any, 0, len(rows)), make([]map[string]any, 0, len(rows))
+		for _, row := range rows {
+			cue := copyMapping(row)
+			if text, ok := texts[toInt(row["id"])]; ok && text != textOf(row["source_text"]) {
+				changed++
+				if text == "" {
+					continue
+				}
+				cue["source_text"], cue["translated_text"] = text, "" // it translates the old words
 			}
+			cues, before = append(cues, cue), append(before, row)
 		}
-		if len(changed) == 0 {
-			result = map[string]any{"changed": int64(0), "revision": current}
+		if changed == 0 {
 			return nil
 		}
 		if _, err := s.archiveSubtitles(tx, videoID, truncateRunes(reason, 80), 0); err != nil {
@@ -256,33 +262,33 @@ func (s *Store) ApplyAITranscriptCorrection(ctx context.Context, videoID string,
 		if err != nil {
 			return err
 		}
-		replacements := make(map[int64]string, len(changed))
-		for _, item := range changed {
-			replacements[item.SegmentID] = item.Text
-		}
-		cues := make([]map[string]any, 0, len(rows))
-		for _, row := range rows {
-			cue := copyMapping(row)
-			if source, ok := replacements[toInt(cue["id"])]; ok {
-				cue["source_text"], cue["translated_text"] = source, "" // it translates the old words
-			}
-			cues = append(cues, cue)
-		}
 		kept := reconcileTranslationGroups(rows, cues, translations, nil)
 		if _, err := tx.ExecContext(ctx, "DELETE FROM translation_cues WHERE video_id = ?", videoID); err != nil {
 			return err
 		}
-		for _, item := range changed {
-			if _, err := tx.ExecContext(ctx,
-				"UPDATE transcript_segments SET source_text = ?, word_timings_json = ? WHERE id = ?",
-				item.Text, correctedTimings(actual[item.SegmentID], item.Text), item.SegmentID); err != nil {
-				return err
+		for _, row := range rows {
+			if text, ok := texts[toInt(row["id"])]; ok && text == "" {
+				if _, err := tx.ExecContext(ctx, "DELETE FROM transcript_segments WHERE id = ?", toInt(row["id"])); err != nil {
+					return err
+				}
 			}
 		}
 		for index, cue := range cues {
-			id := toInt(cue["id"])
-			if translated := textOf(cue["translated_text"]); translated != textOf(rows[index]["translated_text"]) {
+			id, row := toInt(cue["id"]), before[index]
+			if source := textOf(cue["source_text"]); source != textOf(row["source_text"]) {
+				if _, err := tx.ExecContext(ctx,
+					"UPDATE transcript_segments SET source_text = ?, word_timings_json = ? WHERE id = ?",
+					source, correctedTimings(row, source), id); err != nil {
+					return err
+				}
+			}
+			if translated := textOf(cue["translated_text"]); translated != textOf(row["translated_text"]) {
 				if _, err := tx.ExecContext(ctx, "UPDATE transcript_segments SET translated_text = ? WHERE id = ?", translated, id); err != nil {
+					return err
+				}
+			}
+			if len(cues) < len(rows) && toInt(row["ordinal"]) != int64(index) {
+				if _, err := tx.ExecContext(ctx, "UPDATE transcript_segments SET ordinal = ? WHERE id = ?", index, id); err != nil {
 					return err
 				}
 			}
@@ -295,7 +301,7 @@ func (s *Store) ApplyAITranscriptCorrection(ctx context.Context, videoID string,
 		if err := bumpSubtitleRevision(tx, videoID); err != nil {
 			return err
 		}
-		result = map[string]any{"changed": int64(len(changed)), "revision": current + 1}
+		result = map[string]any{"changed": changed, "revision": current + 1}
 		return nil
 	})
 	if err != nil {

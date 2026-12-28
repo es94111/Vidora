@@ -185,6 +185,27 @@ func (r *Report) Live(texts map[int64]string) bool {
 	return false
 }
 
+// Tidy carries the report over to a transcript that was tidied after the run. Nobody
+// edited those cues, so they still count as the run left them.
+func (r *Report) Tidy(before, after map[int64]string, tidy func(string) string) {
+	for id, text := range after {
+		if r.Cues[id] == digestOf(before[id]) {
+			r.Cues[id] = digestOf(text)
+		}
+	}
+	for i := range r.Items {
+		item := &r.Items[i]
+		for _, text := range []*string{&item.Before, &item.After, &item.Suggestion, &item.Quote} {
+			*text = tidy(*text)
+		}
+		for _, names := range [][]string{item.Spellings, item.Offered} {
+			for at := range names {
+				names[at] = tidy(names[at])
+			}
+		}
+	}
+}
+
 // Status works out where an item stands from the transcript itself, so an edit
 // made anywhere counts. It is "" once there is nothing left to decide about.
 func (r *Report) Status(item Item, texts map[int64]string) string {
