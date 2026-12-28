@@ -22,6 +22,9 @@ func TestTextDropsSoundsAndStutters(t *testing.T) {
 		{"目目前的趨勢是往上", "目前的趨勢是往上"},
 		{"以以我的經驗來看", "以我的經驗來看"},
 		{"他還還沒有吃飯", "他還沒有吃飯"},
+		{"我我要先走", "我要先走"},
+		{"我們再、再講一次", "我們再講一次"},
+		{"那我就，就先這樣", "那我就先這樣"},
 		{"他們一一一聽就笑了", "他們一聽就笑了"},
 		{"這一一張照片是舊的", "這一張照片是舊的"},
 		{"車子在經經過大橋之後", "車子在經過大橋之後"},
@@ -85,7 +88,7 @@ func TestWordsThatMeetAreNoStutter(t *testing.T) {
 		"民國幾幾年", "又又又漲價了", "關關難過關關過", "他有過過好日子", "請他把把關", "這是是否要做的問題", "最最重要的", "我每每想到",
 		"一而再、再而三", "我父親的父親的弟弟", "不斷地不斷地重複", "他看著我，他看著我爸媽", "這就是我，這就是我的水準", "怎麼做就怎麼做就好", "響當當的人物",
 		"我們選中了你、你、你，還有你", "如果你、你的家人都來", "研討會會在台中舉辦", "太陽能能發電", "他還還了錢", "請讓讓貴賓", "兩任任期", "他說是，是因為下雨", "一對一一堂課", "一直有嗯這個字", "以以色列為例", "老神在在地坐著", "他他媽是個瘋子", "老師一一點名", "請一一個別說明", "重要的是，是否有這個指標",
-		"問題是，是誰決定的", "一百一百地存", "你是不是不曾想過", "我們能不能不要去", "你會不會不舒服", "漫漫長夜", "出去透透氣", "喝水解解渴", "很重要很重要的事", "一張圖一張圖地看", "一篇又一篇又一篇的研究",
+		"自以為是，是如此讓人討厭", "是，是的，沒錯", "我、我們都會去", "沒有，有", "他的的確確說過", "密碼是 1212 不要忘記", "呼叫 ABAB 函式", "密碼是 123123 不要忘記", "要要，我要", "問題是，是誰決定的", "一百一百地存", "你是不是不曾想過", "我們能不能不要去", "你會不會不舒服", "漫漫長夜", "出去透透氣", "喝水解解渴", "很重要很重要的事", "一張圖一張圖地看", "一篇又一篇又一篇的研究",
 		"最難的，最難的是培養態度", "這是我們的牛奶，這是我們的牛奶包裝", "80-80 任務", "他提醒了我，提醒了我們大家", "人人為我、我為人人", "對我、我的家人都好",
 		"就是她，她在這裡", "我的意見是，是的，沒錯", "百百種問題", "他痛得該該叫", "太太太合理了", "最好好好找出來", "投資基礎建設 - 基礎建設並非原因", "直升機機隊", "原住民民俗",
 		"我們、我、我們，全都是你", "他們，他們的家庭都很開心", "謝謝你們謝謝你們", "你可以從從前說起", "與與會者討論", "他還還款了", "今天天氣很好", "大學學生", "打開開始鍵",
@@ -119,6 +122,10 @@ func TestTextWritesFigures(t *testing.T) {
 		{"二零二六年十二月二十七號", "2026 年 12 月 27 號"},
 		{"在二零一一年開館", "在 2011 年開館"},
 		{"民國一一一年", "民國 111 年"},
+		{"民國九年五月四日", "民國 9 年 5 月 4 日"},
+		{"買兩個打八折", "買兩個打 8 折"},
+		{"十五點開始", "15 點開始"},
+		{"數字從一到一百", "數字從 1 到 100"},
 		{"在六一八年建國", "在 618 年建國"},
 		{"超過十萬居民", "超過 10 萬居民"},
 		{"有三百萬欸", "有 300 萬欸"},
@@ -181,6 +188,7 @@ func TestTextKeepsNumberWords(t *testing.T) {
 		"一度跌破", "兩度奪冠", "一對一教學", "二手車", "三維影像", "二元分類", "百分之百確定", "三點一刻", "這兩點一個是錯的", "五十五十的機會",
 		"七七八八", "三四五個", "一二三四", "每一分鐘", "下一秒", "漲了一倍", "這一 part", "AI 一出來", "十五二十分鐘", "雙十一特價", "早一點八點到", "往後的十年二十年",
 		"從零開始", "一千零一夜", "十四行詩", "在二、三十歲時達成", "大概十五、六歲", "靠一點一滴累積", "初一十五要拜拜", "八月十五吃月餅",
+		"他一到十八歲就搬出去", "只考了八分三十個人都在笑", "三十點五十", "早上六點五公里路跑", "晚上八點三公分厚的雪", "再往左邊一點五公分", "聲音小一點十五分再開始", "大概百分之五、六", "五到十幾個人", "大概三五百塊", "十五點三個人到", "這件三折", "有零個人", "二十到十個",
 		"薪水才三萬一個月", "八十萬一坪", "兩百一小時", "五千萬一次", "下禮拜三十五號", "禮拜三三十一號", "兩到三千塊", "三到四十分鐘", "他一到三十歲就結婚", "五到六千萬人", "快門五百分之一秒",
 		"下午兩點三個人", "第二點三個重點", "再高一點十公分", "那麼一點四處浮動", "聲音大一點三十分貝", "身高一公尺八", "十五 六歲", "四 五歲", "四元數", "三元及第", "一元復始", "十位、百位、千位",
 		"四四十六", "十位數是七", "一波三折", "二十一比十九", "一九二零乘一零八零", "不要用三點十二，因為", "一分鐘一分鐘地過", "第一二四組先上台", "會議三點零五開始", "早上九點一到就要進辦公室", "九點一過就關門", "一九二點一六八點一點一", "十萬火急", "他是個二百五",
@@ -274,6 +282,21 @@ func TestEnglish(t *testing.T) {
 }
 
 // Um is a word in German and Portuguese, and the French set a space before some marks.
+func TestAForeignLineInAnEnglishTalk(t *testing.T) {
+	lines := []Line{}
+	for _, text := range []string{"So this is the lens that you want.", "And they have it for you.", "What are we doing with this?", "It is not that hard to do.", "You have what they are for."} {
+		lines = append(lines, Line{Text: text}, Line{Text: text})
+	}
+	for _, text := range []string{"Okay, um drei Uhr treffen wir uns.", "Es geht um die IT-Abteilung.", "Um diese These geht es.", "Wir haben das Know-how, um das zu bauen.", "Yes, um momento por favor.", "Look, um dia de cada vez.", "That's it, sagte er, um für alle zu zahlen."} {
+		lines = append(lines, Line{Text: text})
+	}
+	for i, got := range Of(lines).Lines(lines) {
+		if got != lines[i].Text {
+			t.Errorf("%s became %s", lines[i].Text, got)
+		}
+	}
+}
+
 func TestOtherLanguagesStayAsTheyAre(t *testing.T) {
 	for _, talk := range [][]string{
 		{"Wir treffen uns um acht Uhr.", "Es geht um die die Linse.", "Um das zu sehen, was was ist."},
@@ -287,8 +310,8 @@ func TestOtherLanguagesStayAsTheyAre(t *testing.T) {
 			lines = append(lines, Line{Text: text})
 		}
 		for i, got := range Of(lines).Lines(lines) {
-			if got != talk[i] {
-				t.Errorf("%s became %s", talk[i], got)
+			if got != talk[i] || Of(lines).Text(talk[i]) != talk[i] {
+				t.Errorf("%s became %s or %s", talk[i], got, Of(lines).Text(talk[i]))
 			}
 		}
 	}

@@ -13,8 +13,9 @@ var (
 	englishSound = regexp.MustCompile(`(^|[^0-9]\s|[,.…])([Uu]mm*|[Uu]hh*|[Ee]rm|[Hh]mm+)($|[\s,.…?!])`)
 
 	// English words that the languages around it do not have. A line with one of them is English.
-	englishWords = wordSet("the and that you it it's this with they what your there here would could should because think know which when from were their our them " +
-		"these those how very really right yeah okay yes that's i'm don't we're let's you're they're there's look make now then i've i'll if can't isn't doesn't didn't won't")
+	// Others have okay, yes, look and know-how, and These is a German word.
+	englishWords = wordSet("the and that you it it's this with they what your there here would could should because think which when from were their our them " +
+		"those very really that's i'm don't we're let's you're they're there's now then i've i'll if can't isn't doesn't didn't won't")
 
 	englishOnly = wordSet("the and that you it this are for have with they what not")
 
@@ -41,7 +42,7 @@ func isEnglish(text string) bool {
 		return false
 	}
 	for _, word := range englishTokens.FindAllString(text, -1) {
-		if englishWords[lower(word)] {
+		if englishWords[lower(word)] && word != strings.ToUpper(word) { // the IT department is international
 			return true
 		}
 	}

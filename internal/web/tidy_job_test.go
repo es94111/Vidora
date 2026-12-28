@@ -319,18 +319,20 @@ func TestTidyKeepsTheNamesInQuestion(t *testing.T) {
 	}
 }
 
+// Each of these words has a number in it that would become figures.
 func TestTidyKeepsTheWordsSomebodySettled(t *testing.T) {
-	f := newTranslateJobFixture(t, plainSegments("呃，蕭十一郎來了。", "呃，這是十二年國教。", "呃，那是三十六計劃。", "呃，一共十五分鐘。"))
-	report := proofread.NewReport(f.cues(), proofread.Options{Rounds: 7}, true, []string{"蕭十一郎"}, &proofread.Result{})
+	f := newTranslateJobFixture(t, plainSegments("呃，三十六間茶屋開門了。", "呃，這是十二年國教。", "呃，約在十八號酒館。", "呃，先來個四十分鐘小睡。", "呃，一共十五分鐘。"))
+	report := proofread.NewReport(f.cues(), proofread.Options{Rounds: 7}, true, []string{"三十六間茶屋"}, &proofread.Result{})
 	if err := f.server.store.SaveProofreading(t.Context(), f.videoID, 0, report); err != nil {
 		t.Fatal(err)
 	}
 	owner := f.owner
 	f.pool.Register("transcribe", f.server.jobStepTidy)
 	job, err := f.server.store.CreateJob(t.Context(), store.JobOptions{VideoID: f.videoID, Owner: &owner, Kind: "transcribe", Checkpoint: f.transcribed(),
+		Glossary: []any{map[string]any{"source": "power nap", "target": "四十分鐘小睡"}},
 		Params: map[string]any{"corrections": map[string]any{
 			"rules":  []any{map[string]any{"source": "十二年國叫", "target": "十二年國教"}},
-			"advice": []any{map[string]any{"source": "三十六雞", "target": "三十六計劃"}},
+			"advice": []any{map[string]any{"source": "十八號九館", "target": "十八號酒館"}},
 		}}})
 	if err != nil {
 		t.Fatal(err)
@@ -338,19 +340,24 @@ func TestTidyKeepsTheWordsSomebodySettled(t *testing.T) {
 	if _, err := f.pool.RunJob(t.Context(), textOf(job["id"])); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"蕭十一郎來了。", "呃，這是十二年國教。", "那是三十六計劃。", "一共 15 分鐘。"}
+	want := []string{"呃，三十六間茶屋開門了。", "呃，這是十二年國教。", "呃，約在十八號酒館。", "呃，先來個四十分鐘小睡。", "一共 15 分鐘。"}
 	if got := f.sources(); !slices.Equal(got, want) {
 		t.Errorf("subtitles %q, want %q", got, want)
 	}
 }
 
 func TestTidyKeepsASoundInQuestion(t *testing.T) {
-	f := newTranslateJobFixture(t, plainSegments("你要來嗎？", "嗯。", "呃，那我們走。"))
-	cue := f.cues()[1]
-	f.saveReport(&proofread.Result{Doubts: []proofread.Doubt{{Cue: cue.ID, Quote: "嗯", Before: "嗯。", Suggestion: "不。"}}})
-	f.resume("transcribe", f.transcribed(), f.server.jobStepTidy)
-	if got, want := f.sources(), []string{"你要來嗎？", "嗯。", "那我們走。"}; !slices.Equal(got, want) || f.open() != 1 {
-		t.Errorf("subtitles %q with %v questions", got, f.open())
+	for _, asked := range []bool{false, true} {
+		f := newTranslateJobFixture(t, plainSegments("我們走到這裡。", "嗯。", "呃，那我們走。"))
+		want, open := []string{"我們走到這裡。", "那我們走。"}, 0
+		if asked {
+			want, open = []string{"我們走到這裡。", "嗯。", "那我們走。"}, 1
+			f.saveReport(&proofread.Result{Doubts: []proofread.Doubt{{Cue: f.cues()[1].ID, Quote: "嗯", Before: "嗯。", Suggestion: "不。"}}})
+		}
+		f.resume("transcribe", f.transcribed(), f.server.jobStepTidy)
+		if got := f.sources(); !slices.Equal(got, want) || asked && f.open() != open {
+			t.Errorf("asked %v: subtitles %q with %v questions", asked, got, f.open())
+		}
 	}
 }
 
