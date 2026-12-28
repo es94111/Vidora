@@ -80,6 +80,11 @@ func (s Speech) Text(text string) string {
 }
 
 var (
+	// talked is somebody who counts these sounds or makes one on purpose: 講了五十個呃, 只回我嗯,
+	// 每句話都會呃一下, 所有的嗯, 想嗯嗯.
+	talked = regexp.MustCompile(`[二兩两三四五六七八九十百千幾几0-9][個个次][嗯呃]+($|[，。！？])|(只回|回[我你他她])嗯|[嗯呃]+[一兩两幾几][下次]($|[，。！？])|(所有|全部|多[餘余])的[嗯呃]|[要想去所有發发]嗯嗯`)
+	// editing takes such sounds out of a film: 把嗯跟呃都剪掉, 這個嗯不用剪.
+	editing  = regexp.MustCompile(`把[嗯呃啊哦喔跟和與与、]+[^，。？！]{0,3}[剪刪删拿去]|[這这那][個个些][嗯啊]+[^，。？！]{0,3}[剪刪删]`)
 	question = regexp.MustCompile(`(?:[？?]|[嗎吗呢吧]|對不對|对不对|是不是|好不好)[。，\s]*$`)
 	yes      = regexp.MustCompile(`^[\s，。]*嗯+(?:哼)?[\s，。！]*$`)
 )
@@ -140,8 +145,25 @@ func sounds(line []rune) []bool {
 		if alone && i < len(line) && line[i] == '，' && line[max(before-1, 0)] == '，' && unfinished(line[:before-1]) {
 			drop[before-1], drop[i] = true, true // 我們要把，呃，樣本放進去
 		}
-		if alone && i < len(line) && line[i] == '，' && before > 0 && line[before-1] == '、' {
-			drop[i] = true // 蘋果、香蕉、呃，橘子
+		if alone && i < len(line) && before > 0 && (strings.ContainsRune("，、", line[i]) && line[before-1] == '、' || line[i] == '。' && strings.ContainsRune("。？！", line[before-1])) {
+			drop[i] = true // 蘋果、香蕉、呃，橘子 and 好。嗯。我們繼續
+		}
+		after := i
+		for after < len(line) && line[after] == ' ' {
+			after++
+		}
+		if !slices.Contains(drop[from:i], false) && before > 0 && after < len(line) {
+			again := saidAgain(line, before, after)
+			for at := before - again; at < before; at++ {
+				drop[at] = true // 五呃五月份, 一個呃一個人
+			}
+			switch left, right := line[before-1], line[after]; {
+			case again > 0:
+			case isNumber(left) && isNumber(right): // 3呃4個 is not 34 個
+				clear(drop[from:i])
+			case before == from && after == i && isLatin(left) && isLatin(right): // Claude呃GPT
+				line[from], drop[from] = ' ', false
+			}
 		}
 		for ; alone && i < len(line) && strings.ContainsRune("…～~", line[i]); i++ {
 			drop[i] = true // 嗯……好
@@ -149,6 +171,30 @@ func sounds(line []rune) []bool {
 	}
 	return drop
 }
+
+// saidAgain counts the characters before a sound that are said again behind it. Without them
+// 一個呃一個人 would become 一個一個人.
+func saidAgain(line []rune, before, after int) int {
+	for size := min(6, before, len(line)-after); size > 0; size-- {
+		from := before - size
+		words := folded(line[from:before])
+		if words != folded(line[after:after+size]) || !isHan(line[from]) || ends(line, after+size) || strings.ContainsFunc(words, isMark) {
+			continue
+		}
+		numeral := isNumber(line[from]) && !(from > 0 && isNumber(line[from-1]))
+		switch {
+		case size == 1 && isNumber(line[from]), words == "一个", words == "一些":
+			if numeral && !strings.ContainsRune("来來地的慢接", line[after+size]) { // 一個呃一個來
+				return size
+			}
+		case free(line, from) && (size == 1 || hollow[words] || persons[words] || isIncomplete(words) || strings.HasSuffix(words, "的")):
+			return size
+		}
+	}
+	return 0
+}
+
+func isNumber(r rune) bool { return unicode.IsDigit(r) || isNumeral(textlayout.FoldRune(r)) }
 
 func isSound(r rune) bool { return strings.ContainsRune(hesitation+opening+realising, r) }
 
@@ -170,13 +216,19 @@ func told(line []rune, from, to int, starts bool) bool {
 	word := folded(line[to:min(len(line), to+3)])
 	named := slices.Contains([]string{"这个字", "这个音", "这个声", "这种声"}, word) && (to+3 == len(line) || isMark(line[to+3]) || strings.ContainsRune("就是的要怎很有在不可", line[to+3]))
 	switch {
-	case strings.ContainsRune("「『“\"：:", before) && from > 0, strings.ContainsRune("」』”\"", after) && to < len(line),
+	case strings.ContainsRune("「『“\"：:（(", before) && from > 0, strings.ContainsRune("」』”\"", after) && to < len(line),
 		after == '、' && isSound(next(to+1)), before == '、' && isSound(last(from-2)), // 贅詞像是嗯、呃、啊
 		after == '了', after == '著', after == '着', after == '的' && next(to+1) == '一', strings.Contains(string(line[from:to]), "嗯啊"),
+		strings.ContainsRune("跟和或與与", after) && isSound(next(to+1)) || strings.ContainsRune("跟和或與与", before) && isSound(last(from-2)), // 所有的嗯跟呃
 		named, before == '打' && line[from] == '呃', strings.ContainsRune("一兩两幾几", after) && strings.ContainsRune("聲声", next(to+1)): // 嗯這個字, 打呃, 就嗯一聲
 		return true
 	case starts:
 		return false
+	case talked.MatchString(string(line[max(0, from-6):min(len(line), to+4)])), line[to-1] == '哼':
+		return true
+	}
+	if at := len(string(line[:from])); slices.ContainsFunc(editing.FindAllStringIndex(string(line), -1), func(span []int) bool { return span[0] < at && at < span[1] }) {
+		return true
 	}
 	said := strings.ContainsRune("說说答喊叫應应聲声", before)
 	if to == len(line) || isMark(after) {
@@ -250,8 +302,8 @@ var (
 	dangling = runeSet("就都也把被跟從")
 	links    = foldedList("所以 然後 因為 但是 如果 其實 而且 可是 覺得 那 但 而")
 
-	// hollow words only lead to the next one. They mean nothing twice.
-	hollow = wordSet("這個 那個 就是 然後 因為 所以 但是 如果 其實 可是 而且 或者 或是 還有 現在 已經 應該 這些 那些 怎麼 比如 例如 只要 " +
+	// hollow words only lead to the next one. They mean nothing twice, but 怎麼怎麼樣 does.
+	hollow = wordSet("這個 那個 就是 然後 因為 所以 但是 如果 其實 可是 而且 或者 或是 還有 現在 已經 應該 這些 那些 比如 例如 只要 " +
 		"比如說 譬如說 例如說 比方說 或者是 或者說 所以說 就是說 這一個 那一個 有一個 這一點 有時候 第一個 第二個 第三個 第四個 第五個")
 	persons = wordSet("我們 你們 妳們 他們 她們 它們 自己 大家 有些")
 	// After one of these a phrase is not complete: 我覺得，我覺得這樣好. After a thing or a person
@@ -359,11 +411,14 @@ func repeated(line []rune, i, size int) (int, bool) {
 	switch {
 	case kind == brokenOff:
 		return next, true
-	case strings.ContainsRune("的们了", after), strings.ContainsRune("跟和与", after) && strings.ContainsAny(text, "这那第"), kind != thinking && (strings.ContainsAny(text, "不没别谁哪几") || size > 2 && strings.Contains(text, "么")):
+	case strings.ContainsRune("的们了", after), strings.ContainsAny(text, "这那第") && strings.ContainsRune("跟和与还都", after), kind != thinking && (strings.ContainsAny(text, "不没别谁哪几") || size > 2 && strings.Contains(text, "么")):
 		return next, false // 我要我要的東西, 這個，這個跟這個都要, 怎麼做就怎麼做就好. A denial is repeated to insist.
+	case persons[text] && kin.MatchString(string(line[next+size:])), size == 2 && last == '跟' && first[0] != '我' && pronouns[after]:
+		return next, false // 你們、你們家人, 你跟你跟你
 	}
 	starts := opens(line, i)
-	begun := starts && (persons[text] || pronouns[textlayout.FoldRune(first[0])] && isIncomplete(text)) // 你就，你就會發現
+	somebody := pronouns[textlayout.FoldRune(first[0])] || persons[string([]rune(text)[:2])]
+	begun := starts && (persons[text] || somebody && isIncomplete(text)) // 你就，你就會發現, 大家都、大家都會
 	switch {
 	case kind == thinking && (hollow[text] || strings.ContainsRune("在给把被跟从有是会要能就也都太很更最", last)):
 		return next, true
@@ -374,7 +429,7 @@ func repeated(line []rune, i, size int) (int, bool) {
 	case kind == noPause: // 我總要我總要給它一個
 		return next, isIncomplete(text) && (first[0] == '我' || first[0] == '你' || hollow[string([]rune(text)[:2])])
 	}
-	return next, starts && (hollow[text] || begun || size > 2 && isIncomplete(text))
+	return next, starts && (hollow[text] || begun || size > 2 && kind != shortPause && isIncomplete(text)) // but 說明會、說明會簡報
 }
 
 func isIncomplete(text string) bool {
@@ -447,7 +502,7 @@ func accidental(line []rune, first, last int) bool {
 	case char == '给':
 		return pronouns[before]
 	case char == '跟':
-		return !pronouns[after] // 我跟跟我一起來的人
+		return !pronouns[after] && !strings.ContainsRune("拍单风团屁进", after) // 我跟跟我一起來的人, 跟跟拍的攝影師
 	case char == '有':
 		return strings.ContainsRune("些个几这那", after) // 你們有有經驗的人嗎
 	case textlayout.IsWord(char, after):
@@ -459,6 +514,9 @@ func accidental(line []rune, first, last int) bool {
 // After these a doubled character belongs to an expression: 在在顯示, 老神在在地.
 var expressions = foldedList("在在顯 在在證 在在說 在在反 在在提 在在影 在在考 在在需 在在都 在在挑 在在凸 在在突 在在展 在在地")
 
+// kin are people who are listed next to somebody.
+var kin = regexp.MustCompile(`^(太太|先生|老[公婆闆板師师]|兒子|儿子|女兒|女儿|家人|朋友|同[事學学]|[爸媽妈哥姐姊弟妹爺爷奶])`)
+
 // restarted decides about a character that comes again after a pause.
 func restarted(line []rune, first, next int, kind pause) bool {
 	if ends(line, next+1) {
@@ -469,13 +527,13 @@ func restarted(line []rune, first, next int, kind pause) bool {
 	case kind == brokenOff:
 		return true
 	case pronouns[char], char == '这', char == '那':
-		return opens(line, first) && !strings.ContainsRune("的们跟和与以", after) // 給他，他就會, 你、你跟你
+		return opens(line, first) && !strings.ContainsRune("的们跟和与以", after) && !kin.MatchString(string(line[next+1:])) // 給他，他就會, 你、你跟你, 因為我，我媽才生病
 	case char == '很':
-		return true
+		return first == 0 || line[first-1] != '不'
 	case !free(line, first), textlayout.IsWord(char, after) && !again[string([]rune{char, after})]:
 		return false // 需要、要求, 拿起拖把，把地板擦乾淨, 棉被、被單, 不要、要的人
 	case kind == shortPause:
-		return slips[char]
+		return slips[char] && !(strings.ContainsRune("做用去想", char) && strings.ContainsRune("得过不", after)) // 想做、做得到的事
 	}
 	return dangling[char]
 }
@@ -486,7 +544,7 @@ var (
 		"賬", "帳", "着", "著", "鈎", "鉤", "擡", "抬")
 
 	// But 供應鏈接單, 鐵鏈接在牆上 and 資金鏈接近斷裂.
-	link = regexp.MustCompile(`(^|[^應应業业塊块值物食態态鐵铁項项拉鎖锁金冷據据具鋼钢])鏈接($|[^近受著着收過过棒班])`)
+	link = regexp.MustCompile(`(^|[^應应業业塊块值物食態态鐵铁項项拉鎖锁金冷據据具鋼钢公側侧])鏈接($|[^近受著着收過过棒班])`)
 	only = regexp.MustCompile(`(^|[，。？！、；：我你妳他她它們也就都還但卻而]|[^0-9零一二兩三四五六七八九十百千萬幾] )隻([有是要能會])`)
 	// 周 is a week in these words and with these neighbours, but also a dynasty, a circle and a
 	// family name: 西周, 四周, 周杰倫, 周六福.

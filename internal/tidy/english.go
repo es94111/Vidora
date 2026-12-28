@@ -28,7 +28,7 @@ var (
 	// repeated by accident only at the start of a sentence, or three times.
 	starting = wordSet("you it what so there in on at of to for from with by as")
 	// Somebody may talk about the sound itself, or about a length.
-	quoting = wordSet("say says said saying go goes going went word words write writes")
+	quoting = wordSet("say says said saying go goes going went word words write writes every each")
 	numbers = wordSet("one two three four five six seven eight nine ten twenty thirty forty fifty hundred thousand few several many some")
 	// After these no comma is meant, so what follows it begins the phrase again.
 	unended = wordSet("a an the and or but my our their his if")

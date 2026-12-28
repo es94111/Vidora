@@ -37,7 +37,7 @@ var (
 	fixed = foldedList("十分 十足 十字 十全 十大 雙十一 雙十二 雙十 十八般 十八羅漢 十四行詩 十二指腸 十二生肖 十二星座 十一奉獻 二十四節氣 二十四孝 三十六計 七十二變 " +
 		"三十而立 四十不惑 五十肩 五十步笑百步 一千零一夜 三分鐘熱度 三點一線 三度空間 二元 三元組 三元運算 一元一次 一元二次 一元復始 五四三 二二八 九二一 三六九 " +
 		"一三五 二四六 二百五 十萬火急 十萬八千里 兩萬五千里 不怕一萬 十萬個為什麼 三十三間堂 大三元 七零八落 七零八碎 九九八十一 四四十六 一五一十 三三兩兩 三百六十行 三百六十五行 初一十五 一波三折 " +
-		"十年寒窗 十年樹木 十年磨一劍 十人十色 十項全能 十位、百位 十位數 百位數 千位數 有一點 一點一滴 一點一點 差一點 早一點 晚一點 慢一點 快一點 多一點 少一點 這一點 那一點 哪一點 一點也 一點都 一點點 退一萬步 百分百 十二萬分 道一萬 三十六天罡 十天干 十四張站 七十二家房客 海底兩萬 二十世紀福斯 " +
+		"十年寒窗 十年少 十年樹木 十年磨一劍 十人十色 十項全能 十位、百位 十位數 百位數 千位數 有一點 一點一滴 一點一點 差一點 早一點 晚一點 慢一點 快一點 多一點 少一點 這一點 那一點 哪一點 一點也 一點都 一點點 退一萬步 百分百 十二萬分 道一萬 三十六天罡 十天干 十四張站 七十二家房客 海底兩萬 二十世紀福斯 " +
 		"大年三十 十年浩劫 十年動亂 十年河東 十年河西 三十年河東 三十年河西 十年怕 十年不晚 十年功 讀十年書 十年窗下 十年生聚 五百年前是一家 上下五千年 十八層地獄 十八代 十二分的 十八的姑娘 " +
 		"東四十條 十萬大山 三秒膠 六二五 九一八 半九十 半於九十 躲不過十五 唐詩三百首 古詩十九首 四十二章經 第十二夜 八十天環遊 十六分音 十天半 正經八百 七老八十 連中三元 一磚一瓦 一目十行 十二萬分 路易十 八百年前 " +
 		"一些 一起 一定 一樣 一直 一般 一下 一旦 一切 一共 一致 一律 一邊 一面 一開始 一口氣 一連串 一系列 一輩子 一會兒 一會 一時 一路 一再 一向 一來 統一 唯一 萬一")
@@ -80,7 +80,11 @@ func Numbers(text string) string {
 		}
 		found, end := said.read(i)
 		for _, f := range found {
-			out.WriteString(string(said.line[at:f.from]) + f.text)
+			out.WriteString(string(said.line[at:f.from]))
+			if f.from > 0 && said.line[f.from-1] != ' ' && said.latinLength(f.from) > 1 {
+				out.WriteByte(' ') // YouTube十萬訂閱
+			}
+			out.WriteString(f.text)
 			at = f.to
 			if at+1 < len(said.line) && said.line[at] == ' ' && isLatin(said.line[at+1]) && !unicode.IsDigit(said.line[at+1]) && (at+2 == len(said.line) || !isLatin(said.line[at+2])) {
 				at++ // 三 D becomes 3D
@@ -189,6 +193,14 @@ func (said numberLine) extent(from int) int {
 func (said numberLine) read(from int) ([]figure, int) {
 	end := said.extent(from)
 	switch {
+	case said.behindFigures(from):
+		if day, last := said.month(from); day != nil {
+			return nil, last // 2024十二月二十五號
+		}
+		return nil, end // 0050二十年 is not 005020 年
+	case said.broken(from, end), said.before(from, "兆") && said.numeral(from-2) && !slices.Contains(said.fold[from:end], '亿'),
+		said.after(from, "百分之") && (said.before(from, "几") || said.before(from, "数") && !(from > 1 && strings.ContainsRune("指分人次倍总参基系点度位多半股票件", said.fold[from-2]))):
+		return nil, end // 一兆兩千 leaves out its 億, 數百分之一
 	case said.after(from, "百分之"):
 		return said.percentage(from, end), end
 	case said.before(from, "星期", "拜", "周", "几", "数以", "分之", "初", "又", "廿", "卅"), said.before(from, "多") && said.numeral(from-2),
@@ -204,6 +216,19 @@ func (said numberLine) read(from int) ([]figure, int) {
 		}
 	}
 	return nil, end
+}
+
+// behindFigures reports a number right behind Arabic digits.
+func (said numberLine) behindFigures(from int) bool {
+	if from > 0 && said.line[from-1] == ' ' {
+		from--
+	}
+	return from > 0 && unicode.IsDigit(said.line[from-1])
+}
+
+// broken reports a number with a sound inside: 一百呃二十個人.
+func (said numberLine) broken(from, end int) bool {
+	return from > 1 && isSound(said.line[from-1]) && isNumber(said.line[from-2]) || end+1 < len(said.line) && isSound(said.line[end]) && isNumber(said.line[end+1])
 }
 
 // short reports a digit that stands by itself.
@@ -517,6 +542,8 @@ func (said numberLine) clear(from int, n quantity) bool {
 		return false
 	case n.decimal:
 		return said.clearDecimal(from, n)
+	case n.value >= 1_000_000 && n.value%10_000 > 0 && (n.tail || n.value%10_000 < 1000) && !slices.Contains(said.fold[from:n.to], '零'):
+		return false // 一百萬五, 一千萬五百
 	case n.tail: // 三萬一 and 個月 belong apart
 		return said.whole(from, n.to) || said.before(from, "个") && said.boundary(n.to) || last != '一' && said.led(from) && slices.ContainsFunc(money, func(word string) bool { return said.after(n.to, word) })
 	case n.value >= 13 && said.after(n.to, "点"):
@@ -586,8 +613,8 @@ func (said numberLine) led(from int) bool {
 // 高一點 is a little higher.
 func (said numberLine) clearDecimal(from int, n quantity) bool {
 	switch {
-	case said.before(from, "第"), slices.ContainsFunc(daytimes, func(word string) bool { return said.before(from, word) }):
-		return false
+	case said.before(from, "第"), slices.ContainsFunc(daytimes, func(word string) bool { return said.before(from, word) }), said.after(n.to, "楼"):
+		return false // 早上六點五公里路跑, 五點三樓見
 	case said.after(n.to, "分钟") && n.value > 0 && n.value <= 24:
 		return false // 三點五分鐘講完
 	case n.value > 24 && said.unit(n.to) == "":
@@ -624,6 +651,9 @@ func (said numberLine) splits(at int) bool {
 	to := said.run(at, isNumeral)
 	if n, ok := said.quantity(at); ok && n.decimal {
 		to = n.to
+	}
+	if said.before(at, "兆") {
+		return !slices.Contains(said.fold[at:to], '亿') // 一兆六千瓦
 	}
 	return said.unit(to) == "" || said.fold[at] == '零' || to == at+1 && said.after(to, "分") && !said.after(to, "分钟") // 兩小時零一分
 }
