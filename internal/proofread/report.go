@@ -198,8 +198,8 @@ func (r *Report) Tidy(before, after map[int64]string, tidy func(string) string) 
 		for _, text := range []*string{&item.Before, &item.After, &item.Suggestion} {
 			*text = tidy(*text)
 		}
-		if item.Kind == KindDoubt {
-			item.Quote = tidy(item.Quote)
+		if quote := tidy(item.Quote); item.Kind == KindDoubt && !strings.Contains(item.Before, item.Quote) && strings.Contains(item.Before, quote) {
+			item.Quote = quote
 		}
 		if item.Kind != KindName {
 			continue
@@ -211,6 +211,10 @@ func (r *Report) Tidy(before, after map[int64]string, tidy func(string) string) 
 			}
 		}
 	}
+	// Two versions that only differed in what was tidied leave nothing to decide.
+	r.Items = slices.DeleteFunc(r.Items, func(item Item) bool {
+		return item.Kind == KindChange && item.Before == item.After || item.Kind == KindDoubt && item.Before != "" && item.Before == item.Suggestion
+	})
 }
 
 func pointers(lists ...[]string) []*string {
@@ -225,17 +229,19 @@ func pointers(lists ...[]string) []*string {
 
 func squashSpace(text string) string { return strings.ReplaceAll(text, " ", "") }
 
-// Asked are the names and the other words a person is still asked about.
-func (r *Report) Asked() (names, words []string) {
+// Asked are the names a person confirmed or is asked about, the other words in question,
+// and the cues they stand in.
+func (r *Report) Asked() (names, words []string, places []int64) {
+	names = append(names, r.Names...)
 	for _, item := range r.Items {
 		switch {
 		case item.Kind == KindName:
 			names = append(append(names, item.forms()...), item.Offered...)
 		case item.Quote != "":
-			words = append(words, item.Quote)
+			words, places = append(words, item.Quote), append(append(places, item.Cue), item.Also...)
 		}
 	}
-	return names, words
+	return names, words, places
 }
 
 // Status works out where an item stands from the transcript itself, so an edit

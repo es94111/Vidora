@@ -10,8 +10,11 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/es94111/vidora/internal/ai"
+	"github.com/es94111/vidora/internal/corrections"
 	"github.com/es94111/vidora/internal/jobs"
 	"github.com/es94111/vidora/internal/proofread"
+	"github.com/es94111/vidora/internal/store"
 	"github.com/es94111/vidora/internal/tidy"
 )
 
@@ -19,7 +22,7 @@ const (
 	// tidyKey is false in the checkpoint of a job whose own transcript is still to be tidied.
 	// A job of an earlier release has none, and its translation may be finished.
 	tidyKey = "tidy"
-	// tidyRevisionKey is the subtitle revision this job left. Any other was edited by hand.
+	// tidyRevisionKey is the subtitle revision of the transcript this job wrote.
 	tidyRevisionKey = "tidy_revision"
 )
 
@@ -38,11 +41,16 @@ func (s *Server) jobStepTidy(ctx context.Context, job *jobs.Context) error {
 	if video == nil {
 		return errors.New("影片已不存在。")
 	}
-	revision := numberOf(video["current_subtitle_revision"])
-	if revision != int64(checkpointInt(job, tidyRevisionKey, -1)) {
+	leave := func() error {
 		note(ctx, job, "轉錄後有人改過字幕，這次不自動整理。")
 		_, err := job.SaveCheckpoint(ctx, map[string]any{tidyKey: true})
 		return err
+	}
+	revision := numberOf(video["current_subtitle_revision"])
+	if untouched, err := s.store.OnlyRewritten(ctx, job.VideoID, int64(checkpointInt(job, tidyRevisionKey, 0))); err != nil {
+		return err
+	} else if !untouched {
+		return leave()
 	}
 	segments, err := s.store.ListSegments(ctx, job.VideoID, jobOwner(job))
 	if err != nil {
@@ -57,13 +65,21 @@ func (s *Server) jobStepTidy(ctx context.Context, job *jobs.Context) error {
 		lines[i] = tidy.Line{Text: textValue(segment["source_text"]), Speaker: textValue(segment["speaker"])}
 	}
 	talk := tidy.Of(lines)
-	names, words := report.Asked()
+	names, words, places := report.Asked()
+	terms, err := s.jobTerms(ctx, job)
+	if err != nil {
+		return err
+	}
+	names = append(names, terms...)
 	changed, sources, removed := map[int64]string{}, map[string]string{}, 0
 	for i, text := range talk.Lines(lines) {
 		if text == lines[i].Text || text != "" && losesWords(lines[i].Text, text, names, words, talk) {
 			continue
 		}
 		id := numberOf(segments[i]["id"])
+		if text == "" && slices.Contains(places, id) {
+			continue // somebody is asked about this very sound
+		}
 		changed[id], sources[strconv.FormatInt(id, 10)] = text, lines[i].Text
 		if text == "" {
 			removed++
@@ -72,6 +88,9 @@ func (s *Server) jobStepTidy(ctx context.Context, job *jobs.Context) error {
 	if removed < len(segments) && len(changed) > 0 { // a recording of nothing but sounds keeps them
 		result, err := s.store.TidyTranscript(ctx, job.VideoID, changed, jobOwner(job), sources,
 			tidiedReport(sourceTexts(segments), changed, talk.Text), jobSubtitleLease(job))
+		if errors.Is(err, store.ErrStaleCorrection) {
+			return leave()
+		}
 		if err != nil {
 			return err
 		}
@@ -84,6 +103,24 @@ func (s *Server) jobStepTidy(ctx context.Context, job *jobs.Context) error {
 	}
 	_, err = job.SaveCheckpoint(ctx, map[string]any{tidyKey: true, "subtitle_revision": revision})
 	return err
+}
+
+// jobTerms are the words whose spelling the owner has settled in a dictionary.
+func (s *Server) jobTerms(ctx context.Context, job *jobs.Context) ([]string, error) {
+	terms := []string{}
+	for _, term := range ai.GlossaryTerms(job.Glossary) {
+		terms = append(terms, term.Source, term.Target)
+	}
+	for _, dictionary := range []func(context.Context, string, any) ([]corrections.Rule, error){s.store.ResolveCorrections, s.store.ResolveAdvice} {
+		rules, err := dictionary(ctx, textOf(job.Job["owner"]), job.Params["corrections"])
+		if err != nil {
+			return nil, err
+		}
+		for _, rule := range rules {
+			terms = append(terms, rule.Target)
+		}
+	}
+	return terms, nil
 }
 
 // losesWords reports a line without a name or a word that somebody is still asked about. A

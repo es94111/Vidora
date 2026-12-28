@@ -166,7 +166,7 @@ func TestCutsKeepNumbersWithTheirUnits(t *testing.T) {
 func TestBreaksKeepChineseWordsWhole(t *testing.T) {
 	for _, c := range []struct{ text, word string }{
 		{"他為這家公司寫研究備忘錄", "研究"}, {"整理出這門課的三個學習重點", "三個"}, {"很多同學是第一次上我們的課", "第一"},
-		{"每個月都有一個主題直播跟你分享", "直播"}, {"也常常有人在問這東西是不是免費", "東西"},
+		{"每個禮拜都有一場現場直播跟你見面", "直播"}, {"也常常有人在問這東西是不是免費", "東西"},
 	} {
 		start := strings.Index(c.text, c.word)
 		inside := start + len(string([]rune(c.word)[0]))

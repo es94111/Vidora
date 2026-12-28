@@ -198,6 +198,20 @@ func (s *Store) ApplyAITranscriptCorrection(ctx context.Context, videoID string,
 // ArchiveTidy is the snapshot reason of a transcript before it was tidied.
 const ArchiveTidy = "tidy"
 
+// ArchiveProofread names the version before a run of the AI correction.
+const ArchiveProofread = "ai_correct"
+
+// OnlyRewritten reports that no person edited the transcript since a revision: each one
+// after it was written by the proofreading or the tidying. Quick edits share an archive,
+// so a revision without one of its own is a person's.
+func (s *Store) OnlyRewritten(ctx context.Context, videoID string, since int64) (bool, error) {
+	var current, rewritten int64
+	err := s.db.QueryRowContext(ctx, "SELECT v.current_subtitle_revision, (SELECT COUNT(DISTINCT a.revision) FROM transcript_versions a "+
+		"WHERE a.video_id = v.id AND a.revision >= ? AND a.revision < v.current_subtitle_revision AND a.reason IN (?, ?)) "+
+		"FROM videos v WHERE v.id = ?", since, ArchiveProofread, ArchiveTidy, videoID).Scan(&current, &rewritten)
+	return current >= since && rewritten == current-since, err
+}
+
 // TidyTranscript writes the tidied text of some cues, under the same condition, together
 // with the proofreading report about them. An empty text removes its cue: it only held a
 // sound.

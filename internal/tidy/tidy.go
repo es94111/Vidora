@@ -69,7 +69,6 @@ func (s Speech) Text(text string) string {
 		line := []rune(text)
 		line = keepRunes(line, sounds(line))
 		line = keepRunes(line, stutters(line))
-		line = keepRunes(line, numberStutters(line))
 		next := marks(string(line))
 		if next == text {
 			break
@@ -134,6 +133,9 @@ func sounds(line []rune) []bool {
 		if alone && before == 0 && i+1 == len(line) && (line[i] == '？' || line[i] == '?') {
 			return drop // 啊？ is a question
 		}
+		if alone && before > 0 && strings.ContainsRune("：:", line[before-1]) || !starts && said(line, before, i) || !alone && strings.Contains(string(line[from:i]), "嗯啊") {
+			continue // 觀眾：嗯！, 他嗯了一聲, 嗯嗯啊啊的
+		}
 		for at := from; at < i; at++ {
 			drop[at] = alone || strings.ContainsRune(hesitation, line[at]) || (starts || thinks) && strings.ContainsRune(opening, line[at])
 		}
@@ -144,17 +146,28 @@ func sounds(line []rune) []bool {
 	return drop
 }
 
+// said reports a sound somebody tells about: 他說嗯, 嗯跟呃, 回答嗯或是. In Taiwanese 嗯知 is 毋知.
+func said(line []rune, from, to int) bool {
+	before, told := line[from-1], strings.ContainsRune("說说答喊叫應应聲声", line[from-1])
+	if to == len(line) || isMark(line[to]) {
+		silent := line[from] == '嗯' && before == '就' && from > 1 && strings.ContainsRune("他她", line[from-2]) // 他就嗯，沒有講話
+		return told || silent || before == '直' && to-from > 2 || strings.ContainsRune("跟和或", before) && from > 1 && strings.ContainsRune(hesitation, line[from-2])
+	}
+	switch line[to] {
+	case '了', '著', '着', '的':
+		return true
+	case '跟', '和', '或':
+		return told || to+1 < len(line) && strings.ContainsRune(hesitation, line[to+1])
+	case '知', '通', '免':
+		return line[from] == '嗯'
+	}
+	after := folded(line[to:min(len(line), to+3)])
+	return before == '伊' || after == "这个字" || after == "这个音" || after == "这个声" || after == "这种声"
+}
+
 // unfinished reports a phrase that cannot end here, so the pause in it was no comma.
 func unfinished(phrase []rune) bool {
-	text := folded(phrase)
-	for _, word := range []string{"在", "把", "被", "跟", "和", "与", "从", "让", "很", "到", "一个", "的"} {
-		if strings.HasSuffix(text, word) {
-			return !slices.ContainsFunc([]string{"第一个", "好的", "是的", "对的", "真的", "有的", "会的", "说的", "行的", "以的"}, func(word string) bool {
-				return strings.HasSuffix(text, word)
-			})
-		}
-	}
-	return false
+	return len(phrase) > 0 && strings.ContainsRune("把被跟和與与從从讓让很", phrase[len(phrase)-1])
 }
 
 func runeSet(text string) map[rune]bool {
@@ -188,23 +201,25 @@ var (
 	doubled = runeSet("看想試聽說問走聊談講玩逛學寫改算比等慢常剛天人個種往漸謝爸媽哥姐弟妹爺奶叔舅姑寶星多大小好早遠深輕靜偏僅稍默白緊滿處時年月日步家件樣條層通統明恰單事頻紛匆悄冷熱長高胖瘦圓乖哈呵嘻拜掰狗貓飯娃太點萬區堂源滔茫彎尖滑香甜酸辣脆軟硬厚薄重細粗短新舊紅綠黑藍黃次句字口聲斤生世代久苦牢暗暫最棒球泡豆公婆伯嫂姥老上下前後痛快清楚隨普實安穩熟旁")
 
 	pronouns = runeSet("我你妳他她它您咱")
-	// particles join words, and none of them is said twice on purpose.
-	particles = runeSet("就都也還那這很把被從向因但所如或而且卻才其該應怎為以於之與及並的了嘛跟和")
-	verbs     = runeSet("有沒不在要會能是讓給到來")
+	// particles and verbs are hardly ever said twice on purpose, and no other word ends with them.
+	particles = runeSet("以就都也那這很把被從向因但如或而且卻才該應怎為於之與及並的了嘛跟和")
+	verbs     = runeSet("有沒不在要是給到來")
+	// These end other words, 研討會會在, 太陽能能發電, 研究所所以. After a person they are a slip.
+	endings = runeSet("會能所其還")
 	// An answer is said more than once: 對對對, 是是是.
 	answers = runeSet("對好是行來謝不沒有")
 	// bound characters are no words, and in 1.9 million lines that people wrote, no two words
 	// meet at one of them. So 目目前 can only be a stutter.
-	bound = runeSet("世歐雖歷技創研資目知例需認概預繼獲適媒描釋促培享複協參優環規準專監企策甚導突獨似原總感驚藝觀朋終希顯習智根利即模政治嚴掌恐情唯禮決困科制簡建須貧職免潛抗惡設任確努願採未私實造畢核互盡測悲探階尋肯擔醫啟雜旅巨宇永危依承極顏尊孤視博避閱影必應經產")
+	bound = runeSet("世歐雖歷技創研資目知例需認概預繼獲適媒描釋促培享複協參優規準專監企甚導突獨似原驚藝觀朋終希顯習智模政嚴恐唯決困簡須貧潛抗惡確努願採未私實畢互測悲探尋啟雜旅巨宇永危依承極顏尊孤視博避閱必應產")
 	// dangling words cannot end a clause, so one before a comma was started again.
 	dangling = runeSet("就也都還很把被跟從但如或而且卻才怎並")
 	// slips are what people say twice while they look for the next word: 能、能夠, 再、再講.
 	slips = runeSet("再用做只去給想能要會在是有就都也還很把被跟從讓")
 	// restarts are the words that never follow their own first character.
-	restarts = wordSet("我們 你們 妳們 他們 她們 它們 就是 都是 也是 還是 還有 還要 那個 那些 那邊 那裡 那麼 那樣 那時 這個 這些 這邊 這裡 這麼 這樣 這種 這是 那是 " +
-		"因為 但是 所以 如果 而且 或者 或是 只是 只要 只有 只能 可以 可能 可是 沒有 不是 有些 有個 有一 要是 應該 怎麼 為什 每個 是不 會不 能不 很多 並且 其實 其他 才能 才會 什麼 已經")
+	restarts = wordSet("會不 會有 會去 會在 會把 會是 會被 會跟 會讓 會很 會更 會先 會再 會直 會自 能不 能夠 能在 能把 能用 能去 能看 能做 能讓 能找 能有 能是 所以 其實 其他 其中 還是 還有 還要 還沒 還不 還在 還可 還會 還能 還蠻 還滿 還拿 還說 還想 還做 還看 還用 還算 還被 還去 還叫 還把 還跟 還很 還真 我們 你們 妳們 他們 她們 它們 就是 都是 也是 那個 那些 那邊 那裡 那麼 那樣 那時 這個 這些 這邊 這裡 這麼 這樣 這種 這是 那是 " +
+		"經過 經歷 因為 但是 如果 而且 或者 或是 只是 只要 只有 只能 可以 可能 可是 沒有 不是 有些 有個 有一 要是 應該 怎麼 為什 每個 是不 很多 並且 才能 才會 什麼 已經")
 	// After these a doubled character belongs to an expression: 在在顯示, 沒沒無聞.
-	expressions = foldedList("在在顯 在在證 在在說 在在反 在在提 在在影 在在考 在在需 在在都 在在挑 在在凸 在在突 在在展 沒沒無 如如不 該該叫 是是的")
+	expressions = foldedList("在在顯 在在證 在在說 在在反 在在提 在在影 在在考 在在需 在在都 在在挑 以以色 在在凸 在在突 在在展 在在地 沒沒無 如如不 該該叫 是是的 四四十")
 
 	// begins are the first characters of a clause that is started again.
 	begins = runeSet("我你妳他她它這那所因如然但就其而有是會要在把讓跟對")
@@ -230,7 +245,7 @@ const (
 	shortPause       // 讓、讓我, but also a list: 建築物、建築物地址
 	comma            // which may also part two clauses: 給他，他就會
 	thinking         // two commas with a sound between them that is already gone
-	brokenOff        // the recogniser heard it: 心理-心理諮商師
+	brokenOff        // the recogniser heard it: 圖書-圖書館員
 )
 
 func pauseAt(line []rune, at int) (int, pause) {
@@ -318,7 +333,7 @@ func repeated(line []rune, i, size int) (int, bool) {
 		}
 	}
 	if next+size == len(line) || isMark(line[next+size]) {
-		return next, false // a whole statement said twice is meant: 真的不一定真的不一定。
+		return next, false // a whole statement said twice is meant: 明天再說吧明天再說吧。
 	}
 	text, after, last := folded(first), line[next+size], first[size-1]
 	switch {
@@ -328,10 +343,11 @@ func repeated(line []rune, i, size int) (int, bool) {
 		strings.ContainsRune("不沒没", last), pronouns[textlayout.FoldRune(last)] && after == '們',
 		degrees[textlayout.FoldRune(first[0])], size == 2 && meant[text]:
 		return 0, false // 一步一步, 父親的父親的弟弟, 是不是不曾, 等等我，等等我們, 很重要很重要的
-	case kind == thinking:
-		return next, true
 	}
 	starts := opens(line, i)
+	if kind == thinking { // 他打給醫生，呃，醫生說 is no slip
+		return next, starts || hollow[text] || endsHollow(text) || strings.ContainsRune("在給给把被跟從从有是會会要能就也都太很更最", last)
+	}
 	if kind == noPause {
 		cutOff := pronouns[textlayout.FoldRune(first[0])] && !textlayout.IsWord(first[size-2], last) && textlayout.IsWord(last, after) // 我覺我覺得
 		return next, size > 2 && !asked(text) || hollow[text] || cutOff || persons[text] && starts
@@ -358,7 +374,7 @@ func periodic(words []rune) bool {
 	return false
 }
 
-// endsHollow reports words that need another one after them: 複製這個，複製這個圖片.
+// endsHollow reports words that need another one after them: 打開這個，打開這個檔案.
 func endsHollow(text string) bool {
 	return slices.ContainsFunc([]string{"这个", "那个", "这些", "那些", "因为", "如果", "就是"}, func(word string) bool { return strings.HasSuffix(text, word) })
 }
@@ -392,35 +408,30 @@ func accidental(line []rune, first, last int) bool {
 		after = line[last+1]
 	}
 	ends := after == 0 || isMark(after)
-	if strings.ContainsRune(digits, line[first]) {
-		if before != 0 && strings.ContainsRune(digits+scales, before) {
-			return false // 二零一一年
-		}
-		if line[first] == '一' && isHan(after) && (count > 2 || strings.ContainsRune(counters, after)) {
-			return count > 2 || !strings.ContainsRune("唯統统單单專专第", before) // 唯一一個
-		}
-		return after != 0 && strings.ContainsRune(scales, after)
+	if last+1 < len(line) && slices.Contains(expressions, folded(line[first:last+2])) {
+		return false
+	}
+	if strings.ContainsRune(digits, line[first]) || char == '几' {
+		// 一一一百, 幾幾萬, 一一一看就 and 這一一段, but 二零一一年, 禮拜三三十一號 and 一一說明.
+		slip := char == '一' && (count > 2 && strings.ContainsRune("看聽听說说想講讲問问", after) || strings.ContainsRune("這这那每同", before))
+		return !ends && (slip || strings.ContainsRune(scales, after) && !strings.ContainsRune(digits+scales+"期拜週周", before))
 	}
 	joining := particles[char] || verbs[char]
 	switch {
-	case last+1 < len(line) && slices.Contains(expressions, folded(line[first:last+2])):
-		return false
-	case char == '几' && after != 0 && strings.ContainsRune(scales, after):
-		return true // 幾幾萬, but 民國幾幾年
-	case answers[char] && ends, strings.ContainsRune("哈呵嘻", char):
+	case answers[char] && ends, strings.ContainsRune("哈呵嘻", char), before == '神' && char == '在':
 		return false
 	case count > 2:
-		return joining || pronouns[char] || doubled[char] && count%2 == 0 && !ends // 慢慢慢慢, but 太太太
+		return joining || endings[char] || pronouns[char] || doubled[char] && count%2 == 0 && !ends // 慢慢慢慢, but 太太太
 	case ends, doubled[char], last+2 < len(line) && line[last+1] == line[last+2]: // 的的確確
 		return false
 	case isHan(before) && textlayout.IsWord(before, line[first]):
 		return false // 不要要求, 現在在做
 	case pronouns[char]:
-		return opens(line, first) // 告訴我我要做什麼
+		return opens(line, first) && !strings.ContainsRune("媽妈", after) // 告訴我我要做什麼, 他他媽的
+	case endings[char]:
+		return (opens(line, first) || strings.ContainsRune("我你妳他她它們们也就都不才", before)) && restarts[folded([]rune{line[first], after})]
 	case textlayout.IsWord(line[first], after):
-		// 研究所所以, 讀書會會不會, 土耳其其實
-		late := strings.ContainsRune("所會会其", line[first]) && !opens(line, first)
-		return bound[char] || restarts[folded([]rune{line[first], after})] && !late
+		return bound[char] || restarts[folded([]rune{line[first], after})]
 	}
 	return joining
 }
@@ -429,7 +440,6 @@ func accidental(line []rune, first, last int) bool {
 func restarted(line []rune, first, next int, kind pause) bool {
 	char := textlayout.FoldRune(line[first])
 	joined := first > 0 && isHan(line[first-1]) && textlayout.IsWord(line[first-1], line[first])
-	joining := particles[char] || pronouns[char]
 	switch {
 	case next+1 == len(line), negated(line, first):
 		return false
@@ -445,10 +455,11 @@ func restarted(line []rune, first, next int, kind pause) bool {
 		return slips[char] && !joined
 	case dangling[char] && !joined:
 		return true
-	case joining:
+	case particles[char], pronouns[char]:
 		return opens(line, first) // 給他，他就會
 	}
-	return char == '是' && !joined && !opens(line, first)
+	// 這個分數是，是會自動送出的 starts again. 問題是，是誰決定的 and 他說是，是因為 do not.
+	return char == '是' && !joined && !opens(line, first) && !strings.ContainsRune("說说答應应為为", line[first-1]) && !strings.ContainsRune("否誰谁什哪不時时的如嗎吗吧啊嘛呢", line[next+1])
 }
 
 var (
@@ -457,10 +468,13 @@ var (
 		"賬", "帳", "着", "著", "鈎", "鉤", "擡", "抬")
 
 	link = regexp.MustCompile(`(^|[^應应業业塊块值物食態态])鏈接`) // but 供應鏈接單
-	only = regexp.MustCompile(`(^|[，。？！、；： 我你妳他她它們也就都還但卻而])隻([有是要能會])`)
-	week = regexp.MustCompile(`(^|[^西東商夏殷北後姓])周([線期年末休報刊會一二三四五六日])`)
-	// Weeks are counted and pointed at, but 那周杰倫 is a person.
-	weeks = regexp.MustCompile(`([每本兩幾個一二三五六七八九十0-9])周|([上下這那])周($|[，。？！、；： 的會要有就都我你他開是還也可能前後內裡])`)
+	only = regexp.MustCompile(`(^|[，。？！、；：我你妳他她它們也就都還但卻而]|[^0-9零一二兩三四五六七八九十百千萬幾] )隻([有是要能會])`)
+	// 周 is a week in these words and with these neighbours, but also a dynasty, a circle and a
+	// family name: 西周, 四周, 周杰倫, 周六福.
+	week    = regexp.MustCompile(`(^|[^西東商夏殷北後姓四圓])周([線期年末休報刊])`)
+	weekday = regexp.MustCompile(`(^|[^西東商夏殷北後姓四圓])周([一二三四五六日])($|[，。？！、；： 早上中下晚午凌開的到至有要會就都也還是我你他她它大休公之前後以內和跟與或0-9零一二兩三四五六七八九十該再才先可能不沒請在去來收放])`)
+	weeks   = regexp.MustCompile(`([上下這那本])周($|[，。？！、；： 的會要有就都我你他開是還也可能前後內裡以左大時連共平至到才工進完做])`)
+	counted = regexp.MustCompile(`([每一二三兩幾五六七八九十0-9])周($|[^杰傑董星潤润華华恩瑜迅子迪渝慧美蕙思湯汤秉公先小太老圍围邊边遭歲岁全密詳详旋轉转長长折率波朝幽王文武代禮礼易])`)
 	// Characters that Simplified Chinese shares with other words, 茶几 and 皇后.
 	howMany = regexp.MustCompile(`([好十百千萬幾]|^|[，。？！ 有沒這那])几([個次天年月位種十百千萬乎何點歲分樣件張句時度])`)
 	behind  = regexp.MustCompile(`([以之然最今往隨背事落幕先會飯午婚])后|(^|[^皇太王母天影歌封視蜂蟻呂武竇])后([面來續天期悔半方代果退段備輩遺這])`)
@@ -476,7 +490,13 @@ func variants(text string) string {
 	if !strings.Contains(text, "周") {
 		return text
 	}
-	line := []rune(weeks.ReplaceAllString(week.ReplaceAllString(text, "${1}週$2"), "${1}${2}週$3"))
+	for range 2 { // 周一到周五: the end of one is the start of the next
+		text = weekday.ReplaceAllString(text, "${1}週$2$3")
+	}
+	for _, rule := range []*regexp.Regexp{week, weeks, counted, counted} {
+		text = rule.ReplaceAllString(text, "${1}週$2")
+	}
+	line := []rune(text)
 	for i, r := range line { // 周一鳴老師, 上周先生說的
 		for name := i + 1; r == '週' && name <= i+3 && name+2 <= len(line); name++ {
 			if titles[folded(line[name:name+2])] {
@@ -514,11 +534,11 @@ var (
 func marks(text string) string {
 	text = wideSpace.ReplaceAllString(text, "$1")
 	text = twoMarks.ReplaceAllString(text, "$1")
-	return said(strings.TrimSpace(manySpace.ReplaceAllString(firstMark.ReplaceAllString(text, ""), " ")))
+	return spoken(strings.TrimSpace(manySpace.ReplaceAllString(firstMark.ReplaceAllString(text, ""), " ")))
 }
 
-// said is empty for a line of nothing but punctuation.
-func said(text string) string {
+// spoken is empty for a line of nothing but punctuation.
+func spoken(text string) string {
 	if strings.ContainsFunc(text, func(r rune) bool { return !unicode.IsPunct(r) && !unicode.IsSpace(r) }) {
 		return text
 	}

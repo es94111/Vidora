@@ -13,16 +13,22 @@ var (
 	englishSound = regexp.MustCompile(`(^|[^0-9]\s|[,.…])([Uu]mm*|[Uu]hh*|[Ee]rm|[Hh]mm+)($|[\s,.…?!])`)
 
 	// English words that the languages around it do not have. A line with one of them is English.
-	englishWords = wordSet("the and that you it it's this are have with they what not your there here would could should because think know which when from been were their our them " +
-		"these those how very really right yeah okay yes that's i'm don't we're let's you're they're there's look want make just like now then get see i've i'll if but can't isn't doesn't didn't won't")
+	englishWords = wordSet("the and that you it it's this with they what your there here would could should because think know which when from were their our them " +
+		"these those how very really right yeah okay yes that's i'm don't we're let's you're they're there's look make now then i've i'll if can't isn't doesn't didn't won't")
 
 	englishOnly = wordSet("the and that you it this are for have with they what not")
 
 	// Nobody says these twice on purpose.
-	joining = wordSet("a an the and or but my our their his if we they he she i")
+	joining = wordSet("a an the and or but my our their his if")
+	// Neither a subject at the start of a clause. But I may be a numeral: World War I I think.
+	subjects = wordSet("we they he she i")
+	leading  = wordSet("and but or so that if when because what as than think said know yeah well then which where how where's like")
 	// These also end a clause: I told you you have to go, log in in the morning. They are
 	// repeated by accident only at the start of a sentence, or three times.
 	starting = wordSet("you it what so there in on at of to for from with by as")
+	// Somebody may talk about the sound itself, or about a length.
+	quoting = wordSet("say says said saying go goes going went word words write writes")
+	numbers = wordSet("one two three four five six seven eight nine ten twenty thirty forty fifty hundred thousand few several many some")
 	// After these no comma is meant, so what follows it begins the phrase again.
 	unended = wordSet("a an the and or but my our their his if")
 )
@@ -65,7 +71,7 @@ func englishText(text string) string {
 	sure := isEnglish(text) // it may be German, where um is a word
 	left := strings.TrimSpace(englishSounds(text, sure))
 	if !sure {
-		return said(left)
+		return spoken(left)
 	}
 	for range 5 {
 		next := englishRepeats(left)
@@ -74,12 +80,13 @@ func englishText(text string) string {
 		}
 		left = next
 	}
-	return said(left)
+	return spoken(left)
 }
 
 // englishSounds takes um and uh out together with the commas that set them apart. Without
 // other signs of English it takes these commas for one.
 func englishSounds(text string, sure bool) string {
+	quoted := -1 // where a sound somebody talks about ends
 	for from := 0; from < len(text); {
 		at := englishSound.FindStringSubmatchIndex(text[from:])
 		if at == nil {
@@ -92,8 +99,14 @@ func englishSounds(text string, sure bool) string {
 		switch next, _ := utf8.DecodeRuneInString(rest); {
 		case strings.HasPrefix(strings.ToLower(rest), "huh"), first|0x20 == 'u' && strings.HasPrefix(strings.ToLower(after), " oh"), // a yes, a mishap
 			strings.TrimSpace(text) == text[start:end]+"?",
-			unicode.IsUpper(first) && unicode.IsUpper(next) && strings.HasPrefix(after, " ") && !strings.HasPrefix(rest, "I ") && !strings.HasPrefix(rest, "I'"): // Um Ahmad
+			unicode.IsUpper(first) && strings.HasPrefix(after, " ") && (unicode.IsUpper(next) && !strings.HasPrefix(rest, "I ") && !strings.HasPrefix(rest, "I'") ||
+				strings.HasPrefix(rest, "al-") || strings.HasPrefix(rest, "el-")): // Um Ahmad, Umm al-Quwain
 			from = end
+			continue
+		}
+		last := lower(before[strings.LastIndexByte(strings.TrimRight(before, " "), ' ')+1:])
+		if last = strings.TrimSpace(last); quoting[last] || numbers[last] || last == "a" && first|0x20 == 'h' || quoted >= 0 && (last == "and" || last == "or") && len(before)-quoted <= 5 {
+			from, quoted = end, end // people say um and uh, ten um wide, a hmm moment
 			continue
 		}
 		clause := strings.TrimRight(before, " ")
@@ -133,7 +146,11 @@ func lastRune(text string) rune {
 func capital(text string) string {
 	for at, r := range text {
 		if unicode.IsLetter(r) {
-			return text[:at] + string(unicode.ToUpper(r)) + text[at+utf8.RuneLen(r):]
+			rest := text[at+utf8.RuneLen(r):]
+			if next, _ := utf8.DecodeRuneInString(rest); unicode.IsUpper(next) {
+				break // eBay
+			}
+			return text[:at] + string(unicode.ToUpper(r)) + rest
 		}
 		if !strings.ContainsRune("“‘\"'(", r) {
 			break
@@ -163,7 +180,7 @@ func englishRepeat(text string, size int) (int, int) {
 	word := func(i int) string { return text[tokens[i][0]:tokens[i][1]] }
 	between := func(i int) string { return text[tokens[i][1]:tokens[i+1][0]] }
 	for i := 0; i+2*size < len(tokens); i++ { // a word follows, so nothing ends with them
-		if low := strings.ToLower(word(i)); size == 1 && i+3 < len(tokens) && (joining[low] || starting[low]) && low == word(i+1) && low == word(i+2) &&
+		if low := strings.ToLower(word(i)); size == 1 && i+3 < len(tokens) && (joining[low] || subjects[low] || starting[low] && low != "so") && low == word(i+1) && low == word(i+2) &&
 			between(i) == " " && between(i+1) == " " && between(i+2) == " " {
 			return tokens[i][0], tokens[i+2][0]
 		}
@@ -175,14 +192,15 @@ func englishRepeat(text string, size int) (int, int) {
 			a, b := word(i+k), word(i+size+k)
 			low := lower(a)
 			// In the middle of a sentence, A is a letter and a is an article.
-			same = same && low == lower(b) && (a == b || i+k == 0) && (joining[low] || starting[low]) &&
+			led := i == 0 || opens || leading[lower(word(i-1))]
+			same = same && low == lower(b) && (a == b || i+k == 0) && (joining[low] || starting[low] || subjects[low] && (led || k > 0)) &&
 				(size == 1 || low != "and" && low != "or") // on and on it goes
-			joins = joins || joining[low]
+			joins = joins || joining[low] || subjects[low]
 			if k > 0 {
 				same = same && between(i+k-1) == " " && between(i+size+k-1) == " "
 			}
 		}
-		if !same {
+		if next := lower(word(i + 2*size)); !same || next == "or" || next == "and" { // write and and or
 			continue
 		}
 		switch strings.TrimSpace(between(i + size - 1)) {

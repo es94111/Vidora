@@ -102,7 +102,8 @@ func TestTidyMakesSubtitlesOfTheTranscript(t *testing.T) {
 		Names: []proofread.Name{{Text: "國漢", Cues: []int64{cues[4].ID}}},
 	})
 
-	job, messages := f.resume("transcribe", f.transcribed(), f.server.jobStepTidy)
+	left := f.transcribed()
+	job, messages := f.resume("transcribe", left, f.server.jobStepTidy)
 	if textOf(job["status"]) != "completed" || !containsMessage(messages, "改寫 1 句，拿掉 1 句只有語助詞的字幕") {
 		t.Fatalf("job %v: %s\n%q", job["status"], textOf(job["error"]), messages)
 	}
@@ -151,9 +152,13 @@ func TestTidyMakesSubtitlesOfTheTranscript(t *testing.T) {
 		t.Fatalf("history %v, %v", history, err)
 	}
 	// The container was replaced before the step was marked as done.
-	revision, left := f.revision(), f.transcribed()
-	if _, messages = f.resume("transcribe", left, f.server.jobStepTidy); containsMessage(messages, "字幕整理") || f.revision() != revision {
-		t.Errorf("tidying again changed something: %q", messages)
+	revision := f.revision()
+	job, messages = f.resume("transcribe", left, f.server.jobStepTidy)
+	if len(messages) > 0 && (containsMessage(messages, "字幕整理") || containsMessage(messages, "有人改過字幕")) || f.revision() != revision {
+		t.Errorf("tidying again: %q, revision %d", messages, f.revision())
+	}
+	if checkpoint, _ := job["checkpoint"].(map[string]any); numberOf(checkpoint["subtitle_revision"]) != revision {
+		t.Errorf("the job goes on with revision %v, not %d", checkpoint["subtitle_revision"], revision)
 	}
 }
 
@@ -246,6 +251,34 @@ func TestTidyFollowsTheProofreadingOfItsJob(t *testing.T) {
 	}
 }
 
+// The history tells who wrote a revision. What the job remembers may be older: it can fail
+// between writing the corrected transcript and noting that it did.
+func TestTidyKnowsWhoWroteTheLastRevision(t *testing.T) {
+	for _, edited := range []bool{false, true} {
+		f := newTranslateJobFixture(t, plainSegments("呃，我們目目前在這裡。", "嗯，下一張。"))
+		checkpoint, cue, owner := f.transcribed(), f.cues()[0].ID, f.owner
+		_, messages := f.resume("transcribe", checkpoint, func(ctx context.Context, job *jobs.Context) error {
+			if _, err := f.server.store.ApplyAITranscriptCorrection(ctx, f.videoID, []any{[]any{cue, "呃，我們目目前在那裡。"}}, nil, nil,
+				store.ArchiveProofread, jobSubtitleLease(job)); err != nil {
+				return err
+			}
+			if edited {
+				if _, err := f.server.store.UpdateSegment(ctx, f.videoID, cue, map[string]any{"source_text": "呃，我們目目前在哪裡？"}, &owner); err != nil {
+					return err
+				}
+			}
+			return f.server.jobStepTidy(ctx, job)
+		})
+		want := []string{"我們目前在那裡。", "下一張。"}
+		if edited {
+			want = []string{"呃，我們目目前在哪裡？", "嗯，下一張。"}
+		}
+		if got := f.sources(); !slices.Equal(got, want) || containsMessage(messages, "有人改過字幕") != edited {
+			t.Errorf("edited %v: %q; log %q", edited, got, messages)
+		}
+	}
+}
+
 // Characters outside of ASCII behind a sound once broke the text, and PostgreSQL refused it.
 func TestTidyWritesWholeCharacters(t *testing.T) {
 	f := newTranslateJobFixture(t, plainSegments("Um — I think so.", "Uh, “yes” is what they said.", "And we have to move it."))
@@ -283,6 +316,69 @@ func TestTidyKeepsTheNamesInQuestion(t *testing.T) {
 		if open := f.open(); open != 1 {
 			t.Errorf("%s: %v questions are left; the cue is %q", name, open, f.sources()[0])
 		}
+	}
+}
+
+func TestTidyKeepsTheWordsSomebodySettled(t *testing.T) {
+	f := newTranslateJobFixture(t, plainSegments("呃，蕭十一郎來了。", "呃，這是十二年國教。", "呃，那是三十六計劃。", "呃，一共十五分鐘。"))
+	report := proofread.NewReport(f.cues(), proofread.Options{Rounds: 7}, true, []string{"蕭十一郎"}, &proofread.Result{})
+	if err := f.server.store.SaveProofreading(t.Context(), f.videoID, 0, report); err != nil {
+		t.Fatal(err)
+	}
+	owner := f.owner
+	f.pool.Register("transcribe", f.server.jobStepTidy)
+	job, err := f.server.store.CreateJob(t.Context(), store.JobOptions{VideoID: f.videoID, Owner: &owner, Kind: "transcribe", Checkpoint: f.transcribed(),
+		Params: map[string]any{"corrections": map[string]any{
+			"rules":  []any{map[string]any{"source": "十二年國叫", "target": "十二年國教"}},
+			"advice": []any{map[string]any{"source": "三十六雞", "target": "三十六計劃"}},
+		}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.RunJob(t.Context(), textOf(job["id"])); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"蕭十一郎來了。", "呃，這是十二年國教。", "那是三十六計劃。", "一共 15 分鐘。"}
+	if got := f.sources(); !slices.Equal(got, want) {
+		t.Errorf("subtitles %q, want %q", got, want)
+	}
+}
+
+func TestTidyKeepsASoundInQuestion(t *testing.T) {
+	f := newTranslateJobFixture(t, plainSegments("你要來嗎？", "嗯。", "呃，那我們走。"))
+	cue := f.cues()[1]
+	f.saveReport(&proofread.Result{Doubts: []proofread.Doubt{{Cue: cue.ID, Quote: "嗯", Before: "嗯。", Suggestion: "不。"}}})
+	f.resume("transcribe", f.transcribed(), f.server.jobStepTidy)
+	if got, want := f.sources(), []string{"你要來嗎？", "嗯。", "那我們走。"}; !slices.Equal(got, want) || f.open() != 1 {
+		t.Errorf("subtitles %q with %v questions", got, f.open())
+	}
+}
+
+// A repair that the rules would have made as well is no news, and nobody took it back.
+func TestTidyDropsRepairsThatNoLongerShow(t *testing.T) {
+	f := newTranslateJobFixture(t, plainSegments("我們目目前在這裡。", "呃，好的。"))
+	before := f.cues()
+	report := proofread.NewReport(before, proofread.Options{Rounds: 7}, true, nil, &proofread.Result{
+		Texts:   map[int64]string{before[0].ID: "我們目前在這裡。"},
+		Changes: []proofread.Change{{Cue: before[0].ID, Round: 1, From: "目目前", To: "目前"}},
+	})
+	checkpoint := f.transcribed()
+	f.resume("transcribe", checkpoint, func(ctx context.Context, job *jobs.Context) error {
+		if _, err := f.server.store.ApplyAITranscriptCorrection(ctx, f.videoID, []any{[]any{before[0].ID, "我們目前在這裡。"}}, nil, nil,
+			store.ArchiveProofread, jobSubtitleLease(job)); err != nil {
+			return err
+		}
+		if err := f.server.store.SaveProofreading(ctx, f.videoID, 0, report); err != nil {
+			return err
+		}
+		return f.server.jobStepTidy(ctx, job)
+	})
+	state, err := f.server.proofreadingState(t.Context(), f.videoID, f.owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := f.sources(); !slices.Equal(got, []string{"我們目前在這裡。", "好的。"}) || len(state.report.Items) != 0 {
+		t.Errorf("subtitles %q; items %+v", got, state.report.Items)
 	}
 }
 
