@@ -5431,7 +5431,8 @@ const REVISION_KIND_LABELS: Record<string, string> = {
   legacy: "升級前字幕", archived: "被取代的字幕",
   manual_batch: "批次校正前", replace: "重新匯入前", retranslate: "重新翻譯前",
   edit: "手動修改前", "source-switch": "更換來源前",
-  transcription_correction: "轉錄校正前", migration: "遷移時保留",
+  transcription_correction: "轉錄校正前", ai_correct: "AI 校正前", tidy: "字幕整理前（逐字稿）",
+  migration: "遷移時保留",
 };
 
 /** The reason is more specific than the kind, so it wins when both exist. */

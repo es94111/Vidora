@@ -69,3 +69,12 @@ func TestChineseTalk(t *testing.T) {
 		}
 	}
 }
+
+func TestIsWord(t *testing.T) {
+	for word, want := range map[string]bool{"研究": true, "開始": true, "开始": true, "問題": true, "題然": false, "，我": false} {
+		pair := []rune(word)
+		if got := IsWord(pair[0], pair[1]); got != want {
+			t.Errorf("IsWord(%s) = %v", word, got)
+		}
+	}
+}

@@ -107,6 +107,13 @@ func OwnWords(segments, cues []map[string]any) ([]map[string]any, []map[string]a
 	return segments, cues
 }
 
+// IsOwnTrack reports segments whose subtitles say just what was said.
+func IsOwnTrack(segments []map[string]any) bool {
+	return len(segments) > 0 && !slices.ContainsFunc(segments, func(segment map[string]any) bool {
+		return stringOf(segment["translated_text"]) != textlayout.Traditional(stringOf(segment["source_text"]))
+	})
+}
+
 // inTraditional rewrites one field and copies only the rows it changes.
 func inTraditional(rows []map[string]any, field string) []map[string]any {
 	copied := false

@@ -92,6 +92,9 @@ func hanBreak(before, after string, left, right rune, spaced bool) float64 {
 	if spaced && unicode.Is(unicode.Han, left) && unicode.Is(unicode.Han, right) {
 		return 1 // the pause mark of Taiwanese subtitles
 	}
+	if textlayout.Together(left, right) {
+		return -1
+	}
 	for _, word := range openersInside {
 		for offset := range word {
 			if offset > 0 && strings.HasSuffix(before, word[:offset]) && strings.HasPrefix(after, word[offset:]) {

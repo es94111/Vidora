@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/es94111/vidora/internal/activity"
 	"github.com/es94111/vidora/internal/admin"
@@ -849,6 +850,44 @@ func TestShareCaptionsSplitParagraphCues(t *testing.T) {
 	for _, want := range []string{"第一句翻譯在這裡", "第二句翻譯在這裡"} {
 		if !strings.Contains(text, want+"\n") && !strings.HasSuffix(strings.TrimRight(text, "\n"), want) {
 			t.Errorf("guest track misses %q as its own cue:\n%s", want, text)
+		}
+	}
+}
+
+// One sentence with long pauses used to join the lines of the whole video to sentences.
+func TestSharedChineseLinesFitTheirWidth(t *testing.T) {
+	fixture := newShareServer(t)
+	videoID := fixture.seedVideo()
+	owner := shareTestOwner
+	rows, at := []map[string]any{}, 0
+	say := func(pause int, clauses ...string) {
+		start, words := at, []any{}
+		for _, clause := range clauses {
+			for _, r := range clause {
+				words = append(words, map[string]any{"text": string(r), "start_ms": at, "end_ms": at + 90})
+				at += 150
+			}
+			at += pause
+		}
+		at -= pause
+		rows = append(rows, map[string]any{"start_ms": start, "end_ms": at, "source_text": strings.Join(clauses, ""), "word_timings": words})
+	}
+	say(2800, "先把課本闔上，", "輕輕地閉上眼睛，", "再想一想答案。")
+	say(0, "這個實驗為什麼重要，是因為如果每個人都用同一台儀器量測的，大家就可以互相比較結果，誤差就會變小，最後也會更容易找到原因。")
+	if _, err := fixture.store.ReplaceSegments(context.Background(), videoID, rows, &owner, nil); err != nil {
+		t.Fatal(err)
+	}
+	payload, err := fixture.server.shareCaptionPayload(context.Background(), &share.Share{ID: "test", VideoID: &videoID, Owner: owner})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines, field := payload["translation_cues"].([]any), "text"
+	if len(lines) == 0 {
+		lines, field = payload["segments"].([]any), "translated_text"
+	}
+	for _, raw := range lines {
+		if line := textOf(raw.(map[string]any)[field]); line == "" || utf8.RuneCountInString(line) > 20 {
+			t.Errorf("a line of %d characters: %q", utf8.RuneCountInString(line), line)
 		}
 	}
 }

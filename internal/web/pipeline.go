@@ -178,11 +178,11 @@ func skipFailedUnifyTerms(ctx context.Context, job *jobs.Context, failure error)
 func jobStepSequence(kind string) ([]string, bool) {
 	switch kind {
 	case "pipeline":
-		return []string{"download", "transcribe", "ai_correct", "translate", "unify_terms", "automatic_chapters", "assets"}, true
+		return []string{"download", "transcribe", "ai_correct", "tidy", "translate", "unify_terms", "automatic_chapters", "assets"}, true
 	case "refetch":
 		return []string{"download"}, true
 	case "transcribe":
-		return []string{"transcribe", "ai_correct", "translate", "unify_terms", "automatic_chapters"}, true
+		return []string{"transcribe", "ai_correct", "tidy", "translate", "unify_terms", "automatic_chapters"}, true
 	case "translate":
 		return []string{"translate", "unify_terms"}, true
 	case "translate_preview":
@@ -211,6 +211,7 @@ func (s *Server) jobStepHandlers() map[string]func(context.Context, *jobs.Contex
 		"download":           s.jobStepDownload,
 		"transcribe":         s.jobStepTranscribe,
 		"ai_correct":         s.jobStepAICorrect,
+		"tidy":               s.jobStepTidy,
 		"translate":          s.jobStepTranslate,
 		"translate_preview":  s.jobStepTranslatePreview,
 		"unify_terms":        s.jobStepUnifyTerms,
@@ -707,6 +708,8 @@ func (s *Server) jobStepTranscribe(ctx context.Context, job *jobs.Context) error
 		"transcribe":             true,
 		"transcription_language": detected,
 		"subtitle_revision":      numberOf(refreshed["current_subtitle_revision"]),
+		tidyKey:                  false,
+		tidyRevisionKey:          numberOf(refreshed["current_subtitle_revision"]),
 	}); err != nil {
 		return err
 	}

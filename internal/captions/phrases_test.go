@@ -130,3 +130,54 @@ func TestChineseLineCut(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestCutsKeepChineseWordsWhole(t *testing.T) {
+	const said = "跟海邊的環境有關的研究，都是需要花很多時間去整理資料的"
+	for limit := 16; limit <= 40; limit += 2 {
+		lines, _ := PlaybackSplit([]map[string]any{{"id": 1, "start_ms": 0, "end_ms": 9000, "source_text": said}}, nil, SplitBudget{SourceWidth: limit, TranslationWidth: limit})
+		shown := []string{}
+		for _, line := range lines {
+			shown = append(shown, stringOf(line["source_text"]))
+		}
+		text := strings.Join(shown, "｜")
+		for _, cut := range []string{"海｜邊", "環｜境", "有｜關", "研｜究", "需｜要", "很｜多", "時｜間", "整｜理", "資｜料", "｜的", "很｜", "｜，"} {
+			if strings.Contains(text, cut) {
+				t.Errorf("width %d cuts %s", limit, text)
+			}
+		}
+	}
+}
+
+func TestCutsKeepNumbersWithTheirUnits(t *testing.T) {
+	const said = "這個實驗要把培養箱的溫度控制在 37 度左右才不會讓細胞死掉而且每 15 分鐘就要用 AI 做一次記錄"
+	for limit := 16; limit <= 40; limit += 2 {
+		lines, _ := PlaybackSplit([]map[string]any{{"id": 1, "start_ms": 0, "end_ms": 15000, "source_text": said}}, nil, SplitBudget{SourceWidth: limit, TranslationWidth: limit})
+		shown := []string{}
+		for _, line := range lines {
+			shown = append(shown, stringOf(line["source_text"]))
+		}
+		text := strings.Join(shown, "｜")
+		if strings.Contains(text, "37｜") || strings.Contains(text, "15｜") {
+			t.Errorf("width %d cuts %s", limit, text)
+		}
+	}
+}
+
+func TestBreaksKeepChineseWordsWhole(t *testing.T) {
+	for _, c := range []struct{ text, word string }{
+		{"他為這家公司寫研究備忘錄", "研究"}, {"整理出這門課的三個學習重點", "三個"}, {"很多同學是第一次上我們的課", "第一"},
+		{"每個禮拜都有一場現場直播跟你見面", "直播"}, {"也常常有人在問這東西是不是免費", "東西"},
+	} {
+		start := strings.Index(c.text, c.word)
+		inside := start + len(string([]rune(c.word)[0]))
+		breaks := textBreaks(c.text)
+		for _, at := range breaks {
+			if at.offset == inside {
+				t.Errorf("%s may be cut inside %s", c.text, c.word)
+			}
+		}
+		if len(breaks) == 0 {
+			t.Errorf("%s has no break left", c.text)
+		}
+	}
+}

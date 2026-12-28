@@ -371,7 +371,7 @@ func TestPipelineStillFailsWhenChaptersFail(t *testing.T) {
 
 func TestPipelineRunsChaptersBeforeTheSummary(t *testing.T) {
 	steps, ok := jobStepSequence("pipeline")
-	want := []string{"download", "transcribe", "ai_correct", "translate", "unify_terms", "automatic_chapters", "assets"}
+	want := []string{"download", "transcribe", "ai_correct", "tidy", "translate", "unify_terms", "automatic_chapters", "assets"}
 	if !ok || !reflect.DeepEqual(steps, want) {
 		t.Fatalf("pipeline steps = %v, want %v", steps, want)
 	}

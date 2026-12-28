@@ -227,7 +227,7 @@ func (s *Server) proofreadTranscript(ctx context.Context, job *jobs.Context, pro
 			texts[cue.ID] = text
 		}
 	}
-	applied, err := s.store.ApplyAITranscriptCorrection(ctx, job.VideoID, updates, jobOwner(job), sources, "ai_correct", jobSubtitleLease(job))
+	applied, err := s.store.ApplyAITranscriptCorrection(ctx, job.VideoID, updates, jobOwner(job), sources, store.ArchiveProofread, jobSubtitleLease(job))
 	if err != nil {
 		return err
 	}
@@ -246,9 +246,8 @@ func (s *Server) proofreadTranscript(ctx context.Context, job *jobs.Context, pro
 	revision := numberOf(revised["current_subtitle_revision"])
 	// Persisted before clearing the state, so a restart never recharges a
 	// correction that was already merged into the live subtitles.
-	if _, err := job.SaveCheckpoint(ctx, map[string]any{
-		"ai_correction_done": true, "ai_correction_skipped": "", "subtitle_revision": revision,
-	}); err != nil {
+	done := map[string]any{"ai_correction_done": true, "ai_correction_skipped": "", "subtitle_revision": revision}
+	if _, err := job.SaveCheckpoint(ctx, done); err != nil {
 		return err
 	}
 	if _, err := job.DropCheckpoint(ctx, "ai_correction_state"); err != nil {

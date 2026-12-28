@@ -203,18 +203,26 @@
    "result": {
     "value": [
      {
-      "end_ms": 857,
-      "source_text": "這是一段很長",
+      "end_ms": 571,
+      "source_text": "這是一段",
       "start_ms": 0,
       "translated_text": "This",
       "word_timings": []
      },
      {
+      "end_ms": 1000,
+      "id": null,
+      "source_text": "很長的",
+      "start_ms": 571,
+      "translated_text": "is",
+      "word_timings": []
+     },
+     {
       "end_ms": 1714,
       "id": null,
-      "source_text": "的中文句子，",
-      "start_ms": 857,
-      "translated_text": "is",
+      "source_text": "中文句子，",
+      "start_ms": 1000,
+      "translated_text": "a",
       "word_timings": []
      },
      {
@@ -222,23 +230,23 @@
       "id": null,
       "source_text": "用來測試字幕",
       "start_ms": 1714,
-      "translated_text": "a",
+      "translated_text": "long",
       "word_timings": []
      },
      {
-      "end_ms": 3429,
+      "end_ms": 3286,
       "id": null,
-      "source_text": "分段的行為是",
+      "source_text": "分段的行為",
       "start_ms": 2571,
-      "translated_text": "long",
+      "translated_text": "sentence",
       "word_timings": []
      },
      {
       "end_ms": 4000,
       "id": null,
-      "source_text": "否正確。",
-      "start_ms": 3429,
-      "translated_text": "sentence.",
+      "source_text": "是否正確。",
+      "start_ms": 3286,
+      "translated_text": ".",
       "word_timings": []
      }
     ]
@@ -561,9 +569,9 @@
       "word_timings": []
      },
      {
-      "end_ms": 3333,
+      "end_ms": 3000,
       "id": null,
-      "source_text": "分段測試句",
+      "source_text": "分段測試",
       "start_ms": 1667,
       "translated_text": "word",
       "word_timings": []
@@ -571,8 +579,8 @@
      {
       "end_ms": 4000,
       "id": null,
-      "source_text": "子。",
-      "start_ms": 3333,
+      "source_text": "句子。",
+      "start_ms": 3000,
       "translated_text": "timings.",
       "word_timings": []
      }

@@ -185,6 +185,74 @@ func (r *Report) Live(texts map[int64]string) bool {
 	return false
 }
 
+// Tidy carries the report over to a transcript that was tidied after the run. Nobody
+// edited those cues, so they still count as the run left them.
+func (r *Report) Tidy(before, after map[int64]string, tidy func(string) string) {
+	tidied := func(text string) string {
+		if next := tidy(text); next != "" {
+			return next
+		}
+		return text // the question is about a sound
+	}
+	for id, text := range after {
+		if r.Cues[id] == digestOf(before[id]) {
+			r.Cues[id] = digestOf(text)
+		}
+	}
+	for i := range r.Items {
+		item := &r.Items[i]
+		if _, changed := after[item.Cue]; item.Kind != KindName && !changed && tidied(before[item.Cue]) != before[item.Cue] {
+			continue // the cue was left as it is, and so is what is said about it
+		}
+		for _, text := range []*string{&item.Before, &item.After, &item.Suggestion} {
+			*text = tidied(*text)
+		}
+		if quote := tidied(item.Quote); item.Kind == KindDoubt && !strings.Contains(item.Before, item.Quote) && strings.Contains(item.Before, quote) {
+			item.Quote = quote
+		}
+		if item.Kind != KindName {
+			continue
+		}
+		// A name keeps its characters: 十一 may be a person.
+		for _, name := range append([]*string{&item.Quote}, pointers(item.Spellings, item.Offered)...) {
+			if spaced := tidied(*name); squashSpace(spaced) == squashSpace(*name) {
+				*name = spaced
+			}
+		}
+	}
+	// Two versions that only differed in what was tidied leave nothing to decide.
+	r.Items = slices.DeleteFunc(r.Items, func(item Item) bool {
+		return item.Kind == KindChange && item.Before == item.After || item.Kind == KindDoubt && item.Before != "" && item.Before == item.Suggestion
+	})
+}
+
+func pointers(lists ...[]string) []*string {
+	found := []*string{}
+	for _, list := range lists {
+		for at := range list {
+			found = append(found, &list[at])
+		}
+	}
+	return found
+}
+
+func squashSpace(text string) string { return strings.ReplaceAll(text, " ", "") }
+
+// Asked are the names a person confirmed or is asked about, the other words in question,
+// and the cues they stand in.
+func (r *Report) Asked() (names, words []string, places []int64) {
+	names = append(names, r.Names...)
+	for _, item := range r.Items {
+		switch {
+		case item.Kind == KindName:
+			names = append(append(names, item.forms()...), item.Offered...)
+		case item.Quote != "":
+			words, places = append(words, item.Quote), append(append(places, item.Cue), item.Also...)
+		}
+	}
+	return names, words, places
+}
+
 // Status works out where an item stands from the transcript itself, so an edit
 // made anywhere counts. It is "" once there is nothing left to decide about.
 func (r *Report) Status(item Item, texts map[int64]string) string {

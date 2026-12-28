@@ -604,7 +604,7 @@ func TestTranscribeJobSkipsTranslationWithoutChatAI(t *testing.T) {
 // automatic chapters read them.
 func TestTranscribeJobTranslatesBeforeChapters(t *testing.T) {
 	steps, ok := jobStepSequence("transcribe")
-	want := []string{"transcribe", "ai_correct", "translate", "unify_terms", "automatic_chapters"}
+	want := []string{"transcribe", "ai_correct", "tidy", "translate", "unify_terms", "automatic_chapters"}
 	if !ok || !reflect.DeepEqual(steps, want) {
 		t.Fatalf("transcribe steps = %v, want %v", steps, want)
 	}
