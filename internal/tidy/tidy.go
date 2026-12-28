@@ -181,13 +181,16 @@ func saidAgain(line []rune, before, after int) int {
 		if words != folded(line[after:after+size]) || !isHan(line[from]) || ends(line, after+size) || strings.ContainsFunc(words, isMark) {
 			continue
 		}
-		numeral := isNumber(line[from]) && !(from > 0 && isNumber(line[from-1]))
+		next := line[after+size]
 		switch {
 		case size == 1 && isNumber(line[from]), words == "一个", words == "一些":
-			if numeral && !strings.ContainsRune("来來地的慢接", line[after+size]) { // 一個呃一個來
-				return size
+			if from > 0 && (isNumber(line[from-1]) || strings.ContainsRune("週周期拜第唯統统單单", line[from-1])) || size > 1 && isNumber(next) || strings.ContainsRune("来來地的慢接", next) {
+				continue // 下週五呃五點半, 第一呃一定, 一個呃一個一百塊, 一個呃一個來
 			}
-		case free(line, from) && (size == 1 || hollow[words] || persons[words] || isIncomplete(words) || strings.HasSuffix(words, "的")):
+			return size
+		case size == 1 && strings.ContainsRune("用问会对有在把被说从想", []rune(words)[0]) && next != '要' && textlayout.IsWord(line[from], next) && !again[words+folded([]rune{next})]:
+			continue // 用呃用戶的回饋, 問呃問題
+		case line[before-1] != '隻' && free(line, from) && (size == 1 || hollow[words] || persons[words] || isIncomplete(words) || strings.HasSuffix(words, "的")):
 			return size
 		}
 	}
