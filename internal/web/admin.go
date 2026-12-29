@@ -155,6 +155,14 @@ func (s *Server) adminAPI(w http.ResponseWriter, r *http.Request) {
 	var result any
 	var err error
 	switch {
+	case suffix == "stt" || strings.HasPrefix(suffix, "stt/"):
+		w.Header().Set("Cache-Control", "private, no-store")
+		if s.store == nil || !account.IsFullAdmin(r.Context(), s.store, actor) {
+			s.writeError(w, http.StatusForbidden, adminDeniedMessage)
+			return
+		}
+		s.adminSTT(w, r, suffix, actor)
+		return
 	case suffix == "megas4" || strings.HasPrefix(suffix, "megas4/"):
 		status, result, err = s.adminMegaS4(r, r.Method, suffix)
 	case r.Method == http.MethodGet:

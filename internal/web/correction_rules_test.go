@@ -5,8 +5,7 @@ import (
 	"testing"
 )
 
-// A new transcript gets the account's corrections before anything reads it, and the job
-// says how many.
+// Corrections only apply to the working copy after the original transcript is saved.
 func TestANewTranscriptFollowsTheCorrectionRules(t *testing.T) {
 	f := newTranslateJobFixture(t, plainSegments("歡迎王小名老師。", "小名是他的綽號。"))
 	first := int64(0)

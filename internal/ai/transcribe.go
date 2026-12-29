@@ -62,6 +62,19 @@ func TranscribeAudioWithObserver(ctx context.Context, client Doer, provider Prov
 func transcribeAudio(ctx context.Context, client Doer, provider Provider, audioPath, language string,
 	observer TranscriptionResponseObserver) (map[string]any, error) {
 	baseURL := strings.TrimRight(provider.BaseURL, "/")
+	if IsLocalMLX(provider.Model) {
+		if !LocalMLXEndpoint(baseURL) {
+			return nil, runtimeErrorf("MLX 轉錄只能使用本機、內網或 Tailscale 位址。")
+		}
+		// Do not follow a redirect or route private audio via HTTP_PROXY.
+		if c, ok := client.(*http.Client); ok {
+			private := *c
+			private.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+			private.Transport = &http.Transport{DisableKeepAlives: true}
+			client = &private
+		}
+		return openAITranscribe(ctx, client, provider, baseURL, audioPath, language)
+	}
 	if TranscriptionProtocol(provider) == "meta" {
 		return metaTranscribe(ctx, client, provider, audioPath, language)
 	}
@@ -141,6 +154,8 @@ func openAITranscribe(ctx context.Context, client Doer, provider Provider, baseU
 		{"timestamp_granularities[]", "segment"},
 	}
 	switch {
+	case IsLocalMLX(provider.Model):
+		fields = append(fields, [2]string{"transcript_mode", "verbatim"}, [2]string{"timestamp_granularities[]", "word"})
 	case textOnlyModel(provider.Model):
 		fields = [][2]string{{"model", provider.Model}, {"response_format", "json"}}
 	case speakerModel(provider.Model):
@@ -194,7 +209,11 @@ func openAITranscribe(ctx context.Context, client Doer, provider Provider, baseU
 	if err != nil {
 		return nil, err
 	}
-	return decodeTranscriptionReply(response.Body, "轉錄服務回應無法解析")
+	reply, err := decodeTranscriptionReply(response.Body, "轉錄服務回應無法解析")
+	if err == nil && IsLocalMLX(provider.Model) && (response.Status/100 != 2 || reply["transcript_mode"] != "verbatim") {
+		return nil, runtimeErrorf("本機 MLX 服務未確認逐字轉錄模式。")
+	}
+	return reply, err
 }
 
 // textOnlyModel reports OpenAI's transcription models after whisper-1. They

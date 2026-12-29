@@ -1,6 +1,6 @@
 {
   "generated_by": "PostgreSQL 19 port of the frozen Vidora schema steps",
-  "latest_version": 75,
+  "latest_version": 76,
   "placeholders": {
     "now": "{{now}}",
     "uuid": "{{uuid}}"
@@ -2007,6 +2007,17 @@
       "statements": [
         {
           "sql": "ALTER TABLE correction_lexicon ADD COLUMN kind TEXT COLLATE \"C\" NOT NULL DEFAULT 'transcription'",
+          "params": []
+        }
+      ]
+    },
+    {
+      "version": 76,
+      "name": "stt_reviews",
+      "in_place": true,
+      "statements": [
+        {
+          "sql": "CREATE TABLE IF NOT EXISTS stt_reviews (\n    video_id TEXT COLLATE \"C\" NOT NULL REFERENCES videos(id) ON DELETE CASCADE,\n    source_version BIGINT NOT NULL,\n    sample_id TEXT COLLATE \"C\" NOT NULL,\n    start_ms BIGINT NOT NULL,\n    end_ms BIGINT NOT NULL,\n    status TEXT COLLATE \"C\" NOT NULL,\n    transcript TEXT COLLATE \"C\" NOT NULL,\n    language TEXT COLLATE \"C\" NOT NULL,\n    revision BIGINT NOT NULL,\n    updated_at TEXT COLLATE \"C\" NOT NULL,\n    PRIMARY KEY (video_id, source_version, sample_id)\n)",
           "params": []
         }
       ]

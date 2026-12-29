@@ -477,6 +477,27 @@ func normalizeCueOrdinals(tx *sql.Tx, videoID string) error {
 // claim to translate, so a translation can never point at text that is not
 // there.
 func (s *Store) ReplaceSegments(ctx context.Context, videoID string, segments []map[string]any, owner *string, cues []TranslationCueInput, leases ...SubtitleWriteLease) ([]map[string]any, error) {
+	return s.replaceSegments(ctx, videoID, segments, owner, cues, "", nil, leases)
+}
+
+// VerbatimReason marks a recogniser output before any dictionary, conversion or proofreading.
+const VerbatimReason = "stt-verbatim"
+
+// SaveVerbatim publishes and snapshots the recogniser's actual words in one transaction.
+// The existing version reader also handles compressed PostgreSQL archives.
+func (s *Store) SaveVerbatim(ctx context.Context, videoID string, segments []map[string]any, owner *string, model string, lease SubtitleWriteLease) ([]map[string]any, error) {
+	if model == "" {
+		model = "unknown"
+	}
+	return s.replaceSegments(ctx, videoID, segments, owner, nil, model, nil, []SubtitleWriteLease{lease})
+}
+
+// PrepareTranscript only replaces the revision this job just recorded.
+func (s *Store) PrepareTranscript(ctx context.Context, videoID string, segments []map[string]any, owner *string, expected int64, lease SubtitleWriteLease) ([]map[string]any, error) {
+	return s.replaceSegments(ctx, videoID, segments, owner, nil, "", &expected, []SubtitleWriteLease{lease})
+}
+
+func (s *Store) replaceSegments(ctx context.Context, videoID string, segments []map[string]any, owner *string, cues []TranslationCueInput, rawModel string, expected *int64, leases []SubtitleWriteLease) ([]map[string]any, error) {
 	normalized := NormaliseSegments(segments)
 	err := s.tx(ctx, func(tx *sql.Tx) error {
 		if err := s.checkSubtitleWriteLease(ctx, tx, videoID, leases); err != nil {
@@ -491,6 +512,9 @@ func (s *Store) ReplaceSegments(ctx context.Context, videoID string, segments []
 		}
 		if owner != nil && textOf(state["owner"]) != *owner {
 			return ErrNotFound
+		}
+		if expected != nil && toInt(state["current_subtitle_revision"]) != *expected {
+			return ErrStaleCorrection
 		}
 		if _, err := s.archiveSubtitles(tx, videoID, ArchiveReplace, 0); err != nil {
 			return err
@@ -640,7 +664,18 @@ func (s *Store) ReplaceSegments(ctx context.Context, videoID string, segments []
 		if err := normalizeCueOrdinals(tx, videoID); err != nil {
 			return err
 		}
-		return bumpSubtitleRevision(tx, videoID)
+		if err := bumpSubtitleRevision(tx, videoID); err != nil || rawModel == "" {
+			return err
+		}
+		id, err := s.archiveSubtitles(tx, videoID, VerbatimReason, 0)
+		if err != nil {
+			return err
+		}
+		if id == "" {
+			return validationf("無法保存原始逐字稿。")
+		}
+		_, err = tx.ExecContext(ctx, "UPDATE transcript_versions SET model = ? WHERE id = ?", rawModel, id)
+		return err
 	})
 	if err != nil {
 		if err == ErrNotFound {

@@ -29,3 +29,7 @@ xcuserdata/
 
 # Generated and patched in clean builds.
 /vendor/
+
+# Offline MLX tools and Python bytecode
+/scripts/cohere/__pycache__/
+/scripts/cohere/.venv/

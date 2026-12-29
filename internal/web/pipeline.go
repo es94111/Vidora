@@ -445,7 +445,8 @@ func (s *Server) jobStepDownload(ctx context.Context, job *jobs.Context) error {
 			return err
 		}
 	}
-	if job.Kind != "pipeline" || job.AutoProcess {
+	// A pipeline translates its title with the other assets after STT.
+	if job.Kind == "refetch" {
 		provider, err := s.chatProvider(ctx)
 		if err == nil && ai.HasAPIKey(provider) {
 			if err := report(ctx, job, "翻譯標題", progressOf(13), "正在把影片標題翻譯成台灣繁體中文。"); err != nil {
@@ -558,7 +559,7 @@ func (s *Server) jobStepTranscribe(ctx context.Context, job *jobs.Context) error
 		"candidates":         request.CandidateCodes,
 		"verify":             request.Verify,
 		"provider_signature": signature,
-		"clip_plan":          fmt.Sprintf("%s/%d", speech.PlanVersion, speech.ClipSeconds(s.getenv)),
+		"clip_plan":          fmt.Sprintf("verbatim-1/%s/%d", speech.PlanVersion, speech.ClipSeconds(s.getenv)),
 	}
 	partial, _ := job.Checkpoint["transcription_partial"].(map[string]any)
 	clips := map[string]any{}
@@ -618,7 +619,6 @@ func (s *Server) jobStepTranscribe(ctx context.Context, job *jobs.Context) error
 	if err := job.Check(ctx); err != nil {
 		return err
 	}
-	joins := map[speech.JoinResult][]float64{}
 	retryCount, retryDelay := s.transcriptionRetrySettings()
 	segments, detected, err := speech.TranscribeVideo(speech.TranscribeDeps{
 		Duration: func() (float64, error) {
@@ -645,8 +645,8 @@ func (s *Server) jobStepTranscribe(ctx context.Context, job *jobs.Context) error
 			})
 		},
 		Getenv: s.getenv,
-		Fold:   textlayout.FoldRune,
 	}, speech.TranscribeOptions{
+		Verbatim:       true,
 		Language:       request.Code,
 		Candidates:     len(request.CandidateCodes) > 0,
 		MaxRetries:     retryCount,
@@ -655,14 +655,11 @@ func (s *Server) jobStepTranscribe(ctx context.Context, job *jobs.Context) error
 		OnProgress:     reportProgress,
 		OnClipComplete: saveClip,
 		OnClipRetry:    logRetry,
-		OnJoin:         func(at float64, result speech.JoinResult) { joins[result] = append(joins[result], at) },
-		OnRepair:       func(found speech.RepairReport) { logRepair(ctx, job, found) },
 		CheckCancelled: func() error { return job.Check(ctx) },
 	})
 	if err != nil {
 		return err
 	}
-	logJoins(ctx, job, joins)
 	if len(segments) == 0 {
 		return errors.New("沒有偵測到可轉錄的語音。")
 	}
@@ -678,20 +675,12 @@ func (s *Server) jobStepTranscribe(ctx context.Context, job *jobs.Context) error
 				"偵測到的語言（%s）不在候選清單內，字幕仍以實際偵測結果產生。", detected))
 		}
 	}
-	transcript := mapsOf(segments)
-	writeTraditional(transcript)
-	// Keep semantic units independent of the viewer's font and line width.
-	// Sentence boundaries and a defensive upper bound still apply to long ASR runs.
-	split, _ := captions.SentenceSplit(transcript, nil, captions.SplitBudget{SourceWidth: captions.MaxSplitWidth, TranslationWidth: captions.MaxSplitWidth})
-	saved, err := s.store.ReplaceSegments(ctx, job.VideoID, split, jobOwner(job), nil, jobSubtitleLease(job))
+	saved, err := s.store.SaveVerbatim(ctx, job.VideoID, mapsOf(segments), jobOwner(job), provider.Model, jobSubtitleLease(job))
 	if err != nil {
 		return err
 	}
 	if saved == nil {
 		return errors.New("影片已不存在。")
-	}
-	if err := s.applyJobCorrections(ctx, job); err != nil {
-		return err
 	}
 	// The report of the transcript before this one no longer applies.
 	s.recountProofreading(ctx, job.VideoID, textOf(job.Job["owner"]))
@@ -706,6 +695,9 @@ func (s *Server) jobStepTranscribe(ctx context.Context, job *jobs.Context) error
 	}
 	if _, err := job.SaveCheckpoint(ctx, map[string]any{
 		"transcribe":             true,
+		"prepare_transcript":     true,
+		"local_mlx":              ai.IsLocalMLX(provider.Model),
+		"ai_correction_done":     false,
 		"transcription_language": detected,
 		"subtitle_revision":      numberOf(refreshed["current_subtitle_revision"]),
 		tidyKey:                  false,
@@ -716,29 +708,7 @@ func (s *Server) jobStepTranscribe(ctx context.Context, job *jobs.Context) error
 	if _, err := job.DropCheckpoint(ctx, "transcription_partial"); err != nil {
 		return err
 	}
-	return report(ctx, job, "轉錄完成", progressOf(high-1), fmt.Sprintf("已產生 %d 段字幕。", len(saved)))
-}
-
-// logRepair says what the comparison of the words with the sound changed.
-func logRepair(ctx context.Context, job *jobs.Context, found speech.RepairReport) {
-	places := func(spans []speech.Range) string {
-		starts := make([]float64, len(spans))
-		for i, span := range spans {
-			starts[i] = span.Start
-		}
-		return clockList(starts)
-	}
-	if len(found.Restored) > 0 {
-		note(ctx, job, fmt.Sprintf("有 %d 處有人說話卻沒有文字（%s），重聽兩次結果一致，已補上。",
-			len(found.Restored), places(found.Restored)))
-	}
-	if len(found.Invented) > 0 {
-		note(ctx, job, fmt.Sprintf("移除 %d 句辨識模型憑空寫出的文字（%s）。", len(found.Invented), places(found.Invented)))
-	}
-	if len(found.Open) > 0 {
-		warn(ctx, job, fmt.Sprintf("有 %d 處聽起來有人說話，但沒有可靠的文字（%s），建議聽一下。",
-			len(found.Open), places(found.Open)))
-	}
+	return report(ctx, job, "轉錄完成", progressOf(high-1), fmt.Sprintf("已封存 %d 段原始逐字稿，尚未套用詞庫或 AI 校正。", len(saved)))
 }
 
 // clockList names the first few places of a list.
@@ -751,17 +721,6 @@ func clockList(seconds []float64) string {
 		return strings.Join(names, "、") + " 等"
 	}
 	return strings.Join(names, "、")
-}
-
-// logJoins says where the transcripts of two requests could not be lined up by
-// their words, because that is where a word may be missing or appear twice.
-func logJoins(ctx context.Context, job *jobs.Context, joins map[speech.JoinResult][]float64) {
-	doubtful := append(slices.Clone(joins[speech.JoinByTime]), joins[speech.JoinUncertain]...)
-	if len(doubtful) == 0 {
-		return
-	}
-	slices.Sort(doubtful)
-	warn(ctx, job, fmt.Sprintf("有 %d 處片段接合時兩邊的文字對不上（%s），建議聽一下前後幾秒。", len(doubtful), clockList(doubtful)))
 }
 
 // metadataMatches reports whether a saved partial transcription describes the
@@ -820,30 +779,51 @@ func jobSubtitleLease(job *jobs.Context) store.SubtitleWriteLease {
 	return store.SubtitleWriteLease{JobID: job.JobID, Owner: job.LeaseOwner}
 }
 
-// applyJobCorrections is _apply_corrections.
+// applyJobCorrections runs only after a durable STT checkpoint. One guarded
+// write makes conversion, splitting and dictionary replacement retry-safe.
 func (s *Server) applyJobCorrections(ctx context.Context, job *jobs.Context) error {
-	rules, err := s.store.ResolveCorrections(ctx, textOf(job.Job["owner"]), job.Params["corrections"])
+	video, err := s.store.GetVideo(ctx, job.VideoID, jobOwner(job))
 	if err != nil {
 		return err
 	}
-	if len(rules) == 0 {
-		return nil
+	if video == nil {
+		return store.ErrNotFound
 	}
-	result, err := s.store.ApplyCorrectionRules(ctx, job.VideoID, rules, jobOwner(job), jobSubtitleLease(job))
-	if err != nil {
-		return err
-	}
-	if result == nil {
-		return errors.New("影片已不存在。")
-	}
-	if numberOf(result["changed"]) != 0 {
-		snapshot, _ := job.Params["corrections"].(map[string]any)
-		note(ctx, job, fmt.Sprintf("轉錄校正詞庫 r%d：%s（未校正的原文已保留為字幕版本）",
-			numberOf(snapshot["revision"]), textValue(result["summary"])))
+	revision := numberOf(video["current_subtitle_revision"])
+	expected := int64(checkpointInt(job, "subtitle_revision", int(revision)))
+	if revision == expected {
+		segments, err := s.store.ListSegments(ctx, job.VideoID, jobOwner(job))
+		if err != nil {
+			return err
+		}
+		rules, err := s.store.ResolveCorrections(ctx, textOf(job.Job["owner"]), job.Params["corrections"])
+		if err != nil {
+			return err
+		}
+		before := segmentsDigest(segments)
+		writeTraditional(segments)
+		split, _ := captions.SentenceSplit(segments, nil, captions.SplitBudget{SourceWidth: captions.MaxSplitWidth, TranslationWidth: captions.MaxSplitWidth})
+		edited, counts, changed := corrections.ApplyToSegments(split, rules)
+		for i, line := range edited {
+			if textOf(line["source_text"]) != textOf(split[i]["source_text"]) {
+				delete(line, "word_timings")
+			}
+		}
+		if len(edited) > 0 && (changed > 0 || len(edited) != len(segments) || before != segmentsDigest(edited)) {
+			if _, err := s.store.PrepareTranscript(ctx, job.VideoID, edited, jobOwner(job), expected, jobSubtitleLease(job)); err != nil {
+				return err
+			}
+			revision++
+		}
+		if len(rules) > 0 {
+			note(ctx, job, "轉錄校正詞庫："+corrections.Summarise(counts, changed))
+		}
 	} else {
-		note(ctx, job, "轉錄校正詞庫：沒有符合規則的原文。")
+		// A restart after the write or a subsequent edit must never chain replacements.
+		note(ctx, job, "字幕版本已變更，保留目前字幕，不重複套用詞庫。")
 	}
-	return nil
+	_, err = job.SaveCheckpoint(ctx, map[string]any{"prepare_transcript": false, "subtitle_revision": revision, tidyRevisionKey: revision})
+	return err
 }
 
 // segmentsDigest is _segments_digest: the fingerprint a batch was produced from.

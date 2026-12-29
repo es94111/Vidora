@@ -981,6 +981,99 @@ paths:
           $ref: "#/components/responses/Error"
         default:
           $ref: "#/components/responses/Error"
+  /api/admin/stt:
+    get:
+      operationId: adminSTTVideos
+      summary: 列出可核對原音的個人影片與目前的辨識模型
+      description: 限完整管理員查閱自己的媒體庫。每頁掃描 100 部，略過缺少影片或字幕的項目。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: offset, in: query, schema: { type: integer, minimum: 0 } }
+        - { name: q, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: 影片清單、下一頁旗標與本機模型設定狀態
+          content:
+            application/json:
+              schema: { type: object, required: [videos, more, model, local] }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/admin/stt/samples:
+    get:
+      operationId: adminSTTSamples
+      summary: 從目前影片的原始語音辨識版本提取長句
+      description: 限完整管理員本人。舊片無原稿時回傳現有原文字幕作參考，raw 為 false。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: video_id, in: query, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: 樣本時間、文字來源、講者與核對狀態
+          content:
+            application/json:
+              schema: { type: object, required: [samples, raw, model, source_version] }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+    put:
+      operationId: adminSTTReview
+      summary: 記錄單句人工核對結果
+      description: 僅更新本人影片的訓練標註。首次 revision 為 0，衝突回傳 409。確認時須提供逐字稿和語言。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: video_id, in: query, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, revision, status]
+              properties:
+                id: { type: string }
+                revision: { type: integer, minimum: 0 }
+                status: { type: string, enum: [approved, rejected, pending] }
+                text: { type: string, maxLength: 2000 }
+                language: { type: string }
+      responses:
+        "200":
+          description: 已儲存的標註與新版 revision
+          content:
+            application/json:
+              schema: { type: object }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/admin/stt/export:
+    get:
+      operationId: adminSTTExport
+      summary: 下載已人工核對的逐字稿與音訊
+      description: 限完整管理員的自有影片，ZIP 內含 manifest.jsonl 與 16 kHz 單聲道 WAV。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: video_id, in: query, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: 一部影片的已核准樣本
+          content:
+            application/zip:
+              schema: { type: string, format: binary }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
   /api/admin/feedback:
     get:
       operationId: adminListFeedback
@@ -29889,6 +29982,215 @@ paths:
       x-vidora-scope: vidora.admin
       x-vidora-mcp: true
       x-vidora-paid: true
+  /api/v1/admin/stt:
+    get:
+      operationId: v1AdminSTTVideos
+      summary: 列出可核對原音的個人影片與目前的辨識模型
+      description: '限完整管理員查閱自己的媒體庫。每頁掃描 100 部，略過缺少影片或字幕的項目。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      parameters:
+      - name: offset
+        in: query
+        schema:
+          type: integer
+          minimum: 0
+      - name: q
+        in: query
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 影片清單、下一頁旗標與本機模型設定狀態
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - videos
+                - more
+                - model
+                - local
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+      x-vidora-scope: vidora.admin
+      x-vidora-mcp: true
+      x-vidora-paid: false
+  /api/v1/admin/stt/export:
+    get:
+      operationId: v1AdminSTTExport
+      summary: 下載已人工核對的逐字稿與音訊
+      description: '限完整管理員的自有影片，ZIP 內含 manifest.jsonl 與 16 kHz 單聲道 WAV。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      parameters:
+      - name: video_id
+        in: query
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 一部影片的已核准樣本
+          content:
+            application/zip:
+              schema:
+                type: string
+                format: binary
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+      x-vidora-scope: vidora.admin
+      x-vidora-mcp: true
+      x-vidora-paid: false
+  /api/v1/admin/stt/samples:
+    get:
+      operationId: v1AdminSTTSamples
+      summary: 從目前影片的原始語音辨識版本提取長句
+      description: '限完整管理員本人。舊片無原稿時回傳現有原文字幕作參考，raw 為 false。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      parameters:
+      - name: video_id
+        in: query
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 樣本時間、文字來源、講者與核對狀態
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - samples
+                - raw
+                - model
+                - source_version
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+      x-vidora-scope: vidora.admin
+      x-vidora-mcp: true
+      x-vidora-paid: false
+    put:
+      operationId: v1AdminSTTReview
+      summary: 記錄單句人工核對結果
+      description: '僅更新本人影片的訓練標註。首次 revision 為 0，衝突回傳 409。確認時須提供逐字稿和語言。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      parameters:
+      - name: video_id
+        in: query
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - id
+              - revision
+              - status
+              properties:
+                id:
+                  type: string
+                revision:
+                  type: integer
+                  minimum: 0
+                status:
+                  type: string
+                  enum:
+                  - approved
+                  - rejected
+                  - pending
+                text:
+                  type: string
+                  maxLength: 2000
+                language:
+                  type: string
+      responses:
+        '200':
+          description: 已儲存的標註與新版 revision
+          content:
+            application/json:
+              schema:
+                type: object
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+      x-vidora-scope: vidora.admin
+      x-vidora-mcp: true
+      x-vidora-paid: false
   /api/v1/admin/transcription-retries:
     get:
       operationId: v1AdminGetTranscriptionRetries

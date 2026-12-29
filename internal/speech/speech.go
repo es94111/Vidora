@@ -406,6 +406,9 @@ type TranscribeDeps struct {
 
 // TranscribeOptions is the per-recording request.
 type TranscribeOptions struct {
+	// Verbatim sends each instant once, preserves the returned text and never
+	// asks the repair pass to invent, delete, or replace a phrase.
+	Verbatim       bool
 	Language       string
 	Candidates     bool
 	MaxRetries     int
@@ -443,6 +446,9 @@ func TranscribeVideo(deps TranscribeDeps, options TranscribeOptions) ([]any, str
 	ranges := make([]Range, len(clips))
 	for index, clip := range clips {
 		ranges[index] = clip.Audio
+		if options.Verbatim && clip.Own.End > clip.Own.Start {
+			ranges[index] = clip.Own
+		}
 	}
 	maxRetries := max(0, options.MaxRetries)
 	retryDelay := max(0, options.RetryDelay)
@@ -540,6 +546,18 @@ func TranscribeVideo(deps TranscribeDeps, options TranscribeOptions) ([]any, str
 		if value.Detected != "" && !containsText(detections, value.Detected) {
 			detections = append(detections, value.Detected)
 		}
+	}
+	if options.Verbatim {
+		if options.CheckCancelled != nil {
+			if err := options.CheckCancelled(); err != nil {
+				return nil, "", err
+			}
+		}
+		detected := ""
+		if len(detections) > 0 {
+			detected = detections[0]
+		}
+		return slices.Concat(transcripts...), detected, nil
 	}
 	segments := JoinClips(clips, transcripts, deps.Fold, options.OnJoin)
 	listen := func(spans []Range) [][]any { return listenAgain(recogniser, options, spans, len(clips)) }
@@ -679,7 +697,13 @@ func transcribeClipWithRetries(recogniser *recogniser, options TranscribeOptions
 				return ClipResult{}, err
 			}
 		}
-		result, err := recogniser.clip(index, clip)
+		var result ClipResult
+		var err error
+		if options.Verbatim {
+			result, _, err = recogniser.ask(index, clip)
+		} else {
+			result, err = recogniser.clip(index, clip)
+		}
 		if err == nil && len(result.Segments) == 0 && attempt == 0 && maxRetries > 0 && recogniser.sound.speaks(clip) {
 			err = errNoWords
 		}

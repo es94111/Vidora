@@ -176,6 +176,9 @@ func ReadingSpeechClearAccount(suffix string) (string, bool) {
 func EndpointCapability(method, suffix string) string {
 	switch method {
 	case "GET":
+		if suffix == "stt" || suffix == "stt/samples" || suffix == "stt/export" {
+			return "settings.read"
+		}
 		if suffix == "ask-prompts" || askPromptRoundPattern.MatchString(suffix) {
 			return "settings.read"
 		}
@@ -242,6 +245,9 @@ func EndpointCapability(method, suffix string) string {
 			}
 		}
 	case "PUT":
+		if suffix == "stt/samples" {
+			return "settings.write"
+		}
 		if suffix == "ask-prompts/active" || askPromptReviewPattern.MatchString(suffix) {
 			return "settings.write"
 		}
