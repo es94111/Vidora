@@ -248,9 +248,10 @@ type State struct {
 	HeardMS    int64             `json:"heard_ms"`
 	ClipsHeard int               `json:"clips_heard"`
 	Refused    map[string]bool   `json:"refused"`
-	Tried      map[int64]string  `json:"tried"`  // evidence a cue was last studied with
-	Read       map[int64]string  `json:"read"`   // passage a cue was last read in
-	Judged     map[int64]string  `json:"judged"` // passage this round's repairs were judged in
+	Upheld     map[string]bool   `json:"upheld,omitempty"` // words the judge kept somewhere, see settled
+	Tried      map[int64]string  `json:"tried"`            // evidence a cue was last studied with
+	Read       map[int64]string  `json:"read"`             // passage a cue was last read in
+	Judged     map[int64]string  `json:"judged"`           // passage this round's repairs were judged in
 	Tidied     map[int64]int     `json:"tidied"`
 	Current    Round             `json:"current"`
 	Rounds     []Round           `json:"rounds"`
@@ -299,6 +300,7 @@ type run struct {
 	chinese bool
 	wrote   []string        // the cues as the recogniser wrote them, see spaced
 	forms   map[string]form // every word it wrote
+	differs map[string]int  // what the second hearing has instead, see proven
 	mark    int             // changes made before the settling in progress
 	// misplaced cues are read, but the recording has something else at their time.
 	misplaced map[int64]bool
@@ -394,6 +396,9 @@ func (r *run) prepare() {
 	}
 	if s.Refused == nil {
 		s.Refused = map[string]bool{}
+	}
+	if s.Upheld == nil {
+		s.Upheld = map[string]bool{}
 	}
 	if s.Tried == nil {
 		s.Tried = map[int64]string{}

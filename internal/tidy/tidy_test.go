@@ -146,6 +146,11 @@ func TestSoundsThatAreWords(t *testing.T) {
 func TestTextWritesFigures(t *testing.T) {
 	check(t, chinese.Text, [][2]string{
 		{"十五分鐘", "15 分鐘"},
+		{"至少一點八 R", "至少 1.8R"},
+		{"報酬最低一點二 R 才做", "報酬最低 1.2R 才做"},
+		{"最多一點五倍", "最多 1.5 倍"},
+		{"標普五百昨天收高", "標普 500 昨天收高"},
+		{"羅素兩千指數", "羅素 2000 指數"},
 		{"一點五R", "1.5R"},
 		{"百分之三百零五點一", "305.1%"},
 		{"漲了百分之二到三", "漲了 2% 到 3%"},
@@ -404,6 +409,29 @@ func TestTextStaysReadable(t *testing.T) {
 				t.Errorf("%q became %q and then %q", text, got, again)
 			}
 		}
+	}
+}
+
+// A talk that measures in R says 二 R as well. Nothing else tells that this is an amount.
+func TestForeignUnitsOfATalk(t *testing.T) {
+	talk := []Line{{Text: "停損抓一點二 R。"}, {Text: "這筆賺了 3.8R。"}}
+	speech := Of(talk)
+	for text, want := range map[string]string{
+		"目標在 1.2R 到二 R 之間": "目標在 1.2R 到 2R 之間",
+		"這次拿到六 R。":         "這次拿到 6R。",
+		"兩 R 也可以":          "2R 也可以",
+		"漲一 R 就走":          "漲 1R 就走",
+		"統一 R 值的寫法":        "統一 R 值的寫法",
+		"這裡有兩個重點，第二 R 是什麼": "這裡有兩個重點，第二 R 是什麼",
+		"唯一 R 的定義":         "唯一 R 的定義",
+		"三 K 線":            "三 K 線", // nobody measured in K
+	} {
+		if got := speech.Text(text); got != want {
+			t.Errorf("%q becomes %q, want %q", text, got, want)
+		}
+	}
+	if got := Of(talk[:1]).Text("二 R 是什麼"); got != "二 R 是什麼" { // one mention is no habit
+		t.Errorf("after one mention: %q", got)
 	}
 }
 

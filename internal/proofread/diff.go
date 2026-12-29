@@ -1,6 +1,7 @@
 package proofread
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -520,13 +521,27 @@ func attach(left, right string) string {
 	return left + right
 }
 
+var figureWithUnit = regexp.MustCompile(`^([0-9]+)([a-z]{1,2})$`)
+
+// multiples stand behind a number and are part of it: 5K people are not five.
+var multiples = regexp.MustCompile(`^(?:k|m|b|t|mn|bn|tn)$`)
+
 // values lists the quantities a piece of text states, sorted for comparison.
 func values(text string) []string {
-	found := []string{}
+	found, behind := []string{}, false
 	for _, item := range tokenize(text) {
 		if item.kind == number || item.kind == han && item.key != "" && item.key[0] >= '0' && item.key[0] <= '9' {
-			found = append(found, item.key)
+			found, behind = append(found, item.key), true
+			continue
 		}
+		if amount := figureWithUnit.FindStringSubmatch(item.key); item.kind == word && amount != nil {
+			found, behind = append(found, amount[1]), true // 6R states what 六 R does
+			item.key = amount[2]
+		}
+		if behind && item.kind == word && multiples.MatchString(item.key) {
+			found[len(found)-1] += item.key
+		}
+		behind = behind && item.kind == gap && strings.TrimSpace(item.text) == ""
 	}
 	slices.Sort(found)
 	return found

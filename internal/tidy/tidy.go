@@ -25,6 +25,7 @@ type Line struct {
 // as they are: um is a word in German, and いろいろ is no stutter.
 type Speech struct {
 	chinese, english bool
+	units            string // see unitsOf
 }
 
 // Of hears which rules hold for a transcript. An interview may need both. Japanese has lines
@@ -39,7 +40,7 @@ func Of(lines []Line) Speech {
 			chinese++
 		}
 	}
-	return Speech{chinese: chinese > 0 && chinese >= 3*other, english: speaksEnglish(lines)}
+	return Speech{chinese: chinese > 0 && chinese >= 3*other, english: speaksEnglish(lines), units: unitsOf(lines)}
 }
 
 // Lines tidies a transcript. An empty text is a line that only held a sound.
@@ -76,7 +77,7 @@ func (s Speech) Text(text string) string {
 		}
 		text = next
 	}
-	return marks(spaced(variants(Numbers(text))))
+	return marks(spaced(variants(inFigures(text, s.units))))
 }
 
 var (

@@ -13,7 +13,7 @@ const (
 	clipPadMS = 700
 	clipMinMS = 6000
 	clipMaxMS = 28000
-	clipLimit = 60 // per round
+	clipLimit = 60 // per round, unless the budget covers the whole recording
 	// A recogniser can miss or invent a whole clip; another cut often helps.
 	clipTries = 2
 	// clipMisses is how many failures in a row mean the service is down.
@@ -88,13 +88,17 @@ func (r *run) planClips() []Clip {
 	if s.Round == 1 && r.options.Rounds > 1 {
 		spare = int64(float64(left) * openingShare)
 	}
+	limit := clipLimit
+	if n := len(r.cues); n > 0 && r.tools.ListenMS >= r.cues[n-1].EndMS {
+		limit = len(choices) // enough to hear all of it, so nobody counts
+	}
 	picked := []Clip{}
 	for _, c := range choices {
 		budget := spare
 		if c.rank == 0 {
 			budget = left
 		}
-		if next := joinClips(append(slices.Clone(picked), r.clipFor(c.at))); length(next) <= budget && len(next) <= clipLimit {
+		if next := joinClips(append(slices.Clone(picked), r.clipFor(c.at))); length(next) <= budget && len(next) <= limit {
 			picked = next
 		}
 	}
@@ -216,6 +220,7 @@ func (r *run) listen() error {
 // often missing or too coarse for that.
 func (r *run) assign(clip Clip, heard string) {
 	s := r.state
+	r.differs = nil
 	spoken := tokenize(r.typeset(unmarked(heard, "")))
 	at := content(spoken)
 	units, owner := []token{}, []int{}

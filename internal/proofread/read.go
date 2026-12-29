@@ -292,7 +292,7 @@ func (r *run) spellings() [][]string {
 		}
 		ways := append([]string{name}, r.heardAs([]string{name})...)
 		for _, other := range r.state.People[i+1:] {
-			if sameName(name, other) && !containsFold(ways, other) && (soundAlike(name, other) >= homophone || !r.sideBySide(name, other)) {
+			if sameName(name, other) && !containsFold(ways, other) && (soundAlike(name, other) >= homophone && !sameSound(name, other) || !r.sideBySide(name, other)) {
 				ways = append(ways, other)
 			}
 		}
@@ -632,12 +632,14 @@ func (r *run) suspect() {
 // echo tries an accepted repair wherever the same misheard words still stand, so
 // one term reads the same through the whole recording. The words may be right
 // elsewhere, so it is a proposal like any other, and none at all for two words
-// that both belong here or that sound different.
+// that both belong here or that sound different. Where both write and right are said, each
+// sentence tells which one it is, and the reader looks at all of them anyway.
 func (r *run) echo() {
 	taken := r.proposed()
 	repairs := slices.DeleteFunc(r.repairs(), func(c Change) bool {
 		known := r.listed(c.From, c.To) != "" // the table tells which words are taken for each other
-		return r.rivals(c.From, c.To) || r.undecided(c.From, c.To) || !known && !resounds(c.From, c.To)
+		common := sameSound(c.From, c.To) && r.stands(bare(c.From)) > 1 && r.stands(bare(c.To)) > 1
+		return r.rivals(c.From, c.To) || r.undecided(c.From, c.To) || !known && (common || !resounds(c.From, c.To))
 	})
 	wrong := make([]string, len(repairs))
 	for k, repair := range repairs {
@@ -764,7 +766,7 @@ func (r *run) compareHearings() {
 			continue
 		}
 		text := r.text(at)
-		c := compare(text, r.state.Heard[id])
+		c := compare(text, r.meant(text, r.state.Heard[id]))
 		moved := 0
 		next := c.graft(func(h hunk) bool {
 			if !c.comparable(h) {

@@ -324,20 +324,24 @@ func TestProofreadingHearsTheRecordingWithAnotherModel(t *testing.T) {
 	}
 	for name, tc := range map[string]struct {
 		backup, chosen string
+		everything     string // VIDORA_AI_CORRECTION_LISTEN_ALL
 		heardBy        string // who heard the clips, or "" when no other model could
 		mentions       []string
 	}{
+		"all of it at once":            {backup: "second-model", everything: "1", heardBy: "second-model"},
 		"a backup service":             {backup: "second-model", heardBy: "second-model", mentions: []string{"另一個辨識模型 second-model 重聽核對"}},
 		"a model the deployment chose": {chosen: "chosen-model", heardBy: "chosen-model", mentions: []string{"另一個辨識模型 chosen-model 重聽核對"}},
 		"a chosen model is refused": {backup: "second-model", chosen: "refused-model", heardBy: "second-model",
 			mentions: []string{"辨識模型 refused-model 試聽失敗", "另一個辨識模型 second-model 重聽核對"}},
 		"nobody else can listen": {chosen: "refused-model", mentions: []string{"辨識模型 refused-model 試聽失敗", "同一個辨識模型重聽"}},
 	} {
-		t.Run(name, func(t *testing.T) { hearWithAnotherModel(t, data, tc.backup, tc.chosen, tc.heardBy, tc.mentions) })
+		t.Run(name, func(t *testing.T) {
+			hearWithAnotherModel(t, data, tc.backup, tc.chosen, tc.everything, tc.heardBy, tc.mentions)
+		})
 	}
 }
 
-func hearWithAnotherModel(t *testing.T, recording []byte, backup, chosen, heardBy string, mentions []string) {
+func hearWithAnotherModel(t *testing.T, recording []byte, backup, chosen, everything, heardBy string, mentions []string) {
 	var hearing sync.Mutex
 	heard := []string{}
 	speechService := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -402,7 +406,7 @@ func hearWithAnotherModel(t *testing.T, recording []byte, backup, chosen, heardB
 
 	model := &listener{said: map[string]string{"喇叭一直有雜訊。": "喇叭一直有雜音。"}, unnoticed: []string{"喇叭一直有雜訊。"}}
 	f.useChat(model.serve(t))
-	server.environment[correctionListenerEnv] = chosen
+	server.environment["VIDORA_AI_CORRECTION_LISTEN_MODEL"], server.environment["VIDORA_AI_CORRECTION_LISTEN_ALL"] = chosen, everything
 	finished, messages := f.run("ai_correct", map[string]any{"language": map[string]any{"mode": "fixed", "ids": []any{"zh"}}}, f.server.jobStepAICorrect)
 	if finished["status"] != "completed" {
 		t.Fatalf("job = %v (%v)", finished["status"], finished["error"])
@@ -429,9 +433,13 @@ func hearWithAnotherModel(t *testing.T, recording []byte, backup, chosen, heardB
 		t.Fatalf("clips went to %v, want only %s", heard, heardBy)
 	}
 	// One more request than clips: the model is tried before the run counts on it.
-	if !report.Independent || report.Clips == 0 || report.Clips != len(heard)-1 || report.HeardMS == 0 || report.HeardMS > 12000 ||
+	if !report.Independent || report.Clips == 0 || report.Clips != len(heard)-1 || report.HeardMS == 0 || report.HeardMS > 12000 && everything == "" ||
 		len(report.Items) != 1 || !report.Items[0].Edits[0].Heard {
 		t.Fatalf("%d requests, report = %+v", len(heard), report)
+	}
+	// Otherwise the first round keeps some of the budget for what it will doubt.
+	if all := report.Clips == 1 && report.HeardMS >= 12000; all != (everything == "1") {
+		t.Fatalf("%d clips of %d ms in all", report.Clips, report.HeardMS)
 	}
 }
 
@@ -474,9 +482,16 @@ func TestListeningBudget(t *testing.T) {
 	for duration, want := range map[int64]int64{
 		0: 0, 3 * minute: 3 * minute, 5 * minute: 5 * minute, 10 * minute: 5 * minute, 60 * minute: 21 * minute, 180 * minute: 30 * minute,
 	} {
-		if got := listeningBudget(duration); got != want {
+		if got := listeningBudget(duration, false); got != want {
 			t.Errorf("listeningBudget(%d min) = %.1f min, want %d", duration/minute, float64(got)/float64(minute), want/minute)
 		}
+	}
+}
+
+func TestListeningToEverything(t *testing.T) {
+	const hour = int64(3_600_000)
+	if got := listeningBudget(2*hour, true); got < 2*hour*14/10 { // a clip reaches a second into its neighbours
+		t.Errorf("two hours may only be heard for %.1f hours", float64(got)/float64(hour))
 	}
 }
 
