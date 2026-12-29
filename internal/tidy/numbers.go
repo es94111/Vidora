@@ -1,6 +1,7 @@
 package tidy
 
 import (
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -31,7 +32,11 @@ var (
 	// Foreign units behind an amount, and the few behind a single digit: 4K, 5G, 3D.
 	figureUnits = wordSet("kb mb gb tb pb kg mg km cm mm um nm ms us ns hz khz mhz ghz thz mv kw mw ma db px fps bit bits k g d r x c p h t b m s v w a")
 	shortUnits  = wordSet("2d 3d 4d 2k 4k 8k 3g 4g 5g 6g 3c")
-	daytimes    = foldedList("早上 上午 中午 下午 晚上 凌晨 清晨 傍晚 半夜 今晚 明早 今天 明天 昨天 後天")
+	// Behind these a digit is a name: 高三 C 班, 週三, 策略二 R 倍數.
+	labels = foldedList("大 高 國 小 初 單 第 週 拜 期 老 再 不 策略 方案 方法 條件 規則 公式 問題 假設 步驟 階段 版本 計畫 計劃 模式 類型 案例 範例 實驗 情境 重點 部分 選項 組 班 圖 表 章 課 題 型 式 號")
+	// A share index is called by its number: 標普五百, 日經二二五.
+	indexes  = foldedList("標普 標準普爾 標準普爾指數 日經 富時 羅素 滬深 中證 那斯達克 納斯達克")
+	daytimes = foldedList("早上 上午 中午 下午 晚上 凌晨 清晨 傍晚 半夜 今晚 明早 今天 明天 昨天 後天")
 
 	// Expressions that keep their words although they look like an amount.
 	fixed = foldedList("十分 十足 十字 十全 十大 雙十一 雙十二 雙十 十八般 十八羅漢 十四行詩 十二指腸 十二生肖 十二星座 十一奉獻 二十四節氣 二十四孝 三十六計 七十二變 " +
@@ -60,17 +65,39 @@ type numberLine struct {
 	line  []rune // as it was written
 	fold  []rune // the same in one script
 	fixed []bool // part of a fixed expression
+	units string // see unitsOf
+}
+
+// measured finds an amount that can only be one with the foreign letters behind it: 1.5R, 一點五 R.
+var measured = regexp.MustCompile(`(?:[0-9]|[點点][零〇一二三四五六七八九]+) ?([A-Za-z]{1,3})(?:[^A-Za-z0-9]|$)`)
+
+// unitsOf lists the foreign units a talk measures in, each between two spaces. Where it speaks
+// of 1.5R, the 二 R in the next line is an amount as well.
+func unitsOf(lines []Line) string {
+	seen, units := map[string]int{}, ""
+	for _, line := range lines {
+		for _, match := range measured.FindAllStringSubmatch(line.Text, -1) {
+			unit := strings.ToLower(match[1])
+			if seen[unit]++; seen[unit] == 2 && figureUnits[unit] && unit != "k" { // 2330 K 線
+				units = strings.TrimSuffix(units, " ") + " " + unit + " "
+			}
+		}
+	}
+	return units
 }
 
 // Numbers writes amounts, dates, percentages and codes in figures, the way a reader in
 // Taiwan expects them. Words are never wrong, only longer. So a number becomes figures
 // where it, what stands before it and what stands behind it leave no doubt, and any other
 // stays: 三個, 第一步, 兩三天, 十分, 三萬一個月.
-func Numbers(text string) string {
+func Numbers(text string) string { return inFigures(text, "") }
+
+func inFigures(text, units string) string {
 	if !strings.ContainsFunc(text, func(r rune) bool { return isNumeral(textlayout.FoldRune(r)) }) {
 		return text
 	}
 	said := newNumberLine([]rune(text))
+	said.units = units
 	var out strings.Builder
 	at := 0
 	for i := 0; i < len(said.fold); {
@@ -542,6 +569,8 @@ func (said numberLine) clear(from int, n quantity) bool {
 		return false
 	case n.decimal:
 		return said.clearDecimal(from, n)
+	case n.value >= 100 && n.value%100 == 0 && !n.tail && slices.ContainsFunc(indexes, func(index string) bool { return said.before(from, index) }):
+		return true
 	case n.value >= 1_000_000 && n.value%10_000 > 0 && (n.tail || n.value%10_000 < 1000) && !slices.Contains(said.fold[from:n.to], '零'):
 		return false // 一百萬五, 一千萬五百
 	case n.tail: // 三萬一 and 個月 belong apart
@@ -571,6 +600,8 @@ func (said numberLine) clearDigit(from int, n quantity, unit, latin string) bool
 	switch {
 	case n.value == 0, said.pointed(from):
 		return false
+	case latin != "" && strings.Contains(said.units, " "+latin+" ") && !said.labelled(from, n.to, latin) && (n.value > 1 || said.led(from)):
+		return true
 	case latin != "":
 		return !slices.Contains([]string{"k", "g", "d", "c"}, latin) && len(latin) > 1 && figureUnits[latin] ||
 			shortUnits[n.text+latin] && !said.before(from, "大", "高", "国", "小", "初", "单", "第", "每") // 四 K, but 大三 C 班
@@ -586,6 +617,14 @@ func (said numberLine) clearDigit(from int, n quantity, unit, latin string) bool
 		return n.value > 1
 	}
 	return said.measure(n.to) != ""
+}
+
+// labelled reports a digit that names something: 高三 C 班, 策略二 R 倍數, but 最高二 R.
+func (said numberLine) labelled(from, to int, latin string) bool {
+	behind := strings.TrimPrefix(strings.ToLower(string(said.fold[to:])), " ")
+	behind = strings.TrimPrefix(strings.TrimPrefix(behind, latin), " ")
+	return strings.HasPrefix(behind, "倍数") || strings.HasPrefix(behind, "值") ||
+		!said.before(from, "最高", "最大", "预期") && slices.ContainsFunc(labels, func(word string) bool { return said.before(from, word) })
 }
 
 // whole reports an amount without a unit: 賣一萬五了, 三十，四十. At the start of a clause it
@@ -629,6 +668,9 @@ func (said numberLine) clearDecimal(from int, n quantity) bool {
 
 // comparative reports 一點 as a little: 高一點, 往左邊一點.
 func (said numberLine) comparative(from int) bool {
+	if from > 1 && strings.ContainsRune("至最", said.fold[from-2]) && !said.before(from-1, "甚至") {
+		return false // 至少一點五倍, 最低一點五 R, but 甚至少一點
+	}
 	return from > 0 && strings.ContainsRune("早晚快慢多少差高低大小远近长短贵宜深浅亮暗轻重厚薄宽窄热冷好么左右上下前后里外边旁", said.fold[from-1])
 }
 

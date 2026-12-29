@@ -1,0 +1,1200 @@
+# English words that sound the same, one group per line. Words that differ only in an
+# apostrophe are left out. Derived from the CMU Pronouncing Dictionary, the first
+# pronunciation of common words only:
+#
+# Copyright (C) 1993-2015 Carnegie Mellon University. All rights reserved.
+#
+# Redistribution and use in source and binary forms, with or without
+# modification, are permitted provided that the following conditions
+# are met:
+#
+# 1. Redistributions of source code must retain the above copyright
+#    notice, this list of conditions and the following disclaimer.
+#    The contents of this file are deemed to be source code.
+#
+# 2. Redistributions in binary form must reproduce the above copyright
+#    notice, this list of conditions and the following disclaimer in
+#    the documentation and/or other materials provided with the
+#    distribution.
+#
+# This work was supported in part by funding from the Defense Advanced
+# Research Projects Agency, the Office of Naval Research and the National
+# Science Foundation of the United States of America, and by member
+# companies of the Carnegie Mellon Sphinx Speech Consortium. We acknowledge
+# the contributions of many volunteers to the expansion and improvement of
+# this dictionary.
+#
+# THIS SOFTWARE IS PROVIDED BY CARNEGIE MELLON UNIVERSITY ``AS IS'' AND
+# ANY EXPRESSED OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO,
+# THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
+# PURPOSE ARE DISCLAIMED.  IN NO EVENT SHALL CARNEGIE MELLON UNIVERSITY
+# NOR ITS EMPLOYEES BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+# SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+# LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+# DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+# THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+# (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+# OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+aaron erin aron
+abbey abby
+abbott abbot
+able abel
+accept except
+acknowledgement acknowledgment
+add ad
+addition edition
+adds ads
+advisor adviser
+advisors advisers
+aerial ariel
+affected effected
+agencies agency's
+ah ahh awe
+aid aide
+aids aides
+aims ames
+air heir err ere eyre
+aires aries
+airs heirs
+alan allen allan
+ali ollie
+alistair alastair
+alley allie
+allison alison
+allowed aloud
+alpha alfa
+alter altar
+aluminum aluminium
+amir emir
+an ann anne ahn
+analog analogue
+anderson andersen
+andy andi
+anti ante auntie
+ants aunts
+apologize apologise
+apologized apologised
+arc ark
+are ar
+armies army's
+armor armour
+ascent assent
+ash ashe
+aunt ant
+aura ora
+austin austen
+axe ax
+axle axel
+ay ae
+baba bubba
+babies baby's
+bail bale
+band banned
+bane bain
+bar barr
+barber barbour
+barnes barns
+baron barren barron
+barre berry bury
+barred bard
+barry barrie
+bauer bower
+bay bey
+be bee bea
+beach beech
+bean bein bien
+bear bare
+beat beet
+beatles beetles
+beats beets
+been bin
+bees b's
+behavior behaviour
+behaviors behaviours
+bell belle bel
+ben benn
+bennett bennet
+benz ben's
+bert burt
+bets betts
+betty bette
+billy billie
+bird byrd
+birth berth
+bite byte
+bites bytes
+bizarre bazaar
+blank blanc
+block bloc
+blonde blond
+blue blew
+bo beau
+board bored
+bodies body's
+boeing bowing
+boil boyle
+bold bowled
+bomb bom balm
+bon bonn
+boon boone
+booze boos
+bore boar boer
+born borne bourne
+borough burrow
+boss bos
+boulevard blvd
+bow bao
+bowls bowles
+boys boy's boyz
+brag bragg
+brass bras
+bread bred
+break brake
+breaking braking
+breaks brakes
+bree brie
+brendan brendon
+brett bret
+brian bryan
+brighton brighten
+brit britt
+britain's britons
+brood brewed
+brooke brook
+brown browne
+browse brows
+bt beatty
+buffet buffett
+build billed
+burger berger
+burn byrne bern
+burrows boroughs
+bush busch
+bushes bush's
+but butt
+by buy bye bi bae
+caesar cesar
+cal kal
+cali kali
+calm com comm
+cam kam
+can kan
+can't cant kant
+cancelled canceled
+cancelling canceling
+candice candace
+cannes cans
+cannons canons
+canon cannon
+capital capitol
+car carr
+carl karl
+carlisle carlyle
+carlton carleton
+carol carroll carole
+cart carte
+cas cass
+cash cache
+cast caste
+castor caster
+casts castes
+cat kat
+catalogue catalog
+catherine katherine
+cato keto kato
+cats katz cat's
+caught cot
+cause coz
+ceiling sealing
+cells sells
+center centre
+centers centres center's
+cents scents
+chairman chairmen
+chang chiang
+chaplain chaplin
+charlie charley
+check czech cheque
+checks cheques
+cheryl sheryl
+chew chu choo
+chi kai
+chic sheikh sheik
+chile chili chilly
+chords cords
+chow chao
+chris kris
+christie christy christi
+christina cristina kristina
+churches church's
+cited sighted
+cities city's
+citing sighting
+city citi
+claire clare clair
+clan klan
+clark clarke
+clause claws claus
+co ko koh coe
+coal cole
+cobb cob
+cochran cochrane
+cocky khaki
+cocoa coco
+coli kohli
+colin colon
+colonel kernel
+color colour
+colored coloured
+colors colours
+columbia colombia
+combat kombat
+come cum
+coming cumming
+communities community's
+companies company's
+complimented complemented
+con khan conn kahn
+cone cohn
+congressman congressmen
+connor conner
+cons khan's
+cook cooke
+cool kool
+coop coupe
+coral choral
+cord chord
+core corps cor
+corey cory
+council counsel
+counselor counsellor
+counties county's
+countries country's
+coup ku coo qu
+course coarse
+court ct
+cow cao
+cox cocks
+cozy cosy
+craft kraft
+cream creme
+crow crowe
+cruise cruz crews
+cues queues
+cyprus cypress
+d'or door
+daily daly daley
+dairy derry
+damien damian
+damn dam
+dani donnie donny
+daryl darryl darrell
+davey davy
+day dae dey
+de di dee dea
+dear deer
+deck dec
+decks dex
+deem diem
+defense defence
+del dell
+delhi deli
+dennis denis
+derek derrick
+descent dissent
+devon devin
+dialogue dialog
+diane dianne
+diarrhea diarrhoea
+dicks dix
+die dye dai
+died dyed
+dies dyes
+dis diss
+disc disk
+discrete discreet
+discs disks
+divine devine
+dixon dickson
+doc dock
+docks docs
+doggy doggie
+doll dahl
+done dunn dun dunne
+donut doughnut
+donuts doughnuts
+doug dug
+dough doe
+douglas douglass
+dr drive
+draft draught
+dryer drier
+du do due doo dew
+dual duel
+duct ducked
+duh dah
+dumb dum
+dwayne duane
+dylan dillon
+earl earle
+earn urn
+eaten eaton eton
+eb ebb
+eddie eddy
+editions additions
+edmund edmond
+effect affect
+effective affective
+effects affects
+eight ate
+el elle
+elaine alain
+eli ely
+elizabeth elisabeth
+elliott elliot eliot
+emery emory
+emmanuel emanuel
+endeavor endeavour
+enemies enemy's
+epic epoch
+er ur
+eric erik
+erica erika
+erickson ericsson
+erie eerie
+ernest earnest
+esther ester
+eva ava
+eve yves
+eye ai aye
+eyes i's ais
+fair fare faire
+fairer ferrer
+fairies ferries
+fairy ferry
+families family's
+fanny fannie
+fares fairs
+farrell feral
+favor favour
+favorite favourite
+favors favours
+fe fay faye
+february feb
+feet feat
+fer fur fir
+few phew
+fi phi
+fiber fibre
+fibers fibres
+fill phil fil
+find fined
+finish finnish
+finn fin
+fireman firemen
+fisher fischer
+fits fitz
+flare flair
+flee flea
+flew flu
+flickr flicker
+flow flo
+flower flour
+focused focussed
+for four fore
+forest forrest
+forward foreword
+foul fowl
+fourth forth
+foxes fox's
+francis frances
+francs franks frank's
+frank franc
+fray frey
+freddie freddy
+frederick frederic
+freeze frees
+freshman freshmen
+fu foo
+fueled fuelled
+fulfill fulfil
+gains gaines
+gale gail gayle
+gall gaul gaulle
+gallup gallop
+gardner gardiner
+gate gait
+gauge gage
+gays gaze
+gen jen
+gene jean jeanne
+genes jeans
+gentleman gentlemen
+george's georges georgia's
+gill gil
+gillian jillian
+glenn glen
+go gogh
+gomez gomes
+goo gu
+gorilla guerrilla
+grand grande
+grass gras
+great grate
+greece grease
+green greene
+greg gregg
+grey gray
+grey's graze
+grill grille
+grim grimm
+grown groan
+guard garde
+guerrillas gorillas
+guest guessed
+guilt gilt
+gun gunn
+gunner gunnar
+guys guy's guise
+ha hah
+hail hale
+hair hare herr
+hal halle
+haley hayley hailey
+hall haul
+han hon hahn
+hangar hanger
+hannah hanna hana
+hansen hanson
+harbor harbour
+harmon harman
+harold herald
+harry hairy
+hawk hawke
+hawks hawkes
+hawthorne hawthorn
+hayes haze hays
+haynes haines
+he hee
+he'd heed
+he'll heal heel
+heard herd
+heart hart
+heels heals
+heinz hines
+hendrix hendricks
+henry henri
+here hear
+herman hermann
+heroes hero's
+heroin heroine
+hey hay
+hide hyde
+high hi hye hy
+higher hire
+hillary hilary
+him hymn
+hmm hm hmmm
+ho hoe
+hobbies hobbes
+hog hogg
+hold holed
+holy wholly
+homes holmes
+honor honour
+honorable honourable
+honored honoured
+horde hoard
+horn horne
+horsemen horseman
+hostile hostel
+hours ours
+how howe
+hua hui
+huang hwang
+hugh hue
+hughes hues
+humanities humanity's
+humor humour
+hurst hearst
+hussein hussain
+i'd eyed eid ide
+i'll isle aisle
+idol idle
+ill il
+inc ink
+indie indy
+industries industry's
+ins inns
+insight incite
+institute institut
+isabel isabelle
+isles aisles
+itch ich
+jane jayne
+janice janis
+jay jae
+jeez geez g's
+jeff geoff
+jeffrey geoffrey
+jenny jennie
+jerry gerry
+jesse jessie
+jew ju jus joo
+ji je gee
+jim gym
+jimmy jimi jimmie
+jin gin
+jody jodie jodi
+joe jo
+joe's jos
+johann johan
+john jon
+johnny johnnie
+joseph josef
+jr junior
+juan wan
+judgment judgement
+judgments judgements
+julian julien
+juliet juliette
+june joon
+kane cane cain caine
+kara cara
+karen karan karin
+karim kareem
+kate cate
+kathryn katharine
+kathy cathy
+katie katy
+kay kaye
+keen keane
+kelly kelley
+kenyan kenyon
+kerry carrie carey cary
+keynes canes
+kid kidd
+kimberly kimberley
+kin qin
+king qing
+knee ne ni nee
+knicks nicks nick's nix
+knit nit
+knows nose
+knox knocks
+kong cong
+kristen kristin
+kurt curt
+labeled labelled
+labor labour
+lacey lacy
+lack lac
+lacks lax
+ladies lady's
+lamb lam
+lane ln
+lang lange
+laps lapse
+larson larsen larsson
+lau lao
+lauren loren
+laurie lori lorry
+lawrence laurence
+lay lei
+leach leech
+lead led
+leads leeds
+lean lien
+learner lerner
+least leased
+lee li leigh lea
+legs l'eggs
+leicester lester
+leila lila
+lena lina
+lennon lenin
+les less
+leslie lesley
+lesson lessen
+leveled levelled
+license licence
+licenses licences
+lie ly lai
+lieu lou lu loo lew
+light lite
+lily lilly
+limb lim
+lime lyme
+limited ltd
+lindsay lindsey
+links lynx
+lion lyon
+lions lyons lion's
+lizzie lizzy
+loan lone
+lobe loeb
+lock locke loch lok
+lose luiz
+lot lat
+louis lewis
+low lo lowe
+luca luka
+lucy lucie
+luke luc
+lyndon linden
+lynn lin lynne lyn linn
+ma mah
+mac mack mak
+mackenzie mckenzie
+macleod mcleod
+macmillan mcmillan
+madame madam
+made maid
+magnet magnate
+main maine mane
+malay melee
+male mail
+males mails
+mall mol
+mama momma mamma
+man mann
+manner manor
+mar maher marr
+marcia marsha
+marcus markus
+mare mer
+margot margo
+marion marian
+mark marc
+marks marx mark's
+marlborough marlboro
+marlon marlin
+marquis marquee
+marshall martial marshal
+martin martyn
+marvelous marvellous
+mary marry merry
+mary's marries
+mass masse
+mateo matteo
+mathias matthias
+matt mat matte
+matthew mathieu mathew
+matthews mathews
+mau mo moe mow
+max macs
+may mae mei
+mayor mayer
+maze maize may's mays
+mccormick mccormack
+mcdonald macdonald
+mcguire maguire
+mcintosh macintosh
+mckay mackay
+mcpherson macpherson
+me mi mea mee
+mead meade
+mean mein
+meet meat
+meets meats
+mellow melo
+melon mellon
+mere mir
+merit merritt
+merrill meryl
+meter metre
+meters metres
+michel michelle michele
+mick mic
+might mite
+miles myles
+mill mil
+millie milly
+min minh
+mind mined
+miners minors
+mini minnie
+minor miner
+miss mis
+missed mist
+mitch mich
+mock mach
+mod maude maud
+modeling modelling
+mohammad mohamed
+mold mould
+molly mali
+mom mam
+mon moan
+monies money's
+monroe munro
+moore moor
+moors moore's
+more mor
+morning mourning
+moss mos
+mourn morn
+mr mister
+mrs misses
+mt mount
+mu moo
+murdoch murdock
+murray marie
+muscles mussels
+mustache moustache
+mustard mustered
+my mai
+myers meyers
+na nah naw
+neck nec
+neighbor neighbour
+neighborhood neighbourhood
+neighborhoods neighbourhoods
+neighboring neighbouring
+neighbors neighbours neighbor's
+neil neal kneel neill
+nell nel
+nelly nellie
+ness nes
+new knew nu gnu
+newman neumann
+ng eng
+nicholas nicolas
+nichols nicholls
+nick nic nik
+nico niko
+night knight nite
+nights knights night's
+nikki nicky nicki niki
+nile niall
+no know
+noah noaa
+none nun
+noon noone
+not knot
+nye nigh
+o'hair o'hare
+o'neill o'neal o'neil
+oats oates
+oh owe au ow ohh aux eau
+oi oy
+ok okay
+olsen olson
+one won
+or ore orr
+organization organisation
+organizations organisations organization's
+osborne osborn
+ou ooh oooh
+ought ot
+our hour
+overseas oversees
+owed ode
+pack pac pak
+packed pact
+packs pax
+page paige
+pain payne paine pane
+pair pear
+pairs pears
+palette palate pallet
+par parr
+parlor parlour
+parties party's
+pas paz
+past passed
+paste paced
+patterson paterson
+patty patti
+paul pol
+pause paws
+pay pei
+peak peek
+pearson pierson
+pee pea
+peer pier
+peers piers
+pen penn
+perish parrish
+perry parry
+peta pita
+pete peat
+peterson petersen
+petty petit
+peyton payton
+philip phillip
+phillips philips
+philly filly
+pick pic
+pie pi
+piece peace
+pierce pearce
+pious pius
+pit pitt
+plane plain
+planes plains
+plank planck
+please pleas
+plow plough
+po poe
+point pointe
+poke polk
+policeman policemen
+poll pole
+polls poles
+poly polly
+poo pu pooh
+pool poole
+populous populace
+pores pours
+port porte
+pots potts
+pound lb
+pounds lbs
+pour por pore
+pow pao
+practice practise
+practiced practised
+praise prays
+pray prey
+pre prix
+premier premiere
+premieres premiers
+pri pry
+principal principle
+principles principals
+prior pryor
+privatization privatisation
+proceeded preceded
+proceeds precedes
+profit prophet
+profits prophets
+program programme
+pros prose
+protesters protestors
+quay key ki qui qi kee
+que queue cue kew
+rachel rachael
+rafael raphael
+rain reign rein
+rained reigned
+raining reigning
+rains reigns reins
+raise rays res
+ramsey ramsay
+rapper wrapper
+raw ra rah
+re ray rey rae rea
+read red
+reads reeds
+ready reddy
+real reel
+realization realisation
+realize realise
+realized realised
+realizes realises
+recognize recognise
+recognized recognised
+recognizes recognises
+recognizing recognising
+reed reid
+reese rhys reece
+ren wren
+renee rene
+rex wrecks
+ria rhea
+richie ritchie
+rick ric
+rider ryder
+right write wright rite
+rights writes rites
+rigs riggs
+riley reilly
+roach roche
+road rode rhode
+roads rhodes
+rob robb
+robbie robby
+robbins robins
+robin robyn
+rock roc
+rogers rodgers
+roland rowland
+role roll
+roles rolls
+rome roam
+rooted routed
+roots routes
+rose rows
+rosie rosy
+rough ruff
+route root
+row ro roe rowe
+rowan rohan
+roy roi
+rubin reuben ruben
+rue ru roux
+rumor rumour
+rumors rumours
+russ rus
+russell russel
+russia's rushes
+russo rousseau
+saber sabre
+sack sac
+sacks sachs sax
+sale sail salle
+sales sails
+saline celine
+salmon salman
+salon ceylon
+sammy sami
+sane seine
+sarah sara
+say se
+scarlet scarlett
+schultz schulz
+scots scott's
+scott scot
+sean shawn shaun
+see sea si sci sie
+seeded ceded
+seek sikh
+seeks sikhs
+seem seam
+seems seams
+seen scene
+sees seas seize
+sell cell
+seller cellar
+sellers cellars
+semen seaman
+senior sr
+sensor censor
+sensors censors
+sent cent scent
+sergeant sgt sargent
+serial cereal
+sewing sowing
+sh shh
+shack shaq
+shah sha
+share cher
+sharp sharpe
+she xi shi
+shea shay
+sheer shear
+shelley shelly
+shepherd shepard sheppard
+shoe shu
+shoot chute
+shown shone
+sick sic
+sid cid syd
+side sighed syed
+sigh psi cy sai sy
+sign sine
+signaling signalling
+sims simms
+sing singh
+sink sync
+sinn sin syn
+sir sur
+site sight cite
+sites sights cites site's
+sizable sizeable
+size sighs
+sky skye
+sloan sloane
+smoky smokey
+so sew
+sob saab
+societies society's
+socks sox
+sofia sophia
+some sum
+son sun
+sons son's suns sun's
+sore soar
+sorry sari
+soul sole seoul
+souls soles
+sous sues
+sow sao
+spec speck
+spectre specter
+sri shri
+st street
+stacey stacy
+stairs stares
+stake steak
+stakes steaks
+star starr
+stare stair
+stationary stationery
+steel steal steele
+stephen steven
+sterling stirling
+stevens stephens
+stevenson stephenson
+stew stu
+stewart stuart
+stories story's
+story storey
+straight strait
+styles stiles
+suck suk
+sue su soo sioux
+suede swayed
+sulfur sulphur
+sunny sonny
+surge serge
+susie suzy
+swan swann
+sweet suite
+sweets suites
+swiss suisse
+sword soared
+sydney sidney
+tack tak
+tae tay
+tail tale
+tales tails
+tanya tania
+tara terre
+taylor tailor
+tea te ti tee
+tease tees t's teas
+tech tec
+tell tel
+telly tele
+ten tenn
+tenant tennant
+terence terrence
+terry terri
+theaters theatres
+theatre theater
+their there they're
+there's theirs
+theresa teresa
+thorn thorne
+though tho
+through threw thru
+thrown throne
+tick tic
+tie thai ty tai pty
+tied tide
+till til
+tires tyres
+titan tighten
+to two too tu tue
+todd tod
+toe tow
+tom thom
+ton tonne
+tongue tung
+tons tonnes
+tony toni
+topography typography
+tore tor
+tory tori
+totaling totalling
+touring turing
+towed toad
+tracked tract
+tracy tracey
+traveled travelled
+traveler traveller
+travelers travellers
+traveling travelling
+tray trey tre
+troop troupe
+trustee trusty
+try tri
+tsar czar
+tune toon
+uh uhh
+um umm
+undo undue
+universities university's
+ve vee
+veil vale vail
+vein vain vane
+very vary
+veto vito
+vi vie
+vic vick
+vicky vicki
+victor viktor
+von vaughan vaughn
+vu vous
+wa wah
+wade weighed
+wait weight
+waited weighted
+wales whales
+wall wal
+wallace wallis
+war wore
+waste waist
+wave waive
+waved waived
+way weigh wei whey
+ways weighs
+we wee wii
+we'd weed
+we'll wheel
+we're weir
+we've weave
+web webb
+weber webber
+week weak
+weekly weakly
+weights waits
+wells welles
+welsh welch
+whaling wailing
+wheeled wield
+when wen
+where wear ware
+where's wears wares
+whether weather
+whew woo wu
+which witch
+whiskey whisky
+whitaker whittaker
+white whyte wight
+who hu hoo hou
+whoa wo woe
+whole hole
+whose who's
+why wai
+wide why'd
+wild wilde
+will wil
+william wm
+willie willy
+win wynn winn wynne
+wine whine
+wise why's
+wit whit
+wolf wolfe wolff woolf
+worn warn
+would wood
+wrap rap
+wrapping rapping
+wraps raps
+wreck rec
+xiao zhao
+ya ja yah
+ye yi yee
+yea yay
+yoke yolk
+you yu yoo yew
+young yung
+your you're
+zach zack zak
+zee ze
+zhou zhu
+zoe zoey
+zoo xu

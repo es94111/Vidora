@@ -497,7 +497,23 @@ func (r *run) undecided(from, to string) bool {
 func (r *run) agreed(cue int64, h hunk) bool {
 	from, to, heard := bare(h.from), bare(h.to), r.state.Heard[cue]
 	return r.tools.Independent && heard != "" && from != "" && to != "" && r.listed(from, to) != oneFits && !strings.ContainsFunc(from+to, isHan) && len(values(from+" "+to)) == 0 &&
-		stem(from) != stem(to) && soundAlike(from, to) < homophone && r.stands(to) < kept && spells(from, heard) && !spells(to, heard)
+		stem(from) != stem(to) && soundAlike(from, to) < homophone && r.traces(to) < kept && spells(from, heard) && !spells(to, heard)
+}
+
+// traces counts the cues in which either recogniser wrote the word. A name may stand there as
+// another one that sounds the same: Bert and Burt speak for BERT, but right for no write.
+func (r *run) traces(words string) int {
+	count, large := 0, func(text string) bool { return strings.ToLower(text) != text }
+	for _, cue := range r.cues {
+		if slices.ContainsFunc([]string{cue.Text, r.state.Heard[cue.ID]}, func(text string) bool {
+			return spells(words, text) || large(words) && slices.ContainsFunc(tokenize(text), func(item token) bool {
+				return item.kind == word && large(item.text) && r.forms[strings.ToLower(item.text)].count == 0 && sameSound(item.key, words)
+			})
+		}) {
+			count++
+		}
+	}
+	return count
 }
 
 // votes are the cues in which the judge has looked at two such words, and what it said:
@@ -624,6 +640,36 @@ func spaced(text string) string { return " " + strings.Join(keysOf(text), " ") +
 
 // near is how close two ordinary words must sound to be taken for each other.
 const near = 0.75
+
+// inflected reports two forms of one word: agent and agents, make and making, story and
+// stories, but not plan and plane.
+func inflected(a, b string) bool {
+	return slices.ContainsFunc(bases(fold(a)), func(base string) bool { return slices.Contains(bases(fold(b)), base) })
+}
+
+// bases lists the words a form may belong to, itself included.
+func bases(form string) []string {
+	found := []string{form}
+	for _, rule := range inflections {
+		if base, ok := strings.CutSuffix(form, rule.ending); ok && len(base) > 1 && rule.behind.MatchString(base) {
+			found = append(found, base+rule.back)
+			if size := len(base); rule.back == "" && len(rule.ending) > 1 && size > 2 && base[size-1] == base[size-2] {
+				found = append(found, base[:size-1]) // planned
+			}
+		}
+	}
+	return found
+}
+
+var inflections = []struct {
+	ending, back string
+	behind       *regexp.Regexp
+}{
+	{"'s", "", regexp.MustCompile(``)}, {"s'", "", regexp.MustCompile(``)}, {"s'", "s", regexp.MustCompile(``)},
+	{"s", "", regexp.MustCompile(`[^s']$`)}, {"es", "", regexp.MustCompile(`(?:[sxzo]|ch|sh)$`)}, {"ies", "y", regexp.MustCompile(``)},
+	{"ed", "", regexp.MustCompile(``)}, {"ed", "e", regexp.MustCompile(``)}, {"ied", "y", regexp.MustCompile(``)},
+	{"ing", "", regexp.MustCompile(``)}, {"ing", "e", regexp.MustCompile(``)},
+}
 
 // stem drops the endings that make another form of the same word.
 func stem(words string) string { return ending.ReplaceAllString(fold(words), "") }

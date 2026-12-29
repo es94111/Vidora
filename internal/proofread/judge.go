@@ -5,6 +5,7 @@ import (
 	"hash/fnv"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -250,6 +251,7 @@ func (r *run) settle() {
 	judged := map[int64]string{}
 	for _, item := range s.Ideas {
 		judged[item.Cue] = r.judgedIn(item.Cue, item.After)
+		r.uphold(item)
 	}
 	wanted := []Doubt{}
 	for _, item := range s.Ideas {
@@ -269,6 +271,18 @@ func (r *run) settle() {
 		}
 	}
 	r.mergeDoubts(wanted)
+}
+
+// uphold notes the words that the judge kept at this place, before any other place is settled.
+func (r *run) uphold(item idea) {
+	if !slices.Contains(item.Verdicts, pickOld) {
+		return
+	}
+	for i, h := range r.words(item.Before, item.After).hunks {
+		if i < len(item.Verdicts) && item.Verdicts[i] == pickOld {
+			r.state.Upheld[swapped(h.from, h.to)] = true
+		}
+	}
 }
 
 // judgedIn identifies the passage a judge saw when a cue was to read text.
@@ -366,8 +380,13 @@ func (r *run) overrule() {
 		first := compare(text, r.original(at)).graft(func(h hunk) bool {
 			return squash(h.from) == squash(change.To) && squash(h.to) == squash(change.From)
 		})
-		// Without a difference the words have moved on since, or stood there twice.
-		if first == text || !r.agreed(change.Cue, guess) && !r.unsaid(change.Cue, compare(first, text)) {
+		if first == text {
+			continue // the words have moved on since, or stood there twice
+		}
+		c := compare(first, text)
+		restored, _ := r.abbreviation(change.Cue, c, guess, pickNew)
+		letters := r.tools.Independent && spelt(guess.from) != "" && spelt(guess.to) != "" && c.closer(guess, r.state.Heard[change.Cue]) < 0
+		if restored || !letters && !r.agreed(change.Cue, guess) && !r.unsaid(change.Cue, c) && !(guess.little() && r.repeated(change.Cue, c)) || r.proven(change.From, change.To) {
 			continue
 		}
 		s.Texts[change.Cue] = first
@@ -381,6 +400,11 @@ func (r *run) overrule() {
 		s.Refused[replaced(change.Cue, change.From, change.To)] = true
 		s.Doubts = append(s.Doubts, Doubt{Cue: change.Cue, Round: s.Round, Quote: change.From, Before: first, Suggestion: text, Reason: change.Reason, Minor: true})
 	}
+}
+
+// repeated reports a change to words that both recognisers heard otherwise.
+func (r *run) repeated(cue int64, c comparison) bool {
+	return r.tools.Independent && len(c.hunks) > 0 && c.favours(0, r.state.Heard[cue]) < 0
 }
 
 // unsaid reports a change to Chinese words that both recognisers heard otherwise. Not
@@ -596,6 +620,7 @@ func (r *run) decide(item idea, c comparison, index int, verdict string) (outcom
 	if favour < 0 && (listed || !r.tools.Independent && !facts && !rival) {
 		favour = 0 // the same mistake once more proves nothing
 	}
+	abbreviated, spoken := r.abbreviation(item.Cue, c, h, verdict)
 	switch {
 	case verdict == pickRule:
 		return admit, false
@@ -609,10 +634,20 @@ func (r *run) decide(item idea, c comparison, index int, verdict string) (outcom
 		return admit, favour > 0
 	case r.renames(c, h):
 		return refuse, false
+	case abbreviated:
+		return admit, spoken
+	case verdict == pickNew && r.expected(h):
+		return doubtful, false
+	case verdict == pickUnsure && r.tools.Independent && r.established(spelt(h.to)) && spelt(h.from) != "" && c.closer(h, r.state.Heard[item.Cue]) > 0:
+		return doubtful, true // the sentence does not tell which of the talk's abbreviations it is
+	case h.little() && r.tools.Independent && (!twin || h.otherPerson()) && (h.otherPerson() || r.state.Heard[item.Cue] != "" && (verdict != pickNew || favour <= 0)):
+		return refuse, false
 	case small.MatchString(h.from) && small.MatchString(h.to) && !h.inaudible() && r.listed(h.from, h.to) == "":
 		// Which small word was said hardly changes the sentence, and the second recogniser is
 		// wrong about it as often as the first.
 		return refuse, false
+	case favour > 0 && !facts && (leansNew(verdict) || verdict == pickUnsure) && r.settled(h.from, h.to):
+		return admit, true
 	case favour <= 0 && r.undecided(h.from, h.to):
 		if leansNew(verdict) && !r.owned(h.from) {
 			return unproven, false
@@ -689,7 +724,7 @@ func (r *run) decide(item idea, c comparison, index int, verdict string) (outcom
 			return unproven, true
 		}
 		return doubtful, true
-	case favour > 0 && verdict == pickUnsure && (h.to == "" || strings.ContainsFunc(h.from+h.to, isHan)):
+	case favour > 0 && verdict == pickUnsure && (h.to == "" || strings.ContainsFunc(h.from+h.to, isHan) || r.tools.Independent && r.state.Upheld[swapped(h.from, h.to)]):
 		// A recogniser skips words as easily as it invents them, and the Chinese words it
 		// hears in the place of others are often its own mistake: against a strong
 		// transcript none of nine such changes was right. Unless the judge finds the words
@@ -836,15 +871,43 @@ func inFull(text string) string {
 		}
 		if full, ok := casual[item.key]; ok {
 			item.key = full
+		} else if tens, ones, two := strings.Cut(strings.ToLower(item.text), "-"); two && figure.MatchString(casual[tens]+casual[ones]) {
+			words, item.key = append(words, casual[tens]), casual[ones] // twenty-five
 		}
-		words = append(words, indexed.ReplaceAllString(item.key, "$1 $2"))
+		item.key = figureWithUnit.ReplaceAllString(strings.Replace(item.key, "%", " percent", 1), "$1 $2") // 5K, 5 K
+		words = append(words, strings.Fields(indexed.ReplaceAllString(item.key, "$1 $2"))...)
 	}
-	return strings.Join(words, " ")
+	return strings.Join(inFigures(words), " ")
+}
+
+var scales = map[string]int{"hundred": 100, "thousand": 1000, "million": 1_000_000, "billion": 1_000_000_000}
+
+// inFigures writes a round English number the way the other recogniser does: 11 thousand is
+// 11000, 20 5 is 25.
+func inFigures(words []string) []string {
+	out := []string{}
+	for _, word := range words {
+		if last := len(out) - 1; last >= 0 {
+			before, wrong := strconv.Atoi(out[last])
+			if next, err := strconv.Atoi(word); wrong == nil && err == nil && before >= 20 && before < 100 && before%10 == 0 && next > 0 && next < 10 {
+				out[last] = strconv.Itoa(before + next)
+				continue
+			}
+			if scale := scales[word]; wrong == nil && scale > 0 && before > 0 {
+				out[last] = strconv.Itoa(before * scale)
+				continue
+			}
+		}
+		out = append(out, word)
+	}
+	return out
 }
 
 // 嗎, 吧 and 了 are left out, because they change what a sentence says. Keys are in
 // simplified characters, but not every one of these has another form.
 var hesitation = regexp.MustCompile(`^(?:u+h*m+|u+h+|e+rm*|a+h+|h+m+|[嗯呃啊呀哦喔噢欸诶唉哎呢嘛啦囉啰耶])$`)
+
+var figure = regexp.MustCompile(`^[2-9]0[1-9]$`)
 
 // indexed matches a letter with its number: q2 is the q two of another recogniser.
 var indexed = regexp.MustCompile(`^([a-z]+)([0-9]+)$`)
@@ -856,6 +919,14 @@ var casual = map[string]string{
 	"ten": "10", "eleven": "11", "twelve": "12", "thirteen": "13", "fourteen": "14", "fifteen": "15", "sixteen": "16", "seventeen": "17",
 	"eighteen": "18", "nineteen": "19", "twenty": "20", "thirty": "30", "forty": "40", "fifty": "50", "sixty": "60", "seventy": "70",
 	"eighty": "80", "ninety": "90", "做": "作",
+	"third": "3rd", "fourth": "4th", "fifth": "5th", "sixth": "6th", "seventh": "7th", "eighth": "8th", "ninth": "9th", "tenth": "10th",
+	"i'm": "i am", "you're": "you are", "we're": "we are", "they're": "they are", "it's": "it is", "that's": "that is", "there's": "there is",
+	"here's": "here is", "what's": "what is", "who's": "who is", "let's": "let us", "he's": "he is", "she's": "she is",
+	"i've": "i have", "you've": "you have", "we've": "we have", "they've": "they have", "i'll": "i will", "you'll": "you will",
+	"we'll": "we will", "they'll": "they will", "it'll": "it will", "isn't": "is not", "aren't": "are not", "wasn't": "was not",
+	"weren't": "were not", "don't": "do not", "doesn't": "does not", "didn't": "did not", "can't": "can not", "cannot": "can not",
+	"won't": "will not", "wouldn't": "would not", "couldn't": "could not", "shouldn't": "should not", "haven't": "have not",
+	"hasn't": "has not", "hadn't": "had not",
 }
 
 // filler matches words whose absence nobody would notice.
@@ -864,6 +935,43 @@ var filler = regexp.MustCompile(`(?i)^(?:[嗯呃啊哦喔欸誒唉哎吧呢嘛�
 // small matches words that hold a sentence together and say little themselves. 嗎 and 吧
 // are none of them: they tell a question from a proposal.
 var small = regexp.MustCompile(`^(?:[我你您他她它們這那些個就是都也還又再才在到對跟和與把被讓給從向於以之的地得了著過呢嘛啦所]|因為|所以|然後|接著|當然|其實|但是|可是|如果|而且)+$`)
+
+// little reports English words of which the second recogniser writes its own: small ones, or
+// another form of the same word. Against two talks somebody had checked it was right about 6
+// of 85 that differed.
+func (h hunk) little() bool {
+	if strings.ContainsFunc(h.from+h.to, isHan) || changesFacts(h.from, h.to) {
+		return false
+	}
+	both := append(keysOf(h.from), keysOf(h.to)...)
+	return len(both) > 0 && !slices.ContainsFunc(both, func(word string) bool { return !littleWord.MatchString(word) }) ||
+		h.from != "" && h.to != "" && inflected(h.from, h.to)
+}
+
+// otherPerson reports a change of who is spoken about: her process, our process. Either reads
+// well, and the first recogniser hears it better.
+func (h hunk) otherPerson() bool {
+	who := func(text string) string {
+		named := ""
+		for _, word := range keysOf(text) {
+			word, _, _ = strings.Cut(word, "'")
+			named += persons[word]
+		}
+		return named
+	}
+	from, to := who(h.from), who(h.to)
+	return from != "" && to != "" && from != to
+}
+
+var persons = map[string]string{
+	"i": "I", "me": "I", "my": "I", "we": "we", "us": "we", "our": "we", "you": "you", "your": "you", "he": "he", "him": "he", "his": "he",
+	"she": "she", "her": "she", "they": "they", "them": "they", "their": "they", "it": "it", "its": "it",
+}
+
+var littleWord = regexp.MustCompile(`^(?:an?|the|and|but|or|so|if|that|this|these|those|it|its|he|she|we|they|you|i|me|my|your|our|their|his|her|him|them|us|` +
+	`is|are|was|were|be|been|being|am|do|does|did|done|have|has|had|having|will|would|can|could|should|may|might|must|shall|` +
+	`of|to|in|on|at|for|from|with|by|as|into|onto|over|about|up|out|off|than|then|there|here|what|which|who|when|where|why|how|` +
+	`just|really|very|also|like|well|now|some|any|all|one|know|mean|kind|sort|get|got|(?:i|you|we|they|he|she|it|that|there|here|what|who|let)'(?:m|re|ve|ll|d|s))$`)
 
 // favours compares both wordings with the second hearing: positive when it
 // backs the proposal, negative when it backs the transcript, 0 when it cannot
@@ -894,7 +1002,7 @@ func (c comparison) favours(index int, heard string) int {
 	hasOld, hasNew := has(old), has(proposal)
 	same := !bare && soundAlike(h.from, h.to) >= homophone
 	switch {
-	case h.inaudible():
+	case h.inaudible() || !bare && sameSound(h.from, h.to):
 		// Against a human transcript 29 of 87 such changes were wrong when the second
 		// hearing counted, and 4 of 64 when it did not.
 		return 0
@@ -1023,8 +1131,11 @@ func (r *run) confirmed(cue int64, quote string) bool {
 
 // answered reports a doubt the second hearing settles for now: the recording
 // repeats the words. From the recogniser that wrote them that is only an answer
-// when the words are a number or when nobody has a better idea.
+// when the words are a number or when nobody has a better idea. Letters are misheard alike.
 func (r *run) answered(doubt Doubt) bool {
+	if doubt.Suggestion != "" && slices.ContainsFunc(compare(doubt.Before, doubt.Suggestion).hunks, r.expected) {
+		return false
+	}
 	return r.confirmed(doubt.Cue, doubt.Quote) && (r.tools.Independent || doubt.Suggestion == "" || len(values(doubt.Quote)) > 0)
 }
 

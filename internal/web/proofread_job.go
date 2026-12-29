@@ -30,9 +30,11 @@ const correctionStep = "AI 轉錄校正"
 
 // correctionWorkersEnv caps the requests one proofreading run has in flight.
 // correctionListenerEnv names another model of the transcription service that
-// hears doubtful places again.
+// hears doubtful places again. A model of one's own costs nothing, so correctionListenAllEnv
+// lets it hear the whole recording.
 const (
 	correctionListenerEnv    = "VIDORA_AI_CORRECTION_LISTEN_MODEL"
+	correctionListenAllEnv   = "VIDORA_AI_CORRECTION_LISTEN_ALL"
 	correctionWorkersEnv     = "VIDORA_AI_CORRECTION_CONCURRENCY"
 	defaultCorrectionWorkers = 4
 	maxCorrectionWorkers     = 16
@@ -351,7 +353,7 @@ func (s *Server) addSecondHearing(ctx context.Context, job *jobs.Context, video 
 	if !tools.Independent {
 		note(ctx, job, "可疑的地方會用同一個辨識模型重聽。替轉錄服務加上不同模型的備援，就能互相核對，找出更多聽錯的字。")
 	}
-	tools.ListenMS = listeningBudget(duration)
+	tools.ListenMS = listeningBudget(duration, strings.TrimSpace(s.getenv(correctionListenAllEnv)) == "1")
 	tools.Listen = func(clip proofread.Clip) (string, error) { return hear(listener, clip) }
 	return func() { cleanup() }, nil
 }
@@ -381,8 +383,12 @@ func otherRecognisers(provider ai.Provider, chosen string) []ai.Provider {
 }
 
 // listeningBudget is how much audio one run may send again: a short recording in
-// full, a long one about a third, half an hour at most.
-func listeningBudget(durationMS int64) int64 {
+// full, a long one about a third, half an hour at most. Where it may hear everything, clips
+// overlap, and one that made no sense is cut again.
+func listeningBudget(durationMS int64, everything bool) int64 {
+	if everything {
+		return 3 * durationMS
+	}
 	short := min(durationMS, (5 * time.Minute).Milliseconds())
 	return min(max(short, durationMS*35/100), (30 * time.Minute).Milliseconds())
 }
