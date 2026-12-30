@@ -16,6 +16,7 @@ export type AdminSectionId =
   | "keys"
   | "web-search"
   | "reading-tts"
+  | "stt"
   | "ask-prompts"
   | "usage"
   | "costs"
@@ -55,6 +56,7 @@ export const SECTIONS: Record<AdminSectionId, AdminSectionSpec> = {
   retention: { title: "資料保留政策", description: "設定紀錄保留期限，讓系統定期維護；必要時也可手動執行清理。" },
   "login-rate-limit": { title: "登入限流", description: "全站登入與 OAuth callback 保護；僅完整管理員可設定，不影響訪客分享的獨立限流。" },
   "api-rate-limits": { title: "API 限流", description: "限制 Ask AI、影片上傳、網址匯入與管理端點的請求頻率與並行數；超限回傳 429 與 Retry-After。" },
+  stt: { title: "轉錄校正", description: "回聽自己影片裡的長句，留下逐字稿供本機模型調校。這裡的修改不會改動影片字幕。" },
   "ask-prompts": { title: "Ask AI Learning Loop", description: "以自建題庫比較提示詞，邀請使用者評選回答，再驗證與套用候選版本。" },
   "web-search": { title: "網路搜尋", description: "設定 Ask AI 使用的搜尋供應商與加密金鑰；資料庫金鑰優先於環境變數，只顯示指紋不回讀。" },
   "reading-tts": { title: "朗讀語音（TTS）", description: "設定閱讀摘要與逐字稿使用的 OpenAI 和 ElevenLabs 金鑰。" },
@@ -97,7 +99,7 @@ export function can(session: AdminSessionInfo | null, capability: string): boole
 /** admin.ts:788-791 — activity is full-admin + exports.read only (M07). */
 export function canView(session: AdminSessionInfo | null, section: string): boolean {
   if (session?.authenticated !== true) return false;
-  if (section === "ask-prompts") return session.isFullAdmin === true && can(session, "settings.read");
+  if (section === "ask-prompts" || section === "stt") return session.isFullAdmin === true && can(session, "settings.read");
   if (section === "activity") {
     return session?.authenticated === true && session?.adminRole === "admin" && can(session, "exports.read");
   }
@@ -202,6 +204,7 @@ export const NAV_GROUPS: readonly AdminNavGroup[] = [
     label: "AI 設定",
     topics: [
       { label: "服務與金鑰", sections: ["services", "keys", "web-search", "reading-tts"] },
+      { label: "轉錄校正", sections: ["stt"] },
       { label: "提示詞", sections: ["ask-prompts"] },
       { label: "成本與預算", sections: ["costs", "pricing", "budgets"] },
     ],

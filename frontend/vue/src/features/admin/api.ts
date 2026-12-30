@@ -12,6 +12,7 @@
  * Sensitive values (key secrets, temporary keys, webhook URLs) travel as
  * request bodies only — never logged, never cached here (X16/M03/M12).
  */
+import { createSTTApi, decodeSTTLibrary, type STTLibrary } from "./stt";
 import { decodePromptOverview, promptAdminPath, type PromptOverview } from "../ask/promptReviewApi";
 import type { AdminClient } from "../../api/clients/admin";
 import {
@@ -156,6 +157,7 @@ export interface AdminModelsQuery {
 }
 
 export interface AdminApi {
+  stt: ReturnType<typeof createSTTApi>;
   /** GET /api/session (admin.ts:3434 bootstrap). */
   readSection(section: AdminSectionId, query: AdminListQuery, signal?: AbortSignal): Promise<AdminSectionResult>;
   readSectionExtra(section: "users" | "services", signal?: AbortSignal): Promise<AdminSectionExtra>;
@@ -243,6 +245,7 @@ export interface AdminApi {
 }
 
 export type AdminSectionResult =
+  | { kind: "stt"; data: STTLibrary }
   | { kind: "overview"; data: AdminOverviewData }
   | { kind: "users"; data: AdminListPayload<AdminUserRow> }
   | { kind: "services"; data: AdminListPayload<AdminServiceRow> }
@@ -311,6 +314,8 @@ export function createAdminApi(options: AdminApiOptions): AdminApi {
     signal?: AbortSignal,
   ): Promise<AdminSectionResult> {
     switch (section) {
+      case "stt":
+        return { kind: "stt", data: await read("/api/admin/stt", decodeSTTLibrary, signal) };
       case "ask-prompts":
         return { kind: "ask-prompts", data: await read(promptAdminPath, decodePromptOverview, signal) };
       case "roles":
@@ -364,6 +369,7 @@ export function createAdminApi(options: AdminApiOptions): AdminApi {
 
   return {
     readSection,
+    stt: createSTTApi(client),
 
     readSectionExtra: async (section, signal) => {
       if (section === "users") {

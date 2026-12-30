@@ -1,0 +1,285 @@
+package web
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/es94111/vidora/internal/ai"
+	"github.com/es94111/vidora/internal/jobs"
+	"github.com/es94111/vidora/internal/media"
+	"github.com/es94111/vidora/internal/store"
+)
+
+func TestSTTReviewOwnerArchiveConcurrencyAndAudio(t *testing.T) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("needs ffmpeg")
+	}
+	ctx := t.Context()
+	storage, err := media.NewLocalStorage(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, m, _ := adminTestServerWith(t, func(o *Options) { o.Media = storage; o.Store = o.Admin.Store })
+	who := adminTestStaff
+	cookie := signedIn(t, m, who)
+	video, err := s.store.CreateVideo(ctx, "逐字稿", nil, nil, who, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := textOf(video["id"])
+	path := filepath.Join(t.TempDir(), "source.wav")
+	if err := exec.Command("ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "sine=frequency=500:duration=9", path).Run(); err != nil {
+		t.Fatal(err)
+	}
+	key, err := storage.Save("speech.wav", path, "audio/wav")
+	if err != nil {
+		t.Fatal(err)
+	}
+	video, err = s.store.UpdateVideo(ctx, id, map[string]any{"media_key": key, "filename": "original.wav", "duration_ms": 9000}, &who)
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := "嗯，我我想先说明这里的时间是十二点，不是两点。"
+	rows := []map[string]any{{"start_ms": 500, "end_ms": 7600, "source_text": original}}
+	if _, err := s.store.ReplaceSegments(ctx, id, rows, &who, nil); err != nil {
+		t.Fatal(err)
+	}
+	request := func(method, route string, payload any, code int) *httptest.ResponseRecorder {
+		t.Helper()
+		rec := adminRequest(t, s, method, "/api/admin/stt"+route, cookie, "application/json", payload)
+		if rec.Code != code {
+			t.Fatalf("%s %s status %d want %d: %.256s", method, route, rec.Code, code, rec.Body.String())
+		}
+		return rec
+	}
+	samples := "/samples?video_id=" + id
+	download := "/export?video_id=" + id
+	if resp := adminRequest(t, s, "GET", "/api/admin/stt"+samples, signedIn(t, m, adminTestViewer), "", nil); resp.Code != 403 {
+		t.Fatal(resp.Code)
+	}
+	other, err := s.store.CreateVideo(ctx, "其他人", nil, nil, adminTestViewer, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	request("GET", "/samples?video_id="+textOf(other["id"]), nil, 404)
+	list := request("GET", "", nil, 200)
+	if !strings.Contains(list.Body.String(), id) || strings.Contains(list.Body.String(), "其他人") {
+		t.Fatal("wrong library", list.Body)
+	}
+	if !strings.Contains(request("GET", samples, nil, 200).Body.String(), `"raw":false`) {
+		t.Fatal("old captions presented as raw")
+	}
+	position, err := s.store.EnqueueSyncTranscription(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lease := store.SubtitleWriteLease{SyncPosition: position}
+	if _, err = s.store.SaveVerbatim(ctx, id, rows, &who, ai.LocalMLXModel, lease); err != nil {
+		t.Fatal(err)
+	}
+	revision, err := s.store.SubtitleRevision(ctx, id, &who)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows[0]["source_text"] = "現在看到的字幕已經過修改。"
+	if _, err = s.store.PrepareTranscript(ctx, id, rows, &who, revision, lease); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.store.ReleaseSyncTranscription(ctx, position); err != nil {
+		t.Fatal(err)
+	}
+	var data struct {
+		Raw     bool
+		Model   string
+		Samples []reviewSample
+	}
+	resp := request("GET", samples, nil, 200)
+	if err := json.Unmarshal(resp.Body.Bytes(), &data); err != nil {
+		t.Fatal(err)
+	}
+	if !data.Raw || data.Model != ai.LocalMLXModel || len(data.Samples) != 1 || data.Samples[0].Hint != original || data.Samples[0].Review.Text != "" {
+		t.Fatalf("bad raw archive: %s", resp.Body)
+	}
+	request("GET", download, nil, 422)
+	payload := map[string]any{"revision": 0, "id": data.Samples[0].ID, "status": "approved", "language": "zh", "text": ""}
+	request("PUT", samples, payload, 400)
+	payload["text"] = "⋯⋯"
+	request("PUT", samples, payload, 400)
+	payload["text"] = "嗯，我我想先說明這裡的時間是十二點，不是兩點。"
+	request("PUT", samples, payload, 200)
+	request("PUT", samples, payload, 409)
+	result := request("GET", download, nil, 200)
+	if !strings.Contains(result.Header().Get("Cache-Control"), "no-store") {
+		t.Fatal("private audio may be cached")
+	}
+	archive, err := zip.NewReader(bytes.NewReader(result.Body.Bytes()), int64(result.Body.Len()))
+	if err != nil || len(archive.File) != 2 {
+		t.Fatal("expected WAV + manifest", err)
+	}
+	for _, file := range archive.File {
+		r, err := file.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(r)
+		r.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if file.Name == "manifest.jsonl" {
+			var item map[string]any
+			if json.Unmarshal(body, &item) != nil || item["text"] != payload["text"] || item["approved"] != true || bytes.Contains(body, []byte(who)) {
+				t.Fatal("training manifest is not verified")
+			}
+		} else if !bytes.HasPrefix(body, []byte("RIFF")) || len(body) < 7*32000 {
+			t.Fatal("missing audio")
+		}
+	}
+	current, err := s.store.ListSegments(ctx, id, &who)
+	if err != nil || current[0]["source_text"] != rows[0]["source_text"] {
+		t.Fatal("review modified active subtitles")
+	}
+	payload["revision"], payload["status"] = 1, "rejected"
+	request("PUT", samples, payload, 200)
+	request("GET", download, nil, 422)
+}
+
+func TestLocalMLXIsolation(t *testing.T) {
+	if ai.LocalMLXEndpoint("https://example.org/v1") || !ai.LocalMLXEndpoint("http://100.69.12.4:8766/v1") {
+		t.Fatal("wrong local network")
+	}
+	fallback := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("audio sent to backup service") }))
+	defer fallback.Close()
+	local := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.FormValue("transcript_mode") != "verbatim" || r.FormValue("prompt") != "" {
+			t.Error("unexpected mode or prompt")
+		}
+		http.Redirect(w, r, fallback.URL, http.StatusTemporaryRedirect)
+	}))
+	defer local.Close()
+	s := &Server{}
+	_, err := s.transcribeAudioTracked(t.Context(), nil, ai.Provider{Model: ai.LocalMLXModel, BaseURL: local.URL, APIKey: "fixture", Fallbacks: []ai.Provider{{BaseURL: fallback.URL, Model: "other", APIKey: "unused"}}}, "admin_stt_test.go", "zh", nil)
+	if err == nil {
+		t.Fatal("redirect must fail")
+	}
+}
+
+func TestLocalMLXTranscribeBeforeAnyCorrection(t *testing.T) {
+	for _, passes := range []int{0, 1} {
+		t.Run(fmt.Sprint(passes), func(t *testing.T) {
+			f := newTranslateJobFixture(t, plainSegments("舊版字幕"))
+			ctx := t.Context()
+			storage, err := media.NewLocalStorage(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.server.storage = storage
+			path := filepath.Join(t.TempDir(), "fixture.wav")
+			if err := os.WriteFile(path, audioUploadFixture(t, "wav"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			key, err := storage.Save("original.wav", path, "audio/wav")
+			if err != nil {
+				t.Fatal(err)
+			}
+			video, err := f.server.store.UpdateVideo(ctx, f.videoID, map[string]any{"duration_ms": 2000, "media_key": key, "filename": "original.wav"}, &f.owner)
+			if err != nil {
+				t.Fatal(err)
+			}
+			original := "嗯，我我想说王小名。"
+			var calls atomic.Int32
+			local := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				if r.FormValue("transcript_mode") != "verbatim" || r.FormValue("model") != ai.LocalMLXModel || r.FormValue("prompt") != "" {
+					t.Error("unexpected decoding mode")
+				}
+				writeJSON(w, 200, map[string]any{"language": "zh", "transcript_mode": "verbatim", "segments": []any{map[string]any{"text": original, "start": 0, "end": 1.8}}})
+			}))
+			defer local.Close()
+			chat := &listener{}
+			f.useChat(chat.serve(t))
+			f.server.environment["VIDORA_TRANSCRIPTION_BASE_URL"] = local.URL
+			f.server.environment["VIDORA_TRANSCRIPTION_MODEL"] = ai.LocalMLXModel
+			f.server.environment["VIDORA_TRANSCRIPTION_API_KEY"] = "fixture"
+			first := int64(0)
+			if _, err := f.server.store.SaveCorrectionLexicon(ctx, f.owner, []any{map[string]any{"source": "王小名", "target": "王曉明"}}, &first); err != nil {
+				t.Fatal(err)
+			}
+			snapshot, err := f.server.store.CorrectionSnapshot(ctx, f.owner)
+			if err != nil {
+				t.Fatal(err)
+			}
+			params := map[string]any{"corrections": snapshot, "ai_correction": map[string]any{"passes": passes}}
+			check := func(want string) error {
+				rows, err := f.server.store.ListSegments(ctx, f.videoID, &f.owner)
+				if err != nil {
+					return err
+				}
+				if len(rows) != 1 || rows[0]["source_text"] != want {
+					return fmt.Errorf("live transcript %v, want %q", rows, want)
+				}
+				archive, model, raw, err := f.server.store.STTSource(ctx, f.videoID, f.owner, sourceVersion(video))
+				if err != nil {
+					return err
+				}
+				if !raw || model != ai.LocalMLXModel || len(archive) != 1 || archive[0]["source_text"] != original {
+					return fmt.Errorf("wrong STT archive %v", archive)
+				}
+				return nil
+			}
+			finished, messages := f.run("transcribe", params, func(ctx context.Context, job *jobs.Context) error {
+				if err := f.server.jobStepTranscribe(ctx, job); err != nil {
+					return err
+				}
+				if err := check(original); err != nil {
+					return err
+				}
+				if !checkpointBool(job, "transcribe") || chat.count("read") != 0 {
+					return fmt.Errorf("chat ran before checkpoint")
+				}
+				if err := f.server.jobStepAICorrect(ctx, job); err != nil {
+					return err
+				}
+				if passes == 0 {
+					return check(original)
+				}
+				return check("嗯，我我想說王曉明。")
+			})
+			if finished["status"] != "completed" || calls.Load() != 1 || chat.count("read") != passes {
+				t.Fatalf("STT %d/chat %d: %v, %v", calls.Load(), chat.count("read"), finished["error"], messages)
+			}
+		})
+	}
+}
+
+func TestLocalMLXMustConfirmModeAndUseSeparateCredentials(t *testing.T) {
+	provider := ai.EnvironmentTranscriptionProvider(map[string]string{
+		"VIDORA_CHAT_API_KEY": "chat-only", "VIDORA_CHAT_BASE_URL": "https://example.invalid",
+		"VIDORA_TRANSCRIPTION_MODEL": ai.LocalMLXModel + "@123456789abc",
+	})
+	if ai.HasAPIKey(provider) || provider.BaseURL != "" || !ai.IsLocalMLX(provider.Model) {
+		t.Fatal("local STT inherited a chat credential or endpoint")
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, map[string]string{"text": "unexpected clean transcript"})
+	}))
+	defer server.Close()
+	provider.BaseURL = server.URL
+	provider.APIKey = "fixture"
+	_, err := ai.TranscribeAudio(t.Context(), server.Client(), provider, "admin_stt_test.go", "zh")
+	if err == nil || !strings.Contains(err.Error(), "逐字轉錄") {
+		t.Fatal("missing confirmation accepted", err)
+	}
+}

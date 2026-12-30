@@ -21,7 +21,6 @@ import (
 	"github.com/es94111/vidora/internal/media"
 	"github.com/es94111/vidora/internal/speech"
 	"github.com/es94111/vidora/internal/store"
-	"github.com/es94111/vidora/internal/textlayout"
 	"github.com/es94111/vidora/internal/usage"
 )
 
@@ -243,10 +242,6 @@ func (s *Server) apiTranscribeVideo(w http.ResponseWriter, r *http.Request, vide
 		s.writeError(w, http.StatusUnprocessableEntity, messageTranscribeNoSpeech)
 		return
 	}
-	// New subtitles are stored one sentence per cue (一句一段); every cut in
-	// the product goes through captions.SentenceSplit.
-	writeTraditional(segments)
-	split, _ := captions.SentenceSplit(segments, nil, captions.BudgetFromSettings(settingsOf(video)))
 	lease := store.SubtitleWriteLease{SyncPosition: position}
 	if request.Code == "" {
 		if _, err := s.store.RecordDetectedLanguage(ctx, videoID, detected, lease); err != nil {
@@ -254,7 +249,7 @@ func (s *Server) apiTranscribeVideo(w http.ResponseWriter, r *http.Request, vide
 			return
 		}
 	}
-	saved, err := s.store.ReplaceSegments(ctx, videoID, split, &owner, nil, lease)
+	saved, err := s.store.SaveVerbatim(ctx, videoID, segments, &owner, provider.Model, lease)
 	if err != nil {
 		s.writeError(w, http.StatusBadGateway, err.Error())
 		return
@@ -263,31 +258,8 @@ func (s *Server) apiTranscribeVideo(w http.ResponseWriter, r *http.Request, vide
 		s.writeError(w, http.StatusNotFound, messageVideoNotFound)
 		return
 	}
-	snapshot, err := s.store.CorrectionSnapshot(ctx, owner)
-	if err != nil {
-		s.storeFailure(w, err)
-		return
-	}
-	rules, err := s.store.ResolveCorrections(ctx, owner, snapshot)
-	if err != nil {
-		s.storeFailure(w, err)
-		return
-	}
-	corrected, err := s.store.ApplyCorrectionRules(ctx, videoID, rules, &owner, lease)
-	if err != nil {
-		s.storeFailure(w, err)
-		return
-	}
-	if corrected == nil {
-		s.writeError(w, http.StatusNotFound, messageVideoNotFound)
-		return
-	}
-	if truthyValue(corrected["changed"]) {
-		if saved, err = s.store.ListSegments(ctx, videoID, &owner); err != nil {
-			s.storeFailure(w, err)
-			return
-		}
-	}
+	// Synchronous transcription never runs the correction pipeline.
+	corrected := map[string]any{"changed": 0, "matches": map[string]int{}, "summary": "已保留逐字原稿。"}
 	s.recountProofreading(ctx, videoID, owner)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"count": len(saved), "segments": saved, "corrections": corrected,
@@ -350,7 +322,6 @@ func (s *Server) transcribeMedia(ctx context.Context, attribution *usage.Context
 	durationMS int64, dir string, request store.ResolvedSelection,
 	onProgress func(done, total int)) ([]map[string]any, string, error) {
 	retryCount, retryDelay := s.transcriptionRetrySettings()
-	doubtful, repaired := 0, speech.RepairReport{}
 	segments, detected, err := speech.TranscribeVideo(speech.TranscribeDeps{
 		Duration: func() (float64, error) {
 			return float64(durationMS) / 1000, nil
@@ -369,27 +340,18 @@ func (s *Server) transcribeMedia(ctx context.Context, attribution *usage.Context
 			return s.transcribeAudioTracked(ctx, attribution, provider, path, language, nil)
 		},
 		Getenv: s.getenv,
-		Fold:   textlayout.FoldRune,
 	}, speech.TranscribeOptions{
-		Language:   request.Code,
-		Candidates: len(request.CandidateCodes) > 0,
-		MaxRetries: retryCount,
-		RetryDelay: retryDelay,
-		OnProgress: onProgress,
-		OnJoin: func(_ float64, result speech.JoinResult) {
-			if result != speech.JoinMatched {
-				doubtful++
-			}
-		},
-		OnRepair:       func(found speech.RepairReport) { repaired = found },
+		Verbatim:       true,
+		Language:       request.Code,
+		Candidates:     len(request.CandidateCodes) > 0,
+		MaxRetries:     retryCount,
+		RetryDelay:     retryDelay,
+		OnProgress:     onProgress,
 		CheckCancelled: func() error { return ctx.Err() },
 	})
 	if err != nil {
 		return nil, "", err
 	}
-	// This route has no job log.
-	s.logger.InfoContext(ctx, "同步轉錄核對", "doubtful_joins", doubtful, "restored", len(repaired.Restored),
-		"unclear", len(repaired.Open), "removed", len(repaired.Invented))
 	return mapsOf(segments), detected, nil
 }
 

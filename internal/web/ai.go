@@ -69,16 +69,27 @@ func (s *Server) chatProviderWithin(ctx context.Context, tx *sql.Tx) (ai.Provide
 // transcriptionProvider is chatProvider for speech, which may be configured
 // separately from the chat model.
 func (s *Server) transcriptionProvider(ctx context.Context) (ai.Provider, error) {
+	// Explicit local configuration takes precedence over any managed cloud service.
+	env := ai.EnvironmentTranscriptionProvider(s.settings())
+	if ai.IsLocalMLX(env.Model) {
+		return env, nil
+	}
 	if s.admin != nil {
 		managed, err := s.admin.ManagedProviders(ctx, "transcription")
 		if err != nil {
 			return ai.Provider{}, err
 		}
 		if len(managed) > 0 {
+			if ai.IsLocalMLX(managed[0].Model) {
+				local := managed[0]
+				local.Fallbacks = nil
+				local.Protocol = "openai"
+				return local, nil
+			}
 			return chainProvider(managed), nil
 		}
 	}
-	return ai.EnvironmentTranscriptionProvider(s.settings()), nil
+	return env, nil
 }
 
 // chainProvider promotes a managed chain to the primary provider with its 備援
@@ -351,6 +362,9 @@ func (s *Server) transcribeAudioObserved(ctx context.Context, provider ai.Provid
 // that needed three tries shows three attempts, not one opaque failure.
 func (s *Server) transcribeAudioTracked(ctx context.Context, attribution *usage.Context, provider ai.Provider, audioPath, language string,
 	observer func(ai.Provider, map[string]any)) (map[string]any, error) {
+	if ai.IsLocalMLX(provider.Model) {
+		provider.Fallbacks = nil
+	}
 	transcript, failure := withFailover(ctx, provider, fmt.Errorf("尚未設定 %s。", ai.TranscriptionKeyHint),
 		func(candidate ai.Provider) (any, error) {
 			started := time.Now()

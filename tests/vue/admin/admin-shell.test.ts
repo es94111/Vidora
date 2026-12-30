@@ -265,3 +265,70 @@ it("invites selected accounts and requires confirmation before applying an evalu
   await click("確認套用");
   expect(revisions).toEqual([{ expected_revision: 0, version_id: id, action: "apply", report_revision: "a".repeat(64) }]);
 });
+
+it("requires a complete listen for each STT label and exports only saved approvals", async () => {
+  window.history.replaceState(null, "", "/admin#stt");
+  const model = "mlx-community/cohere-transcribe-2.0-bf16";
+  const writes: unknown[] = [];
+  const hint = "嗯我我先说一下刚才的情况，等一下再问。";
+  const samples = ["a", "b"].map((id, i) => ({
+    id, hint, speaker: "", start_ms: 1000 + 8000 * i, end_ms: 6500 + 8000 * i,
+    review: { id, text: "", language: "", revision: 0, status: "pending" },
+  }));
+  vi.stubGlobal("fetch", (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(String(input), window.location.href);
+    let data: unknown;
+    switch (url.pathname) {
+      case "/api/session":
+        data = { authenticated: true, is_admin: true, admin_role: "admin", admin_capabilities: ["settings.read", "settings.write"] };
+        break;
+      case "/api/app-version":
+        data = { revision: "a".repeat(64), version: "1.0.0" };
+        break;
+      case "/api/admin/stt":
+        data = { local: true, model, more: false, videos: [{ id: "clip", title: "試聽", duration_ms: 16000 }] };
+        break;
+      case "/api/admin/stt/samples":
+        expect(url.searchParams.get("video_id")).toBe("clip");
+        if (init?.method === "PUT") {
+          const row = JSON.parse(String(init.body)) as Record<string, unknown>;
+          writes.push(row);
+          data = { ...row, revision: 1 };
+        } else data = { raw: true, model, samples, source_version: 1 };
+        break;
+      default: return Promise.resolve(jsonResponse(404, {}));
+    }
+    return Promise.resolve(jsonResponse(200, data));
+  });
+  vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => undefined);
+  const shell = mount(AdminShell, { global: { plugins: [createPinia()] } });
+  wrapper = shell;
+  await vi.waitFor(() => expect(shell.find(".stt label select").exists()).toBe(true));
+  await shell.get(".stt label select").setValue("clip");
+  await flushPromises();
+  const sound = shell.get<HTMLAudioElement>("audio");
+  const replay = shell.get("article .line button");
+  const accept = shell.get<HTMLButtonElement>("article button.primary");
+  expect(shell.get("blockquote").text()).toBe(hint);
+  expect(accept.element.disabled).toBe(true);
+  await replay.trigger("click");
+  expect(sound.element.currentTime).toBe(1);
+  sound.element.currentTime = 6.6;
+  await sound.trigger("timeupdate");
+  expect(accept.element.disabled).toBe(true);
+  Object.defineProperty(sound.element, "played", { value: { length: 1, start: () => 1, end: () => 6.6 } });
+  await replay.trigger("click");
+  sound.element.currentTime = 6.6;
+  await sound.trigger("timeupdate");
+  expect(accept.element.disabled).toBe(false);
+  const edited = "嗯我我先說一下剛才的情況，等一下再問。";
+  await shell.get("textarea").setValue(edited);
+  expect(shell.find("a[download]").exists()).toBe(false);
+  await accept.trigger("click");
+  await flushPromises();
+  expect(writes).toEqual([{ id: "a", text: edited, language: "zh", revision: 0, status: "approved" }]);
+  expect(shell.get("a[download]").attributes("href")).toBe("/api/admin/stt/export?video_id=clip");
+  expect(accept.element.disabled).toBe(true);
+  expect(shell.text()).toContain("1 待核對");
+});

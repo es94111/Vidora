@@ -310,3 +310,39 @@ func TestTranscribeVideo(t *testing.T) {
 		}
 	})
 }
+
+func TestVerbatimKeepsRepetitionsAcrossClipBoundary(t *testing.T) {
+	var calls atomic.Int32
+	segments, _, err := speech.TranscribeVideo(speech.TranscribeDeps{
+		Duration: func() (float64, error) { return 40, nil },
+		Plan: func(_ float64) (speech.Plan, error) {
+			return speech.Plan{Timed: true, Clips: []speech.Clip{
+				{Own: speech.Range{Start: 0, End: 20}, Audio: speech.Range{Start: 0, End: 25}},
+				{Own: speech.Range{Start: 20, End: 40}, Audio: speech.Range{Start: 15, End: 40}},
+			}}, nil
+		},
+		Extract: func(i int, a, b float64) (string, error) {
+			if a != float64(i*20) || b != a+20 {
+				return "", fmt.Errorf("wrong cut %f..%f", a, b)
+			}
+			return "fixture.wav", nil
+		},
+		Transcribe: func(_, _ string) (any, error) {
+			calls.Add(1)
+			return map[string]any{"text": "呃，我我说，我我说。"}, nil
+		},
+		Getenv: func(string) string { return "" },
+	}, speech.TranscribeOptions{Verbatim: true,
+		OnRepair: func(speech.RepairReport) { t.Error("repaired verbatim text") },
+		OnJoin:   func(float64, speech.JoinResult) { t.Error("edited clip boundary") },
+	})
+	if err != nil || len(segments) != 2 || calls.Load() != 2 {
+		t.Fatal(err, segments, calls.Load())
+	}
+	for i, item := range segments {
+		line := item.(map[string]any)
+		if line["source_text"] != "呃，我我说，我我说。" || line["start_ms"] != i*20000 {
+			t.Fatal(line)
+		}
+	}
+}

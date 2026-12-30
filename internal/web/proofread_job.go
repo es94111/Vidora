@@ -81,7 +81,11 @@ func (s *Server) jobStepAICorrect(ctx context.Context, job *jobs.Context) error 
 		window = [2]int{0, correctionShareOfJob}
 	}
 	skip := func(reason string) error {
-		_, err := job.SaveCheckpoint(ctx, map[string]any{"ai_correction_done": true, "ai_correction_skipped": reason})
+		done := map[string]any{"ai_correction_done": true, "ai_correction_skipped": reason}
+		if checkpointBool(job, "prepare_transcript") {
+			done[tidyKey], done["prepare_transcript"] = true, false
+		}
+		_, err := job.SaveCheckpoint(ctx, done)
 		return err
 	}
 	provider, err := s.chatProvider(ctx)
@@ -105,6 +109,13 @@ func (s *Server) jobStepAICorrect(ctx context.Context, job *jobs.Context) error 
 	if video == nil {
 		return errors.New("影片已不存在。")
 	}
+	payload, _ := job.Params["ai_correction"].(map[string]any)
+	rounds := ai.CorrectionPasses(s.settings(), payload["passes"])
+	if rounds > 0 && !standalone && checkpointBool(job, "prepare_transcript") {
+		if err := s.applyJobCorrections(ctx, job); err != nil {
+			return err
+		}
+	}
 	segments, err := s.store.ListSegments(ctx, job.VideoID, jobOwner(job))
 	if err != nil {
 		return err
@@ -115,8 +126,6 @@ func (s *Server) jobStepAICorrect(ctx context.Context, job *jobs.Context) error 
 		}
 		return skip("no_subtitles")
 	}
-	payload, _ := job.Params["ai_correction"].(map[string]any)
-	rounds := ai.CorrectionPasses(s.settings(), payload["passes"])
 	if rounds <= 0 {
 		if err := skip("disabled"); err != nil {
 			return err
@@ -302,6 +311,10 @@ func (s *Server) addSecondHearing(ctx context.Context, job *jobs.Context, video 
 	provider, err := s.transcriptionProvider(ctx)
 	if err != nil {
 		return idle, err
+	}
+	if ai.IsLocalMLX(provider.Model) || checkpointBool(job, "local_mlx") {
+		// Keep raw audio off remote listeners. Proofreading receives text only.
+		return idle, nil
 	}
 	duration, language := numberOf(video["duration_ms"]), hearingLanguage(video, job)
 	if !ai.HasAPIKey(provider) || duration <= 0 {

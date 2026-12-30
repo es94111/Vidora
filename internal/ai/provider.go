@@ -3,6 +3,8 @@ package ai
 import (
 	"encoding/json"
 	"net"
+	"net/netip"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -161,6 +163,32 @@ func EnvironmentChatProvider(env map[string]string) Provider {
 	return provider
 }
 
+// LocalMLXModel identifies Vidora's private, verbatim-only Apple Silicon worker.
+const LocalMLXModel = "mlx-community/cohere-transcribe-2.0-bf16"
+
+func IsLocalMLX(model string) bool {
+	return model == LocalMLXModel || strings.HasPrefix(model, LocalMLXModel+"@")
+}
+
+// LocalMLXEndpoint deliberately excludes public hosts, URLs with credentials
+// and arbitrary DNS names. The worker accepts the same private address ranges.
+func LocalMLXEndpoint(base string) bool {
+	u, err := url.Parse(base)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return false
+	}
+	host := u.Hostname()
+	if host == "localhost" || host == "host.docker.internal" {
+		return true
+	}
+	addr, err := netip.ParseAddr(host)
+	if err != nil {
+		return false
+	}
+	addr = addr.Unmap()
+	return addr.IsLoopback() || addr.IsPrivate() || netip.MustParsePrefix("100.64.0.0/10").Contains(addr)
+}
+
 // EnvironmentTranscriptionProvider is the endpoint, key and model used for
 // speech-to-text. Transcription follows the chat provider until it is pointed
 // somewhere else: give it its own key or base URL to send audio to a second
@@ -184,6 +212,10 @@ func EnvironmentTranscriptionProvider(env map[string]string) Provider {
 	model := setting(env, "VIDORA_TRANSCRIPTION_MODEL")
 	if model == "" {
 		model = TranscriptionModelDefault(baseURL, protocol)
+	}
+	if IsLocalMLX(model) {
+		// Never reuse a chat key or a public chat address for this endpoint.
+		return Provider{APIKey: setting(env, "VIDORA_TRANSCRIPTION_API_KEY"), BaseURL: ownBaseURL, Model: model, Protocol: "openai"}
 	}
 	provider := Provider{APIKey: apiKey, BaseURL: baseURL, Model: model}
 	if protocol != "auto" {
