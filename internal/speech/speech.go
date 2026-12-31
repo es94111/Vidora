@@ -242,6 +242,9 @@ func NormalizeClip(start, end float64, transcription any) ([]any, string, error)
 			clipDuration, start); len(words) > 0 {
 			segment["word_timings"] = words
 		}
+		if vote, ok := fields["vote"].(map[string]any); ok {
+			segment[VoteKey] = vote
+		}
 		segments = append(segments, segment)
 	}
 	return segments, detected, nil
@@ -359,6 +362,11 @@ func clipWords(own any, whole any, relativeStart, relativeEnd, clipDuration, off
 // timedWord is a word with the full-width marks around it. Some services time
 // "alignment。AI" as one word, because no space separates it.
 var timedWord = regexp.MustCompile(`[，。！？、；：…]*[^，。！？、；：…]+[，。！？、；：…]*|[，。！？、；：…]+`)
+
+// VoteKey holds what several recognisers settled on for a segment, whose own text stays
+// what the first of them heard: "text" where the vote differs, and "complete" unless one
+// of them gave no answer.
+const VoteKey = "vote"
 
 // ClipResult is one transcribed clip.
 type ClipResult struct {

@@ -176,6 +176,87 @@ func TestLocalMLXIsolation(t *testing.T) {
 	}
 }
 
+func TestLocalMLXUsesAnotherMacWhenOneIsGone(t *testing.T) {
+	var calls atomic.Int32
+	mac := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		writeJSON(w, 200, map[string]any{"transcript_mode": "verbatim", "segments": []any{map[string]any{"text": "好", "start": 0, "end": 1}}})
+	}))
+	defer mac.Close()
+	gone := httptest.NewServer(http.NotFoundHandler())
+	gone.Close()
+	provider := func(peers string) ai.Provider {
+		return ai.EnvironmentTranscriptionProvider(map[string]string{"VIDORA_TRANSCRIPTION_MODEL": ai.LocalMLXModel,
+			"VIDORA_TRANSCRIPTION_API_KEY": "fixture", "VIDORA_TRANSCRIPTION_BASE_URL": gone.URL, ai.LocalMLXMoreEnv: peers})
+	}
+	s := &Server{}
+	if _, err := s.transcribeAudioTracked(t.Context(), nil, provider(mac.URL+"/v1"), "admin_stt_test.go", "zh", nil); err != nil || calls.Load() != 1 {
+		t.Fatalf("%d calls, %v", calls.Load(), err)
+	}
+	// One public address among them, and no Mac gets the recording.
+	if _, err := s.transcribeAudioTracked(t.Context(), nil, provider(mac.URL+"/v1, https://example.org/v1"), "admin_stt_test.go", "zh", nil); err == nil || calls.Load() != 1 {
+		t.Fatalf("%d calls, %v", calls.Load(), err)
+	}
+}
+
+// The vote becomes the working transcript, with or without proofreading after it. What
+// the main recogniser heard stays in the archive.
+func TestLocalMLXVoteKeepsTheVerbatimTranscript(t *testing.T) {
+	f := newTranslateJobFixture(t, plainSegments("舊版字幕"))
+	storage, err := media.NewLocalStorage(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.server.storage = storage
+	path := filepath.Join(t.TempDir(), "fixture.wav")
+	if err := os.WriteFile(path, audioUploadFixture(t, "wav"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	key, err := storage.Save("original.wav", path, "audio/wav")
+	if err != nil {
+		t.Fatal(err)
+	}
+	video, err := f.server.store.UpdateVideo(t.Context(), f.videoID, map[string]any{"duration_ms": 2000, "media_key": key, "filename": "original.wav"}, &f.owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mac := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, map[string]any{"language": "zh", "transcript_mode": "verbatim", "segments": []any{
+			map[string]any{"text": "先看公寓流量", "start": 0, "end": 0.8, "vote": map[string]any{"text": "先看公域流量", "complete": true},
+				"words": []any{map[string]any{"word": "先看", "start": 0, "end": 0.3}, map[string]any{"word": "公寓", "start": 0.3, "end": 0.6}}},
+			map[string]any{"text": "再看下一頁", "start": 1, "end": 1.8, "vote": map[string]any{"text": "", "complete": false}},
+		}})
+	}))
+	defer mac.Close()
+	f.useChat((&listener{}).serve(t))
+	f.server.environment["VIDORA_TRANSCRIPTION_BASE_URL"] = mac.URL
+	f.server.environment["VIDORA_TRANSCRIPTION_MODEL"] = ai.LocalMLXModel
+	f.server.environment["VIDORA_TRANSCRIPTION_API_KEY"] = "fixture"
+	finished, messages := f.run("transcribe", map[string]any{"ai_correction": map[string]any{"passes": 0}}, func(ctx context.Context, job *jobs.Context) error {
+		if err := f.server.jobStepTranscribe(ctx, job); err != nil {
+			return err
+		}
+		return f.server.jobStepAICorrect(ctx, job)
+	})
+	if finished["status"] != "completed" {
+		t.Fatal(finished["error"])
+	}
+	rows, err := f.server.store.ListSegments(t.Context(), f.videoID, &f.owner)
+	if err != nil || len(rows) != 2 || rows[0]["source_text"] != "先看公域流量" || rows[1]["source_text"] != "再看下一頁" {
+		t.Fatalf("live transcript %v, %v", rows, err)
+	}
+	if words, _ := rows[0]["word_timings"].([]any); len(words) == 0 {
+		t.Error("the vote lost the word times")
+	}
+	archive, _, raw, err := f.server.store.STTSource(t.Context(), f.videoID, f.owner, sourceVersion(video))
+	if err != nil || !raw || len(archive) != 2 || archive[0]["source_text"] != "先看公寓流量" {
+		t.Fatalf("archive %v, %v", archive, err)
+	}
+	if log := fmt.Sprint(messages); !strings.Contains(log, "核對了 2 句，其中 1 句") || !strings.Contains(log, "有 1 句沒有取得") {
+		t.Error(log)
+	}
+}
+
 func TestLocalMLXTranscribeBeforeAnyCorrection(t *testing.T) {
 	for _, passes := range []int{0, 1} {
 		t.Run(fmt.Sprint(passes), func(t *testing.T) {

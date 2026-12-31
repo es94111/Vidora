@@ -63,17 +63,7 @@ func transcribeAudio(ctx context.Context, client Doer, provider Provider, audioP
 	observer TranscriptionResponseObserver) (map[string]any, error) {
 	baseURL := strings.TrimRight(provider.BaseURL, "/")
 	if IsLocalMLX(provider.Model) {
-		if !LocalMLXEndpoint(baseURL) {
-			return nil, runtimeErrorf("MLX 轉錄只能使用本機、內網或 Tailscale 位址。")
-		}
-		// Do not follow a redirect or route private audio via HTTP_PROXY.
-		if c, ok := client.(*http.Client); ok {
-			private := *c
-			private.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-			private.Transport = &http.Transport{DisableKeepAlives: true}
-			client = &private
-		}
-		return openAITranscribe(ctx, client, provider, baseURL, audioPath, language)
+		return localMLXTranscribe(ctx, client, provider, audioPath, language)
 	}
 	if TranscriptionProtocol(provider) == "meta" {
 		return metaTranscribe(ctx, client, provider, audioPath, language)
@@ -205,7 +195,11 @@ func openAITranscribe(ctx context.Context, client Doer, provider Provider, baseU
 	}
 	request.Header.Set("Authorization", "Bearer "+provider.APIKey)
 	request.Header.Set("Content-Type", writer.FormDataContentType())
-	response, err := openWithRetry(client, request, transcriptionTimeoutSeconds, provider.Retry)
+	timeout := transcriptionTimeoutSeconds
+	if IsLocalMLX(provider.Model) {
+		timeout = localMLXTimeoutSeconds
+	}
+	response, err := openWithRetry(client, request, timeout, provider.Retry)
 	if err != nil {
 		return nil, err
 	}

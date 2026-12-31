@@ -682,6 +682,9 @@ func (s *Server) jobStepTranscribe(ctx context.Context, job *jobs.Context) error
 	if saved == nil {
 		return errors.New("影片已不存在。")
 	}
+	if err := s.applyVote(ctx, job, saved, mapsOf(segments)); err != nil {
+		return err
+	}
 	// The report of the transcript before this one no longer applies.
 	s.recountProofreading(ctx, job.VideoID, textOf(job.Job["owner"]))
 	refreshed, err := s.jobVideo(ctx, job, false)
@@ -709,6 +712,44 @@ func (s *Server) jobStepTranscribe(ctx context.Context, job *jobs.Context) error
 		return err
 	}
 	return report(ctx, job, "轉錄完成", progressOf(high-1), fmt.Sprintf("已封存 %d 段原始逐字稿，尚未套用詞庫或 AI 校正。", len(saved)))
+}
+
+// applyVote writes what several recognisers settled on as the version after the archived
+// verbatim transcript. Without a vote the transcript stays as it is.
+func (s *Server) applyVote(ctx context.Context, job *jobs.Context, saved, heard []map[string]any) error {
+	updates, sources := []any{}, map[string]string{}
+	sentences, incomplete := 0, 0
+	for i, segment := range heard {
+		vote, ok := segment[speech.VoteKey].(map[string]any)
+		if !ok || i >= len(saved) || textValue(saved[i]["source_text"]) != textValue(segment["source_text"]) {
+			continue
+		}
+		sentences++
+		if complete, _ := vote["complete"].(bool); !complete {
+			incomplete++
+		}
+		if text := strings.TrimSpace(textValue(vote["text"])); text != "" {
+			id := numberOf(saved[i]["id"])
+			updates, sources[strconv.FormatInt(id, 10)] = append(updates, []any{id, text}), textValue(saved[i]["source_text"])
+		}
+	}
+	if sentences == 0 {
+		return nil
+	}
+	if len(updates) > 0 {
+		applied, err := s.store.ApplyAITranscriptCorrection(ctx, job.VideoID, updates, jobOwner(job), sources, store.ArchiveVote, jobSubtitleLease(job))
+		if err != nil {
+			return err
+		}
+		if applied == nil {
+			return errors.New("影片已不存在。")
+		}
+	}
+	note(ctx, job, fmt.Sprintf("三個辨識模型核對了 %d 句，其中 %d 句改用多數聽到的寫法。原始逐字稿另外保存。", sentences, len(updates)))
+	if incomplete > 0 {
+		warn(ctx, job, fmt.Sprintf("有 %d 句沒有取得三個模型的完整結果，沿用主要模型的原稿。", incomplete))
+	}
+	return nil
 }
 
 // clockList names the first few places of a list.

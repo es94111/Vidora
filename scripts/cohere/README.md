@@ -3,7 +3,7 @@
 先用 [Cohere Transcribe 2](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) 的 [MLX BF16 權重](https://huggingface.co/mlx-community/cohere-transcribe-2.0-bf16) 在 Apple Silicon 辨識。Vidora 會先將模型原稿存為獨立版本，再處理顯示用字幕。
 
 ```text
-原音 → Mac 本機 MLX → 逐字稿版本 stt-verbatim
+原音 → Mac 本機 MLX → 逐字稿版本 stt-verbatim（可再加三模型投票）
                           ├─ 背景工作 → 詞庫、AI 校正 → 字幕整理 → 外語翻譯
                           └─ 後台聽校 → 人工確認 → WAV + JSONL → 調校與評估
 ```
@@ -27,6 +27,61 @@ data/venv/bin/python scripts/cohere/local_stt.py
 
 預設只接受本機連線。Vidora 與 Mac 分處不同主機時，請透過已加密的私有網路連線，例如用 `--host` 指定 Mac 的 Tailscale IPv4 位址。不要把連接埠轉發到公網。服務一次執行一份推論。只接收 16 kHz、單聲道、PCM16 的 WAV，每段上限 240 秒。Vidora 會從原片自動提取，後台的單檔模型測試則請直接選用這種 WAV。
 
+## 短句加三模型投票（選用，中文）
+
+單用 Cohere 時，錯字可能聽起來很通順。加上 `--vote` 後，服務會在停頓處把中文錄音切成 4 到 20 秒的短句，讓三個模型各聽一次。
+
+```text
+短句 ─┬─ Cohere Transcribe 2 ──→ 原稿
+      ├─ Qwen3-ASR ───────────┐
+      └─ BlackBear-ASR ────────┴→ 兩者寫法一致、又和原稿不同，才改那幾個字
+```
+
+- 比較時忽略標點、繁簡和同音助詞，寫回去的是模型輸出的文字。
+- Cohere 卡住重複同一段字、另外兩個模型沒有時，整句改用另一個模型的結果。
+- 任何一個模型沒有回應，那一句就沿用 Cohere 原稿，並在工作紀錄寫出句數。
+- 只用於中文。自動偵測語言時，先看 Cohere 的結果是不是中文，其他語言照舊只用 Cohere。
+
+Vidora 會先封存 Cohere 原稿（`stt-verbatim`），再把投票結果存成下一版字幕，之後才做 AI 校正。校正輪數為 0 時也會套用投票。同步轉錄只存原稿。投票完全在 Mac 上執行，不使用對話 AI。
+
+另外需要約 10.5 GB 空間。Qwen 的權重可以直接下載。BlackBear 要先在[模型頁面](https://huggingface.co/OpenFormosa/blackbear-asr)用自己的帳號閱讀並同意條款，再用 `hf auth login` 登入。它的套件版本和 Cohere 不同，所以裝在獨立環境。
+
+```sh
+data/venv/bin/hf download Qwen/Qwen3-ASR-1.7B --revision 7278e1e70fe206f11671096ffdd38061171dd6e5 --local-dir data/Qwen3-ASR-1.7B
+data/venv/bin/hf download OpenFormosa/blackbear-asr --revision fb9e3fb4b2fa596eb7222d17755205b800ac83ce --local-dir data/blackbear/model
+uv venv --python 3.12 data/blackbear/venv
+uv pip install --python data/blackbear/venv/bin/python "blackbear-asr[mlx] @ git+https://github.com/OpenFormosa/blackbear-asr@fc18503c56f8f8668d902cc4343d59a85517bfd8"
+data/venv/bin/python scripts/cohere/local_stt.py --vote
+```
+
+權重放在別處時，用 `--qwen` 和 `--blackbear` 指定目錄。缺少檔案或模型無法啟動時，服務會停止並說明原因。Vidora 端不需要另外設定。
+
+在一台 64 GB 記憶體的 Mac 上，用兩份人工確認過的中文錄音（共 19.6 分鐘、6,476 字）經過 Vidora 的切段與請求流程測試：
+
+| | 錯字 | 準確率 | 時間 |
+|---|--:|--:|--:|
+| 只用 Cohere | 163 | 97.48% | 23 秒 |
+| 短句加三模型投票 | 126 | 98.05% | 154 秒 |
+
+樣本不多，別的錄音結果會不同。三個模型合計約占 12 GB 記憶體，啟動時約 18 GB。
+
+## 使用其他 Mac 或多台 Mac
+
+轉錄服務可以裝在任何一台符合條件的 Apple Silicon Mac。在那台 Mac 完成上面的安裝，用 `--host` 指定它的內網或 Tailscale IPv4 位址，再把 Vidora 的 `VIDORA_TRANSCRIPTION_BASE_URL` 指向它。
+
+有多台時，將其餘位址填入 `VIDORA_TRANSCRIPTION_MORE_MACS`，用逗號分隔：
+
+```dotenv
+VIDORA_TRANSCRIPTION_BASE_URL=http://100.64.0.10:8766/v1
+VIDORA_TRANSCRIPTION_MORE_MACS=http://100.64.0.11:8766/v1
+VIDORA_TRANSCRIPTION_CONCURRENCY=2
+```
+
+- 每段錄音送到當下工作最少的一台。連不上或轉錄失敗就換下一台，失敗的那台一分鐘內排到最後。
+- 所有 Mac 使用同一把服務金鑰、同一個模型名稱，也要一致啟用或停用 `--vote`，否則同一部影片會混用兩種做法。
+- 所有位址都必須是本機、內網或 Tailscale。只要有一個不是，就不會送出錄音。
+- `VIDORA_TRANSCRIPTION_CONCURRENCY` 設為 Mac 的台數。每台一次處理一段，超過的會排隊。
+
 ## 設定 Vidora
 
 若 Vidora 程序直接在同一台 Mac 執行，使用以下設定，另將 `VIDORA_TRANSCRIPTION_API_KEY` 設為上述服務的專用金鑰。容器或另一台主機的 127.0.0.1 指向它自己，必須改成能連到該 Mac 的私網位址。
@@ -43,7 +98,7 @@ VIDORA_TRANSCRIPTION_CONCURRENCY=1
 - 逐字模式使用 `transcript_mode=verbatim` 和逐字時間。保留口頭禪、改口、重複與原本繁簡字，不帶校正詞庫或翻譯提示。時間資訊用於定位，仍可能有辨識或對齊誤差。此服務不會標記講者身分。
 - 可固定語言或用自動偵測。自動模式下這版 MLX 不回傳偵測結果的代碼，已知是中文時可直接指定中文。
 - 同步轉錄僅存原稿。背景工作在原稿存妥後才進入 AI 校正。校正輪數為 0 時會略過詞庫和字幕整理。翻譯、摘要和小節依工作設定另行執行，中文影片沿用單一中文字幕。
-- 啟用對話 AI 仍可能將文字送往該服務，並依使用量計費。此模式不會呼叫第二個語音供應商重聽。只要本機逐字稿時，使用同步轉錄。
+- 啟用對話 AI 仍可能將文字送往該服務，並依使用量計費。此模式不會呼叫第二個語音供應商重聽，投票用的模型也都在 Mac 上。只要本機逐字稿時，使用同步轉錄。
 - 首次啟動新伺服器會依現有程序套用資料庫第 76 版遷移。升級前保留資料庫備份與前版映像，回復時一起還原。
 
 ## 回聽長句

@@ -84,6 +84,7 @@ func (s *Server) transcriptionProvider(ctx context.Context) (ai.Provider, error)
 				local := managed[0]
 				local.Fallbacks = nil
 				local.Protocol = "openai"
+				local.Peers = ai.LocalMLXPeers(s.settings())
 				return local, nil
 			}
 			return chainProvider(managed), nil
