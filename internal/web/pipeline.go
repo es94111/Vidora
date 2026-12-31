@@ -789,10 +789,14 @@ func providerSignature(provider ai.Provider) string {
 	hasher := sha256.New()
 	chain := make([]map[string]string, 0, 1+len(provider.Fallbacks))
 	for _, candidate := range provider.Chain() {
-		chain = append(chain, map[string]string{
+		service := map[string]string{
 			"base_url": candidate.BaseURL, "model": candidate.Model,
 			"protocol": candidate.Protocol, "service_id": candidate.ServiceID,
-		})
+		}
+		if candidate.Voters != "" {
+			service["voters"] = candidate.Voters
+		}
+		chain = append(chain, service)
 	}
 	payload, _ := json.Marshal(chain)
 	hasher.Write(payload)

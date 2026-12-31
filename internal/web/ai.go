@@ -69,28 +69,27 @@ func (s *Server) chatProviderWithin(ctx context.Context, tx *sql.Tx) (ai.Provide
 // transcriptionProvider is chatProvider for speech, which may be configured
 // separately from the chat model.
 func (s *Server) transcriptionProvider(ctx context.Context) (ai.Provider, error) {
-	// Explicit local configuration takes precedence over any managed cloud service.
 	env := ai.EnvironmentTranscriptionProvider(s.settings())
-	if ai.IsLocalMLX(env.Model) {
-		return env, nil
-	}
+	var managed []ai.Provider
 	if s.admin != nil {
-		managed, err := s.admin.ManagedProviders(ctx, "transcription")
-		if err != nil {
+		var err error
+		if managed, err = s.admin.ManagedProviders(ctx, "transcription"); err != nil {
 			return ai.Provider{}, err
 		}
-		if len(managed) > 0 {
-			if ai.IsLocalMLX(managed[0].Model) {
-				local := managed[0]
-				local.Fallbacks = nil
-				local.Protocol = "openai"
-				local.Peers = ai.LocalMLXPeers(s.settings())
-				return local, nil
-			}
-			return chainProvider(managed), nil
-		}
 	}
-	return env, nil
+	// Explicit local configuration takes precedence over any managed cloud service. A Mac
+	// chosen in the administrator interface keeps the audio as private, so it comes first.
+	if len(managed) == 0 || ai.IsLocalMLX(env.Model) && (managed[0].APIKey == "" || !ai.IsLocalMLX(managed[0].Model)) {
+		return env, nil
+	}
+	if ai.IsLocalMLX(managed[0].Model) {
+		local := managed[0]
+		local.Fallbacks = nil
+		local.Protocol = "openai"
+		local.Peers = ai.LocalMLXPeers(s.settings())
+		return local, nil
+	}
+	return chainProvider(managed), nil
 }
 
 // chainProvider promotes a managed chain to the primary provider with its 備援

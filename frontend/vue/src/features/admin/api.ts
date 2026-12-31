@@ -145,6 +145,7 @@ export interface AdminServiceSaveBody {
   tpm: number;
   rpd: number;
   limits_tier: string;
+  voters?: string;
 }
 
 export interface AdminModelsQuery {

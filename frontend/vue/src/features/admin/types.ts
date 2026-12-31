@@ -199,6 +199,8 @@ export interface AdminServiceRow {
   tpm?: number;
   rpd?: number;
   limitsTier?: string;
+  /** Mac transcription: the two models that check the main one, "off", or empty. */
+  voters?: string;
   rpmEffective?: number;
   tpmEffective?: number;
   rpdEffective?: number;
@@ -238,6 +240,8 @@ export function decodeServiceRow(value: unknown): AdminServiceRow | null {
   if (rpd !== null) row.rpd = rpd;
   const tier = optStr(value.limits_tier);
   if (tier !== null) row.limitsTier = tier;
+  const voters = optStr(value.voters);
+  if (voters !== null) row.voters = voters;
   const rpmEffective = int(value.rpm_effective);
   if (rpmEffective !== null) row.rpmEffective = rpmEffective;
   const tpmEffective = int(value.tpm_effective);

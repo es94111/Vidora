@@ -49,7 +49,7 @@ func TestSavedReadingSpeechUpgradeFromV67(t *testing.T) {
 			if err := data.CreateReadingVoicePreset(ctx, "owner", "elevenlabs", "SavedVoice", "原音色"); err != nil {
 				t.Fatal(err)
 			}
-			if applied, err := Apply(ctx, handle); err != nil || !slices.Equal(applied, []int{68, 69, 70, 71, 72, 73, 74, 75, 76}) {
+			if applied, err := Apply(ctx, handle); err != nil || !slices.Equal(applied, []int{68, 69, 70, 71, 72, 73, 74, 75, 76, 77}) {
 				t.Fatalf("v67 upgrade = %v (%v), want v68 through v76", applied, err)
 			}
 			if applied, err := Apply(ctx, handle); err != nil || len(applied) != 0 {

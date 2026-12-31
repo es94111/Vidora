@@ -272,28 +272,47 @@ func (s *Service) SaveService(ctx context.Context, actor string, payload map[str
 		if err != nil {
 			return err
 		}
+		voters, err := OptionalText(valueOr(payload, "voters", defaultValue(old["voters"], "")), "投票模型", 400)
+		if err != nil {
+			return err
+		}
+		if kind == transcriptionKind && ai.IsLocalMLX(model) {
+			if !ai.LocalMLXEndpoint(baseURL) {
+				return New(400, "Mac 轉錄只能使用本機、內網或 Tailscale 的 IP 位址。")
+			}
+			var valid bool
+			if voters, valid = ai.LocalMLXVoters(model, voters); !valid {
+				return New(400, "投票需要另外兩個不同的 Mac 模型，也不能和主要模型相同。")
+			}
+		} else {
+			voters = ""
+		}
 		now := store.Now()
 		if _, err := tx.ExecContext(ctx,
 			"INSERT INTO ai_services(id, name, kind, base_url, model, protocol, key_id, backup_id, enabled, is_default, "+
-				"retry_count, retry_wait_seconds, rpm, tpm, rpd, limits_tier, created_at, updated_at) "+
-				"VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name, "+
+				"retry_count, retry_wait_seconds, rpm, tpm, rpd, limits_tier, voters, created_at, updated_at) "+
+				"VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name, "+
 				"base_url = excluded.base_url, model = excluded.model, protocol = excluded.protocol, key_id = excluded.key_id, "+
 				"backup_id = excluded.backup_id, enabled = excluded.enabled, is_default = excluded.is_default, retry_count = excluded.retry_count, "+
 				"retry_wait_seconds = excluded.retry_wait_seconds, rpm = excluded.rpm, tpm = excluded.tpm, rpd = excluded.rpd, "+
-				"limits_tier = excluded.limits_tier, updated_at = excluded.updated_at",
+				"limits_tier = excluded.limits_tier, voters = excluded.voters, updated_at = excluded.updated_at",
 			id, name, kind, baseURL, model, protocol, keyID, backupID, enabled, isDefault,
-			retryCount, retryWaitSeconds, rpm, tpm, rpd, limitsTier, now, now); err != nil {
+			retryCount, retryWaitSeconds, rpm, tpm, rpd, limitsTier, voters, now, now); err != nil {
 			return err
 		}
 		action := "service.update"
 		if creating {
 			action = "service.create"
 		}
-		if err := Audit(ctx, tx, actor, action, id, jsonDetail(
+		detail := []any{
 			"kind", kind, "protocol", protocol, "enabled", enabled != 0,
 			"is_default", isDefault != 0, "key_id", keyID, "backup_id", backupID,
 			"retry_count", retryCount, "retry_wait_seconds", retryWaitSeconds,
-			"rpm", rpm, "tpm", tpm, "rpd", rpd, "limits_tier", limitsTier)); err != nil {
+			"rpm", rpm, "tpm", tpm, "rpd", rpd, "limits_tier", limitsTier}
+		if voters != "" {
+			detail = append(detail, "voters", voters)
+		}
+		if err := Audit(ctx, tx, actor, action, id, jsonDetail(detail...)); err != nil {
 			return err
 		}
 		result = map[string]any{"id": id, "name": name, "kind": kind}
@@ -373,6 +392,7 @@ func (s *Service) managedProvider(row map[string]any, key string) ai.Provider {
 		ServiceID:       stringValue(row["id"]),
 		ServiceName:     stringValue(row["name"]),
 		KeyID:           stringValue(row["key_id"]),
+		Voters:          stringValue(row["voters"]),
 		Retry: &ai.RetryPolicy{
 			Retries:     numberValue(row["retry_count"]),
 			WaitSeconds: numberValue(row["retry_wait_seconds"]),

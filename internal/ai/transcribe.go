@@ -146,6 +146,9 @@ func openAITranscribe(ctx context.Context, client Doer, provider Provider, baseU
 	switch {
 	case IsLocalMLX(provider.Model):
 		fields = append(fields, [2]string{"transcript_mode", "verbatim"}, [2]string{"timestamp_granularities[]", "word"})
+		if provider.Voters != "" {
+			fields = append(fields, [2]string{"voters", provider.Voters})
+		}
 	case textOnlyModel(provider.Model):
 		fields = [][2]string{{"model", provider.Model}, {"response_format", "json"}}
 	case speakerModel(provider.Model):
@@ -206,6 +209,9 @@ func openAITranscribe(ctx context.Context, client Doer, provider Provider, baseU
 	reply, err := decodeTranscriptionReply(response.Body, "轉錄服務回應無法解析")
 	if err == nil && IsLocalMLX(provider.Model) && (response.Status/100 != 2 || reply["transcript_mode"] != "verbatim") {
 		return nil, runtimeErrorf("本機 MLX 服務未確認逐字轉錄模式。")
+	}
+	if err == nil && IsLocalMLX(provider.Model) && provider.Voters != "" && !usedModels(reply, provider) {
+		return nil, runtimeErrorf("這台 Mac 的轉錄服務沒有使用所選的模型，請更新 Mac 上的轉錄程式。")
 	}
 	return reply, err
 }

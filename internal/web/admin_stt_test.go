@@ -199,6 +199,77 @@ func TestLocalMLXUsesAnotherMacWhenOneIsGone(t *testing.T) {
 	}
 }
 
+// Audio meant for a Mac stays off the cloud whichever way the Mac was set up, and a Mac
+// chosen on the page counts even when the environment names one too.
+func TestMacChosenOnThePageComesFirst(t *testing.T) {
+	s, _, managed := adminTestServerWith(t, func(opts *Options) {
+		opts.Environment = map[string]string{"VIDORA_TRANSCRIPTION_MODEL": ai.LocalMLXModel, "VIDORA_TRANSCRIPTION_API_KEY": "fixture",
+			"VIDORA_TRANSCRIPTION_BASE_URL": "http://100.64.0.10:8766/v1", ai.LocalMLXMoreEnv: "http://100.64.0.11:8766/v1"}
+	})
+	if err := managed.SyncUsers(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	key, err := managed.SaveKey(t.Context(), adminTestStaff, map[string]any{"name": "Speech", "secret": "fake-key-for-tests"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	save := func(payload map[string]any) {
+		t.Helper()
+		payload["name"], payload["kind"], payload["key_id"] = "Speech", "transcription", textOf(key["id"])
+		if _, err := managed.SaveService(t.Context(), adminTestStaff, payload, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	uses := func(baseURL, voters string) {
+		t.Helper()
+		provider, err := s.transcriptionProvider(t.Context())
+		if err != nil || provider.BaseURL != baseURL || provider.Voters != voters || len(provider.Peers) != 1 || len(provider.Fallbacks) != 0 {
+			t.Fatalf("uses %s, voters %q, peers %v, backups %d, %v", provider.BaseURL, provider.Voters, provider.Peers, len(provider.Fallbacks), err)
+		}
+	}
+	uses("http://100.64.0.10:8766/v1", "")
+	save(map[string]any{"base_url": "https://api.example.com/v1", "model": "whisper-1", "is_default": true})
+	uses("http://100.64.0.10:8766/v1", "")
+	save(map[string]any{"base_url": "http://100.64.0.12:8766/v1", "model": ai.LocalMLXModel, "voters": ai.VotersOff, "is_default": true})
+	uses("http://100.64.0.12:8766/v1", ai.VotersOff)
+}
+
+// The Mac gets the models chosen for the service and must say it used them.
+func TestLocalMLXUsesTheChosenModels(t *testing.T) {
+	const voters = "mlx-local/qwen3-asr-1.7b,mlx-local/blackbear-asr"
+	var asked atomic.Value
+	old := false
+	mac := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked.Store(r.FormValue("model") + "|" + r.FormValue("voters"))
+		reply := map[string]any{"transcript_mode": "verbatim", "segments": []any{map[string]any{"text": "好", "start": 0, "end": 1}}}
+		if !old {
+			reply["models"] = []string{r.FormValue("model")}
+			if v := r.FormValue("voters"); v != "off" {
+				reply["models"] = append([]string{r.FormValue("model")}, strings.Split(v, ",")...)
+			}
+		}
+		writeJSON(w, 200, reply)
+	}))
+	defer mac.Close()
+	s := &Server{}
+	try := func(voters string) error {
+		_, err := s.transcribeAudioTracked(t.Context(), nil, ai.Provider{Model: ai.LocalMLXModel, BaseURL: mac.URL, APIKey: "fixture", Voters: voters}, "admin_stt_test.go", "zh", nil)
+		return err
+	}
+	for _, choice := range []string{voters, ai.VotersOff, ""} {
+		if err := try(choice); err != nil || asked.Load() != ai.LocalMLXModel+"|"+choice {
+			t.Fatalf("%q: asked for %v, %v", choice, asked.Load(), err)
+		}
+	}
+	old = true
+	if err := try(voters); err == nil || !strings.Contains(err.Error(), "更新 Mac") {
+		t.Fatalf("an older worker passed: %v", err)
+	}
+	if providerSignature(ai.Provider{Voters: voters}) == providerSignature(ai.Provider{}) {
+		t.Error("clips heard by other models would be reused")
+	}
+}
+
 // The vote becomes the working transcript, with or without proofreading after it. What
 // the main recogniser heard stays in the archive.
 func TestLocalMLXVoteKeepsTheVerbatimTranscript(t *testing.T) {
