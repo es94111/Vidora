@@ -12,16 +12,16 @@
 | TypeScript（經典 API 執行期） | 6.0.3 | devDependencies `typescript` | 供 typescript-eslint 與 vue-tsc，見 §2 |
 | Vue | 3.5.48 | dependencies | stable；與 @vue/compiler-sfc 同版 |
 | Pinia | 4.1.1 | dependencies | peer `vue ^3.5.11`、`typescript >=5.6.0` 皆滿足 |
-| Vite | 8.4.5 | devDependencies | rolldown-based；`build.rolldownOptions`（`rollupOptions` 已 deprecated） |
+| Vite | 8.4.6 | devDependencies | rolldown-based；`build.rolldownOptions`（`rollupOptions` 已 deprecated） |
 | @vitejs/plugin-vue | 6.1.2 | devDependencies | peer vite ^5–^8、vue ^3.2.25/^3.6-rc |
-| vue-tsc | 3.4.4 | devDependencies | 直接以 TS 6.0.3 執行 SFC 型別檢查（§7） |
+| vue-tsc | 3.4.5 | devDependencies | 直接以 TS 6.0.3 執行 SFC 型別檢查（§7） |
 | Vitest | 5.1.2 | devDependencies | engines `^22.12 \|\| ^24 \|\| >=26` |
 | @vitest/coverage-v8 | 5.1.2 | devDependencies | v8 provider |
 | @vue/test-utils | 2.6.0 | devDependencies | peer vue 3.x |
 | jsdom | 31.3.0 | devDependencies | engines `^22.22.2 \|\| ^24.15.0 \|\| >=26` |
 | ESLint | 10.17.0 | devDependencies | 直接相依 @eslint/js 10.0.1（recommended 規則） |
 | eslint-plugin-vue | 10.14.0 | devDependencies | flat/essential + vue-eslint-parser 10.5.1 |
-| typescript-eslint | 8.77.0 | devDependencies | 支援 ESLint 10，TS peer 為 `>=4.8.4 <6.1.0` |
+| typescript-eslint | 8.79.0 | devDependencies | 支援 ESLint 10，TS peer 為 `>=4.8.4 <6.1.0` |
 | Playwright | 1.66.1 | devDependencies | 瀏覽器自動化工具 |
 | @types/node | 26.6.12 | devDependencies | Node 腳本與工具設定型別 |
 
@@ -32,8 +32,8 @@ legacy／Node／工具的型別檢查腳本都直接指向 `typescript-7/bin/tsc
 package.json 的 npm scripts 來選定專案編譯器。兩個 TypeScript 套件都提供同名
 `tsc` bin，直接執行未限定來源的 `tsc` 會交由 npm 決定其路徑。
 
-`typescript@6.0.3` 提供經典編譯器 API。它同時滿足 typescript-eslint 8.77.0
-的 TS peer `>=4.8.4 <6.1.0` 與 vue-tsc 3.4.4 所用的 Volar 2.4.35 peer `<7`，所以
+`typescript@6.0.3` 提供經典編譯器 API。它同時滿足 typescript-eslint 8.79.0
+的 TS peer `>=4.8.4 <6.1.0` 與 vue-tsc 3.4.5 所用的 Volar 2.4.35 peer `<7`，所以
 兩者可用一般 Node 模組解析載入。lint 使用語法規則，SFC 檢查語意見 §7。
 
 TypeScript 7 的套件入口未提供經典編譯器 API，vue-tsc 仍需 `typescript/lib/*` 與
@@ -107,12 +107,12 @@ template 型別錯誤另由 TS 6 語意的 `npm run typecheck:vue` 攔截（見 
 
 | 工具 | engines | 24.20.0 | 26 |
 | --- | --- | --- | --- |
-| vite 8.4.5 | `^20.19.0 \|\| >=22.12.0` | ✅ | ✅ |
+| vite 8.4.6 | `^20.19.0 \|\| >=22.12.0` | ✅ | ✅ |
 | vitest 5.1.2 | `^22.12.0 \|\| ^24.0.0 \|\| >=26.0.0` | ✅ | ✅ |
 | jsdom 31.3.0 | `^22.22.2 \|\| ^24.15.0 \|\| >=26.0.0` | ✅ | ✅ |
 | eslint 10.17.0 | `^20.19.0 \|\| ^22.13.0 \|\| >=24` | ✅ | ✅ |
 | eslint-plugin-vue 10.14.0 | `^18.18.0 \|\| ^20.9.0 \|\| >=21.1.0` | ✅ | ✅ |
-| typescript-eslint 8.77.0 | `^18.18.0 \|\| ^20.9.0 \|\| >=21.1.0` | ✅ | ✅ |
+| typescript-eslint 8.79.0 | `^18.18.0 \|\| ^20.9.0 \|\| >=21.1.0` | ✅ | ✅ |
 | playwright 1.66.1 | `>=20` | ✅ | ✅ |
 | typescript 7.1.2 | `>=16.20.0` | ✅ | ✅ |
 
@@ -226,3 +226,9 @@ CJS cache 導向提供經典 TypeScript API。現行工具鏈以 TypeScript 6 �
   格式化 API 驗證 Vue 測試工具使用的輸出形式。
 - `npm audit --package-lock-only` 從 11 筆中度項目降為 0。升級後的 TypeScript
   工具分工見 §2。前端建置配置改用 `.mts`，以 ESM 形式載入 Vite 設定。
+
+## 10. 套件升級（2026-12-31）
+
+- katex 0.19.6、vite 8.4.6、vue-tsc 3.4.5、typescript-eslint 8.79.0，並更新鎖定檔內的間接套件。
+- js-beautify 2.1.0 已原生依賴 glob 15 與 editorconfig 4，移除 §9 的 `overrides`。
+- `typescript` 留在 6.0.3，因為 typescript-eslint 8.79.0 的 peer 仍是 `<6.1.0`。編譯由 `typescript-7` 別名執行，已是最新的 7.1.2。
