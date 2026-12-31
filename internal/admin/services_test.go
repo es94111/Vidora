@@ -245,6 +245,58 @@ func TestListServicesMergesEnvironment(t *testing.T) {
 	}
 }
 
+func TestMacServiceKeepsItsModels(t *testing.T) {
+	service := adminStore(t, map[string]string{"VIDORA_CHAT_API_KEY": adminSecret})
+	const cohere, qwen, bear = ai.LocalMLXModel, "mlx-local/qwen3-asr-1.7b", "mlx-local/blackbear-asr"
+	payload := func(changes map[string]any) map[string]any {
+		value := map[string]any{"name": "Mac", "kind": "transcription", "base_url": "http://100.64.0.10:8766/v1",
+			"model": cohere, "key_id": "environment:chat", "voters": qwen + ", " + bear}
+		for key, change := range changes {
+			value[key] = change
+		}
+		return value
+	}
+	for _, wrong := range []map[string]any{{"voters": qwen}, {"voters": qwen + "," + qwen}, {"voters": cohere + "," + bear},
+		{"voters": "whisper-1," + bear}, {"voters": qwen + "," + bear + "," + cohere}, {"base_url": "https://api.example.com/v1"}} {
+		statusMessage(t, saveServiceErr(service, payload(wrong), nil), 400)
+	}
+	created, err := service.SaveService(t.Context(), adminStaff, payload(nil), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := ptr(stringValue(created["id"]))
+	voters := func() string {
+		t.Helper()
+		managed, err := service.ManagedProviders(t.Context(), "transcription")
+		if err != nil || len(managed) == 0 {
+			t.Fatalf("%v, %v", managed, err)
+		}
+		tested, err := service.transcriptionTestProvider(t.Context(), *id)
+		if err != nil || tested.Voters != managed[0].Voters {
+			t.Fatalf("a test uses %q, a job %q (%v)", tested.Voters, managed[0].Voters, err)
+		}
+		return managed[0].Voters
+	}
+	if got := voters(); got != qwen+","+bear {
+		t.Fatalf("voters = %q", got)
+	}
+	// A page that does not know the setting keeps it. Another model drops it.
+	if err := saveServiceErr(service, map[string]any{"name": "Renamed"}, id); err != nil || voters() != qwen+","+bear {
+		t.Fatalf("%v, voters = %q", err, voters())
+	}
+	if err := saveServiceErr(service, map[string]any{"voters": ai.VotersOff}, id); err != nil || voters() != ai.VotersOff {
+		t.Fatalf("%v, voters = %q", err, voters())
+	}
+	if err := saveServiceErr(service, map[string]any{"model": "whisper-1"}, id); err != nil || voters() != "" {
+		t.Fatalf("%v, voters = %q", err, voters())
+	}
+	for _, model := range []string{cohere, qwen, bear} {
+		if ModelRole(model, nil) != transcriptionKind {
+			t.Errorf("%s is not listed for transcription", model)
+		}
+	}
+}
+
 func TestSaveServiceValidation(t *testing.T) {
 	service := adminStore(t, map[string]string{"VIDORA_CHAT_API_KEY": adminSecret})
 	ctx := context.Background()

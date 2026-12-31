@@ -1,4 +1,5 @@
 """Contract checks that run without loading weights or sending audio anywhere."""
+import contextlib
 import io
 import json
 import tempfile
@@ -8,8 +9,8 @@ from types import SimpleNamespace
 import wave
 import zipfile
 
-from local_stt import audio_samples, transcribe
-from voting import chinese, sentences, vote
+from local_stt import MODEL, audio_samples, chosen_names, transcribe
+from voting import BLACKBEAR_NAME, QWEN_NAME, Ears, chinese, sentences, vote
 from tune import check_reports, distance, ensure_separate, normalized, read_sets, regression
 
 
@@ -68,17 +69,54 @@ class Contracts(unittest.TestCase):
         def generate(samples, language, **_):
             return SimpleNamespace(text="公寓流量", segments=[dict(text="公寓流量", start=0, end=3, words=[dict(word="公", start=1, end=2)])])
 
+        class Fake(Ears):
+            answers = {QWEN_NAME: "公域流量", BLACKBEAR_NAME: "公域流量。"}
+
+            def hear(self, name, samples):
+                return super().hear(name, samples) if name == MODEL else (self.answers[name], [])
+
         model = SimpleNamespace(generate=generate)
+        ears, three = Fake(model), [MODEL, QWEN_NAME, BLACKBEAR_NAME]
         for language in ("zh-TW", "auto"):
-            reply = transcribe(model, sound.getvalue(), language, SimpleNamespace(hear=lambda _: ["公域流量", "公域流量。"]))
+            reply = transcribe(model, sound.getvalue(), language, ears, three)
             self.assertEqual([s["text"] for s in reply["segments"]], ["公寓流量"])
             self.assertEqual(reply["segments"][0]["vote"], {"text": "公域流量", "complete": True})
-        reply = transcribe(model, sound.getvalue(), "zh", SimpleNamespace(hear=lambda _: ["公域流量", None]))
+            self.assertEqual(len(reply["segments"][0]["words"]), 1)
+        # Another main recogniser: its words are the original, alone or checked by the others.
+        reply = transcribe(model, sound.getvalue(), "zh", ears, [QWEN_NAME, MODEL, BLACKBEAR_NAME])
+        self.assertEqual((reply["text"], reply["segments"][0]["vote"]["text"]), ("公域流量", ""))
+        reply = transcribe(model, sound.getvalue(), "zh", ears, [QWEN_NAME])
+        self.assertEqual((reply["text"], "vote" in reply["segments"][0]), ("公域流量", False))
+        ears.answers = {QWEN_NAME: "公域流量"}
+        with contextlib.redirect_stderr(io.StringIO()):
+            reply = transcribe(model, sound.getvalue(), "zh", ears, three)
         self.assertEqual(reply["segments"][0]["vote"], {"text": "", "complete": False})
         for language in ("en", "ja"):  # only measured for Chinese
-            self.assertNotIn("vote", transcribe(model, sound.getvalue(), language, SimpleNamespace(hear=self.fail))["segments"][0])
+            self.assertNotIn("vote", transcribe(model, sound.getvalue(), language, ears, three)["segments"][0])
         self.assertTrue(chinese("我用 Claude Code 寫程式"))
         self.assertFalse(chinese("今日は会議です") or chinese("Hello there"))
+
+    def test_the_request_chooses_among_the_installed_models(self):
+        with tempfile.TemporaryDirectory() as folder:
+            ears = Ears(None, MODEL, Path(folder) / "qwen", Path(folder) / "blackbear")
+            self.assertEqual(ears.names(), [MODEL])
+            self.assertEqual(chosen_names({"model": MODEL}, ears, False), [MODEL])
+            with self.assertRaises(LookupError):
+                chosen_names({"model": MODEL}, ears, True)
+            for name in ("qwen/config.json", "blackbear/venv/bin/python", "blackbear/model/config.json"):
+                (Path(folder) / name).parent.mkdir(parents=True, exist_ok=True)
+                (Path(folder) / name).touch()
+            three = [MODEL, QWEN_NAME, BLACKBEAR_NAME]
+            self.assertEqual(ears.names(), three)
+            self.assertEqual(chosen_names({"model": MODEL}, ears, True), three)
+            self.assertEqual(chosen_names({"model": MODEL, "voters": "off"}, ears, True), [MODEL])
+            self.assertEqual(chosen_names({"model": QWEN_NAME}, ears, True), [QWEN_NAME])
+            self.assertEqual(chosen_names({"model": QWEN_NAME, "voters": f"{BLACKBEAR_NAME},{MODEL}"}, ears, False),
+                             [QWEN_NAME, BLACKBEAR_NAME, MODEL])
+            for wrong in ({"model": "whisper-1"}, {"model": MODEL, "voters": QWEN_NAME},
+                          {"model": MODEL, "voters": f"{MODEL},{QWEN_NAME}"}, {"model": MODEL + "@other"}):
+                with self.assertRaises(LookupError):
+                    chosen_names(wrong, ears, False)
 
     def test_audio_validation(self):
         for data in [wav(2), wav()[:-1]]:

@@ -13,6 +13,11 @@ RATE = 16000
 DATA = Path(__file__).resolve().parents[2] / "data"
 QWEN = DATA / "Qwen3-ASR-1.7B"
 BLACKBEAR = DATA / "blackbear"  # venv/ with its own packages, model/ with the weights
+# The names Vidora picks them by. A tuned Cohere has "@" and its version at the end.
+COHERE_NAME = "mlx-community/cohere-transcribe-2.0-bf16"
+QWEN_NAME = "mlx-local/qwen3-asr-1.7b"
+BLACKBEAR_NAME = "mlx-local/blackbear-asr"
+LABELS = {COHERE_NAME: "Cohere Transcribe 2", QWEN_NAME: "Qwen3-ASR 1.7B", BLACKBEAR_NAME: "BlackBear ASR（黑熊）"}
 PATIENCE = 120  # seconds BlackBear gets for one sentence
 
 # Spellings that count as the same when the three are compared: variants and
@@ -157,22 +162,47 @@ def chinese(text):
     return sum("\u4e00" <= p <= "\u9fff" for p in parts) * 2 > len(parts) and kana * 20 < len(parts)
 
 
-class Voters:
-    """The two recognisers that check Cohere. Both stay on this Mac."""
+class Ears:
+    """The recognisers on this Mac by the name Vidora uses. All of them stay on it.
 
-    def __init__(self, qwen=QWEN, blackbear=BLACKBEAR):
-        self.folder, self.child = Path(blackbear), None
+    Cohere is there from the start. The other two load when they are first asked.
+    """
+
+    def __init__(self, cohere, name=COHERE_NAME, qwen=QWEN, blackbear=BLACKBEAR):
+        self.cohere, self.cohere_name = cohere, name
+        self.qwen_folder, self.folder = Path(qwen), Path(blackbear)
         self.python = self.folder / "venv" / "bin" / "python"
-        for needed in (Path(qwen) / "config.json", self.python, self.folder / "model" / "config.json"):
-            if not needed.exists():
-                raise FileNotFoundError(f"三模型投票缺少檔案：{needed}")
-        from mlx_audio.stt import load
-        self.qwen = load(str(qwen))
+        self.qwen = self.child = None
 
-    def second(self, samples):
-        return self.qwen.generate(samples, language="Chinese").text.strip()
+    def names(self):
+        """Those installed here, the recommended one first."""
+        needed = {QWEN_NAME: [self.qwen_folder / "config.json"],
+                  BLACKBEAR_NAME: [self.python, self.folder / "model" / "config.json"]}
+        return [self.cohere_name] + [name for name, files in needed.items() if all(f.exists() for f in files)]
 
-    def third(self, samples):
+    def hear(self, name, samples):
+        """(text, words with their times). Only Cohere tells the times."""
+        if name == self.cohere_name:
+            result = self.cohere.generate(samples, language="zh", transcript_mode="verbatim", word_timestamps=True)
+            return result.text.strip(), [word for part in result.segments for word in part.get("words", [])]
+        if name == QWEN_NAME:
+            if self.qwen is None:
+                from mlx_audio.stt import load
+                self.qwen = load(str(self.qwen_folder))
+            return self.qwen.generate(samples, language="Chinese").text.strip(), []
+        if name == BLACKBEAR_NAME:
+            return self.ask_blackbear(samples), []
+        raise ValueError("沒有這個模型")
+
+    def check(self, name, samples):
+        """The text of a recogniser that only votes. None when it fails, and the main one stands."""
+        try:
+            return self.hear(name, samples)[0]
+        except Exception as failure:
+            print(f"第二意見失敗：{type(failure).__name__}", file=sys.stderr, flush=True)  # never the text
+            return None
+
+    def ask_blackbear(self, samples):
         """BlackBear needs packages of its own, so it runs in its own Python."""
         if self.child is None or self.child.poll() is not None:
             self.child = subprocess.Popen(
@@ -191,17 +221,6 @@ class Voters:
         if "text" not in reply:
             raise RuntimeError("BlackBear 沒有回應")
         return reply["text"]
-
-    def hear(self, samples):
-        """Both answers. One that fails is None, and Cohere's text stands."""
-        heard = []
-        for listen in (self.second, self.third):
-            try:
-                heard.append(listen(samples))
-            except Exception as failure:
-                print(f"第二意見失敗：{type(failure).__name__}", file=sys.stderr, flush=True)  # never the text
-                heard.append(None)
-        return heard
 
     def close(self):
         if self.child is not None and self.child.poll() is None:

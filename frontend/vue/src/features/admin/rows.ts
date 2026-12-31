@@ -9,6 +9,7 @@
  * test decides what "編輯 / 測試連線 / 撤銷登入…" do; the rules for *who*
  * sees each action stay here (M01/M02/M03/M08).
  */
+import { isMacModel, macServiceSummary } from "./macSpeech";
 import {
   activityOwner,
   activitySeconds,
@@ -153,7 +154,9 @@ export function serviceRow(service: AdminServiceRow, ctx: ServiceRowContext, han
     key: service.id,
     cells: [
       cellLines(service.name, service.baseUrl),
-      cellLines(kindLabel(service.kind), `${service.model} · ${protocolLabel(service.protocol)}`),
+      cellLines(kindLabel(service.kind), isMacModel(service.model)
+        ? macServiceSummary(service.model, service.voters)
+        : `${service.model} · ${protocolLabel(service.protocol)}`),
       { kind: "lines", primary: service.keyId || "未綁定", secondary: service.keyAvailable ? "金鑰可用" : "金鑰未設定或已停用", monoSecondary: true },
       { kind: "badges", badges: stateBadges, note: serviceCallLimits(service, ctx.limitsDocument) },
       { kind: "badges", badges: [badge(service.readOnly ? "環境 · 唯讀" : sourceLabel(service.source), service.readOnly ? "muted" : "teal")] },

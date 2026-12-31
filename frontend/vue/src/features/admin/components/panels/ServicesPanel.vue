@@ -12,11 +12,12 @@
  * - X28: the tier preview renders 原廠未公布 for missing figures instead of
  *   zeros.
  */
-import { computed, onBeforeUnmount, ref, watch, type ComputedRef, type Ref } from "vue";
+import { computed, onBeforeUnmount, ref, type ComputedRef, type Ref } from "vue";
 import AdminTable from "../AdminTable.vue";
 import AdminPagination from "../AdminPagination.vue";
 import AdminEditorDialog from "../AdminEditorDialog.vue";
 import ModelLimitsCatalog from "./ModelLimitsCatalog.vue";
+import MacSpeechFields from "./MacSpeechFields.vue";
 import ServiceTestBody from "./ServiceTestBody.vue";
 import { payloadOf, usePanelContext } from "../../panel";
 import { serviceRow, SERVICE_HEADERS, type ServiceRowContext } from "../../rows";
@@ -28,6 +29,7 @@ import {
   PROTOCOL_CHOICES,
   resolveLimitsEntry,
 } from "../../format";
+import { isMacModel, macModelLabel, readMacChoice, votersOf, type MacChoice } from "../../macSpeech";
 import { SECTIONS, can } from "../../sections";
 import { LOCAL_ENDPOINT_HELP_HOSTS, validateApiEndpoint } from "../../validate";
 import type { AdminTableModel } from "../../rowModel";
@@ -129,6 +131,9 @@ interface EditorState {
   protocol: string;
   keyId: string;
   model: string;
+  /** The models of the Mac transcription service, or null for any other service. */
+  mac: MacChoice | null;
+  macInstalled: string[] | null;
   temporaryKey: string;
   modelOptions: { recommended: { id: string; label: string | null }[]; other: { id: string; label: string | null }[] };
   modelStatus: string;
@@ -159,7 +164,7 @@ function snapshot(state: EditorState): string {
   return JSON.stringify([
     state.name, state.kind, state.baseUrl, state.protocol, state.keyId, state.model,
     Boolean(state.temporaryKey), state.tier, state.retryCount, state.retryWait,
-    state.rpm, state.tpm, state.rpd, state.enabled, state.isDefault, state.backupId,
+    state.rpm, state.tpm, state.rpd, state.enabled, state.isDefault, state.backupId, state.mac,
   ]);
 }
 
@@ -197,6 +202,8 @@ async function openEditor(service: AdminServiceRow | null, clone = false): Promi
     protocol: service?.protocol || "auto",
     keyId: service?.keyId || "",
     model: service?.model || "",
+    mac: service && isMacModel(service.model) ? readMacChoice(service.model, service.voters, false) : null,
+    macInstalled: null,
     temporaryKey: "",
     modelOptions: { recommended: [], other: [] },
     modelStatus: "尚未讀取模型清單。",
@@ -217,7 +224,36 @@ async function openEditor(service: AdminServiceRow | null, clone = false): Promi
   editorError.value = "";
   editorOpen.value = true;
   store.guards.editorOpen = true;
-  applyTier();
+  if (state.mac) state.modelStatus = MAC_STATUS;
+  else applyTier();
+}
+
+const MAC_STATUS = "還沒檢查。Mac 正在轉錄時，要等手上那一段做完才會回應。";
+
+/** "mac" is a transcription service whose models run on the user's own Mac. */
+function chooseKind(event: Event): void {
+  const state = editor.value;
+  if (!state) return;
+  const choice = (event.target as HTMLSelectElement).value;
+  const mac = choice === "mac";
+  state.kind = mac ? "transcription" : choice;
+  state.mac = mac ? readMacChoice("", undefined, true) : null;
+  state.macInstalled = null;
+  resetModelOptions(mac ? MAC_STATUS : "服務類型已變更，請重新讀取模型清單。");
+  if (!mac) applyTier();
+}
+
+async function checkMac(): Promise<void> {
+  const state = editor.value;
+  if (!state) return;
+  state.macInstalled = null;
+  await loadModels();
+  if (editor.value !== state || state.modelStatusError) return;
+  state.macInstalled = [...state.modelOptions.recommended, ...state.modelOptions.other].map((item) => item.id).filter(isMacModel);
+  state.modelStatusError = !state.macInstalled.length;
+  state.modelStatus = state.macInstalled.length
+    ? `這台 Mac 已安裝：${state.macInstalled.map(macModelLabel).join("、")}。`
+    : "這個位址有回應，但不是 Vidora 的 Mac 轉錄服務。";
 }
 
 function keyChoices(): [string, string][] {
@@ -292,6 +328,7 @@ function resetModelOptions(message = "端點或 API 格式已變更，請重新�
   if (!state) return;
   modelGeneration += 1;
   state.modelOptions = { recommended: [], other: [] };
+  state.macInstalled = null;
   state.modelStatus = message;
   state.modelStatusError = false;
 }
@@ -319,7 +356,7 @@ async function loadModels(): Promise<void> {
   try {
     const result = await ui.api.readModels({
       base_url: state.baseUrl.trim(),
-      protocol: state.protocol,
+      protocol: state.mac ? "openai" : state.protocol,
       kind: state.kind,
       key_id: state.keyId,
       ...(secret ? { secret } : {}),
@@ -404,10 +441,10 @@ async function save(): Promise<void> {
       name: state.name.trim(),
       kind: state.kind,
       base_url: state.baseUrl.trim(),
-      protocol: state.protocol,
-      model: state.model.trim(),
+      protocol: state.mac ? "openai" : state.protocol,
+      model: state.mac ? state.mac.main : state.model.trim(),
       key_id: state.keyId,
-      backup_id: state.backupId,
+      backup_id: state.mac ? "" : state.backupId,
       enabled: state.enabled,
       is_default: state.isDefault,
       retry_count: Number(state.retryCount),
@@ -416,6 +453,7 @@ async function save(): Promise<void> {
       tpm: Number(state.tpm),
       rpd: Number(state.rpd),
       limits_tier: state.tier || "manual",
+      ...(state.mac ? { voters: votersOf(state.mac) } : {}),
     });
     closeEditor();
     store.showNotice("變更已儲存。");
@@ -434,13 +472,6 @@ function create(): void {
   if (!canWrite.value || editorOpen.value) return;
   void openEditor(null);
 }
-
-watch(() => editor.value?.kind, (next, previous) => {
-  if (editor.value && next !== previous) {
-    resetModelOptions("服務類型已變更，請重新讀取模型清單。");
-    applyTier();
-  }
-});
 
 onBeforeUnmount(() => {
   clearTemporaryKey();
@@ -508,18 +539,19 @@ defineExpose({ create, discardGuard });
         </div>
         <div class="form-field">
           <label for="service-kind">服務類型</label>
-          <select id="service-kind" v-model="editor.kind" :disabled="editor.editing || editorBusy">
+          <select id="service-kind" :value="editor.mac ? 'mac' : editor.kind" :disabled="editor.editing || editorBusy" @change="chooseKind">
             <option value="chat">對話</option>
             <option value="transcription">語音轉錄</option>
+            <option value="mac">語音轉錄（我的 Mac）</option>
           </select>
           <p v-if="editor.editing" class="field-help">既有服務無法更改類型；如需不同類型，請新增服務。</p>
         </div>
         <div class="form-field">
-          <label for="service-url">API 端點</label>
-          <input id="service-url" v-model="editor.baseUrl" type="url" required maxlength="1000" placeholder="https://api.example.com/v1" :disabled="editorBusy" @input="resetModelOptions()">
-          <p class="field-help">{{ endpointHelp }}</p>
+          <label for="service-url">{{ editor.mac ? 'Mac 位址' : 'API 端點' }}</label>
+          <input id="service-url" v-model="editor.baseUrl" type="url" required maxlength="1000" :placeholder="editor.mac ? 'http://100.64.0.10:8766/v1' : 'https://api.example.com/v1'" :disabled="editorBusy" @input="resetModelOptions()">
+          <p class="field-help">{{ editor.mac ? '填 Mac 上轉錄服務啟動時顯示的網址。只接受本機、內網或 Tailscale 的 IP 位址。' : endpointHelp }}</p>
         </div>
-        <div class="form-field">
+        <div v-if="!editor.mac" class="form-field">
           <label for="service-protocol">API 格式</label>
           <select id="service-protocol" v-model="editor.protocol" :disabled="editorBusy" @change="resetModelOptions()">
             <option v-for="[value, text] in PROTOCOL_CHOICES" :key="value" :value="value">{{ text }}</option>
@@ -531,8 +563,19 @@ defineExpose({ create, discardGuard });
           <select id="service-key" v-model="editor.keyId" required :disabled="editorBusy" @change="resetModelOptions('金鑰已變更，請重新讀取模型清單。')">
             <option v-for="[value, text] in keyChoices()" :key="value" :value="value">{{ text }}</option>
           </select>
-          <p class="field-help">下拉清單只包含金鑰名稱與狀態，不會讀取金鑰內容。請先在 AI 金鑰管理新增或設定環境金鑰。</p>
+          <p class="field-help">下拉清單只包含金鑰名稱與狀態，不會讀取金鑰內容。請先在 AI 金鑰管理新增或設定環境金鑰。<template v-if="editor.mac">這把金鑰要和 Mac 上的 STT_API_KEY 相同。</template></p>
         </div>
+        <MacSpeechFields
+          v-if="editor.mac"
+          :choice="editor.mac"
+          :installed="editor.macInstalled"
+          :status="editor.modelStatus"
+          :status-error="editor.modelStatusError"
+          :disabled="editorBusy"
+          @change="(choice) => { if (editor) editor.mac = choice; }"
+          @check="checkMac"
+        />
+        <template v-if="!editor.mac">
         <div class="form-field">
           <label for="service-model">模型名稱</label>
           <input id="service-model" v-model="editor.model" type="text" required maxlength="160" placeholder="輸入或選擇供應商提供的模型 ID" :disabled="editorBusy" @input="applyTier">
@@ -601,9 +644,11 @@ defineExpose({ create, discardGuard });
           <input id="service-rpd" v-model="editor.rpd" type="number" min="0" max="1000000000" step="1" required :disabled="editorBusy">
           <p class="field-help">每日請求額度；今日額度用完時僅在服務清單提醒、不攔截呼叫。0 代表不設額度。</p>
         </div>
+        </template>
         <label class="check-field"><input v-model="editor.enabled" type="checkbox" :disabled="editorBusy">啟用服務</label>
         <label class="check-field"><input v-model="editor.isDefault" type="checkbox" :disabled="editorBusy">設為此類型的預設服務</label>
-        <div class="form-field">
+        <p v-if="editor.mac" class="inline-note">Mac 連不上時，轉錄會停下來，不會改送雲端。</p>
+        <div v-else class="form-field">
           <label for="service-backup">備援服務</label>
           <select id="service-backup" v-model="editor.backupId" :disabled="editorBusy">
             <option v-for="[value, text] in backupChoices()" :key="value" :value="value">{{ text }}</option>

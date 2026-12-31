@@ -7,10 +7,12 @@ import AdminConfirmHost from "@/features/admin/components/AdminConfirmHost.vue";
 import { createAdminApi, createAdminSessionReader } from "@/features/admin/api";
 import { createAdminClient } from "@/api/clients/admin";
 import { createConfirmController, createDetailController, ADMIN_UI_KEY, type AdminUiBundle } from "@/features/admin/ui";
+import { macServiceSummary, readMacChoice, votersOf } from "@/features/admin/macSpeech";
 import { useAdminStore } from "@/stores/admin";
 
 let wrappers: VueWrapper[] = [];
 let fetchCalls: string[] = [];
+let macModels: { id: string; label: string }[] | null = null;
 let savedBodies: Record<string, unknown>[] = [];
 let releaseServiceSave: ((response: ResponseLike) => void) | null = null;
 let serviceSaveResponse: Promise<ResponseLike>;
@@ -90,6 +92,7 @@ function mountServices(): { wrapper: VueWrapper; store: ReturnType<typeof useAdm
 
 beforeEach(() => {
   fetchCalls = [];
+  macModels = null;
   savedBodies = [];
   releaseServiceSave = null;
   serviceSaveResponse = new Promise((resolve) => {
@@ -105,7 +108,7 @@ beforeEach(() => {
       }));
     }
     if (url.pathname === "/api/admin/services/models") {
-      return Promise.resolve(jsonResponse(200, { models: [{ id: "model-v1", label: "Model v1" }] }));
+      return Promise.resolve(jsonResponse(200, { models: macModels ?? [{ id: "model-v1", label: "Model v1" }] }));
     }
     if (url.pathname === "/api/admin/model-limits") {
       return Promise.resolve(jsonResponse(200, { path: "" }));
@@ -167,5 +170,99 @@ describe("AI service model save confirmation", () => {
     expect(dialog("#service-model")).toBeNull();
     expect(store.guards.editorOpen).toBe(false);
     expect(store.guards.editorBusy).toBe(false);
+  });
+});
+
+const COHERE = "mlx-community/cohere-transcribe-2.0-bf16";
+const QWEN = "mlx-local/qwen3-asr-1.7b";
+const BLACKBEAR = "mlx-local/blackbear-asr";
+
+function valueOf(id: string): string | undefined {
+  return (dialog(`#${id}`) as HTMLSelectElement | null)?.value;
+}
+
+describe("Mac transcription service", () => {
+  async function openMacEditor(): Promise<void> {
+    const { wrapper } = mountServices();
+    panelVm(wrapper).create();
+    await flushPromises();
+    setSelect("service-kind", "mac");
+    await flushPromises();
+  }
+
+  async function saveForm(): Promise<void> {
+    dialog("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await flushPromises();
+    clickButton("確認儲存");
+    await flushPromises();
+  }
+
+  it("names the three models, keeps them different and saves the choice", async () => {
+    await openMacEditor();
+    expect([valueOf("mac-main"), valueOf("mac-voting"), valueOf("mac-second"), valueOf("mac-third")]).toEqual([COHERE, "on", QWEN, BLACKBEAR]);
+    // Cloud-only settings are out of the way.
+    for (const id of ["service-protocol", "service-model", "service-tier", "service-backup"]) expect(dialog(`#${id}`)).toBeNull();
+
+    // Whoever held the model takes the place that became free.
+    setSelect("mac-main", QWEN);
+    await flushPromises();
+    expect([valueOf("mac-main"), valueOf("mac-second"), valueOf("mac-third")]).toEqual([QWEN, COHERE, BLACKBEAR]);
+    setSelect("mac-second", BLACKBEAR);
+    await flushPromises();
+    expect([valueOf("mac-second"), valueOf("mac-third")]).toEqual([BLACKBEAR, COHERE]);
+
+    setInput("service-name", "書房的 Mac");
+    setInput("service-url", "http://100.64.0.10:8766/v1");
+    setSelect("service-key", "k1");
+    await saveForm();
+    expect(savedBodies[0]).toMatchObject({
+      kind: "transcription", protocol: "openai", model: QWEN, voters: `${BLACKBEAR},${COHERE}`, backup_id: "", key_id: "k1",
+    });
+  });
+
+  it("saves a single model without voters", async () => {
+    await openMacEditor();
+    setSelect("mac-voting", "off");
+    await flushPromises();
+    expect(dialog("#mac-second")).toBeNull();
+    setInput("service-name", "Mac");
+    setInput("service-url", "http://100.64.0.10:8766/v1");
+    setSelect("service-key", "k1");
+    await saveForm();
+    expect(savedBodies[0]).toMatchObject({ model: COHERE, voters: "off" });
+  });
+
+  it("marks the models a Mac does not have", async () => {
+    macModels = [{ id: COHERE, label: "Cohere Transcribe 2" }];
+    await openMacEditor();
+    setInput("service-url", "http://100.64.0.10:8766/v1");
+    setSelect("service-key", "k1");
+    clickButton("檢查這台 Mac 裝了哪些模型");
+    await flushPromises();
+    expect(document.body.textContent).toContain("這台 Mac 已安裝：Cohere Transcribe 2。");
+    const labels = Array.from((dialog("#mac-main") as HTMLSelectElement).options, (option) => option.text);
+    expect(labels).toEqual(["Cohere Transcribe 2", "Qwen3-ASR 1.7B（這台 Mac 沒有安裝）", "BlackBear ASR（黑熊）（這台 Mac 沒有安裝）"]);
+  });
+
+  it("leaves other services without voters", async () => {
+    await openMacEditor();
+    setSelect("service-kind", "transcription");
+    await flushPromises();
+    setInput("service-name", "雲端");
+    setInput("service-url", "https://api.example.com/v1");
+    setInput("service-model", "whisper-1");
+    setSelect("service-key", "k1");
+    await saveForm();
+    expect(savedBodies[0]).toMatchObject({ kind: "transcription", model: "whisper-1", protocol: "auto" });
+    expect(savedBodies[0]).not.toHaveProperty("voters");
+  });
+
+  it("says in one line which models a saved service uses", () => {
+    expect(macServiceSummary(COHERE, `${QWEN},${BLACKBEAR}`)).toBe("主要 Cohere Transcribe 2 · 投票 Qwen3-ASR 1.7B、BlackBear ASR（黑熊）");
+    expect(macServiceSummary(QWEN, "off")).toBe("主要 Qwen3-ASR 1.7B · 不投票");
+    // Saved before the choice existed: opening it does not switch voting on or off.
+    expect(macServiceSummary(COHERE, "")).toContain("依 Mac 上的設定");
+    expect(votersOf(readMacChoice(COHERE, "", false))).toBe("");
+    expect(readMacChoice(`${COHERE}@abc`, "off", false)).toMatchObject({ main: `${COHERE}@abc`, voting: "off" });
   });
 });
