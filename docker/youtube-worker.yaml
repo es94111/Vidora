@@ -69,7 +69,7 @@ spec:
         fsGroup: 10001
       containers:
         - name: youtube
-          image: es94111/vidora:v1.139.0
+          image: es94111/vidora:v1.139.1
           command: ["/usr/local/bin/vidora-youtube", "-cluster-worker"]
           env:
             - name: HOME

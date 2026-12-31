@@ -1,14 +1,27 @@
-# Security policy
+# Vidora 安全政策
 
-## Supported versions
+**[私下通報安全問題](https://github.com/es94111/Vidora/security/advisories/new)**
 
-Security fixes are applied to the `main` branch and included in the next release. Older releases are not maintained separately.
+請登入 GitHub，從上方連結或 Vidora 的 **Security → Report a vulnerability** 開啟私密表單。凡是可能讓他人讀取私人影片、逐字稿、帳號資料或取得額外權限的情況，請走這個管道。拿不準是否有安全影響時，也請先私下聯絡。
 
-## Reporting a vulnerability
+若無法使用表單，請透過既有的私人管道聯絡維護者。若尚無聯絡方式，可在 [Issues](https://github.com/es94111/Vidora/issues) **只詢問「請問可以透過哪個私人管道聯絡維護者？」**。在取得非公開管道前，請保留所有細節和附件。公開議題、PR、提交訊息與公開日誌都可能被其他人看見。
 
-Please do not open a public issue for a security problem. Report it privately instead:
+## 支援版本
 
-1. If the repository offers private vulnerability reporting, open the **Security** tab and choose **Report a vulnerability**.
-2. Otherwise, contact the repository owner through a private channel.
+安全修正先合併至 `main`，隨下一次正式發版提供。舊版沒有獨立維護分支。請提供實際使用的版本，即使尚未升級也可以通報。修正是否已發佈，請核對[正式版本](https://github.com/es94111/Vidora/releases)與[安全公告](https://github.com/es94111/Vidora/security/advisories)。
 
-Include the affected version or commit, reproduction steps, and the impact you expect. Reports are acknowledged as soon as possible, and a fix is prepared before details are disclosed.
+## 私密通報要提供什麼
+
+請用已觀察到的資訊填寫。可以略過未知欄位，無需為補齊報告存取他人的資料或在正式站重測。
+
+- **版本與環境**　發版標籤、提交編號或映像摘要，使用網頁、iPhone、API 或 MCP，以及相關的部署方式。
+- **預期與實際結果**　原本應允許哪個角色做什麼，實際發生什麼事。說明影響範圍，區分已確認的現象與推測。
+- **最少必要步驟**　限自己有權測試的環境。以虛構帳號和測試媒體描述操作，必要時附上已遮蔽的錯誤訊息、時間和時區。
+
+即使使用私密表單，也請移除密碼、Cookie、API 金鑰、資料庫連線字串、分享連結與簽名網址。不要附上 `.env`、金鑰匯出檔、資料庫備份、完整日誌、原始影音、逐字稿或提問全文。
+
+## 通報之後
+
+維護者會儘快在私密管道確認收件、釐清影響並準備修正，與通報者協調公開時間。請在修正準備好且雙方確認前，將後續細節留在原私密討論串。若懷疑憑證已外洩，請先通知該服務的管理員撤銷並更換受影響的憑證。
+
+一般安裝、功能與使用問題可先查閱 [README](../README.md) 或使用公開 Issues，請同樣移除個人資料。
