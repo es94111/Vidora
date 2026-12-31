@@ -11,6 +11,8 @@ from email.parser import BytesParser
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
+from voting import BLACKBEAR, QWEN, Voters, chinese, sentences, vote
+
 MODEL = "mlx-community/cohere-transcribe-2.0-bf16"
 DEFAULT_PATH = Path(__file__).resolve().parents[2] / "data" / MODEL.split("/")[-1]
 LANGUAGES = "ar de el en es fr it ja ko nl pl pt vi zh".split()
@@ -41,23 +43,57 @@ def audio_samples(data, limit=240):
     return np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768
 
 
-def transcribe(model, data, language):
+def transcribe(model, data, language, voters=None):
     language = (language or "auto").lower().replace("_", "-").split("-")[0]
     if language != "auto" and language not in LANGUAGES:
         raise ValueError("不支援此語言")
-    result = model.generate(audio_samples(data), language=language,
-                            transcript_mode="verbatim", word_timestamps=True)
+    samples = audio_samples(data)
+    if voters and language == "zh":
+        voted = by_vote(model, samples, voters)
+        if voted:
+            return voted | {"language": language}
+    result = model.generate(samples, language=language, transcript_mode="verbatim", word_timestamps=True)
+    if voters and language == "auto" and chinese(result.text):
+        voted = by_vote(model, samples, voters)
+        if voted:
+            return voted | {"language": ""}
     # The decoder's text is authoritative. Alignment can omit words or punctuation.
     segments = []
     for part in result.segments:
-        if not part["text"].strip():
-            continue
-        words = [{"word": w["word"], "start": float(w["start"]), "end": float(w["end"])}
-                 for w in part.get("words", []) if w.get("start") is not None and w.get("end") is not None]
-        segments.append({"text": part["text"], "start": float(part["start"]),
-                         "end": float(part["end"]), "words": words})
+        if part["text"].strip():
+            segments.append({"text": part["text"], "start": float(part["start"]),
+                             "end": float(part["end"]), "words": timed_words(part)})
     return {"text": result.text, "segments": segments,
             "language": "" if language == "auto" else language, "transcript_mode": "verbatim"}
+
+
+def timed_words(part, offset=0.0):
+    return [{"word": w["word"], "start": offset + float(w["start"]), "end": offset + float(w["end"])}
+            for w in part.get("words", []) if w.get("start") is not None and w.get("end") is not None]
+
+
+def by_vote(model, samples, voters):
+    """Cohere's words sentence by sentence, each with what the three settled on.
+
+    `text` is always what Cohere heard. `vote` holds the other text where the vote differs.
+    """
+    segments = []
+    for first, last in sentences(samples):
+        sound, offset = samples[first:last], first / 16000
+        result = model.generate(sound, language="zh", transcript_mode="verbatim", word_timestamps=True)
+        raw = result.text.strip()
+        if not raw:
+            continue
+        second, third = voters.hear(sound)
+        voted = vote(raw, second, third)
+        segments.append({"text": raw, "start": offset, "end": last / 16000,
+                         "words": [w for part in result.segments for w in timed_words(part, offset)],
+                         "vote": {"text": voted if voted and voted != raw else "",
+                                  "complete": second is not None and third is not None}})
+    if not segments:
+        return None
+    return {"text": "".join(s["text"] for s in segments), "segments": segments,
+            "transcript_mode": "verbatim"}
 
 
 def multipart(content_type, body):
@@ -116,7 +152,7 @@ class Handler(BaseHTTPRequestHandler):
             fields = multipart(self.headers.get("Content-Type", ""), self.rfile.read(size))
             if fields.get("model") != self.server.model_id:
                 return self.reply(400, {"error": "請確認本機模型與調校版本"})
-            result = transcribe(self.server.model, fields["file"], fields.get("language"))
+            result = transcribe(self.server.model, fields["file"], fields.get("language"), self.server.voters)
         except (wave.Error, EOFError, ValueError):
             return self.reply(400, {"error": "請檢查逐字模式、語言與 16 kHz 單聲道 PCM WAV"})
         except Exception:
@@ -139,6 +175,9 @@ def main():
     parser.add_argument("--port", default=8766, type=int)
     parser.add_argument("--model", default=DEFAULT_PATH, type=Path)
     parser.add_argument("--adapter", type=Path)
+    parser.add_argument("--vote", action="store_true", help="中文切成短句，由 Cohere、Qwen、BlackBear 三個模型投票")
+    parser.add_argument("--qwen", default=QWEN, type=Path)
+    parser.add_argument("--blackbear", default=BLACKBEAR, type=Path)
     args = parser.parse_args()
     ip = ipaddress.IPv4Address(args.host)
     allowed = ["127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10"]
@@ -156,11 +195,21 @@ def main():
             version = apply_adapter(server.model, args.adapter)
             check_reports(args.adapter.parent, version)
             server.model_id += "@" + version
-        print(f"本機逐字轉錄就緒 {server.model_id}  http://{ip}:{args.port}/v1", flush=True)
+        server.voters = None
+        if args.vote:
+            import numpy as np
+            os.environ.setdefault("HF_HUB_OFFLINE", "1")
+            server.voters = Voters(args.qwen, args.blackbear)
+            if None in server.voters.hear(np.zeros(16000, dtype=np.float32)):
+                parser.error("Qwen 或 BlackBear 無法啟動，請依 README 檢查安裝")
+        print(f"本機逐字轉錄就緒 {server.model_id}{'（三模型投票）' if args.vote else ''}  http://{ip}:{args.port}/v1", flush=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:
             pass
+        finally:
+            if server.voters:
+                server.voters.close()
 
 
 if __name__ == "__main__":

@@ -34,6 +34,8 @@ type Provider struct {
 	// cannot serve a call at all. The chain stays empty for environment
 	// providers, whose settings belong to the deployment.
 	Fallbacks []Provider
+	// Peers are further Macs that run the same local model with the same key.
+	Peers []string
 }
 
 // Chain is this provider followed by its backup services, the order a failing
@@ -215,7 +217,7 @@ func EnvironmentTranscriptionProvider(env map[string]string) Provider {
 	}
 	if IsLocalMLX(model) {
 		// Never reuse a chat key or a public chat address for this endpoint.
-		return Provider{APIKey: setting(env, "VIDORA_TRANSCRIPTION_API_KEY"), BaseURL: ownBaseURL, Model: model, Protocol: "openai"}
+		return Provider{APIKey: setting(env, "VIDORA_TRANSCRIPTION_API_KEY"), BaseURL: ownBaseURL, Model: model, Protocol: "openai", Peers: LocalMLXPeers(env)}
 	}
 	provider := Provider{APIKey: apiKey, BaseURL: baseURL, Model: model}
 	if protocol != "auto" {

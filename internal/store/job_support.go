@@ -198,6 +198,9 @@ func (s *Store) ApplyAITranscriptCorrection(ctx context.Context, videoID string,
 // ArchiveTidy is the snapshot reason of a transcript before it was tidied.
 const ArchiveTidy = "tidy"
 
+// ArchiveVote names the version before the recognisers' vote was applied.
+const ArchiveVote = "stt-vote"
+
 // ArchiveProofread names the version before a run of the AI correction.
 const ArchiveProofread = "ai_correct"
 

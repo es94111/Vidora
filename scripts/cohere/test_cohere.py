@@ -9,6 +9,7 @@ import wave
 import zipfile
 
 from local_stt import audio_samples, transcribe
+from voting import chinese, sentences, vote
 from tune import check_reports, distance, ensure_separate, normalized, read_sets, regression
 
 
@@ -33,6 +34,51 @@ class Contracts(unittest.TestCase):
         result = transcribe(SimpleNamespace(generate=generate), wav(), "zh-TW")
         self.assertEqual(result["segments"][0]["text"], text)
         self.assertEqual(result["transcript_mode"], "verbatim")
+
+    def test_only_what_two_others_agree_on_changes_the_transcript(self):
+        raw = "我們用公寓流量，賣了三十五份。"
+        self.assertEqual(vote(raw, "我们用公域流量，卖了35份", "我們用公域流量賣了三十五份"), "我們用公域流量，賣了三十五份。")
+        self.assertEqual(vote(raw, "我们用公域流量，卖了35份", "我們用工具流量賣了三十五份"), raw)
+        self.assertIsNone(vote(raw, "我们用公域流量，卖了35份", None))
+        self.assertEqual(vote("打開 Cloud Code", "打开 Claude Code", "打開Claude Code"), "打開 Claude Code")
+        loop = "對" * 40
+        self.assertEqual(vote(loop, "對，沒錯", "對沒錯"), "對，沒錯")
+        self.assertEqual(vote(loop, loop, loop), loop)
+
+    def test_sentences_are_short_and_leave_out_no_speech(self):
+        import numpy as np
+        rng = np.random.default_rng(3)
+        loud = np.repeat(np.tile([.2] * 14 + [.0001], 12), 8000)  # half a second of pause every 7
+        sound = (rng.normal(size=len(loud)) * loud * .3).clip(-1, 1).astype(np.float32)
+        cuts = sentences(sound)
+        self.assertTrue(all(8000 <= b - a <= 20 * 16000 for a, b in cuts))
+        spoken = np.zeros(len(sound), bool)
+        for a, b in cuts:
+            spoken[a:b] = True
+        self.assertGreater(spoken[loud > .01].mean(), .999)
+        self.assertEqual(sentences(np.zeros(16000 * 5, np.float32)), [])
+
+    def test_a_vote_keeps_the_original_beside_it_and_survives_a_missing_answer(self):
+        import numpy as np
+        sound = io.BytesIO()
+        with wave.open(sound, "wb") as f:
+            f.setparams((1, 2, 16000, 0, "NONE", "NONE"))
+            f.writeframes((np.random.default_rng(1).normal(size=64000) * 3000).astype("<i2").tobytes())
+
+        def generate(samples, language, **_):
+            return SimpleNamespace(text="公寓流量", segments=[dict(text="公寓流量", start=0, end=3, words=[dict(word="公", start=1, end=2)])])
+
+        model = SimpleNamespace(generate=generate)
+        for language in ("zh-TW", "auto"):
+            reply = transcribe(model, sound.getvalue(), language, SimpleNamespace(hear=lambda _: ["公域流量", "公域流量。"]))
+            self.assertEqual([s["text"] for s in reply["segments"]], ["公寓流量"])
+            self.assertEqual(reply["segments"][0]["vote"], {"text": "公域流量", "complete": True})
+        reply = transcribe(model, sound.getvalue(), "zh", SimpleNamespace(hear=lambda _: ["公域流量", None]))
+        self.assertEqual(reply["segments"][0]["vote"], {"text": "", "complete": False})
+        for language in ("en", "ja"):  # only measured for Chinese
+            self.assertNotIn("vote", transcribe(model, sound.getvalue(), language, SimpleNamespace(hear=self.fail))["segments"][0])
+        self.assertTrue(chinese("我用 Claude Code 寫程式"))
+        self.assertFalse(chinese("今日は会議です") or chinese("Hello there"))
 
     def test_audio_validation(self):
         for data in [wav(2), wav()[:-1]]:

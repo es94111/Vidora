@@ -48,7 +48,7 @@
   },
   "overrides": {
     "js-beautify": {
-      "glob": "15.0.9",
+      "glob": "15.0.20",
       "editorconfig": "4.0.3"
     }
   }
