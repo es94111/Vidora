@@ -49,9 +49,9 @@ RUN set -eu; \
 
 FROM toolchain AS quickjs
 
-# QuickJS-NG v0.18.0, built without quickjs-libc or a module loader.
-ADD --checksum=sha256:a49defe70cbcae9226d9fac025af116e87ebae2440dcff1ca3c80b79e1cdef0b \
-    https://codeload.github.com/quickjs-ng/quickjs/tar.gz/d7215b0ad3fc2c562e8317fd9bca058fd4863804 /tmp/quickjs.tar.gz
+# QuickJS-NG v0.19.0, built without quickjs-libc or a module loader.
+ADD --checksum=sha256:c557a3e5df12ad4d25919b6e09d850ec4e62ad43e7b6690a832d090a25c7bb51 \
+    https://codeload.github.com/quickjs-ng/quickjs/tar.gz/1be9d97be830a174ac53ff64fa3d819d264c62df /tmp/quickjs.tar.gz
 RUN --mount=type=bind,source=docker/qjs.c,target=/tmp/vidora-qjs.c \
     mkdir -p /tmp/quickjs /out \
     && tar -xf /tmp/quickjs.tar.gz --strip-components=1 -C /tmp/quickjs \
