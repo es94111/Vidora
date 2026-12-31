@@ -22,10 +22,10 @@
 | iOS、Compose | [iOS 開發](ios/README.md#開發) 或 [部署說明](docs/deployment.md) | iOS 跑該頁模擬器測試。Compose 跑 `./scripts/check-compose.sh`，它只展開組態 |
 | 文件、版本 | [README](README.md)、[開發與發版](docs/development.md) | 核對相對連結、錨點和命令的工作目錄。改版號另跑 `go test -count=1 ./internal/version` 與 Compose 檢查 |
 
-Go 範例會驗證開啟投票後仍可找回模型原稿。換測試名稱時用 `-v` 確認有 `PASS` 對應的案例。
+Go 範例會驗證後台選模優先順序、送往 Mac 的模型組合，以及投票後仍可找回主要模型原稿。換測試名稱時用 `-v` 確認有 `PASS` 對應的案例。
 
 ```sh
-go test -tags 'sqlite_fts5 sqlite_json1' -count=1 -v ./internal/web -run '^TestLocalMLXVoteKeepsTheVerbatimTranscript$'
+go test -tags 'sqlite_fts5 sqlite_json1' -count=1 -v ./internal/web -run '^Test(MacChosenOnThePageComesFirst|LocalMLXUsesTheChosenModels|LocalMLXVoteKeepsTheVerbatimTranscript)$'
 ```
 
 前端共用檢查如下。舊版腳本與 Vue 都要建置，再從根目錄跑瀏覽器測試。`static/*.js`、`static/vue/` 是產物，請改來源檔。完整型別檢查與 lint 見[前端驗證](docs/development.md#前端驗證)。
@@ -38,7 +38,7 @@ node tests/frontend/run-all.ts
 ## 容易改錯的產品行為
 
 - **API**　保留既有欄位、狀態碼、錯誤封套與權限。變更對外 HTTP API 時，同一次提交更新 [OpenAPI 3.2.1](internal/openapi/openapi.yaml) 和 [端點清單](internal/web/openapi_inventory_test.go)。改公開路由時核對 [fixture](tests/fixtures/public_routes.json) 與[凍結測試](internal/web/public_route_freeze_test.go)。若規格與凍結契約衝突，先按契約保留行為，列出衝突，勿改預期值讓測試過關。
-- **逐字稿**　先封存 `stt-verbatim`，保留語助詞、重複字及原始繁簡。同步轉錄到此為止。背景工作另存投票結果，再依設定校正、整理及翻譯。中文影片的觀看介面只提供繁中字幕與摘要。私人用詞與人名留在個人辭典，公開詞庫與測試用合成例子。
+- **逐字稿**　先把主要模型的逐字原稿封存為 `stt-verbatim`，保留語助詞、重複字及原始繁簡。同步轉錄到此為止。背景工作另存投票結果，再依設定校正、整理及翻譯。中文影片的觀看介面只提供繁中字幕與摘要。私人用詞與人名留在個人辭典，公開詞庫與測試用合成例子。
 - **觀看與 Ask AI**　觀看事件和提問的管理紀錄保存 90 天。分享頁、播放器、工作區 Ask AI 面板和觀看到期提示維持既有觀看者文案，不加入管理紀錄或保存期限說明。保留管理員介面、後端紀錄與[公開隱私說明](docs/administration.md#使用者活動紀錄與隱私)，有人詢問時如實回答。核對 `tests/vue/components/viewer-copy.test.ts`、`tests/frontend/markup-contract.ts` 和 `tests/frontend/sharing_harness.ts`。
 
 ## 資料庫升級

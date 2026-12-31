@@ -96,7 +96,7 @@ curl -fsS http://127.0.0.1:8000/readyz
 
 ## 影片、字幕與 AI
 
-- **從原稿回到原音**　轉錄會先保留模型逐字原稿。背景工作才依設定校正與翻譯。中文影片只顯示繁中字幕和摘要，外語影片可對照原文。詳見[字幕與詞庫](docs/workspace.md#中文語音與逐字稿)、[Mac 多模型投票與聽校](scripts/cohere/README.md)。
+- **從原稿回到原音**　轉錄會先保留模型逐字原稿。背景工作才依設定校正與翻譯。中文影片只顯示繁中字幕和摘要，外語影片可對照原文。詳見[字幕與詞庫](docs/workspace.md#中文語音與逐字稿)、[Mac 模型選擇與投票](scripts/cohere/README.md#在管理後台選擇模型)。
 - **匯入或帶走資料**　可匯入 ASS、SRT、WebVTT、[逐字稿 JSON](docs/workspace.md#逐字稿-json-格式) 或純文字。參考[匯出字幕](docs/workspace.md#下載全部字幕)、[播放副本](docs/workspace.md#mp4-播放副本)及 [iPhone App](ios/README.md)。
 - **分享前先確認**　[分享權限](docs/workspace.md#影片對外分享)與[管理紀錄](docs/administration.md#使用者活動紀錄與隱私)分開管理。觀看事件和 Ask AI 提問等管理紀錄保存 90 天，清除個人聊天不會一併刪除管理紀錄。
 - **選擇模型與資料去向**　使用本機轉錄時，後續文字處理仍會依設定呼叫其他服務。Ask AI 可能送出逐字稿、提問和當前畫面。處理私人內容前，請確認[服務與金鑰](docs/administration.md#設定-ai-服務)、[提問附圖](docs/workspace.md#提問與畫面)及[費用設定](docs/administration.md#ai-成本估算預算與品質)。

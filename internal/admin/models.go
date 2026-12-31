@@ -571,6 +571,7 @@ func (s *Service) transcriptionTestProvider(ctx context.Context, serviceID strin
 		APIKey: key, BaseURL: stringValue(row["base_url"]), Model: stringValue(row["model"]),
 		Protocol: stringValue(row["protocol"]), ModelIsExplicit: true,
 		ServiceID: serviceID, ServiceName: stringValue(row["name"]), KeyID: stringValue(row["key_id"]),
+		Voters: stringValue(row["voters"]),
 	}, nil
 }
 
@@ -582,7 +583,7 @@ func transcriptionTestError(err error) string {
 		}
 		return message
 	}
-	for _, prefix := range []string{"Gemini 轉錄服務沒有收到音訊", "Gemini 轉錄服務沒有回傳文字", ai.MissingAudioHint} {
+	for _, prefix := range []string{"這台 Mac 的轉錄服務", "MLX 轉錄只能", "Gemini 轉錄服務沒有收到音訊", "Gemini 轉錄服務沒有回傳文字", ai.MissingAudioHint} {
 		if strings.HasPrefix(message, prefix) {
 			return message
 		}

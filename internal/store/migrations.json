@@ -1,6 +1,6 @@
 {
  "generated_by": "vidora/migrations.py (frozen at v1.46.0)",
- "latest_version": 76,
+ "latest_version": 77,
  "placeholders": {
   "now": "{{now}}",
   "uuid": "{{uuid}}"
@@ -2130,6 +2130,17 @@
    "statements": [
     {
      "sql": "CREATE TABLE IF NOT EXISTS stt_reviews (\n    video_id TEXT NOT NULL REFERENCES videos(id) ON DELETE CASCADE,\n    source_version INTEGER NOT NULL,\n    sample_id TEXT NOT NULL,\n    start_ms INTEGER NOT NULL,\n    end_ms INTEGER NOT NULL,\n    status TEXT NOT NULL,\n    transcript TEXT NOT NULL,\n    language TEXT NOT NULL,\n    revision INTEGER NOT NULL,\n    updated_at TEXT NOT NULL,\n    PRIMARY KEY (video_id, source_version, sample_id)\n)",
+     "params": []
+    }
+   ]
+  },
+  {
+   "version": 77,
+   "name": "ai_service_voters",
+   "in_place": true,
+   "statements": [
+    {
+     "sql": "ALTER TABLE ai_services ADD COLUMN voters TEXT NOT NULL DEFAULT ''",
      "params": []
     }
    ]

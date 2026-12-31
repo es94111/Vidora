@@ -36,6 +36,9 @@ type Provider struct {
 	Fallbacks []Provider
 	// Peers are further Macs that run the same local model with the same key.
 	Peers []string
+	// Voters are the two local models that check the local main one, or
+	// VotersOff. Empty leaves it to the Mac.
+	Voters string
 }
 
 // Chain is this provider followed by its backup services, the order a failing
@@ -168,8 +171,31 @@ func EnvironmentChatProvider(env map[string]string) Provider {
 // LocalMLXModel identifies Vidora's private, verbatim-only Apple Silicon worker.
 const LocalMLXModel = "mlx-community/cohere-transcribe-2.0-bf16"
 
+// localMLXPrefix marks the worker's other models. Their public names could also be a
+// cloud service's.
+const localMLXPrefix = "mlx-local/"
+
+// VotersOff is a service that uses its main local model alone.
+const VotersOff = "off"
+
 func IsLocalMLX(model string) bool {
-	return model == LocalMLXModel || strings.HasPrefix(model, LocalMLXModel+"@")
+	return model == LocalMLXModel || strings.HasPrefix(model, LocalMLXModel+"@") || strings.HasPrefix(model, localMLXPrefix)
+}
+
+// LocalMLXVoters reads the models that check the main one: two others of the same
+// worker, VotersOff, or nothing.
+func LocalMLXVoters(model, voters string) (string, bool) {
+	voters = strings.TrimSpace(voters)
+	if voters == "" || voters == VotersOff {
+		return voters, true
+	}
+	names := strings.Split(voters, ",")
+	if len(names) != 2 {
+		return "", false
+	}
+	second, third := strings.TrimSpace(names[0]), strings.TrimSpace(names[1])
+	return second + "," + third, IsLocalMLX(second) && IsLocalMLX(third) &&
+		second != third && second != model && third != model
 }
 
 // LocalMLXEndpoint deliberately excludes public hosts, URLs with credentials

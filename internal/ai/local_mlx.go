@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -99,4 +100,15 @@ func localMLXTranscribe(ctx context.Context, client Doer, provider Provider, aud
 		failure = err
 	}
 	return nil, failure
+}
+
+// usedModels tells whether the Mac worked with the models the service names. An older
+// worker ignores the choice.
+func usedModels(reply map[string]any, provider Provider) bool {
+	want := []string{provider.Model}
+	if provider.Voters != VotersOff {
+		want = append(want, strings.Split(provider.Voters, ",")...)
+	}
+	used, _ := reply["models"].([]any)
+	return slices.EqualFunc(used, want, func(name any, want string) bool { return name == want })
 }
