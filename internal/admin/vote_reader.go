@@ -38,6 +38,11 @@ func (s *Service) VoteReader(ctx context.Context) (VoteReader, error) {
 	if err != nil {
 		return VoteReader{}, err
 	}
+	return voteReaderOf(row), nil
+}
+
+// voteReaderOf fills in the built-in texts.
+func voteReaderOf(row map[string]any) VoteReader {
 	reader := VoteReader{
 		Enabled: numberValue(row["enabled"]) != 0, ServiceID: stringValue(row["service_id"]), Model: stringValue(row["model"]),
 		Effort: stringValue(row["effort"]), Prompt: stringValue(row["prompt"]), Terms: stringValue(row["terms"]),
@@ -48,7 +53,7 @@ func (s *Service) VoteReader(ctx context.Context) (VoteReader, error) {
 	if reader.Terms == "" {
 		reader.Terms = ai.VoteReaderTerms
 	}
-	return reader, nil
+	return reader
 }
 
 // voteReaderRow is the saved row, or what a deployment starts with. The prompt and the
@@ -71,24 +76,21 @@ func (s *Service) VoteReaderSettings(ctx context.Context) (map[string]any, error
 	if err != nil {
 		return nil, err
 	}
-	reader, err := s.VoteReader(ctx)
-	if err != nil {
-		return nil, err
-	}
+	reader := voteReaderOf(row)
 	rows, err := queryMaps(ctx, s.Store.DB(),
-		"SELECT id, name, model, is_default FROM ai_services WHERE kind = 'chat' AND enabled = 1 ORDER BY is_default DESC, created_at DESC")
+		"SELECT id, name, is_default FROM ai_services WHERE kind = 'chat' AND enabled = 1 ORDER BY is_default DESC, created_at DESC")
 	if err != nil {
 		return nil, err
 	}
 	services := make([]map[string]any, 0, len(rows))
 	for _, service := range rows {
 		services = append(services, map[string]any{"id": stringValue(service["id"]), "name": stringValue(service["name"]),
-			"model": stringValue(service["model"]), "is_default": numberValue(service["is_default"]) != 0})
+			"is_default": numberValue(service["is_default"]) != 0})
 	}
 	return map[string]any{
 		"enabled": reader.Enabled, "service_id": reader.ServiceID, "model": reader.Model, "effort": reader.Effort,
-		"prompt": reader.Prompt, "prompt_custom": stringValue(row["prompt"]) != "", "prompt_default": ai.VoteReaderPrompt,
-		"terms": reader.Terms, "terms_custom": stringValue(row["terms"]) != "", "terms_default": ai.VoteReaderTerms,
+		"prompt": reader.Prompt, "prompt_default": ai.VoteReaderPrompt,
+		"terms": reader.Terms, "terms_default": ai.VoteReaderTerms,
 		"format": ai.VoteReaderFormat, "services": services, "updated_at": stringValue(row["updated_at"]),
 	}, nil
 }

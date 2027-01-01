@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
 	"strconv"
 	"sync"
 
@@ -60,15 +61,17 @@ func (s *Server) readVotes(ctx context.Context, job *jobs.Context, video map[str
 	if err != nil || !settings.Enabled {
 		return nil, err
 	}
-	if len(readings[0].Heard) == 1 {
-		warn(ctx, job, "Mac 上的轉錄程式還不會回傳三份文字，這次沿用投票結果。請更新 Mac 的 scripts/cohere/local_stt.py 後重新啟動。")
-		return nil, nil
-	}
-	places := []int{}
+	places, older := []int{}, 0
 	for i, reading := range readings {
+		if len(reading.Heard) == 1 { // several Macs can share a video
+			older++
+		}
 		if reading.Disputed() {
 			places = append(places, i)
 		}
+	}
+	if older > 0 {
+		warn(ctx, job, fmt.Sprintf("有 %d 句來自較舊的 Mac 轉錄程式，沒有三份文字，沿用投票結果。請更新每台 Mac 的 scripts/cohere/local_stt.py 後重新啟動。", older))
 	}
 	if len(places) == 0 {
 		return nil, nil
@@ -82,7 +85,7 @@ func (s *Server) readVotes(ctx context.Context, job *jobs.Context, video map[str
 		return nil, nil
 	}
 	provider.Model, provider.Effort, provider.Fallbacks = settings.Model, settings.Effort, nil
-	done := map[string]map[int64]string{}
+	done := map[string]ai.VoteAnswer{}
 	if err := checkpointInto(job, voteReadKey, &done); err != nil {
 		return nil, err
 	}
@@ -97,31 +100,39 @@ func (s *Server) readVotes(ctx context.Context, job *jobs.Context, video map[str
 		return nil, err
 	}
 	complete := s.jobCompleteForJob(ctx, provider, job, "vote_read")
-	failure := readVoteBatches(ctx, job, batches, done, func(batch []int) (map[int64]string, error) {
+	failure := readVoteBatches(ctx, job, batches, done, func(batch []int) (ai.VoteAnswer, error) {
 		messages := ai.VoteReaderMessages(settings.Prompt, settings.Terms, correctionTheme(job, video), readings, batch)
 		for last := false; ; last = true {
 			reply, err := complete(messages, true)
 			if err != nil {
-				return nil, err
+				return ai.VoteAnswer{}, err
 			}
-			if changed, err := ai.ReadVotes(reply, readings, batch); err == nil || last {
-				return changed, err
+			// Asked once more when the reply is unusable or leaves sentences out.
+			if answer, err := ai.ReadVotes(reply, readings, batch); last || err == nil && answer.Read == len(batch) {
+				return answer, err
 			}
 		}
 	})
-	if failure != nil && (jobStopError(ctx, failure) || resumableStageError(ctx, failure)) {
+	// The job resumes once for a failure that may pass. After that the vote is good enough: an
+	// optional step must not cost the whole transcription.
+	resumed := checkpointInt(job, store.AutomaticStageResumesKey, 0) > 0
+	if failure != nil && (jobStopError(ctx, failure) || resumableStageError(ctx, failure) && !resumed) {
 		return nil, failure
 	}
 	read, changed := 0, map[int64]string{}
 	for _, batch := range batches {
 		if answer, ok := done[voteBatchKey(batch)]; ok {
-			read += len(batch)
-			maps.Copy(changed, answer)
+			read += answer.Read
+			maps.Copy(changed, answer.Changed)
 		}
 	}
-	note(ctx, job, fmt.Sprintf("看三份文字判讀了 %d 句，其中 %d 句改用更合理的寫法。", read, len(changed)))
+	note(ctx, job, fmt.Sprintf("看三份文字判讀了 %d 句，建議修改其中 %d 句。", read, len(changed)))
 	if read < len(places) {
-		warn(ctx, job, fmt.Sprintf("有 %d 句沒有判讀成功，沿用投票結果：%s", len(places)-read, clipText(collapseSpaces(failure.Error()), 300)))
+		reason := "模型沒有回答這些句子"
+		if failure != nil {
+			reason = clipText(collapseSpaces(failure.Error()), 300)
+		}
+		warn(ctx, job, fmt.Sprintf("有 %d 句沒有判讀成功，沿用投票結果：%s", len(places)-read, reason))
 	}
 	return changed, nil
 }
@@ -139,13 +150,14 @@ func (s *Server) voteReaderProvider(ctx context.Context, serviceID string) (ai.P
 }
 
 // readVoteBatches asks about the batches that have no answer yet, a few side by side, and
-// keeps each answer as it arrives. An answer nobody can use costs only its own batch. After
-// any other failure no new batch starts, because the next would fail the same way.
-func readVoteBatches(ctx context.Context, job *jobs.Context, batches [][]int, done map[string]map[int64]string,
-	ask func([]int) (map[int64]string, error)) error {
-	var mu sync.Mutex // guards done, failure and stopped
+// keeps each answer as it arrives. An answer nobody can use costs only its own batch, and so
+// does a request the service refuses after it accepted others. After any other failure no
+// new batch starts, because the next would fail the same way.
+func readVoteBatches(ctx context.Context, job *jobs.Context, batches [][]int, done map[string]ai.VoteAnswer,
+	ask func([]int) (ai.VoteAnswer, error)) error {
+	var mu sync.Mutex // guards done, failure, stopped and ended
 	var failure error
-	stopped := false
+	stopped, ended := false, false // ended: failure is what stopped the work
 	open := make(chan []int)
 	var workers sync.WaitGroup
 	for range voteReaderWorkers {
@@ -158,11 +170,12 @@ func readVoteBatches(ctx context.Context, job *jobs.Context, batches [][]int, do
 					_, err = job.SaveCheckpoint(ctx, map[string]any{voteReadKey: maps.Clone(done)})
 					stopped = stopped || err != nil
 					_, _ = job.Report(ctx, fmt.Sprintf("判讀三份文字（%d／%d 批）", len(done), len(batches)), nil, "")
-				} else if !errors.Is(err, ai.ErrVoteReply) {
+				} else if !errors.Is(err, ai.ErrVoteReply) && !(len(done) > 0 && refusedRequest(err)) {
 					stopped = true
 				}
-				if err != nil && (failure == nil || errors.Is(failure, ai.ErrVoteReply)) {
-					failure = err
+				// The error that stopped the work says more than one batch's own.
+				if err != nil && (failure == nil || stopped && !ended) {
+					failure, ended = err, stopped
 				}
 				mu.Unlock()
 			}
@@ -179,7 +192,7 @@ func readVoteBatches(ctx context.Context, job *jobs.Context, batches [][]int, do
 		if !stop {
 			if err := job.Check(ctx); err != nil {
 				mu.Lock()
-				failure, stop = err, true
+				failure, ended, stop = err, true, true
 				mu.Unlock()
 			}
 		}
@@ -191,6 +204,12 @@ func readVoteBatches(ctx context.Context, job *jobs.Context, batches [][]int, do
 	close(open)
 	workers.Wait()
 	return failure
+}
+
+// refusedRequest reports an answer that concerns the request's content, such as a filter.
+func refusedRequest(err error) bool {
+	var plain *ai.PlainError
+	return errors.As(err, &plain) && plain.Status == http.StatusBadRequest
 }
 
 func voteBatchKey(batch []int) string { return strconv.Itoa(batch[0]) }

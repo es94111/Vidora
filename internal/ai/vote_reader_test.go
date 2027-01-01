@@ -50,7 +50,7 @@ func TestReadVotesAppliesOnlyClearEdits(t *testing.T) {
 	all := []VoteReading{reading(1, "不問這句"), reading(4, "他代了三年三年"), reading(5, "我用 cloud code 写")}
 	got, err := ReadVotes("```json\n"+`{"sentences":[{"n":1,"edits":[{"old":"代了","new":"待了"},{"old":"三年","new":"五年"},{"old":"沒有","new":"有"},{"old":"","new":"多"}]},
 		{"n":2,"edits":[{"old":"cloud code","new":"Claude Code"}]}]}`+"\n```", all, []int{1, 2})
-	if want := map[int64]string{4: "他待了三年三年", 5: "我用 Claude Code 寫"}; err != nil || !reflect.DeepEqual(got, want) {
+	if want := (VoteAnswer{Read: 2, Changed: map[int64]string{4: "他待了三年三年", 5: "我用 Claude Code 寫"}}); err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("read = %v (%v), want %v", got, err, want)
 	}
 	for _, wrong := range []string{"好的", `{"sentences":[]}`, `{"sentences":[{"n":3,"edits":[]}]}`, `{"sentences":[{"n":1,"edits":[]},{"n":1,"edits":[]}]}`} {
@@ -59,7 +59,26 @@ func TestReadVotesAppliesOnlyClearEdits(t *testing.T) {
 		}
 	}
 	// A script of its own is no reason to rewrite a sentence.
-	if got, err := ReadVotes(`{"sentences":[{"n":1,"edits":[]}]}`, all, []int{2}); err != nil || len(got) != 0 {
+	if got, err := ReadVotes(`{"sentences":[{"n":1,"edits":[]}]}`, all, []int{2}); err != nil || got.Read != 1 || len(got.Changed) != 0 {
 		t.Errorf("unchanged = %v, %v", got, err)
+	}
+	if got, err := ReadVotes(`{"sentences":[{"n":2,"edits":[]}]}`, all, []int{1, 2}); err != nil || got.Read != 1 {
+		t.Errorf("a sentence left out = %v, %v", got, err)
+	}
+}
+
+func TestEditsKeepToTheSentenceThatWasAsked(t *testing.T) {
+	for name, c := range map[string]struct {
+		text  string
+		edits []voteEdit
+		want  string
+	}{
+		"text another edit wrote": {"甲乙", []voteEdit{{"甲", "乙"}, {"乙", "丙"}}, "乙丙"},
+		"overlapping matches":     {"然後然後然後", []voteEdit{{"然後然後", "然後"}}, "然後然後然後"},
+		"overlapping edits":       {"代了三年", []voteEdit{{"代了", "待了"}, {"了三年", "過三年"}}, "待了三年"},
+	} {
+		if got := applyEdits(c.text, c.edits); got != c.want {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
 	}
 }

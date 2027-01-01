@@ -65,8 +65,12 @@ func TestVoteReaderSettings(t *testing.T) {
 	if err := save(map[string]any{"prompt": ai.VoteReaderPrompt, "terms": ""}); err != nil {
 		t.Fatal(err)
 	}
+	row, err := service.voteReaderRow(ctx, service.Store.DB())
+	if err != nil || row["prompt"] != "" || row["terms"] != "" {
+		t.Errorf("saved = %v, %v", row, err)
+	}
 	settings, err := service.VoteReaderSettings(ctx)
-	if err != nil || settings["prompt_custom"] != false || settings["terms_custom"] != false || settings["prompt"] != ai.VoteReaderPrompt {
+	if err != nil || settings["prompt"] != ai.VoteReaderPrompt || settings["terms"] != ai.VoteReaderTerms {
 		t.Errorf("settings = %v, %v", settings, err)
 	}
 }

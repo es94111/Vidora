@@ -84,7 +84,7 @@ async function save(): Promise<void> {
     });
     keep();
     await store.loadSection();
-    store.showNotice("判讀設定已儲存，下一個轉錄工作開始使用。");
+    store.showNotice("判讀設定已儲存，之後開始的判讀會使用新設定。");
   } catch (cause) {
     error.value = errorMessage(cause);
   } finally {

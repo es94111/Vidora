@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -15,6 +16,7 @@ import (
 	"github.com/es94111/vidora/internal/ai"
 	"github.com/es94111/vidora/internal/jobs"
 	"github.com/es94111/vidora/internal/media"
+	"github.com/es94111/vidora/internal/store"
 )
 
 // voteReader answers the reader's requests and hands all others to the proofreading stub.
@@ -22,6 +24,7 @@ type voteReader struct {
 	mu       sync.Mutex
 	requests []map[string]any
 	status   func(call int) int // an HTTP status to fail a request with, or 0
+	answers  int                // the sentences it answers in one request, or 0 for all
 }
 
 func (v *voteReader) serve(t *testing.T) *httptest.Server {
@@ -61,6 +64,9 @@ func (v *voteReader) serve(t *testing.T) *httptest.Server {
 		for n := 1; strings.Contains(fmt.Sprint(messages[1]), fmt.Sprintf("第 %d 句\n", n)); n++ {
 			sentences = append(sentences, map[string]any{"n": n, "edits": []any{map[string]any{"old": "代了", "new": "待了"}}})
 		}
+		if v.answers > 0 {
+			sentences = sentences[:min(v.answers, len(sentences))]
+		}
 		content, _ := json.Marshal(map[string]any{"sentences": sentences})
 		writeJSON(w, 200, map[string]any{"choices": []any{map[string]any{"message": map[string]string{"content": string(content)}}}})
 	}))
@@ -69,7 +75,7 @@ func (v *voteReader) serve(t *testing.T) *httptest.Server {
 }
 
 // votedFixture is a video whose Mac heard the given number of sentences three ways.
-func votedFixture(t *testing.T, chat *httptest.Server, sentences int, olderMac ...bool) *translateJobFixture {
+func votedFixture(t *testing.T, chat *httptest.Server, sentences int, olderMac ...int) *translateJobFixture {
 	t.Helper()
 	f := newTranslateJobFixture(t, plainSegments("舊版字幕"))
 	storage, err := media.NewLocalStorage(t.TempDir())
@@ -95,7 +101,7 @@ func votedFixture(t *testing.T, chat *httptest.Server, sentences int, olderMac .
 			vote := map[string]any{"text": "", "complete": true, "others": []any{
 				map[string]any{"model": "mlx-local/qwen3-asr-1.7b", "text": strings.Replace(text, "代", "待", 1)},
 				map[string]any{"model": "mlx-local/blackbear-asr", "text": text}}}
-			if len(olderMac) > 0 {
+			if slices.Contains(olderMac, i) {
 				delete(vote, "others")
 			}
 			segments = append(segments, map[string]any{"text": text, "start": at, "end": at + 1.8/float64(sentences), "vote": vote})
@@ -151,7 +157,7 @@ func TestTheReaderDecidesWhatTheRecognisersHeardDifferently(t *testing.T) {
 		!strings.Contains(fmt.Sprint(request["messages"]), "可能出現的詞：示範詞") {
 		t.Errorf("request = %v", request)
 	}
-	if !strings.Contains(log, "判讀了 7 句，其中 7 句") {
+	if !strings.Contains(log, "判讀了 7 句，建議修改其中 7 句") {
 		t.Error(log)
 	}
 	checkpoint, _ := finished["checkpoint"].(map[string]any)
@@ -221,10 +227,62 @@ func TestOnlyWhatTheReaderNeedsIsKept(t *testing.T) {
 
 func TestAnOlderMacIsNamed(t *testing.T) {
 	reader := &voteReader{}
-	f := votedFixture(t, reader.serve(t), 2, true)
+	f := votedFixture(t, reader.serve(t), 3, 0) // the first of three sentences came from it
 	f.readerOn(nil)
-	if _, log := f.transcribeAndCorrect(1); len(reader.requests) != 0 || !strings.Contains(log, "請更新 Mac") {
-		t.Errorf("%d requests, %s", len(reader.requests), log)
+	_, log := f.transcribeAndCorrect(1)
+	if text := strings.Join(f.sources(), ""); strings.Count(text, "待了") != 2 || !strings.Contains(log, "有 1 句來自較舊的 Mac") {
+		t.Errorf("transcript %s, %s", text, log)
+	}
+}
+
+func TestASentenceLeftOutIsAskedOnceMore(t *testing.T) {
+	reader := &voteReader{answers: 2}
+	f := votedFixture(t, reader.serve(t), 3)
+	f.readerOn(nil)
+	_, log := f.transcribeAndCorrect(1)
+	if text := strings.Join(f.sources(), ""); len(reader.requests) != 2 || strings.Count(text, "待了") != 2 || !strings.Contains(log, "有 1 句沒有判讀成功") {
+		t.Errorf("%d requests, transcript %s, %s", len(reader.requests), text, log)
+	}
+}
+
+func TestARefusedBatchLeavesTheOthers(t *testing.T) {
+	reader := &voteReader{status: func(call int) int {
+		if call == voteReaderWorkers+2 { // after the first answers
+			return http.StatusBadRequest
+		}
+		return 0
+	}}
+	sentences := (voteReaderWorkers + 6) * ai.VoteReaderBatch
+	f := votedFixture(t, reader.serve(t), sentences)
+	f.readerOn(nil)
+	_, log := f.transcribeAndCorrect(1)
+	if text := strings.Join(f.sources(), ""); strings.Count(text, "待了") != sentences-ai.VoteReaderBatch || !strings.Contains(log, "有 5 句沒有判讀成功") {
+		t.Errorf("%d read, %s", strings.Count(text, "待了"), log[max(0, len(log)-800):])
+	}
+}
+
+func TestAServiceThatStaysDownDoesNotCostTheTranscript(t *testing.T) {
+	delays := jobCallRetryDelays
+	jobCallRetryDelays = nil
+	t.Cleanup(func() { jobCallRetryDelays = delays })
+	reader := &voteReader{status: func(int) int { return http.StatusInternalServerError }}
+	f := votedFixture(t, reader.serve(t), 2)
+	f.readerOn(nil)
+	first := error(nil)
+	finished, messages := f.run("transcribe", map[string]any{"ai_correction": map[string]any{"passes": 1}}, func(ctx context.Context, job *jobs.Context) error {
+		if err := f.server.jobStepTranscribe(ctx, job); err != nil {
+			return err
+		}
+		if first = f.server.jobStepAICorrect(ctx, job); !resumableStageError(ctx, first) {
+			return fmt.Errorf("first failure: %v", first)
+		}
+		if _, err := job.SaveCheckpoint(ctx, map[string]any{store.AutomaticStageResumesKey: 1}); err != nil {
+			return err
+		}
+		return f.server.jobStepAICorrect(ctx, job)
+	})
+	if finished["status"] != "completed" || !strings.Contains(strings.Join(messages, "\n"), "有 2 句沒有判讀成功") {
+		t.Errorf("%v, %v", finished["error"], messages)
 	}
 }
 

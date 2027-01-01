@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -149,41 +150,70 @@ func recogniserName(model string) string {
 	return model
 }
 
-// ReadVotes applies the reply to the same places and returns the sentences it changed. An
-// edit whose old text is missing or not unique is left out: nobody can tell where it goes.
-func ReadVotes(raw string, all []VoteReading, places []int) (map[int64]string, error) {
+// VoteAnswer is what the reader decided about one batch.
+type VoteAnswer struct {
+	Read    int              `json:"read"`    // the sentences it answered
+	Changed map[int64]string `json:"changed"` // the new text of those it changed
+}
+
+type voteEdit struct {
+	Old string `json:"old"`
+	New string `json:"new"`
+}
+
+// ReadVotes applies the reply to the same places. Sentences the reply leaves out stay as
+// voted and do not count as read.
+func ReadVotes(raw string, all []VoteReading, places []int) (VoteAnswer, error) {
 	var reply struct {
 		Sentences []struct {
-			N     int `json:"n"`
-			Edits []struct {
-				Old string `json:"old"`
-				New string `json:"new"`
-			} `json:"edits"`
+			N     int        `json:"n"`
+			Edits []voteEdit `json:"edits"`
 		} `json:"sentences"`
 	}
 	if err := json.Unmarshal([]byte(jsonReplyText(raw)), &reply); err != nil {
-		return nil, fmt.Errorf("%w：%v", ErrVoteReply, err)
+		return VoteAnswer{}, fmt.Errorf("%w：%v", ErrVoteReply, err)
 	}
 	if len(reply.Sentences) == 0 {
-		return nil, fmt.Errorf("%w：沒有任何句子", ErrVoteReply)
+		return VoteAnswer{}, fmt.Errorf("%w：沒有任何句子", ErrVoteReply)
 	}
-	changed, seen := map[int64]string{}, map[int]bool{}
+	answer, seen := VoteAnswer{Changed: map[int64]string{}}, map[int]bool{}
 	for _, sentence := range reply.Sentences {
 		if sentence.N < 1 || sentence.N > len(places) || seen[sentence.N] {
-			return nil, fmt.Errorf("%w：句子編號不對", ErrVoteReply)
+			return VoteAnswer{}, fmt.Errorf("%w：句子編號不對", ErrVoteReply)
 		}
 		seen[sentence.N] = true
 		reading := all[places[sentence.N-1]]
 		before := oneLine(reading.Voted)
-		text := before
-		for _, edit := range sentence.Edits {
-			if edit.Old != "" && strings.Count(text, edit.Old) == 1 {
-				text = strings.Replace(text, edit.Old, edit.New, 1)
-			}
-		}
-		if text = strings.TrimSpace(text); text != "" && text != before {
-			changed[reading.ID] = text
+		if text := strings.TrimSpace(applyEdits(before, sentence.Edits)); text != "" && text != before {
+			answer.Changed[reading.ID] = text
 		}
 	}
-	return changed, nil
+	answer.Read = len(seen)
+	return answer, nil
+}
+
+// applyEdits replaces each old text at its place in the sentence as it was asked about. An
+// edit is left out when its old text is missing, found twice or already part of another
+// edit: nobody can tell where it goes.
+func applyEdits(text string, edits []voteEdit) string {
+	type span struct {
+		from, to int
+		text     string
+	}
+	spans := []span{}
+	for _, edit := range edits {
+		from := strings.Index(text, edit.Old)
+		if edit.Old == "" || from < 0 || from != strings.LastIndex(text, edit.Old) {
+			continue
+		}
+		next := span{from, from + len(edit.Old), edit.New}
+		if !slices.ContainsFunc(spans, func(s span) bool { return next.from < s.to && s.from < next.to }) {
+			spans = append(spans, next)
+		}
+	}
+	slices.SortFunc(spans, func(a, b span) int { return b.from - a.from })
+	for _, s := range spans {
+		text = text[:s.from] + s.text + text[s.to:]
+	}
+	return text
 }

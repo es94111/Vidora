@@ -1454,7 +1454,7 @@ paths:
     put:
       operationId: adminUpdateVoteReader
       summary: 更新三份文字判讀設定
-      description: 省略的欄位保留原設定。新設定從下一個轉錄工作開始使用。提示詞內容不寫入稽核紀錄。
+      description: 省略的欄位保留原設定。之後開始的判讀會使用新設定。提示詞內容不寫入稽核紀錄。
       tags: [admin]
       x-vidora-auth-level: admin
       security: [{ sessionCookie: [] }]
@@ -30708,7 +30708,7 @@ paths:
     put:
       operationId: v1AdminUpdateVoteReader
       summary: 更新三份文字判讀設定
-      description: '省略的欄位保留原設定。新設定從下一個轉錄工作開始使用。提示詞內容不寫入稽核紀錄。
+      description: '省略的欄位保留原設定。之後開始的判讀會使用新設定。提示詞內容不寫入稽核紀錄。
 
 
         以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
@@ -36528,17 +36528,15 @@ components:
         application/json:
           schema:
             type: object
-            required: [enabled, service_id, model, effort, prompt, prompt_custom, prompt_default, terms, terms_custom, terms_default, format, services, updated_at]
+            required: [enabled, service_id, model, effort, prompt, prompt_default, terms, terms_default, format, services, updated_at]
             properties:
               enabled: { type: boolean, description: 轉錄後是否判讀。 }
               service_id: { type: string, description: 使用的對話服務。空字串表示 AI 校正的預設對話服務。 }
               model: { type: string, description: 判讀用的模型名稱。 }
               effort: { type: string, enum: ["", low, medium, high], description: 思考強度。 }
               prompt: { type: string, description: 目前生效的提示詞。 }
-              prompt_custom: { type: boolean, description: 提示詞是否由管理員改寫。 }
               prompt_default: { type: string, description: 內建提示詞。 }
               terms: { type: string, description: 目前生效的詞清單。 }
-              terms_custom: { type: boolean, description: 詞清單是否由管理員改寫。 }
               terms_default: { type: string, description: 內建詞清單。 }
               format: { type: string, description: 固定接在提示詞後面的回覆格式，不可修改。 }
               services:
@@ -36549,7 +36547,6 @@ components:
                   properties:
                     id: { type: string, description: 服務識別碼。 }
                     name: { type: string, description: 服務名稱。 }
-                    model: { type: string, description: 該服務原本的模型。 }
                     is_default: { type: boolean, description: 是否為預設對話服務。 }
               updated_at: { type: string, description: 最後儲存時間。從未儲存時為空字串。 }
     ReadingTTSSettings:
