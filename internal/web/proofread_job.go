@@ -85,7 +85,10 @@ func (s *Server) jobStepAICorrect(ctx context.Context, job *jobs.Context) error 
 		if checkpointBool(job, "prepare_transcript") {
 			done[tidyKey], done["prepare_transcript"] = true, false
 		}
-		_, err := job.SaveCheckpoint(ctx, done)
+		if _, err := job.SaveCheckpoint(ctx, done); err != nil {
+			return err
+		}
+		_, err := job.DropCheckpoint(ctx, voteReadingsKey, voteReadKey)
 		return err
 	}
 	provider, err := s.chatProvider(ctx)
@@ -112,7 +115,11 @@ func (s *Server) jobStepAICorrect(ctx context.Context, job *jobs.Context) error 
 	payload, _ := job.Params["ai_correction"].(map[string]any)
 	rounds := ai.CorrectionPasses(s.settings(), payload["passes"])
 	if rounds > 0 && !standalone && checkpointBool(job, "prepare_transcript") {
-		if err := s.applyJobCorrections(ctx, job); err != nil {
+		read, err := s.readVotes(ctx, job, video)
+		if err != nil {
+			return err
+		}
+		if err := s.applyJobCorrections(ctx, job, read); err != nil {
 			return err
 		}
 	}

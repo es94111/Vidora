@@ -1,8 +1,11 @@
 package web
 
 import (
+	"context"
 	"slices"
 	"testing"
+
+	"github.com/es94111/vidora/internal/jobs"
 )
 
 // Corrections only apply to the working copy after the original transcript is saved.
@@ -17,7 +20,9 @@ func TestANewTranscriptFollowsTheCorrectionRules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	finished, messages := f.run("transcribe", map[string]any{"corrections": snapshot}, f.server.applyJobCorrections)
+	finished, messages := f.run("transcribe", map[string]any{"corrections": snapshot}, func(ctx context.Context, job *jobs.Context) error {
+		return f.server.applyJobCorrections(ctx, job, nil)
+	})
 	if finished["status"] != "completed" {
 		t.Fatalf("job = %v", finished)
 	}

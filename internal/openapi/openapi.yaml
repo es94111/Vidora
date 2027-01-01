@@ -1436,6 +1436,48 @@ paths:
           $ref: "#/components/responses/Error"
         default:
           $ref: "#/components/responses/Error"
+  /api/admin/vote-reader:
+    get:
+      operationId: adminGetVoteReader
+      summary: 三份文字判讀設定
+      description: 讀取判讀三個辨識模型文字所用的服務、模型、思考強度與提示詞。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          $ref: "#/components/responses/VoteReaderSettings"
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+    put:
+      operationId: adminUpdateVoteReader
+      summary: 更新三份文字判讀設定
+      description: 省略的欄位保留原設定。之後開始的判讀會使用新設定。提示詞內容不寫入稽核紀錄。
+      tags: [admin]
+      x-vidora-auth-level: admin
+      security: [{ sessionCookie: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                enabled: { type: boolean, description: 轉錄後是否判讀。 }
+                service_id: { type: string, maxLength: 100, description: 提供位址與金鑰的對話服務。空字串使用 AI 校正的預設對話服務。 }
+                model: { type: string, maxLength: 160, description: 判讀用的模型名稱。 }
+                effort: { type: string, enum: ["", low, medium, high], description: 思考強度。空字串由模型決定。 }
+                prompt: { type: string, maxLength: 8000, description: 送給模型的提示詞。空字串恢復內建內容。 }
+                terms: { type: string, maxLength: 2000, description: 可能出現的詞。空字串恢復內建內容。 }
+      responses:
+        "200":
+          $ref: "#/components/responses/VoteReaderSettings"
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
   /api/admin/reading-tts:
     get:
       operationId: adminGetReadingTTS
@@ -30631,6 +30673,103 @@ paths:
       x-vidora-scope: vidora.admin
       x-vidora-mcp: true
       x-vidora-paid: false
+  /api/v1/admin/vote-reader:
+    get:
+      operationId: v1AdminGetVoteReader
+      summary: 三份文字判讀設定
+      description: '讀取判讀三個辨識模型文字所用的服務、模型、思考強度與提示詞。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      responses:
+        '200':
+          $ref: '#/components/responses/VoteReaderSettings'
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+      x-vidora-scope: vidora.admin
+      x-vidora-mcp: true
+      x-vidora-paid: false
+    put:
+      operationId: v1AdminUpdateVoteReader
+      summary: 更新三份文字判讀設定
+      description: '省略的欄位保留原設定。之後開始的判讀會使用新設定。提示詞內容不寫入稽核紀錄。
+
+
+        以具 vidora.admin 權限範圍的金鑰或存取權杖呼叫，權限與該帳號在管理主控台相同：主控台的角色、能力與完整管理員檢查一律照樣套用。寫入請求會另外記錄為 api.admin_request 稽核事件。'
+      tags:
+      - ai-api
+      - admin
+      x-vidora-auth-level: token-admin
+      security:
+      - vidoraApiKey: []
+      - vidoraOAuth:
+        - vidora.admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                enabled:
+                  type: boolean
+                  description: 轉錄後是否判讀。
+                service_id:
+                  type: string
+                  maxLength: 100
+                  description: 提供位址與金鑰的對話服務。空字串使用 AI 校正的預設對話服務。
+                model:
+                  type: string
+                  maxLength: 160
+                  description: 判讀用的模型名稱。
+                effort:
+                  type: string
+                  enum:
+                  - ''
+                  - low
+                  - medium
+                  - high
+                  description: 思考強度。空字串由模型決定。
+                prompt:
+                  type: string
+                  maxLength: 8000
+                  description: 送給模型的提示詞。空字串恢復內建內容。
+                terms:
+                  type: string
+                  maxLength: 2000
+                  description: 可能出現的詞。空字串恢復內建內容。
+      responses:
+        '200':
+          $ref: '#/components/responses/VoteReaderSettings'
+        4XX:
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/BearerForbidden'
+        '429':
+          $ref: '#/components/responses/Throttled'
+      x-vidora-scope: vidora.admin
+      x-vidora-mcp: true
+      x-vidora-paid: false
   /api/v1/admin/web-search:
     get:
       operationId: v1AdminGetWebSearch
@@ -36383,6 +36522,33 @@ components:
                   event_id: { type: string, description: 朗讀事件編號。 }
                   error_code: { type: string, description: 穩定的錯誤分類。 }
                   next_step: { type: string, description: 對應分類的處理提示。 }
+    VoteReaderSettings:
+      description: 三份文字判讀設定
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [enabled, service_id, model, effort, prompt, prompt_default, terms, terms_default, format, services, updated_at]
+            properties:
+              enabled: { type: boolean, description: 轉錄後是否判讀。 }
+              service_id: { type: string, description: 使用的對話服務。空字串表示 AI 校正的預設對話服務。 }
+              model: { type: string, description: 判讀用的模型名稱。 }
+              effort: { type: string, enum: ["", low, medium, high], description: 思考強度。 }
+              prompt: { type: string, description: 目前生效的提示詞。 }
+              prompt_default: { type: string, description: 內建提示詞。 }
+              terms: { type: string, description: 目前生效的詞清單。 }
+              terms_default: { type: string, description: 內建詞清單。 }
+              format: { type: string, description: 固定接在提示詞後面的回覆格式，不可修改。 }
+              services:
+                type: array
+                description: 可選擇的對話服務。
+                items:
+                  type: object
+                  properties:
+                    id: { type: string, description: 服務識別碼。 }
+                    name: { type: string, description: 服務名稱。 }
+                    is_default: { type: boolean, description: 是否為預設對話服務。 }
+              updated_at: { type: string, description: 最後儲存時間。從未儲存時為空字串。 }
     ReadingTTSSettings:
       description: 朗讀語音金鑰的狀態、來源與指紋
       content:

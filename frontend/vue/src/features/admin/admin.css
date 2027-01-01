@@ -218,6 +218,10 @@ input[type=checkbox]:focus-visible{outline:2px solid var(--focus);outline-offset
 .panel>.inline-note{margin:var(--sp-4) var(--sp-5)}
 pre.inline-note{margin:0;font-family:var(--font-mono);white-space:pre-wrap}
 pre.inline-note code{font:inherit}
+.vote-reader-fixed>*{margin:0 0 var(--sp-4);color:var(--text-2);font-size:var(--fs-14);line-height:1.7}
+.vote-reader-fixed>ul{padding-left:var(--sp-5)}
+.vote-reader-fixed>h3{margin-bottom:var(--sp-2);color:var(--text);font-weight:600}
+.vote-reader-fixed>pre{padding:var(--sp-3);border:1px solid var(--line);border-radius:var(--r-md);font-family:var(--font-mono);font-size:var(--fs-13);white-space:pre-wrap;overflow-wrap:anywhere}
 
 /* ---------- metrics ---------- */
 .metrics-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--sp-4)}

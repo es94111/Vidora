@@ -80,7 +80,8 @@ class Contracts(unittest.TestCase):
         for language in ("zh-TW", "auto"):
             reply = transcribe(model, sound.getvalue(), language, ears, three)
             self.assertEqual([s["text"] for s in reply["segments"]], ["公寓流量"])
-            self.assertEqual(reply["segments"][0]["vote"], {"text": "公域流量", "complete": True})
+            self.assertEqual(reply["segments"][0]["vote"], {"text": "公域流量", "complete": True, "others": [
+                {"model": QWEN_NAME, "text": "公域流量"}, {"model": BLACKBEAR_NAME, "text": "公域流量。"}]})
             self.assertEqual(len(reply["segments"][0]["words"]), 1)
         # Another main recogniser: its words are the original, alone or checked by the others.
         reply = transcribe(model, sound.getvalue(), "zh", ears, [QWEN_NAME, MODEL, BLACKBEAR_NAME])
@@ -90,7 +91,8 @@ class Contracts(unittest.TestCase):
         ears.answers = {QWEN_NAME: "公域流量"}
         with contextlib.redirect_stderr(io.StringIO()):
             reply = transcribe(model, sound.getvalue(), "zh", ears, three)
-        self.assertEqual(reply["segments"][0]["vote"], {"text": "", "complete": False})
+        self.assertEqual(reply["segments"][0]["vote"], {"text": "", "complete": False, "others": [
+            {"model": QWEN_NAME, "text": "公域流量"}, {"model": BLACKBEAR_NAME, "text": ""}]})
         for language in ("en", "ja"):  # only measured for Chinese
             self.assertNotIn("vote", transcribe(model, sound.getvalue(), language, ears, three)["segments"][0])
         self.assertTrue(chinese("我用 Claude Code 寫程式"))

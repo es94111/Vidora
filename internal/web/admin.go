@@ -391,6 +391,8 @@ func (s *Server) adminGet(r *http.Request, suffix string, query map[string]strin
 		}
 		result, err := s.search.Settings(ctx)
 		return http.StatusOK, result, err
+	case "vote-reader":
+		return adminResult(service.VoteReaderSettings(ctx))
 	case adminReadingTTSSuffix:
 		result, err := s.readingSpeech.Settings(ctx)
 		return http.StatusOK, result, err
@@ -618,6 +620,8 @@ func (s *Server) adminWrite(ctx context.Context, method, suffix string,
 		}
 		result, err := s.search.SaveSettings(ctx, actor, payload)
 		return http.StatusOK, result, err
+	case method == http.MethodPut && suffix == "vote-reader":
+		return adminResult(service.SaveVoteReaderSettings(ctx, actor, payload))
 	case method == http.MethodPut && suffix == adminReadingTTSSuffix:
 		result, err := s.readingSpeech.SaveSettings(ctx, actor, payload)
 		return http.StatusOK, result, err

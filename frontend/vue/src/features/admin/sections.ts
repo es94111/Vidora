@@ -17,6 +17,7 @@ export type AdminSectionId =
   | "web-search"
   | "reading-tts"
   | "stt"
+  | "vote-reader"
   | "ask-prompts"
   | "usage"
   | "costs"
@@ -59,6 +60,7 @@ export const SECTIONS: Record<AdminSectionId, AdminSectionSpec> = {
   stt: { title: "轉錄校正", description: "回聽自己影片裡的長句，留下逐字稿供本機模型調校。這裡的修改不會改動影片字幕。" },
   "ask-prompts": { title: "Ask AI Learning Loop", description: "以自建題庫比較提示詞，邀請使用者評選回答，再驗證與套用候選版本。" },
   "web-search": { title: "網路搜尋", description: "設定 Ask AI 使用的搜尋供應商與加密金鑰；資料庫金鑰優先於環境變數，只顯示指紋不回讀。" },
+  "vote-reader": { title: "三份文字判讀", description: "三個辨識模型聽到的不一樣時，由 AI 看三份文字決定。可選擇模型並修改提示詞。" },
   "reading-tts": { title: "朗讀語音（TTS）", description: "設定閱讀摘要與逐字稿使用的 OpenAI 和 ElevenLabs 金鑰。" },
   roles: { title: "管理角色", description: "管理角色僅能由部署環境授予。每次 API 都重新驗證權限，無法在網頁自行升級。" },
   alerts: { title: "異常通知", description: "集中追蹤失敗率、卡住工作、請求配額及預算警示；可啟用自訂 HTTPS Webhook。" },
@@ -76,6 +78,7 @@ export const SECTION_CAPABILITIES: Record<string, string> = {
   "api-rate-limits": "settings.read",
   "web-search": "settings.read",
   "reading-tts": "settings.read",
+  "vote-reader": "settings.read",
   "ask-prompts": "settings.read",
   retention: "settings.read",
   "mega-s4": "settings.read",
@@ -205,7 +208,7 @@ export const NAV_GROUPS: readonly AdminNavGroup[] = [
     topics: [
       { label: "服務與金鑰", sections: ["services", "keys", "web-search", "reading-tts"] },
       { label: "轉錄校正", sections: ["stt"] },
-      { label: "提示詞", sections: ["ask-prompts"] },
+      { label: "提示詞", sections: ["vote-reader", "ask-prompts"] },
       { label: "成本與預算", sections: ["costs", "pricing", "budgets"] },
     ],
   },

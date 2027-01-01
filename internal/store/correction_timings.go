@@ -94,6 +94,17 @@ func correctedTimings(row map[string]any, next string) string {
 	return string(data)
 }
 
+// CorrectedWordTimings gives a listed segment the word times of its corrected text.
+func CorrectedWordTimings(segment map[string]any, next string) []any {
+	data, err := json.Marshal(segment["word_timings"])
+	if err != nil {
+		return []any{}
+	}
+	words, _ := jsonLoads(correctedTimings(map[string]any{"word_timings_json": string(data), "source_text": segment["source_text"],
+		"start_ms": segment["start_ms"], "end_ms": segment["end_ms"]}, next), []any{}).([]any)
+	return words
+}
+
 // replace times the words that took the place of others: one for one when the
 // counts agree, otherwise spread over the time the old ones took.
 func replace(old, fresh []timedUnit) {

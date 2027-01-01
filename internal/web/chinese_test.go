@@ -281,7 +281,7 @@ func TestInterviewThatLookedChineseIsTranslated(t *testing.T) {
 	f := newTranslateJobFixture(t, rows)
 	f.useChat(chat)
 	finished, messages := f.run("transcribe", nil, func(ctx context.Context, job *jobs.Context) error {
-		if err := f.server.applyJobCorrections(ctx, job); err != nil {
+		if err := f.server.applyJobCorrections(ctx, job, nil); err != nil {
 			return err
 		}
 		var stored int

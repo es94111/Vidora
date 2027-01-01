@@ -682,7 +682,11 @@ func (s *Server) jobStepTranscribe(ctx context.Context, job *jobs.Context) error
 	if saved == nil {
 		return errors.New("影片已不存在。")
 	}
-	if err := s.applyVote(ctx, job, saved, mapsOf(segments)); err != nil {
+	readings, err := s.applyVote(ctx, job, provider.Model, saved, mapsOf(segments))
+	if err != nil {
+		return err
+	}
+	if readings, err = s.readingsToKeep(ctx, readings); err != nil {
 		return err
 	}
 	// The report of the transcript before this one no longer applies.
@@ -693,7 +697,7 @@ func (s *Server) jobStepTranscribe(ctx context.Context, job *jobs.Context) error
 	}
 	if _, err := job.DropCheckpoint(ctx, "translate", "translated_batches", "translated_through_id", "assets",
 		"automatic_chapters", "automatic_chapters_source", "automatic_chapters_skipped",
-		"chapters_revision"); err != nil {
+		"chapters_revision", voteReadKey); err != nil {
 		return err
 	}
 	if _, err := job.SaveCheckpoint(ctx, map[string]any{
@@ -704,6 +708,7 @@ func (s *Server) jobStepTranscribe(ctx context.Context, job *jobs.Context) error
 		"transcription_language": detected,
 		"subtitle_revision":      numberOf(refreshed["current_subtitle_revision"]),
 		tidyKey:                  false,
+		voteReadingsKey:          readings,
 		tidyRevisionKey:          numberOf(refreshed["current_subtitle_revision"]),
 	}); err != nil {
 		return err
@@ -715,9 +720,11 @@ func (s *Server) jobStepTranscribe(ctx context.Context, job *jobs.Context) error
 }
 
 // applyVote writes what several recognisers settled on as the version after the archived
-// verbatim transcript. Without a vote the transcript stays as it is.
-func (s *Server) applyVote(ctx context.Context, job *jobs.Context, saved, heard []map[string]any) error {
+// verbatim transcript, and returns what each of them heard. Without a vote the transcript
+// stays as it is.
+func (s *Server) applyVote(ctx context.Context, job *jobs.Context, model string, saved, heard []map[string]any) ([]ai.VoteReading, error) {
 	updates, sources := []any{}, map[string]string{}
+	readings := []ai.VoteReading{}
 	sentences, incomplete := 0, 0
 	for i, segment := range heard {
 		vote, ok := segment[speech.VoteKey].(map[string]any)
@@ -728,28 +735,36 @@ func (s *Server) applyVote(ctx context.Context, job *jobs.Context, saved, heard 
 		if complete, _ := vote["complete"].(bool); !complete {
 			incomplete++
 		}
+		id, voted := numberOf(saved[i]["id"]), textValue(saved[i]["source_text"])
+		reading := ai.VoteReading{ID: id, Heard: []ai.VoteHeard{{Model: model, Text: voted}}}
+		others, _ := vote["others"].([]any)
+		for _, other := range mapsOf(others) {
+			reading.Heard = append(reading.Heard, ai.VoteHeard{Model: textValue(other["model"]), Text: textValue(other["text"])})
+		}
 		if text := strings.TrimSpace(textValue(vote["text"])); text != "" {
-			id := numberOf(saved[i]["id"])
+			voted = text
 			updates, sources[strconv.FormatInt(id, 10)] = append(updates, []any{id, text}), textValue(saved[i]["source_text"])
 		}
+		reading.Voted = voted
+		readings = append(readings, reading)
 	}
 	if sentences == 0 {
-		return nil
+		return nil, nil
 	}
 	if len(updates) > 0 {
 		applied, err := s.store.ApplyAITranscriptCorrection(ctx, job.VideoID, updates, jobOwner(job), sources, store.ArchiveVote, jobSubtitleLease(job))
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if applied == nil {
-			return errors.New("影片已不存在。")
+			return nil, errors.New("影片已不存在。")
 		}
 	}
 	note(ctx, job, fmt.Sprintf("三個辨識模型核對了 %d 句，其中 %d 句改用多數聽到的寫法。原始逐字稿另外保存。", sentences, len(updates)))
 	if incomplete > 0 {
 		warn(ctx, job, fmt.Sprintf("有 %d 句沒有取得三個模型的完整結果，沿用主要模型的原稿。", incomplete))
 	}
-	return nil
+	return readings, nil
 }
 
 // clockList names the first few places of a list.
@@ -825,8 +840,9 @@ func jobSubtitleLease(job *jobs.Context) store.SubtitleWriteLease {
 }
 
 // applyJobCorrections runs only after a durable STT checkpoint. One guarded
-// write makes conversion, splitting and dictionary replacement retry-safe.
-func (s *Server) applyJobCorrections(ctx context.Context, job *jobs.Context) error {
+// write makes the sentences that were read again, conversion, splitting and dictionary
+// replacement retry-safe.
+func (s *Server) applyJobCorrections(ctx context.Context, job *jobs.Context, read map[int64]string) error {
 	video, err := s.store.GetVideo(ctx, job.VideoID, jobOwner(job))
 	if err != nil {
 		return err
@@ -851,6 +867,12 @@ func (s *Server) applyJobCorrections(ctx context.Context, job *jobs.Context) err
 			segment["translated_text"] = ""
 		}
 		before := segmentsDigest(segments)
+		for _, segment := range segments {
+			if text, ok := read[numberOf(segment["id"])]; ok {
+				segment["word_timings"] = store.CorrectedWordTimings(segment, text)
+				segment["source_text"] = text
+			}
+		}
 		writeTraditional(segments)
 		split, _ := captions.SentenceSplit(segments, nil, captions.SplitBudget{SourceWidth: captions.MaxSplitWidth, TranslationWidth: captions.MaxSplitWidth})
 		edited, counts, changed := corrections.ApplyToSegments(split, rules)
@@ -873,6 +895,9 @@ func (s *Server) applyJobCorrections(ctx context.Context, job *jobs.Context) err
 		note(ctx, job, "字幕版本已變更，保留目前字幕，不重複套用詞庫。")
 	}
 	_, err = job.SaveCheckpoint(ctx, map[string]any{"prepare_transcript": false, "subtitle_revision": revision, tidyRevisionKey: revision})
+	if err == nil {
+		_, err = job.DropCheckpoint(ctx, voteReadingsKey, voteReadKey)
+	}
 	return err
 }
 

@@ -1,6 +1,6 @@
 {
  "generated_by": "vidora/migrations.py (frozen at v1.46.0)",
- "latest_version": 77,
+ "latest_version": 78,
  "placeholders": {
   "now": "{{now}}",
   "uuid": "{{uuid}}"
@@ -2141,6 +2141,17 @@
    "statements": [
     {
      "sql": "ALTER TABLE ai_services ADD COLUMN voters TEXT NOT NULL DEFAULT ''",
+     "params": []
+    }
+   ]
+  },
+  {
+   "version": 78,
+   "name": "vote_reader_settings",
+   "in_place": true,
+   "statements": [
+    {
+     "sql": "CREATE TABLE IF NOT EXISTS vote_reader_settings (\n    id INTEGER PRIMARY KEY CHECK (id = 1),\n    enabled INTEGER NOT NULL DEFAULT 0,\n    service_id TEXT NOT NULL DEFAULT '',\n    model TEXT NOT NULL,\n    effort TEXT NOT NULL DEFAULT '',\n    prompt TEXT NOT NULL DEFAULT '',\n    terms TEXT NOT NULL DEFAULT '',\n    updated_at TEXT NOT NULL DEFAULT ''\n)",
      "params": []
     }
    ]

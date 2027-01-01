@@ -152,7 +152,7 @@ var readSuffixes = setOf([]string{
 
 var settingsSuffixes = setOf([]string{
 	"retention", "alerts/settings", "login-rate-limit",
-	"api-rate-limits", "transcription-retries", "web-search", "reading-tts",
+	"api-rate-limits", "transcription-retries", "web-search", "reading-tts", "vote-reader",
 	"megas4",
 })
 

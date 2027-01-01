@@ -62,6 +62,9 @@ func (c ChatClient) complete(ctx context.Context, provider Provider, messages []
 	if _, fixed := fixedTemperature.Load(model); !fixed {
 		payload["temperature"] = 0.2
 	}
+	if provider.Effort != "" {
+		payload["reasoning_effort"] = provider.Effort
+	}
 	if jsonMode {
 		payload["response_format"] = map[string]any{"type": "json_object"}
 	}
