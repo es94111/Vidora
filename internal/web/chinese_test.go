@@ -269,3 +269,51 @@ func TestVideoFilesCarryTheWholeTranslation(t *testing.T) {
 		}
 	}
 }
+
+// Before its long passages are cut into subtitles, an interview can look like a recording
+// in Chinese, whose lines are their own subtitles. Those must not be stored as
+// translations: the English would count as translated and stay English.
+func TestInterviewThatLookedChineseIsTranslated(t *testing.T) {
+	_, chat := newTranslationStub(t)
+	rows := plainSegments("今天的來賓談他的研究。", "他先說明背景。", "接著回答主持人的問題。", "最後談未來的計畫。", "")
+	rows[4]["source_text"] = "We started with a very small team in the spring. The first results were not good at all. So we had to build everything again."
+	rows[4]["end_ms"] = 20000
+	f := newTranslateJobFixture(t, rows)
+	f.useChat(chat)
+	finished, messages := f.run("transcribe", nil, func(ctx context.Context, job *jobs.Context) error {
+		if err := f.server.applyJobCorrections(ctx, job); err != nil {
+			return err
+		}
+		var stored int
+		if err := f.server.store.DB().QueryRowContext(ctx, "SELECT (SELECT COUNT(*) FROM translation_cues WHERE video_id = ?) + "+
+			"(SELECT COUNT(*) FROM transcript_segments WHERE video_id = ? AND translated_text <> '')", f.videoID, f.videoID).Scan(&stored); err != nil {
+			return err
+		}
+		if stored != 0 {
+			t.Errorf("a transcript nobody translated has %d stored translations", stored)
+		}
+		return f.server.runJobSteps(ctx, job, []string{"translate"}, f.server.jobStepHandlers())
+	})
+	if finished["status"] != "completed" {
+		t.Fatalf("job = %v (%v):\n%s", finished["status"], finished["error"], strings.Join(messages, "\n"))
+	}
+	segments, err := f.server.store.ListSegments(t.Context(), f.videoID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cues, err := f.server.store.ListTranslationCues(t.Context(), f.videoID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if captions.ChineseTalk(segments) || len(segments) < 7 {
+		t.Fatalf("%d segments, the passage was not cut", len(segments))
+	}
+	if left := captions.Untranslated(segments, cues); len(left) != 0 {
+		t.Errorf("not translated: %v", left)
+	}
+	for _, cue := range cues {
+		if text := textOf(cue["text"]); !strings.HasPrefix(text, "譯文：") {
+			t.Errorf("shown as a translation: %q", text)
+		}
+	}
+}
