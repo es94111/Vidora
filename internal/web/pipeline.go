@@ -845,6 +845,11 @@ func (s *Server) applyJobCorrections(ctx context.Context, job *jobs.Context) err
 		if err != nil {
 			return err
 		}
+		// Nobody has translated a new transcript. If it is in Chinese, the store lists its
+		// words as its subtitles too, and written back they would pass for a translation.
+		for _, segment := range segments {
+			segment["translated_text"] = ""
+		}
 		before := segmentsDigest(segments)
 		writeTraditional(segments)
 		split, _ := captions.SentenceSplit(segments, nil, captions.SplitBudget{SourceWidth: captions.MaxSplitWidth, TranslationWidth: captions.MaxSplitWidth})

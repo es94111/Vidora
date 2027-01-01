@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/es94111/vidora/internal/captions"
-	"github.com/es94111/vidora/internal/db"
 	"github.com/es94111/vidora/internal/segmentation"
 	"github.com/es94111/vidora/internal/subtitles"
 )
@@ -108,44 +107,35 @@ func (s *Store) UpdateSubtitles(ctx context.Context, videoID string, operations 
 		// Cue ids are kept so a client (or another tab) can still address them.
 		// Insert the retained ids first so an automatic id can never collide
 		// with one that is about to be restored.
-		inserts, err := prepareSegmentInserts(s.db, tx)
+		retained, added := [][]any{}, [][]any{}
+		for index, cue := range cues {
+			if cueID := toInt(cue["id"]); cueID > 0 {
+				retained = append(retained, append([]any{cueID}, batchCueValues(videoID, index, cue)...))
+			} else {
+				added = append(added, batchCueValues(videoID, index, cue))
+			}
+		}
+		if err := bulkInsert(tx, "transcript_segments", "id, "+segmentColumns, retained); err != nil {
+			return err
+		}
+		if err := bulkInsert(tx, "transcript_segments", segmentColumns, added); err != nil {
+			return err
+		}
+		assigned, err := segmentIDs(tx, videoID)
 		if err != nil {
 			return err
 		}
-		defer inserts.close()
-		cueInsert, err := tx.Prepare(insertTranslationCueSQL)
-		if err != nil {
-			return err
-		}
-		defer cueInsert.Close()
-		assigned := make(map[int]int64, len(cues))
-		for index, cue := range cues {
-			cueID := toInt(cue["id"])
-			if cueID <= 0 {
-				continue
-			}
-			if err := insertBatchCue(ctx, inserts, videoID, index, cue, &cueID); err != nil {
-				return err
-			}
-			assigned[index] = cueID
-		}
-		for index, cue := range cues {
-			if _, present := assigned[index]; present {
-				continue
-			}
-			var cueID int64
-			if err := insertBatchCue(ctx, inserts, videoID, index, cue, &cueID); err != nil {
-				return err
-			}
-			assigned[index] = cueID
-		}
+		written := cueBatch{videoID: videoID}
 		for index, cue := range cues {
 			cue["id"] = assigned[index]
 			if input, ok := translationCueForSegment(cue, assigned[index], kept); ok {
-				if err := insertPreparedCue(cueInsert, videoID, index, input); err != nil {
+				if err := written.add(index, input); err != nil {
 					return err
 				}
 			}
+		}
+		if err := written.write(tx); err != nil {
+			return err
 		}
 		if err := bumpSubtitleRevision(tx, videoID); err != nil {
 			return err
@@ -188,57 +178,16 @@ func readBatchCues(tx *sql.Tx, videoID string) ([]map[string]any, error) {
 	return cues, rows.Err()
 }
 
-// batchSegmentInserts are the two prepared inserts a bulk cue rewrite repeats
-// per row, with and without a caller-supplied id.
-type batchSegmentInserts struct {
-	handle    *sql.DB
-	withID    *sql.Stmt
-	withoutID *sql.Stmt
-}
-
-// prepareSegmentInserts prepares both variants once per transaction.
-func prepareSegmentInserts(handle *sql.DB, tx *sql.Tx) (batchSegmentInserts, error) {
-	const columns = "video_id, ordinal, start_ms, end_ms, source_text, translated_text, " +
-		"word_timings_json, speaker"
-	inserts := batchSegmentInserts{handle: handle}
-	var err error
-	if inserts.withID, err = tx.Prepare(
-		"INSERT INTO transcript_segments(id, " + columns + ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"); err != nil {
-		return batchSegmentInserts{}, err
-	}
-	if inserts.withoutID, err = tx.Prepare(db.ReturningID(handle, "id",
-		"INSERT INTO transcript_segments("+columns+") VALUES (?, ?, ?, ?, ?, ?, ?, ?)")); err != nil {
-		inserts.withID.Close()
-		return batchSegmentInserts{}, err
-	}
-	return inserts, nil
-}
-
-func (inserts batchSegmentInserts) close() {
-	inserts.withID.Close()
-	inserts.withoutID.Close()
-}
-
-// insertBatchCue writes one cue, reusing cueID when the caller kept the id.
-func insertBatchCue(ctx context.Context, inserts batchSegmentInserts, videoID string, ordinal int, cue map[string]any, cueID *int64) error {
+// batchCueValues are the segmentColumns of one cue.
+func batchCueValues(videoID string, ordinal int, cue map[string]any) []any {
 	start, end := toInt(cue["start_ms"]), toInt(cue["end_ms"])
 	encoded, err := json.Marshal(NormalizedWordTimings(cue["word_timings"], start, end))
 	if err != nil {
 		encoded = []byte("[]")
 	}
 	speaker := clipRunes(strings.TrimSpace(textOf(cue["speaker"])), 40)
-	values := []any{videoID, ordinal, start, end, textOf(cue["source_text"]),
+	return []any{videoID, ordinal, start, end, textOf(cue["source_text"]),
 		textOf(cue["translated_text"]), string(encoded), speaker}
-	if *cueID > 0 {
-		_, err := inserts.withID.Exec(append([]any{*cueID}, values...)...)
-		return err
-	}
-	inserted, err := db.PreparedInsertID(ctx, inserts.handle, inserts.withoutID, values...)
-	if err != nil {
-		return err
-	}
-	*cueID = inserted
-	return nil
 }
 
 // hasSplitLong reports whether any operation cuts cues into shorter pieces.

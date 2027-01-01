@@ -62,14 +62,6 @@ func InsertID(ctx context.Context, handle *sql.DB, tx *sql.Tx, key, statement st
 	return sqliteInsertedID(tx.ExecContext(ctx, statement, args...))
 }
 
-// PreparedInsertID reads the key from a prepared ReturningID statement.
-func PreparedInsertID(ctx context.Context, handle *sql.DB, stmt *sql.Stmt, args ...any) (int64, error) {
-	if IsPostgres(handle) {
-		return scanInsertedID(stmt.QueryRowContext(ctx, args...))
-	}
-	return sqliteInsertedID(stmt.ExecContext(ctx, args...))
-}
-
 func scanInsertedID(row *sql.Row) (int64, error) {
 	var id int64
 	err := row.Scan(&id)

@@ -34,10 +34,7 @@ func (s *Store) RecordDetectedLanguage(ctx context.Context, videoID, code string
 	if len(detected) > 20 {
 		detected = detected[:20]
 	}
-	return detected, s.tx(ctx, func(tx *sql.Tx) error {
-		if err := s.checkSubtitleWriteLease(ctx, tx, videoID, leases); err != nil {
-			return err
-		}
+	return detected, s.subtitleWrite(ctx, videoID, leases, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx,
 			"UPDATE videos SET detected_language = ? WHERE id = ?", detected, videoID)
 		return err
@@ -96,10 +93,7 @@ func (s *Store) EffectiveGlossary(ctx context.Context, owner string, videoGlossa
 // to someone else.
 func (s *Store) ApplyCorrectionRules(ctx context.Context, videoID string, rules []corrections.Rule, owner *string, leases ...SubtitleWriteLease) (map[string]any, error) {
 	var result map[string]any
-	err := s.tx(ctx, func(tx *sql.Tx) error {
-		if err := s.checkSubtitleWriteLease(ctx, tx, videoID, leases); err != nil {
-			return err
-		}
+	err := s.subtitleWrite(ctx, videoID, leases, func(tx *sql.Tx) error {
 		state, err := ownedContextTx(tx, videoID, owner)
 		if err != nil || state == nil {
 			return err
@@ -145,18 +139,25 @@ func (s *Store) ApplyCorrectionRules(ctx context.Context, videoID string, rules 
 		if _, err := tx.ExecContext(ctx, "DELETE FROM translation_cues WHERE video_id = ?", videoID); err != nil {
 			return err
 		}
+		texts, written := [][]any{}, cueBatch{videoID: videoID}
 		for index, cue := range cues {
-			translated := textOf(cue["translated_text"])
-			if _, err := tx.ExecContext(ctx,
-				"UPDATE transcript_segments SET source_text = ?, translated_text = ?, word_timings_json = ? WHERE id = ?",
-				textOf(cue["source_text"]), translated, correctedTimings(rows[index], textOf(cue["source_text"])), toInt(cue["id"])); err != nil {
-				return err
+			id, source, translated := toInt(cue["id"]), textOf(cue["source_text"]), textOf(cue["translated_text"])
+			timings := correctedTimings(rows[index], source)
+			if source != textOf(rows[index]["source_text"]) || translated != textOf(rows[index]["translated_text"]) ||
+				timings != textOf(rows[index]["word_timings_json"]) {
+				texts = append(texts, []any{id, source, translated, timings})
 			}
-			if input, ok := translationCueForSegment(cue, toInt(cue["id"]), kept); ok {
-				if err := insertTranslationCue(tx, videoID, index, input); err != nil {
+			if input, ok := translationCueForSegment(cue, id, kept); ok {
+				if err := written.add(index, input); err != nil {
 					return err
 				}
 			}
+		}
+		if err := bulkUpdate(tx, "transcript_segments", []bulkColumn{sourceColumn, translationColumn, timingsColumn}, texts); err != nil {
+			return err
+		}
+		if err := written.write(tx); err != nil {
+			return err
 		}
 		if err := bumpSubtitleRevision(tx, videoID); err != nil {
 			return err
@@ -226,10 +227,7 @@ func (s *Store) TidyTranscript(ctx context.Context, videoID string, texts map[in
 func (s *Store) rewriteTranscript(ctx context.Context, videoID string, texts map[int64]string, owner *string,
 	expectedSources map[string]string, reason string, report ProofreadingChange, leases []SubtitleWriteLease) (map[string]any, error) {
 	var result map[string]any
-	err := s.tx(ctx, func(tx *sql.Tx) error {
-		if err := s.checkSubtitleWriteLease(ctx, tx, videoID, leases); err != nil {
-			return err
-		}
+	err := s.subtitleWrite(ctx, videoID, leases, func(tx *sql.Tx) error {
 		state, err := ownedContextTx(tx, videoID, owner)
 		if err != nil || state == nil {
 			return err
@@ -284,37 +282,44 @@ func (s *Store) rewriteTranscript(ctx context.Context, videoID string, texts map
 		if _, err := tx.ExecContext(ctx, "DELETE FROM translation_cues WHERE video_id = ?", videoID); err != nil {
 			return err
 		}
+		removed := []int64{}
 		for _, row := range rows {
 			if text, ok := texts[toInt(row["id"])]; ok && text == "" {
-				if _, err := tx.ExecContext(ctx, "DELETE FROM transcript_segments WHERE id = ?", toInt(row["id"])); err != nil {
+				removed = append(removed, toInt(row["id"]))
+			}
+		}
+		if err := bulkDelete(tx, "transcript_segments", removed); err != nil {
+			return err
+		}
+		sources, translated, moved, written := [][]any{}, [][]any{}, [][]any{}, cueBatch{videoID: videoID}
+		for index, cue := range cues {
+			id, row := toInt(cue["id"]), before[index]
+			if source := textOf(cue["source_text"]); source != textOf(row["source_text"]) {
+				sources = append(sources, []any{id, source, correctedTimings(row, source)})
+			}
+			if text := textOf(cue["translated_text"]); text != textOf(row["translated_text"]) {
+				translated = append(translated, []any{id, text})
+			}
+			if len(cues) < len(rows) && toInt(row["ordinal"]) != int64(index) {
+				moved = append(moved, []any{id, index})
+			}
+			if input, ok := translationCueForSegment(cue, id, kept); ok {
+				if err := written.add(index, input); err != nil {
 					return err
 				}
 			}
 		}
-		for index, cue := range cues {
-			id, row := toInt(cue["id"]), before[index]
-			if source := textOf(cue["source_text"]); source != textOf(row["source_text"]) {
-				if _, err := tx.ExecContext(ctx,
-					"UPDATE transcript_segments SET source_text = ?, word_timings_json = ? WHERE id = ?",
-					source, correctedTimings(row, source), id); err != nil {
-					return err
-				}
-			}
-			if translated := textOf(cue["translated_text"]); translated != textOf(row["translated_text"]) {
-				if _, err := tx.ExecContext(ctx, "UPDATE transcript_segments SET translated_text = ? WHERE id = ?", translated, id); err != nil {
-					return err
-				}
-			}
-			if len(cues) < len(rows) && toInt(row["ordinal"]) != int64(index) {
-				if _, err := tx.ExecContext(ctx, "UPDATE transcript_segments SET ordinal = ? WHERE id = ?", index, id); err != nil {
-					return err
-				}
-			}
-			if input, ok := translationCueForSegment(cue, id, kept); ok {
-				if err := insertTranslationCue(tx, videoID, index, input); err != nil {
-					return err
-				}
-			}
+		if err := bulkUpdate(tx, "transcript_segments", []bulkColumn{sourceColumn, timingsColumn}, sources); err != nil {
+			return err
+		}
+		if err := bulkUpdate(tx, "transcript_segments", []bulkColumn{translationColumn}, translated); err != nil {
+			return err
+		}
+		if err := bulkUpdate(tx, "transcript_segments", []bulkColumn{ordinalColumn}, moved); err != nil {
+			return err
+		}
+		if err := written.write(tx); err != nil {
+			return err
 		}
 		if report != nil {
 			if err := changeProofreadingTx(ctx, tx, videoID, report); err != nil && !errors.Is(err, ErrNotFound) {

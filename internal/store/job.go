@@ -627,13 +627,21 @@ func (s *Store) ClaimJob(ctx context.Context, jobID, leaseOwner string, leaseSec
 // HeartbeatJob extends the lease and reports false once another worker owns it
 // or the lease has expired: an expired lease means the reclaimer may already
 // have handed the job on, so it must not be renewed from the old worker.
+//
+// A heartbeat can wait a long time for the database while another job saves. Sent
+// before the lease ended, it still counts, and the lease runs from when it arrives.
 func (s *Store) HeartbeatJob(ctx context.Context, jobID, leaseOwner string, leaseSeconds float64) (bool, error) {
-	now := s.timestamp()
-	result, err := s.db.ExecContext(ctx,
+	sent := s.timestamp()
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer conn.Close()
+	result, err := conn.ExecContext(ctx,
 		"UPDATE processing_jobs SET lease_expires_at = ?, updated_at = ? "+
 			"WHERE id = ? AND status = 'running' AND lease_owner = ? "+
 			"AND (lease_expires_at IS NULL OR lease_expires_at >= ?)",
-		s.LeaseExpiry(leaseSeconds), now, jobID, leaseOwner, now)
+		s.LeaseExpiry(leaseSeconds), s.timestamp(), jobID, leaseOwner, sent)
 	if err != nil {
 		return false, err
 	}

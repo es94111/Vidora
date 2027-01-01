@@ -267,13 +267,14 @@ func (s *Store) UpdateJobTranslations(ctx context.Context, jobID, leaseOwner, vi
 func (s *Store) updateTranslations(ctx context.Context, videoID string, translations []TranslationText, owner *string, expectedSources map[int64]string, translationCues []any, expectedRevision *int64, jobID, leaseOwner string) ([]map[string]any, error) {
 	cueRows := translationCues
 	missing := true
+	asked := s.timestamp() // the wait for the database does not count, see subtitleWrite
 	err := s.tx(ctx, func(tx *sql.Tx) error {
 		if jobID != "" {
 			var cancelled bool
 			err := tx.QueryRowContext(ctx, "SELECT cancel_requested FROM processing_jobs"+
 				" WHERE id = ? AND video_id = ? AND status = 'running' AND lease_owner = ?"+
 				" AND (lease_expires_at IS NULL OR lease_expires_at >= ?)",
-				jobID, videoID, leaseOwner, s.timestamp()).Scan(&cancelled)
+				jobID, videoID, leaseOwner, asked).Scan(&cancelled)
 			switch {
 			case errors.Is(err, sql.ErrNoRows):
 				return ErrTranslationJobLeaseLost
@@ -355,17 +356,20 @@ func (s *Store) updateTranslations(ctx context.Context, videoID string, translat
 		if err := s.archiveReadingAssets(tx, videoID, nil); err != nil {
 			return err
 		}
-		for _, item := range normalized {
-			if _, err := tx.Exec(
-				"UPDATE transcript_segments SET translated_text = ? WHERE id = ? AND video_id = ?",
-				item.Text, item.ID, videoID); err != nil {
-				return err
+		texts, last := make([][]any, 0, len(normalized)), map[int64]int{} // every id was found in this video above
+		for i, item := range normalized {
+			last[item.ID] = i
+		}
+		for i, item := range normalized {
+			if last[item.ID] == i {
+				texts = append(texts, []any{item.ID, item.Text})
 			}
 		}
-		for _, cueID := range doomed {
-			if _, err := tx.Exec("DELETE FROM translation_cues WHERE id = ?", cueID); err != nil {
-				return err
-			}
+		if err := bulkUpdate(tx, "transcript_segments", []bulkColumn{translationColumn}, texts); err != nil {
+			return err
+		}
+		if err := bulkDelete(tx, "translation_cues", doomed); err != nil {
+			return err
 		}
 		pending := cueRows
 		if len(pending) == 0 {
@@ -466,6 +470,7 @@ func autoTranslationCues(translations []TranslationText, actual map[int64]map[st
 
 // insertTranslationCues writes the cue rows a translation batch produced.
 func insertTranslationCues(tx *sql.Tx, videoID string, pending []any, translationIDs map[int64]bool, actual map[int64]map[string]any) error {
+	written := cueBatch{videoID: videoID}
 	for _, raw := range pending {
 		cue, ok := raw.(map[string]any)
 		if !ok {
@@ -517,7 +522,7 @@ func insertTranslationCues(tx *sql.Tx, videoID string, pending []any, translatio
 		for _, id := range sources {
 			ids = append(ids, fmt.Sprint(id))
 		}
-		err = insertTranslationCue(tx, videoID, 0, TranslationCueInput{
+		err = written.add(0, TranslationCueInput{
 			StartMs:          &start,
 			EndMs:            &end,
 			Text:             text,
@@ -528,7 +533,7 @@ func insertTranslationCues(tx *sql.Tx, videoID string, pending []any, translatio
 			return err
 		}
 	}
-	return nil
+	return written.write(tx)
 }
 
 // intList coerces a decoded id list, rejecting anything that is not a whole

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/es94111/vidora/internal/db"
 )
@@ -199,11 +200,50 @@ var (
 	ErrSubtitleWriteLeaseLost = errors.New("字幕處理執行權已失效。")
 )
 
-func (s *Store) checkSubtitleWriteLease(ctx context.Context, tx *sql.Tx, videoID string, leases []SubtitleWriteLease) error {
-	if len(leases) == 0 {
-		return nil
+// subtitleWrite runs a write that replaces subtitles under a lease, if there is one.
+//
+// It may wait for the database, and then it keeps hold of the lease's row: nobody else
+// can take the lease, but its owner cannot renew it either. That time does not count. A
+// lease that held when the write was asked for and has no other owner yet is good, and
+// afterwards it has as long to run as before.
+func (s *Store) subtitleWrite(ctx context.Context, videoID string, leases []SubtitleWriteLease, write func(*sql.Tx) error) error {
+	asked := s.now()
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		if len(leases) == 0 {
+			return write(tx)
+		}
+		lease := leases[0]
+		if err := lease.check(ctx, tx, videoID, FormatTimestamp(asked)); err != nil {
+			return err
+		}
+		if err := write(tx); err != nil {
+			return err
+		}
+		return lease.extend(ctx, tx, s.now().Sub(asked))
+	})
+}
+
+// extend moves the end of a lease the transaction holds.
+func (lease SubtitleWriteLease) extend(ctx context.Context, tx *sql.Tx, by time.Duration) error {
+	table, column, key := "processing_jobs", "lease_expires_at", "id"
+	var id any = lease.JobID
+	if lease.JobID == "" {
+		table, column, key, id = "job_stage_queue", "sync_expires_at", "position", lease.SyncPosition
 	}
-	lease := leases[0]
+	var end string
+	if err := tx.QueryRowContext(ctx, "SELECT "+column+" FROM "+table+" WHERE "+key+" = ?", id).Scan(&end); err != nil {
+		return err
+	}
+	expiry, err := ParseTimestamp(end)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, "UPDATE "+table+" SET "+column+" = ? WHERE "+key+" = ?", FormatTimestamp(expiry.Add(by)), id)
+	return err
+}
+
+// check takes hold of the lease and reports whether it held at the given time.
+func (lease SubtitleWriteLease) check(ctx context.Context, tx *sql.Tx, videoID, at string) error {
 	if lease.JobID == "" {
 		if _, err := tx.ExecContext(ctx, "UPDATE job_stage_queue SET sync_expires_at = sync_expires_at WHERE position = ? AND sync_video_id = ?",
 			lease.SyncPosition, videoID); err != nil {
@@ -211,7 +251,7 @@ func (s *Store) checkSubtitleWriteLease(ctx context.Context, tx *sql.Tx, videoID
 		}
 		var live bool
 		err := tx.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM job_stage_queue WHERE position = ? AND sync_video_id = ? AND sync_expires_at >= ?)",
-			lease.SyncPosition, videoID, s.timestamp()).Scan(&live)
+			lease.SyncPosition, videoID, at).Scan(&live)
 		if err != nil {
 			return err
 		}
@@ -227,7 +267,7 @@ func (s *Store) checkSubtitleWriteLease(ctx context.Context, tx *sql.Tx, videoID
 	var cancelled bool
 	err := tx.QueryRowContext(ctx, `SELECT cancel_requested FROM processing_jobs
 		WHERE id = ? AND video_id = ? AND status = 'running' AND lease_owner = ? AND lease_expires_at >= ?`,
-		lease.JobID, videoID, lease.Owner, s.timestamp()).Scan(&cancelled)
+		lease.JobID, videoID, lease.Owner, at).Scan(&cancelled)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return ErrSubtitleWriteLeaseLost
