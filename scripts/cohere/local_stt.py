@@ -79,7 +79,8 @@ def timed_words(words, offset=0.0):
 def by_sentence(ears, samples, names):
     """The main recogniser's words sentence by sentence, each with what a vote settled on.
 
-    `text` is always what the main one heard. `vote` holds the other text where the vote differs.
+    `text` is always what the main one heard. `vote` holds the other text where the vote differs,
+    and in `others` what each of the two that check it heard, for whoever reads all three.
     """
     segments = []
     for first, last in sentences(samples):
@@ -92,7 +93,8 @@ def by_sentence(ears, samples, names):
             second, third = (ears.check(name, sound) for name in names[1:])
             voted = vote(raw, second, third)
             segment["vote"] = {"text": voted if voted and voted != raw else "",
-                               "complete": second is not None and third is not None}
+                               "complete": second is not None and third is not None,
+                               "others": [{"model": name, "text": text or ""} for name, text in zip(names[1:], (second, third))]}
         segments.append(segment)
     if not segments:
         return None

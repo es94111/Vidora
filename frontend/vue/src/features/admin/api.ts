@@ -42,6 +42,7 @@ import {
   decodePricingRow,
   decodeQualityData,
   decodeReadingTTSData,
+  decodeVoteReaderData,
   decodeRetentionData,
   decodeServiceRow,
   decodeShareList,
@@ -76,6 +77,7 @@ import {
   type AdminPricingRow,
   type AdminQualityData,
   type AdminReadingTTSData,
+  type AdminVoteReaderData,
   type AdminRetentionData,
   type AdminServiceRow,
   type AdminSessionInfo,
@@ -243,6 +245,7 @@ export interface AdminApi {
   /** PUT /api/admin/web-search (admin.ts:3315). */
   saveWebSearch(body: Record<string, string | boolean>): Promise<AdminActionResult>;
   saveReadingTTS(body: Record<string, string | boolean>): Promise<AdminActionResult>;
+  saveVoteReader(body: Record<string, string | boolean>): Promise<AdminActionResult>;
 }
 
 export type AdminSectionResult =
@@ -268,6 +271,7 @@ export type AdminSectionResult =
   | { kind: "api-rate-limits"; data: AdminApiRateLimitsData }
   | { kind: "web-search"; data: AdminWebSearchData }
   | { kind: "reading-tts"; data: AdminReadingTTSData }
+  | { kind: "vote-reader"; data: AdminVoteReaderData }
   | { kind: "mega-s4"; data: AdminMegaS4Status }
   | { kind: "roles"; data: null }
   | { kind: "ask-prompts"; data: PromptOverview };
@@ -363,6 +367,8 @@ export function createAdminApi(options: AdminApiOptions): AdminApi {
         return { kind: "web-search", data: await read("/api/admin/web-search", decodeWebSearchData, signal) };
       case "reading-tts":
         return { kind: "reading-tts", data: await read("/api/admin/reading-tts", decodeReadingTTSData, signal) };
+      case "vote-reader":
+        return { kind: "vote-reader", data: await read("/api/admin/vote-reader", decodeVoteReaderData, signal) };
       case "mega-s4":
         return { kind: "mega-s4", data: await read("/api/admin/megas4", decodeMegaS4Status, signal) };
     }
@@ -489,6 +495,7 @@ export function createAdminApi(options: AdminApiOptions): AdminApi {
     saveApiRateLimits: (body) => mutate("/api/admin/api-rate-limits", "PUT", body),
     saveWebSearch: (body) => mutate("/api/admin/web-search", "PUT", body),
     saveReadingTTS: (body) => mutate("/api/admin/reading-tts", "PUT", body),
+    saveVoteReader: (body) => mutate("/api/admin/vote-reader", "PUT", body),
   };
 }
 

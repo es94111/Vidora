@@ -86,6 +86,26 @@ Webhook 內容刻意最小化，只含告警識別碼、類型、嚴重度、發
 
 **Mac 轉錄**　在「AI 設定 → AI 服務 → 新增 AI 服務」選擇「語音轉錄（我的 Mac）」。先[核對可用模型](../scripts/cohere/README.md#在管理後台選擇模型)，再選主要模型及是否投票。開啟投票需要三個不同模型。若介面提示更新，請同步更新 Mac 的轉錄程式並重啟。
 
+### 三份文字判讀
+
+中文影片開啟三模型投票後，可以讓對話 AI 看三個模型各自聽到的文字，決定不一致的句子。預設關閉，開啟後會增加 AI 費用。
+
+```text
+三個模型的文字 → 投票 → AI 判讀不一致的句子 → 詞庫 → AI 校正
+```
+
+1. 更新 Mac 的轉錄程式並重新啟動。舊版不會回傳三份文字，工作紀錄會提醒並沿用投票結果。
+2. 到「AI 設定 → 提示詞 → 三份文字判讀」選擇服務、模型和思考強度。
+3. 需要時修改提示詞與「可能出現的詞」，勾選啟用後儲存。新設定從下一個轉錄工作開始使用。
+
+- 每次請求送 5 句，包含影片標題、前後文、三份文字和投票稿。聲音不會送出。
+- 回覆格式由 Vidora 固定加在提示詞後面，不能修改。清空提示詞後儲存，會恢復內建內容。
+- AI 校正輪數為 0 的工作不判讀。金鑰或模型名稱錯誤時，沿用投票結果並寫入工作紀錄。
+- 已經有答案的批次會保存，工作中斷後續跑不會重複計費。
+- 稽核紀錄只記提示詞的字數，不記內容。
+
+### 供應商與模型
+
 AI 功能需要環境或 `.env` 中的 API 金鑰。對話功能——翻譯、摘要、影片小節與 Ask AI——使用對話供應商（`VIDORA_CHAT_API_KEY`、`VIDORA_CHAT_BASE_URL`、`VIDORA_CHAT_MODEL`）；自動轉錄使用語音轉文字供應商（`VIDORA_TRANSCRIPTION_API_KEY`、`VIDORA_TRANSCRIPTION_BASE_URL`、`VIDORA_TRANSCRIPTION_MODEL`）。兩者都是相容於 OpenAI 的端點，會回退到 `OPENAI_API_KEY` 與 `OPENAI_BASE_URL`；轉錄會持續沿用對話設定，直到你提供自己的金鑰或基底網址，因此單一金鑰仍可設定兩者，而第二個供應商可接手音訊。API 格式會從網址偵測，`VIDORA_CHAT_PROTOCOL`／`VIDORA_TRANSCRIPTION_PROTOCOL`（`auto`、`openai`、`gemini` 或 `openai_compatible`）可強制指定，例如用於主機名稱無法揭露格式的代理伺服器；管理頁面中的每個 AI 服務都有相同的「API 格式」選項。管理員儲存的服務端點要求 HTTPS，但明確的本機端點與私有 IPv4 網段除外（`localhost`、`127.x.x.x`、`::1`、`*.localhost`、`host.docker.internal`、`10/8`、`172.16/12`、`192.168/16`、`100.64/10`）；HTTP 不加密，僅應在可信任的區域網路或 VPN 使用。查詢字串、片段與認證資訊仍不允許。Vidora 在 Docker 中執行時，回送服務網址（`localhost`、`127.x.x.x`、`::1`、`*.localhost`）會自動改送至 `host.docker.internal`，因此在主機上設定的供應商可在容器內繼續運作（部署指令碼會設定該主機閘道對應）。Google Gemini 網址（`https://generativelanguage.googleapis.com/v1beta`）也會處理：對話會送到其 `/openai` 下的 OpenAI 相容層，語音轉文字則使用原生轉錄 API，每次互動會以 Base64 內嵌接收每個語音片段，並回傳字詞層級時間戳記。Gemini 的代理伺服器同樣不需要 Files API：`auto` 也會將 Gemini 模型名稱視為原生格式，而當 `/audio/transcriptions` 回應 `404` 時，片段會在閘道的 `/v1beta/interactions` 重試一次（會記住該網址，因此後續片段會略過缺少的端點）。因此，以 `http://127.0.0.1:8317/v1` 這類 OpenAI 風格網址設定的代理伺服器，不需要第二個語音服務即可運作。若兩個端點都不存在，錯誤會說明缺少 `/audio/transcriptions`，並建議選擇 Gemini API 格式。未設定模型時會依供應商預設（OpenAI 為 `gpt-4o-mini` 與 `whisper-1`，Gemini 為 Gemini 對話模型與 `gemini-3.5-transcribe`，Meta 為 `muse-voice-transcribe-1.0`，MAI（`*.services.ai.azure.com`）為 `MAI-Transcribe-2-Streaming`）。轉錄需要 FFmpeg，且只送出偵測到的語音片段；翻譯、摘要、小節與產生的回答會將逐字稿文字送至對話供應商。只有在使用者保持啟用「附上目前畫面」並提出問題時，Ask AI 才會送出靜態影像。當設定的模型無法辨識影像時，請設定 `VIDORA_VISION_MODEL=none`：核取方塊會停用、請求會在送出前說明，畫面會被捨棄，而不是送往會忽略它的供應商。儲存的問題會記錄是否實際使用了畫面。網路搜尋上下文為選用，支援 SerpKite 與 Exa；金鑰可在管理頁面或環境變數設定。容器需要可用的 DNS 與對供應商主機的外送 HTTPS；當查詢失敗（`Temporary failure in name resolution`）或在送出任何內容前連線被拒絕時，請求會在 2 秒與 5 秒後重試兩次，每次實際等待會隨機落在該秒數的一半到該秒數之間；持續失敗時會指出無法解析的主機。供應商回應 `408`、`429`（速率限制或配額）或 `503` 時也會重試，依 5 秒、15 秒、30 秒與 60 秒的退避階梯等待（`Retry-After` 標頭或 Gemini 的 `retryDelay` 會取代預定等待，上限 60 秒；未指定時實際等待會隨機落在該秒數的一半到該秒數之間，避免同時重試再度觸發限流）；其他 5xx 在互動請求中不會重試同一服務，以免重送可能已處理的請求（背景處理工作例外：逾時、沒有回應或 500／502／504／529 會在約 10 秒、30 秒後重送最多兩次，每次都計入用量）；若設定備援，5xx 仍會觸發備援呼叫，可能另產生費用。`408`、`429` 與 `503` 以外的 4xx 同樣不重試；持續失敗時會顯示供應商錯誤類別，不會誤稱已重試。對話請求（翻譯、摘要、小節與 Ask AI）單次最多等待 300 秒，讓回應較慢的思考模型有足夠時間完成一整批字幕；若供應商仍未回應，背景工作會先重送請求並自動從檢查點續跑，仍失敗才停止並說明原因，重試時從上一個完成的翻譯批次接續，不會重送已完成的部分。若仍持續失敗，請明確設定解析器（Compose 中的 `dns:`，或 `docker run` 的 `--dns`）。
 
 Gemini 的串流轉錄模型（例如 `gemini-3.5-transcribe-live`）改走 Live API 的 WebSocket 工作階段：Vidora 等待 `setupComplete` 後，以 100 毫秒為單位送出 16 kHz 單聲道 PCM，最後送出 `audioStreamEnd`，再收集定稿的 `inputTranscription` 語句。未指定語言時由模型自動辨識，指定語言時會放入 `languageCodes`。Live API 單一工作階段上限為 10 分鐘，而 Vidora 的語音片段最長 240 秒，仍在限制內。Live API 只提供語句層級的時間，不提供字詞時間戳記或說話者分離；有回報 `startOffset`／`endOffset` 時直接採用。這類模型在 1.5 秒以上的停頓切段，沒有回報時間的語句以片段中有人說話的起訖為準，Vidora 不會輸出虛構的字詞時間。此路徑需要代理伺服器轉送 WebSocket（Vidora 使用 Go 的 WebSocket 用戶端，不需額外套件）；若服務不支援 Live API，請改用非串流的 `gemini-3.5-transcribe`。

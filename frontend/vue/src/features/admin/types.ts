@@ -1356,6 +1356,37 @@ export function decodeWebSearchData(value: unknown): AdminWebSearchData | null {
   };
 }
 
+export interface AdminVoteReaderData {
+  enabled: boolean;
+  serviceId: string;
+  model: string;
+  effort: string;
+  prompt: string;
+  promptDefault: string;
+  terms: string;
+  termsDefault: string;
+  format: string;
+  services: { id: string; name: string; isDefault: boolean }[];
+  updatedAt: string;
+}
+
+export function decodeVoteReaderData(value: unknown): AdminVoteReaderData | null {
+  if (!isRecord(value) || !Array.isArray(value.services) || typeof value.prompt !== "string") return null;
+  return {
+    enabled: bool(value.enabled),
+    serviceId: str(value.service_id),
+    model: str(value.model),
+    effort: str(value.effort),
+    prompt: value.prompt,
+    promptDefault: str(value.prompt_default),
+    terms: str(value.terms),
+    termsDefault: str(value.terms_default),
+    format: str(value.format),
+    services: value.services.filter(isRecord).map((row) => ({ id: str(row.id), name: str(row.name), isDefault: bool(row.is_default) })),
+    updatedAt: str(value.updated_at),
+  };
+}
+
 export interface AdminMembershipSettings {
   registrationOpen: boolean;
 }

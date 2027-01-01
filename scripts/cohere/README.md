@@ -42,7 +42,7 @@ data/venv/bin/python scripts/cohere/local_stt.py
 - 任何一個模型沒有回應，那一句就沿用 Cohere 原稿，並在工作紀錄寫出句數。
 - 只用於中文。自動偵測語言時，先看 Cohere 的結果是不是中文，其他語言照舊只用 Cohere。
 
-Vidora 會先封存 Cohere 原稿（`stt-verbatim`），再把投票結果存成下一版字幕，之後才做 AI 校正。校正輪數為 0 時也會套用投票。同步轉錄只存原稿。投票完全在 Mac 上執行，不使用對話 AI。
+Vidora 會先封存 Cohere 原稿（`stt-verbatim`），再把投票結果存成下一版字幕，之後才做 AI 校正。校正輪數為 0 時也會套用投票。同步轉錄只存原稿。投票完全在 Mac 上執行，不使用對話 AI。三個模型聽到的不一樣時，可以再[請 AI 看三份文字決定](../../docs/administration.md#三份文字判讀)，這一步會使用對話 AI。
 
 另外需要約 10.5 GB 空間。Qwen 的權重可以直接下載。BlackBear 要先在[模型頁面](https://huggingface.co/OpenFormosa/blackbear-asr)用自己的帳號閱讀並同意條款，再用 `hf auth login` 登入。它的套件版本和 Cohere 不同，所以裝在獨立環境。
 

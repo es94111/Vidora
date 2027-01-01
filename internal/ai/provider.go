@@ -39,6 +39,8 @@ type Provider struct {
 	// Voters are the two local models that check the local main one, or
 	// VotersOff. Empty leaves it to the Mac.
 	Voters string
+	// Effort is how hard a reasoning model thinks. Empty leaves it to the model.
+	Effort string
 }
 
 // Chain is this provider followed by its backup services, the order a failing
